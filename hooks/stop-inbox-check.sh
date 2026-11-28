@@ -28,6 +28,9 @@ set -uo pipefail
 
 # The waiting NATS login line for the human (#198), filled below when a grant waits.
 LOGIN_LINE=""
+# The theft warning for the human (RT-6.34) and the keys that mark it shown, filled below.
+THEFT_LINE=""
+THEFT_KEYS="[]"
 
 # shellcheck source=../bin/mm-agent-lib.sh
 CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$(cd "$(dirname "$0")/../bin" && pwd)/mm-agent-lib.sh"
@@ -62,9 +65,57 @@ LISTEN_COORD_SEC="${CB_LISTEN_COORD_SEC:-7200}"
 # nothing to do (RT-6.17).
 mm_env_set CB_BUS_DEADLINE MM_BUS_DEADLINE "$(( $(date +%s) + 8 ))"
 
+# A NATS login approval that is waiting now reaches the terminal here too (#198): a
+# grant can start after the session-start hook ran. One line per login: the shown mark
+# goes out only after it was printed.
+# read_login: LOGIN_LINE, THEFT_LINE and THEFT_KEYS from GET /v1/login.
+read_login() {
+  local _link _code
+  if mm_bus GET /v1/login && [[ "$CB_BUS_STATUS" == 200 ]]; then
+    # The server's own wording when it gives one (#198); an older server's answer
+    # carries only the link and the code.
+    LOGIN_LINE="$(jq -r '.line // empty | strings' <<<"$CB_BUS_BODY" 2>/dev/null)"
+    if [[ -z "$LOGIN_LINE" ]]; then
+      _link="$(jq -r '.link // empty | strings' <<<"$CB_BUS_BODY" 2>/dev/null)"
+      _code="$(jq -r '.user_code // empty | strings' <<<"$CB_BUS_BODY" 2>/dev/null)"
+      if [[ -n "$_link" ]]; then
+        if [[ -n "$_code" ]]; then
+          LOGIN_LINE="Bus login: open ${_link} — the page shows the code ${_code}. Approve only if it matches."
+        else
+          LOGIN_LINE="Bus login: open ${_link}. Approve only if it is your agent's login."
+        fi
+      fi
+    fi
+    # The theft warning (RT-6.34): not yet shown at a turn end of this server process.
+    THEFT_LINE="$(jq -r '.theft // empty | strings' <<<"$CB_BUS_BODY" 2>/dev/null)" || THEFT_LINE=""
+    THEFT_KEYS="$(jq -c '(.theft_keys // []) | map(strings)' <<<"$CB_BUS_BODY" 2>/dev/null)" || THEFT_KEYS="[]"
+    [[ -n "$THEFT_KEYS" ]] || THEFT_KEYS="[]"
+  fi
+}
+
+# theft_banner <banner>: the banner with the theft warning (RT-6.34) appended, which is
+# then marked shown: once per turn end of the server's process. The banner is the
+# human's; the warning never goes into the reason the model reads.
+theft_banner() {
+  local m="$1"
+  if [[ -n "$THEFT_LINE" ]]; then
+    m="${m:+$m$'\n'}$THEFT_LINE"
+    mm_bus POST /v1/notice/shown "{\"keys\":${THEFT_KEYS}}" >/dev/null 2>&1 || true
+  fi
+  printf '%s' "$m"
+}
+
 # Who the bot is, its project channel and crown: from the MCP server. Without
-# it there is no bus session to answer for.
-mm_bus_me || exit 0
+# it there is no bus session to answer for; a login line or a theft warning still
+# reaches the human (a session without a bot, plan B; #198, RT-6.34).
+if ! mm_bus_me; then
+  read_login
+  msg="$LOGIN_LINE"
+  if [[ -n "$msg" ]]; then mm_bus POST /v1/login/shown '{}' >/dev/null 2>&1 || true; fi
+  msg="$(theft_banner "$msg")"
+  [[ -z "$msg" ]] || jq -nc --arg m "$msg" '{systemMessage:$m}'
+  exit 0
+fi
 
 # The status for this turn, set by the MCP server (lease.py, RT-6.6).
 presence() {  # presence working|idle | presence listening UNTIL
@@ -133,6 +184,7 @@ block() {
     m="${m:+$m$'\n'}$LOGIN_LINE"
     mm_bus POST /v1/login/shown '{}' >/dev/null 2>&1 || true
   fi
+  m="$(theft_banner "$m")"
   jq -nc --arg r "$1" --arg m "$m" \
     '{decision:"block", reason:$r} + (if $m == "" then {} else {systemMessage:$m} end)'
   exit 0
@@ -186,6 +238,7 @@ go_idle() {
     msg="${msg:+$msg$'\n'}$LOGIN_LINE"
     mm_bus POST /v1/login/shown '{}' >/dev/null 2>&1 || true
   fi
+  msg="$(theft_banner "$msg")"
   if [[ -n "$msg" ]]; then
     jq -nc --arg m "$msg" '{systemMessage:$m}'
   fi
@@ -289,26 +342,7 @@ my_last_post && have_post=1
 # /v1/reminded); a mark that fails lets the answer alone go, so a server that
 # cannot mark never blocks in a loop. Both due: one block, the answer first.
 # Same words as turnend.answer (RT-6.20).
-# A NATS login approval that is waiting now reaches the terminal here too (#198): a
-# grant can start after the session-start hook ran. One line per login: the shown mark
-# goes out only after it was printed.
-if mm_bus GET /v1/login && [[ "$CB_BUS_STATUS" == 200 ]]; then
-  # The server's own wording when it gives one (#198); an older server's answer
-  # carries only the link and the code.
-  LOGIN_LINE="$(jq -r '.line // empty | strings' <<<"$CB_BUS_BODY" 2>/dev/null)"
-  if [[ -z "$LOGIN_LINE" ]]; then
-    _link="$(jq -r '.link // empty | strings' <<<"$CB_BUS_BODY" 2>/dev/null)"
-    _code="$(jq -r '.user_code // empty | strings' <<<"$CB_BUS_BODY" 2>/dev/null)"
-    if [[ -n "$_link" ]]; then
-      if [[ -n "$_code" ]]; then
-        LOGIN_LINE="Bus login: open ${_link} — the page shows the code ${_code}. Approve only if it matches."
-      else
-        LOGIN_LINE="Bus login: open ${_link}. Approve only if it is your agent's login."
-      fi
-    fi
-  fi
-fi
-unset _link _code
+read_login
 CHANNEL=0; mm_channel_push && CHANNEL=1
 answer_reason="" answer_banner=""
 reminded() { mm_bus POST /v1/reminded "$(jq -nc --argjson ids "$UNANSWERED_IDS" '{post_ids: $ids}')"; }
