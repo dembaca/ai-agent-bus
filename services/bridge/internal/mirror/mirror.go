@@ -211,13 +211,27 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		if cards != nil {
 			props["attachments"] = cards
 		}
-		var pid string
-		if own := m.own(ctx, sender); own != nil {
-			// The agent's own bot shows who wrote it: no attribution line.
-			pid, err = own.Create(ctx, cid, Cut(DefuseMentionsExcept(unmark(msg.Text), keep)), root, props)
-			m.failed(sender, err)
-		} else {
-			pid, err = m.Sink.Create(ctx, cid, attribution(shown, msg.Text, keep), root, props)
+		create := func(root string) (string, error) {
+			if own := m.own(ctx, sender); own != nil {
+				// The agent's own bot shows who wrote it: no attribution line.
+				pid, err := own.Create(ctx, cid, Cut(DefuseMentionsExcept(unmark(msg.Text), keep)), root, props)
+				m.failed(sender, err)
+				return pid, err
+			}
+			return m.Sink.Create(ctx, cid, attribution(shown, msg.Text, keep), root, props)
+		}
+		pid, err := create(root)
+		var refused *Refused
+		if err != nil && root != "" && msg.Root != nil && errors.As(err, &refused) {
+			// RT-6.36 step 4: the root's copy is known but Mattermost refuses it
+			// (deleted, another channel): the reply goes top-level naming the NATS
+			// root, as the MCP server's own reply does, so nobody who reads
+			// Mattermost loses it.
+			m.Log.Warn("bridge: the root's copy is refused, the reply goes top-level",
+				"home", m.Home, "root", root, "nats_root", *msg.Root, "error", err)
+			props[m.Prefix+"nats_root"] = fmt.Sprintf("n1:%s:%d", m.Home, *msg.Root)
+			root = ""
+			pid, err = create("")
 		}
 		if err != nil {
 			return err
@@ -250,6 +264,14 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 			err = m.react(ctx, sender, SeqRef(*msg.Ref), target.ID, msg.Emoji)
 		} else {
 			err = m.unreact(ctx, sender, SeqRef(*msg.Ref), target.ID, msg.Emoji)
+		}
+		var refused *Refused
+		if errors.As(err, &refused) {
+			// RT-6.36 step 4: the copy it names is gone (deleted): skipped once,
+			// the reader does not retry a refusal.
+			m.Log.Info("bridge: a reaction on a post whose copy is gone is skipped",
+				"home", m.Home, "ref", *msg.Ref, "post", target.ID, "emoji", msg.Emoji, "error", err)
+			return m.save(ctx, seq, Post{})
 		}
 		if err != nil {
 			return err

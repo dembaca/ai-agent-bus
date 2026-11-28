@@ -49,6 +49,11 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- The bridge no longer drops a reply whose root's Mattermost copy Mattermost refuses
+  (`create_post.root_id: Invalid RootId`, seen in the lab for replies on older NATS
+  posts): the copy goes top-level in the channel with the prop `nats_root` naming the
+  NATS root, as the MCP server's own reply does (RT-6.36 step 4). A reaction whose
+  target's copy is gone is skipped and logged once.
 - The bridge no longer panics at start (`assignment to entry in nil map`) when it runs
   without the agents' own bots and with `CB_BRIDGE_REQ_PREFIX` set (seen in the lab on
   0.105.0): piece 9's request handlers came back as a nil map without bots, and the
