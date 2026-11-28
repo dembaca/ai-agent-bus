@@ -20,10 +20,10 @@ before 0.5.0 are described in the git history.
   green, or asserts the exact calls it still reaches today, each naming the gate
   or piece that removes them: a landing gate fails exactly its rows, a new site
   fails its row at once, and the positive checks run in every row. Guard tests
-  keep the rows in step with the tools, routes and clients. The audit found one
-  site beyond the plan's lists, now gate 6's: the NATS side resolves the home's
-  own channel name and id over Mattermost (slim output, watched-channel
-  resolution, guest ids) even with every piece on.
+  keep the rows in step with the tools, routes and clients. On main 7e5a3aad the
+  open rows are gate 3's unseen file id, gate 6's pinned-post and home-id
+  resolutions and gate 7's STATS read; #342's served hook API and NATS BYE took
+  the piece 14c-2b and gate 4 rows off.
 
 - **The hook API, status and heartbeat without a Mattermost token: plan B piece 14c-2b**
   (#244, RT-6.17, RT-6.18 step 13, RT-6.6 step 13, RT-6.2 step 9, ADR-014). A session

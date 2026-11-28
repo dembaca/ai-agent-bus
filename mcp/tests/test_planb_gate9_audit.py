@@ -365,9 +365,8 @@ class Audit:
             if raw is not None
             else (json.dumps(body).encode() if body is not None else b"")
         )
-        return await self.http.request(
-            method, path, params=query or {}, content=content
-        )
+        r = await self.http.request(method, path, params=query or {}, content=content)
+        return r
 
     def shell(self, script: str, args: list[str]) -> subprocess.CompletedProcess[bytes]:
         """Run a shell client of this session in a process of its own: the hook API on
@@ -792,10 +791,10 @@ async def _(a: Audit) -> None:
     )
     await server._final_stats_on_nats()
     assert stats.final_nats == "published"  # piece 13: the last part on NATS
+    # Gate 4, done by #342: the BYE goes over NATS while the bus still runs
+    # (ownpost.bye), not through the exit handler's token-bound post_sync.
+    assert await ownpost.bye(a.client, identity.key_now(a.client)) == "BYE posted"
     server._cleanup_on_exit()
-    # Gate 4 (#342): the BYE still goes through ownpost.bye_sync's post_sync and is not
-    # posted at all without a bot; #342 posts it over NATS, and this row flips with it.
-    assert ownpost.bye_sync(a.client, a.client.bot_id) == "no announcement"
 
 
 # -- the hook API (hookapi._ROUTES; the guard below fails when one has no row) -----------------------
@@ -803,47 +802,50 @@ async def _(a: Audit) -> None:
 
 @row("hook_me")
 async def _(a: Audit) -> None:
-    assert (await a.call("GET", "/v1/me")).status_code == 503  # piece 14c-2b (#342)
+    r = await a.call("GET", "/v1/me")  # piece 14c-2b (#342): served without a token
+    assert r.status_code == 200 and r.json()["user_id"] == identity.nats_name(a.client)
 
 
 @row("hook_pending")
 async def _(a: Audit) -> None:
-    assert (
-        await a.call("GET", "/v1/pending", query={"detail": "1"})
-    ).status_code == 503
+    r = await a.call("GET", "/v1/pending", query={"detail": "1"})
+    assert r.status_code == 200 and r.json()["count"] == 0
 
 
 @row("hook_last_post")
 async def _(a: Audit) -> None:
     assert (
         await a.call("GET", "/v1/last-post", query={"unanswered": "1"})
-    ).status_code == 503
+    ).status_code == 200
 
 
 @row("hook_stats_lines")
 async def _(a: Audit) -> None:
-    assert (await a.call("GET", "/v1/stats-lines")).status_code == 503
+    """The route serves without a token (#342) and still reads the STATS channel itself;
+    gate 7 replaces the read with a pointer to the console's stats page."""
+    r = await a.call("GET", "/v1/stats-lines")
+    assert r.status_code == 502 and "cannot read" in r.json()["error"]
 
 
 @row("hook_posts")
 async def _(a: Audit) -> None:
-    assert (
-        await a.call(
-            "GET", "/v1/posts", query={"since": str(int(time.time() * 1000) - 60_000)}
-        )
-    ).status_code == 503
+    r = await a.call(
+        "GET", "/v1/posts", query={"since": str(int(time.time() * 1000) - 60_000)}
+    )
+    assert r.status_code == 200 and r.json()["posts"] == []
 
 
 @row("hook_ask_reactions")
 async def _(a: Audit) -> None:
-    assert (await a.call("GET", "/v1/ask-reactions")).status_code == 503
+    r = await a.call("GET", "/v1/ask-reactions")
+    assert r.status_code == 200 and r.json()["fresh"] == 0
 
 
 @row("hook_presence")
 async def _(a: Audit) -> None:
     assert (
         await a.call("POST", "/v1/presence", body={"state": "idle", "label": "audit"})
-    ).status_code == 503
+    ).status_code == 200
 
 
 @row("hook_usage")
@@ -854,81 +856,79 @@ async def _(a: Audit) -> None:
             "/v1/usage",
             body={"lines_in": 1, "lines_out": 2, "chars_in": 10, "chars_out": 20},
         )
-    ).status_code == 503
+    ).status_code == 200
 
 
 @row("hook_stat")
 async def _(a: Audit) -> None:
-    assert (await a.call("POST", "/v1/stat", body={"k": "turn"})).status_code == 503
+    assert (await a.call("POST", "/v1/stat", body={"k": "turn"})).status_code == 200
 
 
 @row("hook_reminded")
 async def _(a: Audit) -> None:
-    assert (
-        await a.call("POST", "/v1/reminded", body={"post_ids": []})
-    ).status_code == 503
+    r = await a.call("POST", "/v1/reminded", body={"post_ids": []})
+    assert r.status_code == 200 and r.json()["marked"] == 0
 
 
 @row("hook_post")
 async def _(a: Audit) -> None:
-    assert (
-        await a.call(
-            "POST",
-            "/v1/post",
-            body={
-                "message": "`RESULT` · the audit row",
-                "channel_id": "",
-                "channel_name": "",
-                "root_id": "",
-                "to": "",
-                "kind": "RESULT",
-            },
-        )
-    ).status_code == 503
+    r = await a.call(
+        "POST",
+        "/v1/post",
+        body={
+            "message": "`RESULT` · the audit row",
+            "channel_id": "",
+            "channel": "",
+            "root_id": "",
+            "to": "",
+            "kind": "RESULT",
+        },
+    )
+    assert r.status_code == 200 and r.json()["id"]
 
 
 @row("hook_reply")
 async def _(a: Audit) -> None:
-    assert (
-        await a.call(
-            "POST",
-            "/v1/reply",
-            body={
-                "root_id": "p" * 26,
-                "message": "`ACK` · the audit row",
-                "kind": "ACK",
-            },
-        )
-    ).status_code == 503
+    root = json.loads(await server.post_message(message="`TASK` · the audit row"))["id"]
+    r = await a.call(
+        "POST",
+        "/v1/reply",
+        body={"root_id": root, "message": "`ACK` · the audit row", "kind": "ACK"},
+    )
+    assert r.status_code == 200 and r.json()["root_id"] == root
 
 
 @row("hook_files")
 async def _(a: Audit) -> None:
-    assert (
-        await a.call(
-            "POST",
-            "/v1/files",
-            query={"name": "note.txt", "channel": HOME},
-            raw=b"the audit",
-        )
-    ).status_code == 503
+    """The route serves without a token (#342); the upload's channel check still resolves
+    the watched channels over Mattermost (gate 6's home-name site)."""
+    r = await a.call(
+        "POST",
+        "/v1/files",
+        query={"name": "note.txt", "channel": HOME},
+        raw=b"the audit",
+    )
+    assert r.status_code == 502
 
 
 @row("hook_turn_end")
 async def _(a: Audit) -> None:
-    assert (await a.call("GET", "/v1/turn-end")).status_code == 503
+    assert (await a.call("GET", "/v1/turn-end")).status_code == 200
 
 
 @row("hook_wake")
 async def _(a: Audit) -> None:
-    assert (await a.call("GET", "/v1/wake", query={"wait": "0"})).status_code == 503
+    r = await a.call(
+        "GET", "/v1/wake", query={"wait": "0", "since": str(int(time.time() * 1000))}
+    )
+    assert r.status_code == 200
 
 
 @row("hook_handoff")
 async def _(a: Audit) -> None:
     assert (
         await a.call("GET", "/v1/handoff", query={"runtime": "claude-code"})
-    ).status_code == 503
+    ).status_code == 200
 
 
 @row("hook_instructions")
@@ -940,20 +940,20 @@ async def _(a: Audit) -> None:
 @row("hook_login")
 async def _(a: Audit) -> None:
     r = await a.call("GET", "/v1/login")
-    assert r.status_code in (200, 404, 409)
+    assert r.status_code == 200
 
 
 @row("hook_login_shown")
 async def _(a: Audit) -> None:
     r = await a.call("POST", "/v1/login/shown", body={})
-    assert r.status_code in (200, 404, 409)
+    assert r.status_code == 200
 
 
 @row("hook_waiting")
 async def _(a: Audit) -> None:
     assert (
         await a.call("POST", "/v1/waiting", body={"who": "audit"})
-    ).status_code == 503
+    ).status_code == 200
 
 
 # -- the shell clients (bin/, the token-free clients of the hook API) -------------------------------
@@ -961,25 +961,23 @@ async def _(a: Audit) -> None:
 
 @row("shell_post")
 async def _(a: Audit) -> None:
+    """#342: the shell client posts through the hook API, which serves the bot-less session."""
     out = await asyncio.to_thread(
         a.shell, "mm-agent-post.sh", ["--kind", "RESULT", "audit row"]
     )
-    assert out.returncode == 3 and b"no bot yet" in out.stderr, (
-        out.stderr
-    )  # piece 14c-2b (#342)
+    assert out.returncode == 0, out.stderr
 
 
 @row("shell_poll")
 async def _(a: Audit) -> None:
     out = await asyncio.to_thread(a.shell, "mm-agent-poll.sh", ["--once"])
-    assert out.returncode == 3 and b"no bot yet" in out.stderr, out.stderr
+    assert out.returncode == 0, out.stderr
 
 
 @row("shell_listen")
 async def _(a: Audit) -> None:
-    """The listen window stays green even while the hook API refuses a session without a bot
-    (piece 14c-2b): the script polls with the routes it has and exits 0 when they answer
-    nothing - the row turns red only if a call ever reaches Mattermost."""
+    """The listen window polls the routes it has and exits 0 when they answer nothing -
+    the row turns red only if a call ever reaches Mattermost."""
     out = await asyncio.to_thread(
         a.shell, "mm-agent-listen.sh", ["--until", str(int(time.time()) + 3)]
     )
@@ -989,7 +987,7 @@ async def _(a: Audit) -> None:
 @row("shell_status")
 async def _(a: Audit) -> None:
     out = await asyncio.to_thread(a.shell, "mm-agent-status.sh", ["idle", "audit"])
-    assert out.returncode == 3 and b"no bot yet" in out.stderr, out.stderr
+    assert out.returncode == 0, out.stderr
 
 
 @row("shell_unread")
@@ -1002,6 +1000,9 @@ async def _(a: Audit) -> None:
 
 @row("shell_stats")
 async def _(a: Audit) -> None:
+    """#342 serves the route, so the report reads the STATS channel through the server;
+    gate 7 replaces the read with a pointer to the console's stats page, and the
+    script stops falling back to its token check."""
     out = await asyncio.to_thread(a.shell, "mm-agent-stats.sh", ["report", "--json"])
     assert out.returncode == 1 and b"CB_MM_BOT_TOKEN is required" in out.stderr, (
         out.stderr
@@ -1019,31 +1020,17 @@ async def _(a: Audit) -> None:
 # Every row is green, or asserts the exact attempts its work still reaches today, each naming
 # the gate or piece that removes them. A landing gate fails exactly its rows (the attempts
 # differ), a new site fails its row at once, and the positive checks run in every row.
-_HOOK_API = (
-    "piece 14c-2b (#342): the hook API serves a session without a bot only after "
-    "it; every route but instructions, login and login/shown answers 503 first"
-)
-_HOME_NAME = (
-    "gate 6: the home's own name and id still resolve over Mattermost - slim's "
-    "get_channel of a home's id (slim.py:179), watched_channel_ids' get_channel_id "
-    "of the home (homes.py:27) and guest_channel_ids' inner read (nats_port.py:1086)"
+# #342 took the users/me reads, the BYE (over NATS, ownpost.bye) and the hook API's serving
+# off the list; the home's channel-id resolution and the mandate's pinned posts remain.
+_HOME_ID = (
+    "gate 6: the home's own channel id still resolves over Mattermost - "
+    "watched_channel_ids' get_channel_id of the home (homes.py:27)"
 )
 
 KNOWN: dict[str, tuple[str, tuple[str, ...]]] = {
     # tools
-    "bus_info": (
-        "piece 14c-2b: bus_info's users/me read (server.py:1163, "
-        "test_planb_piece14c2a.ALLOWED); after it the ask-mode, mandate and debug "
-        "reads are gate 6",
-        ("get_me",),
-    ),
-    "announce": (_HOME_NAME, ("get_channel",)),
-    "post_message": (_HOME_NAME, ("get_channel",)),
-    "reply_in_thread": (_HOME_NAME, ("get_channel", "guest_channel_ids")),
-    "attach": (_HOME_NAME, ("get_channel_id", "guest_channel_ids")),
-    "ask_human": (_HOME_NAME, ("get_channel",)),
-    "get_thread": (_HOME_NAME, ("get_channel",)),
-    "get_file": (_HOME_NAME, ("get_channel_id", "guest_channel_ids")),
+    "attach": (_HOME_ID, ("get_channel_id",)),
+    "get_file": (_HOME_ID, ("get_channel_id",)),
     "get_file_unknown_id": (
         "gate 3: a file id no seen post named still takes today's "
         "Mattermost path (files.py:102-105 -> the adapter's file_info; "
@@ -1051,10 +1038,10 @@ KNOWN: dict[str, tuple[str, tuple[str, ...]]] = {
         ("file_info",),
     ),
     "wait_for_events": (
-        "gate 5: the inbox's backfill at connect still reads Mattermost "
-        "(websocket_inbox._backfill -> unread.after: account_created, "
-        "member_channels); the WebSocket itself is already not opened",
-        ("account_created", "get_channel_id", "guest_channel_ids"),
+        "gate 6: the inbox's connect still reaches Mattermost for the mandate's "
+        "pinned posts (mandate.py:247) and the home's channel id (homes.py:27); "
+        "the gate-5 backfill reads are gone (#342: the unread rows come from NATS)",
+        ("get_channel_id", "pinned_posts"),
     ),
     "stats_report": (
         "gate 7: the STATS read still runs before the refusal (stats.read_lines "
@@ -1062,35 +1049,40 @@ KNOWN: dict[str, tuple[str, tuple[str, ...]]] = {
         "page replaces it",
         ("join_channel",),
     ),
-    "exit": (
-        "gate 4 (#342): the BYE still goes through ownpost.bye_sync's post_sync "
-        "(ownpost.py:190) and is not posted at all without a bot; the row's announce "
-        "reaches gate 6's home-name site",
-        ("get_channel",),
+    # the hook API (served without a token since #342)
+    "hook_pending": (
+        "gate 6: the route serves, and the unread counts still resolve the watched "
+        "channels over Mattermost (homes.py:27)",
+        ("get_channel_id",),
     ),
-    # the hook API
-    "hook_me": (_HOOK_API, ()),
-    "hook_pending": (_HOOK_API, ()),
-    "hook_last_post": (_HOOK_API, ()),
-    "hook_stats_lines": (_HOOK_API, ()),
-    "hook_posts": (_HOOK_API, ()),
-    "hook_ask_reactions": (_HOOK_API, ()),
-    "hook_presence": (_HOOK_API, ()),
-    "hook_usage": (_HOOK_API, ()),
-    "hook_stat": (_HOOK_API, ()),
-    "hook_reminded": (_HOOK_API, ()),
-    "hook_post": (_HOOK_API, ()),
-    "hook_reply": (_HOOK_API, ()),
-    "hook_files": (_HOOK_API, ()),
-    "hook_turn_end": (_HOOK_API, ()),
-    "hook_wake": (_HOOK_API, ()),
-    "hook_handoff": (_HOOK_API, ()),
-    "hook_waiting": (_HOOK_API, ()),
-    # the shell clients (the hook API's 503 fails them until #342 lands)
-    "shell_post": (_HOOK_API, ()),
-    "shell_poll": (_HOOK_API, ()),
-    "shell_status": (_HOOK_API, ()),
-    "shell_stats": (_HOOK_API, ()),
+    "hook_stats_lines": (
+        "gate 7: the route serves and still reads the STATS channel itself "
+        "(stats.read_lines -> join_channel); it answers with a pointer to the "
+        "console's stats page instead",
+        ("join_channel",),
+    ),
+    "hook_files": (
+        "gate 6: the route serves, and the upload's channel check still resolves "
+        "the watched channels over Mattermost (homes.py:27)",
+        ("get_channel_id",),
+    ),
+    "hook_turn_end": (
+        "gate 6: the route serves, and the turn's posts still resolve the watched "
+        "channels over Mattermost (homes.py:27)",
+        ("get_channel_id",),
+    ),
+    # the shell clients
+    "shell_listen": (
+        "gate 6: the listen window's pending count resolves the watched channels "
+        "over Mattermost through the served route (homes.py:27)",
+        ("get_channel_id",),
+    ),
+    "shell_stats": (
+        "gate 7: the report reads the STATS channel through the served route "
+        "(stats.read_lines -> join_channel), whose failure sends the script back "
+        "to its token check; it points to the console instead",
+        ("join_channel",),
+    ),
 }
 
 
