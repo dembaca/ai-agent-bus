@@ -42,6 +42,39 @@ before 0.5.0 are described in the git history.
   the flip (14c-2c) follow. The docs no longer say the crown claim carries the bot's id:
   it is `{"v":1}` under the session's NATS name.
 
+### Changed
+
+- **The MCP server's entry point leaves `hosted.py`: plan B piece 14d, first part**
+  (#244, the keyless session RT-6.18; internal, no change of behaviour). The console
+  script `mattermost-ai-agent-bus-mcp` and `python -m mattermost_ai_agent_bus` now start
+  `entry.main` (`mcp/src/…/entry.py`): `--host` (the host process) and
+  `CB_BUS_MCP_ENDPOINT` set (the relay in the sandbox) go to `hosted.py` as before,
+  anything else is the plain stdio server, which no longer imports `hosted.py`; the
+  hook API's check of the OpenCode session moved into `hookapi.py`, and the no-relay
+  warning is read from `hosted.py` only in the host process. The cutover release
+  deletes `hosted.py`; `hosted.main` still works and hands all but `--host` to the new
+  entry. The console script's name is unchanged.
+
+- **The login approval at this machine only once a session holds no bot** (#198, RT-6.34,
+  ADR-014 item 14; plan B piece 14c-3). With a bot, nothing changes: the approval still
+  reaches the responsible human as a DM with an ask in the home, and a wrong person's
+  approval is still a DM. A session that decided to hold no bot (piece 14a, only after
+  piece 14c-2c's flip) has neither, since it could not post them, so its approval is
+  the machine's: the browser, the address and the code in the MCP log and the harness's
+  terminal line (Claude Code's `SessionStart` and Stop hooks, the OpenCode plugin, the pi
+  extension), also under corral, where the relay shows it and the host keeps it for the
+  line. Cursor and Codex have no hook and rest with the browser and the MCP log there; on
+  a machine without a desktop browser (SSH, no `DISPLAY`, a headless pi) the log alone
+  remains. The theft notices stay a DM. With nobody at the machine, a new login of a
+  bot-less session waits (the price the owner accepted, RISK-29).
+
+### Fixed
+
+- The bridge no longer panics at start (`assignment to entry in nil map`) when it runs
+  without the agents' own bots and with `CB_BRIDGE_REQ_PREFIX` set (seen in the lab on
+  0.105.0): piece 9's request handlers came back as a nil map without bots, and the
+  permission, history and file pieces were added to it. It is now an empty map.
+
 ### Docs
 
 - Plan B piece 14 becomes a cutover (the owner's decision of 2026-11-28, #244): the flip of the crown without a bot (14c-2c) and the removal of the host side (14d) in one release, every piece switched on in the lab first with a smoke test, the registrar one day as the way back, then the shutdown; the plan's last six gates (the measured acceptance, the console's signature check and the offline token's lifetime among them) give way to a cutover checklist after release 0.105.0 (`docs/plan-b-piece-14.md`, ADR-014 item 14).

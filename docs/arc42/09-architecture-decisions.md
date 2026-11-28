@@ -3717,7 +3717,7 @@ decided against it (Context).
    channel with test bots in the lab Mattermost. Runs beside the build and
    does not hold it up.
    Built in part (after 0.103.0, #151 step 4c): the fault-run rig
-   `testrig/` (`testrig/README.md`) runs two real MCP servers against a
+   `testrig/` (`testrig/README.md`) runs two real MCP servers (the plugin's entry point, `entry.py`) against a
    Mattermost stand-in, and with `bus-run --transport nats` with their home
    over NATS against a local nats-server whose static users carry the
    login service's rights. Faults on NATS: the server restarted (SIGKILL,
@@ -4073,7 +4073,9 @@ which each piece reads for itself.
   posts an ask in the home that points to the DM, and settles asks of
   earlier approvals at its start (`login_notice.py`, RT-6.34); the DM,
   the ask and their settling go with the end of registration (piece
-  14). The reason: the bridge sending these for a session that has no
+  14). Built in part with piece 14c-3: a session that decided to hold no bot
+  (piece 14a) has neither, its approval at this machine only; with a bot both
+  stay until the end of registration. The reason: the bridge sending these for a session that has no
   NATS credential yet would need an endpoint where it cannot tell who
   asks, so anyone who reaches it could have a person sent a login code
   of another client of the realm (device-code phishing, RISK-29). The
