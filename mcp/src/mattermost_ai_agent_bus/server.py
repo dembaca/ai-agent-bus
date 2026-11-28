@@ -321,7 +321,8 @@ def _open_asks() -> list[natsbus.OpenAsk]:
 
 
 # What this session's last HELLO stated (announce): model, task, branch, for the presence
-# of a NATS home (RT-6.37). Empty until it announces: the presence then states none of them.
+# of a NATS home (RT-6.37). Empty until this process announces; the presence then falls
+# back to what an earlier server of the session kept for this home (ownpost.hello_card), else none.
 _hello: dict[str, str] = {}
 
 
@@ -335,7 +336,7 @@ def _presence_card(home: str = "") -> natsbus.PresenceCard:
     me = stats.bot_id()
     # this process's announce, else the one a server before it kept in the same session
     # (a resumed session announces no more, #352)
-    hello = _hello or ownpost.hello_card(me)
+    hello = _hello or ownpost.hello_card(me, home)
     return natsbus.PresenceCard(harness=stats.harness(), model=hello.get("model"),
                                 task=hello.get("task"), branch=hello.get("branch"),
                                 asks=len(asks.waiting(me)) if me else None,

@@ -80,7 +80,8 @@ def record(uid: str, channel_id: str, post: Post) -> None:
         prev.get("HELLO", "") if prev.get("CHANNEL") == channel_id else "")
     lines = [f"CHANNEL={channel_id}", f"ID={post.id}", f"AT={post.create_at}",
              f"MSG={' '.join(message.split())[:_MSG_CHARS]}", f"HELLO={hello}"]
-    lines += [f"{k}={prev[k]}" for k in HELLO_KEYS.values() if prev.get(k)]
+    if not prev.get("CHANNEL") or prev.get("CHANNEL") == channel_id:  # another home's announce is not this one's
+        lines += [f"{k}={prev[k]}" for k in HELLO_KEYS.values() if prev.get(k)]
     p = path(uid)
     try:
         session_file.write_private(p, "\n".join(lines) + "\n")
@@ -110,9 +111,12 @@ def keep_hello(uid: str, **stated: str) -> None:
         log.info("announce data not remembered: %s", exc)
 
 
-def hello_card(uid: str) -> dict[str, str]:
-    """What the last announce of this session stated, {model, task, branch} as far as kept."""
+def hello_card(uid: str, home: str = "") -> dict[str, str]:
+    """What the last announce of this session stated, {model, task, branch} as far as kept;
+    none when the record is of another channel than `home` (an earlier session's, in another home)."""
     rec = read(uid)
+    if home and rec.get("CHANNEL") not in ("", None, home):
+        return {}
     return {name: rec[key] for name, key in HELLO_KEYS.items() if rec.get(key)}
 
 

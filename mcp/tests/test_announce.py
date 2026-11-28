@@ -216,3 +216,5 @@ async def test_a_restarted_server_states_the_kept_hello_before_any_announce(monk
     monkeypatch.setattr(server, "_hello", {})
     card = server._presence_card()
     assert (card.task, card.branch) == ("next", None)
+    # another home's server does not state the earlier home's task
+    assert server._presence_card("z" * 26).task is None
