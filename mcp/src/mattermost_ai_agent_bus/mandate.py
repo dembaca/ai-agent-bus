@@ -284,9 +284,11 @@ async def current(client: ChatPort, now: float | None = None,
               m.role, m.by, m.post, _iso(m.until_ms))
         return None, f"mandate post {m.post} expired at {_iso(m.until_ms)}"
     if m.source == SIGNED and now - got.at > STALE_PERIODS * REFRESH_SEC:
+        # Named by where the kept record was read (gate 6), not by the setting now.
+        signer = "the bridge" if m.origin == "bridge" else "the registrar"
         _note(("stale", m.post, str(got.at)), "mandate %s by %s: %s's record was not "
-              "read for %d min: none holds until it is", m.role, m.by, release.records_signer(), int((now - got.at) // 60))
-        return None, (f"{release.records_signer()}'s record was not read for "
+              "read for %d min: none holds until it is", m.role, m.by, signer, int((now - got.at) // 60))
+        return None, (f"{signer}'s record was not read for "
                       f"{int((now - got.at) // 60)} min: none holds until it is")
     return m, ""
 
