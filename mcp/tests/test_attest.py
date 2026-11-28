@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import io
 import json
 import logging
 import os
@@ -20,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fakes import BOT, FakeChat
 
-from mattermost_ai_agent_bus import a2a, attest, hosted, owners, server, session_file
+from mattermost_ai_agent_bus import a2a, attest, owners, server, session_file
 from mattermost_ai_agent_bus.client import MattermostAdapter, SessionInfo, post_of
 from mattermost_ai_agent_bus.model import NoAttestationEndpoint
 
@@ -425,14 +424,6 @@ def test_adopt_takes_the_attestation_from_the_session_file(monkeypatch, tmp_path
     session_file.write(SessionInfo(url="u", name="n", username="x", user_id=SELF, bot_token="t"),
                        "team", "agents")
     assert attest.ENV not in session_file.parse(session_file.session_file_path())
-
-
-def test_the_host_process_takes_the_attestation_and_the_keys():
-    """RT-6.18 start line: both are bus settings and reach the host process."""
-    tok = _mine()
-    line = json.dumps({"key": "k" * 64, "env": {attest.ENV: tok, "MM_REGISTRAR_KEYS": _x(_key())}})
-    _, env = hosted.read_start(io.BytesIO(line.encode() + b"\n"))
-    assert set(env) == {attest.ENV, "MM_REGISTRAR_KEYS"} and _digest(env[attest.ENV]) == _digest(tok)
 
 
 # --- bus_info and the HELLO card (steps 2, 4) --------------------------------------

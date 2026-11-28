@@ -5,6 +5,26 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+### Breaking
+
+- **corral's host process goes: plan B piece 14d, the MCP server's part** (#244, built
+  on `cutover/plan-b` for the cutover release; RT-6.18 step 15, RT-6.30, RT-6.32,
+  RT-6.34). The MCP server has no host process (`--host`), no relay
+  (`CB_BUS_MCP_ENDPOINT`), no login channel (`login_relay.py`, `login.start_relayed`),
+  no registration by the host process and no keeping of a host-handed bot, and no
+  self-update (`selfupdate.py`); `entry.py` runs the stdio server in the sandbox as
+  without corral, with its own NATS login. The release notice comes from the bridge's
+  signed record alone (`CB_RECORDS_URL`): the server no longer reads the host check's
+  `release.env` or starts the check, so without the setting there is none. A guard: a
+  server that finds the old corral host hooks' settings (the relay's endpoint,
+  `CB_BUS_UNAVAILABLE`, or a bot token inside a corral sandbox) says so in one line on
+  stderr and in `bus_info`'s warning, with the fix (remove the `mm-bus` entries under
+  `preStart` and `postEnd` in `~/.config/corral/config.yml`), serves as without corral
+  and drops the inherited token unused; `--host` exits 1 with the same advice. The MCP
+  instructions no longer speak of a host-held token or a host that kept the bus off
+  (the model-text hash changes for that). corral's hooks, the installer, the release
+  check and their tests go in the next step; nothing on a host is deleted.
+
 ### Added
 
 - **The session's identity without a bot: plan B piece 14c-2a** (#244, RT-6.6 step 13,

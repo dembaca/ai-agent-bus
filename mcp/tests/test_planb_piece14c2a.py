@@ -265,7 +265,6 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("hookapi.py", "_uid"): "the hook API without a token is piece 14c-2b",
     ("hookapi.py", "me"): "the hook API without a token is piece 14c-2b",
     ("hookapi.py", "wake"): "the hook API without a token is piece 14c-2b",
-    ("hosted.py", "_relay_dm"): "the permission relay's Mattermost DM",
     ("lease.py", "_crown_taken"): "the crown_taken post of Mattermost's election (no NATS home)",
     ("login_notice.py", "*"): "the login approval's DM and ask: piece 14c-3",
     ("nats_port.py", "_bot_id"): "the bot's own Mattermost id: none without a bot",

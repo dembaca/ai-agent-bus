@@ -85,7 +85,7 @@ KINDS = ("session", "autonomous")
 # Clock skew allowed between the registrar and this host, both ways: a claim
 # counts until exp + SKEW_SEC and from iat - SKEW_SEC.
 SKEW_SEC = 60
-# Longer is no attestation (the host process takes values up to 8192, hosted.py).
+# Longer is no attestation.
 MAX_LEN = 8192
 _SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
 _HANDLE = re.compile(r"[A-Za-z0-9._-]{1,64}")

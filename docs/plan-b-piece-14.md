@@ -59,12 +59,16 @@ today.
 coordinator's answers (bus post `n1:ai-agent-bus-dev:1363` and the reply after it):
 
 1. Before the cutover, with no behaviour change: the MCP entry point moves from
-   `hosted.main`, every harness's entry point today, to `server.py`.
+   `hosted.main`, every harness's entry point until then, to `entry.py` (#339, merged).
 2. The flip (14c-2c).
 3. The MCP server: the relay, `hosted.py`, `selfupdate.py`, the `release.env` part
    of `release.py`, and the `server.py` text. Plus a guard: with `CB_MM_BOT_TOKEN`,
    the relay's environment or `CB_BUS_UNAVAILABLE` set, the server says in one line
-   that old corral host hooks are active.
+   that old corral host hooks are active. **Built on `cutover/plan-b`**: also
+   `login_relay.py`, `login.start_relayed`, the host process's registration
+   (`nobot.host_decide`, `record_token`) and `keep_sync`; the guard is RT-6.18
+   step 15 (a token counts only inside a corral sandbox: outside one it is a bot
+   made by hand), fails soft and drops the inherited token.
 4. The shell: corral's hooks, the installer, the release check, the channel join,
    registration, and their tests.
 5. Docs, site, CHANGELOG and version.

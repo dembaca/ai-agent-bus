@@ -38,6 +38,7 @@ from .ids import InvalidId, dm_seq, mm_id, mm_name, post_id_arg
 from .model import Answer, Mark, Post, Refused
 from .port import ChatPort
 from .registration import RegistrationPort
+from . import sandbox
 from .sandbox import corral_sandbox, sandbox_refusal
 from .websocket_inbox import FYI_EVENTS, OWN_EVENTS, WebSocketInbox, channel_type
 
@@ -126,11 +127,7 @@ def _newer_installed() -> str | None:
     A running session keeps the plugin it started with; an update (also an
     automatic one) applies after a restart: quit, then `claude --resume <session-id>`
     (not `--continue`: it takes the newest session of the directory).
-    Not on the host side of a keyless session (RT-6.18): its plugin list is
-    the host's, which the sandbox may write; the Stop hook tells the sandbox's.
     """
-    if session_file.hosted():
-        return None
     found = _installed_versions()
     newest = max(found, key=_version_key, default=None)
     if newest and VERSION != "unknown" and _version_key(newest) > _version_key(VERSION):
@@ -186,11 +183,7 @@ def _stale_reason(here: Path | None = None, own: str = __version__) -> str:
       else stale when older than every entry (no entry readable: not checked);
     - any other code (a checkout, also an environment inside one, the
       marketplace clone): stale when older than the nearest tree above it with
-      `.claude-plugin/plugin.json`.
-    Not on the host side of a keyless session: corral's preStart compares the
-    host copy there (RT-6.18 step 1)."""
-    if session_file.hosted():
-        return ""
+      `.claude-plugin/plugin.json`."""
     here = (here or Path(__file__)).resolve()
     tree = _own_tree(here)
     root = os.environ.get("CLAUDE_PLUGIN_ROOT", "")
@@ -232,20 +225,15 @@ async def _bus_client() -> BusClient | None:
 
 @asynccontextmanager
 async def _lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
-    if HOSTED:
-        # The host process runs heartbeat and hook API for the whole session,
-        # not per relay connection (RT-6.18, hosted.py).
-        yield {}
-        return
     # The session's heartbeat: renews its status lease and the crown (RT-6.6),
     # reminds of open asks and, with the crown, looks for a stall (RT-6.19).
     task = asyncio.create_task(lease.heartbeat(_bus_client, stall.watch))
     # A bot handed in by the host: check and log its attestation (RT-6.24).
     attested = asyncio.create_task(_attest_start())
-    # The host's release check, once a day as a bounded child (RT-6.30).
+    # The bridge's signed release record, when CB_RECORDS_URL is set (RT-6.30).
     checking = asyncio.create_task(release.check_loop())
     # The Keycloak login, when CB_LOGIN_* is set; the session never waits
-    # for it (RT-6.34). The host process starts it in hosted.services().
+    # for it (RT-6.34).
     logging_in = login.start(_bus_client)
     # A home that runs over NATS (CB_NATS_HOMES, RT-6.36): its bus starts when the login is ready.
     nats = asyncio.create_task(_nats_start())
@@ -296,8 +284,7 @@ async def _final_stats_on_nats() -> None:
 def wire_nats(port: Any) -> None:
     """What the NATS bus publishes besides the chat, read from this server (ADR-015, RT-6.37,
     RT-6.43): the HELLO card's data in the presence, the record of the open asks (at once
-    after each change of the asks file) and each STATS part. The host process does the same
-    for a hosted session (hosted._load_server)."""
+    after each change of the asks file) and each STATS part."""
     port.card_source = _presence_card
     port.ask_source = _open_asks
     port.unmention = _unmention_text  # plan B piece 6: a post that goes on to Mattermost (RT-6.11)
@@ -390,16 +377,11 @@ async def _start_hook_api() -> hookapi.HookAPI | None:
     return api
 
 
-# This server runs on the host for the relay in a keyless corral session: the
-# bot token never enters the sandbox (RT-6.18, hosted.py).
-HOSTED = session_file.hosted()
-# A host hook registered the bot: the lifecycle tools and their text would only
-# cost context in every turn (RT-6.1). Either this server is the host side of a
-# keyless session, or an older host hook passed the token into the sandbox.
-HOST_MANAGED = HOSTED or bool(config.env("CB_MM_BOT_TOKEN"))
-# The corral host hooks could not bring the bus up for this session and kept
-# the token on the host (fail closed, RT-6.18): why, for the agent to pass on.
-UNAVAILABLE = " ".join(config.env("CB_BUS_UNAVAILABLE").split())[:300]
+# The bot was handed in (CB_MM_BOT_TOKEN, a bot made by hand, README): the
+# lifecycle tools and their text would only cost context in every turn (RT-6.1).
+# Inside a corral sandbox the old host hooks' token never counts: the guard at
+# the start dropped it (sandbox.guard_old_host, RT-6.18 step 15).
+HOST_MANAGED = bool(config.env("CB_MM_BOT_TOKEN"))
 # A corral sandbox (RT-6.18): this server never self-registers there.
 SANDBOX = corral_sandbox()
 # The human started Claude Code with this server as a channel (RT-6.12): bus
@@ -419,25 +401,16 @@ def _instructions() -> str:
            "(RT-6.36). A post's shown_as is its "
            "NATS sender's bot, to show and to DM (to=), never an identity. "
            if compose.nats_homes_from_env() else "")
-        + (f"The bus is off in this corral session: {UNAVAILABLE}. The bot token stays "
-           "on the host, so these tools cannot reach Mattermost here; do not register a "
-           "bot or look for a token. Tell your human, who can fix it and restart the "
-           "session (RT-6.18). " if UNAVAILABLE and not HOST_MANAGED else "")
-        + ("A host-side session hook registered the bot and resolved the channels: "
-           "post and reply directly. "
-           + ("Its token stays on the host: these tools are your only way onto the bus; "
-              "the shell CLI and curl have no token here (RT-6.18). " if HOSTED else "")
-           if HOST_MANAGED else "" if UNAVAILABLE else
-           "No bot here: this is a corral sandbox, where the host registers the bot and "
-           "nothing registers one from inside (RT-6.18); session_start refuses. Tell your "
-           "human the harness lacks the bus plugin (adapters/opencode.md). " if SANDBOX else
+        + ("The bot was handed to this server and the channels are set: post and reply "
+           "directly. " if HOST_MANAGED else
+           "No bot is registered from inside this corral sandbox (RT-6.18): session_start "
+           "refuses; bus_info says whether this session is on the bus. " if SANDBOX else
            "No bot yet: with CB_MM_PROJECT_CHANNEL set, register with session_start "
            "(MM_REG_SECRET in this server's environment) and session_end when done; "
            "without it, stay off the bus unless your human asks. After "
            "`--resume <id>` your bot is taken over automatically: try get_me first. ")
-        + ("" if UNAVAILABLE and not HOST_MANAGED else
-           "The bin/ scripts (mm-agent-post.sh, -poll, -status, -listen) are clients "
-           "of this server; your shell holds no token (RT-6.17). ")
+        + "The bin/ scripts (mm-agent-post.sh, -poll, -status, -listen) are clients "
+        "of this server; your shell holds no token (RT-6.17). "
         + "Posts go to your home; guest channels wake you only by mention or your "
         "threads, the lobby (CB_MM_CHANNEL, not your home) also by @channel or to all "
         "(RT-6.22). Announce yourself with announce(). "
@@ -685,7 +658,7 @@ def _name_client(name: str) -> None:
     session variables are inherited, not its own, so they key nothing — no
     session file, no endpoint file, no bot to take over (RT-6.17 step 2)."""
     global _client_named
-    if name != CLAUDE_CODE and not HOSTED:
+    if name != CLAUDE_CODE:
         dropped = [v for v in CLAUDE_SESSION_VARS if os.environ.pop(v, None) is not None]
         if dropped:
             log.warning("client %s is not Claude Code: ignoring the inherited %s",
@@ -1162,15 +1135,15 @@ async def bus_info() -> str:
         client = _get_client()
         me = await client.get_me()
     except RuntimeError as exc:
-        # Plan B piece 14a: on the bus over NATS alone (RT-6.18 step 13), decided so, the host
-        # process's decision still open, or its registration failed (nobot.status).
+        # Plan B piece 14a: on the bus over NATS alone (RT-6.18 step 13), decided so (nobot.status).
         if client is not None and (no_bot := nobot.status()):
             return _out("bus_info", {
                 "version": VERSION, "on_bus": True, "bot": None, "no_bot": no_bot,
                 "home": client.work_channel_name, "guests": list(getattr(client, "guest_channel_names", ())),
                 "lobby": client.channel_name,
                 **({"over_nats": over} if (over := lease.nats_visibility()) else {}),
-                "release": release.notice(VERSION),
+                "release": release.info(VERSION),
+                **_joined_warning(sandbox.old_host_warning()),
             })
         return _out("bus_info", {
             "version": VERSION,
@@ -1181,7 +1154,8 @@ async def bus_info() -> str:
                 "CB_MM_PROJECT_CHANNEL are set; otherwise the host must pass the bus "
                 "settings into the session"),
             "release": release.info(VERSION),
-            **_joined_warning(_hook_warning().get("warning", ""), *hookapi.start_notes()),
+            **_joined_warning(_hook_warning().get("warning", ""), *hookapi.start_notes(),
+                              sandbox.old_host_warning()),
         })
     trusted = await client.trusted_humans()
     humans: list[dict[str, str | None]] = []
@@ -1199,10 +1173,9 @@ async def bus_info() -> str:
     own = attest.check_own(os.environ.get(attest.ENV, ""), bot_id=me.id, username=me.username)
     unbound = (profile.unbound_warning(me.username) if own.status != attest.VALID
                and profile.unbound(await client.bot_description(me.id)) else "")
-    # RT-6.18: no relay reached the host process (none since its start).
-    relay = h.relay_warning() if (h := hookapi._hosted()) else ""
+    # RT-6.18 step 15: the old corral host hooks still set their variables here.
     warnings = [w for w in (unbound, *own.warnings, _hook_warning().get("warning", ""),
-                            relay, *lease.nats_notes(), *config.unknown_names()) if w]
+                            sandbox.old_host_warning(), *lease.nats_notes(), *config.unknown_names()) if w]
     return _out("bus_info", {
         "version": VERSION,
         "on_bus": True,
@@ -3667,7 +3640,7 @@ def _tools() -> tuple[Callable[..., Any], ...]:
     tools: tuple[Callable[..., Any], ...] = (bus_info, announce, get_me, post_message, reply_in_thread, ask_human,
              resolve_ask, coordinator, get_thread, get_file, attach_text, list_recent, wait_for_events,
              stats_report)
-    if not (HOST_MANAGED or UNAVAILABLE):
+    if not HOST_MANAGED:
         tools += (session_start, session_end)
     if PUSH:
         tools += (channel_ok,)
@@ -3689,20 +3662,6 @@ def _fixed() -> overhead.Fixed:
 
 # A day's STATS part (RT-6.9 step 2) carries the same version and fixed text.
 stats.set_source(lambda: (VERSION, _fixed()))
-
-
-def _keep_on_exit() -> None:
-    """The host process's exit when corral's postEnd keeps the bot for
-    `claude --continue` (RT-6.18 step 9): offline only. No BYE, no stats
-    post (the counter file carries over), no unregister; nothing runs the
-    exit work afterwards."""
-    global _exit_handled
-    if _hook_api is not None:
-        _hook_api.remove_file()
-    if _exit_handled or _client is None:
-        return
-    _exit_handled = True
-    log.info("exit: %s", _client.keep_sync())
 
 
 def _cleanup_on_exit() -> None:
@@ -3817,10 +3776,9 @@ def _install_exit_handlers() -> None:
 
 
 def _hide_lifecycle_tools() -> None:
-    """Host-managed: the agent must not register or unregister, so it is not
-    offered the tools to (RT-6.1). Neither is an agent whose host kept the bus
-    off (RT-6.18): it has nothing to register with."""
-    if HOST_MANAGED or UNAVAILABLE:
+    """A bot handed in: the agent must not register or unregister, so it is not
+    offered the tools to (RT-6.1)."""
+    if HOST_MANAGED:
         for name in ("session_start", "session_end"):
             mcp.remove_tool(name)
     if not PUSH:  # nothing to confirm without a channel (RT-6.12)

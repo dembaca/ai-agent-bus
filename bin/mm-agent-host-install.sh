@@ -640,7 +640,7 @@ unset "${!GIT_@}"
 # What every release tree has; a source without it is no ai-agent-bus.
 REQUIRED=(adapters/corral/10-mm-session-start.sh adapters/corral/90-mm-session-stop.sh
           bin/mm-agent-lib.sh bin/mm-agent-symbols.sh .claude-plugin/plugin.json mcp/pyproject.toml mcp/uv.lock
-          mcp/src/mattermost_ai_agent_bus/hosted.py)
+          mcp/src/mattermost_ai_agent_bus/entry.py)
 # What is installed; mcp/README.md, the skill and the harness plugins when the
 # source has them: the OpenCode plugin (opencode/, RT-6.20) and the pi
 # extension (pi/, RT-6.27), which a sandbox loads read-only from here, so no

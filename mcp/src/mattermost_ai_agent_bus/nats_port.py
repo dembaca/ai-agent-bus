@@ -612,7 +612,7 @@ class NatsPort:
         self._approved: OrderedDict[tuple[str, ...], float] = OrderedDict()
         self._watch: asyncio.Task[None] | None = None
         # The HELLO card's data the presence carries (RT-6.37, ADR-015); the MCP server sets
-        # it (a hosted one maybe after start), read at every presence the bus sends. None:
+        # it, read at every presence the bus sends. None:
         # no card's data. Called with the home's channel id (home_id), so that the last post
         # it states is one in the home (RT-6.37 step 6).
         self.card_source: Callable[[str], natsbus.PresenceCard | None] | None = None

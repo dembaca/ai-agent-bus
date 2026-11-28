@@ -482,13 +482,6 @@ class FakeRegistrar:
         self.session, self.kept = self.kept, None
         return self.session
 
-    def keep_sync(self) -> str:
-        self.calls.append("keep_sync")
-        if self.session is None:
-            return "no session"
-        self.session = None
-        return "kept the bot for claude --continue (offline)"
-
     def shutdown_sync(self) -> str:
         self.calls.append("shutdown_sync")
         if self.session is None:
@@ -561,9 +554,6 @@ class FakeBus(FakeChat):
 
     def adopt_sync(self) -> SessionInfo | None:
         return self.registrar.adopt_sync()
-
-    def keep_sync(self) -> str:
-        return self.registrar.keep_sync()
 
     def shutdown_sync(self) -> str:
         return self.registrar.shutdown_sync()

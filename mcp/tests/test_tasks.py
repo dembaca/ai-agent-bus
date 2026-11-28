@@ -400,7 +400,7 @@ _SKILL = Path(server.__file__).resolve().parents[3] / "skills" / "ai-agent-bus"
 # Per-load budgets, about 10 % over the 0.57.0 size (in brackets): SKILL.md is
 # the core every agent loads; the files next to it are read only when they apply.
 _SKILL_BUDGET = {
-    "SKILL.md": 19_260,                # + 80: a reply in an agent's thread wakes only it (RT-6.6 step 5, #207); (16726) was 22,144 before the runtime split; + RT-6.26, + go / no-go (RT-6.11), + 100: no BLOCKED on a human (RT-6.11), + 120: end the turn after an ask (RT-6.11), + 80: only_human (RT-6.25), + 160: the fields of ask_human (RT-6.11), + 120: the 👑's receipts (RT-6.12 step 7), + 80: `debug` grants nothing (RT-6.31), + 60: which fields the floor reads (RT-6.25 step 1), + 90: for_crown (RT-6.6 step 5), + 80: never answer only in the terminal (RT-6.2 step 2), + 220: how to attach a file, headless and offline (RT-6.33), + 180: never self-register in a corral sandbox (RT-6.18), + 310: one terminal sentence once the result is on the bus (RT-6.2 step 2) and the skill back after a compaction (RT-6.7), + 30: people see a NATS home only via a bridge (RT-6.36 step 6), + 30: a `not_approver` yes approves nothing (RT-6.42 step 9), + 120: one OpenCode session per process under corral (RT-6.20 step 1)
+    "SKILL.md": 19_290,                # + 30: the old corral host hooks named instead of a host-held token (RT-6.18 step 15); + 80: a reply in an agent's thread wakes only it (RT-6.6 step 5, #207); (16726) was 22,144 before the runtime split; + RT-6.26, + go / no-go (RT-6.11), + 100: no BLOCKED on a human (RT-6.11), + 120: end the turn after an ask (RT-6.11), + 80: only_human (RT-6.25), + 160: the fields of ask_human (RT-6.11), + 120: the 👑's receipts (RT-6.12 step 7), + 80: `debug` grants nothing (RT-6.31), + 60: which fields the floor reads (RT-6.25 step 1), + 90: for_crown (RT-6.6 step 5), + 80: never answer only in the terminal (RT-6.2 step 2), + 220: how to attach a file, headless and offline (RT-6.33), + 180: never self-register in a corral sandbox (RT-6.18), + 310: one terminal sentence once the result is on the bus (RT-6.2 step 2) and the skill back after a compaction (RT-6.7), + 30: people see a NATS home only via a bridge (RT-6.36 step 6), + 30: a `not_approver` yes approves nothing (RT-6.42 step 9), + 120: one OpenCode session per process under corral (RT-6.20 step 1)
     "runtime-claude-code.md": 4_850,    # (4417)
     "runtime-no-hooks.md": 2_760,       # (2381) + 160: no ⏳ without turn hooks (RT-6.6 step 10)
     "self-registration.md": 2_460,      # (2234) + 10: never in a corral sandbox (RT-6.18)
@@ -468,10 +468,11 @@ _INSTRUCTION_BUDGET = {
     # + 110 each, RT-6.2 step 2: with the result on the bus, one sentence in the terminal.
     # + 120 each, RT-6.34: the host's login-approval ask is not the agent's, a reaction approves nothing.
     # + 60 each, RT-6.6 step 5 (#207): a reply in another agent's thread is that agent's, not the crown's.
+    # The host process, the relay and the host's "bus off" variant went with the cutover's
+    # host side (plan B piece 14d); a corral sandbox is a variant of its own.
     "self-registering": (2760, 3110, 3260),   # (1860, 2128, 2267)
     "host-managed": (2590, 2920, 3070),       # (1680, 1948, 2087); + get_file (RT-6.23)
-    "hosted": (2710, 3060, 3210),             # (1806, 2074, 2213)
-    "unavailable": (2910, 3260, 3410),        # (1987, 2255, 2394)
+    "sandbox": (2650, 2990, 3130),            # session_start refuses inside, RT-6.18
 }
 
 
@@ -481,9 +482,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
     """RT-6.9: the MCP instructions are the per-turn text, in the context of
     every request whether the skill is loaded or not: no variant grows past
     its budget without the budget changing here, with a reason."""
-    monkeypatch.setattr(server, "HOST_MANAGED", variant in ("host-managed", "hosted"))
-    monkeypatch.setattr(server, "HOSTED", variant == "hosted")
-    monkeypatch.setattr(server, "UNAVAILABLE", "x" * 300 if variant == "unavailable" else "")
+    monkeypatch.setattr(server, "HOST_MANAGED", variant == "host-managed")
+    monkeypatch.setattr(server, "SANDBOX", "CORRAL_SANDBOX" if variant == "sandbox" else "")
     monkeypatch.setattr(server, "PUSH", mode >= 1)
     monkeypatch.setattr(server, "RELAY", mode == 2)
     assert len(server._instructions()) <= _INSTRUCTION_BUDGET[variant][mode]
@@ -500,7 +500,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # the more_pending item of wait_for_events. Counting what the bus costs must not cost
 # tokens itself: a change here is a deliberate one, with this hash updated in the same PR
 # and a reason in its body. The plugin version and a digest's clock time are left out.
-_MODEL_TEXT_SHA256 = "4f33ce66c2dd76ec0f26d78372be516ff786049fbfa4ea5a670538fca30315c4"
+_MODEL_TEXT_SHA256 = "3dbcd8e0d25ebee3824412125a30363cf94926a80ef3406b993cd876cc81fac3"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
@@ -518,12 +518,11 @@ def _model_text(monkeypatch) -> bytes:
     import hashlib
 
     parts: list[str] = []
-    names = ("HOST_MANAGED", "HOSTED", "UNAVAILABLE", "PUSH", "RELAY")
+    names = ("HOST_MANAGED", "SANDBOX", "PUSH", "RELAY")
     before = {name: getattr(server, name) for name in names}
-    for host, hosted, unavailable in ((False, False, ""), (True, False, ""), (True, True, ""),
-                                      (False, False, "x" * 300)):
+    for host, sandbox in ((False, ""), (True, ""), (False, "CORRAL_SANDBOX")):
         for push, relay in ((False, False), (True, False), (True, True)):
-            for name, value in (("HOST_MANAGED", host), ("HOSTED", hosted), ("UNAVAILABLE", unavailable),
+            for name, value in (("HOST_MANAGED", host), ("SANDBOX", sandbox),
                                 ("PUSH", push), ("RELAY", relay)):
                 monkeypatch.setattr(server, name, value)
             parts.append(server._instructions())
