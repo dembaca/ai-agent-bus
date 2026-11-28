@@ -827,7 +827,8 @@ class MattermostAdapter:
         `GET …/modes/<id>` → `{"record": "<JWS>"}`, None on 404. No
         Authorization header (the bot's token never goes there), 5 s, at
         most MODE_RECORD_MAX bytes; anything else raises."""
-        return await self._registrar_record(self.modes_url(channel_id), name="ask mode record")
+        return await self._registrar_record(self.modes_url(channel_id), name="ask mode record",
+                                            signer=release.records_signer())
 
     async def mandate_record(self, channel_id: str) -> str | None:
         """The registrar's signed mandate record of a home (RT-6.26 step 8):
@@ -837,7 +838,8 @@ class MattermostAdapter:
         in front of it) raises NoMandateEndpoint, so that a rollout never reads
         it as `off`."""
         return await self._registrar_record(self.mandates_url(channel_id),
-                                            name="mandate", none_error=NO_MANDATE_ERROR)
+                                            name="mandate", none_error=NO_MANDATE_ERROR,
+                                            signer=release.records_signer())
 
     def debug_url(self, channel_id: str) -> str:
         """Where a home's debug setting is published (RT-6.31 step 2), found
@@ -851,11 +853,15 @@ class MattermostAdapter:
         404 (a registrar before 0.8.0, a proxy) raises NoDebugEndpoint."""
         return await self._registrar_record(self.debug_url(channel_id), name="debug",
                                             none_error=NO_DEBUG_ERROR, missing=NoDebugEndpoint,
-                                            exact=True)
+                                            exact=True, signer=release.records_signer())
 
     async def _registrar_record(self, url: str, *, name: str, none_error: str = "",
                                 missing: type[ValueError] = NoMandateEndpoint,
-                                exact: bool = False) -> str | None:
+                                exact: bool = False, signer: str = "the registrar") -> str | None:
+        """GET one signed record from `url`. `signer` names who serves it in the
+        errors: the registrar (the attestation always, the home's records without
+        CB_RECORDS_URL) or the bridge (plan B gate 6)."""
+        who = signer.removeprefix("the ")
         out = bytearray()
         async with self._http().stream("GET", url, timeout=5.0,
                                        headers={"Accept": "application/json"}) as resp:
@@ -865,11 +871,10 @@ class MattermostAdapter:
                     async for chunk in resp.aiter_bytes():
                         body += chunk
                         if len(body) > MODE_RECORD_MAX:
-                            raise missing(f"{release.records_signer().removeprefix('the ')} has no {name} "
-                                          "endpoint: its 404 is too long")
+                            raise missing(f"{who} has no {name} endpoint: its 404 is too long")
                 if none_error and (_error_of(bytes(body)) != none_error
                                    or (exact and _json_object(bytes(body)) != {"error": none_error})):
-                    raise missing(f"{release.records_signer().removeprefix('the ')} has no {name} endpoint")
+                    raise missing(f"{who} has no {name} endpoint")
                 return None
             resp.raise_for_status()
             async for chunk in resp.aiter_bytes():
@@ -879,7 +884,7 @@ class MattermostAdapter:
         data = json.loads(out.decode("utf-8"))
         record = data.get("record") if isinstance(data, dict) else None
         if not isinstance(record, str) or not record:
-            raise ValueError(f"{release.records_signer()}'s answer holds no record")
+            raise ValueError(f"{signer}'s answer holds no record")
         return record
 
 
