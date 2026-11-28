@@ -408,7 +408,7 @@ class Console:
                 headers=API_HEADERS)
         if path == "/v1/fleet":
             return self._stream(self._session_token(headers))
-        if path in ("/v1/asks", "/v1/stats", "/v1/agent-stats"):
+        if path in ("/v1/asks", "/v1/notices", "/v1/stats", "/v1/agent-stats"):
             if self._operator(headers) is None:
                 return _unauthorized()
             # RT-6.43 steps 6 and 8, #201: read-only, from the agents' own records
@@ -420,7 +420,9 @@ class Console:
             if path == "/v1/stats" and span not in stats_view.RANGES:
                 return httpd.Response.text("range: one of " + ", ".join(stats_view.RANGES), 400)
             # the year's counting runs in a worker thread (100k lines take seconds)
+            # /v1/notices: the theft notices about the operator's own anchor only (RT-6.34)
             payload = (view.asks() if path == "/v1/asks"
+                       else view.notices() if path == "/v1/notices"
                        else await view.stats.reports_async(span) if path == "/v1/stats"
                        else view.agent_stats())
             return httpd.Response.json(payload, headers=API_HEADERS)

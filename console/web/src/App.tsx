@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type {
-  AgentCard, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, GroupsAnswer, Operator,
+  AgentCard, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, GroupsAnswer, Operator, TheftNotice,
 } from "./api/types"
 import { AGENT_STATES } from "./api/types"
 import { Unavailable } from "./api/http"
@@ -8,6 +8,7 @@ import { TopBar, type View } from "./ui/TopBar"
 import { Footer } from "./ui/Footer"
 import { AgentList } from "./ui/AgentList"
 import { Asks } from "./ui/Asks"
+import { Notices } from "./ui/Notices"
 import { Detail } from "./ui/Detail"
 import { ThreadDrawer } from "./ui/ThreadDrawer"
 import { loadReads, saveReads, type Reads } from "./reads"
@@ -40,6 +41,8 @@ const SYNC_GIVE_UP_MS = 120_000
 export function App({ api }: { api: ConsoleApi }) {
   const [cards, setCards] = useState<AgentCard[]>([])
   const [asks, setAsks] = useState<Ask[]>([])
+  // The theft notices about the operator's own login key (RT-6.34), read with the asks.
+  const [notices, setNotices] = useState<TheftNotice[]>([])
   /** The fleet stream's first snapshot came: the cards are the whole fleet. */
   const [fleetSeen, setFleetSeen] = useState(false)
   const [me, setMe] = useState<Operator | null>(null)
@@ -139,6 +142,16 @@ export function App({ api }: { api: ConsoleApi }) {
     const timer = setInterval(loadAsks, 30_000)
     return () => { clearInterval(timer) }
   }, [loadAsks])
+  const loadNotices = useCallback(async () => {
+    try {
+      setNotices(await api.notices())
+    } catch { /* none shown until the next read; an older server has no /v1/notices */ }
+  }, [api])
+  useEffect(() => {
+    void loadNotices()
+    const timer = setInterval(loadNotices, 30_000)
+    return () => { clearInterval(timer) }
+  }, [loadNotices])
   // The per-agent numbers (#201, `GET /v1/agent-stats`): rows of own or
   // trusted agents only, read every 30 s like the asks; null until the first
   // answer, so a cell says "not read yet" rather than "another owner's".
@@ -349,6 +362,7 @@ export function App({ api }: { api: ConsoleApi }) {
                 </div>
               </div>
             )}
+            {view === "asks" && <Notices notices={notices} />}
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}
               onThread={(row) => setThreadAsk(row.id)} />}
             {view === "stats" && <Stats api={api} onFail={fail} range={prefs.range} onRange={(range) => setPrefs({ range })} />}

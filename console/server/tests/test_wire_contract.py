@@ -312,3 +312,17 @@ def test_the_no_row_sentence_is_quoted_word_for_word() -> None:
     for doc in ("console/web/README.md", "CHANGELOG.md", "docs/arc42/09-architecture-decisions.md"):
         text = " ".join((root / doc).read_text().split())
         assert said in text, doc
+
+
+def test_the_theft_notice_row_the_fixture_states() -> None:
+    """RT-6.34, the ADR-015 addition: one row of /v1/notices, from the record the login service
+    publishes (`theft.go`'s shape, read by `natsbus.decode_notice`), for the operator's own anchor."""
+    from console_server.fleet import Fleet
+    f = Fleet(presence_subject="presence")
+    want = FIXTURE["notice"]
+    rec = {"v": 1, "kind": want["kind"], "verdict": want["verdict"],
+           "sid": "a1b2c3d4-0000-4000-8000-000000000000", "network": "203.0.113.0/24",
+           "agent": want["agent"], "iat": want["at"] // 1000, "exp": want["exp"] // 1000}
+    assert f.on_delivery(f"presence.notice.{owner_token('dembaca')}.{want['verdict']}.v1",
+                         json.dumps(rec).encode(), ack(1, 1, want["at"] / 1000 + 10), "PRESENCE", "console")
+    assert f.notices(owner_token("dembaca")) == [want]
