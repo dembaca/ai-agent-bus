@@ -175,6 +175,13 @@ Gates 16 to 21 are dropped (the cutover above); the checklist below the table ta
 
 The issues behind the dropped gates stay open; none of them holds the cutover back.
 
+**Gate 6's switch-over order.** The slash commands (`/agent-ask-mode`,
+`/agent-mandate`, `/agent-debug`) reach the bridge first, and its records are current,
+before any session sets `CB_RECORDS_URL`. The registrar and the bridge sign with the same
+pinned keys, so a session cannot tell an old registrar-era record the bridge still serves
+from a fresh one. The mandate's "newer than the kept one" check lives in the process's
+memory only, so a restarted session takes whatever the bridge serves.
+
 ### The cutover checklist, in order
 
 - **(a) The conditions from #244 fixed** (14c-1b, #337, merged in 0.105.0, so they hold
