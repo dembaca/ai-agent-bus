@@ -76,7 +76,9 @@ def test_stats_report_reads_the_channel_with_the_bots_session(monkeypatch):
 # the instructions (+6) and the tool docs (+15) are longer by their prefix.
 # #207: + 62 for the instructions' line that a trusted human's reply in an
 # agent's thread is that agent's, not the crown's (RT-6.6 step 5).
-STATIC_BOUND = 13_400
+# RT-6.34: + 100 for the instructions' line that a 'Bus warning' about a copied login key is the
+# human's and no task (13,478 measured with push, trusted humans and a NATS home).
+STATIC_BOUND = 13_500
 
 
 def static_text_in(env_overrides: dict[str, str]) -> int:
