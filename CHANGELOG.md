@@ -23,6 +23,7 @@ before 0.5.0 are described in the git history.
 
 ### Changed
 
+<<<<<<< HEAD
 - **A resumed session states its model, task and branch again; the console shows version
   and context** (#352, RT-6.37 step 6). The MCP server keeps what the last `announce`
   stated in the session's `last-<key>.env` and states it in its presence from its next
@@ -30,6 +31,19 @@ before 0.5.0 are described in the git history.
   shows "model n/a" for a resumed Claude Code session. The console server reads the
   agent's version and context from the presence's existing `release` and `usage` fields
   instead of leaving them empty.
+=======
+- **The MCP server's entry point leaves `hosted.py`: plan B piece 14d, first part**
+  (#244, the keyless session RT-6.18; internal, no change of behaviour). The console
+  script `mattermost-ai-agent-bus-mcp` and `python -m mattermost_ai_agent_bus` now start
+  `entry.main` (`mcp/src/…/entry.py`): `--host` (the host process) and
+  `CB_BUS_MCP_ENDPOINT` set (the relay in the sandbox) go to `hosted.py` as before,
+  anything else is the plain stdio server, which no longer imports `hosted.py`; the
+  hook API's check of the OpenCode session moved into `hookapi.py`, and the no-relay
+  warning is read from `hosted.py` only in the host process. The cutover release
+  deletes `hosted.py`; `hosted.main` still works and hands all but `--host` to the new
+  entry. The console script's name is unchanged.
+
+>>>>>>> 703aca3b69a651f8b775a978250d42ed360bc1d3
 - **The login approval at this machine only once a session holds no bot** (#198, RT-6.34,
   ADR-014 item 14; plan B piece 14c-3). With a bot, nothing changes: the approval still
   reaches the responsible human as a DM with an ask in the home, and a wrong person's
