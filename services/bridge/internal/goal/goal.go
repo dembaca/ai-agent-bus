@@ -1,0 +1,351 @@
+// Package goal answers the goal request (RT-6.46): the crown holder of a home
+// the bridge serves posts the record of that home's goals on
+// <req>.goal.<agent>, and the bridge stores it on <goals>.<home>.v1, the
+// stream GOALS.
+//
+// The bridge is the only writer of a goal record. An agent's credential has no
+// right on the goals prefix: the record belongs to the home, not to the agent
+// that wrote it, so the subject cannot end with a writer's name, and the one
+// place that already reads the crown claims for a write - the header line - is
+// the one that checks this write too. Without it, every reader (the console,
+// an agent's server) would have to decide afresh whether the writer held the
+// crown at that time, and the claims keep no history to answer that (RT-6.38).
+//
+// A record is a full snapshot: the newest message on a home's subject is the
+// home's state, the older ones are the trend the console draws. Nothing is
+// measured - the percent and the end are the coordinator's estimate and say
+// which agent made them and when (RT-6.46 step 3).
+package goal
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/nats-io/nats.go"
+
+	"github.com/dembaca/ai-agent-bus/services/bridge/internal/presence"
+	"github.com/dembaca/ai-agent-bus/services/bridge/internal/requests"
+)
+
+const (
+	// DefaultPrefix is the goal records' subject prefix (CB_BRIDGE_GOALS_PREFIX,
+	// the login service's CB_AUTH_GOALS_PREFIX): <goals>.<home>.v1.
+	DefaultPrefix = "goals"
+	// Suffix ends a home's subject: one subject per home, so the stream's
+	// newest message there is the home's current record.
+	Suffix = ".v1"
+
+	// MaxGoals and MaxSteps bound one record: the stream takes 32 KiB a
+	// message (consumers.goalsMaxMsgSize), and a home that plans for more puts
+	// the rest into the linked issues and pulls (a step is no ticket).
+	MaxGoals = 16
+	MaxSteps = 32
+	MaxLinks = 8
+
+	// Window is how fresh a claimant's presence must be for the crown check:
+	// the same 90 s as the header line (RT-6.38 step 2).
+	Window = 90 * time.Second
+)
+
+// maxText bounds a title, a step's name and a goal's id.
+const (
+	maxText   = 200
+	maxRepo   = 140
+	maxWho    = 64
+	maxLink   = 300
+	maxRecord = 32 << 10
+)
+
+// The five step states, as the console draws them (RT-6.46 step 1).
+var stepStates = []string{"open", "in-progress", "in-check", "waits-human", "done"}
+
+// The four goal states.
+var goalStates = []string{"proposed", "active", "done", "dropped"}
+
+var (
+	idRE   = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	repoRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}/[A-Za-z0-9._-]{1,99}$`)
+	dateRE = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+)
+
+// Payload is what the agent sends: the home and the goals. The writer and the
+// time are the bridge's, never the body's.
+type Payload struct {
+	V     int    `json:"v"`
+	Home  string `json:"home"`
+	Goals []Goal `json:"goals"`
+}
+
+// Record is what the bridge stores: the payload, with the sender's name and
+// the server's time, so every reader knows who wrote it and when.
+type Record struct {
+	V     int    `json:"v"`
+	Home  string `json:"home"`
+	By    string `json:"by"`
+	At    string `json:"at"`
+	Goals []Goal `json:"goals"`
+}
+
+// Goal is one wanted result with its ordered steps (RT-6.46 step 1).
+type Goal struct {
+	ID       string    `json:"id"`
+	Title    string    `json:"title"`
+	Repo     string    `json:"repo,omitempty"`
+	State    string    `json:"state"`
+	Start    string    `json:"start,omitempty"`
+	Estimate *Estimate `json:"estimate,omitempty"`
+	Steps    []Step    `json:"steps,omitempty"`
+}
+
+// Estimate is the coordinator's estimate, never a measurement: the percent,
+// the estimated end and which agent said so when. A goal without one is n/a.
+type Estimate struct {
+	Percent int    `json:"percent"`
+	End     string `json:"end,omitempty"`
+	By      string `json:"by,omitempty"`
+	At      string `json:"at,omitempty"`
+}
+
+// Step is one step of a goal: its name and state, how heavy it is drawn
+// (weight, 1 when absent) and the issues, pulls or documents it points at.
+type Step struct {
+	Name   string   `json:"name"`
+	State  string   `json:"state"`
+	Weight int      `json:"weight,omitempty"`
+	Who    string   `json:"who,omitempty"`
+	Links  []string `json:"links,omitempty"`
+}
+
+// Result is the answer's result: the record is stored on the home's subject.
+type Result struct {
+	V      int  `json:"v"`
+	Stored bool `json:"stored"`
+}
+
+// Publisher stores a record on the goals subject of its home.
+type Publisher interface {
+	Publish(ctx context.Context, subject string, body []byte) error
+}
+
+// NATS publishes on the bridge's connection in the tenant account, the one the
+// server's configuration lets publish <goals>.<home>.v1 (nats-server.example.conf)
+// and nothing else of the stream. The flush is what makes "stored" true: a
+// refused publish is an error here, never a silent success.
+type NATS struct {
+	NC *nats.Conn
+}
+
+// Publish implements Publisher.
+func (n NATS) Publish(ctx context.Context, subject string, body []byte) error {
+	if n.NC == nil {
+		return errors.New("no NATS connection")
+	}
+	if err := n.NC.Publish(subject, body); err != nil {
+		return err
+	}
+	return n.NC.FlushWithContext(ctx)
+}
+
+// Writer answers one home's goal request: the home is served, the claims name
+// the sender its holder, and the record validates. The zero Writer refuses.
+type Writer struct {
+	Homes     []string // the homes the bridge serves
+	Claims    *presence.Claims
+	Presence  presence.PresenceOf
+	Prefix    string // the goals subject prefix; "" takes DefaultPrefix
+	Window    time.Duration
+	Member    func(channel, name string) bool // nil checks no membership, until piece 5
+	Publisher Publisher
+}
+
+// subject is the home's record subject: <goals>.<home><Suffix>.
+func (w *Writer) subject(home string) string {
+	prefix := w.Prefix
+	if prefix == "" {
+		prefix = DefaultPrefix
+	}
+	return prefix + "." + home + Suffix
+}
+
+// Piece answers one goal request of agent (the subject's last token).
+func (w *Writer) Piece(ctx context.Context, agent string, req requests.Request) ([]requests.Reply, error) {
+	var p Payload
+	dec := json.NewDecoder(bytes.NewReader(req.Payload))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil || dec.More() {
+		return nil, errors.New(`a goal request's payload is {"v":1,"home":<home>,"goals":[…]}`)
+	}
+	if !slices.Contains(w.Homes, p.Home) {
+		return nil, fmt.Errorf("the bridge serves no home %q", p.Home)
+	}
+	if w.Claims == nil || !w.Claims.Read() {
+		return nil, errors.New("the crown claims are not read yet; try again")
+	}
+	window := w.Window
+	if window == 0 {
+		window = Window
+	}
+	if holder := w.Claims.Holder(p.Home, w.Presence, window, w.Member); holder != agent {
+		return nil, fmt.Errorf("not the crown holder of ~%s by the claims (RT-6.38)", p.Home)
+	}
+	if err := check(p); err != nil {
+		return nil, err
+	}
+	rec := Record{V: 1, Home: p.Home, By: agent, At: w.Claims.Now().UTC().Format(time.RFC3339), Goals: p.Goals}
+	body, err := json.Marshal(rec)
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > maxRecord {
+		return nil, fmt.Errorf("the record is over %d bytes: shorten the step names or the links", maxRecord)
+	}
+	if w.Publisher == nil {
+		return nil, errors.New("no goal record is stored: the bridge has no NATS connection")
+	}
+	if err := w.Publisher.Publish(ctx, w.subject(p.Home), body); err != nil {
+		return nil, fmt.Errorf("the record was not stored: %w", err)
+	}
+	out, err := json.Marshal(Result{V: 1, Stored: true})
+	if err != nil {
+		return nil, err
+	}
+	return []requests.Reply{{Result: out}}, nil
+}
+
+// check validates one record's goals strictly: every field known, every name
+// of its own kind, the dates real and the weights in range.
+func check(p Payload) error {
+	if p.V != 1 {
+		return errors.New("the record's v is not 1")
+	}
+	if len(p.Goals) == 0 {
+		return errors.New("a record carries at least one goal")
+	}
+	if len(p.Goals) > MaxGoals {
+		return fmt.Errorf("a record carries at most %d goals", MaxGoals)
+	}
+	ids := map[string]bool{}
+	for i := range p.Goals {
+		g := &p.Goals[i]
+		where := fmt.Sprintf("goal %d", i+1)
+		if !idRE.MatchString(g.ID) {
+			return fmt.Errorf("%s: the id is 1-64 characters of a-z, 0-9, '.', '_' and '-'", where)
+		}
+		if ids[g.ID] {
+			return fmt.Errorf("%s: the id %q is given twice", where, g.ID)
+		}
+		ids[g.ID] = true
+		if err := text(g.Title); err != nil {
+			return fmt.Errorf("%s: %w", where, err)
+		}
+		if g.Repo != "" && (!repoRE.MatchString(g.Repo) || len(g.Repo) > maxRepo) {
+			return fmt.Errorf("%s: the repo is <owner>/<name>, letters, digits, '.', '_' and '-'", where)
+		}
+		if !slices.Contains(goalStates, g.State) {
+			return fmt.Errorf("%s: the state is one of %s", where, strings.Join(goalStates, ", "))
+		}
+		if g.Start != "" && !realDate(g.Start) {
+			return fmt.Errorf("%s: the start is no YYYY-MM-DD date", where)
+		}
+		if err := estimate(g.Estimate); err != nil {
+			return fmt.Errorf("%s: %w", where, err)
+		}
+		if len(g.Steps) > MaxSteps {
+			return fmt.Errorf("%s: at most %d steps", where, MaxSteps)
+		}
+		for j := range g.Steps {
+			if err := step(g.Steps[j]); err != nil {
+				return fmt.Errorf("%s step %d: %w", where, j+1, err)
+			}
+		}
+	}
+	return nil
+}
+
+func estimate(e *Estimate) error {
+	if e == nil {
+		return nil
+	}
+	if e.Percent < 0 || e.Percent > 100 {
+		return errors.New("the percent is 0 to 100")
+	}
+	if e.End != "" && !realDate(e.End) {
+		return errors.New("the estimated end is no YYYY-MM-DD date")
+	}
+	if len(e.By) > maxWho || !printable(e.By) {
+		return fmt.Errorf("the estimate's by is at most %d printable characters", maxWho)
+	}
+	if e.At != "" {
+		if _, err := time.Parse(time.RFC3339, e.At); err != nil {
+			return errors.New("the estimate's at is no RFC 3339 time")
+		}
+	}
+	return nil
+}
+
+func step(s Step) error {
+	if err := text(s.Name); err != nil {
+		return err
+	}
+	if !slices.Contains(stepStates, s.State) {
+		return fmt.Errorf("the state is one of %s", strings.Join(stepStates, ", "))
+	}
+	if s.Weight < 0 || s.Weight > 10 {
+		return errors.New("the weight is 0 to 10")
+	}
+	if len(s.Who) > maxWho || !printable(s.Who) {
+		return fmt.Errorf("who is at most %d printable characters", maxWho)
+	}
+	if len(s.Links) > MaxLinks {
+		return fmt.Errorf("at most %d links", MaxLinks)
+	}
+	for _, l := range s.Links {
+		if !strings.HasPrefix(l, "https://") || len(l) > maxLink || !printable(l) {
+			return fmt.Errorf("a link is an https URL of at most %d characters", maxLink)
+		}
+	}
+	return nil
+}
+
+// text checks a title or a name: present, not only space, one line and short.
+func text(s string) error {
+	if strings.TrimSpace(s) == "" {
+		return errors.New("is empty")
+	}
+	if len(s) > maxText {
+		return fmt.Errorf("is over %d characters", maxText)
+	}
+	if !utf8.ValidString(s) || strings.ContainsAny(s, "\r\n\t") || !printable(s) {
+		return errors.New("is not one printable line")
+	}
+	return nil
+}
+
+// printable is utf8 text without control characters.
+func printable(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func realDate(s string) bool {
+	if !dateRE.MatchString(s) {
+		return false
+	}
+	_, err := time.Parse("2006-01-02", s)
+	return err == nil
+}

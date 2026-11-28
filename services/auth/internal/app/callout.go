@@ -139,6 +139,7 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 			Prefix:   get("CB_AUTH_SUBJECT_PREFIX"),
 			Presence: get("CB_AUTH_PRESENCE_PREFIX"),
 			Stats:    get("CB_AUTH_STATS_PREFIX"),
+			Goals:    get("CB_AUTH_GOALS_PREFIX"),
 			Req:      get("CB_AUTH_REQ_PREFIX"),
 		},
 	}
@@ -357,7 +358,7 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	}
 	defer jsnc.Close()
 	mgr, err := consumers.New(jsnc, consumers.Config{Bus: s.Callout.Subjects.Prefix, Presence: s.Callout.Subjects.Presence,
-		Stats: s.Callout.Subjects.Stats, Log: log})
+		Stats: s.Callout.Subjects.Stats, Goals: s.Callout.Subjects.Goals, Log: log})
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrConfig, err)
 	}

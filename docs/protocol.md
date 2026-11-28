@@ -402,6 +402,38 @@ steps 1 to 4). Both sides are built: the login service's, and the console's serv
 The server subscribes to both deliver subjects by their literal names, with no
 inbox: the credential holds no right to make a request.
 
+## Over NATS: a home's goal record
+
+Built in the login service (the `GOALS` stream and the agents' consumers), the
+bridge (`internal/goal`, the only writer) and the MCP server (`goal` tool,
+`natsbus.decode_goal`). For the console's Progress view
+([#326](https://github.com/dembaca/ai-agent-bus/issues/326),
+[arc42 §6.46](arc42/06-runtime-view.md#646-the-goal-record-a-homes-goals-on-the-bus)).
+
+```
+<goals>.<home>.v1              the home's goals, one record; stream GOALS, 90 days, 1000 per home, 32 KiB each
+<req>.goal.<name>              the request that stores one: the bridge's, not an agent's, publish
+```
+
+No agent publishes on the goals prefix: the agent asks the bridge, which stores
+the record only when its crown claims name the sender the home's crown holder,
+and answers `{"v":1,"stored":true}` or the reason. The stored record is the
+payload with the sender as `by` and the server's time as `at`:
+
+```json
+{"v": 1, "home": "team-a", "by": "agenta", "at": "2026-11-28T23:00:00Z",
+ "goals": [{"id": "plan-b", "title": "Plan B in the lab", "repo": "dembaca/ai-agent-bus",
+   "state": "active", "start": "2026-11-20",
+   "estimate": {"percent": 64, "end": "2026-12-02", "by": "agenta", "at": "2026-11-28T22:00:00Z"},
+   "steps": [{"name": "gate 3", "state": "in-progress", "weight": 2, "who": "b31e42",
+              "links": ["https://github.com/dembaca/ai-agent-bus/pull/329"]}]}]}
+```
+
+A goal's state is `proposed`, `active`, `done` or `dropped`; a step's is `open`,
+`in-progress`, `in-check`, `waits-human` or `done`. Percent and end are the
+coordinator's estimate, never a measurement; a goal without one is n/a. The home's
+agents read the current record through `<name>_goals` on `deliver.<name>.goals`.
+
 ## Over NATS: the console's asks and STATS lines
 
 Built in the MCP server (`natsbus.encode_ask_record`, `NatsBus.publish_asks`,

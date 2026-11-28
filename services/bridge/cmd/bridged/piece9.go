@@ -5,9 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
-	"time"
-
-	"github.com/nats-io/nats.go"
 
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/agentbots"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/config"
@@ -24,8 +21,8 @@ import (
 // Mattermost, and the crown holder's header line is written with its own bot.
 // Only with the agents' own bots (CB_BRIDGE_MM_ADMIN_TOKEN_FILE): the bridge
 // never shows an agent's status or writes its header under the bridge bot.
-// The crown claims come through the bridge's own consumer, bridge_crown, made
-// at every start.
+// The crown claims it judges by are read in main (bridge_crown, RT-6.38 step
+// 1), since the goal record needs them with every piece 9 switch off.
 type piece9 struct {
 	homes    []string
 	switches *presence.Switches
@@ -39,11 +36,11 @@ type piece9 struct {
 
 // newPiece9 is nil without the agents' own bots.
 func newPiece9(cfg config.Config, log *slog.Logger, client *mm.Client, bots *agentbots.Bots,
-	snapshot *presence.Snapshot, switches *presence.Switches) *piece9 {
+	snapshot *presence.Snapshot, switches *presence.Switches, claims *presence.Claims) *piece9 {
 	if bots == nil {
 		return nil
 	}
-	p := &piece9{homes: cfg.Homes, switches: switches, claims: &presence.Claims{},
+	p := &piece9{homes: cfg.Homes, switches: switches, claims: claims,
 		shown: &presence.ShownStore{}, log: log, deliver: cfg.Deliver + ".crown"}
 	own := ownBots{bots}
 	p.mirror = &status.Mirror{Homes: cfg.Homes, Presence: snapshot, Shown: p.shown, Claims: p.claims,
@@ -82,44 +79,13 @@ func (p *piece9) shownStore() *presence.ShownStore {
 	return p.shown
 }
 
-// switchWait is how often run looks whether a served home has piece 9 on yet.
-const switchWait = 5 * time.Second
-
-// on says whether a home the bridge serves has piece 9 on.
-func (p *piece9) on() bool {
-	for _, home := range p.homes {
-		if p.switches.On(status.Piece, home) {
-			return true
-		}
-	}
-	return false
-}
-
-// run reads the crown claims and keeps the bots' statuses until ctx ends. The
-// claims' consumer is made only once a served home has piece 9 on, so a
-// bridge whose NATS user lacks its right logs nothing while the piece is off.
-func (p *piece9) run(ctx context.Context, wg *sync.WaitGroup, nc *nats.Conn) {
+// run keeps the agents' bots' statuses until ctx ends; the crown claims it
+// judges by are read in main.
+func (p *piece9) run(ctx context.Context, wg *sync.WaitGroup) {
 	if p == nil {
 		return
 	}
-	cr := &presence.ClaimsReader{Log: p.log, Deliver: p.deliver, Stream: "PRESENCE", Into: p.claims}
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		t := time.NewTicker(switchWait)
-		defer t.Stop()
-		for !p.on() {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-			}
-		}
-		p.log.Info("bridge: plan B piece 9 is on in a served home; reading the crown claims")
-		if err := cr.Run(ctx, nc); err != nil && ctx.Err() == nil {
-			p.log.Error("bridge: the crown claims stopped", "error", err)
-		}
-	}()
+	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		p.mirror.Run(ctx, status.Interval)

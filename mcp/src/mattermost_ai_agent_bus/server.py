@@ -2704,6 +2704,29 @@ async def stats_report(versions: int = 3) -> str:
 
 
 @tool()
+async def goal(action: str = "read", home: str = "", goals: list[dict[str, Any]] | None = None) -> str:
+    """The home's goal record (RT-6.46): `read` gives the record the bus delivered,
+    `write` stores `goals` — only the 👑 may, and only over NATS. `home` defaults to
+    this session's home."""
+    client = _get_client()
+    name = home.strip().lower() if home else (client.nats_home() if hasattr(client, "nats_home") else "")
+    if action not in ("read", "write"):
+        return _refused("goal", "action is read or write")
+    if not name or not hasattr(client, "goal_record"):
+        return _refused("goal", "the goal record needs a home over NATS (RT-6.46)")
+    if action == "read":
+        rec = client.goal_record(name)
+        return _out("goal", {"home": name, "record": rec})
+    if not goals or not all(isinstance(g, dict) for g in goals):
+        return _refused("goal", "write needs goals: a non-empty list of goal objects")
+    try:
+        out = await client.goal_write(name, goals)  # type: ignore[attr-defined]
+    except Exception as exc:  # noqa: BLE001 — refused by the bridge, no answer, or no bus
+        return _refused("goal", str(exc).split(" for url ")[0][:300] or type(exc).__name__)
+    return _out("goal", {"home": name, "stored": bool(out.get("stored"))})
+
+
+@tool()
 async def get_thread(post_id: str, raw: bool = False) -> str:
     """post_id's thread, root + replies, oldest first.
 

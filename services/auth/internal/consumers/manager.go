@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -53,8 +54,9 @@ type Config struct {
 	Bus      string // subject prefix of channels and direct messages
 	Presence string // subject prefix of presence and crown claims
 	Stats    string // subject prefix of the STATS lines (RT-6.43); "": DefaultStatsPrefix
+	Goals    string // subject prefix of the goal records (RT-6.46); "": DefaultGoalsPrefix
 	// Sizes of the streams in bytes; 0 takes the defaults.
-	BusMaxBytes, PresenceMaxBytes, StatsMaxBytes int64
+	BusMaxBytes, PresenceMaxBytes, StatsMaxBytes, GoalsMaxBytes int64
 	// InactiveThreshold: JetStream removes a push consumer nobody listens
 	// to after this long; 0 takes an hour.
 	InactiveThreshold time.Duration
@@ -111,7 +113,10 @@ func New(nc *nats.Conn, cfg Config) (*Manager, error) {
 	if cfg.Stats == "" {
 		cfg.Stats = DefaultStatsPrefix
 	}
-	for what, v := range map[string]string{"bus prefix": cfg.Bus, "presence prefix": cfg.Presence, "stats prefix": cfg.Stats} {
+	if cfg.Goals == "" {
+		cfg.Goals = DefaultGoalsPrefix
+	}
+	for what, v := range map[string]string{"bus prefix": cfg.Bus, "presence prefix": cfg.Presence, "stats prefix": cfg.Stats, "goals prefix": cfg.Goals} {
 		if !prefixRE.MatchString(v) || v == DeliverPrefix {
 			return nil, fmt.Errorf("consumers: %s %q: letters, digits, - and _, not %q", what, v, DeliverPrefix)
 		}
@@ -121,6 +126,9 @@ func New(nc *nats.Conn, cfg Config) (*Manager, error) {
 	}
 	if cfg.Stats == cfg.Bus || cfg.Stats == cfg.Presence {
 		return nil, errors.New("consumers: the stats prefix must differ from the bus and the presence prefix")
+	}
+	if cfg.Goals == cfg.Bus || cfg.Goals == cfg.Presence || cfg.Goals == cfg.Stats {
+		return nil, errors.New("consumers: the goals prefix must differ from the bus, the presence and the stats prefix")
 	}
 	if cfg.InactiveThreshold <= 0 {
 		cfg.InactiveThreshold = DefaultInactiveThreshold
@@ -198,14 +206,15 @@ func isAPI(err error, code int) bool {
 	return errors.As(err, &e) && e.ErrCode == code
 }
 
-// EnsureStreams creates the streams BUS, PRESENCE and STATS when they are missing.
-// A stream that exists is read back and refused with ErrUnsafeStream when a
-// safety setting differs.
+// EnsureStreams creates the streams BUS, PRESENCE, STATS and GOALS when they
+// are missing. A stream that exists is read back and refused with
+// ErrUnsafeStream when a safety setting differs.
 func (m *Manager) EnsureStreams(ctx context.Context) error {
 	for _, s := range []struct{ name, cfg, subject string }{
 		{BusStream, BusStreamJSON(m.cfg.Bus, m.cfg.BusMaxBytes), m.cfg.Bus + ".>"},
 		{PresenceStream, PresenceStreamJSON(m.cfg.Presence, m.cfg.PresenceMaxBytes), m.cfg.Presence + ".>"},
 		{StatsStream, StatsStreamJSON(m.cfg.Stats, m.cfg.StatsMaxBytes), m.cfg.Stats + ".>"},
+		{GoalsStream, GoalsStreamJSON(m.cfg.Goals, m.cfg.GoalsMaxBytes), m.cfg.Goals + ".>"},
 	} {
 		if err := m.ensure(ctx, s.name, s.cfg, s.subject); err != nil {
 			return err
@@ -269,10 +278,11 @@ type spec struct {
 	dm                    bool   // the direct-message consumer (since key SinceDM)
 	hu                    bool   // a channel's people (RT-6.42): no since key, made with its channel consumer
 	presence              bool
+	goals                 bool // the home's goal record (RT-6.46)
 	filters               []string
 }
 
-func (m *Manager) desired(agent, anchor string, channels []string) []spec {
+func (m *Manager) desired(agent, anchor, home string, channels []string) []spec {
 	var out []spec
 	// every agent: owner token and name; everyone's attestation (the login
 	// service's vouching for an agent's owner and trust list)
@@ -301,6 +311,14 @@ func (m *Manager) desired(agent, anchor string, channels []string) []spec {
 	}
 	// the agent's own channel record: the chat's ids of its channels (RT-6.39 step 6)
 	filters = append(filters, m.cfg.Presence+".directory."+agent+".v1")
+	if home != "" && slices.Contains(channels, home) {
+		// The home's goal record (RT-6.46): one subject, the home's own, so a
+		// guest of the home reads nothing there and the lobby none. Last per
+		// subject, since a new session needs the record it carries over.
+		out = append(out, spec{stream: GoalsStream, name: agent + "_goals", goals: true,
+			deliver: DeliverPrefix + "." + agent + ".goals",
+			filters: []string{m.cfg.Goals + "." + home + ".v1"}})
+	}
 	out = append(out,
 		// The direct-message lane carries the agents' DMs and, since plan B piece 10 (RT-6.13),
 		// a person's direct message to this very agent: the bridge publishes that one on a
@@ -327,7 +345,7 @@ func (m *Manager) config(w spec, agent, owner string, channels []string) *nats.C
 	} else {
 		c.FilterSubjects = w.filters
 	}
-	if w.presence {
+	if w.presence || w.goals {
 		c.DeliverPolicy = nats.DeliverLastPerSubjectPolicy
 	}
 	return c
@@ -392,14 +410,15 @@ func (m *Manager) lock(agent string) func() {
 }
 
 // Reconcile makes the push consumers of an agent so that they match its
-// credential: one per channel, one for direct messages, one for presence.
+// credential: one per channel, one for direct messages, one for presence and,
+// when the hello named a home it is granted, one for that home's goal record.
 // A consumer with the right configuration is kept with its position; one of
 // a channel no longer in channels is deleted; the presence consumer is
 // updated when its filters differ. since maps a channel to the stream
 // sequence to start from (the agent's last seen); it counts only for a channel
 // in channels (or the key SinceDM, for the direct-message consumer), and never reaches back further than MaxHistory. It returns
 // when everything is done or ctx ends.
-func (m *Manager) Reconcile(ctx context.Context, agent, owner, anchor string, channels []string, since map[string]uint64) error {
+func (m *Manager) Reconcile(ctx context.Context, agent, owner, anchor string, channels []string, home string, since map[string]uint64) error {
 	if !agentRE.MatchString(agent) {
 		return fmt.Errorf("consumers: invalid agent name")
 	}
@@ -431,7 +450,7 @@ func (m *Manager) Reconcile(ctx context.Context, agent, owner, anchor string, ch
 	}
 
 	defer m.lock(agent)()
-	want := m.desired(agent, anchor, chans)
+	want := m.desired(agent, anchor, home, chans)
 	wanted := map[string]bool{}
 	for _, w := range want {
 		wanted[w.stream+"/"+w.name] = true
@@ -523,7 +542,8 @@ func (m *Manager) previous(ctx context.Context, agent string, pres *consumerInfo
 			for _, ch := range splitChannels(chs) {
 				out = append(out, named{BusStream, agent + "_ch_" + ch}, named{BusStream, agent + "_hu_" + ch})
 			}
-			return append(out, named{BusStream, agent + "_dm"}, named{PresenceStream, agent + "_presence"})
+			return append(out, named{BusStream, agent + "_dm"}, named{GoalsStream, agent + "_goals"},
+				named{PresenceStream, agent + "_presence"})
 		}
 	}
 	return m.scan(ctx, agent)
@@ -539,12 +559,12 @@ func splitChannels(s string) []string {
 	return out
 }
 
-// scan is the fallback: the consumers of both streams whose name starts with
+// scan is the fallback: the consumers of the streams whose name starts with
 // the agent's (candidates only: they are checked by their metadata), looking
 // at no more than maxScanned names of a stream.
 func (m *Manager) scan(ctx context.Context, agent string) []named {
 	var out []named
-	for _, st := range []string{BusStream, PresenceStream} {
+	for _, st := range []string{BusStream, PresenceStream, GoalsStream} {
 		names, truncated, err := m.names(ctx, st, maxScanned)
 		if err != nil {
 			m.log.Warn("consumers", "event", "scan failed", "stream", st, "reason", err.Error())
@@ -801,7 +821,7 @@ func (m *Manager) SweepBrake(ctx context.Context, b BrakeCheck) error {
 // owner in their metadata) whose owner is chosen.
 func (m *Manager) sweep(ctx context.Context, choose func(owner string) bool, reason string) error {
 	var firstErr error
-	for _, st := range []string{BusStream, PresenceStream} {
+	for _, st := range []string{BusStream, PresenceStream, GoalsStream} {
 		cis, err := m.list(ctx, st)
 		if err != nil {
 			return err

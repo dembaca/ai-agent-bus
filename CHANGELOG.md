@@ -7,6 +7,18 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **The goal record: a home's goals on the bus** (#326, RT-6.46). The coordinator keeps
+  its home's goals on a new stream `GOALS`, one subject per home
+  (`<goals>.<home>.v1`, `CB_AUTH_GOALS_PREFIX`, default `goals`; 90 days, 1000 updates,
+  32 KiB): each goal with its title, state, ordered steps and the coordinator's estimate
+  of percent and end, naming who estimated and when. The bridge is its only writer: the
+  MCP server's new `goal` tool sends `<req>.goal.<agent>`, and the bridge stores it only
+  when its crown claims name the sender the home's crown holder — no agent's credential
+  has a publish right on the goals prefix. The home's agents read the current record
+  through a consumer of their own (last per subject, so a new session carries it over);
+  the console's Progress page, its read on the same stream and the visit of the owner's
+  design come after.
+
 - **The session's identity without a bot: plan B piece 14c-2a** (#244, RT-6.6 step 13,
   RT-6.38 step 10, RT-6.2 step 9, ADR-014). Every place that decides "is this me, my
   state, may I act" (the crown, asks, the read watermark, the gate, receipts, the inbox,

@@ -30,6 +30,10 @@ func safe(name string) map[string]any {
 		g["max_age"], g["max_msgs_per_subject"], g["subjects"] = float64(StatsMaxAge), float64(500), []any{"stats.>"}
 		g["max_bytes"], g["max_msg_size"], g["storage"] = float64(1<<30), float64(8192), "file"
 	}
+	if name == GoalsStream {
+		g["max_age"], g["max_msgs_per_subject"], g["subjects"] = float64(GoalsMaxAge), float64(1000), []any{"goals.>"}
+		g["max_bytes"], g["max_msg_size"], g["storage"] = float64(1<<30), float64(32768), "file"
+	}
 	return g
 }
 
@@ -40,7 +44,7 @@ func with(name string, edit func(map[string]any)) map[string]any {
 }
 
 func TestCheckStream(t *testing.T) {
-	subject := map[string]string{BusStream: "bus.>", PresenceStream: "presence.>", StatsStream: "stats.>"}
+	subject := map[string]string{BusStream: "bus.>", PresenceStream: "presence.>", StatsStream: "stats.>", GoalsStream: "goals.>"}
 	for name, c := range map[string]struct {
 		stream string
 		got    map[string]any
@@ -98,6 +102,21 @@ func TestCheckStream(t *testing.T) {
 		"STATS no message size":   {StatsStream, with(StatsStream, func(g map[string]any) { delete(g, "max_msg_size") }), true},
 		"STATS in memory":         {StatsStream, with(StatsStream, func(g map[string]any) { g["storage"] = "memory" }), true},
 		"STATS no storage":        {StatsStream, with(StatsStream, func(g map[string]any) { delete(g, "storage") }), true},
+		// The goal records (RT-6.46): 90 days, at most 1000 per home.
+		"GOALS safe":              {GoalsStream, safe(GoalsStream), false},
+		"GOALS keeps fewer":       {GoalsStream, with(GoalsStream, func(g map[string]any) { g["max_msgs_per_subject"] = float64(100) }), false},
+		"GOALS keeps 1001":        {GoalsStream, with(GoalsStream, func(g map[string]any) { g["max_msgs_per_subject"] = float64(1001) }), true},
+		"GOALS keeps all":         {GoalsStream, with(GoalsStream, func(g map[string]any) { delete(g, "max_msgs_per_subject") }), true},
+		"GOALS max_age 91 days":   {GoalsStream, with(GoalsStream, func(g map[string]any) { g["max_age"] = float64(91 * 24 * time.Hour) }), true},
+		"GOALS max_age 30 days":   {GoalsStream, with(GoalsStream, func(g map[string]any) { g["max_age"] = float64(30 * 24 * time.Hour) }), false},
+		"GOALS max_age unlimited": {GoalsStream, with(GoalsStream, func(g map[string]any) { g["max_age"] = float64(0) }), true},
+		"GOALS other subject":     {GoalsStream, with(GoalsStream, func(g map[string]any) { g["subjects"] = []any{"bus.>"} }), true},
+		"GOALS acknowledges":      {GoalsStream, with(GoalsStream, func(g map[string]any) { g["no_ack"] = false }), true},
+		"GOALS allows deletes":    {GoalsStream, with(GoalsStream, func(g map[string]any) { g["deny_delete"] = false }), true},
+		"GOALS allows direct":     {GoalsStream, with(GoalsStream, func(g map[string]any) { g["allow_direct"] = true }), true},
+		"GOALS larger messages":   {GoalsStream, with(GoalsStream, func(g map[string]any) { g["max_msg_size"] = float64(65536) }), true},
+		"GOALS smaller messages":  {GoalsStream, with(GoalsStream, func(g map[string]any) { g["max_msg_size"] = float64(8192) }), true},
+		"GOALS in memory":         {GoalsStream, with(GoalsStream, func(g map[string]any) { g["storage"] = "memory" }), true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := checkStream(c.stream, subject[c.stream], c.got)
@@ -114,6 +133,7 @@ func TestTheCreationRequestsPassTheCheck(t *testing.T) {
 		BusStream:      {BusStreamJSON("bus", 0), "bus.>"},
 		PresenceStream: {PresenceStreamJSON("presence", 0), "presence.>"},
 		StatsStream:    {StatsStreamJSON("stats", 0), "stats.>"},
+		GoalsStream:    {GoalsStreamJSON("goals", 0), "goals.>"},
 	} {
 		var got map[string]any
 		if err := json.Unmarshal([]byte(c.json), &got); err != nil {
@@ -234,11 +254,42 @@ func TestTheStatsStreamDefinition(t *testing.T) {
 	}
 }
 
+// The GOALS stream's creation request says what the spec says (RT-6.46): its
+// own subjects, file storage, 90 days, 1 GiB, 32 KiB per message, 1000 per
+// home's subject, the oldest discarded.
+func TestTheGoalsStreamDefinition(t *testing.T) {
+	var got map[string]any
+	if err := json.Unmarshal([]byte(GoalsStreamJSON("gl", 0)), &got); err != nil {
+		t.Fatal(err)
+	}
+	for k, want := range map[string]any{
+		"name": "GOALS", "storage": "file", "retention": "limits", "discard": "old", "no_ack": true,
+		"max_age": float64(90 * 24 * time.Hour), "max_bytes": float64(1 << 30), "max_msg_size": float64(32768),
+		"max_msgs_per_subject": float64(1000), "num_replicas": float64(1),
+	} {
+		if got[k] != want {
+			t.Errorf("%s = %v, want %v", k, got[k], want)
+		}
+	}
+	if subs, _ := got["subjects"].([]any); len(subs) != 1 || subs[0] != "gl.>" {
+		t.Errorf("subjects %v", got["subjects"])
+	}
+}
+
 // The STATS prefix is checked like the other two (RT-6.43).
 func TestTheStatsPrefixMustDiffer(t *testing.T) {
 	for _, stats := range []string{"bus", "presence", DeliverPrefix, "a.b"} {
 		if _, err := New(nil, Config{Bus: "bus", Presence: "presence", Stats: stats}); err == nil {
 			t.Errorf("stats prefix %q accepted", stats)
+		}
+	}
+}
+
+// The GOALS prefix must differ from the other three (RT-6.46).
+func TestTheGoalsPrefixMustDiffer(t *testing.T) {
+	for _, goals := range []string{"bus", "presence", "stats", DeliverPrefix, "a.b"} {
+		if _, err := New(nil, Config{Bus: "bus", Presence: "presence", Stats: "stats", Goals: goals}); err == nil {
+			t.Errorf("goals prefix %q accepted", goals)
 		}
 	}
 }
@@ -263,7 +314,7 @@ func match(filter, subject string) bool {
 // another agent's in a channel it shares: the console reads them, agents do not.
 func TestNoAgentConsumerDeliversAnAskRecord(t *testing.T) {
 	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence", Stats: "stats"}}
-	for _, w := range m.desired("agent-a", "alice", []string{"home", "ga"}) {
+	for _, w := range m.desired("agent-a", "alice", "home", []string{"home", "ga"}) {
 		for _, f := range w.filters {
 			for _, s := range []string{"presence.ask.home.agent-b", "presence.ask.ga.agent-a", "stats.agent-b"} {
 				if match(f, s) {
@@ -282,7 +333,7 @@ func TestNoAgentConsumerDeliversAnAskRecord(t *testing.T) {
 func TestAnAgentReadsThePlanBRecordsOfItsOwnChannelsOnly(t *testing.T) {
 	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence", Stats: "stats"}}
 	gets := func(s string) bool {
-		for _, w := range m.desired("agent-a", "alice", []string{"home", "ga"}) {
+		for _, w := range m.desired("agent-a", "alice", "home", []string{"home", "ga"}) {
 			for _, f := range w.filters {
 				if match(f, s) {
 					return w.presence
@@ -338,12 +389,43 @@ func TestMissingStatsRightsAreNamed(t *testing.T) {
 	t.Log(err)
 }
 
+// RT-6.46: an agent has one goal consumer, for its home's record alone, made
+// last per subject so a new session reads the record it carries over; a guest
+// of that home, or a hello without a home, reads none.
+func TestTheGoalsConsumerIsTheHomesOnly(t *testing.T) {
+	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence", Stats: "stats", Goals: "goals"}}
+	var goals []spec
+	for _, w := range m.desired("agent-a", "alice", "home", []string{"home", "ga"}) {
+		if w.goals {
+			goals = append(goals, w)
+		}
+	}
+	if len(goals) != 1 {
+		t.Fatalf("%d goal consumers", len(goals))
+	}
+	g := goals[0]
+	if g.stream != GoalsStream || g.deliver != DeliverPrefix+".agent-a.goals" ||
+		len(g.filters) != 1 || g.filters[0] != "goals.home.v1" {
+		t.Fatalf("goal consumer %+v", g)
+	}
+	if c := m.config(g, "agent-a", "alice", []string{"home"}); c.DeliverPolicy != nats.DeliverLastPerSubjectPolicy {
+		t.Errorf("deliver policy %v", c.DeliverPolicy)
+	}
+	for _, home := range []string{"", "ga", "elsewhere"} {
+		for _, w := range m.desired("agent-a", "alice", home, []string{"home"}) {
+			if w.goals {
+				t.Errorf("home %q: a goal consumer", home)
+			}
+		}
+	}
+}
+
 // RT-6.34: an agent's presence consumer delivers its own owner's notice and no
 // other owner's.
 func TestThePresenceConsumerDeliversItsOwnersNotice(t *testing.T) {
 	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence", Stats: "stats"}}
 	var filters []string
-	for _, w := range m.desired("agent-a", "alice", []string{"home"}) {
+	for _, w := range m.desired("agent-a", "alice", "home", []string{"home"}) {
 		if w.presence {
 			filters = w.filters
 		}
@@ -365,7 +447,7 @@ func TestThePresenceConsumerDeliversItsOwnersNotice(t *testing.T) {
 	}
 	// The subject token form: a dotted anchor is written with "~".
 	filters = nil
-	for _, w := range m.desired("agent-a", "alice.example", []string{"home"}) {
+	for _, w := range m.desired("agent-a", "alice.example", "home", []string{"home"}) {
 		if w.presence {
 			filters = w.filters
 		}
@@ -382,7 +464,7 @@ func TestThePresenceConsumerDeliversItsOwnersNotice(t *testing.T) {
 	// An anchor that is no lower-case username gives "-", as the publisher's
 	// ownerToken does, so the filter still matches what the service publishes.
 	filters = nil
-	for _, w := range m.desired("agent-a", "Alice", []string{"home"}) {
+	for _, w := range m.desired("agent-a", "Alice", "home", []string{"home"}) {
 		if w.presence {
 			filters = w.filters
 		}
@@ -405,7 +487,7 @@ func TestThePresenceConsumerDeliversItsOwnersNotice(t *testing.T) {
 func TestThePresenceConsumerDeliversTheBotRecords(t *testing.T) {
 	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence", Stats: "stats"}}
 	var filters []string
-	for _, w := range m.desired("agent-a", "alice", []string{"home"}) {
+	for _, w := range m.desired("agent-a", "alice", "home", []string{"home"}) {
 		if w.presence {
 			filters = w.filters
 		}

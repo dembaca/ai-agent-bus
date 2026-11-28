@@ -117,7 +117,7 @@ type Hello struct {
 // look whole. It also removes the consumers of channels no longer in the
 // credential.
 type Consumers interface {
-	Reconcile(ctx context.Context, agent, owner, anchor string, channels []string, since map[string]uint64) error
+	Reconcile(ctx context.Context, agent, owner, anchor string, channels []string, home string, since map[string]uint64) error
 }
 
 // Reasons a connection is refused, besides those of the token check. The
@@ -469,7 +469,7 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 		return "", who, err
 	}
 	if c := s.consumerHook(); c != nil {
-		if err := c.Reconcile(ctx, agent, id.Owner, anchor, channels, hello.Since); err != nil {
+		if err := c.Reconcile(ctx, agent, id.Owner, anchor, channels, home, hello.Since); err != nil {
 			return "", who, fmt.Errorf("consumers could not be made: %w", err)
 		}
 	}

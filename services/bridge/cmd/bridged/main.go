@@ -29,6 +29,7 @@ import (
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/commands"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/config"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/files"
+	"github.com/dembaca/ai-agent-bus/services/bridge/internal/goal"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/history"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/inbound"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/links"
@@ -102,7 +103,20 @@ func run(log *slog.Logger) error {
 	// Plan B piece 9 (piece9.go): the agents' bots show their status, and the
 	// crown holder's header line is written with its own bot; nil without
 	// the agents' own bots.
-	p9 := newPiece9(cfg, log, client, bots, snapshot, planb)
+	// The crown claims (RT-6.38 step 1): the status and the header line of piece
+	// 9 and the goal record (RT-6.46) read them through the bridge's own
+	// consumer bridge_crown, made at every start. Read from the start, since
+	// the goal record needs them whatever piece 9's switch says.
+	claims := &presence.Claims{}
+	cr := &presence.ClaimsReader{Log: log, Deliver: cfg.Deliver + ".crown", Stream: "PRESENCE", Into: claims}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if err := cr.Run(ctx, nc); err != nil && ctx.Err() == nil {
+			log.Error("bridge: the crown claims stopped", "error", err)
+		}
+	}()
+	p9 := newPiece9(cfg, log, client, bots, snapshot, planb, claims)
 	// The request scaffold (ADR-014 phase 5): requests on <req>.<kind>.<agent>
 	// get this phase's "not built" answer on deliver.<agent>.req.<request id>
 	// until a piece is wired in; piece 5 answers the history read and piece 8
@@ -157,6 +171,13 @@ func run(log *slog.Logger) error {
 			fh.Bots = bots
 		}
 		handlers["file"] = fh.Piece
+		// The goal record (RT-6.46): the home's crown holder writes it, the
+		// claims - read above, whatever piece 9's switches say - decide whether
+		// the sender is that holder, and only this write reaches the GOALS
+		// stream.
+		gw := &goal.Writer{Homes: cfg.Homes, Claims: claims, Presence: snapshot,
+			Prefix: cfg.GoalsPrefix, Publisher: goal.NATS{NC: nc}}
+		handlers["goal"] = gw.Piece
 		rq := &requests.Handler{Log: log, Prefix: cfg.ReqPrefix, Handlers: handlers}
 		h.requests = rq
 		wg.Add(1)
@@ -288,7 +309,7 @@ func run(log *slog.Logger) error {
 			bots.RunRecords(ctx, agentbots.RecordEvery)
 		}()
 	}
-	p9.run(ctx, &wg, nc)
+	p9.run(ctx, &wg)
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /healthz", h)

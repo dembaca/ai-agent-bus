@@ -118,7 +118,7 @@ func TestTheOldNamesStillWork(t *testing.T) {
 		"BRIDGE_MM_ALLOW_HTTP": "true", "BRIDGE_MM_TOKEN_FILE": "/run/token",
 		"BRIDGE_MM_TEAM": "ai-agents", "BRIDGE_HOMES": "a, b", "BRIDGE_PROPS_PREFIX": "abc_",
 		"BRIDGE_KV_BUCKET": "KV", "BRIDGE_SEEN_BUCKET": "SEEN", "BRIDGE_STREAM": "S",
-		"BRIDGE_BUS_PREFIX": "b2", "BRIDGE_REQ_PREFIX": "rq", "BRIDGE_DELIVER": "d.b", "BRIDGE_INBOX": "_INBOX_b",
+		"BRIDGE_BUS_PREFIX": "b2", "BRIDGE_REQ_PREFIX": "rq", "BRIDGE_GOALS_PREFIX": "goals", "BRIDGE_DELIVER": "d.b", "BRIDGE_INBOX": "_INBOX_b",
 		"BRIDGE_LISTEN_ADDR": ":1", "BRIDGE_MM_ADMIN_TOKEN_FILE": "/run/admin",
 		"BRIDGE_BOT_PREFIX": "bb-", "BRIDGE_HIDE_BOT_DM": "false",
 	}, w.warn))
@@ -128,14 +128,14 @@ func TestTheOldNamesStillWork(t *testing.T) {
 	want := Config{NATSURL: "tls://nats.example:4222", SeedFile: "/run/seed", CAFile: "/run/ca",
 		MMURL: "http://chat.example", MMAllowHTTP: true, MMPlainHTTP: true, MMToken: "/run/token",
 		MMTeam: "ai-agents", Homes: []string{"a", "b"}, Prefix: "abc_", KVBucket: "KV", SeenBucket: "SEEN",
-		Listen: ":1", NATSStream: "S", BusPrefix: "b2", ReqPrefix: "rq", Deliver: "d.b", Inbox: "_INBOX_b",
+		Listen: ":1", NATSStream: "S", BusPrefix: "b2", ReqPrefix: "rq", GoalsPrefix: "goals", Deliver: "d.b", Inbox: "_INBOX_b",
 		AdminToken: "/run/admin", BotPrefix: "bb-", HideBotDM: false,
 		RecordsBucket: "BUS_BRIDGE_RECORDS", BotKeep: 24 * time.Hour}
 	if !reflect.DeepEqual(c, want) {
 		t.Fatalf("got %+v\nwant %+v", c, want)
 	}
-	if len(w) != 20 {
-		t.Fatalf("%d warnings, want 20: %q", len(w), w)
+	if len(w) != 21 {
+		t.Fatalf("%d warnings, want 21: %q", len(w), w)
 	}
 	for _, n := range []string{"CB_BRIDGE_MM_BOT_PREFIX", "CB_BRIDGE_MM_HIDE_BOT_DM"} {
 		if !strings.Contains(strings.Join(w, "\n"), n) {
@@ -267,9 +267,9 @@ func TestTheRenamesAreTheDocsTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, section, ok := strings.Cut(string(doc), "\n### The bridge (33)\n")
+	_, section, ok := strings.Cut(string(doc), "\n### The bridge (34)\n")
 	if !ok {
-		t.Fatal("docs/env-names.md has no section \"The bridge (33)\"")
+		t.Fatal("docs/env-names.md has no section \"The bridge (34)\"")
 	}
 	section, _, _ = strings.Cut(section, "\n### ")
 	row := regexp.MustCompile("(?m)^\\| `([A-Z0-9_]+)` \\| `(CB_[A-Z0-9_]+)` \\|")
@@ -277,8 +277,8 @@ func TestTheRenamesAreTheDocsTable(t *testing.T) {
 	for _, m := range row.FindAllStringSubmatch(section, -1) {
 		want[m[1]] = m[2]
 	}
-	if len(want) != 33 {
-		t.Fatalf("the doc's bridge table has %d rows, want 33: %v", len(want), want)
+	if len(want) != 34 {
+		t.Fatalf("the doc's bridge table has %d rows, want 34: %v", len(want), want)
 	}
 	var looked []string
 	if _, err := Load(NewEnv(func(n string) (string, bool) { looked = append(looked, n); return "", false }, nil)); err == nil {

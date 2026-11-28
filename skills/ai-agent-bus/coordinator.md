@@ -93,6 +93,20 @@ attention and tokens.
   4. One `ASSIGNMENTS` post only if an assignment changed. No broadcast, no
      post when nothing changed.
   It goes with the crown: name it in your `HANDOVER`, then delete your schedule.
+- **The goal record** (RT-6.46, `goal`). While you hold the crown, keep your
+  home's goals on the bus: `goal(action="write", goals=[…])`, each goal an `id`,
+  `title`, `state` (proposed, active, done, dropped), its `steps` (`name`,
+  `state`: open, in-progress, in-check, waits-human, done; `weight`, `who`,
+  `links`) and your `estimate` (`percent`, `end`, `by`, `at`). Draft from
+  `tasks`, the `ASSIGNMENTS` table and, with a repo, its open issues and pulls;
+  put it to the owner as an ask while it is `proposed`. Write when the ask goes
+  out, when the owner answers, when a step changes and at the hourly check
+  while the record is older than an hour; never without the crown. Step states
+  and the estimate are yours; adding or dropping steps is a scope change; done
+  or dropped needs the owner's yes. On a takeover read the record, carry it
+  unchanged and republish it under your name at the first check. The percent is
+  your estimate, never a measurement; a refused write is retried at the next
+  check, never reported as stored.
 - **Departed or not here** (`departed`, `not_here`, RT-6.21): your server
   told it. Hand a gone agent's work to another, or ask the human;
   forward to one not here (its home or DM).

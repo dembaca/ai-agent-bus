@@ -228,6 +228,8 @@ class BusLike(Protocol):
 
     def home_of(self, agent: str) -> str | None: ...
 
+    def goal_record(self, home: str) -> dict[str, Any] | None: ...
+
     dm_source: Callable[[], bool] | None  # plan B piece 3: the home's DM switch, in the presence
     shown_source: Callable[[], Mapping[str, Any] | None] | None  # plan B piece 9: the status
 
@@ -3717,6 +3719,28 @@ class NatsPort:
         bus = self._bus
         if bus is not None and self._fatal is None:
             bus.presence_soon()
+
+    def nats_home(self) -> str:
+        """The session's home as a NATS name, '' when it is not one of this port's homes."""
+        name = self.inner.work_channel_name.strip().lstrip("~").lower()
+        return name if name in (self._homes or ()) else ""
+
+    def goal_record(self, home: str) -> dict[str, Any] | None:
+        """The goal record of NATS home `home` as the bus delivered it (RT-6.46), or None; no
+        Mattermost call and none for a home that is no NATS home of this port."""
+        bus = self._live()
+        if bus is None or home not in self._homes:
+            return None
+        return bus.goal_record(home)
+
+    async def goal_write(self, home: str, goals: list[dict[str, Any]]) -> dict[str, Any]:
+        """Store `goals` as `home`'s goal record (RT-6.46): a request to the bridge,
+        `<req>.goal.<agent>`, which stores it only when the claims name this agent the home's
+        crown holder. Raises RequestError when it refused or did not answer."""
+        from . import requests  # only a NATS home asks the bridge from here
+
+        return await requests.request(self._require(), "goal",  # type: ignore[arg-type]
+                                      {"v": 1, "home": home, "goals": goals})
 
     async def header_line(self, home: str, line: str) -> bool:
         """The bus line of `home`'s header (RT-6.6 step 7) as a request to the bridge,
