@@ -1484,3 +1484,47 @@ async def test_rt_6_43_piece_13_stats_lines_are_bounded_by_limit(monkeypatch):
         await hookapi.stats_lines(_NatsHome(), {"limit": "x"}, {})
     _piece_13(monkeypatch, on=False)
     assert (await hookapi.stats_lines(_NatsHome(), {}, {}))[0] == 404
+
+
+# --- plan B gate 7: a session without a Mattermost bot (RT-6.43 step 7, RT-6.9 step 3) ---
+
+def _bot_less_session(monkeypatch):
+    from mattermost_ai_agent_bus import identity
+    _piece_13(monkeypatch)
+    monkeypatch.setattr(identity, "bot_less", lambda client: True)
+
+
+def test_rt_6_43_bot_less_stats_report_points_to_the_console_and_reads_nothing(monkeypatch):
+    """RT-6.43 step 7: no reader on STATS for an agent; the tool answers one line, no chat call."""
+    _bot_less_session(monkeypatch)
+    monkeypatch.setattr(server, "_get_client", lambda: _NatsHome())
+    out = asyncio.run(server.stats_report())
+    assert "console's stats page" in out and "channel" not in json.loads(out).get("channel", "")
+
+
+def test_rt_6_43_bot_less_stats_lines_answer_410_and_read_nothing(monkeypatch):
+    """RT-6.43 step 7: GET /v1/stats-lines in a bot-less session answers 410 and reads nothing
+    (the fake client raises on any chat read)."""
+    from mattermost_ai_agent_bus import hookapi
+    _bot_less_session(monkeypatch)
+    code, out = asyncio.run(hookapi.stats_lines(_NatsHome(), {}, {}))
+    assert code == 410 and "console's stats page" in out["error"]
+
+
+def test_rt_6_9_bot_less_last_part_is_never_posted_to_the_chat(monkeypatch):
+    """RT-6.9 step 2: without a bot the last part is not posted, whatever the NATS answer was."""
+    _bot_less_session(monkeypatch)
+    posted = []
+
+    class Poster(_NatsHome):
+        token = "bot"
+
+        def post_by_name_sync(self, name, msg, join=None):
+            posted.append(msg)
+            return True
+
+    for answer in (None, "kept", "published"):
+        monkeypatch.setattr(stats, "final_nats", answer)
+        stats.record("turn")
+        assert stats.post_sync(Poster(), stats.summary("0.104.0")) == "bot-less: not posted to the chat"
+    assert posted == []

@@ -381,3 +381,16 @@ def test_with_the_piece_off_the_report_needs_its_token(mm, run):
     r = run(REPORT, "report", "--json", with_api=True)
     assert r.code != 0
 
+
+
+def test_rt_6_43_bot_less_report_prints_the_console_pointer_and_exits(mm, run, monkeypatch):
+    """RT-6.43 step 7 (plan B gate 7): a session without a bot gets 410 from /v1/stats-lines; the
+    script prints that the report is on the console's stats page and exits non-zero, with no
+    fallback to Mattermost (the fake would answer the lines, the output stays empty)."""
+    from mattermost_ai_agent_bus import identity
+    monkeypatch.setattr(identity, "bot_less", lambda client: True)
+    mm.posts[:0] = [{"id": "s1", "user_id": "x" * 26, "create_at": 1, "message":
+                     "STATS " + json.dumps({"v": "0.21.0", "min": 60, "turns": 4, "static": 100})}]
+    r = run(REPORT, "report", "--json", with_api=True, CB_PLANB_TEST="13", PYTEST_CURRENT_TEST="x")
+    assert r.code == 1 and r.stdout == ""
+    assert "console's stats page" in r.stderr

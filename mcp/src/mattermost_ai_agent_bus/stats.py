@@ -1039,6 +1039,12 @@ async def publish_nats(data: dict[str, Any] | None) -> str:
 final_nats: str | None = None
 
 
+# What a session without a Mattermost bot is told when it asks for the report: agents get no
+# reader on the STATS stream (the owner's decision of 2026-11-28, #244, RT-6.43 step 7).
+CONSOLE_POINTER = ("the stats report is on the console's stats page (/v1/stats); agents have no "
+                   "reader on the STATS stream")
+
+
 def over_nats(client: ChatPort) -> bool:
     """Plan B piece 13 (RT-6.43 step 7, ADR-014 phase 5): this home's STATS go on NATS alone,
     no chat line and no Mattermost token needed. Off without a NATS link to publish on."""
@@ -1125,11 +1131,16 @@ def post_sync(client: ChatPort, data: dict[str, Any]) -> str:
     The counter file and its lock go either way: on a server without the
     channel the counts would only pile up.
     """
+    from . import identity
+
     name = channel()
+    # A session without a bot never posts the last part to the chat (RT-6.9 step 2, RT-6.43
+    # step 7); its NATS publish (server._final_stats_on_nats) is all there is.
+    bot_less = identity.bot_less(client)
     # Piece 13 on and the last part really published on NATS: no chat line. Otherwise (until
     # piece 14 the server still holds a token) the chat line is the durable copy, as today.
     nats = bool(name) and over_nats(client) and final_nats == "published"
-    if not name or (not nats and not client.token):
+    if not name or (not nats and not bot_less and not client.token):
         return "off" if not name or not over_nats(client) else (
             f"last part not on NATS ({final_nats or 'not tried'}) and no token: not posted")
     lines = [*_unposted, _line(data)]
@@ -1138,6 +1149,8 @@ def post_sync(client: ChatPort, data: dict[str, Any]) -> str:
     # was switched on mid-session can be here; their parts were published on NATS as well.
     _unposted.clear()
     try:
+        if bot_less:
+            return "bot-less: not posted to the chat"
         if nats:  # piece 13: the last part went on NATS (server._final_stats_on_nats)
             if dropped:
                 log.info("overhead stats: %d earlier unposted line(s) dropped, on NATS", dropped)

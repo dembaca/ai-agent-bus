@@ -4891,7 +4891,7 @@ which each piece reads for itself.
         `GET /v1/stats-lines`. Reading STATS on NATS is not built: an
         agent's credential holds no consumer on `STATS`, and giving it one
         lets every agent read every agent's lines (RISK-22), so the report
-        still reads the stats channel; the owner decides on the right.
+        still reads the stats channel. The owner decided (2026-11-28, #244): no reader for agents; the console's stats page (`/v1/stats`, `/v1/agent-stats`) replaces the shell report. In a session without a bot `stats_report` and `GET /v1/stats-lines` (410) read nothing and point to the console, the shell script prints that and exits, and the last part is never posted to the chat (RT-6.43 step 7, built in this change; inert until the flip).
         `mm-agent-channels.sh` was not moved: it runs in the host's hooks
         before a server exists.
       - Test: `stats_report` from NATS alone; the shell clients against
