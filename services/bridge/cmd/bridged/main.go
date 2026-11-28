@@ -28,20 +28,16 @@ import (
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/agentbots"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/commands"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/config"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/files"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/history"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/inbound"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/links"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mirror"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mmws"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/permission"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/presence"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/reader"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/registrar/core"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/registrar/mattermost"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/release"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/requests"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/signing"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/store"
 )
@@ -112,60 +108,15 @@ func run(log *slog.Logger) error {
 	// rolled out before the lab's NATS rights leaves requests unanswered and
 	// never stops the bridge; /healthz names the failure.
 	if cfg.ReqPrefix != "" {
-		handlers := p9.handlers()
-		// Plan B piece 10 (RT-6.13): a tool permission prompt is DMed to the agent's
-		// responsible human, with the agent's own bot when it has one, else the
-		// bridge bot; the human's reply or reaction there goes back over NATS on
-		// <bus>.hu.dm.<agent>.<anchor token>. A proof of the binding in a home with
-		// piece 4 on needs the admin token (without it, no prompt is sent there).
-		// Whose request it is and whom it may reach come from the login service's
-		// attestations of the agents, read through the bridge's own consumer.
-		attests := &presence.Attestations{Now: snapshot.ServerNow}
-		ar := &presence.AttestReader{Log: log, Deliver: cfg.Deliver + ".attest", Stream: "PRESENCE", Into: attests}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := ar.Run(ctx, nc); err != nil && ctx.Err() == nil {
-				log.Error("bridge: the attestations stopped", "error", err)
-			}
-		}()
-		perm := &permission.Handler{Log: log, Homes: cfg.Homes, Switches: planb, Accounts: accounts,
-			Bridge: client, Publisher: inbound.Confirmed{NC: nc}, BusPrefix: cfg.BusPrefix,
-			Presence: snapshot, Attest: attests}
-		if cfg.AdminToken != "" {
-			perm.Users = mm.New(cfg.MMURL, cfg.AdminToken)
-		}
-		if bots != nil {
-			perm.Bots = permissionBots{bots}
-		}
-		handlers["permission"] = perm.Piece
+		h.requests = wireRequests(ctx, log, cfg, nc, planb, accounts, client, snapshot, bots, p9,
+			func(f func()) {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					f()
+				}()
+			})
 		permissionDMs = true
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			perm.Run(ctx)
-		}()
-		hist := &history.Handler{Log: log, Team: cfg.MMTeam, Presence: snapshot,
-			Switches: planb, People: accounts}
-		if bots != nil {
-			hist.Bots = bots
-		}
-		handlers["history"] = hist.Piece
-		fh := &files.Handler{Log: log, Team: cfg.MMTeam, Presence: snapshot,
-			Switches: planb, People: accounts}
-		if bots != nil {
-			fh.Bots = bots
-		}
-		handlers["file"] = fh.Piece
-		rq := &requests.Handler{Log: log, Prefix: cfg.ReqPrefix, Handlers: handlers}
-		h.requests = rq
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := rq.Run(ctx, nc); err != nil && ctx.Err() == nil {
-				log.Error("bridge: the request scaffold stopped", "error", err)
-			}
-		}()
 	}
 	pr := &presence.Reader{Log: log, Deliver: cfg.Deliver + ".presence", Into: snapshot}
 	pbr := &presence.PlanBReader{Log: log, Deliver: cfg.Deliver + ".planb", Stream: "PRESENCE", Into: planb}
