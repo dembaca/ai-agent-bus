@@ -17,7 +17,8 @@ before 0.5.0 are described in the git history.
   signed record alone (`CB_RECORDS_URL`): the server no longer reads the host check's
   `release.env` or starts the check, so without the setting there is none. A guard: a
   server that finds the old corral host hooks' settings (the relay's endpoint,
-  `CB_BUS_UNAVAILABLE`, or a bot token inside a corral sandbox) says so in one line on
+  `CB_BUS_UNAVAILABLE`, or a bot token inside a corral sandbox, from old hooks or handed in
+  by hand) says so in one line on
   stderr and in `bus_info`'s warning, with the fix (remove the `mm-bus` entries under
   `preStart` and `postEnd` in `~/.config/corral/config.yml`), serves as without corral
   and drops the inherited token unused; `--host` exits 1 with the same advice. A session
@@ -75,7 +76,7 @@ before 0.5.0 are described in the git history.
   hook API's check of the OpenCode session moved into `hookapi.py`, and the no-relay
   warning is read from `hosted.py` only in the host process. The cutover release
   deletes `hosted.py`; `hosted.main` still works and hands all but `--host` to the new
-  entry. The console script's name is unchanged.
+  entry (until #365 removes it, see Breaking). The console script's name is unchanged.
 
 - **The login approval at this machine only once a session holds no bot** (#198, RT-6.34,
   ADR-014 item 14; plan B piece 14c-3). With a bot, nothing changes: the approval still

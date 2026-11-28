@@ -84,7 +84,7 @@ def test_a_token_from_the_old_hooks_is_dropped(monkeypatch):
     and dropped from the environment under every name, so nothing in this server uses it."""
     env = {"CORRAL_SANDBOX": "1", "CB_MM_BOT_TOKEN": "t", "MM_BOT_TOKEN": "t", "MATTERMOST_TOKEN": "t"}
     line = sandbox.guard_old_host(env)
-    assert "CB_MM_BOT_TOKEN set" in line
+    assert line == sandbox.TOKEN_LINE and "handed in by hand" in line and "CB_MM_BOT_TOKEN set" in line
     assert not {"CB_MM_BOT_TOKEN", "MM_BOT_TOKEN", "MATTERMOST_TOKEN"} & set(env)
     env = {"CB_BUS_MCP_ENDPOINT": "tcp://x", "CB_MM_BOT_TOKEN": "t"}
     assert "CB_BUS_MCP_ENDPOINT, CB_MM_BOT_TOKEN set" in sandbox.guard_old_host(env)
