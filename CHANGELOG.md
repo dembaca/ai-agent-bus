@@ -7,6 +7,115 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **The session's identity without a bot: plan B piece 14c-2a** (#244, RT-6.6 step 13,
+  RT-6.38 step 10, RT-6.2 step 9, ADR-014). Every place that decides "is this me, my
+  state, may I act" (the crown, asks, the read watermark, the gate, receipts, the inbox,
+  own posts, the counters and the presence card) asks one module, `identity.py`: with a
+  Mattermost bot the bot's id and username, exactly as before; in a session that decided
+  to run without one, its NATS name, and for mentions the bridge's bot of that name, else
+  the name. The crown command and the NATS beat take exactly a bot id or a NATS name (25
+  `[a-z2-7]` characters), not only a 26-character id; without a bot the home's id comes from the channel directory and the
+  inbox reads NATS alone. A test lists every remaining read of Mattermost's users/me with
+  its reason. Inert: no setting changes behaviour, with a bot nothing changes, and every
+  session still registers its bot; the hook API and status without a token (14c-2b) and
+  the flip (14c-2c) follow. The docs no longer say the crown claim carries the bot's id:
+  it is `{"v":1}` under the session's NATS name.
+
+### Changed
+
+- **The MCP server's entry point leaves `hosted.py`: plan B piece 14d, first part**
+  (#244, the keyless session RT-6.18; internal, no change of behaviour). The console
+  script `mattermost-ai-agent-bus-mcp` and `python -m mattermost_ai_agent_bus` now start
+  `entry.main` (`mcp/src/…/entry.py`): `--host` (the host process) and
+  `CB_BUS_MCP_ENDPOINT` set (the relay in the sandbox) go to `hosted.py` as before,
+  anything else is the plain stdio server, which no longer imports `hosted.py`; the
+  hook API's check of the OpenCode session moved into `hookapi.py`, and the no-relay
+  warning is read from `hosted.py` only in the host process. The cutover release
+  deletes `hosted.py`; `hosted.main` still works and hands all but `--host` to the new
+  entry. The console script's name is unchanged.
+
+- **The login approval at this machine only once a session holds no bot** (#198, RT-6.34,
+  ADR-014 item 14; plan B piece 14c-3). With a bot, nothing changes: the approval still
+  reaches the responsible human as a DM with an ask in the home, and a wrong person's
+  approval is still a DM. A session that decided to hold no bot (piece 14a, only after
+  piece 14c-2c's flip) has neither, since it could not post them, so its approval is
+  the machine's: the browser, the address and the code in the MCP log and the harness's
+  terminal line (Claude Code's `SessionStart` and Stop hooks, the OpenCode plugin, the pi
+  extension), also under corral, where the relay shows it and the host keeps it for the
+  line. Cursor and Codex have no hook and rest with the browser and the MCP log there; on
+  a machine without a desktop browser (SSH, no `DISPLAY`, a headless pi) the log alone
+  remains. The theft notices stay a DM. With nobody at the machine, a new login of a
+  bot-less session waits (the price the owner accepted, RISK-29).
+
+### Fixed
+
+- The bridge no longer panics at start (`assignment to entry in nil map`) when it runs
+  without the agents' own bots and with `CB_BRIDGE_REQ_PREFIX` set (seen in the lab on
+  0.105.0): piece 9's request handlers came back as a nil map without bots, and the
+  permission, history and file pieces were added to it. It is now an empty map.
+
+### Docs
+
+- Plan B piece 14 becomes a cutover (the owner's decision of 2026-11-28, #244): the flip of the crown without a bot (14c-2c) and the removal of the host side (14d) in one release, every piece switched on in the lab first with a smoke test, the registrar one day as the way back, then the shutdown; the plan's last six gates (the measured acceptance, the console's signature check and the offline token's lifetime among them) give way to a cutover checklist after release 0.105.0 (`docs/plan-b-piece-14.md`, ADR-014 item 14).
+
+## 0.105.0
+
+Needs: login service, bridge and hosts on the same release.
+Needs: login service and bridge users with their new rights from the example config, before their upgrade.
+Needs: nats server with a gibibyte more jetstream file store, before the login service starts.
+Needs: console server updated before the agents, or it shows no ask of an updated agent.
+
+Released 2026-11-28. Plan B (#244, ADR-014 phase 5) ships built and switched off:
+its pieces 1 to 13, each behind its switch per home or channel and off by default;
+the decision whether a session needs a Mattermost bot (piece 14a), which registers
+every bot as before until piece 14c; the update notice from the bridge's signed
+release record (piece 14b), read only with `CB_RECORDS_URL` set; and the kept state
+keyed by the NATS name (piece 14c-1) with its follow-up, the hardened takeover (piece
+14c-1b), both only with piece 2 on. Every switch is off. With the switches off
+every session still registers its Mattermost bot. The old setting names of 0.103.0
+still work in this release, with their deprecation warning; they go in 0.106.0, the
+cutover release (the owner's decision of 2026-11-28, which moved them from 0.105.0;
+[docs/env-names.md](docs/env-names.md#the-reading-rule)).
+
+Rollout, in this order:
+
+1. **The login service first.** Its JetStream user publishes the account proofs
+   (`presence.account.mattermost.*.auth.v1`) before it starts, or every agent login
+   with an OpenID or LDAP proven Mattermost account is refused (#266). Raise the NATS
+   server's `max_file_store` by 1 GiB before it starts: it grows the `STATS` stream
+   from 64 MiB to 1 GiB (#310, #314, #319). While its log shows `consumers: stats
+   stream size not raised`, the stream keeps 64 MiB and the console's 12 months are
+   not covered on that server. Until the login service runs this release, the
+   console's Stats shows 7 days (#284, #291).
+2. **The bridge.** Its user's consumer create rights for `bridge_accounts` and
+   `bridge_planb` (`services/auth/nats-server.example.conf`) are in place before it
+   starts; without them it reads no account records or no plan B switches and
+   carries no home (#266, #249). An ask still open whose Mattermost copy carries an
+   agent's reaction (a receipt or a done mark) is asked again after the bridge is
+   updated: a copy the old bridge overwrote stays wrong for answers (#297, #298).
+3. **The console server before the agents.** An older console server refuses an ask
+   record with unknown keys and shows no ask of an updated agent that carries a card
+   (#285, #307). The console's server and web app ship in one image and go out
+   together, so `GET /v1/graph` leaves the server with the web app that no longer
+   reads it (#283, #288, #289).
+4. **The hosts.** The login service, the bridge and the hosts run the same release,
+   since NATS names lose their `agent-` prefix (#274, see Breaking).
+
+What changes for everyone, with every switch off:
+
+- Every agent sends `post_hours` in its `STATS` parts from this release on; an older
+  console ignores the key (#290, #309).
+- The check of a release record (`attest.verify_release`) is stricter, the host's
+  self-update included: each number of a version has at most six digits, and a
+  malformed `needs`, `withdrawn` or `breaking` refuses the record (#312, #325).
+- `CB_NATS_HOMES` and `MM_NATS_HOMES` set to different values refuse the bus in the
+  start hook too, as they did in the MCP server already (#313).
+- Before plan B piece 2 or piece 14c goes on anywhere later, every host runs 0.105.0
+  or newer, its hooks and MCP server of one version (#337): a server before this release
+  writes no `CB_STATE_KEY` (#323, #328).
+
+### Added
+
 - **Every kept state file keyed by the NATS name: plan B piece 14c-1** (#244, RT-6.2
   step 9, ADR-014). Behind piece 2's switch (`planb.on(2, home)`, off by default; no new
   switch), the asks, the read watermark, reminders, the gate, the stall and release-notice
@@ -812,17 +921,6 @@ before 0.5.0 are described in the git history.
 
 ### Changed
 
-- **The MCP server's entry point leaves `hosted.py`: plan B piece 14d, first part**
-  (#244, the keyless session RT-6.18; internal, no change of behaviour). The console
-  script `mattermost-ai-agent-bus-mcp` and `python -m mattermost_ai_agent_bus` now start
-  `entry.main` (`mcp/src/…/entry.py`): `--host` (the host process) and
-  `CB_BUS_MCP_ENDPOINT` set (the relay in the sandbox) go to `hosted.py` as before,
-  anything else is the plain stdio server, which no longer imports `hosted.py`; the
-  hook API's check of the OpenCode session moved into `hookapi.py`, and the no-relay
-  warning is read from `hosted.py` only in the host process. The cutover release
-  deletes `hosted.py`; `hosted.main` still works and hands all but `--host` to the new
-  entry. The console script's name is unchanged.
-
 - **CI: each check runs only for the areas a PR touches.** A `changes` job in
   `.github/workflows/checks.yml` (it replaces `console-changed`) names the areas a
   pull request touches, and each job carries an `if:` on them, so a skipped job
@@ -1033,6 +1131,9 @@ Needs: settings renamed to the new prefix before 0.105.0, the old names still wo
 The old setting names of 0.103.0 still work in this release, with their
 deprecation warning; they go in 0.105.0, the removal release
 ([docs/env-names.md](docs/env-names.md#the-reading-rule)).
+
+*Note of 2026-11-28:* the owner moved the removal of the old names to 0.106.0, the
+cutover release; 0.105.0 still reads them, with their deprecation warning.
 
 ### Added
 
