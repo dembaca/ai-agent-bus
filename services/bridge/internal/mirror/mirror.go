@@ -202,8 +202,14 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		} else if msg.Root != nil {
 			if r, ok, err := m.Store.Post(ctx, m.Home, *msg.Root); err != nil {
 				return err
-			} else if ok {
+			} else if ok && r.ID != "" {
+				// The entry may itself be a Mattermost reply (a person's, or a
+				// mirrored agent reply): Mattermost refuses a reply as a root, so
+				// the copy joins that reply's thread.
 				root = r.ID
+				if r.RootID != "" {
+					root = r.RootID
+				}
 			} else {
 				props[m.Prefix+"nats_root"] = fmt.Sprintf("n1:%s:%d", m.Home, *msg.Root)
 			}
@@ -211,13 +217,28 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		if cards != nil {
 			props["attachments"] = cards
 		}
-		var pid string
-		if own := m.own(ctx, sender); own != nil {
-			// The agent's own bot shows who wrote it: no attribution line.
-			pid, err = own.Create(ctx, cid, Cut(DefuseMentionsExcept(unmark(msg.Text), keep)), root, props)
-			m.failed(sender, err)
-		} else {
-			pid, err = m.Sink.Create(ctx, cid, attribution(shown, msg.Text, keep), root, props)
+		create := func(root string) (string, error) {
+			if own := m.own(ctx, sender); own != nil {
+				// The agent's own bot shows who wrote it: no attribution line.
+				pid, err := own.Create(ctx, cid, Cut(DefuseMentionsExcept(unmark(msg.Text), keep)), root, props)
+				m.failed(sender, err)
+				return pid, err
+			}
+			return m.Sink.Create(ctx, cid, attribution(shown, msg.Text, keep), root, props)
+		}
+		pid, err := create(root)
+		var refused *Refused
+		if err != nil && root != "" && msg.Root != nil && errors.As(err, &refused) &&
+			strings.Contains(strings.ToLower(refused.Error()), "root") {
+			// RT-6.36 step 4: safety net for a root whose copy was really deleted:
+			// Mattermost's refusal names root_id, and the reply goes top-level
+			// naming the NATS root, as the MCP server's own reply does, so nobody
+			// who reads Mattermost loses it.
+			m.Log.Warn("bridge: the refusal names the root_id, the reply goes top-level",
+				"home", m.Home, "agent", sender, "seq", seq, "mm_root", root, "nats_root", *msg.Root, "error", err)
+			props[m.Prefix+"nats_root"] = fmt.Sprintf("n1:%s:%d", m.Home, *msg.Root)
+			root = ""
+			pid, err = create("")
 		}
 		if err != nil {
 			return err
@@ -241,7 +262,8 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		if err != nil {
 			return err
 		}
-		if !ok {
+		if !ok || target.ID == "" {
+			// An entry without an id is a message that was refused or skipped.
 			m.Log.Info("bridge: a reaction to an unknown post is skipped",
 				"home", m.Home, "ref", *msg.Ref, "emoji", msg.Emoji)
 			return m.save(ctx, seq, Post{})
@@ -250,6 +272,14 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 			err = m.react(ctx, sender, SeqRef(*msg.Ref), target.ID, msg.Emoji)
 		} else {
 			err = m.unreact(ctx, sender, SeqRef(*msg.Ref), target.ID, msg.Emoji)
+		}
+		var refused *Refused
+		if errors.As(err, &refused) {
+			// RT-6.36 step 4: the copy it names is gone (deleted): skipped once,
+			// the reader does not retry a refusal.
+			m.Log.Info("bridge: a reaction on a post whose copy is gone is skipped",
+				"home", m.Home, "agent", sender, "seq", seq, "ref", *msg.Ref, "mm_post", target.ID, "emoji", msg.Emoji, "error", err)
+			return m.save(ctx, seq, Post{})
 		}
 		if err != nil {
 			return err
