@@ -7,6 +7,21 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **Gate 9 of the cutover checklist: the audit test of zero Mattermost calls**
+  (#244, ADR-014 "every piece alike"). `mcp/tests/test_planb_gate9_audit.py` builds
+  the fully switched session of the cutover - a real nats-server whose presence
+  records carry every plan B piece for the home, the guest channel and the lobby,
+  the bridge's signal, and the real MattermostAdapter with its transport replaced:
+  any method that would leave the process records the attempt and raises what the
+  token-less adapter raises - and runs every MCP tool, every hook API route and
+  every token-free shell client of `bin/` against it. A row is green when its work
+  reaches the adapter not at all; a row that still does is `xfail` (strict) naming
+  the gate or piece that removes the call, so the mark fails the audit again when
+  its gate lands. Guard tests keep the rows and the tools, routes and clients in
+  step. The audit found one site beyond the plan's lists: the NATS side resolves
+  the home's own channel name and id over Mattermost (slim output, watched-channel
+  resolution, guest ids) even with every piece on.
+
 - **The session's identity without a bot: plan B piece 14c-2a** (#244, RT-6.6 step 13,
   RT-6.38 step 10, RT-6.2 step 9, ADR-014). Every place that decides "is this me, my
   state, may I act" (the crown, asks, the read watermark, the gate, receipts, the inbox,
