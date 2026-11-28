@@ -2092,10 +2092,16 @@ The rule that an operator reads the guest channels of agents that trust them onl
     owner token) and the channels they are members of; edges from each agent to
     its owner (`trusts`), its home (`coordinates`) and each guest channel
     (`guest`). A person or channel without an agent of the scope is left out, so
-    the graph names no more of another owner's agents than the list does. The
-    person node the operator's anchor from the login's own record names is
-    marked `you` (step 2). The browser applies the list's search to the agents
-    and drops the people and channels left without one; it loads the graph and
+    the graph names no more of another owner's agents than the list does. Ids
+    carry their kind (`agent:<name>`, `channel:<name>`, `person:<opaque>`): a
+    person's is a keyed hash of the anchor token, its key made at the server's
+    start and never sent, so no owner's anchor leaves the server; the label is
+    the name the cards show. The person node the operator's anchor from the
+    login's own record names is marked `you` (step 2). The browser applies the
+    list's search to the agents and drops the people and channels left without
+    one, draws only the edge kinds `trusts`, `coordinates` and `guest`, and reads
+    the graph again when the list's scope fills (the anchor arrived after the
+    first read); it loads the graph and
     its drawing libraries only when the strip unfolds. An unknown `scope` is a
     400; the route is behind the login and counted under its own bucket.
 

@@ -135,11 +135,15 @@ no ask is for you. An unknown `by` or `scope` is a 400.
 `/v1/graph?scope=mine|trusting|everyone` (#353, RT-6.43 step 12; "mine" without
 it) answers the graph strip beside the agents list: the agents of the scope, by
 the same rule as `/v1/groups` (`groups.scope_agents`), the people who own them
-(`person:<anchor token>`, the operator's own marked `you` from the login's own
-record) and the channels they are members of; edges `trusts` (agent to owner),
-`coordinates` (to its home) and `guest` (to a guest channel). A person or channel
-without an agent of the scope is left out, so the graph names no more of another
-owner's agents than the list does. An unknown `scope` is a 400.
+(labelled with the name the cards show as `for`, the operator's own marked `you`
+from the login's own record) and the channels they are members of; edges `trusts`
+(agent to owner), `coordinates` (to its home) and `guest` (to a guest channel).
+Ids carry their kind: `agent:<name>`, `channel:<name>`, `person:<opaque>` (a keyed
+hash of the anchor token, `fleet.person_id`, whose key is made at the process's
+start and never leaves it, so no owner's anchor is handed out), an edge's
+`<kind>:<from>-><to>`. A person or channel without an agent of the scope is left
+out, so the graph names no more of another owner's agents than the list does. An
+unknown `scope` is a 400.
 
 The asks and the reports (the console on the bus as its operator,
 RT-6.43, steps 6 to 8): every MCP server with a NATS link publishes one

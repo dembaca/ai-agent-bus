@@ -17,7 +17,8 @@ before 0.5.0 are described in the git history.
   is remembered per person in the browser. Not in the menu. The server's `GET /v1/graph`
   is back too, now `?scope=mine|trusting|everyone`: only the agents of the scope, by the
   same rule as `/v1/groups`, and only their owners and channels, so the graph names no
-  more of another owner's agents than the list does. Without asks, trusted humans or
+  more of another owner's agents than the list does; ids carry their kind, and a person's
+  is an opaque keyed hash, never the owner's anchor. Without asks, trusted humans or
   edges between agents, which the old view had.
 - **The session's identity without a bot: plan B piece 14c-2a** (#244, RT-6.6 step 13,
   RT-6.38 step 10, RT-6.2 step 9, ADR-014). Every place that decides "is this me, my

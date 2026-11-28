@@ -263,6 +263,8 @@ export interface GroupsAnswer {
  * the list's scope, their owners and their channels; the server leaves out every
  * person and channel without an agent of the scope. */
 export type GraphNode = {
+  /** `agent:<name>`, `channel:<name>` or `person:<opaque>`: a person's id is a
+   * keyed hash, never the owner's anchor; an edge's id is `<kind>:<from>-><to>`. */
   id: string
   kind: "person" | "channel" | "agent"
   label: string

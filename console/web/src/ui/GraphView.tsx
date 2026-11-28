@@ -21,6 +21,10 @@ export type GraphProps = {
   scope: Scope
   /** The list's search. */
   query: string
+  /** What the list shows of the scope (GraphStrip's `listedMark` over `/v1/groups`):
+   * it changes when the login's own record brings the operator's anchor, so "Mine"
+   * and "Trusting me" fill, and the graph is read again with them. */
+  listed: string
   cards: AgentCard[]
   fleetSeen: boolean
   /** The agent whose detail is open. */
@@ -40,11 +44,13 @@ export type GraphProps = {
  * when a node or an edge comes or goes, and the nodes already shown keep their
  * place. A click on an agent opens the same detail drawer as the list. */
 export default function GraphView({
-  api, scope, query, cards, fleetSeen, selected, theme, onOpenAgent, onFail,
+  api, scope, query, listed, cards, fleetSeen, selected, theme, onOpenAgent, onFail,
 }: GraphProps) {
   const [graph, setGraph] = useState<GraphData | null>(null)
+  // read again when an agent, its home, guest channels, owner or trusts change, and
+  // when the list's scope fills (the operator's anchor came after the first read)
   const mark = cards.map((c) => `${c.name}:${c.home}:${c.guests.join("+")}:${c.for}:${c.trusts.join("+")}`)
-    .sort().join(",")
+    .sort().join(",") + `|${listed}`
   const graphRead = useRef(0)
   const loaded = useRef<Scope | null>(null)
   useEffect(() => {

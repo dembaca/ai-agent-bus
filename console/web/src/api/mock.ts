@@ -404,31 +404,33 @@ function numbers(members: AgentCard[], open: Ask[], rows: AgentStatsRow[], mine:
 
 /** The graph beside the list (`GET /v1/graph`, #353), from the mock's own cards and
  * with the list's scope, as the server builds it: the scope's agents, their owners
- * and their channels, nobody else. */
+ * and their channels, nobody else; ids carry their kind, a person's is opaque. */
 export function mockGraph(all: AgentCard[], scope: Scope): GraphData {
   const own = (c: AgentCard) => c.for === "dembaca"
   const seeable = (c: AgentCard) => own(c) || c.trusts.includes("dembaca")
   const shown = all.filter(scope === "mine" ? own : scope === "trusting" ? seeable : () => true)
   const nodes: GraphNode[] = []
   const edges: GraphEdge[] = []
-  const people = new Set<string>()
+  const people = new Map<string, string>()  // name -> opaque id
   const channels = new Set<string>()
+  const edge = (kind: GraphEdge["kind"], from: string, to: string) =>
+    edges.push({ id: `${kind}:${from}->${to}`, from, to, kind })
   for (const c of shown) {
     if (c.for) {
-      people.add(c.for)
-      edges.push({ id: `e-${c.name}-owner`, from: c.name, to: `person:${c.for}`, kind: "trusts" })
+      if (!people.has(c.for)) people.set(c.for, `person:p${people.size + 1}`)
+      edge("trusts", `agent:${c.name}`, people.get(c.for)!)
     }
     for (const ch of [c.home, ...c.guests].filter(Boolean)) {
       channels.add(ch)
-      edges.push({ id: `e-${c.name}-${ch}`, from: c.name, to: ch, kind: ch === c.home ? "coordinates" : "guest" })
+      edge(ch === c.home ? "coordinates" : "guest", `agent:${c.name}`, `channel:${ch}`)
     }
   }
-  for (const p of people) {
-    nodes.push({ id: `person:${p}`, kind: "person", label: p, ...(p === "dembaca" ? { you: true } : {}) })
+  for (const [p, id] of people) {
+    nodes.push({ id, kind: "person", label: p, ...(p === "dembaca" ? { you: true } : {}) })
   }
-  for (const ch of [...channels].sort()) nodes.push({ id: ch, kind: "channel", label: ch })
+  for (const ch of [...channels].sort()) nodes.push({ id: `channel:${ch}`, kind: "channel", label: ch })
   for (const c of shown) {
-    nodes.push({ id: c.name, kind: "agent", label: c.displayName, state: c.state,
+    nodes.push({ id: `agent:${c.name}`, kind: "agent", label: c.displayName, state: c.state,
                  ...(c.crown ? { crown: true } : {}) })
   }
   return { nodes, edges }

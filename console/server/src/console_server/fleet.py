@@ -22,7 +22,10 @@ shows ``n/a``.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
+import secrets
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Collection
@@ -44,6 +47,15 @@ ASK_EXPIRED_SEC = 24 * 3600
 # clock: a time this far past the presence that states it is dropped (n/a), a nearer one
 # is shown as that presence's time (a post cannot follow what states it).
 LAST_POST_SKEW_SEC = 300
+# The graph's person ids (#353): a keyed hash of the anchor token, the key made at the
+# process's start and never stored or sent, so `/v1/graph` hands out no anchor (an
+# owner's username) while one person keeps one id across answers.
+_PERSON_KEY = secrets.token_bytes(32)
+
+
+def person_id(token: str) -> str:
+    """The opaque node id of the person behind an anchor token (`/v1/graph`, #353)."""
+    return "person:" + hmac.new(_PERSON_KEY, token.encode(), hashlib.sha256).hexdigest()[:20]
 
 
 def last_post_at(stated: int | None, presence_at: float) -> int | None:
@@ -476,13 +488,19 @@ class Fleet:
         value the browser sends. The person node it names is marked `you` (ADR-015
         point 7), matched by anchor, so two people of one name stay apart.
 
-        Node ids are unique across kinds: a person's is `person:<anchor token>`, a
-        channel's its name, an agent's its name — an owner named like a channel is
-        two nodes with two ids."""
+        Node ids carry their kind, so no two kinds can meet: `agent:<name>`,
+        `channel:<name>` and `person:<opaque>` (`person_id`, a keyed hash of the
+        anchor token: no owner's anchor leaves the server, the label is the name the
+        cards show as `for`); an edge's id is `<kind>:<from>-><to>`, so a channel
+        named `owner` is no edge's twin."""
         shown = [a for a in self.agents() if allowed is None or a in allowed]
         in_scope = set(shown)
         nodes: list[dict[str, Any]] = []
         edges: list[dict[str, str]] = []
+
+        def edge(kind: str, src: str, dst: str) -> None:
+            edges.append({"id": f"{kind}:{src}->{dst}", "from": src, "to": dst, "kind": kind})
+
         # anchor token -> the name it is shown under: the anchor is the identity
         # (RT-6.41), the name only labels the node, so two people of one name stay
         # two nodes. An owner without an attestation is the presence subject's
@@ -499,13 +517,10 @@ class Fleet:
                 token = owner_token(name)
             if token != natsbus.NO_OWNER:
                 people.setdefault(token, name)
-                edges.append({"id": f"e-{agent}-owner", "from": agent,
-                              "to": f"person:{token}", "kind": "trusts"})
+                edge("trusts", f"agent:{agent}", person_id(token))
         me = anchor or ""
         for token, name in people.items():
-            # `person:` keeps a person's id apart from a channel's or an agent's of the
-            # same name; the card's `home` stays the plain channel name
-            person: dict[str, Any] = {"id": f"person:{token}", "kind": "person", "label": name}
+            person: dict[str, Any] = {"id": person_id(token), "kind": "person", "label": name}
             if me and token == me:
                 person["you"] = True
             nodes.append(person)
@@ -513,13 +528,12 @@ class Fleet:
             members = [a for a in sorted(self._members.get(channel, {})) if a in in_scope]
             if not members:
                 continue  # no agent of the scope there: the channel is not shown
-            nodes.append({"id": channel, "kind": "channel", "label": channel})
+            nodes.append({"id": f"channel:{channel}", "kind": "channel", "label": channel})
             for agent in members:
-                edges.append({"id": f"e-{agent}-{channel}", "from": agent, "to": channel,
-                              "kind": ("coordinates" if self.home_of(agent) == channel
-                                       else "guest")})
+                edge("coordinates" if self.home_of(agent) == channel else "guest",
+                     f"agent:{agent}", f"channel:{channel}")
         for agent in shown:
-            node: dict[str, Any] = {"id": agent, "kind": "agent",
+            node: dict[str, Any] = {"id": f"agent:{agent}", "kind": "agent",
                                     "label": self.shown_name(agent),
                                     "state": self.state_of(agent)}
             if any(self.holder_of(ch) == agent for ch in self._claims):

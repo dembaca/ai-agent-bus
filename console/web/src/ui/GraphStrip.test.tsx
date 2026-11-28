@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
 import { DEFAULT_PREFS, loadPrefs, savePrefs } from "../prefs"
-import { GraphStrip, graphPatch } from "./GraphStrip"
+import { GraphStrip, graphPatch, listedMark } from "./GraphStrip"
 
 // The graph's module stands in here: the counter says whether it was imported.
 const graphModule = vi.hoisted(() => ({ imports: 0 }))
@@ -16,9 +16,21 @@ vi.mock("./GraphView", () => {
 })
 
 const props = {
-  api: mockApi(), scope: "mine" as const, query: "", cards: [], fleetSeen: true,
+  api: mockApi(), scope: "mine" as const, query: "", listed: "", cards: [], fleetSeen: true,
   selected: null, theme: "light" as const, onOpenAgent: () => {}, onFail: () => {},
 }
+
+describe("the graph's re-read key (#353, Fable's review)", () => {
+  it("changes when the operator's anchor arrives and Mine fills", async () => {
+    const api = mockApi()
+    const before = await api.groups("home", "mine")
+    // the server's answer before the login's own record: nothing is mine yet
+    const empty = { ...before, groups: [], glance: { ...before.glance, mine: { ...before.glance.mine, total: 0 } } }
+    expect(listedMark(null)).toBe("")
+    expect(listedMark(empty)).not.toBe(listedMark(before))
+    expect(listedMark(before)).toBe(listedMark({ ...before, groups: [...before.groups].reverse() }))
+  })
+})
 
 /** The button with this aria-label in an element tree the strip returned. */
 function button(node: ReactNode, label: string): ReactElement<{ onClick: () => void }> | null {

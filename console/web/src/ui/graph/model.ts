@@ -56,8 +56,14 @@ export const NODE_SIZE: Record<FlowKind, { width: number; height: number }> = {
 const channelName = (name: string): string => name.replace(/^~/, "")
 const channelId = (name: string): string => `channel:${channelName(name)}`
 const agentId = (name: string): string => `agent:${name}`
-/** The graph endpoint sends `person:<anchor token>` already. */
-const personId = (name: string): string => (name.startsWith("person:") ? name : `person:${name}`)
+/** The graph endpoint's ids carry their kind (`agent:<name>`, `channel:<name>`,
+ * `person:<opaque>`): the name after the first colon is the card's or the channel's. */
+const nameOf = (id: string): string => id.slice(id.indexOf(":") + 1)
+const personId = (id: string): string => `person:${nameOf(id)}`
+
+/** The edge kinds the strip draws: only these words go into a class name, as wire.ts
+ * holds the fixture's words; an edge of any other kind is not drawn. */
+const EDGE_KINDS: readonly string[] = ["trusts", "coordinates", "guest"] satisfies FlowEdgeKind[]
 
 const kindOf = (node: Node): FlowKind => (node.data as FlowData).kind
 
@@ -107,35 +113,41 @@ export function toFlow(input: GraphInput): { nodes: Node[]; edges: Edge[] } {
   const raw = new Map((graph?.nodes ?? []).map((n) => [n.id, n]))
   for (const n of graph?.nodes ?? []) {
     if (n.kind !== "agent") continue
-    const card = byName.get(n.id)
+    const bare = nameOf(n.id)
+    const card = byName.get(bare)
     if (live && !card) continue
-    if (query.trim() && !(card ? matches(card, query) : holds(`${n.id} ${n.label}`, query))) continue
+    if (query.trim() && !(card ? matches(card, query) : holds(`${bare} ${n.label}`, query))) continue
     const name = card ? agentName(card) : { text: n.label, shared: false }
-    add(agentId(n.id), {
+    add(agentId(bare), {
       kind: "agent", label: name.text, state: card?.state ?? n.state,
       crown: card ? card.crown : n.crown === true,
       ...(name.shared ? { shared: true } : {}),
-      ...(selected === n.id ? { selected: true } : {}),
+      ...(selected === bare ? { selected: true } : {}),
     })
   }
   for (const e of graph?.edges ?? []) {
+    if (!EDGE_KINDS.includes(e.kind)) continue
+    const kind = e.kind as FlowEdgeKind
     const ends = [raw.get(e.from), raw.get(e.to)]
     const agent = ends.find((n) => n?.kind === "agent")
     const other = ends.find((n) => n !== undefined && n.kind !== "agent")
-    if (!agent || !other || !nodes.has(agentId(agent.id))) continue
+    if (!agent || !other) continue
+    const from = agentId(nameOf(agent.id))
+    if (!nodes.has(from)) continue
     if (other.kind === "person") {
+      if (kind !== "trusts") continue
       // `=== true`: `/v1/graph` is not decoded, so "false" or 1 must not mark anyone
       add(personId(other.id), { kind: "person", label: other.label, ...(other.you === true ? { you: true } : {}) })
-      link(e.kind, agentId(agent.id), personId(other.id))
-    } else {
-      const id = channelId(other.id)
+      link(kind, from, personId(other.id))
+    } else if (other.kind === "channel" && kind !== "trusts") {
+      const id = channelId(nameOf(other.id))
       add(id, { kind: "channel", label: `~${channelName(other.label)}`, role: "guest" })
       // a home of any shown agent is a home, a guest channel of all of them a guest's
-      if (e.kind === "coordinates") {
+      if (kind === "coordinates") {
         const node = nodes.get(id)!
         nodes.set(id, { ...node, data: { ...(node.data as FlowData), role: "home" } })
       }
-      link(e.kind === "coordinates" ? "coordinates" : "guest", agentId(agent.id), id)
+      link(kind, from, id)
     }
   }
 

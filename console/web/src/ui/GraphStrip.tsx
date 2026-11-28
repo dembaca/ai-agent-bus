@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react"
 import { ChevronRight } from "lucide-react"
+import type { GroupsAnswer } from "../api/types"
 import type { Prefs } from "../prefs"
 import type { GraphProps } from "./GraphView"
 import { GraphIcon } from "./icons"
@@ -8,6 +9,15 @@ import "./GraphStrip.css"
 /** The graph and its drawing libraries (React Flow, dagre) as a chunk of their
  * own: imported the first time the strip unfolds, never at the page's load. */
 const GraphView = lazy(() => import("./GraphView"))
+
+/** What the list shows of its scope, as one string for the graph's re-read key: the
+ * listed agents and the operator's own count. Both change when the login's own record
+ * brings the operator's anchor after the first read ("Mine" was empty before it). */
+export function listedMark(answer: GroupsAnswer | null): string {
+  if (!answer) return ""
+  const names = answer.groups.flatMap((g) => g.agents).sort().join(",")
+  return `${answer.scope}:${answer.glance.mine.total}:${names}`
+}
 
 /** The remembered change a click on the strip makes (prefs.ts, per person). */
 export function graphPatch(open: boolean): Pick<Prefs, "graph"> {

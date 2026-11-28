@@ -6502,7 +6502,14 @@ members of; edges go from each agent to its owner (`trusts`), its home
 (`coordinates`) and each guest channel (`guest`), and the operator's own
 person node is marked `you` (point 7). A person or channel without an agent
 of the scope is left out, so the graph names no more of another owner's
-agents than the list does (RT-6.43 step 12). The browser applies the list's
+agents than the list does (RT-6.43 step 12). Unlike point 7, a person's node
+id is opaque, a keyed hash of the anchor whose key lives only in the server
+process, and labelled with the name the cards show: the graph hands out no
+owner's anchor the list does not. Every id carries its kind (`agent:`,
+`channel:`, `person:`), so a channel named like an agent is no other node.
+The browser draws only the three edge kinds it knows, and reads the graph
+again when the list's scope fills, as it does once the login's own record
+brings the operator's anchor. The browser applies the list's
 search and drops the people and channels left without an agent. Not back
 from point 7: asks as nodes, edges to the trusted humans and between agents
 (coordinates, tasks, mandates) and the cut at depth two. What this gives up:
