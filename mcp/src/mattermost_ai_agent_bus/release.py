@@ -565,6 +565,13 @@ def records_configured(environ: Mapping[str, str] | None = None) -> bool:
     return bool(config.env(RECORDS_ENV, environ=environ).strip())
 
 
+def records_signer(environ: Mapping[str, str] | None = None) -> str:
+    """Who signs the home's records the server reads (ask mode, mandate, debug),
+    for its texts: "the bridge" with CB_RECORDS_URL set (plan B gate 6: they are
+    read from the bridge's address), else "the registrar"."""
+    return "the bridge" if records_configured(environ) else "the registrar"
+
+
 def records_url(environ: Mapping[str, str] | None = None) -> str | None:
     """Where the bridge serves the release record; None when the setting is
     unset, is not https (http only to a loopback host: the record carries no

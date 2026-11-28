@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, askroute, asks, attest, channel, mandate, owners, slim, tasks
+from . import a2a, askroute, asks, attest, channel, mandate, owners, release, slim, tasks
 from .model import NoDebugEndpoint, Post
 
 if TYPE_CHECKING:
@@ -133,16 +133,17 @@ async def _read(client: ChatPort, home: str, now: float) -> State:
         _note(("endpoint", home), "debug: %s", NO_ENDPOINT)
         return State(why=NO_ENDPOINT, at=now)
     except Exception as exc:  # noqa: BLE001 — off until a read goes through
-        log.info("debug: the registrar's record not read: %s", exc)
-        return State(why=f"the registrar's record not read ({type(exc).__name__}): off "
+        log.info("debug: %s's record not read: %s", release.records_signer(), exc)
+        return State(why=f"{release.records_signer()}'s record not read ({type(exc).__name__}): off "
                          "until a read goes through", at=now)
     if token is None:
         return State(why="none set with /agent-debug", at=now)
     record, why = attest.verify_debug(token, keys, channel_id=home, now=now)
     if record is None:
-        _note(("refused", home, why), "debug: the registrar's record for %s refused: %s", home, why)
+        _note(("refused", home, why), "debug: %s's record for %s refused: %s", release.records_signer(), home,
+              why)
         return State(why=("the setting ended" if why == "ended"
-                          else f"the registrar's record refused: {why}"), at=now)
+                          else f"{release.records_signer()}'s record refused: {why}"), at=now)
     if record.set_by_id not in await client.trusted_humans():
         _note(("untrusted", home, record.set_by_id, str(record.set_at_ms)),
               "debug by %s ignored: not a trusted human of this session", record.set_by)
@@ -190,7 +191,7 @@ def _live(got: State, now: float) -> State:
     if got.categories and got.until_ms + attest.SKEW_SEC * 1000 <= now * 1000:
         return State(why=f"the setting ended at {_iso(got.until_ms)}", at=got.at)
     if got.categories and got.exp + attest.SKEW_SEC <= now:
-        return State(why="the registrar's record expired", at=got.at)
+        return State(why=f"{release.records_signer()}'s record expired", at=got.at)
     return got
 
 
@@ -210,7 +211,9 @@ async def info(client: ChatPort) -> dict[str, Any]:
     got = await current(client)
     if not got.categories:
         return {"categories": [], "why": got.why}
-    return {"categories": list(got.categories), "until": _iso(got.until_ms), "set_by": got.set_by}
+    return {"categories": list(got.categories), "until": _iso(got.until_ms), "set_by": got.set_by,
+            # plan B gate 6: the signed record read from CB_RECORDS_URL
+            **({"from": "bridge"} if release.records_configured() else {})}
 
 
 # --- the lines of an event (step 3) -------------------------------------------------
@@ -271,7 +274,8 @@ async def _identity(client: ChatPort, item: Mapping[str, Any], author: str) -> s
 async def _sig(client: ChatPort, state: State, item: Mapping[str, Any], author: str,
                uid: str) -> tuple[tuple[str, str], ...]:
     """The records the server relied on, one (label, value) per fact."""
-    rows = [("debug record", f"valid, kid {state.kid}, exp {_short(state.exp)}, from the registrar")]
+    rows = [("debug record", f"valid, kid {state.kid}, exp {_short(state.exp)}, from "
+                              f"{release.records_signer().removeprefix('the ')}")]
     if item.get("from_agent") and author:
         claim = await owners.attested(client, author)
         rows.append(("attestation", f"valid, kid {claim.kid}, exp {_short(claim.exp)}, from its account"

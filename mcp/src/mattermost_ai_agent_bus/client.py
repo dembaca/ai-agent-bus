@@ -18,7 +18,8 @@ from urllib.parse import urlparse, urlunparse
 
 import httpx
 
-from . import a2a, asks, attest, links, owners, ownpost, profile, session_file, stats, unanswered, watermark
+from . import a2a, asks, attest, links, owners, ownpost, profile, release, session_file, stats, unanswered
+from . import watermark
 # Neutral helpers that lived here, re-exported: client.X is the moved X.
 from .a2a import DEBUG_TITLE as DEBUG_TITLE, JWS_MIN as JWS_MIN, PROP_VALUE_MAX as PROP_VALUE_MAX
 from .a2a import attachment_props as attachment_props, props_view as props_view, with_debug as with_debug
@@ -774,8 +775,9 @@ class MattermostAdapter:
 
     def attestations_url(self, bot_id: str) -> str:
         """Where the registrar publishes a bot's attestation (RT-6.24 step 5),
-        found like modes_url: `…/attestations/<bot id>`."""
-        return self.modes_url(bot_id).replace("/modes/", "/attestations/")
+        found like modes_url without CB_RECORDS_URL (the bridge serves none):
+        `…/attestations/<bot id>`."""
+        return f"{self._registrar_root()}/attestations/{mm_id(bot_id, 'channel')}"
 
     async def attestation_record(self, bot_id: str) -> str | None:
         """The registrar's signed attestation of a bot, unverified
@@ -786,19 +788,39 @@ class MattermostAdapter:
                                             name="attestation", none_error=NO_ATTESTATION_ERROR,
                                             missing=NoAttestationEndpoint)
 
-    def modes_url(self, channel_id: str) -> str:
-        """Where the registrar publishes a home's ask mode (RT-6.25 step 8),
-        found like bin/mm-agent-registrar-keys.sh finds its keys: from
-        MM_REGISTER_URL `/agents` → `/modes/<id>`, else CB_MM_CHAT_URL +
-        `/register/v1/modes/<id>`."""
+    def _registrar_root(self) -> str:
+        """The registrar's `…/register/v1`, found like bin/mm-agent-registrar-keys.sh
+        finds its keys: MM_REGISTER_URL without `/agents`, else CB_MM_CHAT_URL +
+        `/register/v1`."""
         reg = (self.register_url or f"{self.base_url}/register/v1/agents").rstrip("/")
-        root = reg.removesuffix("/agents")
-        return f"{root}/modes/{mm_id(channel_id, 'channel')}"
+        return reg.removesuffix("/agents")
+
+    def _records_root(self) -> str:
+        """Where a home's signed records (ask mode, mandate, debug) are read:
+        with CB_RECORDS_URL set (plan B gate 6) the bridge's `…/register/v1`,
+        parsed as the release notice parses it (release.records_url), else the
+        registrar's. A setting that is set but refused there (http to a host
+        that is not loopback, credentials, a query) reads nothing, as the
+        release notice does: ValueError, and no request goes anywhere."""
+        if not release.records_configured():
+            return self._registrar_root()
+        url = release.records_url()
+        if url is None:
+            raise ValueError(f"{release.RECORDS_ENV} is not an https address (http only on "
+                             "loopback), or carries credentials, a query or a fragment: no record is read")
+        return url.removesuffix("/release")
+
+    def modes_url(self, channel_id: str) -> str:
+        """Where a home's ask mode is published (RT-6.25 step 8): `…/modes/<id>`
+        below _records_root, the bridge's with CB_RECORDS_URL, else the
+        registrar's (MM_REGISTER_URL `/agents` → `/modes/<id>`, else
+        CB_MM_CHAT_URL + `/register/v1/modes/<id>`)."""
+        return f"{self._records_root()}/modes/{mm_id(channel_id, 'channel')}"
 
     def mandates_url(self, channel_id: str) -> str:
-        """Where the registrar publishes a home's mandate (RT-6.26 step 8), found
-        like modes_url: `…/mandates/<id>`."""
-        return self.modes_url(channel_id).replace("/modes/", "/mandates/")
+        """Where a home's mandate is published (RT-6.26 step 8), found like
+        modes_url: `…/mandates/<id>`."""
+        return f"{self._records_root()}/mandates/{mm_id(channel_id, 'channel')}"
 
     async def ask_mode_record(self, channel_id: str) -> str | None:
         """The registrar's signed ask-mode record of a home (RT-6.25 step 8):
@@ -818,9 +840,9 @@ class MattermostAdapter:
                                             name="mandate", none_error=NO_MANDATE_ERROR)
 
     def debug_url(self, channel_id: str) -> str:
-        """Where the registrar publishes a home's debug setting (RT-6.31 step 2),
-        found like modes_url: `…/debug/<id>`."""
-        return self.modes_url(channel_id).replace("/modes/", "/debug/")
+        """Where a home's debug setting is published (RT-6.31 step 2), found
+        like modes_url: `…/debug/<id>`."""
+        return f"{self._records_root()}/debug/{mm_id(channel_id, 'channel')}"
 
     async def debug_record(self, channel_id: str) -> str | None:
         """The registrar's signed debug record of a home (RT-6.31 step 2):
@@ -843,10 +865,11 @@ class MattermostAdapter:
                     async for chunk in resp.aiter_bytes():
                         body += chunk
                         if len(body) > MODE_RECORD_MAX:
-                            raise missing(f"registrar has no {name} endpoint: its 404 is too long")
+                            raise missing(f"{release.records_signer().removeprefix('the ')} has no {name} "
+                                          "endpoint: its 404 is too long")
                 if none_error and (_error_of(bytes(body)) != none_error
                                    or (exact and _json_object(bytes(body)) != {"error": none_error})):
-                    raise missing(f"registrar has no {name} endpoint")
+                    raise missing(f"{release.records_signer().removeprefix('the ')} has no {name} endpoint")
                 return None
             resp.raise_for_status()
             async for chunk in resp.aiter_bytes():
@@ -856,7 +879,7 @@ class MattermostAdapter:
         data = json.loads(out.decode("utf-8"))
         record = data.get("record") if isinstance(data, dict) else None
         if not isinstance(record, str) or not record:
-            raise ValueError("the registrar's answer holds no record")
+            raise ValueError(f"{release.records_signer()}'s answer holds no record")
         return record
 
 
