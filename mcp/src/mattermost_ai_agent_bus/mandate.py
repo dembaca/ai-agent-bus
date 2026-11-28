@@ -79,6 +79,7 @@ class Mandate:
     until_ms: int  # when it ends
     source: str = POST  # POST (a pinned post) or SIGNED (the registrar's record)
     note: str = ""
+    origin: str = ""  # "bridge" when the signed record was read from CB_RECORDS_URL (gate 6)
 
     @property
     def role(self) -> str:
@@ -186,6 +187,7 @@ async def _signed(client: ChatPort, home: str, old: _Read | None, now: float) ->
     trust, ADR-001) is the mandate; none set (404, also after `off`) means none;
     one set by someone else, none. None keeps the last good read: a failed fetch,
     a record that does not verify, one older than the kept."""
+    origin = "bridge" if release.records_configured() else ""  # where this read goes (gate 6)
     try:
         token = await client.mandate_record(home)
     except NoMandateEndpoint:
@@ -227,7 +229,7 @@ async def _signed(client: ChatPort, home: str, old: _Read | None, now: float) ->
     return _Read(Mandate(post=f"registrar-{record.set_at_ms}", home=name,
                          home_id=record.home, by=record.set_by, by_id=record.set_by_id,
                          at_ms=record.set_at_ms, until_ms=end, source=SIGNED,
-                         note=record.note), "", at=now)
+                         note=record.note, origin=origin), "", at=now)
 
 
 async def refresh(client: ChatPort, now: float | None = None, channel: str = "") -> bool:
@@ -435,9 +437,8 @@ async def info(client: ChatPort, now: float | None = None) -> dict[str, Any]:
     out: dict[str, Any] = {"role": m.role, "by": m.by, "until": _iso(m.until_ms),
                            "holder": None, "post": m.post, "source": m.source,
                            **({"note": m.note} if m.note else {}),
-                           # plan B gate 6: the signed record read from CB_RECORDS_URL
-                           **({"from": "bridge"} if m.source == SIGNED and release.records_configured()
-                              else {})}
+                           # plan B gate 6: the signed record was read from CB_RECORDS_URL
+                           **({"from": "bridge"} if m.origin == "bridge" else {})}
     try:
         name, why = await holder(client, m)
         if name:

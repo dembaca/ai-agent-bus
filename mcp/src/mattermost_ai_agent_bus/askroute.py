@@ -219,6 +219,12 @@ def _current(uid: str, home: str) -> dict[str, str] | None:
     return stored(uid, home, source=REGISTRAR if signed() else POST_SOURCE)
 
 
+def _signer(origin: str) -> str:
+    """Who signed a kept record: the bridge when it was read from CB_RECORDS_URL
+    (FROM=bridge, plan B gate 6), else the registrar."""
+    return "the bridge" if origin == "bridge" else "the registrar"
+
+
 def _write(uid: str, fields: dict[str, str]) -> bool:
     path = _path(uid)
     if path is None:
@@ -310,7 +316,8 @@ async def _confirm(client: ChatPort, uid: str, home: str) -> None:
         posts = await client.channel_posts(home, per_page=READ_POSTS)
         if not any(p.kind == a2a.ASK_MODE and not p.root_id and p.create_at >= since
                    and head in p.message for p in posts):
-            who = _SIGNED.format(who=got.get("SET_BY") or "a trusted human", signer=release.records_signer())
+            who = _SIGNED.format(who=got.get("SET_BY") or "a trusted human",
+                                  signer=_signer(got.get("FROM", "")))
             text = _ACK[mode].format(who=who, wait=wait_sec() // 60)
             text = lease.with_crown(text, uid, here=await lease.crown_here(client, uid, home))
             stats.record("post", chars=len(text), w="other")  # RT-6.9: the server's own post
@@ -367,6 +374,8 @@ async def refresh(client: ChatPort, uid: str, home: str, now: float | None = Non
     👑's server confirms a record it newly kept. Whether it kept one. Never
     raises: what is kept holds, and the next cadence tries again."""
     _fetched[home] = time.time() if now is None else now
+    # Where this read goes (plan B gate 6), kept with what it gives: FROM=bridge.
+    origin = "bridge" if release.records_configured() else ""
     try:
         token = await client.ask_mode_record(home)
     except Exception as exc:  # noqa: BLE001 — the kept one holds
@@ -389,9 +398,10 @@ async def refresh(client: ChatPort, uid: str, home: str, now: float | None = Non
         if old is not None and int(old["AT"]) >= record.set_at_ms:
             return False
         if not _write(uid, {"MODE": record.mode, "SOURCE": REGISTRAR, "AT": str(record.set_at_ms),
-                            "HOME": home, "SET_BY": record.set_by, "SET_BY_ID": record.set_by_id}):
+                            "HOME": home, "SET_BY": record.set_by, "SET_BY_ID": record.set_by_id,
+                            "FROM": origin}):
             return False
-        log.info("ask mode %s from %s, set by %s", record.mode, release.records_signer(), record.set_by)
+        log.info("ask mode %s from %s, set by %s", record.mode, _signer(origin), record.set_by)
         if lease.crown_held(uid):
             await _confirm(client, uid, home)
         return True
@@ -460,7 +470,13 @@ async def info(client: ChatPort, uid: str) -> dict[str, object]:
     and whether the mode is signed; `from: bridge` when that record was read
     from CB_RECORDS_URL (plan B gate 6; `source` stays "registrar")."""
     found, source, who = await _mode(client, uid)
-    bridge = source == REGISTRAR and release.records_configured()
+    kept = None
+    if source == REGISTRAR:
+        try:
+            kept = stored(uid, await client.work_channel_id(), source=REGISTRAR)
+        except Exception:  # noqa: BLE001 — no home now: no `from`
+            kept = None
+    bridge = kept is not None and kept.get("FROM") == "bridge"
     return {"mode": found, "source": source, **({"set_by": who} if who else {}),
             "signed": source == REGISTRAR, **({"from": "bridge"} if bridge else {})}
 

@@ -70,6 +70,7 @@ class State:
     exp: int = 0
     why: str = ""
     at: float = 0.0  # when it was read
+    origin: str = ""  # "bridge" when read from CB_RECORDS_URL (plan B gate 6)
 
 
 @dataclass
@@ -127,6 +128,7 @@ async def _read(client: ChatPort, home: str, now: float) -> State:
     keys = attest.pinned()  # once per read
     if not keys:
         return State(why=NO_KEYS, at=now)
+    origin = "bridge" if release.records_configured() else ""  # where this read goes (gate 6)
     try:
         token = await client.debug_record(home)
     except NoDebugEndpoint:
@@ -149,7 +151,7 @@ async def _read(client: ChatPort, home: str, now: float) -> State:
               "debug by %s ignored: not a trusted human of this session", record.set_by)
         return State(why=f"set by {record.set_by}, not a trusted human of this session", at=now)
     return State(categories=record.categories, until_ms=record.until_ms, set_by=record.set_by,
-                 kid=record.kid, exp=record.exp, at=now)
+                 kid=record.kid, exp=record.exp, at=now, origin=origin)
 
 
 async def refresh(client: ChatPort, now: float | None = None) -> State:
@@ -191,7 +193,8 @@ def _live(got: State, now: float) -> State:
     if got.categories and got.until_ms + attest.SKEW_SEC * 1000 <= now * 1000:
         return State(why=f"the setting ended at {_iso(got.until_ms)}", at=got.at)
     if got.categories and got.exp + attest.SKEW_SEC <= now:
-        return State(why=f"{release.records_signer()}'s record expired", at=got.at)
+        return State(why=f"{'the bridge' if got.origin == 'bridge' else 'the registrar'}'s record expired",
+                     at=got.at)
     return got
 
 
@@ -213,7 +216,7 @@ async def info(client: ChatPort) -> dict[str, Any]:
         return {"categories": [], "why": got.why}
     return {"categories": list(got.categories), "until": _iso(got.until_ms), "set_by": got.set_by,
             # plan B gate 6: the signed record read from CB_RECORDS_URL
-            **({"from": "bridge"} if release.records_configured() else {})}
+            **({"from": "bridge"} if got.origin == "bridge" else {})}
 
 
 # --- the lines of an event (step 3) -------------------------------------------------
@@ -275,7 +278,7 @@ async def _sig(client: ChatPort, state: State, item: Mapping[str, Any], author: 
                uid: str) -> tuple[tuple[str, str], ...]:
     """The records the server relied on, one (label, value) per fact."""
     rows = [("debug record", f"valid, kid {state.kid}, exp {_short(state.exp)}, from "
-                              f"{release.records_signer().removeprefix('the ')}")]
+                              f"{'the bridge' if state.origin == 'bridge' else 'the registrar'}")]
     if item.get("from_agent") and author:
         claim = await owners.attested(client, author)
         rows.append(("attestation", f"valid, kid {claim.kid}, exp {_short(claim.exp)}, from its account"

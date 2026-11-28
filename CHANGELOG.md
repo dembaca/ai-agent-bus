@@ -14,8 +14,8 @@ before 0.5.0 are described in the git history.
   the setting, with no Authorization header, so a session without a Mattermost bot reads
   them too; verified as before against the pinned keys. A setting the release notice
   refuses (plain http to a host that is not loopback, credentials, a query) reads none,
-  never the registrar's. The texts and `bus_info` (`from: bridge`) say the bridge; the
-  `source` values stay. Unset, nothing changes; the attestations stay the registrar's.
+  never the registrar's. The texts and `bus_info` (`from: bridge`) say the bridge when
+  the kept record was read there; the `source` values stay. Unset, nothing changes; the attestations stay the registrar's.
 - **The session's identity without a bot: plan B piece 14c-2a** (#244, RT-6.6 step 13,
   RT-6.38 step 10, RT-6.2 step 9, ADR-014). Every place that decides "is this me, my
   state, may I act" (the crown, asks, the read watermark, the gate, receipts, the inbox,
