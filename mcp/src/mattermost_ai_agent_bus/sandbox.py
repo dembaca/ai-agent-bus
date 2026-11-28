@@ -29,8 +29,8 @@ def corral_sandbox() -> str:
 def sandbox_refusal(marker: str) -> str:
     """Why nothing self-registers inside a corral sandbox (RT-6.18)."""
     return (f"self-registration refused: this runs inside a corral sandbox ({marker} is set), "
-            "where no bot is registered from inside: the session runs over NATS without a "
-            "Mattermost bot, or not at all (RT-6.18). Tell your human if the bus tools fail.")
+            "where no bot is registered from inside. This session needs one (a channel or plan B "
+            "piece is not on NATS), so it is not on the bus (RT-6.18): tell your human.")
 
 
 # The cutover (plan B piece 14d, RT-6.18 step 15): corral's host hooks of an older release

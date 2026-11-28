@@ -8,9 +8,11 @@ service's records alone, as this session's NATS bus read them (`NatsPort.bot_nee
 from the environment, CB_PLANB_TEST included. Until piece 14c the predicate always names a
 reason (CROWN_NEEDS_BOT, RT-6.6 step 13): the crown still needs the bot's token.
 
-Who decides: the MCP server itself, when `session_start` is called (`decide` there). Inside a
-corral sandbox `session_start` refuses before it (sandbox.py, RT-6.18): with the host process
-gone (plan B piece 14d) a session there registers no bot either way.
+Who decides: the MCP server itself, when `session_start` is called (`decide` there), inside a
+corral sandbox too: there it holds no bot when all is on, and refuses the registration otherwise
+(sandbox.py, RT-6.18). Nobody calls `session_start` for a corral session by itself (the host
+process that decided there went with plan B piece 14d), so the flip (14c-2c) may decide at the
+server's start instead.
 
 Fail safe in one direction only: what cannot be decided - no NATS side, no login within
 DECIDE_SEC, the bus not synced, a stale or missing record, any error - registers as before.

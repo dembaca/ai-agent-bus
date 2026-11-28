@@ -301,6 +301,29 @@ async def test_session_start_registers_no_bot_when_all_is_on(mcp: Any) -> None:
     assert info["on_bus"] is True and info["bot"] is None and info["home"] == "home"
 
 
+async def test_in_a_corral_sandbox_session_start_decides_before_it_refuses(
+        mcp: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.18, RT-6.10 step 8 (plan B piece 14d, review of #365): with the host process gone,
+    session_start decides in a corral sandbox as anywhere. Every channel in CB_NATS_HOMES and
+    every piece on: held, no refusal and no registration. With nobot.CROWN_NEEDS_BOT on (until
+    the flip, 14c-2c) decide answers "register" at once, and the sandbox refusal is as before."""
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")
+    port, inner, _ = _port()
+    mcp(port)
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")  # the fixture cleared the markers
+    out = json.loads(await server.session_start("x"))
+    assert out["registered"] is False and "no Mattermost bot" in out["no_bot"] and "refused" not in out
+    assert nobot.held() and inner.registrar.calls == []
+    nobot.reset()
+    monkeypatch.setattr(nobot, "CROWN_NEEDS_BOT", True)
+    port, inner, _ = _port()
+    mcp(port)
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")
+    out = json.loads(await server.session_start("x"))
+    assert out["registered"] is False and out["refused"].startswith("self-registration refused")
+    assert not nobot.held() and inner.registrar.calls == []
+
+
 async def test_session_start_registers_as_before_with_a_piece_off(mcp: Any) -> None:
     bus = Bus()
     bus.pieces["guest"] = ALL - {5}

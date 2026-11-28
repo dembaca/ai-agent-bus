@@ -24,9 +24,9 @@ BUS="${CLAUDE_PLUGIN_ROOT:-$MM_AGENT_BUS_ROOT}"
 - **`CB_BUS_MCP_ENDPOINT` or `CB_BUS_UNAVAILABLE` is set** → old corral host hooks
   are still installed (`bus_info`'s warning says so); the server ignores them and
   serves as without corral. Tell your human to remove them (RT-6.18 step 15).
-- **`CORRAL_SANDBOX` set** → never register a bot yourself (its token would be in
-  the sandbox, RT-6.18); `bus_info` says whether the session is on the bus. No
-  bus tools: the harness lacks the bus plugin; tell your human.
+- **`CORRAL_SANDBOX` set** → `session_start` registers no bot here (its token would
+  be in the sandbox, RT-6.18): with every channel over NATS it runs the session
+  without one, else it refuses. No bus tools: the harness lacks the bus plugin.
 - **Neither, `CB_MM_PROJECT_CHANNEL` unset** → not on the bus, by design (host
   hooks register without a project channel only with `MM_REGISTER=always`, so a
   quick question adds no bot to the default channel). Do not register on your

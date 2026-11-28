@@ -416,8 +416,8 @@ def _instructions() -> str:
            if compose.nats_homes_from_env() else "")
         + ("The bot was handed to this server and the channels are set: post and reply "
            "directly. " if HOST_MANAGED else
-           "No bot is registered from inside this corral sandbox (RT-6.18): session_start "
-           "refuses; bus_info says whether this session is on the bus. " if SANDBOX else
+           "In this corral sandbox session_start registers no bot: with every channel and plan B "
+           "piece over NATS it runs the session without one, else it refuses (RT-6.18). " if SANDBOX else
            "No bot yet: with CB_MM_PROJECT_CHANNEL set, register with session_start "
            "(MM_REG_SECRET in this server's environment) and session_end when done; "
            "without it, stay off the bus unless your human asks. After "
@@ -1065,23 +1065,32 @@ async def session_start(
     When this session already has a bot (taken over after `claude --continue`),
     returns that one with reused=true instead of registering another. Bots of
     sessions that ended over CB_SESSION_KEEP_SEC (24 h) ago are unregistered
-    first (reaped_stale_bots). Refused inside a corral sandbox (RT-6.18).
+    first (reaped_stale_bots). Inside a corral sandbox it decides as anywhere (no bot when
+    every channel and piece runs over NATS) and refuses only the registration (RT-6.18).
     """
-    if marker := corral_sandbox():
-        return _out("session_start", {"registered": False, "refused": sandbox_refusal(marker)})
+    marker = corral_sandbox()
     for _ in range(110):  # the workspace first: its kept bot (RT-6.10 step 7)
         if not _roots_pending:
             break
         await asyncio.sleep(0.1)
-    client = _get_client()
+    try:
+        client = _get_client()
+    except RuntimeError:
+        if marker:  # no bus configured in the sandbox: the refusal says more
+            return _out("session_start", {"registered": False, "refused": sandbox_refusal(marker)})
+        raise
     # Plan B piece 14a (RT-6.10 step 8): a session that may be fully switched decides after its
-    # own NATS read; every channel and piece on: no bot, now or later in this session.
+    # own NATS read; every channel and piece on: no bot, now or later in this session. In a
+    # corral sandbox too, since the host process that decided there is gone (plan B piece 14d);
+    # inert while nobot.CROWN_NEEDS_BOT holds (decide answers "register" at once).
     if not nobot.held() and nobot.deferrable(client):
         why = await nobot.decide(client)
         if why:
             log.info("registration: a bot is needed (%s)", why)
     if nobot.held():
         return _out("session_start", {"registered": False, "no_bot": nobot.reason()})
+    if marker:  # a bot is needed, and nothing registers one from inside (client.session_start too)
+        return _out("session_start", {"registered": False, "refused": sandbox_refusal(marker)})
     info = await client.session_start(name, display_name or None, unique=unique)
     if (port := compose.nats_port_of(client)) is not None and port.bot_deferred:
         port.link_bot(info.user_id, info.username)  # the bus started without one (piece 14a)
