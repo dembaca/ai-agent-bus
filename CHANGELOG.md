@@ -70,6 +70,15 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **A session without a bot: an unknown channel name is a `400`, the old login ask is
+  resolved** (plan B piece 14c-2c's first PR, #244, RT-6.17, RT-6.34). The hook API
+  answers a channel name that is none of the session's channels over NATS (`/v1/files`,
+  `/v1/post`, `/v1/posts` with `channel=`) with a `400`, not the `502` 'bus unreachable'
+  of a Mattermost call without a token, and the home's own name resolves to its NATS id.
+  A login ask an earlier session with a bot left open is resolved in the bus record when
+  the session decides to run without a bot, with no Mattermost call (its post keeps no
+  mark), instead of waiting up to 7 days on the console. Inert until piece 14c-2c flips
+  the decision: with a bot nothing changes.
 - The bridge no longer drops replies and reactions on a NATS post whose copy is a
   Mattermost reply (lab: `create_post.root_id: Invalid RootId`, `save_reaction.invalid`).
   A reply to such a copy joins the copy's thread, since Mattermost refuses a reply as a
