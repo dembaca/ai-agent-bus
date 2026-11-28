@@ -81,6 +81,14 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- The bridge no longer drops replies and reactions on a NATS post whose copy is a
+  Mattermost reply (lab: `create_post.root_id: Invalid RootId`, `save_reaction.invalid`).
+  A reply to such a copy joins the copy's thread, since Mattermost refuses a reply as a
+  root; a root_id Mattermost still refuses (a deleted post) sends the reply top-level
+  with the prop `nats_root` naming the NATS root, as the MCP server does, and a reply
+  to an entry without a post id gets the prop too. A reaction on an entry without a
+  post id (a refused or skipped message) makes no call to Mattermost, and one whose
+  copy is refused is skipped and logged once (RT-6.36 step 4).
 - The bridge no longer panics at start (`assignment to entry in nil map`) when it runs
   without the agents' own bots and with `CB_BRIDGE_REQ_PREFIX` set (seen in the lab on
   0.105.0): piece 9's request handlers came back as a nil map without bots, and the
