@@ -228,7 +228,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 			// root, as the MCP server's own reply does, so nobody who reads
 			// Mattermost loses it.
 			m.Log.Warn("bridge: the root's copy is refused, the reply goes top-level",
-				"home", m.Home, "root", root, "nats_root", *msg.Root, "error", err)
+				"home", m.Home, "agent", sender, "seq", seq, "mm_root", root, "nats_root", *msg.Root, "error", err)
 			props[m.Prefix+"nats_root"] = fmt.Sprintf("n1:%s:%d", m.Home, *msg.Root)
 			root = ""
 			pid, err = create("")
@@ -270,7 +270,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 			// RT-6.36 step 4: the copy it names is gone (deleted): skipped once,
 			// the reader does not retry a refusal.
 			m.Log.Info("bridge: a reaction on a post whose copy is gone is skipped",
-				"home", m.Home, "ref", *msg.Ref, "post", target.ID, "emoji", msg.Emoji, "error", err)
+				"home", m.Home, "agent", sender, "seq", seq, "ref", *msg.Ref, "mm_post", target.ID, "emoji", msg.Emoji, "error", err)
 			return m.save(ctx, seq, Post{})
 		}
 		if err != nil {
