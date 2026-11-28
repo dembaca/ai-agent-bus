@@ -1064,7 +1064,22 @@ class NatsPort:
         cid = self._named12(channel_name) if not team_name else None
         if cid:
             return cid
+        if identity.bot_less(self):
+            return await self._bot_less_channel_id(channel_name, team_name)
         return await self.inner.get_channel_id(channel_name, team_name)
+
+    async def _bot_less_channel_id(self, channel_name: str | None, team_name: str | None) -> str:
+        """A session without a bot (plan B piece 14, RT-6.17): a home by the NATS ids it resolved
+        (`resolve`), a guest or the lobby over NATS by the directory's id (`_named12`); any other
+        name, or one in another team, is NotFound (a 400 at the hook API), since there is no
+        token to ask Mattermost with (its RuntimeError would read as a 502, bus unreachable)."""
+        ids = await self.resolve()
+        n = (channel_name or self.inner.work_channel_name or "").strip().lstrip("~").lower()
+        cid = (self._named12(n) or ids.get(n)) if not team_name and n else None
+        if not cid:
+            raise NotFound(f"~{n or '?'} is no channel of this session over NATS, and without a "
+                           "Mattermost bot no other channel is looked up")
+        return cid
 
     async def join_channel(self, channel_name: str) -> str:
         """A guest or the lobby over NATS (piece 12): its id, and nothing joined in Mattermost;
