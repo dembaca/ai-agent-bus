@@ -2688,13 +2688,13 @@ async def stats_report(versions: int = 3) -> str:
     """The bus's overhead per plugin version from the stats channel, as
     `bin/mm-agent-stats.sh report --json` gives it (RT-6.9): the newest
     `versions`. Read-only."""
+    name = stats.channel()
+    if not name:
+        return _refused("stats_report", "stats are off (CB_MM_STATS_CHANNEL)")
     # No bot: no reader on STATS for an agent, the console's stats page is the place (RT-6.43
     # step 7). Not in the docstring: the model reads that every turn.
     if identity.bot_less(_get_client()):
         return _refused("stats_report", stats.CONSOLE_POINTER)
-    name = stats.channel()
-    if not name:
-        return _refused("stats_report", "stats are off (CB_MM_STATS_CHANNEL)")
     try:
         rows = await stats.read_report(_get_client(), name)
     except Exception as exc:  # noqa: BLE001 — off the bus, the channel missing or not readable

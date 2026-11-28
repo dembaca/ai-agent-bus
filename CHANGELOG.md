@@ -23,7 +23,16 @@ before 0.5.0 are described in the git history.
 
 ### Changed
 
-- **The stats report on the console's stats page in a session without a bot: plan B gate 7** (#244, RT-6.43 step 7, RT-6.9, ADR-014 item 13). The owner decided on 2026-11-28 that agents get no reader on the NATS `STATS` stream; the console's stats page replaces the shell report. In a session without a Mattermost bot `stats_report` reads nothing and answers one line that the report is on the console, `GET /v1/stats-lines` answers 410 with the same words, `bin/mm-agent-stats.sh report` prints them and exits with 1 (no fallback to Mattermost), and the last part is never posted to the chat. Inert: no session is without a bot before the flip, and with a bot nothing changes.
+- **The stats report on the console's stats page in a session without a bot: plan B gate 7**
+  (#244, #350, RT-6.43 step 7, RT-6.9, ADR-014 item 13). The owner decided on 2026-11-28
+  that agents get no reader on the NATS `STATS` stream; the console's stats page replaces
+  the shell report. In a session without a Mattermost bot `stats_report` reads nothing and
+  answers one line that the report is on the console, `GET /v1/stats-lines` answers 410 with
+  the same words, `bin/mm-agent-stats.sh report` prints them and exits with 1 (no fallback
+  to Mattermost), and no part is posted to the chat: the day parts and the last part go on
+  NATS alone, whatever piece 13 says, and without a bot no chat line backs up a lost last
+  part (the log says so). Inert: no session is without a bot before the flip, and with a
+  bot nothing changes.
 
 - **The login approval at this machine only once a session holds no bot** (#198, RT-6.34,
   ADR-014 item 14; plan B piece 14c-3). With a bot, nothing changes: the approval still

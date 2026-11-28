@@ -1499,7 +1499,7 @@ def test_rt_6_43_bot_less_stats_report_points_to_the_console_and_reads_nothing(m
     _bot_less_session(monkeypatch)
     monkeypatch.setattr(server, "_get_client", lambda: _NatsHome())
     out = asyncio.run(server.stats_report())
-    assert "console's stats page" in out and "channel" not in json.loads(out).get("channel", "")
+    assert "console's stats page" in out and "channel" not in json.loads(out)
 
 
 def test_rt_6_43_bot_less_stats_lines_answer_410_and_read_nothing(monkeypatch):
@@ -1526,8 +1526,11 @@ def test_rt_6_9_bot_less_last_part_is_never_posted_to_the_chat(monkeypatch):
     for answer in (None, "kept", "published"):
         monkeypatch.setattr(stats, "final_nats", answer)
         stats.record("turn")
-        assert stats.post_sync(Poster(), stats.summary("0.104.0")) == "bot-less: not posted to the chat"
+        assert stats.post_sync(Poster(), stats.summary("0.104.0")) .startswith("bot-less: not posted to the chat")
     assert posted == []
+    monkeypatch.setattr(stats, "final_nats", "kept")
+    stats.record("turn")
+    assert stats.post_sync(Poster(), stats.summary("0.104.0")).endswith("(last part on NATS: kept)")
 
 
 async def test_rt_6_9_bot_less_day_part_goes_on_nats_not_to_the_chat(monkeypatch):

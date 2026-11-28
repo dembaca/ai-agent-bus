@@ -1069,9 +1069,10 @@ def _line(data: dict[str, Any]) -> str:
 async def tick(client: ChatPort, uid: str) -> float | None:
     """The heartbeat's part check (stall.watch, RT-6.9 step 2): once the
     current part is a day old, post its STATS line and start the next.
-    The channel is joined first, so a server that cannot reach it cuts
-    nothing and tries again at the next tick; a part whose post failed is
-    posted first then. Seconds until the next part is due; never raises."""
+    Over NATS (piece 13 on, or a session without a bot with a NATS link) the part is only
+    published, nothing is joined or posted. Otherwise the channel is joined first, so a
+    server that cannot reach it cuts nothing and tries again at the next tick; a part whose
+    post failed is posted first then. Seconds until the next part is due; never raises."""
     name = channel()
     if not name or _source is None or not uid:
         return None
@@ -1155,7 +1156,13 @@ def post_sync(client: ChatPort, data: dict[str, Any]) -> str:
     _unposted.clear()
     try:
         if bot_less:
-            return "bot-less: not posted to the chat"
+            # No chat line backs the last part up here: say whether NATS got it, and log a loss.
+            if final_nats != "published":
+                log.info("overhead stats: the last part is lost (not on NATS: %s, bot-less, no chat line)",
+                         final_nats or "not tried")
+            if dropped:
+                log.info("overhead stats: %d earlier unposted line(s) dropped, bot-less", dropped)
+            return f"bot-less: not posted to the chat (last part on NATS: {final_nats or 'not sent'})"
         if nats:  # piece 13: the last part went on NATS (server._final_stats_on_nats)
             if dropped:
                 log.info("overhead stats: %d earlier unposted line(s) dropped, on NATS", dropped)

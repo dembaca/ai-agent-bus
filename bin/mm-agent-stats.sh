@@ -64,8 +64,12 @@ lines="[]"
 # session's MCP server, which reads the channel named by CB_MM_STATS_CHANNEL (a channel
 # argument does not apply). Without a server, or with the piece off, the old path below.
 bus_ok=0
-if [[ -z "${CB_MM_BOT_TOKEN:-}" && "${CHANNEL_GIVEN:-0}" == 0 ]]; then
-  mm_bus GET /v1/stats-lines && bus_ok=1
+if [[ -z "${CB_MM_BOT_TOKEN:-}" ]]; then
+  if [[ "${CHANNEL_GIVEN:-0}" == 0 ]]; then
+    mm_bus GET /v1/stats-lines && bus_ok=1
+  else
+    mm_bus GET "/v1/stats-lines?limit=1" || true  # only to learn a 410: a channel argument reads Mattermost
+  fi
   # A session without a bot (410): the report is on the console's stats page; no Mattermost
   # fallback (RT-6.43 step 7).
   if [[ "${CB_BUS_STATUS:-}" == 410 ]]; then

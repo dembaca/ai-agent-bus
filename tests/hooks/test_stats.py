@@ -394,3 +394,11 @@ def test_rt_6_43_bot_less_report_prints_the_console_pointer_and_exits(mm, run, m
     r = run(REPORT, "report", "--json", with_api=True, CB_PLANB_TEST="13", PYTEST_CURRENT_TEST="x")
     assert r.code == 1 and r.stdout == ""
     assert "console's stats page" in r.stderr
+
+
+def test_rt_6_43_bot_less_report_with_a_channel_argument_prints_the_pointer_too(mm, run, monkeypatch):
+    """RT-6.43 step 7: without a bot `report <channel>` shows the console pointer, not the no-token error."""
+    from mattermost_ai_agent_bus import identity
+    monkeypatch.setattr(identity, "bot_less", lambda client: True)
+    r = run(REPORT, "report", "--json", "agents-stats", with_api=True, CB_PLANB_TEST="13", PYTEST_CURRENT_TEST="x")
+    assert r.code == 1 and "console's stats page" in r.stderr
