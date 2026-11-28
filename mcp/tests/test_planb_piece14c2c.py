@@ -14,10 +14,13 @@ from typing import Any
 
 import pytest
 from test_crown_nats import HOME, NAME_ME
-from test_planb_piece14c2b import HOME_ID, BotLess, bl, forbid, serve  # noqa: F401 — fixtures
-from test_planb_piece14c2b import _clean as _clean  # noqa: F401 — autouse fixture
+from test_planb_piece14c2b import HOME_ID, BotLess, forbid
 
+import test_planb_piece14c2b as p14c2b
 from mattermost_ai_agent_bus import asks, identity, login_notice, model, nobot, server, stats
+
+# test_planb_piece14c2b's fixtures: the bot-less world, the hook API, the clean state (autouse)
+bl, serve, _clean = p14c2b.bl, p14c2b.serve, p14c2b._clean
 
 GUEST, GUEST_ID = "guest", "g" * 26
 LOGIN_ASK, OTHER_ASK = "a" * 26, "b" * 26
