@@ -372,6 +372,8 @@ async def test_the_bye_without_a_bot_goes_over_nats(bl: BotLess, monkeypatch: py
     ownpost.record(NAME_ME, HOME_ID, hello)
     monkeypatch.setattr(server, "_client", bl.port)
     monkeypatch.setattr(server, "_exit_handled", False)
+    monkeypatch.setattr(server, "_nats_bye_tried", False)
+    monkeypatch.setattr(server, "_loop", None)
     await server._bye_on_nats()
     last = ownpost.read(NAME_ME)
     assert "BYE" in last["MSG"] and last["HELLO"] == hello.id
@@ -398,8 +400,36 @@ async def test_no_bye_over_nats_with_a_bot(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(ownpost, "bye", bye)
     monkeypatch.setattr(server, "_client", port)
     monkeypatch.setattr(server, "_exit_handled", False)
+    monkeypatch.setattr(server, "_nats_bye_tried", False)
     await server._bye_on_nats()
     assert posted == []
+
+
+async def test_a_signal_without_a_bot_says_bye_over_nats(bl: BotLess, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.2, RT-6.10 error handling (review of #365): SIGTERM, SIGHUP and a parent gone run the
+    exit work in a thread while the loop still runs; without a bot it posts the BYE over NATS and
+    stops the bus (the presence's bye) on that loop, bounded, and the stdin path's BYE is not
+    repeated."""
+    hello = await bl.port.post("HELLO · here", channel_id=HOME_ID)
+    ownpost.record(NAME_ME, HOME_ID, hello)
+    stopped: list[object] = []
+
+    async def stop(client: object) -> None:
+        stopped.append(client)
+
+    monkeypatch.setattr(server.compose, "stop_nats", stop)
+    for name, value in (("_client", bl.port), ("_exit_handled", False), ("_nats_bye_tried", False),
+                        ("_loop", asyncio.get_running_loop()), ("_hook_api", None), ("_confirmed", None)):
+        monkeypatch.setattr(server, name, value)
+    monkeypatch.setattr(ownpost, "bye_sync", lambda client, uid: "no announcement")
+    monkeypatch.setattr(type(bl.inner), "keeps_bot_on_exit", False, raising=False)
+    monkeypatch.setattr(bl.inner, "shutdown_sync", lambda: "no session", raising=False)
+    await asyncio.wait_for(asyncio.to_thread(server._cleanup_on_exit), server.NATS_BYE_SEC + 2)
+    assert "BYE" in ownpost.read(NAME_ME)["MSG"] and stopped == [bl.port]
+    assert server._nats_bye_tried and bl.calls == []
+    monkeypatch.setattr(server, "_exit_handled", False)
+    await server._bye_on_nats()  # the lifespan's end after it: no second BYE
+    assert stopped == [bl.port]
 
 
 # --- against a real nats-server (MM_TEST_NATS=1) ----------------------------------------------

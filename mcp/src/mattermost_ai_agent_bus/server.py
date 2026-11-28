@@ -225,6 +225,8 @@ async def _bus_client() -> BusClient | None:
 
 @asynccontextmanager
 async def _lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
+    global _loop
+    _loop = asyncio.get_running_loop()  # for the BYE over NATS from a signal's exit work
     # The session's heartbeat: renews its status lease and the crown (RT-6.6),
     # reminds of open asks and, with the crown, looks for a stall (RT-6.19).
     task = asyncio.create_task(lease.heartbeat(_bus_client, stall.watch))
@@ -282,12 +284,22 @@ async def _final_stats_on_nats() -> None:
         log.info("overhead stats: the last part not on NATS: %s", type(exc).__name__)
 
 
+# The event loop the server runs in (set by _lifespan), and whether the BYE over NATS was tried.
+_loop: asyncio.AbstractEventLoop | None = None
+_nats_bye_tried = False
+# How long the exit work after a signal waits for the BYE over NATS and the presence's bye.
+NATS_BYE_SEC = 1.5
+
+
 async def _bye_on_nats() -> None:
     """RT-6.2, plan B piece 14c-2b: a session without a Mattermost bot posts its BYE over NATS
     while the bus still runs (the exit handler's bye_sync needs the token); the bus's stop then
-    says bye in the presence, which the bridge shows as offline (piece 9). Never raises."""
-    if _client is None or _exit_handled or not identity.bot_less(_client):
+    says bye in the presence, which the bridge shows as offline (piece 9). Once per process,
+    from the lifespan's end or a signal's exit work (_nats_bye_sync). Never raises."""
+    global _nats_bye_tried
+    if _client is None or _exit_handled or _nats_bye_tried or not identity.bot_less(_client):
         return
+    _nats_bye_tried = True
     try:
         log.info("BYE: %s", await ownpost.bye(_client, identity.key_now(_client)))
     except Exception as exc:  # noqa: BLE001 — never block the end
@@ -3703,6 +3715,32 @@ def _fixed() -> overhead.Fixed:
 stats.set_source(lambda: (VERSION, _fixed()))
 
 
+def _nats_bye_sync(timeout: float = NATS_BYE_SEC) -> None:
+    """The exit work of a signal or a parent gone, outside the event loop's thread: a session
+    without a bot posts its BYE over NATS and stops its bus (the presence's bye) on the loop
+    that still runs, bounded by `timeout` (RT-6.2, RT-6.10 error handling; the host process
+    did this on SIGTERM before plan B piece 14d). Nothing when the lifespan's end did it or
+    the loop is gone; never raises."""
+    loop = _loop
+    if (loop is None or loop.is_closed() or not loop.is_running() or _nats_bye_tried
+            or _client is None or not identity.bot_less(_client)):
+        return
+    try:
+        if asyncio.get_running_loop() is loop:
+            return  # called on the loop itself: waiting here would block it
+    except RuntimeError:
+        pass
+
+    async def go() -> None:
+        await _bye_on_nats()
+        await compose.stop_nats(_client)
+
+    try:
+        asyncio.run_coroutine_threadsafe(go(), loop).result(timeout)
+    except Exception as exc:  # noqa: BLE001 — never block the end
+        log.info("BYE over NATS skipped: %s", type(exc).__name__)
+
+
 def _cleanup_on_exit() -> None:
     """Unregister the session bot when the process ends."""
     global _exit_handled
@@ -3712,6 +3750,7 @@ def _cleanup_on_exit() -> None:
         _hook_api.remove_file()
     if _exit_handled or _client is None:
         return
+    _nats_bye_sync()  # without a bot: the BYE over NATS (bye_sync below needs the token)
     _exit_handled = True
     if _client.keeps_bot_on_exit:
         # The bot lives on for `claude --continue`; so does its counter file,
