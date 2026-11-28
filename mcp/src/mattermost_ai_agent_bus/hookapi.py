@@ -71,7 +71,10 @@ instead, served next to the WebSocket inbox in the server's event loop:
 HTTP/1.1 on 127.0.0.1 only, an ephemeral port, one random key per server: every
 request carries ``Authorization: Bearer <key>``, compared in constant time, or
 gets 401 (a malformed request: 400, before the key is looked at). 503 means
-no bus session (no token yet), 502 that Mattermost failed. At most
+no bus session: no token, and no decision to run without a Mattermost bot that
+has a NATS name (nobot.held, plan B piece 14c-2b: then every route keys by the
+NATS name, identity.py); the answer's no_bot says why when there is no bot
+(nobot.status). 502 means the chat failed. At most
 MAX_CONNECTIONS connections at once and MAX_HEAVY_RUNS Mattermost-heavy requests.
 The hooks find endpoint and key in CB_BUS_ENDPOINT / CB_BUS_KEY, else in the
 discovery file ``endpoint-sid-<key>.env`` (0600) in the state dir, keyed like the
@@ -108,11 +111,11 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import config
 from . import (
-    a2a, asks, attach, channel, files, gate, hosted, lease, life, model, ownpost, release, session_file, stall, stats,
-    planb, tasks, turnend, unanswered, unread, usage,
+    a2a, asks, attach, channel, files, gate, identity, lease, life, model, nobot, ownpost, release,
+    session_file, stall, stats, planb, tasks, turnend, unanswered, unread, usage,
 )
 from .homes import guest_ids, watched_channel_ids
-from .ids import InvalidId, mm_id, mm_name, post_id_arg
+from .ids import NATS_POST, InvalidId, mm_id, mm_name, post_id_arg
 # model.NotAllowed and model.NotFound stay qualified below: attach.NotAllowed,
 # a refused file, is a different one.
 from .model import Post, Refused
@@ -167,6 +170,28 @@ _UID = re.compile(r"[a-z0-9]{26}")
 _bells: set[asyncio.Event] = set()
 
 
+_ONE_AGENT_HOOKS = ("one agent, one bot (RT-6.18 step 6). Continue that session or start a new corral session")
+
+
+def client_session_refusal(sent: str, environ: Mapping[str, str] | None = None) -> str:
+    """Why the hook API refuses a caller, or "" (RT-6.18 step 6): the host
+    serves the OpenCode session whose relay came first (OPENCODE_SESSION_ID);
+    a hook call naming another one is refused, so a second OpenCode process
+    or a restarted one never sets this bot's presence or reads its posts. A
+    call without the header (an older plugin, another harness) is served."""
+    own = (os.environ if environ is None else environ).get("OPENCODE_SESSION_ID", "")
+    if not own or not sent or hmac.compare_digest(sent.encode(), own.encode()):
+        return ""
+    return ("this bus serves another OpenCode session: " + _ONE_AGENT_HOOKS)
+
+
+def _hosted() -> Any:
+    """hosted.py when this process is a keyless session's host process (RT-6.18),
+    else None: the plain server never imports it (entry.py), and its relay state
+    (the no-relay warning, a waiting plugin) exists only in the host process."""
+    return sys.modules.get(f"{__package__}.hosted")
+
+
 def ring() -> None:
     """Something was queued for the agent: a waiting long poll checks again.
     The inbox calls it, in the server's event loop (server._get_inbox)."""
@@ -201,6 +226,21 @@ def _answers(endpoint: str, key: str) -> bool:
         return False
     finally:
         conn.close()
+
+
+NEEDS_BOT = ("a DM or a Mattermost post's channel needs a Mattermost bot, and this session runs "
+             "without one (plan B piece 14c-2b, RT-6.33): upload to the home, a guest channel or "
+             "the lobby, or to a thread there")
+NO_NAME = ("no Mattermost bot in this session and its NATS bus is not up yet, so it has no NATS "
+           "name to answer for (plan B piece 14c-2b, RT-6.17): try again in a moment")
+
+
+def served(client: ChatPort) -> bool:
+    """The hook API answers for this client (RT-6.17): it holds a Mattermost token, or it
+    decided to run without a bot (identity.bot_less) and has its NATS name (identity.key_now).
+    Never a wrong key: a session without a bot whose bus is down has no name and gets 503.
+    Authentication is this server's own key either way (_authorized), never the token."""
+    return bool(client.token or (identity.bot_less(client) and identity.key_now(client)))
 
 
 def file_path() -> Path:
@@ -472,7 +512,7 @@ class HookAPI:
         # RT-6.18 step 6: the hooks of another OpenCode session than the one the
         # host serves are refused, marked so the plugin tells its session.
         sent = headers.get(CLIENT_HEADER, "")
-        if why := hosted.client_session_refusal(sent):
+        if why := client_session_refusal(sent):
             log.warning("hook API %s %s refused: %s", method, url.path, why)
             return 403, {"error": why, "client_session": "refused"}
         if not sent and route is not waiting and os.environ.get("OPENCODE_SESSION_ID") and not self._unnamed_logged:
@@ -491,11 +531,15 @@ class HookAPI:
             client = await self._get_client()
         except Exception:  # noqa: BLE001 — no bus configured
             client = None
-        if client is None or not client.token:
+        if client is None or not served(client):
             # No chat to check the turn against, but a login may wait: its line goes
             # with the 503, so a session without a bot (plan B) does not lose the
             # approval (review of #230).
             answer: dict[str, Any] = {"error": "no bus session"}
+            if client is not None and (why := nobot.status()):
+                # Plan B piece 14c-2b: the bot's decision open, its registration under way or
+                # failed, or decided without one and the NATS bus not up (no name yet).
+                answer["no_bot"] = NO_NAME if nobot.held() else why
             if route is turn_end and (line := login_line()):
                 answer["login"] = line
             return 503, answer
@@ -507,6 +551,8 @@ class HookAPI:
             return 400, {"error": str(exc)}
         except Forbidden as exc:
             return 403, {"error": str(exc)}
+        except identity.NoName:  # the name went while the route ran (a bus stop, a restart)
+            return 503, {"error": "no bus session", "no_bot": NO_NAME}
         except Exception as exc:  # noqa: BLE001 — Mattermost failed: the hook fails open
             log.info("hook API %s %s: %s", method, url.path, type(exc).__name__)
             return 502, {"error": "bus unreachable"}
@@ -659,7 +705,8 @@ async def _read_head(reader: asyncio.StreamReader) -> tuple[str, str, dict[str, 
 # --- routes -------------------------------------------------------------------
 
 async def _uid(client: ChatPort) -> str:
-    return (await client.get_me()).id
+    """The session's own key (identity.self_key): the bot's id, without a bot its NATS name."""
+    return await identity.self_key(client)
 
 
 def _project(client: ChatPort) -> bool:
@@ -668,17 +715,17 @@ def _project(client: ChatPort) -> bool:
 
 async def me(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
     """Who the bot is, whether it works in a project channel, its crown (RT-6.6)."""
-    who = await client.get_me()
+    who = await identity.self_me(client)  # without a bot: the NATS name (plan B piece 14c-2b)
     uid = who.id
     project = _project(client)
     # channel: the agent confirmed the channel check (RT-6.12); the hooks of a
     # keyless session cannot see the file that says so (RT-6.18).
     # relay: a keyless session's host process has had no relay since its start
     # (RT-6.18): the harness most likely lacks the bus plugin.
-    relay = hosted.relay_warning()
+    relay = h.relay_warning() if (h := _hosted()) else ""
     return 200, {"user_id": uid, "username": who.username,
                  "project": project, "crown_until": lease.crown_until(uid),
-                 "channel": bool(_UID.fullmatch(uid)) and channel.confirmed(uid),
+                 "channel": session_file.key_ok(uid) and channel.confirmed(uid),
                  # The key of the kept state when it is not the bot id (RT-6.2 step 9): the NATS
                  # name with plan B piece 2 on; the hooks' files follow it (mm_state_key).
                  **({"state_key": key} if (key := session_file.state_key(uid)) != uid else {}),
@@ -1055,7 +1102,8 @@ async def reminded(client: ChatPort, query: Mapping[str, str], body: Mapping[str
     so a check whose answer was dropped leaves them due."""
     ids = body.get("post_ids")
     if (not isinstance(ids, list) or len(ids) > MAX_REMINDED
-            or not all(isinstance(i, str) and _UID.fullmatch(i) for i in ids)):
+            or not all(isinstance(i, str) and (_UID.fullmatch(i) or NATS_POST.fullmatch(i)) for i in ids)):
+        # A Mattermost post id or a NATS one (n1:<channel>:<seq>): a NATS home's posts wait too.
         raise BadRequest(f"post_ids: at most {MAX_REMINDED} post ids")
     return 200, {"ok": True, "marked": unanswered.remind(await _uid(client), ids)}
 
@@ -1175,6 +1223,8 @@ async def upload_channel(client: ChatPort, cid: str) -> str:
     bus watches) or a DM of the bot; anything else, a group too, is Forbidden."""
     if cid in await watched(client):
         return cid
+    if identity.bot_less(client):  # a DM of the bot is Mattermost's (plan B piece 14c-2b)
+        raise Forbidden(f"channel {cid}: not the home, a guest channel or the lobby; {NEEDS_BOT}")
     try:
         found = await client.get_channel(mm_id(cid, "channel"))
     except InvalidId:
@@ -1199,6 +1249,10 @@ async def files_route(client: ChatPort, query: Mapping[str, str],
     where = {k: query.get(k, "").strip() for k in ("channel", "root", "to")}
     if sum(bool(v) for v in where.values()) > 1:
         raise BadRequest("channel, root, to: one of them")
+    bot_less = identity.bot_less(client)
+    if bot_less and (where["to"] or (where["root"] and not NATS_POST.fullmatch(where["root"]))):
+        # Plan B piece 14c-2b: a DM's channel and a Mattermost post's channel are Mattermost's.
+        raise Forbidden(f"{'to' if where['to'] else 'root'}: {NEEDS_BOT}")
     if where["to"]:
         try:
             cid = await client.direct_channel_with_bot(where["to"])
@@ -1360,7 +1414,7 @@ async def wake(client: ChatPort, query: Mapping[str, str], body: Mapping[str, An
     _, fresh = await ask_reactions(client, query, body)
     if fresh["fresh"] > 0:
         return 200, turnend.wake_reactions(fresh["fresh"])
-    who = await client.get_me()
+    who = await identity.self_me(client)
     uid = who.id
     own = await _own_posts(client, uid, body)
     _, new = await posts(client, {"since": str(since)}, body)
@@ -1436,7 +1490,8 @@ async def login_shown(client: ChatPort, query: Mapping[str, str], body: Mapping[
 async def waiting(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
     """A harness plugin waits for its first session (RT-6.18 step 11, RT-6.20
     step 1): the host holds back its no-relay warning."""
-    hosted.client_waiting()
+    if h := _hosted():
+        h.client_waiting()
     return 200, {"ok": True}
 
 
