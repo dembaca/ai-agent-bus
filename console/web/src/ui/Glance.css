@@ -66,9 +66,9 @@
 .rail--hot .rail__n { color: var(--ask-text); }
 .rail__label { font-size: 10px; color: var(--muted); }
 
-/* the page: the panel on the left of the list; a narrow window puts it above */
-.agents-page { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 14px; align-items: start; }
-.agents-page--rail { grid-template-columns: 56px minmax(0, 1fr); }
+/* the page: the panel on the left of the list, the graph strip on its right (#353); a narrow window stacks them */
+.agents-page { display: grid; grid-template-columns: 300px minmax(0, 1fr) auto; gap: 14px; align-items: start; }
+.agents-page--rail { grid-template-columns: 56px minmax(0, 1fr) auto; }
 .agents-page__list { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 @media (max-width: 899px) {
   .agents-page, .agents-page--rail { grid-template-columns: minmax(0, 1fr); }

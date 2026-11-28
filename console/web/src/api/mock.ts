@@ -9,7 +9,8 @@
 // relative to that name).
 import type {
   Activity, ActivityBar,
-  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, Group, GroupBy, GroupNumbers,
+  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, GraphData, GraphEdge, GraphNode,
+  Group, GroupBy, GroupNumbers,
   GroupsAnswer, Operator, Post, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
 } from "./types"
 
@@ -401,6 +402,38 @@ function numbers(members: AgentCard[], open: Ask[], rows: AgentStatsRow[], mine:
   }
 }
 
+/** The graph beside the list (`GET /v1/graph`, #353), from the mock's own cards and
+ * with the list's scope, as the server builds it: the scope's agents, their owners
+ * and their channels, nobody else. */
+export function mockGraph(all: AgentCard[], scope: Scope): GraphData {
+  const own = (c: AgentCard) => c.for === "dembaca"
+  const seeable = (c: AgentCard) => own(c) || c.trusts.includes("dembaca")
+  const shown = all.filter(scope === "mine" ? own : scope === "trusting" ? seeable : () => true)
+  const nodes: GraphNode[] = []
+  const edges: GraphEdge[] = []
+  const people = new Set<string>()
+  const channels = new Set<string>()
+  for (const c of shown) {
+    if (c.for) {
+      people.add(c.for)
+      edges.push({ id: `e-${c.name}-owner`, from: c.name, to: `person:${c.for}`, kind: "trusts" })
+    }
+    for (const ch of [c.home, ...c.guests].filter(Boolean)) {
+      channels.add(ch)
+      edges.push({ id: `e-${c.name}-${ch}`, from: c.name, to: ch, kind: ch === c.home ? "coordinates" : "guest" })
+    }
+  }
+  for (const p of people) {
+    nodes.push({ id: `person:${p}`, kind: "person", label: p, ...(p === "dembaca" ? { you: true } : {}) })
+  }
+  for (const ch of [...channels].sort()) nodes.push({ id: ch, kind: "channel", label: ch })
+  for (const c of shown) {
+    nodes.push({ id: c.name, kind: "agent", label: c.displayName, state: c.state,
+                 ...(c.crown ? { crown: true } : {}) })
+  }
+  return { nodes, edges }
+}
+
 export function mockGroups(all: AgentCard[], asksNow: Ask[], rows: AgentStatsRow[],
                            by: GroupBy, scope: Scope): GroupsAnswer {
   const own = (c: AgentCard) => c.for === "dembaca"
@@ -554,6 +587,9 @@ export function mockApi(): ConsoleApi {
     async groups(by: GroupBy, scope: Scope): Promise<GroupsAnswer> {
       const open = await this.asks()
       return mockGroups(cardsNow, open, agentStats(), by, scope)
+    },
+    async graph(scope: Scope): Promise<GraphData> {
+      return mockGraph(cardsNow, scope)
     },
     async stats(range: RangeKey): Promise<Report[]> {
       return stats(range)

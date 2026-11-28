@@ -25,7 +25,7 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, Collection
 
 from mattermost_ai_agent_bus import natsbus
 from mattermost_ai_agent_bus.natsbus import (
@@ -461,6 +461,71 @@ class Fleet:
             if anchor in {owner_token(a) for a in people}:
                 out.add(agent)
         return out
+
+    def graph(self, anchor: str | None = None,
+              allowed: Collection[str] | None = None) -> dict[str, Any]:
+        """`/v1/graph` (#353, RT-6.43 step 12): the agents of the list's scope as a graph. Nodes: the agents
+        of `allowed` (the scope's names, as `/v1/groups` takes them: Fleet.own,
+        Fleet.own_or_trusted, None for everyone), their owners (as attested) and the channels
+        they are members of; edges: each agent's owner (`trusts`), its home (`coordinates`)
+        and its guest channels (`guest`). A person or channel without an agent of the scope
+        is left out, so the graph never names more of another owner's agents than the list
+        does.
+
+        `anchor`: the operator's, from the login's own record (RT-6.43 step 2), never a
+        value the browser sends. The person node it names is marked `you` (ADR-015
+        point 7), matched by anchor, so two people of one name stay apart.
+
+        Node ids are unique across kinds: a person's is `person:<anchor token>`, a
+        channel's its name, an agent's its name — an owner named like a channel is
+        two nodes with two ids."""
+        shown = [a for a in self.agents() if allowed is None or a in allowed]
+        in_scope = set(shown)
+        nodes: list[dict[str, Any]] = []
+        edges: list[dict[str, str]] = []
+        # anchor token -> the name it is shown under: the anchor is the identity
+        # (RT-6.41), the name only labels the node, so two people of one name stay
+        # two nodes. An owner without an attestation is the presence subject's
+        # owner token, its name read back (RT-6.37 step 1).
+        people: dict[str, str] = {}
+        for agent in shown:
+            record = self._fresh_attestation(agent)
+            if record:
+                # an attestation's anchor is in name form ("." kept), the login's own
+                # record's in subject form ("." as "~"): the token is what both share
+                token, name = owner_token(record.owner_anchor), record.owner_name
+            else:
+                name = self._owners.get(agent, "")
+                token = owner_token(name)
+            if token != natsbus.NO_OWNER:
+                people.setdefault(token, name)
+                edges.append({"id": f"e-{agent}-owner", "from": agent,
+                              "to": f"person:{token}", "kind": "trusts"})
+        me = anchor or ""
+        for token, name in people.items():
+            # `person:` keeps a person's id apart from a channel's or an agent's of the
+            # same name; the card's `home` stays the plain channel name
+            person: dict[str, Any] = {"id": f"person:{token}", "kind": "person", "label": name}
+            if me and token == me:
+                person["you"] = True
+            nodes.append(person)
+        for channel in self.channels():
+            members = [a for a in sorted(self._members.get(channel, {})) if a in in_scope]
+            if not members:
+                continue  # no agent of the scope there: the channel is not shown
+            nodes.append({"id": channel, "kind": "channel", "label": channel})
+            for agent in members:
+                edges.append({"id": f"e-{agent}-{channel}", "from": agent, "to": channel,
+                              "kind": ("coordinates" if self.home_of(agent) == channel
+                                       else "guest")})
+        for agent in shown:
+            node: dict[str, Any] = {"id": agent, "kind": "agent",
+                                    "label": self.shown_name(agent),
+                                    "state": self.state_of(agent)}
+            if any(self.holder_of(ch) == agent for ch in self._claims):
+                node["crown"] = True
+            nodes.append(node)
+        return {"nodes": nodes, "edges": edges}
 
     def asks(self, anchor: str | None = None) -> list[dict[str, Any]]:
         """The open asks of every fresh record, as `/v1/asks` rows (the ADR's spellings).

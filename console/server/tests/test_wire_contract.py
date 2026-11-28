@@ -299,6 +299,19 @@ def test_the_groups_the_fixture_states(fleet_scenario) -> None:
     assert got == FIXTURE["groups"]
 
 
+def test_the_graph_the_fixture_states(fleet_scenario) -> None:
+    """#353: `/v1/graph?scope=mine` for the operator's own agent: its owner's node marked
+    as the operator's from the anchor, its home and its guest channel, the keys the
+    browser's types take as they are."""
+    from console_server import groups
+    f = fleet_scenario
+    allowed = groups.scope_agents("mine", f.own("dembaca"), f.own_or_trusted("dembaca"))
+    assert f.graph("dembaca", allowed) == FIXTURE["graph"]
+    # another operator's "mine" holds none of it: no node, not even the channels
+    other = groups.scope_agents("mine", f.own("carol"), f.own_or_trusted("carol"))
+    assert f.graph("carol", other) == {"nodes": [], "edges": []}
+
+
 def test_the_no_row_sentence_is_quoted_word_for_word() -> None:
     """#201 (Fable's review of #236): why an agent has no per-agent numbers is said by the
     app's two constants (`console/web/src/ui/agents.ts`); the web README, the CHANGELOG and
