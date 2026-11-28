@@ -2,19 +2,22 @@
 alike"): in a fully switched session - every plan B piece on in every channel, no Mattermost
 bot - every MCP tool, every hook API route and every shell client makes zero Mattermost calls.
 
-The session of a row is built as the cutover will run it: a real nats-server (MM_TEST_NATS=1,
-CB_NATS_SERVER or on PATH, as the rig of test_natsbus.py) whose presence records carry every
-piece for the home, the guest channel and the lobby, and a chat adapter that is the real
-MattermostAdapter with its transport replaced: any method that would leave the process
-records the attempt and raises exactly what the token-less adapter raises. A row is green
-when its work reaches the adapter not at all; a row that still does is marked
-``xfail(strict=True)`` naming the gate or the piece that removes the call, so the mark
-fails the audit again when its gate lands and must be taken off. The sites the plan already
-knows are in the XFAIL table; a row that reaches Mattermost outside it is a finding.
+The session of a row is the state after the flip (plan B piece 14c-2c: `nobot.CROWN_NEEDS_BOT`
+is False, so `nobot.hold` is a decision the session may take): a real nats-server
+(MM_TEST_NATS=1, CB_NATS_SERVER or on PATH, as the rig of test_natsbus.py) whose presence
+records carry every piece for the home, the guest channel and the lobby, and a chat side that
+is the real MattermostAdapter - any method that would leave the process records the attempt
+and raises what the token-less adapter raises - behind two wire guards: every httpx request
+to the chat URL and the WebSocket dial are recorded and refused, so a path that bypasses the
+adapter's own methods (adopt_sync, the stale-session reap, a WebSocket) cannot pass unheard.
 
-The bridge of the lab (req.history, req.file, req.header, req.permission) is scripted: it
-answers every request with the smallest valid answer, so the NATS paths that ask it stay
-green; what the bridge was asked is kept for the rows' positive assertions.
+Every row asserts `sorted(attempts) == KNOWN[row]` - the adapter methods (and wire requests)
+the row's work still reaches today, each naming the gate or piece that removes them - or, for
+a green row, that nothing was reached at all. The shell clients run as their own processes
+against a local recording chat server, so their direct api/v4 paths fail their rows too. When
+a gate lands, its rows fail with the exact difference and the KNOWN entry comes off; a new
+site fails its row at once. Guard tests keep the rows in step with `server._tools()`,
+`hookapi._ROUTES` and the shell clients of `bin/`.
 """
 
 from __future__ import annotations
@@ -36,12 +39,27 @@ import httpx
 import pytest
 
 from test_natsbus import (
-    _api, _consumer_specs, _free_port, _server_binary, until,
+    _api,
+    _consumer_specs,
+    _free_port,
+    _server_binary,
+    until,
 )
 from test_planb_piece12 import Rig
 
 from mattermost_ai_agent_bus import (
-    asks, compose, files, hookapi, identity, lease, nobot, ownpost, server, stats,
+    asks,
+    attach,
+    compose,
+    files,
+    hookapi,
+    identity,
+    lease,
+    mattermost_ws,
+    nobot,
+    ownpost,
+    server,
+    stats,
 )
 from mattermost_ai_agent_bus.client import MattermostAdapter
 from mattermost_ai_agent_bus.model import FileInfo
@@ -53,34 +71,62 @@ CHANNELS = (HOME, GUEST, LOBBY)
 # every piece on in every channel: planb.on reads this before any source (planb.py)
 PIECES = "1,2,3,4,5,6,7,8,9,10,11,12,13"
 HOME_ID, GUEST_ID, LOBBY_ID = "h" * 26, "g" * 26, "l" * 26
-FILE_ID = "f" * 26
+FILE_ID, OTHER_FILE_ID = "f" * 26, "z" * 26
 STATS_CHANNEL = "agents-stats"
+CHAT = "https://chat.invalid"
 ROOT = Path(__file__).resolve().parents[2]  # the repo, for bin/'s shell clients
 
-# The shell clients of a session's shell: bin/'s token-free clients of the hook API.
-SHELL: dict[str, list[str]] = {
-    "mm-agent-post.sh": ["--kind", "RESULT", "audit row"],
-    "mm-agent-poll.sh": ["--once"],
-    "mm-agent-listen.sh": ["--until", str(int(time.time()) + 2)],
-    "mm-agent-status.sh": ["idle", "audit"],
-    "mm-agent-unread.sh": ["baseline"],
-    "mm-agent-stats.sh": ["report", "--json"],
-    "mm-agent-statusline.sh": ["--usage-only"],
-}
+# The shell clients of a session's shell, derived from bin/'s scripts (the guard below fails
+# when one appears without a row, or a row goes stale): the token-free clients of the hook API
+# (mm_bus) and the one baseline client that reads Mattermost directly (mm_api). lib defines
+# the helpers; channels and sweep are the registration side, which goes with 14d.
+SHELL_EXCLUDE = frozenset(
+    {"mm-agent-lib.sh", "mm-agent-channels.sh", "mm-agent-sweep.sh"}
+)
+
+
+def shell_clients() -> list[str]:
+    """bin/'s shell clients a session's shell runs: the mm_bus and mm_api users, minus lib
+    itself and the registration side's scripts."""
+    out = []
+    for path in sorted((ROOT / "bin").glob("mm-agent-*.sh")):
+        text = path.read_text()
+        if (
+            "mm_bus " in text or "mm_bus(" in text or "mm_api " in text
+        ) and path.name not in SHELL_EXCLUDE:
+            out.append(path.name)
+    return out
 
 
 # --- the chat of the audit: the real adapter, every wire call recorded and refused ------------
 
 
 # What the audit leaves as the adapter's own: the local guards of a session without a bot
-# (they raise or short-circuit without a request, exactly as at run time), the pure helpers
-# and the reads from configuration. Everything else would leave the process with a token and
-# is wrapped: the attempt is recorded, then the token-less adapter's own error is raised.
-_LOCAL = frozenset({
-    "from_env", "close", "session_end", "shutdown_sync", "keep_sync", "adopt_sync",
-    "reap_stale_sessions", "trusted_humans", "with_links", "dm_partner", "attestations_url",
-    "modes_url", "mandates_url", "debug_url", "forget_guests",
-})
+# (they raise or short-circuit without a request, exactly as at run time: session_end's
+# nobot text, shutdown and keep without a token), the pure helpers and the reads from
+# configuration. Everything else would leave the process with a token and is wrapped: the
+# attempt is recorded, then the token-less adapter's own error is raised. adopt_sync and
+# reap_stale_sessions stay real (their own httpx clients are caught by the wire guard below,
+# so their session-file reads run as at a real start).
+_LOCAL = frozenset(
+    {
+        "from_env",
+        "close",
+        "session_end",
+        "shutdown_sync",
+        "keep_sync",
+        "adopt_sync",
+        "reap_stale_sessions",
+        "trusted_humans",
+        "with_links",
+        "dm_partner",
+        "attestations_url",
+        "modes_url",
+        "mandates_url",
+        "debug_url",
+        "forget_guests",
+    }
+)
 
 
 class AuditChat(MattermostAdapter):
@@ -88,7 +134,7 @@ class AuditChat(MattermostAdapter):
     byte for byte as at run time, the same local guards, the same errors - with every request
     that would leave the process recorded in `attempts` and refused with the error the
     token-less adapter raises (client.MattermostAdapter._auth_headers). A row fails when its
-    work reaches Mattermost at all; `attempts` names the methods that did."""
+    work reaches Mattermost at all; `attempts` names the methods and wire requests that did."""
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -96,36 +142,53 @@ class AuditChat(MattermostAdapter):
 
     def refused(self, name: str, async_: bool) -> Callable[..., Any]:
         if async_:
+
             async def fn(self: AuditChat, *args: Any, **kwargs: Any) -> Any:
                 self.attempts.append(name)
-                raise RuntimeError(self.no_bot or
-                                   "bot token required (session_start or CB_MM_BOT_TOKEN)")
+                raise RuntimeError(
+                    self.no_bot
+                    or "bot token required (session_start or CB_MM_BOT_TOKEN)"
+                )
         else:
+
             def fn(self: AuditChat, *args: Any, **kwargs: Any) -> Any:
                 self.attempts.append(name)
-                raise RuntimeError(self.no_bot or
-                                   "bot token required (session_start or CB_MM_BOT_TOKEN)")
+                raise RuntimeError(
+                    self.no_bot
+                    or "bot token required (session_start or CB_MM_BOT_TOKEN)"
+                )
+
         fn.__name__ = name
         return fn
 
 
 for _name, _member in list(vars(MattermostAdapter).items()):
-    if (_name.startswith("_") or _name in _LOCAL or isinstance(_member, property)
-            or not callable(_member)):
+    if (
+        _name.startswith("_")
+        or _name in _LOCAL
+        or isinstance(_member, property)
+        or not callable(_member)
+    ):
         continue
-    setattr(AuditChat, _name, AuditChat.refused(AuditChat, _name, inspect.iscoroutinefunction(_member)))
+    setattr(
+        AuditChat,
+        _name,
+        AuditChat.refused(AuditChat, _name, inspect.iscoroutinefunction(_member)),
+    )
 
 
 @pytest.fixture
 async def rig(tmp_path: Path) -> Any:
     """test_natsbus's rig as test_planb_piece12 shapes it (a home, a guest, the lobby), with
-    the STATS subject (RT-6.43) added to alice's publish rights: the lab's bridge publishes
-    the bridge signal, the login service's records carry every piece."""
+    the STATS subject (RT-6.43) added to alice's publish rights: the audit's rows publish
+    their own presence, crown and STATS on it."""
     if os.environ.get("MM_TEST_NATS") != "1":
         pytest.skip("MM_TEST_NATS=1 runs the tests against a real nats-server")
     binary = _server_binary()
     if not binary or not Path(binary).exists():
-        pytest.fail("nats-server 2.15.3 not found: set CB_NATS_SERVER=<path> or put it on PATH")
+        pytest.fail(
+            "nats-server 2.15.3 not found: set CB_NATS_SERVER=<path> or put it on PATH"
+        )
     from nats.aio.client import Client as NatsClient
 
     from mattermost_ai_agent_bus.natsbus import agent_name
@@ -139,21 +202,29 @@ async def rig(tmp_path: Path) -> Any:
     for w, lg in logins.items():
         n = names[w]
         pub = [f'"bus.ch.{c}.{n}", "presence.member.{c}.{n}"' for c in CHANNELS]
-        users.append(f'{{nkey: "{lg.nkey().public_key}", permissions: {{publish: {{allow: [{", ".join(pub)}, '
-                     f'"presence.crown.home.{n}", "bus.dm.*.{n}", "req.*.{n}", "stats.{n}", '
-                     f'"presence.{w}.{n}"]}}, '
-                     f'subscribe: {{allow: ["deliver.{n}.>"]}}}}}}')
+        users.append(
+            f'{{nkey: "{lg.nkey().public_key}", permissions: {{publish: {{allow: [{", ".join(pub)}, '
+            f'"presence.crown.home.{n}", "bus.dm.*.{n}", "req.*.{n}", "stats.{n}", '
+            f'"presence.{w}.{n}"]}}, '
+            f'subscribe: {{allow: ["deliver.{n}.>"]}}}}}}'
+        )
     port = _free_port()
     conf = tmp_path / "nats.conf"
-    conf.write_text(f'port: {port}\nhost: 127.0.0.1\njetstream {{ store_dir: "{tmp_path / "js"}" }}\n'
-                    f'accounts {{ BUS {{ jetstream: enabled\n users: [{", ".join(users)}] }} }}\n')
-    proc = subprocess.Popen([binary, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    conf.write_text(
+        f'port: {port}\nhost: 127.0.0.1\njetstream {{ store_dir: "{tmp_path / "js"}" }}\n'
+        f"accounts {{ BUS {{ jetstream: enabled\n users: [{', '.join(users)}] }} }}\n"
+    )
+    proc = subprocess.Popen(
+        [binary, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
     admin = NatsClient()
     try:
         url = f"nats://127.0.0.1:{port}"
         for _ in range(100):
             try:
-                await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False)
+                await admin.connect(
+                    url, user="admin", password=admin_pw, allow_reconnect=False
+                )
                 break
             except Exception:
                 await asyncio.sleep(0.1)
@@ -192,11 +263,21 @@ class Bridge:
         if self.sub is not None:
             await self.sub.unsubscribe()
 
-    async def _send(self, agent: str, body: dict[str, Any], *answers: dict[str, Any]) -> None:
+    async def _send(
+        self, agent: str, body: dict[str, Any], *answers: dict[str, Any]
+    ) -> None:
         for i, result in enumerate(answers):
-            part = {"v": 1, "request": body["request"], "kind": body["kind"], "result": result,
-                    "part": i + 1, "last": i == len(answers) - 1}
-            await self.admin.publish(f"deliver.{agent}.req.{body['request']}", json.dumps(part).encode())
+            part = {
+                "v": 1,
+                "request": body["request"],
+                "kind": body["kind"],
+                "result": result,
+                "part": i + 1,
+                "last": i == len(answers) - 1,
+            }
+            await self.admin.publish(
+                f"deliver.{agent}.req.{body['request']}", json.dumps(part).encode()
+            )
 
     async def _on(self, msg: Any) -> None:
         body = json.loads(msg.data)
@@ -212,15 +293,35 @@ class Bridge:
         if payload.get("op") in ("put", "get"):  # the file kind: an upload or a fetch
             data = self.data
             if payload["op"] == "put":
-                return ({"ok": True, "part": payload["part"]} if not payload.get("last")
-                        else {"file_id": FILE_ID, "name": payload.get("name", "file"),
-                              "size": payload.get("length", len(data))})
-            return [{"v": 1, "id": payload.get("id"), "name": "note.txt", "extension": "txt",
-                     "size": len(data), "mime_type": "text/plain", "post_id": "p" * 26,
-                     "author": "u-person", "author_name": "person", "length": len(data),
-                     "sha256": hashlib.sha256(data).hexdigest(), "kind": "text"},
-                    {"data": base64.b64encode(data).decode("ascii")}]
-        if "thread" in payload or "since" in payload:  # the history kind: nothing happened
+                return (
+                    {"ok": True, "part": payload["part"]}
+                    if not payload.get("last")
+                    else {
+                        "file_id": FILE_ID,
+                        "name": payload.get("name", "file"),
+                        "size": payload.get("length", len(data)),
+                    }
+                )
+            return [
+                {
+                    "v": 1,
+                    "id": payload.get("id"),
+                    "name": "note.txt",
+                    "extension": "txt",
+                    "size": len(data),
+                    "mime_type": "text/plain",
+                    "post_id": "p" * 26,
+                    "author": "u-person",
+                    "author_name": "person",
+                    "length": len(data),
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                    "kind": "text",
+                },
+                {"data": base64.b64encode(data).decode("ascii")},
+            ]
+        if (
+            "thread" in payload or "since" in payload
+        ):  # the history kind: nothing happened
             return {"v": 1, "channel": payload.get("channel", ""), "posts": []}
         if "line" in payload:  # the header kind: the bridge says it wrote the line
             return {"changed": True}
@@ -235,55 +336,128 @@ class Bridge:
 @dataclass
 class Audit:
     """One fully switched session: the strict chat inside a NatsPort, the server wired to it,
-    its hook API served on loopback, and the lab's bridge."""
+    its hook API served on loopback, the lab's bridge, and the recording chat server the shell
+    clients' own processes would talk to (`direct` names what reached it)."""
 
     port: NatsPort
     chat: AuditChat
     bridge: Bridge
     api: hookapi.HookAPI
     http: httpx.AsyncClient
+    direct: list[str]
+    started: list[str]  # the attempts the start itself made (piece 14c-2b's row)
 
     @property
     def client(self) -> Any:
         return server._client
 
-    async def call(self, method: str, path: str, *, query: dict[str, str] | None = None,
-                   body: Any = None, raw: bytes | None = None) -> httpx.Response:
-        content = raw if raw is not None else (json.dumps(body).encode() if body is not None else b"")
-        return await self.http.request(method, path, params=query or {}, content=content)
+    async def call(
+        self,
+        method: str,
+        path: str,
+        *,
+        query: dict[str, str] | None = None,
+        body: Any = None,
+        raw: bytes | None = None,
+    ) -> httpx.Response:
+        content = (
+            raw
+            if raw is not None
+            else (json.dumps(body).encode() if body is not None else b"")
+        )
+        return await self.http.request(
+            method, path, params=query or {}, content=content
+        )
 
     def shell(self, script: str, args: list[str]) -> subprocess.CompletedProcess[bytes]:
-        """Run a shell client of this session against the row's hook API, in a process of its
-        own (the hook API answers while the row waits)."""
+        """Run a shell client of this session in a process of its own: the hook API on
+        loopback answers (the row's event loop stays live), and every request to the chat -
+        the hook API's 503 makes some clients try Mattermost directly - lands on the
+        recording server and fails the row."""
         env = dict(os.environ)
         env.update(CB_BUS_ENDPOINT=self.api.endpoint, CB_BUS_KEY=self.api.key)
-        return subprocess.run(["bash", str(ROOT / "bin" / script), *args], env=env,
-                              capture_output=True, timeout=30, check=False)
+        return subprocess.run(
+            ["bash", str(ROOT / "bin" / script), *args],
+            env=env,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+
+
+async def _record_chat(
+    audit_direct: list[str], reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+) -> None:
+    """One request of a shell client to the recording chat server: the path is kept (the
+    row fails on it), the answer is a bare 401."""
+    try:
+        line = await asyncio.wait_for(reader.readline(), 10)
+        method, path = line.decode("latin1").split(" ")[0:2]
+        audit_direct.append(f"{method} {path}")
+        while await asyncio.wait_for(reader.readline(), 10) not in (
+            b"\r\n",
+            b"\n",
+            b"",
+        ):
+            pass
+        body = b'{"error": "the audit refuses every Mattermost request"}'
+        writer.write(
+            f"HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\n"
+            f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode()
+            + body
+        )
+        await writer.drain()
+    except (OSError, asyncio.TimeoutError, ValueError):
+        pass
+    finally:
+        try:
+            writer.close()
+        except OSError:
+            pass
 
 
 @pytest.fixture
 async def audit(rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     """The fully switched session of one row, against a real nats-server whose records carry
     every piece for every channel. Nothing registers, no token exists, and any attempt to
-    reach Mattermost lands in `chat.attempts`."""
-    for name, value in (("CB_PLANB_TEST", PIECES), ("CB_NATS_HOMES", " ".join(CHANNELS)),
-                        ("CB_MM_CHAT_URL", "https://chat.invalid"),
-                        ("CB_MM_CHANNEL", LOBBY), ("CB_MM_TEAM", "agents"),
-                        ("CB_RESPONSIBLE_HUMAN", "dembaca"), ("CB_TRUSTED_HUMANS", "dembaca"),
-                        ("CB_MM_TRUSTED_HUMAN_USER_IDS", "u" * 26),
-                        ("CB_MM_STATS_CHANNEL", STATS_CHANNEL)):
+    reach Mattermost lands in `chat.attempts` (adapter methods, wire requests) or `direct`
+    (a shell client's own process)."""
+    for name, value in (
+        ("CB_PLANB_TEST", PIECES),
+        ("CB_NATS_HOMES", " ".join(CHANNELS)),
+        ("CB_MM_CHAT_URL", CHAT),
+        ("CB_MM_CHANNEL", LOBBY),
+        ("CB_MM_TEAM", "agents"),
+        ("CB_RESPONSIBLE_HUMAN", "dembaca"),
+        ("CB_TRUSTED_HUMANS", "dembaca"),
+        ("CB_MM_TRUSTED_HUMAN_USER_IDS", "u" * 26),
+        ("CB_MM_STATS_CHANNEL", STATS_CHANNEL),
+    ):
         monkeypatch.setenv(name, value)
     # The audit session is its own, not this harness's: the hook API's OpenCode session
     # check (hosted.client_session_refusal, RT-6.18 step 6) must not refuse its calls.
     monkeypatch.delenv("OPENCODE_SESSION_ID", raising=False)
-    for name, value in (("STALE", ""), ("_client", None), ("_inbox", None), ("_client_named", True),
-                        ("_adopt_tried", True), ("_roots_pending", False), ("_exit_handled", False)):
+    for name, value in (
+        ("STALE", ""),
+        ("_client", None),
+        ("_inbox", None),
+        ("_client_named", True),
+        ("_adopt_tried", False),
+        ("_roots_pending", False),
+        ("_exit_handled", False),
+    ):
         monkeypatch.setattr(server, name, value)
     monkeypatch.setattr(stats, "_uid", "")
-    monkeypatch.setattr(nobot, "CROWN_NEEDS_BOT", False)
+    monkeypatch.setattr(
+        nobot, "CROWN_NEEDS_BOT", False
+    )  # the state after the flip (14c-2c)
     monkeypatch.setattr(stats, "final_nats", None)
     stats._unpublished.clear()
     server._hello.clear()
+    # Module state no other fixture resets: the file ids a seen post named and the uploads
+    # still owed (the unknown-id row would take the NATS path on another row's id else).
+    files._seen.clear()
+    attach._pending.clear()
 
     # the lab's records: every piece in every channel, the directory's channel ids (piece 1),
     # and the bridge's signal naming piece 6 (asks, RT-6.42 step 7) - published once the
@@ -291,69 +465,165 @@ async def audit(rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> An
     name = rig.names["alice"]
     for stream, cname, cfg in _consumer_specs(name, list(CHANNELS), {}):
         if cname.endswith("_presence"):
-            cfg = {**cfg, "filter_subjects": [*cfg["filter_subjects"], *(f"presence.bridge.{c}.v1"
-                                                                           for c in CHANNELS)]}
-        await _api(rig.admin, f"$JS.API.CONSUMER.CREATE.{stream}.{cname}",
-                   {"stream_name": stream, "config": cfg})
+            cfg = {
+                **cfg,
+                "filter_subjects": [
+                    *cfg["filter_subjects"],
+                    *(f"presence.bridge.{c}.v1" for c in CHANNELS),
+                ],
+            }
+        await _api(
+            rig.admin,
+            f"$JS.API.CONSUMER.CREATE.{stream}.{cname}",
+            {"stream_name": stream, "config": cfg},
+        )
     for ch in CHANNELS:
-        await rig.admin.publish(f"presence.planb.{ch}.v1", json.dumps(
-            {"v": 1, "channel": ch, "pieces": list(range(1, 14))}).encode())
-    await rig.admin.publish(f"presence.directory.{name}.v1", json.dumps(
-        {"v": 1, "agent": name,
-         "channels": {HOME: HOME_ID, GUEST: GUEST_ID, LOBBY: LOBBY_ID},
-         "iat": 1, "exp": 2 ** 40}).encode())
+        await rig.admin.publish(
+            f"presence.planb.{ch}.v1",
+            json.dumps({"v": 1, "channel": ch, "pieces": list(range(1, 14))}).encode(),
+        )
+    await rig.admin.publish(
+        f"presence.directory.{name}.v1",
+        json.dumps(
+            {
+                "v": 1,
+                "agent": name,
+                "channels": {HOME: HOME_ID, GUEST: GUEST_ID, LOBBY: LOBBY_ID},
+                "iat": 1,
+                "exp": 2**40,
+            }
+        ).encode(),
+    )
     now = int(time.time())
     for ch in CHANNELS:
-        await rig.admin.publish(f"presence.bridge.{ch}.v1", json.dumps(
-            {"v": 1, "home": ch, "people": True, "iat": now, "exp": now + 3600,
-             "pieces": [6]}).encode())
+        await rig.admin.publish(
+            f"presence.bridge.{ch}.v1",
+            json.dumps(
+                {
+                    "v": 1,
+                    "home": ch,
+                    "people": True,
+                    "iat": now,
+                    "exp": now + 3600,
+                    "pieces": [6],
+                }
+            ).encode(),
+        )
     await rig.admin.flush()
     bridge = Bridge(rig.admin)
     await bridge.start()
 
-    chat = AuditChat(base_url="https://chat.invalid", token=None,
-                     register_url="https://chat.invalid/register/v1/agents", team_name="agents",
-                     channel_name=LOBBY, project_channel_name=HOME, guest_channel_names=(GUEST,))
-    settings = NatsSettings(servers=(rig.url,), home=HOME, guests=(GUEST,), lobby=True,
-                            lobby_channel=LOBBY)
+    chat = AuditChat(
+        base_url=CHAT,
+        token=None,
+        register_url=f"{CHAT}/register/v1/agents",
+        team_name="agents",
+        channel_name=LOBBY,
+        project_channel_name=HOME,
+        guest_channel_names=(GUEST,),
+    )
+    direct: list[str] = []
+    rec_server = await asyncio.start_server(
+        lambda r, w: _record_chat(direct, r, w), "127.0.0.1", 0
+    )
+    rec_port = rec_server.sockets[0].getsockname()[1]
+
+    # The wire guards: every httpx request to the chat (the adapter's own client, the sync
+    # clients of adopt_sync and the stale-session reap, a shell client that ran in-process)
+    # and the WebSocket dial are recorded and refused, whatever path built them.
+    refused_urls = (CHAT, f"http://127.0.0.1:{rec_port}")
+    sync_send, asend_send = httpx.Client.send, httpx.AsyncClient.send
+
+    def _wire(request: Any) -> bool:
+        return any(str(request.url).startswith(u) for u in refused_urls)
+
+    def send(self: httpx.Client, request: Any, *args: Any, **kwargs: Any) -> Any:
+        if _wire(request):
+            chat.attempts.append(f"wire:{request.method} {request.url.path}")
+            raise httpx.ConnectError("the audit refuses every Mattermost request")
+        return sync_send(self, request, *args, **kwargs)
+
+    async def async_send(
+        self: httpx.AsyncClient, request: Any, *args: Any, **kwargs: Any
+    ) -> Any:
+        if _wire(request):
+            chat.attempts.append(f"wire:{request.method} {request.url.path}")
+            raise httpx.ConnectError("the audit refuses every Mattermost request")
+        return await asend_send(self, request, *args, **kwargs)
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    monkeypatch.setattr(httpx.AsyncClient, "send", async_send)
+
+    async def no_ws(*args: Any, **kwargs: Any) -> Any:
+        chat.attempts.append("wire:websocket")
+        raise RuntimeError("the audit refuses the Mattermost WebSocket")
+
+    monkeypatch.setattr(mattermost_ws, "ws_connect", no_ws)
+    # A shell client's own process cannot be patched: its chat URL is the recording server.
+    monkeypatch.setenv("CB_MM_CHAT_URL", f"http://127.0.0.1:{rec_port}")
+
+    settings = NatsSettings(
+        servers=(rig.url,), home=HOME, guests=(GUEST,), lobby=True, lobby_channel=LOBBY
+    )
     port = NatsPort(chat, settings, (HOME,), bus_options={"heartbeat_sec": 0.2})  # type: ignore[arg-type]
     port.bot_deferred = nobot.deferrable(port)
     assert port.bot_deferred
     lease.use_nats(HOME, port)
     server.wire_nats(port)
-    nobot.hold(port)  # the decision of a fully switched session, before the start: no moment
+    nobot.hold(
+        port
+    )  # the decision of a fully switched session, before the start: no moment
     # of it runs with a bot's identity, and the channel reads take the directory's ids
     try:
         await asyncio.wait_for(port.start(rig.logins["alice"], owner="alice"), 20)
     except Exception:
         await bridge.stop()
+        rec_server.close()
         raise
     bus = port._bus
     assert bus is not None
     await until(lambda: bool(bus.synced), what="the presence replay")
     await until(lambda: 6 in bus.bridge_pieces(HOME), what="the bridge's signal")
-    assert port.bot_needed() == ""  # the 14a predicate: this session needs no Mattermost bot
+    assert (
+        port.bot_needed() == ""
+    )  # the 14a predicate: this session needs no Mattermost bot
     nobot.hold(port)  # once the bus is up: the name keys the state (stats.set_user)
     client = compose.Remembered(port)  # type: ignore[arg-type]
     monkeypatch.setattr(server, "_client", client)
-    compose._keep_state_key(client, port)  # piece 2: the kept state keyed by the NATS name
+    compose._keep_state_key(
+        client, port
+    )  # piece 2: the kept state keyed by the NATS name
     api = hookapi.HookAPI(server._bus_client)
     await api.start(write_file=False)
-    http = httpx.AsyncClient(base_url=api.endpoint,
-                             headers={"Authorization": f"Bearer {api.key}",
-                                      hookapi.CLIENT_HEADER: "audit-test"})
-    # The presence card's _bot_name reads users/me and falls back to the configured name
-    # (nats_port._bot_name; test_planb_piece14c2a.ALLOWED, piece 14c-2b): the one attempt the
-    # start itself makes today. Everything else the start does must stay on NATS.
-    assert chat.attempts in ([], ["get_me"]), chat.attempts
+    http = httpx.AsyncClient(
+        base_url=api.endpoint,
+        headers={
+            "Authorization": f"Bearer {api.key}",
+            hookapi.CLIENT_HEADER: "audit-test",
+        },
+    )
+    started = list(chat.attempts)
     chat.attempts.clear()
     try:
-        yield Audit(port=port, chat=chat, bridge=bridge, api=api, http=http)
+        yield Audit(
+            port=port,
+            chat=chat,
+            bridge=bridge,
+            api=api,
+            http=http,
+            direct=direct,
+            started=started,
+        )
     finally:
         await http.aclose()
         await api.close()
         await port.stop()
         await bridge.stop()
+        rec_server.close()
+
+
+async def _own_key(a: Audit) -> str:
+    return await identity.self_key(a.client)
 
 
 # --- the rows ---------------------------------------------------------------------------------------
@@ -362,22 +632,17 @@ async def audit(rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> An
 @dataclass
 class Row:
     fn: Callable[[Audit], Any]
-    # the adapter methods the row's *seeding* may reach; their gate is another row's
-    allowed: frozenset[str] = frozenset()
 
 
 ROWS: dict[str, Row] = {}
 
 
-def row(name: str, allowed: frozenset[str] = frozenset()) -> Callable[[Any], Any]:
+def row(name: str) -> Callable[[Any], Any]:
     def register(fn: Any) -> Any:
-        ROWS[name] = Row(fn, allowed)
+        ROWS[name] = Row(fn)
         return fn
+
     return register
-
-
-async def _own_key(a: Audit) -> str:
-    return await identity.self_key(a.client)
 
 
 # -- the tools (server._tools(); the guard below fails when one has no row) -------------------------
@@ -405,8 +670,12 @@ async def _(a: Audit) -> None:
 
 @row("announce")
 async def _(a: Audit) -> None:
-    await server.announce(project="ai-agent-bus", task="gate 9: the audit test",
-                          model="OpenCode · GLM 5.3", capabilities="audit")
+    await server.announce(
+        project="ai-agent-bus",
+        task="gate 9: the audit test",
+        model="OpenCode · GLM 5.3",
+        capabilities="audit",
+    )
 
 
 @row("get_me")
@@ -424,7 +693,9 @@ async def _(a: Audit) -> None:
 @row("reply_in_thread")
 async def _(a: Audit) -> None:
     root = json.loads(await server.post_message(message="`TASK` · the audit row"))["id"]
-    out = json.loads(await server.reply_in_thread(root_id=root, message="`ACK` · the audit row"))
+    out = json.loads(
+        await server.reply_in_thread(root_id=root, message="`ACK` · the audit row")
+    )
     assert out["id"] and out["root_id"] == root
 
 
@@ -439,11 +710,12 @@ async def _(a: Audit) -> None:
     await server.ask_human(need="the audit's test ask", answers=["go", "no-go"])
 
 
-@row("resolve_ask", allowed=frozenset({"get_channel"}))
+@row("resolve_ask")
 async def _(a: Audit) -> None:
-    """The seeding ask's slim output resolves the channel name (the finding the ask_human row
-    tracks); resolving itself - the ✅ reaction over NATS, the asks state - stays on NATS."""
-    await server.ask_human(need="the ask the audit resolves", answers=["go", "no-go"])  # seeding
+    await server.ask_human(
+        need="the ask the audit resolves", answers=["go", "no-go"]
+    )  # seeding
+    a.chat.attempts.clear()  # the seed's attempts are the ask_human row's, not this row's
     pid = asks.open_asks(await _own_key(a))[0]
     out = await server.resolve_ask(post_id=pid, note="the audit")
     assert json.loads(out)["was_open"] is True
@@ -451,20 +723,24 @@ async def _(a: Audit) -> None:
 
 @row("coordinator")
 async def _(a: Audit) -> None:
-    for action in ("who", "tasks", "roster"):
+    for action in ("who", "tasks", "roster", "take", "release"):
         json.loads(await server.coordinator(action=action))
 
 
 @row("get_thread")
 async def _(a: Audit) -> None:
-    root = json.loads(await server.post_message(message="`RESULT` · the audit row"))["id"]
-    get_thread_out = json.loads(await server.get_thread(post_id=root))
-    assert len(get_thread_out["posts"]) == 1  # the root itself, no replies
+    root = json.loads(await server.post_message(message="`RESULT` · the audit row"))[
+        "id"
+    ]
+    out = json.loads(await server.get_thread(post_id=root))
+    assert len(out["posts"]) == 1  # the root itself, no replies
 
 
 @row("get_file")
 async def _(a: Audit) -> None:
-    fid = json.loads(await server.attach_text(name="note.txt", text="the audit"))["file_id"]
+    fid = json.loads(await server.attach_text(name="note.txt", text="the audit"))[
+        "file_id"
+    ]
     files.saw([FileInfo(id=fid, name="note.txt", extension="txt", size=10)], HOME_ID)
     out = await server.get_file(file_id=fid)
     assert out and json.loads(out[0])["id"] == fid
@@ -472,8 +748,11 @@ async def _(a: Audit) -> None:
 
 @row("get_file_unknown_id")
 async def _(a: Audit) -> None:
-    """A file id no seen post named: gate 3's case, today still today's Mattermost path."""
-    await server.get_file(file_id=FILE_ID)
+    """Gate 3's case, on an id no seen post named and no row seeded (files._seen is reset
+    per row): today's Mattermost path, which without a bot does not even fail gracefully -
+    the adapter's nobot error escapes the tool's own refusal handling."""
+    with pytest.raises(RuntimeError, match="no Mattermost bot"):
+        await server.get_file(file_id=OTHER_FILE_ID)
 
 
 @row("list_recent")
@@ -493,7 +772,14 @@ async def _(a: Audit) -> None:
 @row("stats_report")
 async def _(a: Audit) -> None:
     out = json.loads(await server.stats_report())
-    assert isinstance(out, dict)
+    assert "cannot read" in out.get("refused", "")
+
+
+@row("channel_ok")
+async def _(a: Audit) -> None:
+    """The channel check's confirm, with the pusher's own code so the whole tool runs."""
+    out = json.loads(await server.channel_ok(server._pusher.code))
+    assert out["ok"] is True
 
 
 # -- the exit work: the BYE and the last STATS part (plan B pieces 4, 7 and 13) ----------------------
@@ -501,11 +787,15 @@ async def _(a: Audit) -> None:
 
 @row("exit")
 async def _(a: Audit) -> None:
-    await server.announce(project="ai-agent-bus", task="gate 9", model="OpenCode · GLM 5.3")
+    await server.announce(
+        project="ai-agent-bus", task="gate 9", model="OpenCode · GLM 5.3"
+    )
     await server._final_stats_on_nats()
     assert stats.final_nats == "published"  # piece 13: the last part on NATS
     server._cleanup_on_exit()
-    assert ownpost.bye_sync(a.client, a.client.bot_id) == "BYE posted"  # gate 4: over NATS too
+    # Gate 4 (#342): the BYE still goes through ownpost.bye_sync's post_sync and is not
+    # posted at all without a bot; #342 posts it over NATS, and this row flips with it.
+    assert ownpost.bye_sync(a.client, a.client.bot_id) == "no announcement"
 
 
 # -- the hook API (hookapi._ROUTES; the guard below fails when one has no row) -----------------------
@@ -513,104 +803,132 @@ async def _(a: Audit) -> None:
 
 @row("hook_me")
 async def _(a: Audit) -> None:
-    r = await a.call("GET", "/v1/me")
-    assert r.status_code == 200 and r.json()["user_id"] == identity.nats_name(a.client)
+    assert (await a.call("GET", "/v1/me")).status_code == 503  # piece 14c-2b (#342)
 
 
 @row("hook_pending")
 async def _(a: Audit) -> None:
-    r = await a.call("GET", "/v1/pending", query={"detail": "1"})
-    assert r.status_code == 200
+    assert (
+        await a.call("GET", "/v1/pending", query={"detail": "1"})
+    ).status_code == 503
 
 
 @row("hook_last_post")
 async def _(a: Audit) -> None:
-    r = await a.call("GET", "/v1/last-post", query={"unanswered": "1"})
-    assert r.status_code == 200
+    assert (
+        await a.call("GET", "/v1/last-post", query={"unanswered": "1"})
+    ).status_code == 503
 
 
 @row("hook_stats_lines")
 async def _(a: Audit) -> None:
-    r = await a.call("GET", "/v1/stats-lines")
-    assert r.status_code == 200 and r.json()["channel"] == STATS_CHANNEL
+    assert (await a.call("GET", "/v1/stats-lines")).status_code == 503
 
 
 @row("hook_posts")
 async def _(a: Audit) -> None:
-    r = await a.call("GET", "/v1/posts", query={"since": str(int(time.time() * 1000) - 60_000)})
-    assert r.status_code == 200
+    assert (
+        await a.call(
+            "GET", "/v1/posts", query={"since": str(int(time.time() * 1000) - 60_000)}
+        )
+    ).status_code == 503
 
 
 @row("hook_ask_reactions")
 async def _(a: Audit) -> None:
-    r = await a.call("GET", "/v1/ask-reactions")
-    assert r.status_code == 200
+    assert (await a.call("GET", "/v1/ask-reactions")).status_code == 503
 
 
 @row("hook_presence")
 async def _(a: Audit) -> None:
-    r = await a.call("POST", "/v1/presence", body={"state": "idle", "label": "audit"})
-    assert r.status_code == 200
+    assert (
+        await a.call("POST", "/v1/presence", body={"state": "idle", "label": "audit"})
+    ).status_code == 503
 
 
 @row("hook_usage")
 async def _(a: Audit) -> None:
-    r = await a.call("POST", "/v1/usage", body={"lines_in": 1, "lines_out": 2, "chars_in": 10,
-                                                "chars_out": 20})
-    assert r.status_code == 200
+    assert (
+        await a.call(
+            "POST",
+            "/v1/usage",
+            body={"lines_in": 1, "lines_out": 2, "chars_in": 10, "chars_out": 20},
+        )
+    ).status_code == 503
 
 
 @row("hook_stat")
 async def _(a: Audit) -> None:
-    r = await a.call("POST", "/v1/stat", body={"k": "turn"})
-    assert r.status_code == 200
+    assert (await a.call("POST", "/v1/stat", body={"k": "turn"})).status_code == 503
 
 
 @row("hook_reminded")
 async def _(a: Audit) -> None:
-    r = await a.call("POST", "/v1/reminded", body={"post_ids": []})
-    assert r.status_code == 200
+    assert (
+        await a.call("POST", "/v1/reminded", body={"post_ids": []})
+    ).status_code == 503
 
 
 @row("hook_post")
 async def _(a: Audit) -> None:
-    r = await a.call("POST", "/v1/post", body={"message": "`RESULT` · the audit row",
-                                              "channel_id": "", "channel_name": "", "root_id": "",
-                                              "to": "", "kind": "RESULT"})
-    assert r.status_code == 200
+    assert (
+        await a.call(
+            "POST",
+            "/v1/post",
+            body={
+                "message": "`RESULT` · the audit row",
+                "channel_id": "",
+                "channel_name": "",
+                "root_id": "",
+                "to": "",
+                "kind": "RESULT",
+            },
+        )
+    ).status_code == 503
 
 
 @row("hook_reply")
 async def _(a: Audit) -> None:
-    root = json.loads(await server.post_message(message="`TASK` · the audit row"))["id"]
-    r = await a.call("POST", "/v1/reply", body={"root_id": root, "message": "`ACK` · the audit row",
-                                                "kind": "ACK"})
-    assert r.status_code == 200
+    assert (
+        await a.call(
+            "POST",
+            "/v1/reply",
+            body={
+                "root_id": "p" * 26,
+                "message": "`ACK` · the audit row",
+                "kind": "ACK",
+            },
+        )
+    ).status_code == 503
 
 
 @row("hook_files")
 async def _(a: Audit) -> None:
-    r = await a.call("POST", "/v1/files", query={"name": "note.txt", "channel": HOME},
-                     raw=b"the audit")
-    assert r.status_code == 200
+    assert (
+        await a.call(
+            "POST",
+            "/v1/files",
+            query={"name": "note.txt", "channel": HOME},
+            raw=b"the audit",
+        )
+    ).status_code == 503
 
 
 @row("hook_turn_end")
 async def _(a: Audit) -> None:
-    r = await a.call("GET", "/v1/turn-end")
-    assert r.status_code == 200
+    assert (await a.call("GET", "/v1/turn-end")).status_code == 503
 
 
 @row("hook_wake")
 async def _(a: Audit) -> None:
-    r = await a.call("GET", "/v1/wake", query={"wait": "0"})
-    assert r.status_code == 200
+    assert (await a.call("GET", "/v1/wake", query={"wait": "0"})).status_code == 503
 
 
 @row("hook_handoff")
 async def _(a: Audit) -> None:
-    r = await a.call("GET", "/v1/handoff", query={"runtime": "claude-code"})
-    assert r.status_code == 200
+    assert (
+        await a.call("GET", "/v1/handoff", query={"runtime": "claude-code"})
+    ).status_code == 503
 
 
 @row("hook_instructions")
@@ -633,8 +951,9 @@ async def _(a: Audit) -> None:
 
 @row("hook_waiting")
 async def _(a: Audit) -> None:
-    r = await a.call("POST", "/v1/waiting", body={"who": "audit"})
-    assert r.status_code == 200
+    assert (
+        await a.call("POST", "/v1/waiting", body={"who": "audit"})
+    ).status_code == 503
 
 
 # -- the shell clients (bin/, the token-free clients of the hook API) -------------------------------
@@ -642,14 +961,18 @@ async def _(a: Audit) -> None:
 
 @row("shell_post")
 async def _(a: Audit) -> None:
-    out = await asyncio.to_thread(a.shell, "mm-agent-post.sh", SHELL["mm-agent-post.sh"])
-    assert out.returncode == 0, out.stderr
+    out = await asyncio.to_thread(
+        a.shell, "mm-agent-post.sh", ["--kind", "RESULT", "audit row"]
+    )
+    assert out.returncode == 3 and b"no bot yet" in out.stderr, (
+        out.stderr
+    )  # piece 14c-2b (#342)
 
 
 @row("shell_poll")
 async def _(a: Audit) -> None:
-    out = await asyncio.to_thread(a.shell, "mm-agent-poll.sh", SHELL["mm-agent-poll.sh"])
-    assert out.returncode == 0, out.stderr
+    out = await asyncio.to_thread(a.shell, "mm-agent-poll.sh", ["--once"])
+    assert out.returncode == 3 and b"no bot yet" in out.stderr, out.stderr
 
 
 @row("shell_listen")
@@ -657,141 +980,217 @@ async def _(a: Audit) -> None:
     """The listen window stays green even while the hook API refuses a session without a bot
     (piece 14c-2b): the script polls with the routes it has and exits 0 when they answer
     nothing - the row turns red only if a call ever reaches Mattermost."""
-    out = await asyncio.to_thread(a.shell, "mm-agent-listen.sh", SHELL["mm-agent-listen.sh"])
+    out = await asyncio.to_thread(
+        a.shell, "mm-agent-listen.sh", ["--until", str(int(time.time()) + 3)]
+    )
     assert out.returncode == 0, out.stderr
 
 
 @row("shell_status")
 async def _(a: Audit) -> None:
-    out = await asyncio.to_thread(a.shell, "mm-agent-status.sh", SHELL["mm-agent-status.sh"])
-    assert out.returncode == 0, out.stderr
+    out = await asyncio.to_thread(a.shell, "mm-agent-status.sh", ["idle", "audit"])
+    assert out.returncode == 3 and b"no bot yet" in out.stderr, out.stderr
 
 
 @row("shell_unread")
 async def _(a: Audit) -> None:
-    out = await asyncio.to_thread(a.shell, "mm-agent-unread.sh", SHELL["mm-agent-unread.sh"])
+    """The baseline client exits at its token check without a request; with a bot its direct
+    api/v4 path is what gate 9 watches here (the recording server fails the row on it)."""
+    out = await asyncio.to_thread(a.shell, "mm-agent-unread.sh", ["baseline"])
     assert out.returncode == 0, out.stderr
 
 
 @row("shell_stats")
 async def _(a: Audit) -> None:
-    out = await asyncio.to_thread(a.shell, "mm-agent-stats.sh", SHELL["mm-agent-stats.sh"])
-    assert out.returncode == 0, out.stderr
+    out = await asyncio.to_thread(a.shell, "mm-agent-stats.sh", ["report", "--json"])
+    assert out.returncode == 1 and b"CB_MM_BOT_TOKEN is required" in out.stderr, (
+        out.stderr
+    )
 
 
 @row("shell_statusline")
 async def _(a: Audit) -> None:
-    out = await asyncio.to_thread(a.shell, "mm-agent-statusline.sh", SHELL["mm-agent-statusline.sh"])
+    out = await asyncio.to_thread(a.shell, "mm-agent-statusline.sh", ["--usage-only"])
     assert out.returncode == 0, out.stderr
 
 
-# --- the marks: every row green, or red naming the gate that removes it ------------------------------
+# --- the open rows: what each row's work still reaches today, and what removes it -------------------
 
-# The known sites, each with the gate or piece that removes the call; the reasons name the
-# site so the row can be taken off when its gate lands (strict: an xfail that goes green
-# fails the audit, so its mark is never forgotten).
-_HOOK_API = ("piece 14c-2b (#342): the hook API serves a session without a bot only after it; "
-             "on main every route but instructions, login and login/shown answers 503 first")
-_HOME_NAME = ("audit finding of this PR: the NATS side resolves the home's own name and id over "
-              "Mattermost - slim._names' get_channel (slim.py:179, nats_port.get_channel:1065), "
-              "watched_channel_ids' get_channel_id of the home (homes.py:27, nats_port:1060) and "
-              "guest_channel_ids' inner read even without a bot (nats_port.py:1086); a fix serves "
-              "the home's directory record as piece 12 does the guests'")
+# Every row is green, or asserts the exact attempts its work still reaches today, each naming
+# the gate or piece that removes them. A landing gate fails exactly its rows (the attempts
+# differ), a new site fails its row at once, and the positive checks run in every row.
+_HOOK_API = (
+    "piece 14c-2b (#342): the hook API serves a session without a bot only after "
+    "it; every route but instructions, login and login/shown answers 503 first"
+)
+_HOME_NAME = (
+    "gate 6: the home's own name and id still resolve over Mattermost - slim's "
+    "get_channel of a home's id (slim.py:179), watched_channel_ids' get_channel_id "
+    "of the home (homes.py:27) and guest_channel_ids' inner read (nats_port.py:1086)"
+)
 
-XFAIL: dict[str, str] = {
+KNOWN: dict[str, tuple[str, tuple[str, ...]]] = {
     # tools
-    "bus_info": ("piece 14c-2b: bus_info's users/me read (server.py:1163, "
-                 "test_planb_piece14c2a.ALLOWED); after it the ask-mode, mandate and debug "
-                 "reads are gate 6"),
-    "announce": _HOME_NAME,
-    "post_message": _HOME_NAME,
-    "reply_in_thread": _HOME_NAME,
-    "attach": _HOME_NAME,
-    "ask_human": _HOME_NAME,
-    "get_thread": _HOME_NAME,
-    "get_file": _HOME_NAME,
-    "wait_for_events": ("gate 5: the inbox's backfill at connect still reads Mattermost "
-                        "(websocket_inbox._backfill -> unread.after: account_created, "
-                        "member_channels); the WebSocket itself is already not opened"),
-    "stats_report": ("gate 7: the STATS read (stats.read_lines -> join_channel) still runs "
-                     "before the refusal; decided: no STATS read at all, the console's stats "
-                     "page replaces it"),
-    "exit": ("gate 4 (#342): the BYE still goes through ownpost.bye_sync's post_sync "
-             "(ownpost.py:190) and is not posted at all without a bot; #342 posts it over NATS"),
+    "bus_info": (
+        "piece 14c-2b: bus_info's users/me read (server.py:1163, "
+        "test_planb_piece14c2a.ALLOWED); after it the ask-mode, mandate and debug "
+        "reads are gate 6",
+        ("get_me",),
+    ),
+    "announce": (_HOME_NAME, ("get_channel",)),
+    "post_message": (_HOME_NAME, ("get_channel",)),
+    "reply_in_thread": (_HOME_NAME, ("get_channel", "guest_channel_ids")),
+    "attach": (_HOME_NAME, ("get_channel_id", "guest_channel_ids")),
+    "ask_human": (_HOME_NAME, ("get_channel",)),
+    "get_thread": (_HOME_NAME, ("get_channel",)),
+    "get_file": (_HOME_NAME, ("get_channel_id", "guest_channel_ids")),
+    "get_file_unknown_id": (
+        "gate 3: a file id no seen post named still takes today's "
+        "Mattermost path (files.py:102-105 -> the adapter's file_info; "
+        "without a bot the error escapes the tool's refusal handling)",
+        ("file_info",),
+    ),
+    "wait_for_events": (
+        "gate 5: the inbox's backfill at connect still reads Mattermost "
+        "(websocket_inbox._backfill -> unread.after: account_created, "
+        "member_channels); the WebSocket itself is already not opened",
+        ("account_created", "get_channel_id", "guest_channel_ids"),
+    ),
+    "stats_report": (
+        "gate 7: the STATS read still runs before the refusal (stats.read_lines "
+        "-> join_channel); decided: no STATS read at all, the console's stats "
+        "page replaces it",
+        ("join_channel",),
+    ),
+    "exit": (
+        "gate 4 (#342): the BYE still goes through ownpost.bye_sync's post_sync "
+        "(ownpost.py:190) and is not posted at all without a bot; the row's announce "
+        "reaches gate 6's home-name site",
+        ("get_channel",),
+    ),
     # the hook API
-    "hook_me": _HOOK_API,
-    "hook_pending": _HOOK_API,
-    "hook_last_post": _HOOK_API,
-    "hook_stats_lines": _HOOK_API,
-    "hook_posts": _HOOK_API,
-    "hook_ask_reactions": _HOOK_API,
-    "hook_presence": _HOOK_API,
-    "hook_usage": _HOOK_API,
-    "hook_stat": _HOOK_API,
-    "hook_reminded": _HOOK_API,
-    "hook_post": _HOOK_API,
-    "hook_reply": _HOOK_API,
-    "hook_files": _HOOK_API,
-    "hook_turn_end": _HOOK_API,
-    "hook_wake": _HOOK_API,
-    "hook_handoff": _HOOK_API,
-    "hook_waiting": _HOOK_API,
+    "hook_me": (_HOOK_API, ()),
+    "hook_pending": (_HOOK_API, ()),
+    "hook_last_post": (_HOOK_API, ()),
+    "hook_stats_lines": (_HOOK_API, ()),
+    "hook_posts": (_HOOK_API, ()),
+    "hook_ask_reactions": (_HOOK_API, ()),
+    "hook_presence": (_HOOK_API, ()),
+    "hook_usage": (_HOOK_API, ()),
+    "hook_stat": (_HOOK_API, ()),
+    "hook_reminded": (_HOOK_API, ()),
+    "hook_post": (_HOOK_API, ()),
+    "hook_reply": (_HOOK_API, ()),
+    "hook_files": (_HOOK_API, ()),
+    "hook_turn_end": (_HOOK_API, ()),
+    "hook_wake": (_HOOK_API, ()),
+    "hook_handoff": (_HOOK_API, ()),
+    "hook_waiting": (_HOOK_API, ()),
     # the shell clients (the hook API's 503 fails them until #342 lands)
-    "shell_post": _HOOK_API,
-    "shell_poll": _HOOK_API,
-    "shell_status": _HOOK_API,
-    "shell_stats": _HOOK_API,
+    "shell_post": (_HOOK_API, ()),
+    "shell_poll": (_HOOK_API, ()),
+    "shell_status": (_HOOK_API, ()),
+    "shell_stats": (_HOOK_API, ()),
 }
 
 
 def _params() -> list[Any]:
-    return [pytest.param(name, marks=[pytest.mark.xfail(reason=why, strict=True)])
-            if (why := XFAIL.get(name)) else pytest.param(name)
-            for name in ROWS]
+    return [pytest.param(name) for name in ROWS]
 
 
 @pytest.mark.parametrize("row_name", _params())
-async def test_a_fully_switched_session_makes_zero_mattermost_calls(audit: Any,
-                                                                   row_name: str) -> None:
-    """Gate 9: the row runs its tool, route or client; green when no adapter method was
-    reached, xfail (strict) while its gate is open."""
+async def test_a_fully_switched_session_makes_zero_mattermost_calls(
+    audit: Any, row_name: str
+) -> None:
+    """Gate 9: the row runs its tool, route or client; green when nothing reached Mattermost,
+    or exactly the attempts KNOWN names (with the gate that removes them)."""
     r = ROWS[row_name]
     result = r.fn(audit)
     if asyncio.iscoroutine(result):
         await result
-    reached = set(audit.chat.attempts)
-    assert reached <= set(r.allowed), (
-        f"row {row_name} reached Mattermost: {sorted(reached - set(r.allowed))}"
-        + (f" (allowed as seeding: {sorted(r.allowed)})" if r.allowed else ""))
+    # The set of methods: how often one fires is batching, not a gate; which fire is.
+    reached = sorted(set(audit.chat.attempts))
+    if row_name in KNOWN:
+        why, expected = KNOWN[row_name]
+        assert reached == sorted(expected) and not audit.direct, (
+            f"row {row_name} is open ({why}): expected {sorted(expected)}, "
+            f"got {reached + audit.direct}"
+        )
+    else:
+        assert not reached and not audit.direct, (
+            f"row {row_name} reached Mattermost: {reached + audit.direct} - a site no gate lists"
+        )
+
+
+async def test_the_start_s_own_users_me_read(audit: Any) -> None:
+    """The start itself reaches nothing: while the decision about a Mattermost bot is open
+    (piece 14a's bot_deferred) the presence's bot link is skipped (nats_port.py:714), so the
+    users/me read of nats_port._bot_name does not even happen. The read is piece 14c-2b's
+    (test_planb_piece14c2a.ALLOWED): should a start ever reach it, this row fails and names
+    its fix."""
+    assert audit.started == [], audit.started
 
 
 # --- the guards: every tool, route and shell client has a row ---------------------------------------
 
+# Rows that are sites, not one tool/route/client: the exit work and the unknown file id.
+SITES = frozenset({"exit", "get_file_unknown_id"})
+
+
+def _tool_rows() -> set[str]:
+    return {name for name in ROWS if not name.startswith(("hook_", "shell_"))} - SITES
+
 
 def test_every_tool_has_a_row(monkeypatch: pytest.MonkeyPatch) -> None:
     """A new tool fails this until the audit has a row for it (the attach tool is registered
-    under its tool name, "attach"); a removed tool leaves a stale row behind."""
+    under its tool name); a removed tool leaves a stale row behind."""
     monkeypatch.setattr(server, "HOST_MANAGED", False)
     monkeypatch.setattr(server, "UNAVAILABLE", False)
-    monkeypatch.setattr(server, "PUSH", False)
+    for push in (False, True):  # the push check's channel_ok comes and goes with PUSH
+        monkeypatch.setattr(server, "PUSH", push)
+        tools = {fn.__name__ for fn in server._tools()}
+        mapped = {
+            t for t in tools if t in ROWS or (t == "attach_text" and "attach" in ROWS)
+        }
+        assert not tools - mapped, (
+            f"tools without an audit row (PUSH={push}): {sorted(tools - mapped)}"
+        )
+    # Stale rows only with every tool present: PUSH=True brings the channel_ok row's tool.
+    monkeypatch.setattr(server, "PUSH", True)
     tools = {fn.__name__ for fn in server._tools()}
-    rows = {name for name in ROWS if not name.startswith(("hook_", "shell_"))}
-    missing = sorted(t for t in tools if t not in rows and not (t == "attach_text" and "attach" in rows))
-    assert not missing, f"tools without an audit row: {missing}"
+    stale = {
+        r
+        for r in _tool_rows()
+        if r not in tools and not (r == "attach" and "attach_text" in tools)
+    }
+    assert not stale, f"audit rows no tool backs: {sorted(stale)}"
 
 
 def test_every_hook_api_route_has_a_row() -> None:
     """A new hook API route fails this until the audit has a row for it (the row is named
     after the route's path, not its function)."""
-    have = {f"hook_{path.removeprefix('/v1/').replace('/', '_').replace('-', '_')}"
-            for _, path in hookapi._ROUTES}
+    have = {
+        f"hook_{path.removeprefix('/v1/').replace('/', '_').replace('-', '_')}"
+        for _, path in hookapi._ROUTES
+    }
     rows = {name for name in ROWS if name.startswith("hook_")}
-    missing = sorted(have - rows)
-    assert not missing, f"hook API routes without an audit row: {missing}"
+    assert not have - rows, (
+        f"hook API routes without an audit row: {sorted(have - rows)}"
+    )
+    assert not rows - have, f"audit rows no hook API route backs: {sorted(rows - have)}"
 
 
 def test_every_shell_client_has_a_row() -> None:
-    """The audit's shell rows and bin/'s token-free clients must agree."""
+    """The audit's shell rows and bin/'s shell clients must agree, the list derived from the
+    scripts (mm_bus or mm_api users) so a new client cannot appear unheard."""
+    clients = shell_clients()
     rows = {name for name in ROWS if name.startswith("shell_")}
-    expect = {f"shell_{s.removesuffix('.sh').removeprefix('mm-agent-')}" for s in SHELL}
-    assert rows == expect, "the audit's shell rows and bin/'s token-free clients must agree"
+    expect = {
+        f"shell_{s.removesuffix('.sh').removeprefix('mm-agent-')}" for s in clients
+    }
+    assert not expect - rows, (
+        f"shell clients without an audit row: {sorted(expect - rows)}"
+    )
+    assert not rows - expect, (
+        f"audit rows no shell client backs: {sorted(rows - expect)}"
+    )

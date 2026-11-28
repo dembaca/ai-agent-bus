@@ -11,15 +11,18 @@ before 0.5.0 are described in the git history.
   (#244, ADR-014 "every piece alike"). `mcp/tests/test_planb_gate9_audit.py` builds
   the fully switched session of the cutover - a real nats-server whose presence
   records carry every plan B piece for the home, the guest channel and the lobby,
-  the bridge's signal, and the real MattermostAdapter with its transport replaced:
+  the bridge's signal, and the real MattermostAdapter with its transport refused:
   any method that would leave the process records the attempt and raises what the
-  token-less adapter raises - and runs every MCP tool, every hook API route and
-  every token-free shell client of `bin/` against it. A row is green when its work
-  reaches the adapter not at all; a row that still does is `xfail` (strict) naming
-  the gate or piece that removes the call, so the mark fails the audit again when
-  its gate lands. Guard tests keep the rows and the tools, routes and clients in
-  step. The audit found one site beyond the plan's lists: the NATS side resolves
-  the home's own channel name and id over Mattermost (slim output, watched-channel
+  token-less adapter raises, with wire guards on httpx and the WebSocket so paths
+  that bypass the adapter cannot pass unheard - and runs every MCP tool, every
+  hook API route and every token-free shell client of `bin/` against it (the shell
+  clients in their own processes against a recording chat server). Every row is
+  green, or asserts the exact calls it still reaches today, each naming the gate
+  or piece that removes them: a landing gate fails exactly its rows, a new site
+  fails its row at once, and the positive checks run in every row. Guard tests
+  keep the rows in step with the tools, routes and clients. The audit found one
+  site beyond the plan's lists, now gate 6's: the NATS side resolves the home's
+  own channel name and id over Mattermost (slim output, watched-channel
   resolution, guest ids) even with every piece on.
 
 - **The session's identity without a bot: plan B piece 14c-2a** (#244, RT-6.6 step 13,
