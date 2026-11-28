@@ -144,6 +144,10 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     monkeypatch.setattr(_stats, "_unpublished", [])
     monkeypatch.setattr(_stats, "_final", None)
     monkeypatch.setattr(_asks, "on_change", None)
+    # The theft warnings a teller queued (RT-6.34): per process, so per test.
+    from mattermost_ai_agent_bus import login_notice as _login_notice
+
+    _login_notice.theft_reset()
     yield
     # monkeypatch restores the real environment itself; session_start also writes
     # into os.environ, so make sure nothing leaks into the next test.
