@@ -23,6 +23,10 @@ before 0.5.0 are described in the git history.
 
 ### Changed
 
+- **The console's panel "At a glance" as the design draws it** (#283): no white card
+  of its own any more; its small upper-case label stands on the page's ground in line
+  with the "Agents" heading, the four tiles, "Needs you" and "Flock by status" are the
+  cards. Folded, the rail shows its three numbers in small boxes. Style only.
 - **The login approval at this machine only once a session holds no bot** (#198, RT-6.34,
   ADR-014 item 14; plan B piece 14c-3). With a bot, nothing changes: the approval still
   reaches the responsible human as a DM with an ask in the home, and a wrong person's
