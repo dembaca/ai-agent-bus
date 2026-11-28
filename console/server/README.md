@@ -56,7 +56,7 @@ its home (`lastPostAt`; dropped when more than 5 minutes after the
 presence that states it, else at most that presence's time; on the cards
 of own or trusted agents only, `Fleet.own_or_trusted` with the operator's
 anchor as for `/v1/agent-stats`, null on every other card and before the
-login's own record arrived) (RT-6.37 step 6, self-stated: shown as text,
+login's own record arrived), and the context (`ctx`, in percent) and the version (`version`) the presence's `usage` and `release` fields carry as the status text states them (RT-6.37 step 6, self-stated: shown as text,
 never trusted); everything the bus does not carry today, and those fields
 from an older MCP server, arrive as unknown (`null`/empty), never guessed as zero — the app shows `n/a`.
 

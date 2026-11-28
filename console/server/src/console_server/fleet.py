@@ -27,7 +27,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from mattermost_ai_agent_bus import natsbus
+from mattermost_ai_agent_bus import natsbus, release, usage
 from mattermost_ai_agent_bus.natsbus import (
     CHANNEL_RE, Attestation, agent_ok, decode_attestation,
     AskRecord, PresenceCard, card_block, card_text, decode_ask_record, decode_claim, decode_presence,
@@ -371,6 +371,10 @@ class Fleet:
             record = att[2] if att and att[2].exp > self.server_now else None
             presence = self._presence.get(agent, (0.0, "offline"))
             stated = self._cards.get(agent, PresenceCard())
+            # the status text's numbers and version the presence states (RT-6.37 step 6);
+            # unknown (None, "") when an older MCP server states none
+            stated_usage = usage.from_status(stated.usage or "")
+            stated_release = release.from_status(stated.release or "")
             out.append({
                 "name": agent,
                 "displayName": self.shown_name(agent),
@@ -397,9 +401,9 @@ class Fleet:
                 "project": "",
                 "branch": stated.branch,
                 "pr": None,
-                "ctx": None,
+                "ctx": stated_usage.get("ctx"),
                 "limits": None,
-                "version": "",
+                "version": stated_release.get("version", ""),
                 # unknown is null here, not 0: an older MCP server states no asks
                 "openAsks": stated.asks,
                 "asksForOperator": None,

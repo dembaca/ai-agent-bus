@@ -23,6 +23,13 @@ before 0.5.0 are described in the git history.
 
 ### Changed
 
+- **A resumed session states its model, task and branch again; the console shows version
+  and context** (#352, RT-6.37 step 6). The MCP server keeps what the last `announce`
+  stated in the session's `last-<key>.env` and states it in its presence from its next
+  start in the same session, until a new `announce` replaces it, so the console no longer
+  shows "model n/a" for a resumed Claude Code session. The console server reads the
+  agent's version and context from the presence's existing `release` and `usage` fields
+  instead of leaving them empty.
 - **The login approval at this machine only once a session holds no bot** (#198, RT-6.34,
   ADR-014 item 14; plan B piece 14c-3). With a bot, nothing changes: the approval still
   reaches the responsible human as a DM with an ask in the home, and a wrong person's

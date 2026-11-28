@@ -188,3 +188,31 @@ def test_the_presence_states_the_last_posts_time_only(monkeypatch):
     monkeypatch.delenv("MM_BOT_USER_ID", raising=False)
     monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
     assert server._last_post_sec("", home) is None
+
+
+@pytest.mark.asyncio
+async def test_a_restarted_server_states_the_kept_hello_before_any_announce(monkeypatch):
+    """RT-6.37 step 6 (#352): a resumed session starts a new server that announces no more;
+    its presence states the model, task and branch the last announce kept, and a new
+    announce replaces them. The own post's record keeps them too."""
+    from mattermost_ai_agent_bus import natsbus, ownpost, stats
+    from mattermost_ai_agent_bus.model import Post
+    c = _Client({"h" * 26: "dembaca"})
+    monkeypatch.setattr(server, "_get_client", lambda: c)
+    monkeypatch.setattr(server, "_hello", {})
+    monkeypatch.setattr(stats, "_client_name", "claude-code")
+    me = "b" * 26
+    monkeypatch.setattr(stats, "_uid", me)
+    assert server._presence_card().model is None
+    await server.announce(project="bus", task="resume\n test", model="Claude Code · Opus 5.5",
+                          branch="fix/352")
+    ownpost.record(me, "c" * 26, Post(id="p" * 26, channel_id="c" * 26, user_id=me,
+                                      message="RESULT x", create_at=1763980700123))
+    monkeypatch.setattr(server, "_hello", {})  # the new process
+    assert server._presence_card() == natsbus.PresenceCard(
+        harness="claude-code", model="Claude Code · Opus 5.5", task="resume test",
+        branch="fix/352", asks=0)
+    await server.announce(project="bus", task="next", model="Claude Code · Opus 5.5")
+    monkeypatch.setattr(server, "_hello", {})
+    card = server._presence_card()
+    assert (card.task, card.branch) == ("next", None)

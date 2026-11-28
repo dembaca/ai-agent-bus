@@ -557,3 +557,22 @@ def test_a_claim_of_a_channel_it_left_is_no_home() -> None:
          (f"presence.crown.gone.{AGENT_A}", encode_claim(), ack("PRESENCE", "console", 2, 2, 1001.0)),
          (f"presence.member.dev.{AGENT_A}", encode_claim(), ack("PRESENCE", "console", 3, 3, 1002.0)))
     assert (f.home_of(AGENT_A), f.guests_of(AGENT_A)) == ("dev", [])
+
+
+def test_the_card_reads_version_and_context_from_the_presence() -> None:
+    """RT-6.37 step 6 (#352): `release` and `usage` of the presence give the version and the
+    context as the status text states them; an older server, or text that is not a number
+    or a version, leaves them unknown (null, empty)."""
+    f = Fleet()
+    card = PresenceCard(harness="claude-code", usage="ctx 62% \u00b7 5h 40%",
+                        release="v0.105.0 unchecked")
+    feed(f, (*presence_with("agent-a", card), ack("PRESENCE", "console", 1, 1, 1000.0)))
+    c = f.card("agent-a")
+    assert c is not None
+    assert (c["ctx"], c["version"]) == (62, "0.105.0")
+    feed(f, (*presence_with("agent-a", PresenceCard(harness="claude-code", usage="soon",
+                                                    release="v1")),
+             ack("PRESENCE", "console", 2, 2, 1010.0)))
+    c = f.card("agent-a")
+    assert c is not None
+    assert (c["ctx"], c["version"]) == (None, "")

@@ -10,6 +10,9 @@ it in ``last-<uid>.env`` in the state directory (``mm_bot_state_file last``):
     AT=<create_at ms>
     MSG=<first words>      one line, without the 👑 (RT-6.6)
     HELLO=<post id>        the agent's announcement: the thread a BYE goes to
+    HELLO_MODEL=, HELLO_TASK=, HELLO_BRANCH=
+                           what the last announce stated, for the presence card of
+                           the next server of the same session (RT-6.37 step 6)
     DELIVERED=1            an addressed event (a mention, a DM, a human's task,
                            a trusted human's answer on an ask) reached the
                            agent after this post: a sign-off no longer covers
@@ -77,11 +80,40 @@ def record(uid: str, channel_id: str, post: Post) -> None:
         prev.get("HELLO", "") if prev.get("CHANNEL") == channel_id else "")
     lines = [f"CHANNEL={channel_id}", f"ID={post.id}", f"AT={post.create_at}",
              f"MSG={' '.join(message.split())[:_MSG_CHARS]}", f"HELLO={hello}"]
+    lines += [f"{k}={prev[k]}" for k in HELLO_KEYS.values() if prev.get(k)]
     p = path(uid)
     try:
         session_file.write_private(p, "\n".join(lines) + "\n")
     except OSError as exc:
         log.info("own post not remembered: %s", exc)
+
+
+# What the last announce stated, kept in the last-<key>.env record (RT-6.37 step 6).
+HELLO_KEYS = {"model": "HELLO_MODEL", "task": "HELLO_TASK", "branch": "HELLO_BRANCH"}
+_HELLO_CHARS = 200
+
+
+def keep_hello(uid: str, **stated: str) -> None:
+    """Keep what the announce stated (model, task, branch) beside the own post's record, so a
+    server restarted in the same session states it in its presence again (RT-6.37 step 6,
+    #352). Replaces the earlier ones; never raises."""
+    if not uid:
+        return
+    rec = {k: v for k, v in read(uid).items() if k not in HELLO_KEYS.values()}
+    for name, key in HELLO_KEYS.items():
+        text = " ".join(str(stated.get(name) or "").split())[:_HELLO_CHARS]
+        if text:
+            rec[key] = text
+    try:
+        session_file.write_private(path(uid), "".join(f"{k}={v}\n" for k, v in rec.items()))
+    except OSError as exc:
+        log.info("announce data not remembered: %s", exc)
+
+
+def hello_card(uid: str) -> dict[str, str]:
+    """What the last announce of this session stated, {model, task, branch} as far as kept."""
+    rec = read(uid)
+    return {name: rec[key] for name, key in HELLO_KEYS.items() if rec.get(key)}
 
 
 def delivered(uid: str) -> None:
