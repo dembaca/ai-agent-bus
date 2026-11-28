@@ -6469,6 +6469,43 @@ relay did not send (no bridge for piece 10, the plan B switch not read) is
 shown with "answer in the terminal"; and the bounds of 8 prompts, 1,000
 characters and 4 MiB, to be measured at the build.
 
+**Addition, 2026-11-28: the theft notice in the console** (the owner's decision
+of 2026-11-28, ask `kmctukxmuiytxdbctbcbi1s8go`, on #244; built). The login
+service's notice that one of the owner's Keycloak sessions or host keys was
+used from two networks (RT-6.34) reached the owner only as a DM from a session
+with a Mattermost bot; a session without a bot tells nobody by DM, and the
+console read no notice although RT-6.34 said it kept it. Now the owner's agent
+that tells the notice puts a line into its own terminal, with a bot and without
+one (RT-6.34), and the console shows the notice too, on the same terms as the
+read-only permission prompts above.
+
+*Read only, the person's own anchor alone.* The login service adds the two
+subjects `<presence>.notice.<anchor>.copied.v1` and `.moved.v1` of the
+person's own anchor (the anchor in the credential's name, `ownerToken`; none
+for `-`) to the presence consumer of each of the person's logins, beside the
+login's own record (RT-6.43 step 3). No right changes: the delivery comes on
+the login's own deliver subject, the only one an operator's credential
+subscribes to, and no other person's consumer filters these subjects. The
+console server decodes a notice as strictly as the MCP server
+(`natsbus.decode_notice`, the verdict the subject's), keeps it in memory and
+shows it (`GET /v1/notices`) only in the session of the login whose own record
+gives the anchor of its subject; any other is dropped and counted as a refusal.
+The row names the agent, what was used (session or host key), the verdict, its
+age and its end, never the session id or the network.
+
+*While it lives, then expired, dismissed per browser.* The Asks view shows each
+notice as an entry "Your login key was copied" (or "moved") with what only the
+owner can do, for the record's 24 hours, and after its `exp` as "expired,
+unconfirmed" for as long again. "Dismiss" hides it in that browser only
+(`localStorage`, keyed by the notice's id); it confirms nothing to the bus and
+another browser still shows it. Nothing is written, no publish right is
+granted.
+
+*Follow-up:* a confirmation record from the login service, so that the owner's
+"that was me" (or "that was not me") is a true confirmation every console and
+agent sees, rather than a per-browser dismiss; it needs a write path and is
+for the writing console, after plan B.
+
 ## ADR-016: The bus without a chat as its source
 
 **Status:** Accepted (2026-11-23) by the owner (ask
