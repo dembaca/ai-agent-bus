@@ -160,7 +160,7 @@ async def test_a_move_gives_no_line_and_no_dm() -> None:
 
 async def test_no_key_keeps_no_mark(monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.34: a session key that cannot be read keeps no told mark and no file (never
-    notice-.env), and the line is queued in memory all the same."""
+    notice-.env) and sends no DM, and the line is queued in memory all the same."""
     port, chat = _port(bot=True)
 
     async def no_key(_client: Any) -> str:
@@ -168,7 +168,7 @@ async def test_no_key_keeps_no_mark(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(nats_port.identity, "self_key", no_key)
     await port._on_notice(_notice())
-    assert len(chat.posts) == 1
+    assert chat.posts == []  # no key, no told mark: no DM, else one at every restart (review of #362)
     assert login_notice.theft_line()
     assert list(session_file.state_dir().glob("notice-*")) == []
     assert list(session_file.state_dir().glob("theft-*")) == []
@@ -204,6 +204,22 @@ def test_a_restart_shows_the_kept_lines(monkeypatch: pytest.MonkeyPatch) -> None
     assert login_notice.theft_load("") == 0  # no key: nothing
     assert login_notice.theft_load(BOT) == 1
     assert "agent-b" in login_notice.theft_line()
+
+
+def test_a_kept_row_longer_than_a_record_lives_is_refused() -> None:
+    """RT-6.34 (review of #362): the login service's record lives 24 h, so a kept row that claims
+    a longer life (a planted file) is not queued: no false alarm for ever."""
+    now = time.time()
+    good = login_notice.theft_key("session", SID, now)
+    planted = "f" * 16
+    session_file.state_dir().mkdir(parents=True, exist_ok=True)
+    with (session_file.state_dir() / f"theft-{BOT}.env").open("w") as f:
+        f.write(f"{good}=session agent-b {now} {now + 24 * 3600}\n"
+                f"{planted}=session agent-b {now} {now + 10 * 365 * 86400}\n"
+                f"{'e' * 16}=session agent-b {now} {now}\n")
+    login_notice.theft_reset()
+    assert login_notice.theft_load(BOT) == 1
+    assert [t.key for t in login_notice.theft_now(start=True)] == [good]
 
 
 # --- the hook API (RT-6.17, RT-6.34) ---------------------------------------------------------

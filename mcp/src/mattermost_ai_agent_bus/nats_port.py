@@ -888,7 +888,7 @@ class NatsPort:
         # pending lines are kept under it; none known, nothing is kept (never notice-.env).
         try:
             me = await identity.self_key(self)
-        except Exception as exc:  # noqa: BLE001 — no key: the line in memory, no told mark
+        except Exception as exc:  # noqa: BLE001 — no key: the line in memory, no told mark, no DM
             log.info("login notice: the session's key was not read (%s)", type(exc).__name__)
             me = ""
         me = me if session_file.key_ok(me) else ""
@@ -906,10 +906,16 @@ class NatsPort:
             # No Mattermost bot: the terminal line is the tell (plan B piece 14c), no DM.
             log.info("login notice: no bot, the terminal line only")
             return
+        if not me:
+            # No key, no told mark: a DM now would go out again at every restart (the consumer
+            # replays the last record), so none, as before; the terminal line is queued above
+            # (review of #362).
+            log.info("login notice: no state key, no DM")
+            return
         who = responsible_human()
         try:
             key = f"{notice.kind}:{notice.sid}"
-            if me and notice.iat <= _notice_told(me, key):
+            if notice.iat <= _notice_told(me, key):
                 # Told before a restart: the consumer replays the last record.
                 log.info("login notice: already told (iat %d)", int(notice.iat))
                 return
@@ -935,8 +941,7 @@ class NatsPort:
             text = login_notice.notice_text(agent or await self._bot_name() or "the agent", notice.kind)
             stats.record("post", chars=len(text), w="other")
             await self.post(text, channel_id=await self.direct_channel_with(uid))
-            if me:
-                _notice_mark(me, key, notice.iat)
+            _notice_mark(me, key, notice.iat)
             self._notice_recent[seen] = now
             while len(self._notice_recent) > NOTICE_KEY_MAX:
                 self._notice_recent.pop(next(iter(self._notice_recent)))

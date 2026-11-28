@@ -93,16 +93,17 @@ read_login() {
   fi
 }
 
-# theft_banner <banner>: the banner with the theft warning (RT-6.34) appended, which is
-# then marked shown: once per turn end of the server's process. The banner is the
-# human's; the warning never goes into the reason the model reads.
+# theft_banner <banner>: the banner with the theft warning (RT-6.34) appended. The banner is
+# the human's; the warning never goes into the reason the model reads. theft_shown marks it
+# shown (once per turn end of the server's process), only after the hook's JSON is written,
+# so a hook that dies before its output does not lose the warning (review of #362).
 theft_banner() {
   local m="$1"
-  if [[ -n "$THEFT_LINE" ]]; then
-    m="${m:+$m$'\n'}$THEFT_LINE"
-    mm_bus POST /v1/notice/shown "{\"keys\":${THEFT_KEYS}}" >/dev/null 2>&1 || true
-  fi
+  [[ -z "$THEFT_LINE" ]] || m="${m:+$m$'\n'}$THEFT_LINE"
   printf '%s' "$m"
+}
+theft_shown() {
+  [[ -z "$THEFT_LINE" ]] || mm_bus POST /v1/notice/shown "{\"keys\":${THEFT_KEYS}}" >/dev/null 2>&1 || true
 }
 
 # Who the bot is, its project channel and crown: from the MCP server. Without
@@ -114,6 +115,7 @@ if ! mm_bus_me; then
   if [[ -n "$msg" ]]; then mm_bus POST /v1/login/shown '{}' >/dev/null 2>&1 || true; fi
   msg="$(theft_banner "$msg")"
   [[ -z "$msg" ]] || jq -nc --arg m "$msg" '{systemMessage:$m}'
+  theft_shown
   exit 0
 fi
 
@@ -187,6 +189,7 @@ block() {
   m="$(theft_banner "$m")"
   jq -nc --arg r "$1" --arg m "$m" \
     '{decision:"block", reason:$r} + (if $m == "" then {} else {systemMessage:$m} end)'
+  theft_shown
   exit 0
 }
 
@@ -242,6 +245,7 @@ go_idle() {
   if [[ -n "$msg" ]]; then
     jq -nc --arg m "$msg" '{systemMessage:$m}'
   fi
+  theft_shown
   exit 0
 }
 

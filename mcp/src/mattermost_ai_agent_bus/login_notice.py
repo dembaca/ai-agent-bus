@@ -382,6 +382,10 @@ def theft_pending(agent: str, kind: str, key: str, iat: float, exp: float, *, st
     return True
 
 
+# The longest life a kept record may claim: the login service's 24 h (NoticeLifetime) plus slack.
+THEFT_LIFE_MAX_SEC = 24 * 3600 + 600
+
+
 def theft_load(state: str) -> int:
     """The pending records a server before a restart kept under `state`; the live ones are
     queued again (shown at the next session start or turn end). The number queued."""
@@ -403,6 +407,11 @@ def theft_load(state: str) -> int:
         try:
             iat, exp = float(parts[2]), float(parts[3])
         except ValueError:
+            continue
+        if not 0 < exp - iat <= THEFT_LIFE_MAX_SEC:
+            # The login service's record lives 24 h (theft.go NoticeLifetime): a row that claims
+            # longer was not written from such a record, so a planted file cannot hold a false
+            # alarm for ever (review of #362).
             continue
         agent = "" if parts[1] == "-" else parts[1]
         if agent and not agent_ok(agent):

@@ -6496,7 +6496,9 @@ age and its end, never the session id or the network.
 *While it lives, then expired, dismissed per browser.* The Asks view shows each
 notice as an entry "Your login key was copied" (or "moved") with what only the
 owner can do, for the record's 24 hours, and after its `exp` as "expired,
-unconfirmed" for as long again. "Dismiss" hides it in that browser only
+unconfirmed" for as long again; that state lives only in the memory of a console
+server that saw the notice, so a login on another server, or after a restart,
+may see nothing of it. "Dismiss" hides it in that browser only
 (`localStorage`, keyed by the notice's id); it confirms nothing to the bus and
 another browser still shows it. Nothing is written, no publish right is
 granted.
