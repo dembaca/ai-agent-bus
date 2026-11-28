@@ -1528,3 +1528,16 @@ def test_rt_6_9_bot_less_last_part_is_never_posted_to_the_chat(monkeypatch):
         stats.record("turn")
         assert stats.post_sync(Poster(), stats.summary("0.104.0")) == "bot-less: not posted to the chat"
     assert posted == []
+
+
+async def test_rt_6_9_bot_less_day_part_goes_on_nats_not_to_the_chat(monkeypatch):
+    """RT-6.9 step 2: a bot-less session's day part is published on NATS even with piece 13 off,
+    and nothing is joined or posted in the chat (the fake client raises on both)."""
+    sent = _piece_13(monkeypatch, on=False)
+    from mattermost_ai_agent_bus import identity
+    monkeypatch.setattr(identity, "bot_less", lambda client: True)
+    now = int(time.time())
+    _write_events({"k": "turn", "t": now - stats.PART_SEC - 5, "by": "human"})
+    monkeypatch.setattr(stats, "_source", lambda: ("0.104.0", None))
+    assert 0 < await stats.tick(_NatsHome(), UID) <= stats.PART_SEC
+    assert [p["v"] for p in sent] == ["0.104.0"]

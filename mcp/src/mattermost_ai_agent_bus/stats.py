@@ -1075,8 +1075,13 @@ async def tick(client: ChatPort, uid: str) -> float | None:
     name = channel()
     if not name or _source is None or not uid:
         return None
-    nats = over_nats(client)
-    if not nats and not client.token:
+    from . import identity
+
+    # A session without a bot never posts a part to the chat (the same as the last part, RT-6.9
+    # step 2, RT-6.43 step 7): with a NATS link its parts go on NATS alone, whatever piece 13 says.
+    bot_less = identity.bot_less(client)
+    nats = over_nats(client) or (bot_less and nats_publish is not None)
+    if not nats and (bot_less or not client.token):
         return None
     set_user(uid)
     left = due()
