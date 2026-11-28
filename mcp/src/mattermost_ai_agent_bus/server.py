@@ -3879,6 +3879,3 @@ def main() -> None:
         why = f"{type(exc).__name__}: {exc}"
     _finish(why, EOF_DEADLINE_SEC)
 
-
-if __name__ == "__main__":
-    main()

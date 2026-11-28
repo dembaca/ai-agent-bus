@@ -38,6 +38,12 @@ def test_the_host_side_is_gone():
         assert not (SRC / name).exists(), name
 
 
+def test_entry_is_the_only_way_in():
+    """RT-6.18 step 15 (review of #365): server.py has no ``__main__`` of its own, so no start
+    skips the guard; nothing documented ran ``python -m mattermost_ai_agent_bus.server``."""
+    assert '__name__ == "__main__"' not in (SRC / "server.py").read_text()
+
+
 def test_host_is_refused_in_one_line(capsys):
     """RT-6.18 step 15: an old preStart that still starts ``--host`` gets one line, exit 1."""
     with pytest.raises(SystemExit) as exc:
