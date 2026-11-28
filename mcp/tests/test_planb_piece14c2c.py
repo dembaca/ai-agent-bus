@@ -89,3 +89,47 @@ async def test_with_a_bot_a_channel_name_is_the_adapters(bl: BotLess) -> None:
     assert not identity.bot_less(bl.port)
     assert await bl.port.get_channel_id("nope") == "c" * 26
     assert asked == [("nope", None)]
+
+
+# --- the open login ask of an earlier session with a bot (RT-6.34) -------------------------------
+
+def _two_asks(key: str) -> None:
+    asks.add(key, LOGIN_ASK, "boss", LOGIN_ASK, title=login_notice.ASK_TITLE)
+    asks.add(key, OTHER_ASK, "boss", OTHER_ASK, title="Merge the PR?")
+
+
+async def test_deciding_without_a_bot_resolves_the_old_login_ask_in_the_record(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.34: an earlier session with a bot left its login ask open (copied to the NATS name at
+    the latch); no DMNotifier settles it now, so nobot.hold resolves it in the bus record, with
+    no reaction and no Mattermost call. Any other ask stays, and the record published no longer
+    carries the login ask."""
+    _two_asks(NAME_ME)
+    changed: list[int] = []
+    monkeypatch.setattr(asks, "on_change", lambda: changed.append(1))
+    b = await BotLess(monkeypatch).ready()  # forbid() then nobot.hold()
+    assert asks.open_asks(NAME_ME) == [OTHER_ASK]
+    assert changed  # the record on NATS is published again (NatsPort.asks_changed)
+    assert stats.bot_id() == NAME_ME
+    assert [a.mm for a in server._open_asks()] == [OTHER_ASK]
+    assert b.calls == []
+    assert login_notice.settle_without_bot(NAME_ME) == 0  # once: nothing left to resolve
+
+
+async def test_no_key_or_a_bot_resolves_no_login_ask(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.34: no key resolves nothing, and another key's file is never touched; with a bot
+    (hold is not reached then, but if it were) nothing is resolved either."""
+    other = "other-agent-1"
+    _two_asks(other)
+    assert login_notice.settle_without_bot("") == 0
+    b = BotLess(monkeypatch)
+    await b.world.prime()
+    forbid(b.inner)
+    nobot.hold(b.port)  # a token and a session still there: not bot-less
+    assert not identity.bot_less(b.port)
+    assert sorted(asks.open_asks(other)) == sorted([LOGIN_ASK, OTHER_ASK])
+    _two_asks(NAME_ME)
+    nobot.reset()
+    await b.ready()
+    assert asks.open_asks(NAME_ME) == [OTHER_ASK]
+    assert sorted(asks.open_asks(other)) == sorted([LOGIN_ASK, OTHER_ASK])  # another key: untouched
