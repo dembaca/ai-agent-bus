@@ -75,11 +75,17 @@ func PersonRecordSubject(presence, login string) string {
 }
 
 // personFilters: the login's own record, every agent's presence and
-// attestation, and for each visible channel its crown claims, memberships
-// and ask records.
-func (m *Manager) personFilters(login string, channels []string) []string {
+// attestation, the login service's theft notices about the person's own
+// anchor (RT-6.34, ADR-015: both verdicts, never another owner's, none for an
+// anchor that is no subject token such as "-"), and for each visible channel
+// its crown claims, memberships and ask records. `anchor` is the person's
+// anchor in its subject form ("." as "~"), as the credential's name holds it.
+func (m *Manager) personFilters(login, anchor string, channels []string) []string {
 	p := m.cfg.Presence
 	f := []string{PersonRecordSubject(p, login), p + ".*.*", p + ".attest.*.v1"}
+	if anchor != "-" && ownerToken(strings.ReplaceAll(anchor, "~", ".")) == anchor {
+		f = append(f, p+".notice."+anchor+".copied.v1", p+".notice."+anchor+".moved.v1")
+	}
 	for _, ch := range channels {
 		f = append(f, p+".crown."+ch+".*", p+".member."+ch+".*", p+".ask."+ch+".*")
 	}
@@ -95,7 +101,7 @@ func (m *Manager) personFilters(login string, channels []string) []string {
 // operator could fill the streams with consumers, each staying 15 minutes.
 // The consumers are kept in memory: a server restart drops them with the
 // connections, and the reconnect's callout makes them again.
-func (m *Manager) EnsurePerson(ctx context.Context, person, login string, channels []string, maxLogins int) error {
+func (m *Manager) EnsurePerson(ctx context.Context, person, anchor, login string, channels []string, maxLogins int) error {
 	if !personRE.MatchString(person) || !personLoginRE.MatchString(login) {
 		return fmt.Errorf("consumers: person %q or login %q is not valid", person, login)
 	}
@@ -116,7 +122,7 @@ func (m *Manager) EnsurePerson(ctx context.Context, person, login string, channe
 	meta := func() map[string]string {
 		return map[string]string{metaPerson: person, metaPersonLogin: login}
 	}
-	filters := m.personFilters(login, channels)
+	filters := m.personFilters(login, anchor, channels)
 	pres := &nats.ConsumerConfig{
 		Durable: presName, DeliverSubject: PersonDeliver(login, "presence"),
 		AckPolicy: nats.AckNonePolicy, DeliverPolicy: nats.DeliverLastPerSubjectPolicy,
