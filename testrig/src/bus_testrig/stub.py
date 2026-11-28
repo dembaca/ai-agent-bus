@@ -38,6 +38,7 @@ import asyncio
 import json
 import re
 import time
+from datetime import datetime, timezone
 from collections import OrderedDict
 from typing import Any
 from urllib.parse import parse_qs
@@ -153,6 +154,25 @@ def user_added_frame(user_id: str = USER) -> dict[str, Any]:
 
 def user_removed_frame(user_id: str = USER) -> dict[str, Any]:
     return {"event": "user_removed", "data": {"user_id": user_id}}
+
+
+def _expired(expires_at: Any) -> bool:
+    """Whether a custom status's lease has run out.
+
+    Mattermost carries it as RFC 3339 with or without fractional seconds; an
+    unreadable one counts as expired, because a status that cannot say when it
+    ends cannot prove it is live (`lease.live` reads it the same way).
+    """
+    if not expires_at or not isinstance(expires_at, str):
+        return True
+    text = expires_at.strip().replace("Z", "+00:00")
+    try:
+        end = datetime.fromisoformat(text)
+    except ValueError:
+        return True
+    if end.tzinfo is None:
+        end = end.replace(tzinfo=timezone.utc)
+    return end <= datetime.now(timezone.utc)
 
 
 class MattermostStub:
@@ -349,10 +369,14 @@ class MattermostStub:
         out = []
         for account in self.bots.values():
             held = self.statuses.get(account["id"]) or {}
+            # The lease ends: a status whose `expires_at` has passed is no
+            # status at all. Not honouring it kept a dead holder's crown forever
+            # - measured in the take-over run: the process was SIGKILLed and the
+            # stub still answered `crown` for it, so the crown never passed.
             custom = ({"emoji": held["custom"], "text": held.get("text", ""),
                        "duration": "date_and_time",
                        "expires_at": held.get("expires_at") or "0001-01-01T00:00:00Z"}
-                      if held.get("custom") else {})
+                      if held.get("custom") and not _expired(held.get("expires_at")) else {})
             out.append({
                 "id": account["id"],
                 "username": account["username"],

@@ -347,6 +347,50 @@ def test_alive_counts_a_zombie_as_gone(monkeypatch):
 
 
 @skip_no_bus
+async def test_a_take_over_measures_the_crown_passing():
+    """A holds the crown, is SIGKILLed, B holds it: the time is measured.
+
+    The number is bounded by the bus, not by this rig: a crown lapses one crown
+    lease after the last beat (`crown_lease_sec`, at least 30 s because a beat is
+    at least 15 s), and a non-holder looks for a free crown only on its tick
+    (`heartbeat_sec`, at least 30 s). So a take-over cannot finish sooner than
+    one tick after the lapse, and the run reports that bound rather than hiding
+    it.
+    """
+    from bus_testrig.takeover import takeover_run
+
+    result = await takeover_run()
+    assert result.failed == "", result.failed
+    assert result.holder == "agent-a" and result.taker == "agent-b"
+    # The bound above: one crown lease (30 s) plus the taker's tick (30 s) is the
+    # floor; a run that reported less would have measured something else.
+    assert result.seconds is not None and 25.0 <= result.seconds <= 80.0, result.seconds
+    # The passage is visible, not just the endpoints: `agent-a` first, `agent-b`
+    # last. Whether a poll samples the empty window between A's lease expiring
+    # and B's tick claiming is timing luck (both happen near the 30 s mark), not
+    # a property - asserting it made this test flake under load, measured.
+    names = [name for _at, name in result.seen]
+    assert names[0] == "agent-a" and names[-1] == "agent-b", names
+
+
+@skip_no_bus
+async def test_a_take_over_that_cannot_finish_fails_with_a_sentence():
+    """The failure path ends with a sentence, not a hang or a zero.
+
+    The first version of this test asked for long leases (a 600 s beat), which
+    made the *derived* deadline 1820 s: the test could not finish inside any
+    sane timeout - a 30 s crown cannot be waited out with a lease that long. The
+    deadline is a parameter now, so the failure path is checked with fast leases
+    and a deadline shorter than a crown can ever pass.
+    """
+    from bus_testrig.takeover import takeover_run
+
+    result = await takeover_run(deadline=1.0)
+    assert result.taker == "" and result.seconds is None
+    assert "did not pass within 1.0 s" in result.failed, result.failed
+
+
+@skip_no_bus
 async def test_a_run_reports_the_bus_as_its_target():
     """`target: bus`, every measurand in the file, and the numbers the run's
     own formulas produce — not a second bookkeeping type.

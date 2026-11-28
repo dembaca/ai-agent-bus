@@ -79,7 +79,8 @@ class McpError(RuntimeError):
     """The server answered, and the answer says the call failed."""
 
 
-def _clean_env(base_url: str, token: str, state_dir: str) -> dict[str, str]:
+def _clean_env(base_url: str, token: str, state_dir: str,
+               extra: dict[str, str] | None = None) -> dict[str, str]:
     """The server's environment: the rig's URL and nothing that reaches home.
 
     Every inherited `MM_*`/`MATTERMOST_*` goes — this machine runs a real bus,
@@ -94,6 +95,11 @@ def _clean_env(base_url: str, token: str, state_dir: str) -> dict[str, str]:
     would send the run's own traffic through a proxy that is not the stub.
     That failed the run at `get_me` before it measured anything, and the
     server's client is not this rig's to change.
+
+    `extra` is the run's own settings, applied after the strip: the take-over
+    run needs shorter leases (`MM_CROWN_LEASE_SEC`, `MM_LEASE_SEC`) than the
+    150 s and 900 s a real Mattermost uses, or it would wait minutes for a crown
+    to lapse. Whatever is set there is named in the report's `why`.
     """
     env = {name: value for name, value in os.environ.items()
            if not name.startswith(("MM_", "MATTERMOST_", "CORRAL_", "CLAUDE"))
@@ -108,6 +114,8 @@ def _clean_env(base_url: str, token: str, state_dir: str) -> dict[str, str]:
         "PYTHONPATH": str(MCP / "src"),
         "XDG_STATE_HOME": state_dir,
     })
+    if extra:
+        env.update(extra)
     return env
 
 
@@ -190,6 +198,16 @@ def forget_interpreter() -> None:
     _interpreter = None
 
 
+def _kill_group(proc: asyncio.subprocess.Process) -> None:
+    """SIGKILL the process group of a child this rig started, or its pid where
+    there is no group (Windows). Suppressed on a pid that already ended."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        if hasattr(os, "killpg"):
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        else:
+            proc.kill()
+
+
 class BusProcess:
     """One real MCP server, over newline-delimited JSON-RPC on its pipes.
 
@@ -201,9 +219,12 @@ class BusProcess:
     exactly like a hang.
     """
 
-    def __init__(self, base_url: str, *, token: str, tail: int = TAIL) -> None:
+    def __init__(self, base_url: str, *, token: str, tail: int = TAIL,
+                 env: dict[str, str] | None = None) -> None:
         self.base_url = base_url
         self.token = token
+        #: the run's own settings, applied after the strip (`_clean_env`)
+        self.env = dict(env or {})
         self.tools: list[str] = []
         self._tail = tail
         self._lines: list[str] = []
@@ -240,7 +261,8 @@ class BusProcess:
         self._state = tempfile.mkdtemp(prefix="bus-testrig-")
         try:
             self._proc = await asyncio.create_subprocess_exec(
-                *argv, cwd=str(MCP), env=_clean_env(self.base_url, self.token, self._state),
+                *argv, cwd=str(MCP), env=_clean_env(self.base_url, self.token, self._state,
+                                                    self.env),
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE, limit=4 << 20,
                 # A process group of its own: the server starts children on some
@@ -319,6 +341,18 @@ class BusProcess:
             if self._state:
                 shutil.rmtree(self._state, ignore_errors=True)
                 self._state = ""
+
+    def hard_stop(self) -> None:
+        """SIGKILL this server's process group, as the operating system does.
+
+        The take-over run needs the holder to be **gone**, not politely closed:
+        a `stop()` that closes stdin lets the server write a BYE and drop its
+        status, which is a release and not a death. Only a pid this object
+        started is signalled (`_kill`).
+        """
+        proc = self._proc
+        if proc is not None and proc.returncode is None:
+            _kill_group(proc)
 
     async def _kill(self, proc: asyncio.subprocess.Process) -> None:
         """SIGKILL the server's whole process group, or the pid when there is
