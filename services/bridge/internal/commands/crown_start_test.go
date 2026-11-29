@@ -239,7 +239,7 @@ func TestTheBridgeStartsWithoutTheCrownConsumerRight(t *testing.T) {
 	}
 	rr := get(t, read, "/register/v1/crowns/"+homeChan)
 	c, err := core.VerifyCrown(recordOf(t, rr), testPub(), recNow)
-	if err != nil || c.Holder != "agent-a" || c.Owner != "anchor.a" || c.Home != "home" {
+	if err != nil || len(c.Candidates) != 1 || c.Candidates[0].Name != "agent-a" || c.Candidates[0].Owner != "anchor.a" || c.Home != "home" {
 		t.Fatalf("crown after the grant: %+v %v", c, err)
 	}
 }

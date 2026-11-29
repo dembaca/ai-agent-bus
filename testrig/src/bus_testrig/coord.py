@@ -14,6 +14,18 @@ for a home over NATS, RT-6.38; `election`, `slot` or `take` on Mattermost). It
 starts at the kill (`BusProcess.hard_stop`, host wall clock). The crown log
 writes whole seconds, so each value is good to about one second.
 
+**Without a bot (`--no-bot`, plan B piece 14, RT-6.18 step 13).** The sessions start with no
+Mattermost token and no registrar, and the rig's admin writes what the login service writes for
+a fully switched home (`Admin.play_planb`): the home's plan B record with pieces 1 to 13, each
+agent's channel record and its attestation (the owner, trusted; with piece 4 on a claimant
+without one does not stand). Each session's `session_start` then decides no bot (`nobot.decide`
+reads the records, never CB_PLANB_TEST) and keys its state, the crown log too, by its NATS
+name. A session that registers after all fails the run (`no_bot` missing from its answer), and
+`mattermost_calls` counts what reached the stub: none, in a home of bot-less sessions.
+`--mixed` gives every other session its bot (the first has one), so the home is mixed. Both
+count `two_crowns`: the samples, one per POLL_SEC while the run waits, in which more than one
+live session's crown log says it holds the crown.
+
 **Mattermost is not yet measured.** `--transport mattermost` runs the same steps
 against the stand-in, but the stand-in does not carry the Mattermost election
 to a crown (no `gained` line in 240 s with two sessions), so such a run ends
@@ -69,12 +81,15 @@ def presence_fresh_sec() -> float:
     return float(found.group(1)) if found else 90.0
 
 
-def crown_lines(state_dir: str, uid: str) -> list[dict[str, Any]]:
-    """The session's crown log, line by line (empty while there is none)."""
+def crown_lines(state_dir: str, *keys: str) -> list[dict[str, Any]]:
+    """The session's crown log, line by line (empty while there is none), under the first of
+    `keys` that has one: the bot's id, or the NATS name the state is keyed by once plan B
+    piece 2 is on (RT-6.2 step 9), the only key of a session without a bot."""
     if not state_dir:
         return []
     out: list[dict[str, Any]] = []
-    for path in Path(state_dir).rglob(f"crown-{uid}.log"):
+    paths = next((found for key in keys if key and (found := list(Path(state_dir).rglob(f"crown-{key}.log")))), [])
+    for path in paths:
         with contextlib.suppress(OSError):
             for line in path.read_text().splitlines():
                 with contextlib.suppress(ValueError):
@@ -99,6 +114,10 @@ def holds(lines: list[dict[str, Any]]) -> bool:
 class Session:
     who: natsrig.Identity
     proc: BusProcess
+    bot: bool = True
+
+    def lines(self) -> list[dict[str, Any]]:
+        return crown_lines(self.proc.state_dir, self.who.uid, self.who.name)
 
 
 @dataclass
@@ -111,6 +130,8 @@ class Stop:
     gained_at: float | None = None
     way: str = ""
     presence_stale_s: float | None = None
+    killed_bot: bool = True
+    successor_bot: bool | None = None
 
     @property
     def takeover_s(self) -> float | None:
@@ -120,7 +141,8 @@ class Stop:
         return {"killed": self.killed, "successor": self.successor or None, "way": self.way or None,
                 "takeover_s": None if self.takeover_s is None else round(self.takeover_s, 1),
                 "presence_stale_s": None if self.presence_stale_s is None
-                else round(self.presence_stale_s, 1)}
+                else round(self.presence_stale_s, 1),
+                "killed_bot": self.killed_bot, "successor_bot": self.successor_bot}
 
 
 @dataclass
@@ -128,35 +150,55 @@ class CoordRun(Run):
     stops: list[Stop] = field(default_factory=list)
     transport: str = "nats"
     heartbeat_sec: float = 30.0
+    #: "all" (every session has its bot), "none" (--no-bot) or "mixed" (--mixed)
+    bots: str = "all"
+    #: the samples in which more than one live session's crown log said it held the crown
+    two_crowns: int = 0
+    #: the requests that reached the Mattermost stub (with "none": should be none)
+    mattermost_calls: int = 0
 
     def report(self) -> dict[str, Any]:
         out = super().report()
         out["stops"] = [s.row() for s in self.stops]
         out["heartbeat_sec"] = self.heartbeat_sec
+        out["bots"] = self.bots
+        out["two_crowns"] = self.two_crowns
+        out["mattermost_calls"] = self.mattermost_calls
         return out
+
+    def sample(self, alive: list[Session]) -> None:
+        """One look at the home: two live sessions that both hold the crown count."""
+        if sum(1 for s in alive if holds(s.lines())) > 1:
+            self.two_crowns += 1
 
 
 async def coord_run(transport: str = "nats", stops: int = 3, sessions: int = 3,
                     heartbeat_sec: float = 30.0,
-                    deadline_sec: float = TAKEOVER_DEADLINE_SEC) -> CoordRun:
+                    deadline_sec: float = TAKEOVER_DEADLINE_SEC, bots: str = "all") -> CoordRun:
     """`stops` hard stops of the crown holder in a home of `sessions` sessions.
 
     `heartbeat_sec` is the sessions' `CB_HEARTBEAT_SEC` (the tick that arms the
     crown and writes the crown log; the bus's default is 300 s, its minimum 30 s).
     A take-over that does not come within `deadline_sec` is recorded as missing
     (`takeover_s` null) and counted in `notes`; the run goes on with the next stop.
+    `bots` is "all", "none" (no session has a Mattermost bot) or "mixed" (every other one has).
     """
     if transport not in ("nats", "mattermost"):
         raise ValueError(f"unknown transport {transport!r}")
     if sessions < 2:
         raise ValueError("a take-over needs at least two sessions")
+    if bots not in ("all", "none", "mixed"):
+        raise ValueError(f"unknown bots {bots!r}")
+    if bots != "all" and transport != "nats":
+        raise ValueError("a session without a bot needs its home over NATS (--transport nats)")
     from .stub import MattermostStub
 
     run = CoordRun(name="coord-run", count=stops, target=f"bus-{transport}",
                    fault="coordinator-hard-stop",
                    fault_params={"sessions": sessions, "stops": stops,
                                  "deadline_sec": deadline_sec},
-                   transport=transport, heartbeat_sec=heartbeat_sec)
+                   transport=transport, heartbeat_sec=heartbeat_sec, bots=bots)
+    run.fault_params["bots"] = bots
     fresh = presence_fresh_sec()
     pool = [natsrig.identity(f"c{i}") for i in range(sessions + stops)]
     run.started = time.monotonic()
@@ -180,6 +222,15 @@ async def coord_run(transport: str = "nats", stops: int = 3, sessions: int = 3,
             relay = await stack.enter_async_context(
                 ByteProxy("127.0.0.1", server.port, on_connect=admin.on_connect))
             nats_url = relay.url
+            if bots != "all":
+                await admin.write_planb(pool)  # before the first session reads its records
+                planb_task = asyncio.create_task(admin.play_planb(pool))
+
+                async def stop_planb() -> None:
+                    planb_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await planb_task
+                stack.push_async_callback(stop_planb)
 
         async def stop_all() -> None:
             for s in alive:
@@ -188,13 +239,20 @@ async def coord_run(transport: str = "nats", stops: int = 3, sessions: int = 3,
         stack.push_async_callback(stop_all)
 
         async def launch(who: natsrig.Identity) -> Session:
+            bot = bots == "all" or (bots == "mixed" and pool.index(who) % 2 == 0)
             if transport == "nats":
-                proc = natsrig.nats_session(stub.url, who, nats_url, extra=extra)
+                proc = natsrig.nats_session(stub.url, who, nats_url, extra=extra, bot=bot)
             else:
                 proc = BusProcess(stub.url, token=who.token, extra_env=extra)
             await proc.start()
-            session = Session(who, proc)
+            session = Session(who, proc, bot)
             alive.append(session)
+            if not bot:
+                # The decision (RT-6.18 step 13): no registrar here, so a session that
+                # registered after all would fail; one that decided no bot says so.
+                out = await proc.call("session_start", name=who.label)
+                if not (isinstance(out, dict) and out.get("no_bot")):
+                    raise RuntimeError(f"{who.label} did not start without a bot: {str(out)[:200]}")
             await proc.call("get_me")
             return session
 
@@ -202,7 +260,7 @@ async def coord_run(transport: str = "nats", stops: int = 3, sessions: int = 3,
             for who in pool[:sessions]:
                 await launch(who)
             spare = list(pool[sessions:])
-            holder = await _wait_holder(alive, FIRST_CROWN_SEC)
+            holder = await _wait_holder(alive, FIRST_CROWN_SEC, run)
             for _ in range(stops):
                 if holder is None:
                     run.notes.append("no session held the crown: the run stopped there")
@@ -214,14 +272,15 @@ async def coord_run(transport: str = "nats", stops: int = 3, sessions: int = 3,
                         run.notes.append("the Mattermost stand-in carries no election to a "
                                          "crown: the take-over on Mattermost is not yet measured")
                     break
-                stop = Stop(killed=holder.who.label, killed_at=await holder.proc.hard_stop())
+                stop = Stop(killed=holder.who.label, killed_at=await holder.proc.hard_stop(),
+                            killed_bot=holder.bot)
                 alive.remove(holder)
                 run.stops.append(stop)
                 if admin is not None:
                     last = admin.last_presence.get(holder.who.name)
                     if last is not None:
                         stop.presence_stale_s = last + fresh - stop.killed_at
-                successor = await _wait_gained(alive, stop, deadline_sec)
+                successor = await _wait_gained(alive, stop, deadline_sec, run)
                 run.sent_frames += 1
                 if successor is None:
                     run.notes.append(f"stop {len(run.stops)}: no survivor held the crown within "
@@ -230,11 +289,12 @@ async def coord_run(transport: str = "nats", stops: int = 3, sessions: int = 3,
                     run.takeovers.append(stop.takeover_s or 0.0)
                 if spare:
                     await launch(spare.pop(0))
-                holder = successor or await _wait_holder(alive, FIRST_CROWN_SEC)
+                holder = successor or await _wait_holder(alive, FIRST_CROWN_SEC, run)
         except (McpError, RuntimeError, TimeoutError, OSError) as exc:
             run.closed = f"{type(exc).__name__}: {exc}"[:300]
         finally:
             run.ended = time.monotonic()
+            run.mattermost_calls = len(stub.calls)
             if stub.unknown:
                 run.unknown = list(stub.unknown)
                 run.notes.append(f"the stub did not know {len(stub.unknown)} call(s): "
@@ -255,30 +315,36 @@ async def coord_run(transport: str = "nats", stops: int = 3, sessions: int = 3,
     return run
 
 
-async def _wait_holder(alive: list[Session], timeout: float) -> Session | None:
+async def _wait_holder(alive: list[Session], timeout: float,
+                       run: CoordRun | None = None) -> Session | None:
     """The session whose crown log says it holds the crown, once one does."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
+        if run is not None:
+            run.sample(alive)
         for s in alive:
-            if holds(crown_lines(s.proc.state_dir, s.who.uid)):
+            if holds(s.lines()):
                 return s
         await asyncio.sleep(POLL_SEC)
     return None
 
 
-async def _wait_gained(alive: list[Session], stop: Stop, timeout: float) -> Session | None:
+async def _wait_gained(alive: list[Session], stop: Stop, timeout: float,
+                       run: CoordRun | None = None) -> Session | None:
     """The first survivor whose crown log gains the crown at or after the kill (to
     the log's second), with the time it wrote; None when none does in time."""
     deadline = time.monotonic() + timeout
     floor = int(stop.killed_at)
     while time.monotonic() < deadline:
+        if run is not None:
+            run.sample(alive)
         for s in alive:
-            for entry in crown_lines(s.proc.state_dir, s.who.uid):
+            for entry in s.lines():
                 if entry.get("event") != "gained" or not isinstance(entry.get("t"), str):
                     continue
                 at = _utc(entry["t"])
                 if at >= floor:
-                    stop.successor, stop.gained_at = s.who.label, at
+                    stop.successor, stop.gained_at, stop.successor_bot = s.who.label, at, s.bot
                     stop.way = str(entry.get("way") or "")
                     return s
         await asyncio.sleep(POLL_SEC)
