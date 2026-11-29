@@ -3,7 +3,7 @@
 // state and weight, the trend's line, and the fold remembered per person.
 import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
-import { mockGoals } from "../api/mockGoals"
+import { inServerOrder, mockGoals } from "../api/mockGoals"
 import { mockApi } from "../api/mock"
 import type { Goal } from "../api/types"
 import { DEFAULT_PREFS } from "../prefs"
@@ -120,6 +120,17 @@ describe("Progress (#326)", () => {
     expect(goalFolded(DEFAULT_PREFS, plan, true)).toBe(false)
     expect(goalFolded(DEFAULT_PREFS, redesign, false)).toBe(false)
     expect(goalFolded({ ...DEFAULT_PREFS, goalsFolded: { [redesign.key]: true } }, redesign, false)).toBe(true)
+  })
+
+  it("keeps the server's order: active before proposed, then title; groups that wait on you first", () => {
+    const g = (title: string, state: Goal["state"], waitsOnYou = 0): Goal => ({ ...byId("plan-b"), title, state, waitsOnYou })
+    const ordered = inServerOrder([
+      { key: "b", label: "beta", goals: [g("Zed", "proposed"), g("alpha", "active"), g("Beta", "active")] },
+      { key: "a", label: "Alpha", goals: [g("x", "active")] },
+      { key: "c", label: "gamma", goals: [g("y", "proposed", 1)] },
+    ])
+    expect(ordered.map((x) => x.key)).toEqual(["c", "a", "b"])
+    expect(ordered[2].goals.map((x) => x.title)).toEqual(["alpha", "Beta", "Zed"])
   })
 
   it("groups like the agents list: the group's name is not repeated on the card", () => {

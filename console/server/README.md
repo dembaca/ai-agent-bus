@@ -160,7 +160,9 @@ the newest record, the Owner grouping keyed by its anchor; done and dropped goal
 The console computes no percent; its only numbers are counts of stated steps. A home
 counts while this login's presence consumer delivered a membership of it in the last
 24 h (the owner's decision of 2026-11-29, the Agents page's rule). The stream `GOALS`
-and the subject prefix `goals` are fixed for now (no setting like
+and the subject prefix `goals` are fixed for now; a record holds 1 to 16 goals, and a
+session keeps at most 500 homes (`HOMES_MAX`), dropping a 501st home's records
+silently (no setting like
 `CB_CONSOLE_STATS_STREAM` yet). **The login service makes no goals consumer for a person yet**: until it
 does the answer is empty and `reading.reason` says why. An unknown `by` or
 `scope` is a 400.

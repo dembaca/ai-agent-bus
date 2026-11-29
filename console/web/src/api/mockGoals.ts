@@ -116,6 +116,23 @@ function keyOf(g: Goal, by: GoalBy): [string, string] {
 
 const FINISHED = new Set(["done", "dropped"])
 
+// The server's order (console/server/src/console_server/goals.py, `answer`), in one place:
+// inside a group active before proposed, then by title; the groups with a step that waits
+// on the operator first, then by label; lower case compared by code point, as Python does.
+const STATE_RANK: Record<string, number> = { active: 0, proposed: 1 }
+const lower = (a: string, b: string): number => {
+  const x = a.toLowerCase(), y = b.toLowerCase()
+  return x < y ? -1 : x > y ? 1 : 0
+}
+const waits = (g: GoalGroup): boolean => g.goals.some((x) => (x.waitsOnYou ?? 0) > 0)
+
+export function inServerOrder(groups: GoalGroup[]): GoalGroup[] {
+  for (const g of groups) {
+    g.goals.sort((a, b) => (STATE_RANK[a.state] ?? 2) - (STATE_RANK[b.state] ?? 2) || lower(a.title, b.title))
+  }
+  return groups.sort((a, b) => Number(!waits(a)) - Number(!waits(b)) || lower(a.label, b.label))
+}
+
 export function mockGoals(by: GoalBy, scope: Scope, at: number = Date.now()): GoalsAnswer {
   const all = raws()
   const inScope = (s: Scope) => all.filter((r) => r.scopes.includes(s))
@@ -132,12 +149,9 @@ export function mockGoals(by: GoalBy, scope: Scope, at: number = Date.now()): Go
     group.goals.push(g)
     keyed.set(key, group)
   }
-  const groups = [...keyed.values()].sort((a, b) =>
-    Number(!a.goals.some((g) => (g.waitsOnYou ?? 0) > 0)) - Number(!b.goals.some((g) => (g.waitsOnYou ?? 0) > 0))
-    || a.label.localeCompare(b.label))
   return {
-    by, scope, counts, groups,
-    finished: shown.filter((g) => FINISHED.has(g.state)),
+    by, scope, counts, groups: inServerOrder([...keyed.values()]),
+    finished: shown.filter((g) => FINISHED.has(g.state)).sort((a, b) => b.writtenAt - a.writtenAt),
     reading: { records: 9, refused: 0, reason: null },
   }
 }

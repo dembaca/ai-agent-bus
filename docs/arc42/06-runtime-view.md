@@ -2161,7 +2161,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
     empty with `reading.reason` saying why, never a goal at 0 (the reason also
     says when the session is not reading the bus, or when every record that
     arrived was refused). Each record is
-    decoded strictly with the bridge's bounds (16 goals, 32 steps, the five step
+    decoded strictly with the bridge's bounds (1 to 16 goals, 32 steps, the five step
     states, https links, no unknown or doubled key, no control or direction
     character, a blank title, no RFC 3339 time, a `v` other than the integer 1)
     and dropped whole otherwise. The stream `GOALS` and the prefix `goals` are
@@ -2178,7 +2178,8 @@ The rule that an operator reads the guest channels of agents that trust them onl
     or trusted, "everyone" every home in view. The newest record of a home is
     its state, kept in full; every update (at most 200 a home) is kept reduced to
     what the trend and the pace read: per goal its percent, end and the names of
-    its done steps. `reading.records` counts the updates of homes in view. Per goal the
+    its done steps. A session keeps at most 500 homes (`HOMES_MAX`): the records
+    of a 501st home are dropped silently. `reading.records` counts the updates of homes in view. Per goal the
     answer gives the record's own estimate with who estimated it and when (unset,
     the record's `by` and `at`), null without one (n/a, never 0); `stale` when
     that estimate, else the record, is older than two hours; `waitsOnYou`, the
@@ -2248,6 +2249,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
 | 13 | A goal record of a home this login's presence consumer does not deliver | Not shown, and not counted in `reading.records` |
 | 13 | Every agent of a home gone for more than 24 h | Its memberships age out: the home leaves `Fleet.channels` and its goals drop off the page, though `GOALS` keeps the record for 90 days (the owner's decision of 2026-11-29 keeps the rule) |
 | 13 | A person loses a home (the directory drops the membership) | The next renewal's presence consumer no longer delivers it, but memberships already read count for up to 24 h: the goals stay visible that long in a running session |
+| 13 | Goal records of more than 500 homes reach one session | The 501st home's records are dropped silently; the first 500 stay |
 | 13 | A goal without an estimate | Percent and end n/a, never 0; the card says no one estimated yet |
 
 ## 6.44 An agent's own bot in Mattermost

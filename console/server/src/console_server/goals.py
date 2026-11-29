@@ -49,7 +49,7 @@ STALE_SEC = 2 * 3600.0      # an estimate older than two hours shows as stale
 PACE_SEC = 24 * 3600.0      # the pace counts the steps done over the last day
 HISTORY_MAX = 200           # updates kept per home (one an hour: over a week)
 TREND_MAX = 48              # points of a goal's trend
-HOMES_MAX = 500
+HOMES_MAX = 500             # a 501st home's records are dropped, silently
 
 # The bridge's bounds (services/bridge/internal/goal, the record of #364).
 RECORD_MAX = 32 * 1024
@@ -188,7 +188,7 @@ def decode_record(data: bytes) -> dict[str, Any]:
     if type(rec["v"]) is not int or rec["v"] != 1:
         raise Refused("the record is not format v1")
     home = rec["home"]
-    if not isinstance(home, str) or not _HOME_RE.fullmatch(home):
+    if not isinstance(home, str) or not _HOME_RE.fullmatch(home) or not _printable(home):
         raise Refused("the home is no channel name")
     by = _who(_str(rec, "by", "the record"), "the record's by")
     if not by.strip():   # every card names who estimated; empty means absent only for an estimate's by or a step's who

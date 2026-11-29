@@ -121,6 +121,9 @@ def test_a_record_outside_the_bridges_bounds_is_dropped_whole(bad: dict) -> None
     b'{"v":1,"home":"dev","by":"","at":"2026-11-28T23:00:00Z","goals":[{"id":"a","title":"t","state":"active"}]}',
     b'{"v":1,"home":"dev","by":"  ","at":"2026-11-28T23:00:00Z","goals":[{"id":"a","title":"t","state":"active"}]}',
     b'{"v":1,"v":1,"home":"dev","by":"a","at":"2026-11-28T23:00:00Z","goals":[]}',
+    # a home with a direction override or a control character (the OpenCode review)
+    '{"v":1,"home":"de\u202ev","by":"a","at":"2026-11-28T23:00:00Z","goals":[{"id":"a","title":"t","state":"active"}]}'.encode(),
+    '{"v":1,"home":"de\u0007v","by":"a","at":"2026-11-28T23:00:00Z","goals":[{"id":"a","title":"t","state":"active"}]}'.encode(),
 ])
 def test_unreadable_bodies_are_refused_never_raised(body: bytes) -> None:
     """Fable's review: no input escapes the decoder as anything but Refused."""
