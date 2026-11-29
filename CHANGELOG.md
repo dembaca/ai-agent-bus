@@ -130,6 +130,15 @@ before 0.5.0 are described in the git history.
   0.105.0): piece 9's request handlers came back as a nil map without bots, and the
   permission, history and file pieces were added to it. It is now an empty map.
 
+- **The release key's principal is `cb-release`, no longer `mm-release`** (#343, ADR-011,
+  RT-6.29). `git verify-tag` now says `Good "git" signature for cb-release with …`, and the host's
+  allowed-signers file names `cb-release` for every key of `CB_RELEASE_SIGNERS` and of
+  `release-signers` (`bin/mm-agent-lib.sh`, the allowed line and the parser of the verify line
+  changed together). The principal is only a local label of the allowed-signers file, not part of
+  a signature: every tag already signed verifies as before, nothing a host already pinned or
+  verified changes, and each host builds its own allowed file from the bare keys. The owner's
+  verification line in `CLAUDE.md` ("Releasing") says `cb-release`.
+
 ### Docs
 
 - Plan B piece 14 becomes a cutover (the owner's decision of 2026-11-28, #244): the flip of the crown without a bot (14c-2c) and the removal of the host side (14d) in one release, every piece switched on in the lab first with a smoke test, the registrar one day as the way back, then the shutdown; the plan's last six gates (the measured acceptance, the console's signature check and the offline token's lifetime among them) give way to a cutover checklist after release 0.105.0 (`docs/plan-b-piece-14.md`, ADR-014 item 14).
