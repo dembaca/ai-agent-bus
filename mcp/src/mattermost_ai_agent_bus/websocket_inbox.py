@@ -59,6 +59,9 @@ class ClassifiedEvent:
     # is behind the read watermark: it neither holds the mark nor waits by it;
     # the hooks' count adds it (edits()).
     edited: bool = False
+    # RT-6.42 step 12: a person's post or reaction read back through the bridge's history
+    # after an outage, late: the agent reads its thread before acting on it.
+    replayed: bool = False
 
 
 # RT-6.12 step 3: an edited post (PostEvent.edited) wakes the bot only when
@@ -595,7 +598,7 @@ class WebSocketInbox:
         queued = ClassifiedEvent(kind=kind, post=post, channel=channel,
                                  channel_type=event.channel_type, edited=edited,
                                  guest=cid in self.guest_channel_ids,
-                                 lobby=cid in self.lobby_channel_ids)
+                                 lobby=cid in self.lobby_channel_ids, replayed=event.replayed)
         await self._gate(queued, channel_type)
         await self._departed(queued)
         if not edited:
@@ -613,9 +616,11 @@ class WebSocketInbox:
 
     async def _on_reaction(self, event: ReactionEvent) -> None:
         receipt.heard(event.reaction)  # the holder's 👀 or ⏳ on a watched post
-        await self._queue_reaction(event.reaction, event.channel_id, via=event.via)
+        await self._queue_reaction(event.reaction, event.channel_id, via=event.via,
+                                   replayed=event.replayed)
 
-    async def _queue_reaction(self, reaction: Reaction, channel_id: str, via: str = "") -> None:
+    async def _queue_reaction(self, reaction: Reaction, channel_id: str, via: str = "", *,
+                              replayed: bool = False) -> None:
         """Queue a reaction to one of this bot's open asks (RT-6.11).
 
         Mattermost raises no unread counter for a reaction, and nothing but an
@@ -636,7 +641,8 @@ class WebSocketInbox:
                         create_at=reaction.create_at, message=f":{emoji}:")
         # via: an answer from the operator console (RT-6.11 step 8), the same reaction otherwise
         event = ClassifiedEvent(kind="reaction", post=post,
-                                raw={"emoji": emoji, "ask": pid, **({"via": via} if via else {})})
+                                raw={"emoji": emoji, "ask": pid, **({"via": via} if via else {})},
+                                replayed=replayed)
         await self._gate_reaction(event)
         await self._queue.put(event)
         self._queued()
@@ -892,8 +898,9 @@ class WebSocketInbox:
 
     async def view(self, channel_id: str) -> None:
         """Best-effort: clear Mattermost's unread display of the channel for
-        its UI, unless an event there still waits. The bus counts nothing by it."""
-        if not channel_id or self.holds(channel_id) is not False:
+        its UI, unless an event there still waits. The bus counts nothing by it.
+        Without a bot (identity.bot_less) there is no Mattermost unread to clear (#397)."""
+        if not channel_id or self.holds(channel_id) is not False or identity.bot_less(self.client):
             return
         try:
             await self.client.view_channel(channel_id)

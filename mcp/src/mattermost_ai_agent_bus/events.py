@@ -25,6 +25,8 @@ class PostEvent:
     post: Post
     channel_type: str | None
     edited: bool
+    # RT-6.42 step 12: read back through the bridge's history after an outage, not live
+    replayed: bool = False
 
 
 @dataclass(frozen=True)
@@ -35,6 +37,7 @@ class ReactionEvent:
     reaction: Reaction
     channel_id: str
     via: str = ""
+    replayed: bool = False  # RT-6.42 step 12: read back after an outage, not live
 
 
 @dataclass(frozen=True)

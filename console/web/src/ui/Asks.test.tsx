@@ -152,6 +152,13 @@ describe("Asks (#285)", () => {
     const html = unfolded({ ...base, answers: three })
     expect(html.match(/<button type="button" disabled/g)?.length).toBe(3)
   })
+
+  it("says answering comes with its own build, the human review being done", () => {
+    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[base]} onThread={() => {}} />)
+    expect(html).toContain("the human review of the console is done")
+    expect(html).toContain("answering here comes with its own build (#285)")
+    expect(html).not.toContain("until the human security review")
+  })
 })
 
 describe("an ask over NATS (#380)", () => {

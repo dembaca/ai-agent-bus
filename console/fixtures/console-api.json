@@ -911,13 +911,13 @@
     }
   },
   "notice": {
-    "id": "928bf5912e6c72f0",
+    "id": "k3x9q2m4n5p6r7s8",
     "agent": "oudzj4bhpl62iahctur5s5sf4",
     "kind": "session",
     "verdict": "copied",
     "at": 1763980800000,
-    "exp": 1764067200000,
-    "end": "live"
+    "exp": 1766572800000,
+    "state": "unconfirmed"
   },
   "graph": {
     "nodes": [

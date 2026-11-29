@@ -1,9 +1,10 @@
 // Package agentbots gives each NATS agent a Mattermost bot of its own, so the
 // bridge posts that agent's copies under it (RT-6.44, issue #151 step 1).
 //
-// The bots are made by an admin bot (system_admin) whose token only this
-// package uses, through the registrar's Mattermost adapter; the bot that
-// posts everything else stays without admin rights. A bot is named the
+// The bots are made by an admin account (a regular user with system_admin:
+// Mattermost lets no bot create bots) whose token only this package uses,
+// through the registrar's Mattermost adapter, and which never posts; the bot
+// that posts everything else stays without admin rights. A bot is named the
 // bridge's prefix plus the agent's NATS name, owned by the Mattermost account
 // that the login service's account record binds to the agent's presence
 // owner, and marked as the bridge's in its description. Its token is minted
@@ -49,6 +50,12 @@ const SweptSuffix = " (swept)"
 // the sweep's.
 var errAdminDisabled = errors.New("the bot is disabled by an admin")
 
+// errBotAdmin refuses a creation before it is tried: Mattermost refuses
+// POST /api/v4/bots to a session whose user is a bot, whatever its roles
+// (issue #366).
+var errBotAdmin = errors.New("agent bots cannot be created with a bot admin: " +
+	"CB_BRIDGE_MM_ADMIN_TOKEN_FILE must hold a regular user's token with system_admin")
+
 // TokenDescription marks the access tokens the bridge mints, so a restart
 // revokes its own earlier tokens and no other.
 const TokenDescription = "bus bridge (RT-6.44)"
@@ -73,9 +80,11 @@ type Presence interface {
 
 // Owners is the login service's account records read the other way round
 // (inbound.Accounts): the one Mattermost account bound to a person's anchor,
-// "" when none or more than one is, or before the records are read.
+// "" when none or more than one is, or before the records are read; Anchor
+// is the anchor a record binds a Mattermost account to, "" when none does.
 type Owners interface {
 	Owner(anchor string) string
+	Anchor(userID string) string
 }
 
 // Bots finds or creates the agents' bots. It is safe for concurrent use; one
@@ -92,10 +101,12 @@ type Bots struct {
 	// NATS carries the bot record (record.go); nil publishes none
 	NATS Publisher
 
-	adminID string
-	mu      sync.Mutex
-	pub     sync.Mutex // one record is published at a time
-	by      map[string]*entry
+	adminID     string
+	adminBot    bool        // the admin account is a bot: it creates no bots (Check)
+	adminPerson atomic.Bool // logged once that an account record binds the admin account
+	mu          sync.Mutex
+	pub         sync.Mutex // one record is published at a time
+	by          map[string]*entry
 }
 
 type entry struct {
@@ -112,16 +123,19 @@ type entry struct {
 	posted atomic.Int64
 }
 
-// Check is the start check (RT-6.44): the admin token is a bot's with
-// system_admin, the posting token's account holds no role beyond
-// postingRoles.
+// Check is the start check (RT-6.44): the admin token's account holds
+// system_admin and is another account than the posting bot, whose account
+// holds no role beyond postingRoles. The admin is meant to be a regular user:
+// Mattermost lets no bot create bots, so a bot admin starts with a warning and
+// creates none (errBotAdmin); it still finds, binds, mints and joins the bots
+// already there, removes their reactions and reads accounts.
 func (b *Bots) Check(ctx context.Context, postingToken string) error {
 	admin, err := b.Admin.Account(ctx, b.Admin.Cfg.Token)
 	if err != nil {
 		return fmt.Errorf("CB_BRIDGE_MM_ADMIN_TOKEN_FILE: the admin account: %w", err)
 	}
-	if !admin.IsBot || !hasRole(admin.Roles, "system_admin") {
-		return errors.New("CB_BRIDGE_MM_ADMIN_TOKEN_FILE: the admin account must be a bot with the system_admin role")
+	if !hasRole(admin.Roles, "system_admin") {
+		return errors.New("CB_BRIDGE_MM_ADMIN_TOKEN_FILE: the admin account must hold the system_admin role")
 	}
 	poster, err := b.Admin.Account(ctx, postingToken)
 	if err != nil {
@@ -134,9 +148,15 @@ func (b *Bots) Check(ctx context.Context, postingToken string) error {
 		}
 	}
 	if admin.ID == poster.ID {
-		return errors.New("CB_BRIDGE_MM_ADMIN_TOKEN_FILE: the admin bot must be another account than the bridge bot")
+		return errors.New("CB_BRIDGE_MM_ADMIN_TOKEN_FILE: the admin account must be another account than the bridge bot")
 	}
-	b.adminID = admin.ID
+	b.adminID, b.adminBot = admin.ID, admin.IsBot
+	if admin.IsBot {
+		b.Log.Warn("agentbots: the admin account is a bot, and agent bots cannot be created with a bot admin "+
+			"(Mattermost lets no bot create bots): only the bots already there are used, every other agent posts "+
+			"as the bridge bot; give CB_BRIDGE_MM_ADMIN_TOKEN_FILE a regular user's token with system_admin",
+			"admin", admin.Username)
+	}
 	return nil
 }
 
@@ -145,6 +165,11 @@ func hasRole(roles, role string) bool { return slices.Contains(strings.Fields(ro
 // username is the Mattermost username's rule; a name that would break it
 // gets no bot of its own.
 var username = regexp.MustCompile(`^[a-z][a-z0-9._-]{2,63}$`)
+
+// CanHave says whether name can ever have a bot of its own: the bridge's
+// prefix and name make a Mattermost username. An agent name with upper-case
+// letters, or one too long, never does (the bus allows both).
+func (b *Bots) CanHave(name string) bool { return username.MatchString(b.Prefix + name) }
 
 func (b *Bots) entry(name string) *entry {
 	b.mu.Lock()
@@ -167,7 +192,22 @@ func (b *Bots) owner(name string) string {
 	if !ok || b.Owners == nil {
 		return ""
 	}
-	return b.Owners.Owner(ownerAnchor(info.Owner))
+	b.warnAdminPerson()
+	return b.Owners.Owner(presence.OwnerAnchor(info.Owner))
+}
+
+// warnAdminPerson logs once that an account record of the login service binds
+// the admin account to a person: it is meant to be a service user nobody logs
+// in with (RT-6.44 step 1). The records come after the start check, so it is
+// looked at with each owner read, a map lookup.
+func (b *Bots) warnAdminPerson() {
+	if b.adminID == "" || b.adminPerson.Load() || b.Owners.Anchor(b.adminID) == "" {
+		return
+	}
+	if b.adminPerson.CompareAndSwap(false, true) {
+		b.Log.Warn("agentbots: an account record of the login service binds the admin account to a person; "+
+			"CB_BRIDGE_MM_ADMIN_TOKEN_FILE is meant to be a service user's that nobody logs in with", "admin", b.adminID)
+	}
 }
 
 // NotInChannel is a read's refusal: the agent's bot is not a member of the
@@ -199,6 +239,11 @@ func (b *Bots) Client(ctx context.Context, name, channel string) (*mm.Client, er
 // client is Bot and Client: join true joins the bot to channel and caches it;
 // false checks the membership and never joins.
 func (b *Bots) client(ctx context.Context, name, channel string, join bool) (*mm.Client, error) {
+	if !b.CanHave(name) {
+		// before any lookup: Mattermost finds usernames regardless of case, so
+		// "Agent-A" must never reach the bot of "agent-a"
+		return nil, fmt.Errorf("%q is no Mattermost username: no bot of its own", b.Prefix+name)
+	}
 	e := b.entry(name)
 	e.posted.Store(b.now().UnixNano())
 	e.mu.Lock()
@@ -284,7 +329,7 @@ func (b *Bots) Unreact(ctx context.Context, name, post, emoji string) error {
 		if mirror.Revoked(err) {
 			e.client, e.joined, e.failed = nil, map[string]bool{}, b.now()
 		}
-		b.Log.Info("agentbots: the admin bot removes the bot's reaction", "agent", name, "error", err)
+		b.Log.Info("agentbots: the admin account removes the bot's reaction", "agent", name, "error", err)
 	}
 	id := e.agent.ID
 	if id == "" {
@@ -361,6 +406,9 @@ func (b *Bots) setUp(ctx context.Context, name, ownerID string) (core.Agent, err
 		return core.Agent{}, err
 	}
 	if found == nil {
+		if b.adminBot {
+			return core.Agent{}, errBotAdmin
+		}
 		a, err := b.Admin.CreateAgent(ctx, user, name, Marker+name)
 		if err != nil {
 			return core.Agent{}, fmt.Errorf("create: %w", err)
@@ -386,8 +434,18 @@ func (b *Bots) setUp(ctx context.Context, name, ownerID string) (core.Agent, err
 		return core.Agent{}, fmt.Errorf("%s is not the bridge's bot", user)
 	case bot.DeleteAt != 0 && bot.Description == mark:
 		return core.Agent{}, errAdminDisabled
-	case bot.OwnerID == b.adminID && b.adminID != "":
-		// created by the bridge, but its owner was never bound
+	case bot.OwnerID == b.adminID && b.adminID != "" && bot.OwnerID != owner.ID:
+		// created by the bridge, but its owner was never bound: a creation cut
+		// short before BindOwner, so the bridge never minted it a token. One
+		// with such a token was bound and in use, and the admin account owns
+		// it now by someone's hand: another owner's, as below
+		issued, err := b.Admin.Issued(ctx, *found)
+		if err != nil {
+			return core.Agent{}, fmt.Errorf("the bot's tokens: %w", err)
+		}
+		if issued {
+			return core.Agent{}, fmt.Errorf("%s has another owner than the agent's account record names", user)
+		}
 		if err := b.Admin.BindOwner(ctx, *found, *owner); err != nil {
 			return core.Agent{}, fmt.Errorf("bind the owner: %w", err)
 		}
@@ -420,15 +478,6 @@ func (b *Bots) mint(ctx context.Context, a core.Agent) (string, error) {
 		return "", fmt.Errorf("mint: %w", err)
 	}
 	return tok, nil
-}
-
-// ownerAnchor is the presence subject's owner token as the person's anchor:
-// "." is written "~" there, and "-" names none (RT-6.37 step 1).
-func ownerAnchor(token string) string {
-	if token == "" || token == "-" {
-		return ""
-	}
-	return strings.ReplaceAll(token, "~", ".")
 }
 
 func (b *Bots) now() time.Time {

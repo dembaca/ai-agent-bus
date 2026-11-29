@@ -42,7 +42,7 @@ let shapes: {
 } | null = null
 
 // a theft notice (RT-6.34) as the JSON import widens it: the literal words guarded at load
-type NoticeShape = Omit<TheftNotice, "kind" | "verdict" | "end"> & { kind: string; verdict: string; end: string }
+type NoticeShape = Omit<TheftNotice, "kind" | "verdict" | "state"> & { kind: string; verdict: string; state: string }
 
 type ReportFieldShape = Omit<Report["fields"][number], "unit"> & { unit: string }
 type ReportSegmentShape = Omit<ReportSegment, "category"> & { category: string }
@@ -148,7 +148,7 @@ if (!import.meta.env.PROD) {
   }
   const notice = fixture.notice satisfies NoticeShape
   if (!["session", "host_key"].includes(notice.kind) || !["copied", "moved"].includes(notice.verdict)
-      || !["live", "expired"].includes(notice.end) || notice.exp <= notice.at) {
+      || notice.state !== "unconfirmed" || !/^[a-z0-9]{16}$/.test(notice.id) || notice.exp <= notice.at) {
     throw new Error("wire fixture: the theft notice's words or times are off")
   }
   if (agentStats.length === 0) {

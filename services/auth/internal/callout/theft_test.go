@@ -3,14 +3,73 @@ package callout
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	gojwt "github.com/golang-jwt/jwt/v5"
+	"github.com/nats-io/nats.go"
 
+	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/theft"
 )
+
+// lateStore answers its first Add with err, having kept the record first
+// when kept says so, and keeps every later one.
+type lateStore struct {
+	stubStore
+	err  error
+	kept bool
+	n    int
+}
+
+func (s *lateStore) Add(ctx context.Context, anchor, kind, verdict, agent string, at time.Time) (string, error) {
+	s.n++
+	if s.n == 1 {
+		if s.kept {
+			_, _ = s.stubStore.Add(ctx, anchor, kind, verdict, agent, at)
+		}
+		return "", s.err
+	}
+	return s.stubStore.Add(ctx, anchor, kind, verdict, agent, at)
+}
+
+// RT-6.34, the delta review of #386: an Add that timed out (or lost its
+// connection) on the way may have stored the record, so its claim stays and
+// the next occasion writes no second one; only a store that says it kept
+// nothing (notices.ErrNotKept: a wait for the cap that ran out, the server's
+// refusal) gives the claim back, and the next occasion keeps it.
+func TestATimedOutKeepIsNotWrittenTwice(t *testing.T) {
+	now := time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name  string
+		err   error
+		kept  bool
+		calls int
+	}{
+		{"a deadline after the write", context.DeadlineExceeded, true, 1},
+		{"a NATS timeout after the write", fmt.Errorf("nats: %w", nats.ErrTimeout), true, 1},
+		{"a lost connection on the way", nats.ErrConnectionClosed, true, 1},
+		{"refused before the write", fmt.Errorf("%w: waiting to add: %w", notices.ErrNotKept, context.DeadlineExceeded), false, 2},
+		{"refused by the server", fmt.Errorf("%w: nats: maximum bytes exceeded", notices.ErrNotKept), false, 2},
+	} {
+		st := &lateStore{err: c.err, kept: c.kept}
+		s := &Service{cfg: Config{}.WithDefaults(), log: slog.New(slog.DiscardHandler)}
+		s.SetWatcher(&stubWatch{host: theft.Same, session: theft.Copied})
+		s.SetNoticeStore(st)
+		w := s.watchTheft("UAHOST", "sess-1", "203.0.113.7:1")
+		for i := range 3 {
+			s.publishNotices(context.Background(), w, "bob", "agent-abc", "UAHOST", "sess-1", now.Add(time.Duration(i)*time.Minute))
+		}
+		if len(st.adds) != 1 || st.n != c.calls {
+			t.Errorf("%s: %d records in %d Adds, want 1 in %d", c.name, len(st.adds), st.n, c.calls)
+		}
+	}
+}
 
 // RT-6.34, #154 step 3: the issue is watched under the host key (reported) and
 // the token's Keycloak session (refused when it alternates), from the client's
@@ -121,6 +180,156 @@ func TestWithoutAWatcherNothingIsRefused(t *testing.T) {
 	s := &Service{}
 	if res := s.watchTheft("UAHOST", "sess-1", "203.0.113.7:1"); res.session == theft.Copied || res.host == theft.Copied {
 		t.Fatalf("no watcher: %+v", res)
+	}
+}
+
+type stubStore struct {
+	mu   sync.Mutex
+	adds []string // anchor|kind|verdict|agent
+	at   []time.Time
+}
+
+func (s *stubStore) Add(_ context.Context, anchor, kind, verdict, agent string, at time.Time) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.adds = append(s.adds, anchor+"|"+kind+"|"+verdict+"|"+agent)
+	s.at = append(s.at, at)
+	return "k3x9q2m4n5p6r7s8", nil
+}
+
+type failingNoticer struct{}
+
+func (failingNoticer) Notice(context.Context, string, []byte) error { return errors.New("no stream") }
+
+// slowStore keeps as stubStore does, a while after it was asked: concurrent
+// callouts meet inside the write.
+type slowStore struct{ stubStore }
+
+func (s *slowStore) Add(ctx context.Context, anchor, kind, verdict, agent string, at time.Time) (string, error) {
+	time.Sleep(20 * time.Millisecond)
+	return s.stubStore.Add(ctx, anchor, kind, verdict, agent, at)
+}
+
+// flaky fails its first writes, then passes them on.
+type flaky struct {
+	mu    sync.Mutex
+	fails int
+}
+
+func (f *flaky) fail() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fails--
+	return f.fails >= 0
+}
+
+type flakyStore struct {
+	flaky
+	stubStore
+}
+
+func (s *flakyStore) Add(ctx context.Context, anchor, kind, verdict, agent string, at time.Time) (string, error) {
+	if s.fail() {
+		return "", fmt.Errorf("%w: making room: bucket unavailable", notices.ErrNotKept)
+	}
+	return s.stubStore.Add(ctx, anchor, kind, verdict, agent, at)
+}
+
+type flakyNoticer struct {
+	flaky
+	stubNoticer
+}
+
+func (n *flakyNoticer) Notice(ctx context.Context, subject string, body []byte) error {
+	if n.fail() {
+		return errors.New("no stream")
+	}
+	return n.stubNoticer.Notice(ctx, subject, body)
+}
+
+// RT-6.34, the review of #386: concurrent callouts of one copied session
+// write one record and publish one notice: each mark is claimed before its
+// write, not after it.
+func TestConcurrentCalloutsKeepOneNotice(t *testing.T) {
+	st := &slowStore{}
+	n := &stubNoticer{}
+	s := &Service{cfg: Config{}.WithDefaults(), log: slog.New(slog.DiscardHandler)}
+	s.SetWatcher(&stubWatch{host: theft.Same, session: theft.Copied})
+	s.SetNoticer(n)
+	s.SetNoticeStore(st)
+	now := time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)
+	w := s.watchTheft("UAHOST", "sess-1", "203.0.113.7:1")
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			s.publishNotices(context.Background(), w, "bob", "agent-abc", "UAHOST", "sess-1", now)
+		}()
+	}
+	close(start)
+	wg.Wait()
+	st.mu.Lock()
+	kept := len(st.adds)
+	st.mu.Unlock()
+	n.mu.Lock()
+	told := len(n.subjects)
+	n.mu.Unlock()
+	if kept != 1 || told != 1 {
+		t.Fatalf("16 concurrent callouts kept %d records and published %d notices, want 1 and 1", kept, told)
+	}
+}
+
+// RT-6.34, the review of #386: a write that failed is tried again at the next
+// occasion, not 30 minutes later, and only that one: the record the bucket
+// refused once is kept at the next retry without a second notice on
+// PRESENCE, and a notice PRESENCE refused is published again without a
+// second record.
+func TestAFailedWriteIsTriedAgainAtTheNextOccasion(t *testing.T) {
+	now := time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name        string
+		storeFails  int
+		noticeFails int
+	}{{"the bucket", 1, 0}, {"PRESENCE", 0, 1}} {
+		st := &flakyStore{flaky: flaky{fails: c.storeFails}}
+		n := &flakyNoticer{flaky: flaky{fails: c.noticeFails}}
+		s := &Service{cfg: Config{}.WithDefaults(), log: slog.New(slog.DiscardHandler)}
+		s.SetWatcher(&stubWatch{host: theft.Same, session: theft.Copied})
+		s.SetNoticer(n)
+		s.SetNoticeStore(st)
+		w := s.watchTheft("UAHOST", "sess-1", "203.0.113.7:1")
+		for i := range 3 {
+			s.publishNotices(context.Background(), w, "bob", "agent-abc", "UAHOST", "sess-1", now.Add(time.Duration(i)*time.Minute))
+		}
+		if len(st.adds) != 1 || len(n.subjects) != 1 {
+			t.Errorf("%s failed once: %d records and %d notices after three retries, want 1 and 1",
+				c.name, len(st.adds), len(n.subjects))
+		}
+	}
+}
+
+// RT-6.34, issue #373: each notice is kept for the console too, under the
+// owner's anchor in its plain form, both verdicts, with the same cooldown; a
+// failed publish on PRESENCE still keeps it.
+func TestANoticeIsKeptForTheConsole(t *testing.T) {
+	st := &stubStore{}
+	s := &Service{cfg: Config{}.WithDefaults(), log: slog.New(slog.DiscardHandler)}
+	s.SetWatcher(&stubWatch{host: theft.Moved, session: theft.Copied})
+	s.SetNoticer(failingNoticer{})
+	s.SetNoticeStore(st)
+	now := time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)
+	w := s.watchTheft("UAHOST", "sess-1", "203.0.113.7:51234")
+	s.publishNotices(context.Background(), w, "bob.example", "agent-abc", "UAHOST", "sess-1", now)
+	if want := []string{"bob.example|host_key|moved|agent-abc", "bob.example|session|copied|agent-abc"}; !slices.Equal(st.adds, want) {
+		t.Fatalf("kept %v, want %v", st.adds, want)
+	}
+	// a retry within the cooldown keeps nothing new
+	s.publishNotices(context.Background(), w, "bob.example", "agent-abc", "UAHOST", "sess-1", now.Add(time.Minute))
+	if len(st.adds) != 2 {
+		t.Fatalf("a retry kept %v", st.adds)
 	}
 }
 

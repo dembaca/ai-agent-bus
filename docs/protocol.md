@@ -456,14 +456,20 @@ steps 1 to 4). Both sides are built: the login service's, and the console's serv
 | Connect nkey | A key pair per login, made by the console's server; it signs the server's nonce |
 | Name | `<CB_AUTH_PERSON_PREFIX><anchor>`, default `person-`, the anchor the directory holds for the token's `sub` with `.` written as `~` |
 | `<login>` | The login's whole public key, in lower case (56 characters): no other login's token can be ground |
-| Rights | Publish nothing; subscribe only on `deliver.person.<login>.>`; 15 minutes |
+| Rights | Publish only `notice.confirm.<anchor>.<login>`, the owner's "Seen" on their own theft notice (RT-6.34); subscribe only on `deliver.person.<login>.>`; 15 minutes |
 | Own record | `<presence>.person.<login>.v1`, written by the login service at each issue, before the credential is answered, and delivered by the presence consumer like the rest (last per subject): `{"v": 1, "name": "person-ann~k", "anchor": "ann~k", "iat": …, "exp": …}`, the anchor in its subject form (as an ask's `human`). The console takes the name and anchor from it, never from the token. Only this login's consumer filters on the subject |
-| Consumers | One on `PRESENCE`, delivering to `deliver.person.<login>.presence`, last per subject; one on `STATS`, delivering to `deliver.person.<login>.stats`, from 7 days back; their names are the service's own business. Both ack none, gone 15 minutes after nobody listens |
-| Renewal | Connect again with the same key and a fresh access token, also on every NATS reconnect (it runs the callout again): both consumers keep their position while the visible channels are the same |
+| Consumers | One on `PRESENCE`, delivering to `deliver.person.<login>.presence`, last per subject; one on `STATS`, delivering to `deliver.person.<login>.stats`, from 365 days back; one on the notices bucket `KV_BUS_NOTICES`, delivering to `deliver.person.<login>.notices` the records of the person's own anchor (`$KV.BUS_NOTICES.<anchor in hex>.<key>`), last per notice; their names are the service's own business. All ack none, gone 15 minutes after nobody listens |
+| Renewal | Connect again with the same key and a fresh access token, also on every NATS reconnect (it runs the callout again): the consumers keep their position while the visible channels are the same |
 | Refused | Another client's token, one whose `aud` names both clients, an expired one, one without the operators' group, a `sub` without an anchor in the directory, a new login above `CB_AUTH_PERSON_MAX_LOGINS` (default 8) of one person: no credential, the reason in the login service's log |
 
-The server subscribes to both deliver subjects by their literal names, with no
-inbox: the credential holds no right to make a request.
+The server subscribes to the three deliver subjects by their literal names, with no
+inbox: the credential holds no right to make a request. Its one publish, the
+owner's "Seen", is `{"v": 1, "key": "<the notice's key>"}` on
+`notice.confirm.<anchor>.<login>`, the anchor from the login's own record; the
+login service answers nothing and writes the record `confirmed`
+(`{"v":1,"key","kind","verdict","agent","iat","exp","state","confirmed_at","confirmed_by"}`), which
+reaches every login of that owner
+([arc42 §6.34](arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
 
 ## Over NATS: the console's asks and STATS lines
 
@@ -487,9 +493,10 @@ logged-in operator:
 
 Both subjects end with the agent's name: an agent may publish only under
 its own name, and its asks only in the home of its hello; NATS refuses
-anything else. A person's credential publishes nothing. An ask record of an
-agent in the home `dev` with three open asks, the first with its card, the
-third asked over NATS (plan B piece 6), and the empty one at the agent's bye:
+anything else. A person's credential publishes nothing here (its one publish is
+the owner's "Seen" above). An ask record of an agent in the home `dev` with three
+open asks, the first with its card, the third asked over NATS (plan B piece 6), and
+the empty one at the agent's bye:
 
 ```json
 {"v": 1, "asks": [

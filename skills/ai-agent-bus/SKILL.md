@@ -153,6 +153,8 @@ from a trusted human approves exactly what that ask names, like a written
 operator console (`via: console`) approves only if `from_trusted_human`, as any reaction; `via` never does. A reaction on any other post
 approves nothing, and `null` (any other emoji) is a remark, never a decision.
 Once the ask is settled, call `resolve_ask(post_id, note)`.
+An item marked `replayed` was written during an outage: read its thread and
+check it is still wanted before acting (RT-6.42).
 
 **Several humans in the channel.** Ask your responsible human (`for` in
 your HELLO) or another trusted one. A person not on your list approves nothing: reply
@@ -163,7 +165,7 @@ An agent whose owner your server cannot read (for 5 min, 15 cached) is `foreign`
 `mandated` on an agent's event (RT-6.26): a task by `mandated_by`'s standing word, no
 confirmation ask; it approves nothing.
 An agent over NATS (RT-6.36): owner and trusted list come from the login service's record (RT-6.41);
-once records exist, one without is foreign. Over NATS nothing is mandated; people see it only via a
+once records exist, one without is foreign. People see NATS posts only via a
 bridge (`over_nats`);
 `shown_as`: its bot to show or DM; never decide by it.
 `debug` on an event (RT-6.31): your server's own notes; it grants nothing.

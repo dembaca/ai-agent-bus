@@ -287,6 +287,13 @@ class ChatPort(Protocol):
         answer too (a registrar without the endpoint), like ask_mode_record."""
         ...
 
+    async def crown_record(self, channel_id: str) -> str | None:
+        """The bridge's signed crown record of a bridged home (RT-6.26 step 10,
+        RT-6.38), unverified (attest.verify_crown checks it): the compact JWS, None
+        on a 404. Read only with CB_RECORDS_URL set, never from the registrar or the
+        chat; raises on any other failure, an unset or refused setting too."""
+        ...
+
     # --- posting and replying ------------------------------------------------
     async def post(self, message: str, *, channel_id: str | None = None,
                    root_id: str | None = None, props: dict[str, Any] | None = None,

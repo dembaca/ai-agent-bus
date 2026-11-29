@@ -347,7 +347,8 @@ class NatsSource(Protocol):
 class NatsState:
     """kind: `none` (this session's home does not run over NATS), `down` (it does, and the
     NATS side is not built or failed: no crown, no election), `unknown` (not readable now:
-    never free, never mine), `ok` (view)."""
+    never free, never mine), `ok` (view). why: why it is down, or why unknown where the
+    source says (the login records missing or expired, #397), else ''."""
 
     kind: str
     view: CrownView | None = None
@@ -407,7 +408,11 @@ def nats_state() -> NatsState:
         return NatsState("down", why=why)
     assert source is not None
     view = source.crown_view(_nats_home)
-    return NatsState("ok", view) if view is not None else NatsState("unknown")
+    if view is not None:
+        return NatsState("ok", view)
+    # why it is unknown, where the source says (NatsPort: the login records, #397)
+    unread = getattr(source, "crown_unknown_why", None)
+    return NatsState("unknown", why=unread(_nats_home) if callable(unread) else "")
 
 
 def crown_view_line(view: CrownView) -> str:
@@ -1595,8 +1600,9 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
         if state.kind == "down":
             return {"take": f"no crown: {HINT_NATS_DOWN}",
                     "release": f"not released: {HINT_NATS_DOWN}"}.get(action, "")
-        return {"take": "pending: the NATS crown cannot be read now",
-                "release": "not released: the NATS crown cannot be read now"}.get(action, "")
+        why = f" ({state.why})" if state.why else ""
+        return {"take": f"pending: the NATS crown cannot be read now{why}",
+                "release": f"not released: the NATS crown cannot be read now{why}"}.get(action, "")
     view = state.view
     rows = _at_home(await _rows(client, cid, client.work_channel_name), client.work_channel_name)
     links = await _linked_owned(client, source, rows)
