@@ -2084,7 +2084,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
     have a per-agent row and state a count (`tokens`, raw, over `tokensAgents`
     agents of `total`) and, beside it, the same in input-token equivalents of
     the agents that state the split (`tokensEq` over `tokensEqAgents`, with
-    `tokensEqRaw`, the raw sum of exactly those agents; all three null when no
+    `tokensEqRaw`, the raw sum of exactly those agents, and `tokensSeen`, how many of the group's agents the operator may see numbers of, which the counts are "n of"; all three null when no
     agent states the split); the list shows the equivalents, the raw count in
     the tooltip, and "6 of 7 agents" (those that state the split) only when
     that leaves agents out, and shows the raw sum marked "raw" when no agent

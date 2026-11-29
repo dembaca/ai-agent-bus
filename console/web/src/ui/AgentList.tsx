@@ -215,8 +215,8 @@ function GroupBlock({ item, by, stats, waiting, selected, panelFolded, onFold, o
   const tokenTitle = day === null
     ? "No agent you may see numbers of (own or trusted) states tokens today"
     : g.tokensEq !== null
-      ? `${day.title} of the agents you may see numbers of (own or trusted): ${covered} of ${g.total} agents state the split`
-      : `${day.title}; summed over the agents you may see numbers of (own or trusted): ${covered} of ${g.total} agents state tokens`
+      ? `${day.title}, of the agents you may see numbers of (own or trusted): ${covered} of the ${g.tokensSeen} agents you may see numbers of state the split`
+      : `${day.title}; summed over the agents you may see numbers of (own or trusted): ${covered} of the ${g.tokensSeen} state tokens`
   return (
     <div className="group">
       {by !== "none" ? (

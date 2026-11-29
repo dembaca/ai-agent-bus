@@ -235,6 +235,9 @@ export interface GroupNumbers {
   asksMayAnswer: number
   tokens: number | null
   tokensAgents: number
+  /** How many of the group's agents the operator may see numbers of (own or trusted):
+   * what `tokensAgents` and `tokensEqAgents` are "n of". */
+  tokensSeen: number
   /** The same sum in input-token equivalents, as the stats page counts them, over the
    * agents that state them (`tokensEqAgents` of them); null when none does. */
   tokensEq: number | null

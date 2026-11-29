@@ -100,8 +100,10 @@ before 0.5.0 are described in the git history.
 
 - **The console's "tokens today" in input-token equivalents** (RT-6.43 step 8, the owner's
   decision of 2026-11-29). The agent row, the group row and the drawer show the equivalents,
-  as the stats page counts them, with the raw count in the tooltip (an agent without the split shows its raw count marked "raw"); `GET /v1/agent-stats`
-  rows carry `tok24hEq` and `/v1/groups` `tokensEq`, null without the split, never 0.
+  as the stats page counts them, with the raw count in the tooltip; an agent without the
+  split shows its raw count marked "raw". `GET /v1/agent-stats` rows carry `tok24hEq`,
+  `GET /v1/groups` `tokensEq`, `tokensEqAgents`, `tokensEqRaw` (the raw sum of the same
+  agents) and `tokensSeen`; null without the split, never 0.
 
 - **A resumed session states its model, task and branch again; the console shows version
   and context** (#352, RT-6.37 step 6). The MCP server keeps what the last `announce`

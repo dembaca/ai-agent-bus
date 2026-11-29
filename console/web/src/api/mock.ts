@@ -402,6 +402,7 @@ function numbers(members: AgentCard[], open: Ask[], rows: AgentStatsRow[], mine:
     asksMayAnswer: its.filter((a) => a.mayAnswer === true).length,
     tokens: sums.length ? sums.reduce((n, r) => n + (r.tok24h?.all ?? 0), 0) : null,
     tokensAgents: sums.length,
+    tokensSeen: seen.length,
     tokensEq: eqs.length ? eqs.reduce((n, r) => n + (r.tok24hEq ?? 0), 0) : null,
     tokensEqAgents: eqs.length,
     tokensEqRaw: eqs.length ? eqs.reduce((n, r) => n + (r.tok24h?.all ?? 0), 0) : null,

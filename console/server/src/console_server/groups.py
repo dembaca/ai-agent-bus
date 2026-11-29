@@ -68,6 +68,9 @@ def _numbers(cards: list[dict[str, Any]], open_asks: list[dict[str, Any]],
         # is fewer than `total`); null (n/a) when none, never 0
         "tokens": sum(summed) if summed else None,  # type: ignore[arg-type]
         "tokensAgents": len(summed),
+        # how many of the group's agents the operator may see numbers of: what the counts above
+        # are "n of" (the others' numbers are never summed, nor counted)
+        "tokensSeen": sum(1 for n in names if n in seen),
         # the same in input-token equivalents (as the stats page), over the agents that state
         # them; null when none does, never 0
         "tokensEq": sum(summed_eq) if summed_eq else None,

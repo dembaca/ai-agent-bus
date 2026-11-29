@@ -159,11 +159,11 @@ describe("the agents list (#283)", () => {
     expect(partial).toContain("summed over the agents you may see numbers of (own or trusted)")
     const eq = await list({ scope: "everyone", by: "home", patch: (a) => ({ ...a,
       groups: a.groups.map((g) => ({ ...g, tokens: 92_100, tokensAgents: g.total,
-        tokensEq: 14_700, tokensEqAgents: g.total - 1, tokensEqRaw: 80_000 })) }) })
+        tokensEq: 14_700, tokensEqAgents: 2, tokensEqRaw: 80_000, tokensSeen: 3 })) }) })
     expect(eq).toContain("14.7k tokens today")
     expect(eq).not.toContain("92.1k raw tokens today")
-    expect(eq).toContain("in the last 24 hours (raw: 80k tokens) of the agents you may see")
-    expect(eq).toContain("agents state the split")
+    expect(eq).toContain("in the last 24 hours (raw: 80k tokens), of the agents you may see")
+    expect(eq).toContain(": 2 of the 3 agents you may see numbers of state the split")
     expect(eq).toMatch(/ · \d+ of \d+ agents/)  // covers the agents that state equivalents
     const none = await list({ scope: "everyone", by: "home", patch: (a) => ({ ...a,
       groups: a.groups.map((g) => ({ ...g, tokens: null, tokensAgents: 0, tokensEq: null, tokensEqAgents: 0, tokensEqRaw: null })) }) })

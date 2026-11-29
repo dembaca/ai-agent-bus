@@ -840,6 +840,7 @@
         "asksMayAnswer": 0,
         "tokens": null,
         "tokensAgents": 0,
+        "tokensSeen": 1,
         "tokensEq": null,
         "tokensEqAgents": 0,
         "tokensEqRaw": null
@@ -862,6 +863,7 @@
         "asksMayAnswer": 0,
         "tokens": null,
         "tokensAgents": 0,
+        "tokensSeen": 1,
         "tokensEq": null,
         "tokensEqAgents": 0,
         "tokensEqRaw": null
@@ -882,6 +884,7 @@
         "asksMayAnswer": 0,
         "tokens": null,
         "tokensAgents": 0,
+        "tokensSeen": 1,
         "tokensEq": null,
         "tokensEqAgents": 0,
         "tokensEqRaw": null

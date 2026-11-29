@@ -494,6 +494,7 @@ def test_agent_rows_state_the_day_in_input_token_equivalents() -> None:
                         own=f.own("dembaca"), own_or_trusted=f.own_or_trusted("dembaca"))
     group = doc["groups"][0]
     assert group["tokensEq"] == 370 and group["tokensEqAgents"] == 1
+    assert group["tokensSeen"] == 1  # B is another owner's: never counted, nor summed
     assert group["tokensEqRaw"] == 840  # the raw tokens of exactly the agent counted in tokensEq
     nothing = groups.groups(f.cards("dembaca"), [], [{"agent": A, "tok24h": {"all": 5}, "tok24hEq": None}],
                             by="none", scope="everyone", own=f.own("dembaca"),

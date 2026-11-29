@@ -6274,7 +6274,8 @@ operator may see numbers of (own or trusted, point 15) and that state a
 count, says how many that are (`tokensAgents` of `total`), and is null (n/a),
 never 0, when none of them states a count. The list shows the same in
 input-token equivalents as the stats page counts them (`tokensEq` over
-`tokensEqAgents` agents, the raw sum of exactly those in `tokensEqRaw`; "6 of
+`tokensEqAgents` agents, the raw sum of exactly those in `tokensEqRaw`, "n of"
+`tokensSeen`, the group's agents the operator may see numbers of; "6 of
 7 agents" only when that leaves agents out); with no agent that states the
 split it shows the raw sum, marked "raw". The panel's ask tiles count over all open
 asks in view (`glance.asks`: for you, may answer, open), whoever owns the

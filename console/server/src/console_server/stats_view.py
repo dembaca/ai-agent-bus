@@ -28,7 +28,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable, Collection
 
-from mattermost_ai_agent_bus import stats
+from mattermost_ai_agent_bus import overhead, stats
 from mattermost_ai_agent_bus.natsbus import agent_ok, parse_ack
 
 log = logging.getLogger(__name__)
@@ -368,11 +368,11 @@ def _eq_total(lines: list[dict[str, Any]]) -> int | float | None:
     """The last day's tokens in input-token equivalents, as the stats page's "tokens by
     category" sums them (``stats.split_summary``, its ``eq``, the weights of ``stats._eq``).
     The same parts as ``_tok`` count (``tok.all`` non-empty), and the number is set only when
-    every one of them carries the split (``tok.m`` is the method this reader knows); a part
+    every one of them carries the split (``tok.m`` is ``overhead.METHOD``, the method this reader knows); a part
     without it, or no counted part, gives None: n/a, never 0 and never a partial number. A
     part that breaks the arithmetic gives n/a, as ``_safe`` has it."""
     parts = _counted(lines)
-    if not parts or any(line["tok"].get("m") != 1 for line in parts):
+    if not parts or any(line["tok"].get("m") != overhead.METHOD for line in parts):
         return None
     split = _safe(stats.split_summary, parts)
     try:
