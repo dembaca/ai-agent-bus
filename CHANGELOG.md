@@ -7,6 +7,15 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **The signed records from the bridge: plan B gate 6, part 1** (#244, RT-6.25 step 8,
+  RT-6.26 step 8, RT-6.31 step 2). With `CB_RECORDS_URL` set, the MCP server reads a
+  home's ask mode, mandate and debug records from the bridge
+  (`…/register/v1/modes|mandates|debug/<channel id>`), parsed as the release notice parses
+  the setting, with no Authorization header, so a session without a Mattermost bot reads
+  them too; verified as before against the pinned keys. A setting the release notice
+  refuses (plain http to a host that is not loopback, credentials, a query) reads none,
+  never the registrar's. The texts and `bus_info` (`from: bridge`) say the bridge when
+  the kept record was read there; the `source` values stay. Unset, nothing changes; the attestations stay the registrar's.
 - **The hook API, status and heartbeat without a Mattermost token: plan B piece 14c-2b**
   (#244, RT-6.17, RT-6.18 step 13, RT-6.6 step 13, RT-6.2 step 9, ADR-014). A session
   that decided to run without a bot and has its NATS name is served by the hook API
