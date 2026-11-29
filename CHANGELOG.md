@@ -100,8 +100,10 @@ Rollout, in this order (the lab first, the cutover checklist's steps c and d):
    record (`GET /register/v1/crowns/<channel id>`) answers 503 `not known yet` only
    until it has read the claims (#389, #393).
 4. **The lab switched on and tested** (the cutover checklist's steps c and d): the
-   directory import, every plan B piece on in every home's directory record (`authd
-   dir planb`), and the smoke test for Claude Code, OpenCode and pi, under corral too.
+   directory import; before any channel is switched, the lobby's directory record
+   (`ch.agents`) lists every owner's `sub` in `members` and is not public (the import
+   marks an open Mattermost channel public; the rule after this release is #423); every
+   plan B piece on in every home's directory record (`authd dir planb`), and the smoke test for Claude Code, OpenCode and pi, under corral too.
 5. **The registrar's release record frozen** at 0.105.0, before the tag, so no old host
    copy's self-update (`--auto`, at a session's end) installs 0.106.0; then the integration branch
    merged into main and the tag signed (the cutover checklist's step e). A host still
