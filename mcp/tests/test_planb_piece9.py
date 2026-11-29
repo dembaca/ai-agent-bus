@@ -21,6 +21,7 @@ import pytest
 from fakes import BOT, WORK, FakeBus, FakeRegistrar
 from test_crown_nats import CROWN, HOME, NAME_A, NAME_ME, TAG, World, claimant
 from test_natsbus import FakeLogin, Rig
+from test_natsbus import until as wait_until
 
 from mattermost_ai_agent_bus import a2a, lease, natsbus
 from mattermost_ai_agent_bus.model import StatusMark
@@ -308,11 +309,15 @@ async def test_an_early_presence_carries_the_shown_status(rig: Rig) -> None:
 
     sub = await rig.admin.subscribe(f"presence.*.{bus.name}", cb=seen)
     await rig.admin.flush()
+    # Ready first: connected and the presence replay read (its own echo came back), so the
+    # start-up is over before the early presence is asked for; a deadline, never a sleep.
+    await wait_until(lambda: bus.connected and bus.synced, 10, "the bus connected and synced")
     try:
         until = int(time.time()) + 600
         bus.shown_source = lambda: {"home": "home", "emoji": WORKING, "text": "working · ~home", "until": until}
         bus.presence_soon()
-        body = await asyncio.wait_for(got.get(), 5)
+        # Well below the 30 s heartbeat: what comes is the early presence, not the next beat.
+        body = await asyncio.wait_for(got.get(), 15)
         assert body["status"] == "online"
         assert body["shown"] == {"home": "home", "emoji": WORKING, "text": "working · ~home", "until": until}
     finally:
