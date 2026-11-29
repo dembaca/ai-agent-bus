@@ -28,7 +28,6 @@ import logging
 import os
 import re
 import stat
-import sys
 import tempfile
 import time
 from collections.abc import Callable, Mapping
@@ -76,66 +75,16 @@ class SessionInfo:
             {"CB_MM_BOT_USERNAME": self.username, "MM_REG_BOT_NAME": self.name})
 
 
-# The state directory the host process chose for its session (RT-6.18): set,
-# this process is the host side of a keyless corral session.
-_hosted_dir: Path | None = None
-
-
-def use_hosted_dir(path: Path) -> Path:
-    """Make ``path`` this process's state directory for good (RT-6.18).
-
-    The host process of a keyless session keeps its per-bot files there, never
-    in a directory the sandbox names: HOME and XDG_STATE_HOME of the session
-    are the agent's. Created 0700; refused unless it is a real directory of
-    this user that nobody else may write.
-    """
-    global _hosted_dir
-    if not path.is_absolute():
-        raise ValueError(f"not an absolute path: {path}")
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    ensure_private_dir(path.parent)
-    try:
-        path.mkdir(mode=0o700)
-    except FileExistsError:
-        pass
-    ensure_private_dir(path)
-    _hosted_dir = path
-    return path
-
-
-def hosted() -> bool:
-    """This process is the host side of a keyless session (RT-6.18)."""
-    return _hosted_dir is not None
-
-
-# A transcript larger than this is not read at all (RT-6.18, RT-6.9).
+# A transcript larger than this is not read at all (RT-6.9).
 TRANSCRIPT_MAX = 64 << 20
 
 
-def claude_projects() -> str:
-    """The real path of ~/.claude/projects, where Claude Code keeps transcripts."""
-    return os.path.realpath(Path.home() / ".claude" / "projects")
-
-
-def _fd_path(fd: int) -> str | None:
-    """The path an open fd really names, or None where it cannot be told."""
-    try:
-        if sys.platform == "darwin":
-            buf = fcntl.fcntl(fd, getattr(fcntl, "F_GETPATH", 50), bytes(1024))
-            return os.fsdecode(buf.split(b"\0", 1)[0]) or None
-        return os.readlink(f"/proc/self/fd/{fd}")
-    except (OSError, ValueError):
-        return None
-
-
 def read_transcript(path: str | os.PathLike[str]) -> str | None:
-    """A transcript's text, or None when it may not or cannot be read (RT-6.18).
+    """A transcript's text, or None when it may not or cannot be read (RT-6.9).
 
     The path came from the agent's side. Never through a symlink in its last
     part, never a FIFO or device (opened non-blocking, a regular file only),
-    nothing over TRANSCRIPT_MAX. In the host process of a keyless session the
-    opened file must still lie under the host's ~/.claude/projects/: a
-    directory swapped for a symlink after a path check is caught here.
+    nothing over TRANSCRIPT_MAX.
     """
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -145,10 +94,6 @@ def read_transcript(path: str | os.PathLike[str]) -> str | None:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_size > TRANSCRIPT_MAX:
             return None
-        if hosted():
-            real = _fd_path(fd)
-            if not real or not real.startswith(claude_projects() + os.sep):
-                return None
         chunks: list[bytes] = []
         size = 0
         while size <= TRANSCRIPT_MAX:
@@ -167,30 +112,14 @@ def read_transcript(path: str | os.PathLike[str]) -> str | None:
 
 
 def state_dir() -> Path:
-    if _hosted_dir is not None:
-        return _hosted_dir
     return host_state_dir()
 
 
 def host_state_dir() -> Path:
     """The host's state directory, shared by every server of this user: the
-    session files, and the release check's release.env (RT-6.30). For the host
-    process of a keyless session the one preStart chose, its own state
-    directory being `<it>/hosted/<key>` (RT-6.18)."""
-    if _hosted_dir is not None:
-        return _hosted_dir.parent.parent
+    session files and the endpoint files."""
     base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
     return Path(base) / "mm-agent-bus"
-
-
-def corral_session_file() -> Path | None:
-    """The corral session file of this host process: `<host state dir>/<key>.env`, beside its
-    own state directory `<host state dir>/hosted/<key>/`, the 0600 file preStart wrote and
-    postEnd and mm-agent-sweep.sh read (RT-6.18). Never in a sandbox: the host's state
-    directory. None outside a keyless session's host process."""
-    if _hosted_dir is None:
-        return None
-    return _hosted_dir.parent.parent / f"{_hosted_dir.name}.env"
 
 
 # The workspace the client named in roots/list, when the environment names none.
@@ -207,10 +136,6 @@ def workspace() -> tuple[str, str]:
     directory (cwd; OpenCode starts its servers there). Resolved, so a shell
     that walks up from its real directory meets the same name. Must match
     mm_bus_file in bin/mm-agent-lib.sh (RT-6.17 step 2)."""
-    if _hosted_dir is not None:
-        # The sandbox's directory, from the relay's handshake: a name only,
-        # never resolved, opened or entered on the host (RT-6.18).
-        return os.path.normpath(os.environ.get("CLAUDE_PROJECT_DIR") or "/"), "hosted"
     for var in WORKSPACE_VARS:
         value = config.env(var).strip()
         if value:
@@ -232,7 +157,7 @@ def unkeyed() -> str:
     """The directory the endpoint file is not keyed on, or '': without a
     session id the working directory or the client's root, when it is / or
     the home directory (or above it). A variable that names it is taken."""
-    if session_id() or _hosted_dir is not None:
+    if session_id():
         return ""
     path, source = workspace()
     return path if source in ("cwd", "roots") and too_broad(path) else ""
@@ -280,11 +205,7 @@ def ensure_private_dir(path: Path) -> None:
 def _state_parent(path: Path) -> Path:
     d = path.parent
     d.mkdir(parents=True, exist_ok=True, mode=0o700)
-    # The host process keeps its files where the host hook chose: nothing from
-    # a sandbox may redirect them (RT-6.18). Elsewhere the state dir is the
-    # user's own and may be a symlink (a dotfiles setup).
-    if hosted() and os.path.islink(d):
-        raise OSError(errno.ELOOP, "state directory is a symlink", str(d))
+    # The state dir is the user's own and may be a symlink (a dotfiles setup).
     if os.path.islink(path):
         raise OSError(errno.ELOOP, "state file is a symlink", str(path))
     return d
@@ -311,7 +232,7 @@ def write_private(path: Path, text: str) -> None:
 def append_private(path: Path, text: str, create: bool = True) -> None:
     """Append to a state file, 0600, never through a symlink (O_NOFOLLOW). With `create=False`
     a file that is not there is not created (FileNotFoundError): a file another process removed
-    must not come back holding only this text (nobot.record_token)."""
+    must not come back holding only this text."""
     _state_parent(path)
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | (os.O_CREAT if create else 0) | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "a") as fh:
@@ -1264,9 +1185,9 @@ def keep_sec() -> float:
 
 
 def keyed_on_workspace() -> bool:
-    """No session id, no keyless session, and a workspace below the home
-    directory: the file is this workspace's (RT-6.17 step 2)."""
-    return not session_id() and not hosted() and not unkeyed()
+    """No session id and a workspace below the home directory: the file is
+    this workspace's (RT-6.17 step 2)."""
+    return not session_id() and not unkeyed()
 
 
 def ended_at(data: Mapping[str, str]) -> float | None:

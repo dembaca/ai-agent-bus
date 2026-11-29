@@ -5,6 +5,30 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+### Breaking
+
+- **corral's host process goes: plan B piece 14d, the MCP server's part** (#244, built
+  on `cutover/plan-b` for the cutover release; RT-6.18 step 15, RT-6.30, RT-6.32,
+  RT-6.34). The MCP server has no host process (`--host`), no relay
+  (`CB_BUS_MCP_ENDPOINT`), no login channel (`login_relay.py`, `login.start_relayed`),
+  no registration by the host process and no keeping of a host-handed bot, and no
+  self-update (`selfupdate.py`); `entry.py` runs the stdio server in the sandbox as
+  without corral, with its own NATS login, and decides at its start whether the session
+  needs a bot (no `session_start` call needed: nobody makes one in a corral session). The release notice comes from the bridge's
+  signed record alone (`CB_RECORDS_URL`): the server no longer reads the host check's
+  `release.env` or starts the check, so without the setting there is none. A guard: a
+  server that finds the old corral host hooks' settings (the relay's endpoint,
+  `CB_BUS_UNAVAILABLE`, or a bot token inside a corral sandbox, from old hooks or handed in
+  by hand) says so in one line on
+  stderr and in `bus_info`'s warning, with the fix (remove the `mm-bus` entries under
+  `preStart` and `postEnd` in `~/.config/corral/config.yml`), serves as without corral
+  and drops the inherited token unused; `--host` exits 1 with the same advice. A session
+  without a bot now publishes its last STATS part and says its BYE over NATS after SIGTERM,
+  SIGHUP or a parent gone too, as the host process did (bounded, 2 s). The MCP
+  instructions no longer speak of a host-held token or a host that kept the bus off
+  (the model-text hash changes for that). corral's hooks, the installer, the release
+  check and their tests go in the next step; nothing on a host is deleted.
+
 ### Added
 
 - **The flip's tests against a real nats-server, and `coord-run --no-bot`** (#244, plan B
@@ -282,7 +306,7 @@ before 0.5.0 are described in the git history.
   hook API's check of the OpenCode session moved into `hookapi.py`, and the no-relay
   warning is read from `hosted.py` only in the host process. The cutover release
   deletes `hosted.py`; `hosted.main` still works and hands all but `--host` to the new
-  entry. The console script's name is unchanged.
+  entry (until #365 removes it, see Breaking). The console script's name is unchanged.
 
 - **The login approval at this machine only once a session holds no bot** (#198, RT-6.34,
   ADR-014 item 14; plan B piece 14c-3). With a bot, nothing changes: the approval still

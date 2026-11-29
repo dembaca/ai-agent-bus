@@ -4,7 +4,7 @@ Registering a bot, taking over the bot of a server that ended, and ending it
 are no chat operations (port.py): they go to the registrar with
 MM_REG_SECRET, or with the bot's own token to remove it, before a chat
 session exists and after it ended. RegistrationPort names what the entry
-points (server.py, hosted.py) drive of it, so that no bus-logic module can
+point (server.py) drives of it, so that no bus-logic module can
 create or remove a bot. client.MattermostAdapter implements it; in this phase the same object holds the chat port, since a
 new bot's token and the chat caches change together (RT-6.1, RT-6.10,
 RT-6.18).
@@ -87,12 +87,6 @@ class RegistrationPort(Protocol):
     def adopt_sync(self) -> SessionInfo | None:
         """Take over the bot of the server that ended (RT-6.10), while its
         token is still accepted; None when there is none."""
-        ...
-
-    def keep_sync(self) -> str:
-        """Leave the bot to the host session hooks (RT-6.18 step 9): offline
-        only (the chat's presence, the one chat write here). Best effort,
-        never raises; the outcome for the log."""
         ...
 
     def shutdown_sync(self) -> str:

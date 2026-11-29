@@ -85,8 +85,10 @@ The MCP server is required in every runtime: the shell scripts an agent runs
 no token ([arc42 §6.17](docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 There is no shell-only agent mode since 0.40.0.
 
-The skill keys off `CB_BUS_MCP_ENDPOINT` or `CB_MM_BOT_TOKEN`: when either is already set,
-a session exists and the agent must not start or stop one.
+The skill keys off `CB_MM_BOT_TOKEN`: when it is already set (outside a corral
+sandbox), a session exists and the agent must not start or stop one. The old corral
+host hooks' `CB_BUS_MCP_ENDPOINT` only earns a warning since the host side went
+([RT-6.18 step 15](docs/arc42/06-runtime-view.md#618-keyless-host-managed-session)).
 
 Host hooks register a bot only for sessions with `CB_MM_PROJECT_CHANNEL` set (then
 always), or with `MM_REGISTER=always`; a quick question elsewhere stays off the bus.
@@ -175,7 +177,7 @@ start when an old name is set without its new name, so rename yours now.
 | `MM_REG_SECRET` | Registration credential: an enrollment token (bound bot) or the shared secret (unbound), see [Registrar](#registrar) — in the MCP server's environment only (a reference in its config, never a literal in a committed file); absent under host-managed sessions, by design |
 | `MM_REG_SECRET_GOPASS`, `MM_REG_SECRET_CMD` | Where the registration secret comes from instead of `MM_REG_SECRET`: a gopass path (the corral host hooks; the pi extension) or, for the pi extension, any command that prints it; the pi extension hands the server only the command, which pi runs for that server alone ([adapters/pi.md](adapters/pi.md)) |
 | `CB_WORKSPACE` | The workspace an MCP server outside Claude Code is keyed on (Cursor: `${workspaceFolder}`); default: the client's MCP roots, else the server's working directory ([arc42 §6.17](docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)) |
-| `CB_MM_BOT_TOKEN` | Bot token (old names `MM_BOT_TOKEN` and `MATTERMOST_TOKEN`: every one set must agree); **set ⇒ session already managed** (not in a corral session: there it stays on the host) |
+| `CB_MM_BOT_TOKEN` | Bot token (old names `MM_BOT_TOKEN` and `MATTERMOST_TOKEN`: every one set must agree); **set ⇒ session already managed** (not in a corral sandbox: there the server drops it, RT-6.18 step 15) |
 | `CB_BUS_MCP_ENDPOINT`, `CB_BUS_ENDPOINT`, `CB_BUS_KEY` | Set by corral's `preStart`: the session's MCP server on the host and its key; **set ⇒ session already managed** ([arc42 §6.18](docs/arc42/06-runtime-view.md#618-keyless-host-managed-session)) |
 | `CB_MM_TEAM` / `CB_MM_TEAM_ID` | Team name / resolved id |
 | `CB_MM_CHANNEL` / `CB_MM_CHANNEL_ID` | Default channel name / resolved id |
