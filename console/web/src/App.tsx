@@ -154,6 +154,19 @@ export function App({ api }: { api: ConsoleApi }) {
     const timer = setInterval(loadNotices, 30_000)
     return () => { clearInterval(timer) }
   }, [loadNotices])
+  // The owner's "Seen" (RT-6.34): taken off the list at once, then read again; a refusal is
+  // said and the next read shows the notice again.
+  const seeNotice = useCallback(async (id: string) => {
+    try {
+      await api.confirmNotice(id)
+      setNotices((was) => was.filter((n) => n.id !== id))
+    } catch (error: unknown) {
+      fail("Seen", error)
+      throw error
+    } finally {
+      void loadNotices()
+    }
+  }, [api, fail, loadNotices])
   // The per-agent numbers (#201, `GET /v1/agent-stats`): rows of own or
   // trusted agents only, read every 30 s like the asks; null until the first
   // answer, so a cell says "not read yet" rather than "another owner's".
@@ -370,7 +383,7 @@ export function App({ api }: { api: ConsoleApi }) {
                   selected={agent?.name ?? null} theme={theme} onOpenAgent={openAgent} onFail={fail} />
               </div>
             )}
-            {view === "asks" && <Notices notices={notices} />}
+            {view === "asks" && <Notices notices={notices} onSeen={seeNotice} />}
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}
               onThread={(row) => setThreadAsk(row.id)} />}
             {view === "stats" && <Stats api={api} onFail={fail} range={prefs.range} onRange={(range) => setPrefs({ range })} />}
