@@ -8,7 +8,10 @@ import (
 	"time"
 )
 
-// MaxCandidates caps the candidates a crown record lists (RT-6.38 step 11).
+// MaxCandidates caps the candidates a crown record lists (RT-6.38 step 11). It
+// equals core.MaxCrownCandidates (a test pins it) and the MCP server's
+// attest.CROWN_MAX_CANDIDATES. A longer list is cut, never paged: a reader
+// that would need what was cut names no holder (fails closed).
 const MaxCandidates = 16
 
 // CrownWindow is how young a holder's presence must be: the MCP server's
@@ -40,15 +43,16 @@ var ErrHomeUnresolved = errors.New("a home's channel id is not resolved yet")
 // Candidate is one qualified claimant of a home's crown.
 type Candidate struct {
 	Name  string    // its NATS name
-	Owner string    // its owner anchor from its presence subject, decoded; "" for none
+	Owner string    // its owner anchor from its presence subject, decoded; "" for none or one that is no anchor
 	Since time.Time // its claim time (its latest claim)
 }
 
 // Crown is one home's crown as the bridge's view has it: the candidates in the
 // RT-6.38 order, at most MaxCandidates, Truncated when more qualified. The
-// bridge does not pick the holder: the owner rule (lease.standing) depends on
-// the reading session's trust, so each session takes the first candidate that
-// stands for it. No candidate: nobody.
+// bridge does not pick the holder: the home's standing rule (lease.standing)
+// depends on the reading session's trust, so each session applies that rule to
+// the whole list itself (the owner's decision of 2026-11-29). No candidate:
+// nobody.
 type Crown struct {
 	Home       string // the home's channel name, lower case
 	Candidates []Candidate
@@ -176,7 +180,9 @@ func (v *CrownView) Of(ctx context.Context, channelID string) (Crown, bool, erro
 		}
 		for _, k := range q {
 			cand := Candidate{Name: k.Name, Since: k.At}
-			if info, ok := v.Presence.Get(k.Name); ok {
+			// An owner that is no anchor by the login service's rule is none: a
+			// reader refuses a record with one, which would hide every candidate.
+			if info, ok := v.Presence.Get(k.Name); ok && attestAnchorRE.MatchString(OwnerAnchor(info.Owner)) {
 				cand.Owner = OwnerAnchor(info.Owner)
 			}
 			c.Candidates = append(c.Candidates, cand)

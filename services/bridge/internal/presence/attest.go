@@ -14,7 +14,9 @@ import (
 const MaxTrusted = 32
 
 var (
-	// attestAnchorRE is the login service's anchor.
+	// attestAnchorRE is the login service's anchor. It must stay equal to the
+	// MCP server's natsbus.OWNER_RE and attest._ANCHOR, which parse the crown
+	// record's candidate owners (the widest is in bridge-crown.jws).
 	attestAnchorRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 	// attestNameRE is a human's name as the login service reads it.
 	attestNameRE = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)

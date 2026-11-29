@@ -564,6 +564,21 @@ func TestTheLimiterForgetsQuietKeys(t *testing.T) {
 	}
 }
 
+// The widest NATS name and owner anchor token the rules allow: 128 and 64
+// characters ("~" in the token is "." in the anchor).
+var (
+	wideName  = "Z" + strings.Repeat("y_-", 42) + "x"
+	wideOwner = "9" + strings.Repeat("~a_-", 15) + "zzz"
+)
+
+// The crown record's cap is one number on both sides of the bridge (and the
+// MCP server's attest.CROWN_MAX_CANDIDATES).
+func TestTheCrownCapsAgree(t *testing.T) {
+	if presence.MaxCandidates != core.MaxCrownCandidates || core.MaxCrownCandidates != 16 {
+		t.Fatalf("presence %d, core %d", presence.MaxCandidates, core.MaxCrownCandidates)
+	}
+}
+
 // updateRecordFixtures rewrites the MCP checker's fixtures from this test, the
 // one way they change; without it the committed files are the contract.
 var updateRecordFixtures = flag.Bool("update-record-fixtures", false, "rewrite mcp/tests/testdata/bridge-*.jws")
@@ -586,18 +601,23 @@ func TestTheBridgeRecordsAreTheMCPFixtures(t *testing.T) {
 		t.Fatalf("debug: %s", txt)
 	}
 	// The crown record (RT-6.38 step 11): a foreign owner's agent with the
-	// earliest claim, then a peer's, both listed with their owners.
+	// earliest claim, then a peer's, both listed with their owners, then the
+	// widest name and owner anchor the rules allow (they must stay equal on
+	// both sides: presence nameRE and attestAnchorRE, attest._NATS_NAME and
+	// attest._ANCHOR).
 	claims := &presence.Claims{Clock: func() time.Time { return now }}
 	claims.Begin()
 	claims.Observed("home", "agent-x", 3, now.Add(-2*time.Hour))
 	claims.Observed("home", "agent-a", 5, now.Add(-time.Hour))
+	claims.Observed("home", wideName, 6, now.Add(-time.Minute))
 	claims.Seed(now)
 	claims.Commit()
 	snap := presence.New()
 	snap.Clock = func() time.Time { return now }
 	snap.Observed("agent-x", "carol", "", presence.Online, now.Add(-5*time.Second))
 	snap.Observed("agent-a", "andreas~dembach", "", presence.Online, now.Add(-5*time.Second))
-	for _, n := range []string{"agent-x", "agent-a"} {
+	snap.Observed(wideName, wideOwner, "", presence.Online, now.Add(-5*time.Second))
+	for _, n := range []string{"agent-x", "agent-a", wideName} {
 		snap.ObservedMember("home", n, now.Add(-time.Hour), 1)
 	}
 	snap.MarkMembersRead()

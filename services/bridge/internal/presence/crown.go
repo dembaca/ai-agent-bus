@@ -22,6 +22,10 @@ const ClaimKeep = 24 * time.Hour
 // answered: its permission DMs go out under the bridge bot, but a name that is
 // no Mattermost username never has a bot of its own, so its header line is
 // refused for good (header.Writer.Possible).
+//
+// It must stay equal to the MCP server's natsbus.AGENT_RE and attest._NATS_NAME,
+// which parse the crown record's candidate names (the fixture
+// mcp/tests/testdata/bridge-crown.jws carries the widest name).
 var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
 // ClaimSubject splits presence.crown.<channel>.<name>, a crown claim
@@ -213,8 +217,9 @@ type Claimant struct {
 // a claim younger than ClaimKeep, a fresh presence (younger than window, not
 // offline, not bye) and, with member set, a member of channel; ordered by
 // (claim time, stream sequence, name). nil before the claims were read. The
-// crown record signs this list (RT-6.38 step 11); each session takes the first
-// one that stands for it.
+// crown record signs this list (RT-6.38 step 11); a reading session applies the
+// home's own standing rule (lease.standing) to it with its own trust, which
+// looks at every candidate, not only the first that stands.
 func (c *Claims) Qualified(channel string, p PresenceOf, window time.Duration,
 	member func(channel, name string) bool) []Claimant {
 	if !c.Read() {

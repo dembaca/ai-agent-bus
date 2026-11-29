@@ -71,7 +71,7 @@ DEBUG_TYP = "mm-agent-debug+jwt"
 # refused as a wrong typ (#390 point 6).
 CROWN_TYP = "mm-agent-crown2+jwt"
 CROWN_LIFE_SEC = 120
-CROWN_MAX_CANDIDATES = 16
+CROWN_MAX_CANDIDATES = 16  # the bridge's presence.MaxCandidates and core.MaxCrownCandidates
 # The registrar's signed release record (RT-6.32, ADR-011 phase 3): the
 # release keys it offers and the version hosts update themselves to: a fixed
 # v<x.y.z>, or RELEASE_LATEST, the newest release tag the host's release check
@@ -99,6 +99,9 @@ _SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
 _HANDLE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _ID = re.compile(r"[a-z0-9]{26}")  # a Mattermost id
 _HOME_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")  # a home's name, lower case (natsbus.CHANNEL_RE)
+# The crown record's candidates (#390 point 6) pass these two: they must stay equal to the
+# bridge's presence nameRE and attestAnchorRE (services/bridge/internal/presence), or a record
+# with a name or owner one side allows is refused whole; bridge-crown.jws carries the widest.
 _NATS_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")  # an agent's NATS name (natsbus.AGENT_RE)
 _ANCHOR = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")  # an owner anchor (natsbus.OWNER_RE)
 
@@ -437,7 +440,7 @@ class CrownRecord:
     `channel_id` (`home`, its name, lower case) over NATS: the qualified claimants in the
     RT-6.38 order (claim time, stream sequence, name), at most CROWN_MAX_CANDIDATES,
     `truncated` when more qualified; none: nobody. The bridge applies no owner rule: the
-    reader takes the first candidate that is a peer for it (mandate._nats_holder)."""
+    reader applies the home's own (lease.standing) with its own trust (mandate._record_holder)."""
 
     channel_id: str
     home: str

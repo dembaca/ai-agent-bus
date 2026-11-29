@@ -86,10 +86,12 @@ before 0.5.0 are described in the git history.
   `truncated` beyond, each with its NATS name, owner anchor and claim time, an empty list for
   nobody; 503 `not known yet` before it has read the claims), and its mandate record names the
   home (`home_name`). Where records only hold, a mandate for another home's crown takes the
-  record's first candidate that passes the session's own peer and owner check (#390 point 6:
-  a foreign agent with the earliest claim no longer blocks it), read from `CB_RECORDS_URL`
-  only and kept 30 s: only that name's posts over NATS are mandated; no record, a refused or
-  stale one, a 503, an empty list or no peer in it mean no holder, and `bus_info` says which. The release
+  holder that home's own standing rule elects over the record's candidates, applied with the
+  session's own trust (#390 point 6, the owner's decision of 2026-11-29), read from
+  `CB_RECORDS_URL` only and kept 30 s: only that name's posts over NATS are mandated, after
+  the session's own peer and owner check; no record, a refused or stale one, a 503, an empty
+  list, a foreign owner circle among the candidates or a cut list the rule would need in full
+  mean no holder, and `bus_info` says which. The release
   entry needs the line `Needs: bridge user with the crown consumer right of the example
   config, wherever CB_BRIDGE_COMMANDS_LISTEN_ADDR is set.` (an Unreleased entry may not carry
   a `Needs:` line).

@@ -113,6 +113,16 @@ func TestTheCrownViewDecodesTheOwnerAnchor(t *testing.T) {
 			t.Errorf("token %q: %+v %v, want owner %q", token, got, err, want)
 		}
 	}
+	// An owner token that is no anchor by the login service's rule is none.
+	c := readClaims(map[string]time.Duration{"agent-a": time.Hour})
+	snap := New()
+	snap.Clock = func() time.Time { return t0 }
+	snap.Observed("agent-a", "Upper~Case", "", Online, t0)
+	snap.ObservedMember("home", "agent-a", t0, 1)
+	snap.MarkMembersRead()
+	if got, _, _ := crownView(c, snap).Of(context.Background(), idHome); got.Holder() != "agent-a" || got.Candidates[0].Owner != "" {
+		t.Errorf("no anchor: %+v", got)
+	}
 	if OwnerAnchor("a~b") != "a.b" || OwnerAnchor("-") != "" || OwnerAnchor("") != "" {
 		t.Fatal("OwnerAnchor")
 	}

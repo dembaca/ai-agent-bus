@@ -4734,12 +4734,14 @@ which each piece reads for itself.
        RT-6.38 step 11) names no holder but the ordered list of candidates
        (claim time, stream sequence, name; at most 16, `truncated` beyond),
        each with its owner anchor, under a new type `mm-agent-crown2+jwt`,
-       and the reading session takes the first candidate that is a peer for
-       it (RT-6.26 step 10). Decided on 2026-11-29 (#390 point 6) on the
-       advice of the coordinator, the owner may overrule: the owner rule
-       (`lease.standing`) depends on the reading session's own trust list,
-       so a holder the bridge picked could be a foreign member with the
-       earliest claim and block a mandate for that home's crown, and a
+       and the reading session applies the home's own standing rule
+       (`lease.standing`) to that list with its own trust (RT-6.26 step 10).
+       The owner's decision A of 2026-11-29 (#390 point 6, ask
+       n1:ai-agent-bus-dev:2588): the reader mirrors the home's rule rather
+       than taking its first peer, so a foreign owner circle among the
+       candidates means no holder there as in the home itself. The bridge
+       signs the list because the rule depends on the reading session's own
+       trust list: a holder the bridge picked could not apply it, and a
        second copy of the rule in the bridge would drift from the MCP
        server's.
   10. **Permission prompts by DM to the responsible human** (RT-6.13), and
