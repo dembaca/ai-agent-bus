@@ -311,8 +311,9 @@ carried.
 ## Over NATS: a person's answer from the operator console
 
 Built in the MCP server (`natsbus.decode_console_answer`, `natsbus.ask_card_sha256`,
-`NatsPort._on_console_answer`); the login service's publish right and consumer filter
-and the console's endpoint are built apart
+`NatsPort._on_console_answer`) and in the login service (the publish right and the
+consumer filter, #410); the bridge's note under the ask's Mattermost copy and the
+console's answer endpoint are still to come
 ([arc42 §6.11 step 8](arc42/06-runtime-view.md#611-asking-a-human),
 [§6.42 step 14](arc42/06-runtime-view.md#642-peoples-posts-onto-nats), #285).
 A person answers an agent's open ask over NATS from the console under their own
