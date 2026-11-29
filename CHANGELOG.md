@@ -44,6 +44,14 @@ before 0.5.0 are described in the git history.
 
 ### Changed
 
+- **A home's id without a Mattermost bot comes from the channel record: plan B gate 6,
+  PR 2a** (#244, RT-6.22 step 7, RT-6.2 step 1). In a session that runs without a bot,
+  `get_channel_id` answers the session's own homes from the channel record
+  (`NatsPort.resolve`), as `get_channel` already did, instead of asking Mattermost: the
+  home's id at the inbox's connect, and with it `wait_for_events`, `attach`, `get_file`,
+  the hook API's pending, files and turn-end routes and the shell listener. Any other
+  name, or another team, is not found, without a Mattermost call. Inert with a bot, and
+  no session decides to run without one until plan B piece 14c-2c.
 - **The MCP server's entry point leaves `hosted.py`: plan B piece 14d, first part**
   (#244, the keyless session RT-6.18; internal, no change of behaviour). The console
   script `mattermost-ai-agent-bus-mcp` and `python -m mattermost_ai_agent_bus` now start
