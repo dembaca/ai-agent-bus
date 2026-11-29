@@ -20,10 +20,10 @@ before 0.5.0 are described in the git history.
   green, or asserts the exact calls it still reaches today, each naming the gate
   or piece that removes them: a landing gate fails exactly its rows, a new site
   fails its row at once, and the positive checks run in every row. Guard tests
-  keep the rows in step with the tools, routes and clients. On main 7e5a3aad the
-  open rows are gate 3's unseen file id, gate 6's pinned-post and home-id
-  resolutions and gate 7's STATS read; #342's served hook API and NATS BYE took
-  the piece 14c-2b and gate 4 rows off.
+  keep the rows in step with the tools, routes and clients. On main 533edb94 the
+  open rows are gate 3's unseen file id and gate 6's pinned-post and home-id
+  resolutions; #342's served hook API and NATS BYE took the piece 14c-2b and gate 4
+  rows off, #350's pointer to the console's stats page the gate 7 rows.
 
 - **The console's graph as a strip on the Agents page** (#353, RT-6.43 step 12, ADR-015;
   the owner's design note of 2026-11-28, which partly reverses the graph's removal by

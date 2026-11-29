@@ -771,8 +771,10 @@ async def _(a: Audit) -> None:
 
 @row("stats_report")
 async def _(a: Audit) -> None:
+    """Gate 7 (#350): without a bot the tool reads no STATS and points to the console's
+    stats page."""
     out = json.loads(await server.stats_report())
-    assert "cannot read" in out.get("refused", "")
+    assert "console's stats page" in out.get("refused", "")
 
 
 @row("channel_ok")
@@ -825,10 +827,10 @@ async def _(a: Audit) -> None:
 
 @row("hook_stats_lines")
 async def _(a: Audit) -> None:
-    """The route serves without a token (#342) and still reads the STATS channel itself;
-    gate 7 replaces the read with a pointer to the console's stats page."""
+    """The route serves without a token (#342); since gate 7 (#350) it reads no STATS and
+    answers 410 with a pointer to the console's stats page."""
     r = await a.call("GET", "/v1/stats-lines")
-    assert r.status_code == 502 and "cannot read" in r.json()["error"]
+    assert r.status_code == 410 and "console's stats page" in r.json()["error"]
 
 
 @row("hook_posts")
@@ -1004,13 +1006,11 @@ async def _(a: Audit) -> None:
 
 @row("shell_stats")
 async def _(a: Audit) -> None:
-    """#342 serves the route, so the report reads the STATS channel through the server;
-    gate 7 replaces the read with a pointer to the console's stats page, and the
-    script stops falling back to its token check."""
+    """#342 serves the route; since gate 7 (#350) its 410 sends the report to the console's
+    stats page, and the script no longer falls back to its token check."""
     out = await asyncio.to_thread(a.shell, "mm-agent-stats.sh", ["report", "--json"])
-    assert out.returncode == 1 and b"CB_MM_BOT_TOKEN is required" in out.stderr, (
-        out.stderr
-    )
+    assert out.returncode == 1 and b"console's stats page" in out.stderr, out.stderr
+    assert b"CB_MM_BOT_TOKEN is required" not in out.stderr, out.stderr
 
 
 @row("shell_statusline")
@@ -1025,7 +1025,8 @@ async def _(a: Audit) -> None:
 # the gate or piece that removes them. A landing gate fails exactly its rows (the attempts
 # differ), a new site fails its row at once, and the positive checks run in every row.
 # #342 took the users/me reads, the BYE (over NATS, ownpost.bye) and the hook API's serving
-# off the list; the home's channel-id resolution and the mandate's pinned posts remain.
+# off the list, #350 (gate 7) the STATS reads; the home's channel-id resolution and the
+# mandate's pinned posts remain.
 _HOME_ID = (
     "gate 6: the home's own channel id still resolves over Mattermost - "
     "watched_channel_ids' get_channel_id of the home (homes.py:27)"
@@ -1047,23 +1048,11 @@ KNOWN: dict[str, tuple[str, tuple[str, ...]]] = {
         "the gate-5 backfill reads are gone (#342: the unread rows come from NATS)",
         ("get_channel_id", "pinned_posts"),
     ),
-    "stats_report": (
-        "gate 7: the STATS read still runs before the refusal (stats.read_lines "
-        "-> join_channel); decided: no STATS read at all, the console's stats "
-        "page replaces it",
-        ("join_channel",),
-    ),
     # the hook API (served without a token since #342)
     "hook_pending": (
         "gate 6: the route serves, and the unread counts still resolve the watched "
         "channels over Mattermost (homes.py:27)",
         ("get_channel_id",),
-    ),
-    "hook_stats_lines": (
-        "gate 7: the route serves and still reads the STATS channel itself "
-        "(stats.read_lines -> join_channel); it answers with a pointer to the "
-        "console's stats page instead",
-        ("join_channel",),
     ),
     "hook_files": (
         "gate 6: the route serves, and the upload's channel check still resolves "
@@ -1080,12 +1069,6 @@ KNOWN: dict[str, tuple[str, tuple[str, ...]]] = {
         "gate 6: the listen window's pending count resolves the watched channels "
         "over Mattermost through the served route (homes.py:27)",
         ("get_channel_id",),
-    ),
-    "shell_stats": (
-        "gate 7: the report reads the STATS channel through the served route "
-        "(stats.read_lines -> join_channel), whose failure sends the script back "
-        "to its token check; it points to the console instead",
-        ("join_channel",),
     ),
 }
 
