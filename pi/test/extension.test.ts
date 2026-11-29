@@ -52,7 +52,7 @@ const answerWake = (body: any) => {
 const nowSec = () => Math.floor(Date.now() / 1000)
 // The calls of a test besides the session's own: the long poll and the instructions a run
 // asks for while they are missing (RT-6.27 step 1, #153).
-const rest = () => calls.filter((c) => !c.path.startsWith("/v1/wake") && c.path !== "/v1/instructions" && c.path !== "/v1/login")
+const rest = () => calls.filter((c) => !c.path.startsWith("/v1/wake") && c.path !== "/v1/instructions" && c.path.split("?")[0] !== "/v1/login")
   .map((c) => c.method + " " + c.path)
 const wakes = () => calls.filter((c) => c.path.startsWith("/v1/wake"))
 const bodies = (path: string) => calls.filter((c) => c.path === path).map((c) => c.body)
@@ -938,6 +938,27 @@ test("RT-6.34: the waiting login approval reaches the TUI once, without a token 
   assert.doesNotMatch(line, /token|seed/i)
   await until(() => calls.some((c) => c.method === "POST" && c.path === "/v1/login/shown"), "the shown mark")
   answers["/v1/login"] = undefined
+})
+
+test("RT-6.34: the theft warning reaches the TUI at the start and at a turn end, marked shown", async () => {
+  const warning = "Bus warning: Login of your agent agent-b: its host key was used from two networks in turn"
+  answers["/v1/login"] = { theft: warning, theft_keys: ["0123456789abcdef"] }
+  const f = await started()
+  await until(() => f.box.notes.includes(warning), "the start's warning")
+  await until(() => calls.some((c) => c.method === "POST" && c.path === "/v1/notice/shown" &&
+                                      JSON.stringify(c.body) === '{"keys":["0123456789abcdef"]}'), "the shown mark")
+  assert.ok(calls.some((c) => c.path === "/v1/login?start=1"), "every live warning at a start")
+  answers["/v1/login"] = undefined
+  const notes = f.box.notes.length
+  await f.emit("input", { text: "go on", source: "interactive" })
+  await f.emit("agent_start")
+  answers["/v1/turn-end"] = { action: "idle", theft: warning, theft_keys: ["0123456789abcdef"] }
+  calls = []
+  f.box.idle = true
+  await f.emit("agent_settled", { aborted: false })
+  await until(() => f.box.notes.slice(notes).includes(warning), "the turn end's warning")
+  await until(() => calls.some((c) => c.method === "POST" && c.path === "/v1/notice/shown"), "the turn end's mark")
+  answers["/v1/turn-end"] = undefined
 })
 
 test("RT-6.34: a grant that starts after the session start reaches the TUI at the turn end (#198)", async () => {
