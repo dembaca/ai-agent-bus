@@ -296,6 +296,8 @@ class Bridge:
         await self._send(agent, body, *answer)
 
     def _default(self, payload: dict[str, Any]) -> Any:
+        if payload.get("op") == "copy":  # the file kind: a post's files attached (#411)
+            return {"post_id": "c" * 26, "attached": [FILE_ID], "refused": [], "pending": False}
         if payload.get("op") in ("put", "get"):  # the file kind: an upload or a fetch
             data = self.data
             if payload["op"] == "put":
@@ -525,7 +527,7 @@ async def switched(
                     "people": True,
                     "iat": now,
                     "exp": now + 3600,
-                    "pieces": [6],
+                    "pieces": [6, 8],  # asks, and files (#411: a post with files)
                 }
             ).encode(),
         )
@@ -735,6 +737,26 @@ async def _(a: Audit) -> None:
 async def _(a: Audit) -> None:
     out = json.loads(await server.attach_text(name="note.txt", text="the audit"))
     assert out["file_id"] == FILE_ID
+    puts = [p for k, p in a.bridge.asked if k == "file" and p.get("op") == "put"]
+    assert puts and puts[-1]["channel"] == HOME  # the bridge uploads, with the agent's bridge bot
+
+
+@row("post_with_files")
+async def _(a: Audit) -> None:
+    """#411 (RT-6.33 step 5): the post carrying an upload goes over NATS naming the file, and
+    the bridge attaches it to its copy (the file request's `copy` op); no Mattermost post, so no
+    registrar bot is needed. A reply under it carries a file the same way."""
+    fid = json.loads(await server.attach_text(name="note.txt", text="the audit"))["file_id"]
+    out = json.loads(await server.post_message(message="`RESULT` · the audit row", files=[fid]))
+    assert out["files_attached"] == [FILE_ID] and out["mm_post_id"] == "c" * 26, out
+    copies = [p for k, p in a.bridge.asked if k == "file" and p.get("op") == "copy"]
+    assert copies and copies[-1]["channel"] == HOME
+    assert copies[-1]["seq"] == int(out["id"].rsplit(":", 1)[1])
+    attach._pending.clear()  # the bridge answers every upload with the same id
+    fid = json.loads(await server.attach_text(name="note.txt", text="the audit"))["file_id"]
+    reply = json.loads(await server.reply_in_thread(root_id=out["id"], message="`ACK` · more",
+                                                    files=[fid]))
+    assert reply["root_id"] == out["id"] and reply["files_attached"] == [FILE_ID], reply
 
 
 @row("ask_human")
@@ -966,6 +988,10 @@ async def _(a: Audit) -> None:
         raw=b"the audit",
     )
     assert r.status_code == 200 and r.json()["file_id"] == FILE_ID, r.text
+    # the shell's post with the upload (mm-agent-post.sh --file): over NATS, the bridge attaches
+    r = await a.call("POST", "/v1/post", body={"message": "`RESULT` · the audit row",
+                                               "kind": "RESULT", "files": [FILE_ID]})
+    assert r.status_code == 200 and r.json()["files_attached"] == [FILE_ID], r.text
 
 
 @row("hook_turn_end")
@@ -1120,8 +1146,8 @@ async def test_the_start_s_own_users_me_read(audit: Any) -> None:
 # --- the guards: every tool, route and shell client has a row ---------------------------------------
 
 # Rows that are sites, not one tool/route/client: the exit work, the unknown file id, the
-# attach to a DM and the hand-over of an event.
-SITES = frozenset({"exit", "get_file_unknown_id", "attach_to_dm", "hand_over"})
+# attach to a DM, the hand-over of an event and a post with files (#411).
+SITES = frozenset({"exit", "get_file_unknown_id", "attach_to_dm", "hand_over", "post_with_files"})
 
 
 def _tool_rows() -> set[str]:
