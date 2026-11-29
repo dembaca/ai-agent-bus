@@ -15,5 +15,5 @@ stage 1, **reading only**:
   answered) and serves the API of ADR-015 point 10
   (`/v1/fleet` streamed over SSE, `/v1/me`, `/v1/asks`, `/v1/graph` (the graph strip of the list's scope, #353), `/v1/groups` (the
   agents list's groups and the panel's numbers, counted on the server, #283),
-  `/v1/stats`, `/v1/agent-stats` (own or trusted agents only), `/v1/threads/<id>`), plus the built browser app. A card
+  `/v1/stats`, `/v1/agent-stats` (own or trusted agents only), `/v1/notices` (the theft notices about the operator's own login key, RT-6.34), `/v1/threads/<id>`), plus the built browser app. A card
   names its `home` and its `guests` (#147).

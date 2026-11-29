@@ -229,6 +229,12 @@ class View:
         login name; n/a until that record came."""
         return self.fleet.asks(self.anchor())
 
+    def notices(self) -> list[dict[str, Any]]:
+        """`/v1/notices`: the login service's theft notices about the operator's own anchor
+        (RT-6.34, the ADR-015 addition), by the anchor of the login's own record; none before
+        it came."""
+        return self.fleet.notices(self.anchor())
+
     def agent_stats(self) -> list[dict[str, Any]]:
         """`/v1/agent-stats`: the per-agent rows of this session's STATS lines, only of
         the agents whose attestation names the operator's anchor as owner or trusted
