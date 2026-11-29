@@ -127,7 +127,8 @@ describe("the agents list (#283)", () => {
 
   it("says one quiet home, never 1 quiet homes (#367)", async () => {
     const { cards } = await fleet()
-    const one = cards.map((c, i) => (i === 0 ? { ...c, state: "offline" as const, home: "~quiet-0" }
+    // no open ask stated either: a card's unlisted ask keeps its group awake (#367)
+    const one = cards.map((c, i) => (i === 0 ? { ...c, state: "offline" as const, home: "~quiet-0", openAsks: 0 }
       : { ...c, home: "~awake" }))
     const html = await list({ cards: one, asks: [], scope: "everyone" })
     expect(html).toMatch(/>1 quiet home<|1<!-- --> quiet <!-- -->home</)

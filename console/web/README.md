@@ -57,11 +57,12 @@ image.
     before). In Everyone the groups start folded except those that need you,
     and, grouped by home, repo or owner, groups with nobody reachable and no
     open ask fold into one row named by the grouping ("22 quiet homes", "22
-    quiet repos", "22 quiet owners", "1 quiet home"). While the pointer is over
-    the list or it has the focus, groups and rows keep the order and the folds
-    the data gave them when drawn (an ask that opens moves its group up only
-    when the pointer leaves), so a click never hits a row that moved under it;
-    a fold, the grouping or a search applies at once (#367). The harness shows
+    quiet repos", "22 quiet owners", "1 quiet home"). While a mouse or pen is
+    over the list, or the keys moved the focus into it, groups and rows keep the
+    order and the folds the data gave them when drawn (an ask that opens moves
+    its group up only when the pointer leaves), so a click never hits a row that
+    moved under it; a focus a click leaves on a row holds nothing, a finger
+    never holds, and a fold, the grouping or a search applies at once (#367). The harness shows
     once: a model the agent wrote as "Claude Code · Opus 5.5" is shown without
     the doubled harness. A search over home, agent and person shows
     its hits unfolded and leaves the remembered folds alone; clearing it brings
@@ -121,14 +122,16 @@ image.
     threads of its open asks.
   - **The number beside Asks** counts the listed open asks and, per agent,
     those its card states beyond them: an ask over NATS has no Mattermost id,
-    so the ask record counts it only in `more` and the list cannot show it; the
-    Asks view says how many (#367). An ask's card texts and the decision's
+    so the ask record counts it only in `more` and the list cannot show it, and
+    a record not yet read shows none; the Asks view says how many are not
+    listed, and the groups and the panel count the same way (#367). An ask's card texts and the decision's
     wording show an agent's markdown as its text, as a thread's posts do:
     rendered as text, never as HTML (#367).
   - **The stream's state** is "error" only when the browser gave the stream up
     and the session does not answer either; a session that answers was refused
-    only the stream (four per session) and opens it again, 5 s later and then
-    up to a minute apart, "reconnecting" meanwhile (#367).
+    only the stream (four per session) and opens it again, about 5 s later and
+    then up to a minute apart (each wait jittered by ±20 %), "reconnecting"
+    meanwhile (#367).
 
 The app talks to the console server same-origin, as its login needs the
 cookie: `VITE_CB_CONSOLE_API` is the API base path (`""` to serve the API beside

@@ -649,6 +649,31 @@ def test_the_panels_ask_tiles_count_over_the_whole_view() -> None:
     assert dem["mine"]["total"] == 1 and dem["flock"]["total"] == 2
 
 
+def test_the_open_asks_count_what_the_cards_state_beyond_the_list() -> None:
+    """#367: an ask over NATS has no Mattermost id, so the ask record counts it only in
+    `more` and `/v1/asks` has no row; the agent's card still states it. A group's
+    `asksOpen` and the panel's `open` add, per agent, the card's open asks beyond its rows
+    (the browser's top bar counts alike); "for you" and "may answer" stay the listed
+    ones, as an unlisted ask names no human."""
+    from console_server import groups
+
+    def card(name: str, home: str, asks: int | None) -> dict:
+        return {"name": name, "home": home, "project": "", "for": "dembaca",
+                "state": "online", "openAsks": asks}
+    cards = [card("a", "dev", 2), card("b", "dev", None), card("c", "ops", 1)]
+    asks = [{"by": "a", "end": "open", "for_me": True, "may_answer": True},
+            {"by": "a", "end": "answered", "for_me": False, "may_answer": True}]
+    got = groups.groups(cards, asks, [], by="home", scope="everyone", own={"a"},
+                        own_or_trusted={"a"})
+    by_key = {g["key"]: g for g in got["groups"]}
+    # a: 1 listed, its card states 2 → 1 unlisted; b states none; c: 1, none listed
+    assert (by_key["dev"]["asksOpen"], by_key["ops"]["asksOpen"]) == (2, 1)
+    assert got["glance"]["asks"] == {"forYou": 1, "mayAnswer": 0, "open": 3}
+    assert got["glance"]["flock"]["asksOpen"] == 3 and got["glance"]["mine"]["asksOpen"] == 2
+    # a card that states fewer than are listed takes nothing away
+    assert groups.unlisted([card("a", "dev", 0)], asks[:1]) == 0
+
+
 def test_groups_without_an_anchor_count_nothing_as_mine_or_for_you() -> None:
     f = fleet_with()
     doc = _groups(f, None, "owner", "mine")

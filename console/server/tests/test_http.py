@@ -247,6 +247,46 @@ async def test_a_fleet_stream_counts_per_session() -> None:
         await c.stop()
 
 
+async def test_a_stream_gone_before_its_first_event_frees_its_slot(monkeypatch) -> None:
+    """#367, the review of #372: a browser gone before the head or the first event (a
+    reset, a drain past its deadline) ends the stream with its teardown, so the session
+    never keeps counting a stream that is gone and never gets a 429 for good."""
+    from console_server import httpd
+
+    settings = config.Settings(public_url="http://127.0.0.1:8747",
+                               issuer="http://127.0.0.1:8747/kc",
+                               client_id="console", operator_group="operators",
+                               nats_url="")
+    c = Console(settings)
+    c.endpoints = auth.Endpoints(issuer=settings.issuer,
+                                 authorization="http://127.0.0.1:8747/kc/auth",
+                                 token="http://127.0.0.1:8747/kc/token",
+                                 jwks="http://127.0.0.1:8747/kc/certs")
+
+    async def fake_discover(issuer: str) -> auth.Endpoints:
+        return c.endpoints  # type: ignore[return-value]
+    await c.start(discover=fake_discover)
+    try:
+        token = c.sessions.issue(auth.Operator(username="dembaca", display="d",
+                                               groups=("operators",)), 3600)
+        tried = []
+
+        async def reset(writer: asyncio.StreamWriter, events: list) -> None:
+            tried.append(sum(c._streams.values()))  # the stream was counted
+            raise ConnectionResetError
+        monkeypatch.setattr(httpd, "write_event", reset)
+        for _ in range(5):  # more than the cap: a leak would answer 429 by the fifth
+            reader, writer = await asyncio.open_connection("127.0.0.1", c._http.bound_port)
+            writer.write(f"GET /v1/fleet HTTP/1.1\r\nHost: x\r\n"
+                         f"Cookie: choirbus_session={token}\r\n\r\n".encode())
+            await asyncio.wait_for(reader.read(), 5.0)  # the server closes it
+            writer.close()
+        assert tried == [1, 1, 1, 1, 1]
+        assert sum(c._streams.values()) == 0 and token not in c._streams
+    finally:
+        await c.stop()
+
+
 async def test_unknown_route_is_not_found(console: Console) -> None:
     status, _headers, _body = await get(console, "/nowhere")
     assert status == 404

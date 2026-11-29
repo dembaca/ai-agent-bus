@@ -43,6 +43,18 @@ def _counts(cards: list[dict[str, Any]]) -> dict[str, int]:
     return out
 
 
+def unlisted(cards: list[dict[str, Any]], open_asks: list[dict[str, Any]]) -> int:
+    """The open asks the cards state beyond the listed ones (#367): per agent its card's
+    `openAsks` (its presence's word, RT-6.37) above its rows of `/v1/asks`. An ask over
+    NATS has no Mattermost id, so the agent's ask record counts it only in `more` and it
+    has no row; a record not yet read has none either. The same count as the browser's
+    top bar (`openAskCount`), so the badge and the panel never disagree."""
+    listed: dict[str, int] = {}
+    for ask in open_asks:
+        listed[ask["by"]] = listed.get(ask["by"], 0) + 1
+    return sum(max(0, (c.get("openAsks") or 0) - listed.get(c["name"], 0)) for c in cards)
+
+
 def _numbers(cards: list[dict[str, Any]], open_asks: list[dict[str, Any]],
              tokens: Mapping[str, int | None], seen: Collection[str]) -> dict[str, Any]:
     states = _counts(cards)
@@ -54,7 +66,8 @@ def _numbers(cards: list[dict[str, Any]], open_asks: list[dict[str, Any]],
         "states": states,
         "reachable": len(cards) - states["offline"],
         "working": states["working"],
-        "asksOpen": len(mine),
+        # the listed ones and those the group's cards state beyond them (#367)
+        "asksOpen": len(mine) + unlisted(cards, mine),
         "asksForYou": sum(1 for a in mine if a.get("for_me") is True),
         "asksMayAnswer": sum(1 for a in mine if a.get("may_answer") is True),
         # the sum of the agents the operator may see numbers of and that state a token count;
@@ -65,15 +78,18 @@ def _numbers(cards: list[dict[str, Any]], open_asks: list[dict[str, Any]],
     }
 
 
-def _glance_asks(open_asks: list[dict[str, Any]]) -> dict[str, int]:
+def _glance_asks(open_asks: list[dict[str, Any]],
+                 cards: list[dict[str, Any]]) -> dict[str, int]:
     """The panel's ask tiles, whoever owns the asking agent: `forYou` the open asks that ask
     the operator, `mayAnswer` the open asks to another human by agents that trust the
-    operator (as owner or trusted), `open` all open asks in view (the small number)."""
+    operator (as owner or trusted), `open` all open asks in view (the small number), the
+    unlisted ones the cards state included (#367; they name no human, so neither of the
+    first two counts them)."""
     return {
         "forYou": sum(1 for a in open_asks if a.get("for_me") is True),
         "mayAnswer": sum(1 for a in open_asks
                          if a.get("may_answer") is True and a.get("for_me") is not True),
-        "open": len(open_asks),
+        "open": len(open_asks) + unlisted(cards, open_asks),
     }
 
 
@@ -130,4 +146,4 @@ def groups(cards: list[dict[str, Any]], asks: list[dict[str, Any]],
     return {"by": by, "scope": scope, "groups": out,
             "glance": {"mine": _numbers(mine_cards, open_asks, tokens, seen),
                        "flock": _numbers(cards, open_asks, tokens, seen),
-                       "asks": _glance_asks(open_asks)}}
+                       "asks": _glance_asks(open_asks, cards)}}

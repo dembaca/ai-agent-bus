@@ -104,13 +104,15 @@ before 0.5.0 are described in the git history.
     stream whose browser had gone only at its next write (15 to 30 s), so it still
     counted against the four streams per session and the next page's stream got a 429,
     which the browser does not retry. A stream now ends as soon as its connection
-    closes; a stream the browser gives up while the session answers is opened again
-    (5 s, then up to a minute apart, "reconnecting" meanwhile), and a late probe no
-    longer turns a stream that came back into "error".
+    closes, also before its first event; a stream the browser gives up while the
+    session answers is opened again (about 5 s, then up to a minute apart, jittered,
+    "reconnecting" meanwhile), and a late probe no longer turns a stream that came
+    back into "error".
   - The number beside Asks no longer says 0 while an agent waits on an ask over NATS:
     the ask record counts such an ask only in `more`, so `/v1/asks` has no row for it.
-    The number adds, per agent, the open asks its card states beyond its rows; the Asks
-    view says how many are not listed.
+    The number adds, per agent, the open asks its card states beyond its rows, and so
+    do a group's open asks and the panel's (`/v1/groups`); the Asks view says how many
+    are not listed (asked over NATS or not yet in the record).
   - The drawer no longer says "no per-agent numbers for agents of other owners" for the
     operator's own agent: `/v1/agent-stats` gave no row to an own agent without a
     `STATS` part in its 7 days (a session sends its first after a day of session time
@@ -121,7 +123,8 @@ before 0.5.0 are described in the git history.
     "No per-agent numbers for agents of other owners. Rows are of own or trusted agents
     running now: one has its numbers from its first STATS part on, and loses its row
     when it goes offline."
-  - The agents list keeps its order while the pointer is over it or it has the focus:
+  - The agents list keeps its order while a mouse or pen is over it or the keys moved
+    the focus into it (a focus a click leaves on a row holds nothing):
     a group that an opened or closed ask moved up, unfolded or woke from the quiet row
     moves when the pointer leaves, so a click no longer hits the agent that moved under
     it. A fold, the grouping or a search applies at once.

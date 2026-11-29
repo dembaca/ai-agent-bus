@@ -835,7 +835,7 @@
         },
         "reachable": 1,
         "working": 0,
-        "asksOpen": 0,
+        "asksOpen": 1,
         "asksForYou": 0,
         "asksMayAnswer": 0,
         "tokens": null,
@@ -854,7 +854,7 @@
         },
         "reachable": 1,
         "working": 0,
-        "asksOpen": 0,
+        "asksOpen": 1,
         "asksForYou": 0,
         "asksMayAnswer": 0,
         "tokens": null,
@@ -871,7 +871,7 @@
         },
         "reachable": 1,
         "working": 0,
-        "asksOpen": 0,
+        "asksOpen": 1,
         "asksForYou": 0,
         "asksMayAnswer": 0,
         "tokens": null,
@@ -880,7 +880,7 @@
       "asks": {
         "forYou": 0,
         "mayAnswer": 0,
-        "open": 0
+        "open": 1
       }
     }
   }

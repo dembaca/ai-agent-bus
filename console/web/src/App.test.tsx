@@ -1,9 +1,17 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
-import { App } from "./App"
+import { App, jittered } from "./App"
 import { mockApi } from "./api/mock"
 import { busWord, plainText } from "./ui/Detail"
 import { TopBar } from "./ui/TopBar"
+
+describe("a refused stream's wait (#367)", () => {
+  it("is spread over ±20 %, so tabs refused together come back apart", () => {
+    expect([0, 0.5, 0.999999].map((r) => jittered(5_000, r))).toEqual([4_000, 5_000, 6_000])
+    const waits = Array.from({ length: 50 }, () => jittered(60_000))
+    expect(waits.every((w) => w >= 48_000 && w <= 72_000)).toBe(true)
+  })
+})
 
 describe("the shell", () => {
   it("renders the top bar with three views, the Agents first as the start page, and the footer (#283)", () => {

@@ -54,24 +54,31 @@ export function harnessAndModel(card: Pick<AgentCard, "harness" | "model">): str
 /** The open asks the top bar counts (#367): the listed ones (`GET /v1/asks`,
  * open or past 24 h) and, per agent, the open asks its card states beyond them.
  * An ask over NATS has no Mattermost id, so the agent's ask record counts it only
- * in `more` and the list cannot show it (RT-6.43 step 5); its card still counts
- * it, so the badge never says 0 while an agent waits. `unlisted` says how many
- * of `open` the list does not show. */
+ * in `more` and the list cannot show it (RT-6.43 step 5), and a record not read
+ * yet shows none; its card still counts it, so the badge never says 0 while an
+ * agent waits. `unlisted` says how many of `open` the list does not show. The
+ * groups and the panel (`GET /v1/groups`) count the same way. */
 export function openAskCount(asks: readonly Ask[], cards: readonly AgentCard[]):
     { open: number; forMe: number; unlisted: number } {
   const listed = asks.filter(isOpen)
-  const by = new Map<string, number>()
-  for (const a of listed) by.set(a.by, (by.get(a.by) ?? 0) + 1)
-  const unlisted = cards.reduce(
-    (n, c) => n + Math.max(0, (c.openAsks ?? 0) - (by.get(c.name) ?? 0)), 0)
+  const unlisted = unlistedAsks(listed, cards)
   return { open: listed.length + unlisted, forMe: listed.filter((a) => a.forMe === true).length,
            unlisted }
 }
 
+/** Per agent, the open asks its card states beyond its listed `open` ones: the
+ * server's `groups.unlisted`, so the badge, the groups and the panel count alike. */
+export function unlistedAsks(open: readonly Ask[], cards: readonly AgentCard[]): number {
+  const by = new Map<string, number>()
+  for (const a of open) by.set(a.by, (by.get(a.by) ?? 0) + 1)
+  return cards.reduce((n, c) => n + Math.max(0, (c.openAsks ?? 0) - (by.get(c.name) ?? 0)), 0)
+}
+
 /** The order a list shows while it is held (#367): `was`, the order last drawn,
  * without the keys gone, and the new keys after it in their live order. A list
- * holds its order while the pointer is over it or it has the focus, so a row
- * never moves under the cursor; the live order comes back when it leaves. */
+ * holds its order while a mouse or pen is over it or the keys moved the focus
+ * into it (`hold`), so a row never moves under the cursor; the live order comes
+ * back when it leaves. */
 export function heldOrder(live: readonly string[], was: readonly string[]): string[] {
   const now = new Set(live)
   const kept = was.filter((k) => now.has(k))
@@ -128,4 +135,38 @@ export function openAsksFirst(asks: readonly Ask[]): Ask[] {
     Number(b.forMe === true) - Number(a.forMe === true) ||
     Number(b.mayAnswer === true) - Number(a.mayAnswer === true) ||
     a.at - b.at)
+}
+
+/** What holds the agents list's order (#367): a mouse or pen over it (a finger
+ * hovers nothing: touch never holds), and a focus the keys moved into it. A
+ * focus a click left on a row holds nothing, so the order comes back as soon as
+ * the pointer leaves, though nothing moves the focus off the row. */
+export interface Hold { pointer: boolean; keys: boolean }
+export type HoldEvent =
+  | { type: "enter" } | { type: "leave" }
+  | { type: "focus"; keys: boolean } | { type: "blur" }
+
+export const NOT_HELD: Hold = { pointer: false, keys: false }
+
+export function hold(state: Hold, event: HoldEvent): Hold {
+  switch (event.type) {
+    case "enter": return state.pointer ? state : { ...state, pointer: true }
+    case "leave": return state.pointer ? { ...state, pointer: false } : state
+    case "focus": return state.keys === event.keys ? state : { ...state, keys: event.keys }
+    case "blur": return state.keys ? { ...state, keys: false } : state
+  }
+}
+
+export const isHeld = (state: Hold): boolean => state.pointer || state.keys
+
+/** Whether a focus came from the keys: never right after a pointer press in the
+ * list; else `:focus-visible`, which the browser sets for keyboard focus (a
+ * browser that does not know it: the keys, as nothing was pressed). */
+export function keyboardFocus(el: Pick<Element, "matches"> | null, pressed: boolean): boolean {
+  if (pressed || el === null) return false
+  try {
+    return el.matches(":focus-visible")
+  } catch {
+    return true
+  }
 }

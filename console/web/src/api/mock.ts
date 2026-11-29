@@ -7,6 +7,7 @@
 //
 // The operator of this console is "dembaca" (Ask.forMe / mayAnswer are
 // relative to that name).
+import { unlistedAsks } from "../ui/agents"
 import type {
   Activity, ActivityBar,
   AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, Group, GroupBy, GroupNumbers,
@@ -394,7 +395,7 @@ function numbers(members: AgentCard[], open: Ask[], rows: AgentStatsRow[], mine:
   const sums = rows.filter((r) => seen.includes(r.agent) && names.has(r.agent) && r.tok24h?.all != null)
   return {
     total: members.length, states, reachable: members.length - states.offline, working: states.working,
-    asksOpen: its.length, asksForYou: its.filter((a) => a.forMe === true).length,
+    asksOpen: its.length + unlistedAsks(its, members), asksForYou: its.filter((a) => a.forMe === true).length,
     asksMayAnswer: its.filter((a) => a.mayAnswer === true).length,
     tokens: sums.length ? sums.reduce((n, r) => n + (r.tok24h?.all ?? 0), 0) : null,
     tokensAgents: sums.length,
@@ -433,7 +434,7 @@ export function mockGroups(all: AgentCard[], asksNow: Ask[], rows: AgentStatsRow
     asks: {
       forYou: open.filter((a) => a.forMe === true).length,
       mayAnswer: open.filter((a) => a.mayAnswer === true && a.forMe !== true).length,
-      open: open.length,
+      open: open.length + unlistedAsks(open, all),
     },
   } }
 }

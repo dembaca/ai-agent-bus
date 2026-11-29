@@ -95,7 +95,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   // No operator anchor yet (RT-6.43 step 6): "for you" is n/a, never guessed from a name.
   const unmarked = rows.some((a) => a.forMe === null)
   const open = rows.filter((a) => a.end === "open" || a.end === "expired").length
-  // the open asks the agents' cards state beyond the list: asked over NATS (#367)
+  // the open asks the agents' cards state beyond the list (#367)
   const { unlisted } = openAskCount(asks, cards)
   return (
     <>
@@ -105,9 +105,9 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
           <span className="page-head__sub">
             {open} open · answering is disabled for now: answer in the chat; the console
             shows an ask until the agent ends it (ADR-015, until the human security review).
-            {unlisted > 0 && <> {unlisted} more {unlisted === 1 ? "ask" : "asks"} the agents
-              state {unlisted === 1 ? "is" : "are"} not listed: asked over NATS, an agent's ask record
-              names only asks posted on Mattermost.</>}
+            {unlisted > 0 && <> {unlisted} more open {unlisted === 1 ? "ask" : "asks"} the
+              agents state {unlisted === 1 ? "is" : "are"} not listed (asked over NATS or not yet
+              in the record).</>}
             {unmarked && <> "For you" is n/a until your own credential on the bus gives your anchor.</>}
           </span>
         </div>

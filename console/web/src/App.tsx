@@ -39,6 +39,12 @@ const SYNC_GIVE_UP_MS = 120_000
 const STREAM_RETRY_MS = 5_000
 const STREAM_RETRY_MAX_MS = 60_000
 
+/** A wait spread over ±20 % (#367): streams refused together do not come back
+ * together. `r` in [0, 1), Math.random by default. */
+export function jittered(ms: number, r: number = Math.random()): number {
+  return Math.round(ms * (0.8 + 0.4 * r))
+}
+
 export function App({ api }: { api: ConsoleApi }) {
   const [cards, setCards] = useState<AgentCard[]>([])
   const [asks, setAsks] = useState<Ask[]>([])
@@ -93,7 +99,15 @@ export function App({ api }: { api: ConsoleApi }) {
   const onState = useCallback((state: ConnState) => {
     connNow.current = state
     if (state !== "error") {
-      if (state === "live") streamWait.current = STREAM_RETRY_MS
+      if (state === "live") {
+        streamWait.current = STREAM_RETRY_MS
+        // live another way (the 503's sync retry): a reopen still pending would
+        // only close the stream that came back
+        if (streamTimer.current !== null) {
+          clearTimeout(streamTimer.current)
+          streamTimer.current = null
+        }
+      }
       setConn(state)
       return
     }
@@ -101,9 +115,10 @@ export function App({ api }: { api: ConsoleApi }) {
     // (http.ts sends the operator to the server's /login for it) or a 503
     // (syncing: the stream is opened again). A session that answers was
     // refused only the stream (#367: four per session, a 429; a proxy that
-    // cut it): it is opened again, 5 s later and then up to a minute apart,
-    // "reconnecting" meanwhile — never an "error" that stays. The probe's
-    // answer never overrides a state that came after it.
+    // cut it): it is opened again, about 5 s later and then up to a minute
+    // apart, each wait jittered so the tabs of one person do not come back
+    // in step, "reconnecting" meanwhile — never an "error" that stays. The
+    // probe's answer never overrides a state that came after it.
     api.me().then(() => {
       if (connNow.current !== "error") return
       setConn("reconnecting")
@@ -113,7 +128,7 @@ export function App({ api }: { api: ConsoleApi }) {
       streamTimer.current = setTimeout(() => {
         streamTimer.current = null
         setAttempt((n) => n + 1)
-      }, wait)
+      }, jittered(wait))
     }, (error: unknown) => {
       if (connNow.current === "error" && !syncing(error)) setConn("error")
     })

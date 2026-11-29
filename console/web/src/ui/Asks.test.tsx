@@ -175,7 +175,7 @@ describe("an ask's card as plain text (#367)", () => {
       pr: null, ctx: null, limits: null, version: "", openAsks: 2, asksForOperator: null, helloAt: 0,
       lastPostAt: null, helloPostId: "", tasks: [] }]
     const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[base]} cards={cards} onThread={() => {}} />)
-    expect(html).toMatch(/1 more ask the agents\s+state is not listed: asked over NATS/)
+    expect(html).toMatch(/1 more open ask the\s+agents state is not listed \(asked over NATS or not yet\s+in the record\)/)
   })
 })
 

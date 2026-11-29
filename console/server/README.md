@@ -126,7 +126,10 @@ The fleet stream allows four streams per session (a fifth answers 429) and
 ends a stream as soon as its connection closes, so a reload or a closed tab
 frees its place at once (#367). `/v1/agent-stats` has a row for each own or
 trusted agent, with `parts` 0 and every number n/a before its first STATS
-part (#367): no row is another owner's agent.
+part (#367): no row is another owner's agent. A group's `asksOpen` and the
+panel's `open` (`/v1/groups`) count, per agent, the open asks its card states
+beyond its listed ones too (asked over NATS or not yet in the record;
+`groups.unlisted`, #367), as the browser's top bar does.
 `/v1/groups?by=home|repo|owner|status|none&scope=mine|trusting|everyone`
 (#283, RT-6.43 step 11) counts what the agents list and its panel "At a
 glance" show: per group the agents' names, the state counts, the reachable and

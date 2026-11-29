@@ -1,11 +1,11 @@
 import type { AgentCard, AgentStatsRow, Ask, Group, GroupBy, GroupsAnswer, Scope } from "../api/types"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useReducer, useRef, useState } from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
 import { since } from "../clock"
 import { DEFAULT_PREFS, isFolded, type Prefs } from "../prefs"
 import {
-  NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, agentName, harnessAndModel, harnessLabel, heldOrder,
-  stateClass, tokenCount,
+  NOT_HELD, NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, agentName, harnessAndModel, harnessLabel, heldOrder,
+  hold, isHeld, keyboardFocus, stateClass, tokenCount,
 } from "./agents"
 import { CrownIcon, SearchIcon } from "./icons"
 import "./AgentList.css"
@@ -69,9 +69,10 @@ interface Drawn {
  * nothing over the cards). A group has a header that folds it; in "Everyone"
  * the groups start folded except those that need the operator, and groups with
  * nobody reachable and no open ask fold into one row. A row opens the agent's
- * drawer. While the pointer is over the list or it has the focus, the groups and
- * rows keep the order they had (an ask that opens moves its group up only when
- * the pointer leaves), so a click never hits the row that moved under it (#367).
+ * drawer. While a mouse or pen is over the list, or the keys moved the focus into
+ * it, the groups and rows keep the order they had (an ask that opens moves its
+ * group up only when the pointer leaves), so a click never hits the row that
+ * moved under it (#367; `hold` in agents.ts).
  * Read-only (ADR-015 stage 1). */
 export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_PREFS,
                             onPrefs, query, onQuery, selected = null, panelFolded = false,
@@ -97,11 +98,12 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
 }) {
   const byName = useMemo(() => new Map(cards.map((c) => [c.name, c])), [cards])
   const searching = query.trim() !== ""
-  // the order last drawn, held while the pointer is over the list or it has the focus
-  const [pointer, setPointer] = useState(false)
-  const [focus, setFocus] = useState(false)
+  // the order last drawn, held while a mouse or pen is over the list or the keys
+  // moved the focus into it (a focus a click left there holds nothing)
+  const [holding, onHold] = useReducer(hold, NOT_HELD)
+  const pressed = useRef(false)
   const drawn = useRef<Drawn>({ groups: [], rows: new Map(), needs: new Map(), asleep: new Map() })
-  const held = pointer || focus
+  const held = isHeld(holding)
   const [quietOpen, setQuietOpen] = useState(false)
   const waiting = useMemo(
     () => new Set(asks.filter((a) => a.forMe === true && a.end !== "answered").map((a) => a.by)), [asks])
@@ -185,9 +187,14 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
       </div>
 
       <section className="agents" aria-label="Agents"
-        onMouseEnter={() => setPointer(true)} onMouseLeave={() => setPointer(false)}
-        onFocus={() => setFocus(true)}
-        onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocus(false) }}>
+        onPointerEnter={(e) => { if (e.pointerType !== "touch") onHold({ type: "enter" }) }}
+        onPointerLeave={() => onHold({ type: "leave" })}
+        onPointerDown={() => { pressed.current = true }}
+        onPointerUp={() => { pressed.current = false }}
+        onFocus={(e) => onHold({ type: "focus", keys: keyboardFocus(e.target, pressed.current) })}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) onHold({ type: "blur" })
+        }}>
         {shown.map((s) => (
           <GroupBlock key={s.group.key} item={s} by={prefs.by} stats={stats} waiting={waiting}
             selected={selected} panelFolded={panelFolded}

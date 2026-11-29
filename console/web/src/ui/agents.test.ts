@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest"
 import type { AgentCard, AgentState, Ask } from "../api/types"
-import { agentName, askerName, harnessAndModel, heldOrder, openAskCount, openAsksFirst, tokenCount } from "./agents"
+import {
+  NOT_HELD, agentName, askerName, harnessAndModel, heldOrder, hold, isHeld, keyboardFocus, openAskCount,
+  openAsksFirst, tokenCount, type HoldEvent,
+} from "./agents"
 
 describe("tokenCount (#201)", () => {
   it("shortens for a dense cell and says n/a for null, never 0", () => {
@@ -111,5 +114,34 @@ describe("the list's order while it is held (#367)", () => {
     expect(heldOrder(["z", "a", "m"], ["a", "m", "z"])).toEqual(["a", "m", "z"])
     expect(heldOrder(["z", "new", "a"], ["a", "gone", "z"])).toEqual(["a", "z", "new"])
     expect(heldOrder(["b", "a"], [])).toEqual(["b", "a"])  // nothing drawn yet: the live order
+  })
+})
+
+describe("what holds the list (#367, the review of #372)", () => {
+  const run = (...events: HoldEvent[]) => events.reduce(hold, NOT_HELD)
+
+  it("releases when the pointer leaves after a click, though the row keeps the focus", () => {
+    const clicked = run({ type: "enter" }, { type: "focus", keys: false })
+    expect(isHeld(clicked)).toBe(true)  // still over the list
+    expect(isHeld(hold(clicked, { type: "leave" }))).toBe(false)
+  })
+
+  it("holds while the keys have the focus in it, the pointer gone or not, until it leaves", () => {
+    const keyed = run({ type: "focus", keys: true }, { type: "enter" }, { type: "leave" })
+    expect(isHeld(keyed)).toBe(true)
+    expect(isHeld(hold(keyed, { type: "blur" }))).toBe(false)
+    // a click after the keys: the focus is the pointer's now
+    expect(isHeld(run({ type: "focus", keys: true }, { type: "focus", keys: false }))).toBe(false)
+  })
+
+  it("takes a focus right after a press for the pointer's, else :focus-visible", () => {
+    const visible = { matches: (q: string) => q === ":focus-visible" }
+    const hidden = { matches: () => false }
+    const unknown = { matches: (): boolean => { throw new SyntaxError("unknown pseudo-class") } }
+    expect(keyboardFocus(visible, true)).toBe(false)
+    expect(keyboardFocus(visible, false)).toBe(true)
+    expect(keyboardFocus(hidden, false)).toBe(false)
+    expect(keyboardFocus(unknown, false)).toBe(true)
+    expect(keyboardFocus(null, false)).toBe(false)
   })
 })

@@ -191,9 +191,12 @@ class Httpd:
             except (json.JSONDecodeError, ValueError) as exc:
                 answer = Response.text(str(exc), 400)
             if isinstance(answer, SSE):
-                writer.write(answer.head())
-                await write_event(writer, [answer.first])
+                # the head and the first event inside the teardown's reach: a
+                # browser gone before them (a reset, a drain past DRAIN_SEC)
+                # must not leave its stream counted against the cap (#367)
                 try:
+                    writer.write(answer.head())
+                    await write_event(writer, [answer.first])
                     await stream_loop(writer, answer, reader)
                 finally:
                     if answer.teardown is not None:

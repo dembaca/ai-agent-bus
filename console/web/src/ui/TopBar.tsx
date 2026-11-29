@@ -30,7 +30,8 @@ export function TopBar({ view, setView, openAsks, forMe, unlisted = 0, conn, ope
   setView: (view: View) => void
   openAsks: number
   forMe: number
-  /** Of `openAsks`, those the asks list cannot show (an ask over NATS, #367). */
+  /** Of `openAsks`, those the asks list cannot show (asked over NATS, or not yet
+   * in the agent's ask record; #367). */
   unlisted?: number
   conn: ConnState
   operator: string
@@ -47,7 +48,9 @@ export function TopBar({ view, setView, openAsks, forMe, unlisted = 0, conn, ope
     watch.observe(el)
     return () => { watch.disconnect() }
   }, [])
-  const notListed = unlisted > 0 ? ` (${unlisted} not in the list: asked over NATS)` : ""
+  const notListed = unlisted > 0
+    ? `; ${unlisted} open ${unlisted === 1 ? "ask" : "asks"} not listed (asked over NATS or not yet in the record)`
+    : ""
   return (
     <header className="topbar" ref={bar}>
       <div className="topbar__inner">
