@@ -5,13 +5,6 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
-### Changed
-
-- **The console's "tokens today" in input-token equivalents** (RT-6.43 step 8, the owner's
-  decision of 2026-11-29). The agent row, the group row and the drawer show the equivalents,
-  as the stats page counts them, with the raw count in the tooltip; `GET /v1/agent-stats`
-  rows carry `tok24hEq` and `/v1/groups` `tokensEq`, null without the split, never 0.
-
 ### Added
 
 - **Gate 9 of the cutover checklist: the audit test of zero Mattermost calls**
@@ -104,6 +97,11 @@ before 0.5.0 are described in the git history.
   workspace tie's lock is never swept. Switch off: nothing differs.
 
 ### Changed
+
+- **The console's "tokens today" in input-token equivalents** (RT-6.43 step 8, the owner's
+  decision of 2026-11-29). The agent row, the group row and the drawer show the equivalents,
+  as the stats page counts them, with the raw count in the tooltip (an agent without the split shows its raw count marked "raw"); `GET /v1/agent-stats`
+  rows carry `tok24hEq` and `/v1/groups` `tokensEq`, null without the split, never 0.
 
 - **A resumed session states its model, task and branch again; the console shows version
   and context** (#352, RT-6.37 step 6). The MCP server keeps what the last `announce`

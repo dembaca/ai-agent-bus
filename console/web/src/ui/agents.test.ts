@@ -69,14 +69,14 @@ describe("the open asks on top", () => {
 
 describe("tokensToday: input-token equivalents, the raw count in the tooltip", () => {
   it("shows the equivalents and names the raw count", () => {
-    expect(tokensToday(92_100, 140_300)).toEqual({ text: "92.1k",
+    expect(tokensToday(92_100, 140_300)).toEqual({ text: "92.1k", raw: false,
       title: "92.1k input-token equivalents in the last 24 hours (raw: 140k tokens)" })
   })
   it("shows the raw count and says so when no equivalents are stated, n/a when neither", () => {
     const raw = tokensToday(null, 140_300)
     expect(raw?.text).toBe("140k")
     expect(raw?.title).toContain("raw tokens")
-    expect(raw?.title).toContain("no input-token equivalents")
+    expect(raw?.title).toContain("equivalents are n/a")
     expect(tokensToday(null, null)).toBeNull()
     expect(tokensToday(0, 0)?.text).toBe("0")
   })

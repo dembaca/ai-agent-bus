@@ -404,6 +404,7 @@ function numbers(members: AgentCard[], open: Ask[], rows: AgentStatsRow[], mine:
     tokensAgents: sums.length,
     tokensEq: eqs.length ? eqs.reduce((n, r) => n + (r.tok24hEq ?? 0), 0) : null,
     tokensEqAgents: eqs.length,
+    tokensEqRaw: eqs.length ? eqs.reduce((n, r) => n + (r.tok24h?.all ?? 0), 0) : null,
   }
 }
 

@@ -52,6 +52,9 @@ def _numbers(cards: list[dict[str, Any]], open_asks: list[dict[str, Any]],
     summed = [tokens[n] for n in names if n in seen and tokens.get(n) is not None]
     eq = tokens_eq or {}
     summed_eq = [eq[n] for n in names if n in seen and eq.get(n) is not None]
+    # the raw tokens of exactly those agents, so the two numbers cover the same ones
+    raw_eq = [tokens[n] for n in names if n in seen and eq.get(n) is not None
+              and tokens.get(n) is not None]
     return {
         "total": len(cards),
         "states": states,
@@ -69,6 +72,8 @@ def _numbers(cards: list[dict[str, Any]], open_asks: list[dict[str, Any]],
         # them; null when none does, never 0
         "tokensEq": sum(summed_eq) if summed_eq else None,
         "tokensEqAgents": len(summed_eq),
+        # the raw sum of exactly the agents counted in `tokensEq`; null when `tokensEq` is
+        "tokensEqRaw": sum(raw_eq) if summed_eq and raw_eq else None,  # type: ignore[arg-type]
     }
 
 

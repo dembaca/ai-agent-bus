@@ -130,8 +130,8 @@ trusted (so each scope widens the one before), "everyone" all. The panel's ask
 tiles are `glance.asks`: `forYou`, `mayAnswer` and `open`, counted over all open
 asks in view whoever owns the asking agent. The token sum covers only the
 agents the operator may see per-agent numbers of (own or trusted) that state a
-count and says how many (`tokensAgents` of `total`); null where none states a count. `tokensEq` and
-`tokensEqAgents` are the same in input-token equivalents, as the stats page counts them (null where no
+count and says how many (`tokensAgents` of `total`); null where none states a count. `tokensEq`,
+`tokensEqAgents` and `tokensEqRaw` (the raw sum of exactly those agents) are the same in input-token equivalents, as the stats page counts them (null where no
 agent states the split, never 0); the console shows these, the raw sum in the tooltip; without the anchor nothing is mine and
 no ask is for you. An unknown `by` or `scope` is a 400.
 `/v1/graph?scope=mine|trusting|everyone` (#353, RT-6.43 step 12; "mine" without

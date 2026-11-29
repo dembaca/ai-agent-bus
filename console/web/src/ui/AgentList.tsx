@@ -210,11 +210,13 @@ function GroupBlock({ item, by, stats, waiting, selected, panelFolded, onFold, o
   onOpenAgent: (card: AgentCard) => void
 }) {
   const { group: g, cards, folded } = item
-  const day = tokensToday(g.tokensEq, g.tokens)
+  const day = tokensToday(g.tokensEq, g.tokens, g.tokensEqRaw)
   const covered = g.tokensEq !== null ? g.tokensEqAgents : g.tokensAgents
-  const tokenTitle = `Tokens of the last 24 hours of the agents you may see numbers of (own or trusted), `
-    + `${g.tokensEq !== null ? "in input-token equivalents" : "raw, as no agent states the token split"}`
-    + `${g.tokens !== null && g.tokensEq !== null ? ` (raw: ${tokenCount(g.tokens)} tokens)` : ""}: ${covered} of ${g.total} agents`
+  const tokenTitle = day === null
+    ? "No agent you may see numbers of (own or trusted) states tokens today"
+    : g.tokensEq !== null
+      ? `${day.title} of the agents you may see numbers of (own or trusted): ${covered} of ${g.total} agents state the split`
+      : `${day.title}; summed over the agents you may see numbers of (own or trusted): ${covered} of ${g.total} agents state tokens`
   return (
     <div className="group">
       {by !== "none" ? (
@@ -229,7 +231,7 @@ function GroupBlock({ item, by, stats, waiting, selected, panelFolded, onFold, o
           {g.working > 0 && <span className="group__facts muted">{g.working} working</span>}
           {g.asksForYou > 0 && <span className="chip chip--for-me">{g.asksForYou} for you</span>}
           <span className="group__tokens muted" title={tokenTitle}>
-            {day === null ? EMPTY : `${day.text} tokens today`}
+            {day === null ? EMPTY : `${day.text}${day.raw ? " raw" : ""} tokens today`}
             {day !== null && covered < g.total && (
               <span className="group__covers"> · {covered} of {g.total} agents</span>
             )}
@@ -287,7 +289,7 @@ function AgentRow({ card, by, stats, waits, panelFolded, selected, onOpen }: {
           <span className="agents__ctxline">
             {card.ctx !== null && <Context ctx={card.ctx} />}
             {today !== null && <span className="muted" title={today.title}>
-              {today.text} today</span>}
+              {today.text}{today.raw ? " raw" : ""} today</span>}
           </span>
         )}
       </div>

@@ -49,7 +49,7 @@ image.
     coordinator mark, "waits on you", harness and model, the context bar and
     the tokens of today, in input-token equivalents as the stats page counts
     them (the raw count in the tooltip; the raw count alone, said so in the
-    tooltip, for an agent whose version states no token split); middle: the state and "last post …"; right: repo and
+    tooltip, marked "raw" for an agent whose version states no token split); middle: the state and "last post …"; right: repo and
     branch with the PR chip above the task), grouped by Home, Repo, Owner,
     Status or None, with a header per group (a small bar of its states, "n of m
     reachable", "k working", "n for you", the group's tokens of today with the

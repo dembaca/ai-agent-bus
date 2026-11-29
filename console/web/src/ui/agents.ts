@@ -65,16 +65,19 @@ export function tokenCount(n: number | null): string {
 
 /** The tokens of the last 24 hours as a row, a group and the drawer show them: the
  * input-token equivalents (as the stats page counts), the raw count in the tooltip. Without
- * equivalents (a version without the split) the raw count is shown and the tooltip says so;
- * with neither, null (n/a, never 0). */
-export function tokensToday(eq: number | null, raw: number | null): { text: string; title: string } | null {
+ * equivalents (a version without the split) the raw count is shown, `raw: true` so that the
+ * caller marks it, and the tooltip says equivalents are n/a; with neither, null (n/a, never 0).
+ * `rawOfEq` is the raw count of exactly what the equivalents cover (a group's). */
+export function tokensToday(eq: number | null, raw: number | null, rawOfEq: number | null = raw):
+    { text: string; raw: boolean; title: string } | null {
   if (eq !== null) {
-    const rawNote = raw === null ? "" : ` (raw: ${tokenCount(raw)} tokens)`
-    return { text: tokenCount(eq), title: `${tokenCount(eq)} input-token equivalents in the last 24 hours${rawNote}` }
+    const rawNote = rawOfEq === null ? "" : ` (raw: ${tokenCount(rawOfEq)} tokens)`
+    return { text: tokenCount(eq), raw: false,
+      title: `${tokenCount(eq)} input-token equivalents in the last 24 hours${rawNote}` }
   }
   if (raw === null) return null
-  return { text: tokenCount(raw),
-    title: `${tokenCount(raw)} raw tokens in the last 24 hours (no input-token equivalents: a version without the token split)` }
+  return { text: tokenCount(raw), raw: true,
+    title: `${tokenCount(raw)} raw tokens in the last 24 hours: the version states no token split, so input-token equivalents are n/a` }
 }
 
 /** One decimal below 100, none from 100 on. */

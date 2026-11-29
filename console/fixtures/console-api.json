@@ -841,7 +841,8 @@
         "tokens": null,
         "tokensAgents": 0,
         "tokensEq": null,
-        "tokensEqAgents": 0
+        "tokensEqAgents": 0,
+        "tokensEqRaw": null
       }
     ],
     "glance": {
@@ -862,7 +863,8 @@
         "tokens": null,
         "tokensAgents": 0,
         "tokensEq": null,
-        "tokensEqAgents": 0
+        "tokensEqAgents": 0,
+        "tokensEqRaw": null
       },
       "flock": {
         "total": 1,
@@ -881,7 +883,8 @@
         "tokens": null,
         "tokensAgents": 0,
         "tokensEq": null,
-        "tokensEqAgents": 0
+        "tokensEqAgents": 0,
+        "tokensEqRaw": null
       },
       "asks": {
         "forYou": 0,

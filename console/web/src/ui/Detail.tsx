@@ -154,7 +154,7 @@ function Today({ row }: { row: AgentStatsRow | null | undefined }) {
   const t = (v: number | null | undefined) => tokenCount(v ?? null)
   const day = tokensToday(row?.tok24hEq ?? null, tok?.all ?? null)
   const facts: Array<[string, string]> = row ? [
-    ["tokens (input-token equivalents)", day?.text ?? "n/a"],
+    ["tokens (input-token equivalents)", day !== null && !day.raw ? day.text : "n/a"],
     ["tokens (raw)", t(tok?.all)],
     ["input", t(tok?.in)],
     ["cache read", t(tok?.read)],

@@ -494,6 +494,29 @@ def test_agent_rows_state_the_day_in_input_token_equivalents() -> None:
                         own=f.own("dembaca"), own_or_trusted=f.own_or_trusted("dembaca"))
     group = doc["groups"][0]
     assert group["tokensEq"] == 370 and group["tokensEqAgents"] == 1
+    assert group["tokensEqRaw"] == 840  # the raw tokens of exactly the agent counted in tokensEq
+    nothing = groups.groups(f.cards("dembaca"), [], [{"agent": A, "tok24h": {"all": 5}, "tok24hEq": None}],
+                            by="none", scope="everyone", own=f.own("dembaca"),
+                            own_or_trusted=f.own_or_trusted("dembaca"))["groups"][0]
+    assert nothing["tokens"] == 5 and nothing["tokensEq"] is None and nothing["tokensEqRaw"] is None
+
+
+def test_the_equivalents_count_the_parts_of_the_raw_sum_and_only_whole() -> None:
+    """RT-6.43 step 8: `tok24hEq` counts the same parts as `tok24h` (`tok.all` non-empty) and is
+    set only when each carries the split; never 0, never a partial number."""
+    tok = {"req": 2, "all": {"in": 100, "out": 10}, "ovh": {"in": 10}, "m": 1}
+    whole = LINE | {"sid": "777777777777", "tok": tok}
+    unsplit = LINE | {"sid": "888888888888", "tok": {"req": 1, "all": {"in": 50}}}
+    no_all = LINE | {"sid": "999999999999", "tok": {"req": 4, "m": 1}}
+    book = book_with((A, whole, NOW - 600), (B, whole, NOW - 600), (C, no_all, NOW - 600))
+    rows = {r["agent"]: r for r in book.agent_rows({A, B, C})}
+    assert rows[A]["tok24hEq"] == 150  # 100 + 10 * 5
+    assert rows[C]["tok24h"] is None and rows[C]["tok24hEq"] is None  # m: 1 but no `all`: no 0
+    both = book_with((A, whole, NOW - 600), (A, no_all, NOW - 500))  # the part without `all` counts nowhere
+    assert both.agent_rows({A})[0]["tok24hEq"] == 150
+    mixed = book_with((A, whole, NOW - 600), (A, unsplit, NOW - 500))
+    row = mixed.agent_rows({A})[0]
+    assert row["tok24h"]["all"] == 160 and row["tok24hEq"] is None  # one part without the split
 
 
 def test_agent_rows_without_tok_is_na_never_zero() -> None:

@@ -239,6 +239,8 @@ export interface GroupNumbers {
    * agents that state them (`tokensEqAgents` of them); null when none does. */
   tokensEq: number | null
   tokensEqAgents: number
+  /** The raw sum of exactly the agents counted in `tokensEq`; null when `tokensEq` is. */
+  tokensEqRaw: number | null
 }
 
 /** One group of the list: its key and label, the names of its agents (the
