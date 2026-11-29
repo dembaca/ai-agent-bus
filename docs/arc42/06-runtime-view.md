@@ -1134,7 +1134,7 @@ Everything the server writes in its state directory goes through one helper: a n
 | 3 | The image, or its preview, is over 5 MB, or an original without preview is no format shown as a picture (SVG, TIFF, HEIC…) | Metadata with the note, no picture |
 | 4 | The text file is longer than 20,000 characters | Cut, with the note how long the file is |
 | 1 | A post's metadata names no files but `file_ids` does | The hint names the ids only; `get_file` reads the rest |
-| 2 | A session without a bot, and the file id no seen post named (a DM's file too) or piece 8 off for its channel | `refused: file <id> was not named by a post this session saw; a session without a bot reads no Mattermost file` (a seen file: `refused: file <id>: its channel does not serve files over NATS (plan B piece 8 off, or a DM); a session without a bot reads no Mattermost file; restart the session to register one`); no Mattermost call |
+| 2 | A session without a bot, and the file id no seen post named (a DM's file too) or piece 8 off for its channel | `refused: file <id> was not named by a post this session saw; a session without a bot reads no Mattermost file` (a seen file: `refused: file <id>: its channel does not serve files over NATS (plan B piece 8 off, or a DM); a session without a bot reads no Mattermost file; start the session with a Mattermost bot`); no Mattermost call |
 | 2 | The bridge is away, the file is outside the agent's channels, piece 8 is off for them, or the answer fails its length or hash check (the switch on) | `refused` with the bridge's error; a failed check names the retry; nothing served, never a fallback to a Mattermost call |
 
 ---

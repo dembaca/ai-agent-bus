@@ -225,7 +225,7 @@ async def test_a_bot_less_session_refuses_a_seen_file_nats_does_not_serve(monkey
         files._seen.pop(TXT, None)
     assert json.loads(out[0])["refused"] == (
         f"file {TXT}: its channel does not serve files over NATS (plan B piece 8 off, or a DM); "
-        "a session without a bot reads no Mattermost file; restart the session to register one")
+        "a session without a bot reads no Mattermost file; start the session with a Mattermost bot")
 
 
 @pytest.mark.asyncio
