@@ -357,6 +357,19 @@ async def test_a_nats_session_without_its_bus_gives_no_mandate(monkeypatch, keys
     assert c.pinned_reads == 0
 
 
+@pytest.mark.parametrize(("pieces", "want"), [("4", None), ("5", None), ("4,5", True)])
+async def test_the_test_switch_stands_in_only_for_both_pieces(monkeypatch, pieces, want):
+    """#385, RT-6.26 step 10: CB_PLANB_TEST stands in for the switch records only when it names
+    every asked piece; a NATS session without its bus and a partial list stays not known."""
+    monkeypatch.setenv(planb.TEST_ENV, pieces)
+    c = _chat(monkeypatch)
+    _nats_session(monkeypatch, c)
+    monkeypatch.setattr(planb, "_source", None)
+    monkeypatch.setattr(planb, "_known", None)
+    assert planb.forced(mandate.PIECES) is (want is True)
+    assert mandate.switches(c) is want
+
+
 async def test_a_plain_mattermost_session_keeps_the_old_path(monkeypatch):
     """No NATS port and no source: the old path, the pinned post read as before."""
     from mattermost_ai_agent_bus import compose

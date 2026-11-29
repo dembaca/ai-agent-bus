@@ -17,6 +17,8 @@ before 0.5.0 are described in the git history.
   bus not running or not synced yet, or the home's record gone stale) no mandate holds and
   nothing is read, even with pieces 4 and 5 off: it fails closed until the switches are read,
   then takes the old path if they are off. A plain Mattermost session changes nothing.
+  The test switch `CB_PLANB_TEST` stands in for the switch records only when it names both
+  pieces (#385).
 - **Gate 9 of the cutover checklist: the audit test of zero Mattermost calls**
   (#244, ADR-014 "every piece alike"). `mcp/tests/test_planb_gate9_audit.py` builds
   the fully switched session of the cutover - a real nats-server whose presence
@@ -114,7 +116,7 @@ before 0.5.0 are described in the git history.
   (`NatsPort.resolve`), as `get_channel` already did, instead of asking Mattermost: the
   home's id at the inbox's connect, and with it `wait_for_events`, `attach`, `get_file`,
   the hook API's pending, files and turn-end routes and the shell listener. Any other
-  name, or another team, is not found, without a Mattermost call. Inert with a bot, and
+  name, or a `team_name`, is not found, without a Mattermost call. Inert with a bot, and
   no session decides to run without one until plan B piece 14c-2c. The gate 9 audit's
   home-id rows are gone: those routes reach no Mattermost, the inbox's connect only the
   mandate's pinned posts.

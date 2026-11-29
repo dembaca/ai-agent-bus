@@ -114,10 +114,13 @@ def known() -> bool:
         return False
 
 
-def forced() -> bool:
-    """True while CB_PLANB_TEST names pieces (only inside a pytest test): they stand in for a
-    source's records, so the switches count as read without one."""
-    return bool(_test_pieces())
+def forced(pieces: Collection[int]) -> bool:
+    """True while CB_PLANB_TEST names every one of `pieces` (and `PYTEST_CURRENT_TEST` is
+    set): they stand in for a source's records, so those switches count as read without one.
+    A list that names only some of them leaves them not read (#385)."""
+    asked = frozenset(pieces)
+    return bool(asked) and asked <= _test_pieces()
+
 
 def attached() -> bool:
     """True while a source is attached: a NATS bus of this process reads the switches. Without

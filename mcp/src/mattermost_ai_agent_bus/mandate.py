@@ -205,13 +205,13 @@ def switches(client: ChatPort) -> bool | None:
     attached and holds a record naming both pieces that went stale (planb.undecided); or the
     home's name cannot be read while a source is expected. A client without a NATS port (a
     plain Mattermost session) takes the old path, unchanged. CB_PLANB_TEST (tests only) stands
-    in for the records (planb.forced)."""
+    in for the records when it names both pieces (planb.forced)."""
     from .compose import nats_port_of
 
     expected = False
     try:
         expected = nats_port_of(client) is not None
-        if expected and not planb.forced() and not (planb.attached() and planb.known()):
+        if expected and not planb.forced(PIECES) and not (planb.attached() and planb.known()):
             return None
         home = client.work_channel_name.strip().lstrip("~").lower()
         if home and planb.undecided(home, PIECES):
