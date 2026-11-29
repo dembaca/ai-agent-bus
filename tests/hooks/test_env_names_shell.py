@@ -229,7 +229,7 @@ def test_no_script_reads_an_old_name_directly():
     copied the old name there. A direct ${MM_X} would skip the conflict check."""
     old = {o for olds in _renamed().values() for o in olds}
     found = set()
-    for d in ("bin", "hooks", "adapters/corral"):
+    for d in ("bin", "hooks"):  # adapters/corral went with the host hooks (14d step 4a)
         for p in sorted((ROOT / d).rglob("*.sh")):
             rel = str(p.relative_to(ROOT))
             for line in p.read_text().splitlines():
