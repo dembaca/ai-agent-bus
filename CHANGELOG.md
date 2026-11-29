@@ -53,6 +53,17 @@ before 0.5.0 are described in the git history.
 
 ### Changed
 
+- **The stats report on the console's stats page in a session without a bot: plan B gate 7**
+  (#244, #350, RT-6.43 step 7, RT-6.9, ADR-014 item 13). The owner decided on 2026-11-28
+  that agents get no reader on the NATS `STATS` stream; the console's stats page replaces
+  the shell report. In a session without a Mattermost bot `stats_report` reads nothing and
+  answers one line that the report is on the console, `GET /v1/stats-lines` answers 410 with
+  the same words, `bin/mm-agent-stats.sh report` prints them and exits with 1 (no fallback
+  to Mattermost), and no part is posted to the chat: the day parts and the last part go on
+  NATS alone, whatever piece 13 says, and without a bot no chat line backs up a lost last
+  part (the log says so). Inert: no session is without a bot before the flip, and with a
+  bot nothing changes.
+
 - **The MCP server's entry point leaves `hosted.py`: plan B piece 14d, first part**
   (#244, the keyless session RT-6.18; internal, no change of behaviour). The console
   script `mattermost-ai-agent-bus-mcp` and `python -m mattermost_ai_agent_bus` now start
@@ -79,6 +90,14 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- The bridge no longer drops replies and reactions on a NATS post whose copy is a
+  Mattermost reply (lab: `create_post.root_id: Invalid RootId`, `save_reaction.invalid`).
+  A reply to such a copy joins the copy's thread, since Mattermost refuses a reply as a
+  root; a root_id Mattermost still refuses (a deleted post) sends the reply top-level
+  with the prop `nats_root` naming the NATS root, as the MCP server does, and a reply
+  to an entry without a post id gets the prop too. A reaction on an entry without a
+  post id (a refused or skipped message) makes no call to Mattermost, and one whose
+  copy is refused is skipped and logged once (RT-6.36 step 4).
 - The bridge no longer panics at start (`assignment to entry in nil map`) when it runs
   without the agents' own bots and with `CB_BRIDGE_REQ_PREFIX` set (seen in the lab on
   0.105.0): piece 9's request handlers came back as a nil map without bots, and the

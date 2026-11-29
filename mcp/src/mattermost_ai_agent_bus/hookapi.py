@@ -28,7 +28,9 @@ instead, served next to the WebSocket inbox in the server's event loop:
     GET  /v1/stats-lines    {channel, lines: [STATS line objects]} (?limit=N,
                             default and at most 500, the newest): the stats
                             channel's lines for mm-agent-stats.sh, which holds no token
-                            (RT-6.43 step 7); 404 until plan B's piece 13 is on for the home
+                            (RT-6.43 step 7); 410 {error: the report is on the console's
+                            stats page} in a session without a Mattermost bot, which reads
+                            nothing; 404 until plan B's piece 13 is on for the home
     POST /v1/presence       {state: working|idle|listening|bus, label?, until?} → {ok}
                             (idle, listening: the turn ended, open permission
                             prompts close, RT-6.13)
@@ -754,7 +756,11 @@ async def stats_lines(client: ChatPort, query: Mapping[str, str], body: Mapping[
     """The STATS lines mm-agent-stats.sh reports on, read with this session (RT-6.43 step 7,
     plan B piece 13): the shell holds no token, so the server reads for it. Not served while
     the piece is off for the home, as before. ?limit=N (default and at most STATS_LINES_MAX)
-    keeps the newest N lines, so the answer stays bounded."""
+    keeps the newest N lines, so the answer stays bounded. A session without a Mattermost bot
+    reads nothing and gets 410 with the console's stats page as the place (RT-6.43 step 7, the
+    owner's decision of 2026-11-28: agents get no reader on STATS)."""
+    if identity.bot_less(client):
+        return 410, {"error": stats.CONSOLE_POINTER}
     if not planb.on(13, client.work_channel_name):
         return 404, {"error": "no such route"}
     limit = query.get("limit", str(STATS_LINES_MAX))
