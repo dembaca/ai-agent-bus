@@ -203,6 +203,22 @@ Where each component shows it (built in 0.106.0):
   set alone or to a value other than its new name is reported once and no
   server is added.
 
+The lines exactly as they come, for one old name set alone (other names alike;
+several in the MCP server's message are joined by `; `). The MCP server does not start,
+so no bus tool answers in that session, `bus_info` included: the line is in the
+harness's log of its MCP servers, and in Claude Code also the hook's message.
+
+| Where | The line | Pinned by |
+|---|---|---|
+| Claude Code, in the terminal and the agent's context (the SessionStart hook) | `The AI agent bus is off in this session: MM_TRUSTED_HUMANS is no longer read since 0.106.0; set CB_TRUSTED_HUMANS instead. Its MCP server refuses to start until the setting is fixed; tell your human.` | `tests/hooks/test_env_names_shell.py`, `test_the_session_start_link_hook_says_why_the_bus_is_off` (its start and the reason) |
+| The MCP server, on stderr, exit 1 (Claude Code, OpenCode, pi, Cursor) | `ai-agent-bus: MM_TRUSTED_HUMANS is no longer read since 0.106.0; set CB_TRUSTED_HUMANS instead` | `mcp/tests/test_env_names.py`, `test_a_protective_setting_under_its_old_name_alone_refuses_the_start` (the reason and exit 1, not the prefix) |
+| OpenCode, once, no server added | `[ai-agent-bus] MM_AGENT_BUS_ROOT is no longer read since 0.106.0; set CB_AGENT_BUS_ROOT instead`; in a user `environment`, `[ai-agent-bus] MM_WORKSPACE is no longer read since 0.106.0; set CB_WORKSPACE instead` | `opencode/test/plugin.test.ts`, "an old MM_AGENT_BUS_ROOT alone starts no bus, and says why once" and "a user's environment with an old name alone, or differing, adds no server" |
+| pi, once, no server added | `[ai-agent-bus] MM_AGENT_BUS_ROOT is no longer read since 0.106.0; set CB_AGENT_BUS_ROOT instead` | `pi/test/extension.test.ts`, "an old MM_AGENT_BUS_ROOT alone registers no MCP server" (the reason, not the prefix) |
+| The login service, JSON on stdout, exit 2 | `{"time":"…","level":"ERROR","msg":"configuration","err":"AUTH_BRAKE_FILE is no longer read since 0.106.0; set CB_AUTH_BRAKE_FILE instead"}` | `services/auth/cmd/authd/main_test.go`, `TestRunRefusesAnOldNameAlone` (the reason and exit 2, not the record) |
+| `authd dir`, on stderr, exit 2 | `authd dir: AUTHD_DIR_CA_FILE is no longer read since 0.106.0; set CB_AUTHD_DIR_CA_FILE instead`, then `(authd dir -h shows the usage)` | `services/auth/internal/dircli/dircli_test.go`, `TestOldNamesRefuse` (the reason) |
+| The bridge, JSON on stderr, exit 1 | `{"time":"…","level":"ERROR","msg":"bridge: stopped","error":"BRIDGE_HOMES is no longer read since 0.106.0; set CB_BRIDGE_HOMES instead"}` | `services/bridge/internal/config/env_test.go`, `TestEveryOldNameAloneRefusesLoad` (the reason; the log record is not pinned) |
+| The console server, on stderr, exit 1 | `console: CONSOLE_PUBLIC_URL is no longer read since 0.106.0; set CB_CONSOLE_PUBLIC_URL instead` | `console/server/tests/test_config.py`, `test_an_old_name_alone_refuses_the_start` (the reason; the `console:` line is not pinned) |
+
 Two exceptions, both values the bus wrote and no person set:
 
 - **Internal values** (marked *internal* in the tables, `config.INTERNAL` and

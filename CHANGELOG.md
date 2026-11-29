@@ -32,6 +32,27 @@ login service and the bridge. The bridge and the login service run this release:
 crown record (#389, #393), the bridge's admin user (#368), the notices bucket (#386) and
 the approver fix (#375) are in their images of this release only.
 
+**The check for old names.** Run it on every host before the upgrade, in a shell
+outside any agent session (a session of 0.105.0 holds old names the bus set for itself),
+from the project directory. Each line it prints is `<file>:<name>` (`env:` for the
+environment) of an old name that refuses the start of 0.106.0: rename it to its `CB_`
+name ([docs/env-names.md](docs/env-names.md#the-tables)). No output, nothing refuses.
+It leaves out the registrar's names and the values the bus writes for itself; add any
+other file that sets the bus's environment (a wrapper script, a launchd or systemd unit).
+
+```sh
+old='\b(MM|AUTHD?|BRIDGE|CONSOLE)_[A-Z0-9_]+|\bMATTERMOST_(URL|TOKEN)\b|\bVITE_CONSOLE_API\b'
+keep=':MM_(REG(ISTER(_URL)?|ISTRAR_KEYS|_SECRET(_GOPASS|_CMD|_FD)?|_BOT_NAME)|AGENT_PREFIX|BOT_ATTESTATION|BOT_TOKEN_FD|BUS_(ENDPOINT|KEY|KEPT_SID|MCP_ENDPOINT|UNAVAILABLE|DEADLINE|UPLOAD|CLIENT|PID|HOST_PID|HOST_START|HOOK_DISPATCH)|REL_(GIT_DIR|TMP)|CLAUDE_SID|KEPT_(CLAUDE_SID|WORKDIR)|SERVER_ENDED|SESSION_PID|RR_[A-Z]+|UNREG_[A-Z_]+)$'
+env | grep -HosE --label=env "$old" - ~/.config/corral/config.yml ~/.zshenv ~/.zshrc \
+  ~/.zprofile ~/.bashrc ~/.bash_profile ~/.profile ~/.config/fish/config.fish \
+  ~/.claude/settings.json ~/.claude.json ~/.config/opencode/opencode.json \
+  ~/.pi/agent/mcp.json .mcp.json opencode.json | grep -vE "$keep" | sort -u
+```
+
+For the manifests of the login service, the bridge and the console server (in the lab
+and wherever they run), the same two patterns over their directory:
+`grep -rHosE "$old" <manifests> | grep -vE "$keep" | sort -u`.
+
 Rollout, in this order (the lab first, the cutover checklist's steps c and d):
 
 1. **The NATS server.** The login service's JetStream user gets the rights of the
@@ -41,7 +62,8 @@ Rollout, in this order (the lab first, the cutover checklist's steps c and d):
    signed crown records read through it (#389; `services/auth/nats-server.example.conf`).
    A server that limits connections per user or account allows the login service one
    more: it now opens a third connection, `authd-notices` (#386). Then a reload.
-2. **The login service and the console server together, before any agent.** An older
+2. **The login service and the console server together, before any agent**, their
+   manifests checked for old names first (the check above). An older
    console server reads no theft notice from the bucket, and an older login service
    keeps none (#386). Until the rights of step 1 are in, the console shows no theft
    notice: the login service starts all the same and logs `theft notices for the
@@ -50,8 +72,9 @@ Rollout, in this order (the lab first, the cutover checklist's steps c and d):
    at the upgrade are not carried into the bucket. Then check that every approver's
    account record says `approver: true`: a person whose approvals came back
    `not_approver` logs in to the console again (#375).
-3. **The bridge.** Its admin token is a personal access token of a regular user with
-   `system_admin`, not of a bot, since bots cannot create bots (#368); its crown
+3. **The bridge**, its manifest checked for old names first. Its admin token is a
+   personal access token of a regular user with `system_admin`, not of a bot, since
+   bots cannot create bots (#368); its crown
    record (`GET /register/v1/crowns/<channel id>`) answers 503 `not known yet` only
    until it has read the claims (#389, #393).
 4. **The lab switched on and tested** (the cutover checklist's steps c and d): the
@@ -61,7 +84,8 @@ Rollout, in this order (the lab first, the cutover checklist's steps c and d):
    copy's self-update (`--auto`, RT-6.32) installs 0.106.0; then the integration branch
    merged into main and the tag signed (the cutover checklist's step e).
 6. **The hosts.** The `CB_*` names set and the renamed `MM_*` names removed (the
-   registrar's keep theirs, `MM_REGISTRAR_KEYS` among them);
+   registrar's keep theirs, `MM_REGISTRAR_KEYS` among them), until the check for old
+   names above prints nothing;
    `CB_RECORDS_URL` names the bridge. A host that already set it reads the ask mode,
    mandate and debug records and another home's crown record from the bridge alone,
    never the registrar's (#358, #389), so the bridge's signing key is in
@@ -104,9 +128,10 @@ What changes for everyone:
   of 0.105.0). An old name with a `CB_` successor (`MM_*`, `AUTH_*`, `AUTHD_*`,
   `BRIDGE_*`, `CONSOLE_*`, the aliases `MATTERMOST_URL` and `MATTERMOST_TOKEN`) is never
   read again. Set without its new name (empty counts as set) it refuses the start and
-  names both, never a value: `<OLD> is no longer read since 0.106.0; set <NEW> instead`
-  ([docs/env-names.md](docs/env-names.md#after-the-fallbacks-go-refuse-never-ignore)).
-  Old and new name set to
+  names both, never a value: `<OLD> is no longer read since 0.106.0; set <NEW> instead`;
+  the exact line each harness and service shows is in
+  [docs/env-names.md](docs/env-names.md#after-the-fallbacks-go-refuse-never-ignore), and
+  the check for old names above finds them before the upgrade. Old and new name set to
   different values refuse as before; equal values pass with one warning per process that
   the old name can go. An old name that was simply ignored would drop the setting without
   a word, for some a protection (the release signers, the trusted humans, a pinned CA),
