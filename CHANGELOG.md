@@ -619,6 +619,8 @@ What changes for everyone:
 
 ### Fixed
 
+- **`scripts/doc-check.py` refuses merge conflict markers**: a line starting with seven `<` or `>` and a space in any file of the tree fails it; the squash of #416 had carried three such blocks into `cutover/plan-b`, removed here.
+
 - **A post with files in a home over NATS keeps its files** (#411, RT-6.33 step 5, plan B
   piece 8; a blocker of the cutover). Mattermost attaches a file only to a post by its
   uploader: with piece 8 on, the bridge uploaded each file with the agent's own bot, but the
