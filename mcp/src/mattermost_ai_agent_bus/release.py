@@ -36,7 +36,7 @@ from . import attest, config
 log = logging.getLogger(__name__)
 
 # The tree this server runs from: a checkout, the plugin, or releases/<name>/
-# of an older host copy (RT-6.28).
+# of an older host copy.
 ROOT = Path(__file__).resolve().parents[3]
 # The bus skill beside the server (optional in a host copy): the handoff after
 # a compaction (RT-6.7) and the overhead counts (RT-6.9) read it.
@@ -52,8 +52,7 @@ RECORD_EVERY = 600.0      # the record is signed fresh per read; look again ever
 RECORD_HOUR = 3600        # a record's whole validity (services/bridge/internal/release)
 # What a human does with the record's version: the harness's marketplace, never
 # the agent.
-RECORD_NOTE = ("a human installs a release through the harness's marketplace; you never run "
-               "the installer")
+RECORD_NOTE = "a human installs a release through the harness's marketplace; never you"
 _VER = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 _TAG = re.compile(r"^v\d+\.\d+\.\d+$")
 # The bridge's address: scheme, host (IPv6 in brackets) and a plain path, no
@@ -107,11 +106,11 @@ def _read(path: Path, limit: int) -> str | None:
 
 
 def running(root: Path | None = None) -> tuple[str, str]:
-    """What kind of tree this server runs (RT-6.29 step 7, RT-6.30): ("signed",
-    tag) for a release whose signature the installer verified, ("release", tag)
-    for one installed without the keys, ("plugin", "") for a tree without a
-    SOURCE file that is no host copy's release (the plugin, a checkout), else
-    ("unsigned", ""): `--from`, a clone, a host copy from before 0.81.0. Like
+    """What kind of tree this server runs (RT-6.30): ("signed",
+    tag) for a host copy whose signature an installer of an older release verified,
+    ("release", tag) for one it installed without the keys, ("plugin", "") for a
+    tree without a SOURCE file that is no host copy's release (the plugin, a
+    checkout), else ("unsigned", ""): a clone, a host copy from before 0.81.0. Like
     mm_release_kind, which tells host copies only."""
     root = root or ROOT
     text = _read(root / "SOURCE", 4096)

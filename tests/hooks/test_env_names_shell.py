@@ -88,17 +88,6 @@ def test_empty_counts_as_set(tmp_path):
     # An empty new name never falls back: next to a value it is a disagreement.
     r = _bash(SHOW, {"CB_MM_CHAT_URL": "", "MM_CHAT_URL": "https://a"}, tmp_path)
     assert r.returncode == 2
-    # CB_RELEASE_SIGNERS set but empty refuses the update (mm_release_signers).
-    r = _bash('source "$1"; echo "${CB_RELEASE_SIGNERS+set}"; mm_release_signers "$2" || echo "refused: $CB_REL_ERR"',
-              {"CB_RELEASE_SIGNERS": ""}, tmp_path, str(tmp_path))
-    assert r.stdout.splitlines()[0] == "set"
-    assert "refused: CB_RELEASE_SIGNERS" in r.stdout
-    # MM_RELEASE_SIGNERS set but empty: refused before any check, never dropped.
-    r = _bash('source "$1"; echo ran', {"MM_RELEASE_SIGNERS": ""}, tmp_path)
-    assert r.returncode == 2 and "MM_RELEASE_SIGNERS is no longer read since 0.106.0" in r.stderr
-    # MM_STATS_CHANNEL="" switched the statistics off: refused, never turned on again.
-    r = _bash('source "$1"; echo ran', {"MM_STATS_CHANNEL": ""}, tmp_path)
-    assert r.returncode == 2 and "MM_STATS_CHANNEL is no longer read since 0.106.0" in r.stderr
 
 
 def test_an_unexpanded_placeholder_counts_as_unset(tmp_path):
@@ -328,12 +317,3 @@ def test_the_needs_grammar_takes_cb_names(tmp_path):
 
 # --- lists of names -------------------------------------------------------------------
 
-def test_the_release_record_pass_list_carries_the_new_names_only():
-    """Since 0.106.0 the old names leave the pass lists (docs/env-names.md, "Lists of
-    names"); the registrar's keep theirs."""
-    lib = LIB.read_text()
-    body = lib[lib.index("mm_registrar_release() {"):]
-    body = body[:body.index("\n}\n")]
-    assert re.search(r"for k in MM_REGISTER_URL CB_MM_CHAT_URL SSL_CERT_FILE ", body)
-    for n in ("MM_CHAT_URL", "MATTERMOST_URL"):
-        assert not re.search(rf"\b{n}\b", body), n

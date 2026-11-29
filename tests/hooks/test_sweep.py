@@ -1,8 +1,12 @@
-"""mm-agent-sweep.sh: clean up session files a failed teardown left behind (RT-6.1)."""
+"""mm-agent-sweep.sh: clean up session files a failed teardown left behind (RT-6.1),
+and the reach it and the other host scripts keep (arc42 §7.3)."""
 
 from __future__ import annotations
 
 import os
+import subprocess
+
+from conftest import ROOT
 
 SWEEP = "bin/mm-agent-sweep.sh"
 DEAD_PID = "999999"  # far above any pid in use on a test machine
@@ -469,3 +473,104 @@ def test_a_symlinked_marker_ties_nothing(mm, run):
     r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None, CB_MM_BOT_USER_ID=None)
     assert "without copied-<name>.env" in r.stderr and "removed" not in r.stderr.replace("0 removed", "")
     assert all((run.state_dir / f).exists() for f in files) and target.exists()
+
+
+# --- the reach the sweep keeps (arc42 §7.3), from the host-hardening suite ----------
+
+BASH = "/bin/bash"
+# What a planted command would be found as: anything the scripts run.
+PLANTED = ("bash", "curl", "jq", "git", "tar", "dirname", "readlink", "head", "sed", "env",
+           "mktemp", "find", "chmod", "mv", "rm", "cat", "stat", "date", "sleep", "kill",
+           "basename", "hostname", "tr", "uv", "ps", "od", "grep", "sort", "cut", "python3")
+
+
+def _plant(at, marker):
+    at.mkdir(parents=True, exist_ok=True)
+    for name in PLANTED:
+        (at / name).write_text(f'#!/bin/sh\necho {name} >>"{marker}"\nexit 1\n')
+        (at / name).chmod(0o755)
+
+
+def _workdir(tmp_path, *, absolute=True):
+    """A sandbox's workdir with its own commands, and a PATH that would find
+    them: relative entries, and the workdir by name (CORRAL_WORKDIR)."""
+    wd = tmp_path / "work"
+    marker = tmp_path / "planted.ran"
+    _plant(wd, marker)
+    _plant(wd / "relbin", marker)
+    path = os.pathsep.join([".", "", "relbin", *([str(wd)] if absolute else []),
+                            os.environ["PATH"]])
+    return wd, marker, path
+
+
+def _direct(script, args, *, cwd, env):
+    """Started the way corral does, with an absolute bash: the test's own
+    lookup must not find the planted one."""
+    return subprocess.run([BASH, str(ROOT / script), *args], cwd=cwd, env=env, input="{}",
+                          capture_output=True, text=True, timeout=60)
+
+
+def test_the_sweep_runs_no_command_from_the_workdir(tmp_path):
+    """arc42 §7.3: `.`, empty and relative PATH entries and the workdir are
+    dropped, and the sweep works from /, so a workdir's command is never run."""
+    wd, marker, path = _workdir(tmp_path, absolute=False)
+    state = tmp_path / "state" / "mm-agent-bus"
+    state.mkdir(parents=True)
+    (state / "gone.env").write_text("MM_REG_BOT_NAME=gone\nMM_BOT_USERNAME=agent-gone\n"
+                                    "MM_BOT_TOKEN=bot-token-for-tests\nMM_SESSION_PID=999999\n")
+    env = {"PATH": path, "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
+           "CB_MM_CHAT_URL": "http://127.0.0.1:1"}
+    p = _direct(SWEEP, ["--apply"], cwd=wd, env=env)
+    assert p.returncode == 0, p.stderr
+    assert not marker.exists(), marker.read_text()
+
+
+def _shims(tmp_path, extra: dict[str, str] | None = None) -> tuple[str, object]:
+    """Every command on PATH, wrapped: it logs its argv and dumps its own
+    initial environment (what another sandbox reads with KERN_PROCARGS2 on
+    macOS, /proc/<pid>/environ on Linux), then runs the real one. The sweep
+    itself is not wrapped: its own environment is the operator's."""
+    shim = tmp_path / "shim"
+    shim.mkdir()
+    fake = tmp_path / "fake-bin"
+    fake.mkdir()
+    for name, body in (extra or {}).items():
+        (fake / name).write_text(body)
+        (fake / name).chmod(0o755)
+    dump = tmp_path / "exec.log"
+    dirs = [str(fake), *os.environ["PATH"].split(os.pathsep)]
+    for d in dirs:
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        for name in names:
+            real = os.path.join(d, name)
+            if (shim / name).exists() or not name.replace(".", "").replace("-", "").replace(
+                    "_", "").replace("+", "").isalnum() or not os.access(real, os.X_OK):
+                continue
+            (shim / name).write_text(
+                '#!/bin/sh\ncase "$1" in */bin/mm-agent-sweep.sh) ;;\n'
+                f'*) {{ echo "== {name} $*"; /usr/bin/env; }} >>"{dump}" ;;\nesac\n'
+                f'exec "{real}" "$@"\n')
+            (shim / name).chmod(0o755)
+    return os.pathsep.join([str(shim), *dirs]), dump
+
+
+def test_the_sweep_puts_no_credential_into_any_environment_or_argv(mm, run, tmp_path):
+    """arc42 §7.3: the session's bot token and the operator's token and secret
+    reach the helpers on fd 3 and curl on stdin only."""
+    path, dump = _shims(tmp_path)
+    state = run.state_dir
+    state.mkdir(parents=True)
+    (state / "gone.env").write_text("MM_REG_BOT_NAME=gone\nMM_BOT_USERNAME=agent-gone\n"
+                                    "MM_BOT_TOKEN=bot-token-for-tests\nMM_SESSION_PID=999999\n")
+    mm.agent("o" * 26, "agent-orphan", 1000)
+    r = run(SWEEP, "--apply", PATH=path, CB_MM_BOT_TOKEN="operator-token", MM_REG_SECRET="op-secret")
+    assert "unregistered gone" in r.stderr, r.stderr
+    dels = [p for m, p, _ in mm.writes if m == "DELETE"]
+    assert "/register/v1/agents/gone" in dels and "/register/v1/agents/orphan" in dels
+    text = dump.read_text()
+    assert "== bash " in text and "== curl " in text
+    for v in ("bot-token-for-tests", "operator-token", "op-secret", "Bearer"):
+        assert v not in text, v

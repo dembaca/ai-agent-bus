@@ -332,7 +332,7 @@ test("RT-6.20: mcp.transform adds the server and skill.transform the skill, neve
   const keyed = { CLAUDE_CODE_SESSION_ID: "", CLAUDE_PROJECT_DIR: "", CB_CHANNEL_PUSH: "0", CB_WORKSPACE: ws }
   const fx = await start()
   // Its Python environment in the user's cache, never in the tree, which may
-  // be read-only: a checkout under a corral grant, or the host copy (RT-6.28).
+  // be read-only: a checkout under a corral grant, or the host copy.
   assert.deepEqual(fx.mcpServers.get(SERVER), { type: "local", cwd: ws,
     environment: { ...keyed, UV_PROJECT_ENVIRONMENT: venvDir(process.env, REPO) },
     command: ["uv", "run", "--locked", "--project", join(REPO, "mcp"), "mattermost-ai-agent-bus-mcp"],
@@ -369,7 +369,7 @@ test("RT-6.20: mcp.transform adds the server and skill.transform the skill, neve
   assert.equal(mine.skills.get(SKILL).name, "mine")
 })
 
-test("RT-6.20 step 1, RT-6.28: from the host copy the default server builds nothing in it", () => {
+test("RT-6.20 step 1: from the host copy the default server builds nothing in it", () => {
   // A release of the host copy as the installer lays it out: current -> releases/<v>.
   const host = join(tmp, "host")
   const rel = join(host, "releases", "9.9.9")
