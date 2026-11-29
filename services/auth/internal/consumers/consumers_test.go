@@ -545,7 +545,7 @@ func TestAPersonReadsTheNoticesOfItsOwnAnchorOnly(t *testing.T) {
 		}
 	}
 	// An agent's filter is unchanged: its owner's notices, as before.
-	for _, w := range m.desired("agent-a", "alice.example", nil) {
+	for _, w := range m.desired("agent-a", "alice.example", "", nil) {
 		for _, f := range w.filters {
 			if strings.Contains(f, ".notice.") && !strings.HasPrefix(f, "presence.notice.alice~example.") {
 				t.Errorf("agent filter %q", f)
