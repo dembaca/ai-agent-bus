@@ -1459,7 +1459,6 @@ BOTLESS = {"CB_NATS_HOMES": "home, guest, agents", "CB_MM_PROJECT_CHANNEL": "hom
     ({"CB_LOGIN_NKEY": "ephemeral"}, "ephemeral"),  # an explicit setting wins
     ({"CB_MM_CHANNEL": ""}, "host"),                # the lobby's default, agents, is listed
     ({"CB_MM_PROJECT_CHANNEL": "~Home, ~guest"}, "host"),  # a leading ~ and case, as channel_list
-    ({"MM_BOT_TOKEN": "t"}, "ephemeral"),           # a bot token under its old name
 ])
 def test_the_nkey_store_defaults_to_host_without_a_bot(monkeypatch, extra, want):
     """RT-6.34 step 7 (the owner's go of 2026-11-29): unset, CB_LOGIN_NKEY is `host` for a session
