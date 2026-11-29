@@ -116,7 +116,8 @@ type Persons interface {
 // PersonConsumers makes a login's consumers (consumers.Manager). The
 // service's Consumers must offer it for the path to issue anything.
 type PersonConsumers interface {
-	EnsurePerson(ctx context.Context, person, login string, channels []string, maxLogins int) error
+	// anchor: the person's anchor as a subject token, for its own theft notices (RT-6.34).
+	EnsurePerson(ctx context.Context, person, anchor, login string, channels []string, maxLogins int) error
 }
 
 type personHooks struct {
@@ -244,7 +245,7 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 		if !ok {
 			return "", who, ErrPersonPath
 		}
-		if err := pc.EnsurePerson(ctx, person, login, channels, s.cfg.Console.MaxLogins); err != nil {
+		if err := pc.EnsurePerson(ctx, person, tok, login, channels, s.cfg.Console.MaxLogins); err != nil {
 			return "", who, fmt.Errorf("consumers could not be made: %w", err)
 		}
 	}

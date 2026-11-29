@@ -12,6 +12,11 @@
 # A grant may only start after this hook ran (a later re-login): then there is nothing
 # here, and the turn's end shows the same one line.
 #
+# The theft warning (RT-6.34): when the login service saw this owner's login key used from
+# two networks in turn (a copy), the agent that tells it holds one "Bus warning" line for
+# the human. Every session start shows it again while the record lives (24 h; `start=1`),
+# then marks it shown (POST /v1/notice/shown), so this process's next turn end does not.
+#
 # Fails open: no server, no answer, no jq, an API error — exit 0 without output.
 set -uo pipefail
 
@@ -23,7 +28,7 @@ mm_read_hook_input            # drains the payload; only its session id is used
 # The hook has 5 s (hooks.json); its two calls share 3, so a slow server never holds
 # the session's start.
 mm_env_set CB_BUS_DEADLINE MM_BUS_DEADLINE "$(( $(date +%s) + 3 ))"
-mm_bus GET '/v1/login' || exit 0
+mm_bus GET '/v1/login?start=1' || exit 0
 [[ "$CB_BUS_STATUS" == 200 ]] || exit 0
 
 # The server's own wording when it gives one (#198), so every harness shows the same
@@ -43,6 +48,12 @@ fi
 notes="$(jq -r '(.notes // []) | map(strings) | join("; ")' <<<"$CB_BUS_BODY" 2>/dev/null)" || notes=""
 login_shown=0
 [[ -n "$text" ]] && login_shown=1
+# The theft warning (RT-6.34): for the human, never a task for the agent.
+theft="$(jq -r '.theft // empty | strings' <<<"$CB_BUS_BODY" 2>/dev/null)" || theft=""
+theft_keys="$(jq -c '(.theft_keys // []) | map(strings)' <<<"$CB_BUS_BODY" 2>/dev/null)" || theft_keys="[]"
+if [[ -n "$theft" ]]; then
+  text="${text:+${text}$'\n'}${theft}"
+fi
 if [[ -n "$notes" ]]; then
   text="${text:+${text}$'\n'}Bus settings: ${notes}"
 fi
@@ -52,6 +63,9 @@ out="$(jq -nc --arg m "$text" '{systemMessage: $m, suppressOutput: true}')" || e
 mm_stat post chars="${#text}" w="other" 2>/dev/null || true
 if [[ "$login_shown" == 1 ]]; then
   mm_bus POST '/v1/login/shown' '{}' >/dev/null 2>&1 || true
+fi
+if [[ -n "$theft" && "$theft_keys" != "[]" ]]; then
+  mm_bus POST '/v1/notice/shown' "{\"keys\":${theft_keys}}" >/dev/null 2>&1 || true
 fi
 printf '%s\n' "$out"
 exit 0

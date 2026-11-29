@@ -427,7 +427,7 @@ own goals consumer and reports "stored" only then:
 {"v": 1, "home": "team-a", "by": "agenta", "at": "2026-11-28T23:00:00Z",
  "goals": [{"id": "plan-b", "title": "Plan B in the lab", "repo": "dembaca/ai-agent-bus",
    "state": "active", "start": "2026-11-20",
-   "estimate": {"percent": 64, "end": "2026-12-02", "by": "agenta", "at": "2026-11-28T22:00:00Z"},
+   "estimate": {"percent": 64, "end": "2026-12-02", "by": "agenta", "at": "2026-11-28T23:00:00Z"},
    "steps": [{"name": "gate 3", "state": "in-progress", "weight": 2, "who": "b31e42",
               "links": ["https://github.com/dembaca/ai-agent-bus/pull/329"]}]}]}
 ```

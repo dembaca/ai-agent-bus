@@ -524,11 +524,14 @@ class HookAPI:
         payload: Any = {"data": raw} if route is files_route else json.loads(raw) if raw else {}
         if not isinstance(payload, dict):
             return 400, {"error": "body must be a JSON object"}
-        if route in (instructions, login_link, login_shown):
+        if route in (instructions, login_link, login_shown, notice_shown):
             # Need no chat client: a session asks before its server is up or a bot is
             # registered, and gets the answer whatever the bus session's state (#153,
-            # #155, #198).
-            return await route(None, query, payload)  # type: ignore[arg-type]
+            # #155, #198), the theft warning likewise (RT-6.34).
+            try:
+                return await route(None, query, payload)  # type: ignore[arg-type]
+            except BadRequest as exc:  # the message, as for every other route (review of #362)
+                return 400, {"error": str(exc)}
         try:
             client = await self._get_client()
         except Exception:  # noqa: BLE001 — no bus configured
@@ -542,8 +545,10 @@ class HookAPI:
                 # Plan B piece 14c-2b: the bot's decision open, its registration under way or
                 # failed, or decided without one and the NATS bus not up (no name yet).
                 answer["no_bot"] = NO_NAME if nobot.held() else why
-            if route is turn_end and (line := login_line()):
-                answer["login"] = line
+            if route is turn_end:
+                if line := login_line():
+                    answer["login"] = line
+                answer.update(theft_fields())
             return 503, answer
         try:
             run = (self._long_poll(client, query, payload, reader) if route is wake and "wait" in query
@@ -1302,6 +1307,18 @@ def login_line() -> str:
     return _line_text(link, code, expires_in)
 
 
+def theft_fields(*, start: bool = False) -> dict[str, Any]:
+    """The theft warning of a copied login key (RT-6.34) for the harness's terminal: `theft`, the
+    line(s), and `theft_keys`, what POST /v1/notice/shown takes back; {} when none is due. At a
+    session start (`start`) every live record, at a turn end those not shown yet."""
+    from . import login_notice
+
+    due = login_notice.theft_now(start=start)
+    if not due:
+        return {}
+    return {"theft": "\n".join(t.line() for t in due), "theft_keys": [t.key for t in due]}
+
+
 def _line_text(link: str, code: str, expires_in: int) -> str:
     """The one wording of the terminal line (#198), for the turn end and for the
     start hooks that ask `/v1/login`."""
@@ -1319,6 +1336,7 @@ async def turn_end(client: ChatPort, query: Mapping[str, str],
         line = login_line()
         if line:
             answer = {**answer, "login": line}
+        answer = {**answer, **theft_fields()}
     return status, answer
 
 
@@ -1475,7 +1493,8 @@ async def login_link(client: ChatPort, query: Mapping[str, str], body: Mapping[s
     running = login_mod.current()
     line = running.pending_line() if running is not None else None
     notes = start_notes()
-    extra = {"notes": notes} if notes else {}
+    # The theft warning (RT-6.34): `start=1` (a session start) every live one, else the new ones.
+    extra = {**({"notes": notes} if notes else {}), **theft_fields(start=query.get("start") == "1")}
     if line is None:
         return 200, extra
     link, code, expires_in = line
@@ -1491,6 +1510,17 @@ async def login_shown(client: ChatPort, query: Mapping[str, str], body: Mapping[
     if running is not None:
         running.shown()
     return 200, {}
+
+
+async def notice_shown(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
+    """The harness put the theft warning into its terminal (RT-6.34): no second one at a turn end
+    of this process. Takes `key` or `keys` as GET /v1/login and the turn end gave them."""
+    from . import login_notice
+
+    keys = body.get("keys", [body["key"]] if "key" in body else [])
+    if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys) or len(keys) > login_notice.THEFT_MAX:
+        raise BadRequest("key: a string, keys: a list of strings")
+    return 200, {"marked": sum(login_notice.theft_shown(k) for k in keys)}
 
 
 async def waiting(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
@@ -1524,6 +1554,7 @@ _ROUTES: dict[tuple[str, str], Route] = {
     ("GET", "/v1/instructions"): instructions,
     ("GET", "/v1/login"): login_link,
     ("POST", "/v1/login/shown"): login_shown,
+    ("POST", "/v1/notice/shown"): notice_shown,
     ("POST", "/v1/waiting"): waiting,
 }
 # Routes that make several Mattermost calls: at most MAX_HEAVY_RUNS at once.
