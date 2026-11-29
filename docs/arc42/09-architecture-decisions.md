@@ -3868,6 +3868,10 @@ failure, among them Mattermost's rate limits for the mirroring bots
    Kubernetes secret); not the bridge bot that posts, which stays without
    admin rights, and not the registrar's account. Built as the agents' own
    bots (RT-6.44, deployment view); the risk of the token is RISK-31.
+   **Changed on 2026-11-29 (#366):** the account is a regular (non-bot)
+   user with `system_admin` and a personal access token, since Mattermost
+   refuses `POST /api/v4/bots` to a bot's session whatever its roles; a
+   bot admin starts with a warning and creates no bots.
 
 Open for the build team, reported to the owner: the NATS consumers'
 behaviour after a long rest (inactivity threshold); NATS's resource needs
@@ -7275,7 +7279,7 @@ registrar's functions can move in later without a second component.
    its own ask after the pilot. **Built in part** (issue #151 step 1): the
    Go code is in `services/bridge/internal/registrar`, and the bridge makes
    one bot per agent of a home over NATS and posts that agent's copies under
-   it (RT-6.44), with the admin bot of the NATS decision's open point 3
+   it (RT-6.44), with the admin account of the NATS decision's open point 3
    (ADR-014); off until the operator sets its token. Not built: the
    registrar's routes and slash commands, the sweep of bots at an agent's
    bye.
