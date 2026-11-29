@@ -215,14 +215,11 @@ def _with_nats(adapter: BusClient) -> BusClient:
     except ValueError:
         memory = DEFAULT_MEMORY
     # CB_MM_BRIDGE_BOT: the bridge's copies of the home's NATS posts are dropped on read (RT-6.36 step 4).
-    # #163: with one shared host key, each session's name carries its own part.
-    session = ""
-    if login.shared_key():
-        from . import session_file
-
-        session = session_file.nonce()
+    # #163: with one shared host key, each session's name carries its own part. It is taken
+    # only when the bus starts, once the client named itself and its roots came
+    # (NatsPort.settle_session, server._settle_session, RT-6.2 step 9).
     port = NatsPort(adapter, settings, {home}, memory=memory, bridge_bot=env("CB_MM_BRIDGE_BOT"),
-                    session=session)
+                    session_pending=login.shared_key())
     from . import nobot
 
     # Plan B piece 14a (RT-6.18 step 13, RT-6.10 step 8): a session that may be fully switched

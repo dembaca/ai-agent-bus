@@ -1107,21 +1107,63 @@ def _keep_nonce(path: Path, value: str) -> None:
                                             "gets a new name", type(exc).__name__)
 
 
+# The open lock files <nonce file>.lock this process holds for its whole run (a session id's
+# tie): a second live server of the same session id makes its own part, not kept.
+_nonce_fds: dict[str, int] = {}
+
+
+def _hold_nonce(path: Path, *, hold: bool) -> bool:
+    """Take the lock beside the nonce file `path` (flock, _flock): for the rest of the process
+    (hold), else as a probe released by _end_probe after the rename. False while another live
+    process holds it, or when it cannot be made (fail-safe: no lock, no kept part)."""
+    global _probe_fd
+    lock = path.with_suffix(".lock")
+    if str(lock) in _nonce_fds:
+        return True
+    try:
+        _state_parent(lock)
+        fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except OSError:
+        return False
+    try:
+        held = _flock(fd)
+    except OSError:
+        held = False
+    if not held:
+        os.close(fd)
+        return False
+    if hold:
+        _nonce_fds[str(lock)] = fd
+    else:
+        _end_probe()
+        _probe_fd = fd
+    return True
+
+
+def fresh_nonce() -> str:
+    """A part of the name of its own, kept nowhere: a restart gets a new name."""
+    return base64.b32encode(os.urandom(16)).decode().lower().rstrip("=")
+
+
 def _unbound_nonce_path(*, hold: bool = True) -> Path | None:
     """Where a server without a bot id keeps its part: keyed on the harness's session id
-    (session_tie: Claude Code's as keyed_path, OpenCode's and pi's of their own), so two live
-    sessions in one workspace never share it; with no session id, on the workspace, and then
-    only for the holder of its tie lock (_hold_tie). None: a second live server of that
-    workspace, which gets a part of its own that is not kept (#412). hold=False (a server with
-    a bot adopting its earlier part) keeps no lock and marks nothing refused: it only probes the
-    tie lock (_tie_free), so a session with a bot never holds it."""
+    (session_tie: Claude Code's as keyed_path, OpenCode's and pi's of their own), and then
+    only for the holder of the lock beside the nonce file (_hold_nonce); with no session id,
+    on the workspace, and then only for the holder of its tie lock (_hold_tie), never on a
+    workspace too broad to key (unkeyed: / or the home directory). So two live servers never
+    share a part. None: a second live server, or no workspace to key, which gets a part of
+    its own that is not kept (#412). hold=False (a server with a bot adopting its earlier
+    part) keeps no lock and marks nothing refused: it only probes the lock (_tie_free,
+    _hold_nonce), so a session with a bot never holds it. Read only once the client named
+    itself and its roots came (server._settle_session, RT-6.2 step 9)."""
     harness, _ = session_tie()
-    if harness == "claude":
-        return keyed_path("nonce")
     if harness == "workspace":
+        if unkeyed():
+            return None
         held = _hold_tie() if hold else _tie_free()
         return keyed_path("nonce") if held else None
-    return state_dir() / f"nonce-{tie().replace(':', '-')}.env"
+    path = keyed_path("nonce") if harness == "claude" else state_dir() / f"nonce-{tie().replace(':', '-')}.env"
+    return path if _hold_nonce(path, hold=hold) else None
 
 
 def nonce() -> str:
@@ -1159,12 +1201,12 @@ def nonce() -> str:
             return value
     else:
         unbound = _unbound_nonce_path()
-        if unbound is None:  # a second live server of this workspace: its own part, not kept
-            return base64.b32encode(os.urandom(16)).decode().lower().rstrip("=")
+        if unbound is None:  # a second live server, or no workspace to key: its own part, not kept
+            return fresh_nonce()
         path = unbound
         if value := _nonce_in(path):
             return value
-    value = base64.b32encode(os.urandom(16)).decode().lower().rstrip("=")
+    value = fresh_nonce()
     _keep_nonce(path, value)
     return value
 

@@ -558,14 +558,16 @@ class NatsPort:
     def __init__(self, inner: BusClient, settings: NatsSettings, homes: Iterable[str], *,
                  memory: int = DEFAULT_MEMORY, echo_wait: float = ECHO_WAIT_SEC,
                  bus_options: Mapping[str, Any] | None = None, bridge_bot: str = "",
-                 session: str = "") -> None:
+                 session: str = "", session_pending: bool = False) -> None:
         self.inner = inner
         # CB_MM_BRIDGE_BOT: the bot the bridge mirrors NATS with (RT-6.36 step 4); "" drops only the
         # copies under the agents' own bots (the bot prefix of the bridge's signal, _bot_prefix).
         self._bridge_bot = bridge_bot.strip().lstrip("@").lower()
         # The session's own part of the name (#163): set only when the host key is
-        # shared, so two sessions of one owner are two agents.
+        # shared, so two sessions of one owner are two agents. session_pending: not taken yet
+        # (settle_session), since the session it names is known only after the handshake.
         self._session = session
+        self._session_pending = session_pending and not session
         self._bridge_id: str | None = None  # its Mattermost id, read once (_bridge)
         self._bridge_none_at = 0.0  # monotonic time it was found to be no bot account
         self._highest: dict[str, int] = {}  # channel -> the highest stream sequence received
@@ -704,6 +706,15 @@ class NatsPort:
                      type(exc).__name__)
             return False
 
+    def settle_session(self, keep: bool) -> None:
+        """Take the session's own part of the name, once (#163, RT-6.2 step 9): the kept one
+        (session_file.nonce) when `keep`, that is once the client named itself and its roots
+        came; else one of its own, kept nowhere, never another session's."""
+        if not self._session_pending:
+            return
+        self._session_pending = False
+        self._session = session_file.nonce() if keep else session_file.fresh_nonce()
+
     async def start(self, login: natsbus.LoginLike, owner: str | None = None) -> None:
         """Resolve the homes' channels, then start the bus as the login's owner
         (the access token's preferred_username unless `owner` is given). Waits for
@@ -714,6 +725,7 @@ class NatsPort:
         ready, an answer that does not decode) is logged and tried again with backoff."""
         if self._bus is not None:
             return
+        self.settle_session(False)  # not settled by the server: a part of its own, not kept
         delay = START_RETRY_SEC
         while True:
             try:
