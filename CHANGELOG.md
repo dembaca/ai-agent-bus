@@ -116,6 +116,19 @@ What changes for everyone:
   (the model-text hash changes for that). corral's hooks, the installer, the release
   check and their tests go in the next step; nothing on a host is deleted.
 
+- **corral's host hooks go: plan B piece 14d, step 4a** (#244, on `cutover/plan-b` for
+  the cutover release; RT-6.28 to RT-6.32). `adapters/corral/` is deleted — the start
+  hook that registered the bot on the host, the stop hook with its `--auto` self-update
+  and the `mm-hook-dispatch.sh` dispatcher — with the tests that drove them, and a
+  corral session now runs the plugin's MCP server in the sandbox as any other. Until
+  the installer's deletion (step 4b) `mm-agent-host-install.sh` refuses every source
+  (`missing adapters/corral/10-mm-session-start.sh`) and the installer's and release
+  check's tests are skipped, not removed. Remove the `preStart` / `postEnd` `exec:`
+  entries from `~/.config/corral/config.yml`: nothing deletes the hooks a host already
+  has (`current.hooks/*`, `releases/<version>/adapters/corral/`), so with the entries
+  left the old release's hooks keep registering a host bot every session, which this
+  server ignores. A session with any plan B piece off gets no bus any more.
+
 ### Added
 
 - **The flip's tests against a real nats-server, and `coord-run --no-bot`** (#244, plan B

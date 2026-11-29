@@ -1,7 +1,6 @@
 """The CB_ names in the shell (#169, docs/env-names.md): the reading rule's twin in
 bin/mm-agent-lib.sh (mm_env, mm_env_all), the lists that carry both spellings, and the
 values the bus writes for itself under both names."""
-import json
 import os
 import re
 import subprocess
@@ -106,21 +105,6 @@ def test_a_keyless_sandbox_reads_old_names_quietly(tmp_path, marker):
     r = _bash(SHOW, {marker: "tcp://127.0.0.1:1", "CB_MM_TEAM": "a", "MM_TEAM": "b"}, tmp_path)
     assert r.returncode == 2 and "CB_MM_TEAM, MM_TEAM are set to different values; set only CB_MM_TEAM" in r.stderr
 
-
-def test_the_session_start_hook_ends_in_no_bus_on_a_conflict(run):
-    """Two names of one setting that differ: the corral start hook gives the session
-    no bus (CB_BUS_UNAVAILABLE) and says why, naming both names and no value."""
-    r = run("adapters/corral/10-mm-session-start.sh", CORRAL_SESSION_ID="sess-conflict",
-            MM_BOT_TOKEN=None, MM_REG_SECRET="test-secret", MM_TEAM="team", MM_CHANNEL="agents",
-            CB_MM_PROJECT_CHANNEL="proj-new-secret", MM_PROJECT_CHANNEL="proj-old-secret")
-    assert r.code == 0, r.stderr
-    env = json.loads(r.stdout)["env"]
-    why = "CB_MM_PROJECT_CHANNEL, MM_PROJECT_CHANNEL are set to different values; set only CB_MM_PROJECT_CHANNEL"
-    assert why in env["CB_BUS_UNAVAILABLE"] and env["MM_BUS_UNAVAILABLE"] == env["CB_BUS_UNAVAILABLE"]
-    assert "proj-new-secret" not in r.stdout and "proj-old-secret" not in r.stdout
-
-
-# --- values the bus writes for itself -----------------------------------------------
 
 def test_the_internal_set_is_the_servers():
     """CB_ENV_INTERNAL in the lib is config.INTERNAL of the MCP server, name for name."""
@@ -245,48 +229,3 @@ def test_the_needs_grammar_takes_cb_names(tmp_path):
     r = _bash('source "$1"; for t in "$@"; do mm_release_needs_ok "$t" && echo ok || echo no; done', {}, tmp_path,
               "CB_RELEASE_SIGNERS set.", "MM_PROPS_PREFIX alike on every server", "XX_FOO set")
     assert r.stdout.split()[-3:] == ["ok", "ok", "no"]
-
-
-# --- lists of names: both spellings ---------------------------------------------------
-
-def test_the_start_line_filter_and_deny_list_carry_both_spellings():
-    text = (ROOT / "adapters" / "corral" / "10-mm-session-start.sh").read_text()
-    assert '"^(CB|MM|MATTERMOST)_[A-Z0-9_]+$|' in text
-    deny = re.search(r"\| del\(([^)]*)\)", text)[1]
-    for new, old in (("CB_AGENT_SESSION_FILE", "MM_AGENT_SESSION_FILE"), ("CB_BUS_KEY", "MM_BUS_KEY"),
-                     ("CB_MM_BOT_TOKEN", "MM_BOT_TOKEN"), ("CB_BUS_KEPT_SID", "MM_BUS_KEPT_SID"),
-                     ("CB_BUS_MCP_ENDPOINT", "MM_BUS_MCP_ENDPOINT"), ("CB_BUS_ENDPOINT", "MM_BUS_ENDPOINT"),
-                     ("CB_BUS_UNAVAILABLE", "MM_BUS_UNAVAILABLE")):
-        assert f".{new}," in deny + "," and f".{old}," in deny + ",", new
-    assert ".MATTERMOST_TOKEN," in deny and ".MM_REG_SECRET," in deny
-    for line in ("unset CB_MM_BOT_TOKEN MM_BOT_TOKEN MATTERMOST_TOKEN",
-                 "unset CB_BUS_HOOK_DISPATCH MM_BUS_HOOK_DISPATCH"):
-        assert line in text
-    assert "unset CB_MM_BOT_TOKEN MM_BOT_TOKEN MATTERMOST_TOKEN" in \
-        (ROOT / "adapters" / "corral" / "90-mm-session-stop.sh").read_text()
-
-
-def test_the_pass_lists_carry_both_spellings():
-    stop = (ROOT / "adapters" / "corral" / "90-mm-session-stop.sh").read_text()
-    body = stop[stop.index("self_update() {"):stop.index("trap 'self_update' EXIT")]
-    for n in ("CB_RELEASE_URL", "MM_RELEASE_URL", "CB_RELEASE_SIGNERS", "MM_RELEASE_SIGNERS",
-              "CB_MM_CHAT_URL", "MM_CHAT_URL", "CB_BUS_HOST_DIR", "MM_BUS_HOST_DIR", "MM_REGISTRAR_KEYS"):
-        assert re.search(rf"\b{n}\b", body), n
-    lib = LIB.read_text()
-    body = lib[lib.index("mm_registrar_release() {"):]
-    body = body[:body.index("\n}\n")]
-    assert re.search(r"for k in MM_REGISTER_URL CB_MM_CHAT_URL MM_CHAT_URL ", body)
-
-
-def test_env_json_hands_the_sandbox_each_value_under_both_names(tmp_path):
-    # The jq step of 10-mm-session-start.sh that adds the old names to ENV_JSON.
-    text = (ROOT / "adapters" / "corral" / "10-mm-session-start.sh").read_text()
-    step = re.search(r'\| \. \+ \(to_entries.*?\| from_entries\).*?MATTERMOST_URL.*?end\)', text, re.S)[0]
-    step = re.sub(r"^\s*#.*$", "", step, flags=re.M)
-    out = subprocess.run(["jq", "-c", "." + step], input=json.dumps(
-        {"CB_MM_CHAT_URL": "u", "CB_TRUSTED_HUMANS": "h", "MM_AGENT_PREFIX": "agent-"}),
-        capture_output=True, text=True, timeout=30)
-    # MATTERMOST_URL too: one an env grant passes in raw cannot disagree.
-    assert json.loads(out.stdout) == {"CB_MM_CHAT_URL": "u", "MM_CHAT_URL": "u", "MATTERMOST_URL": "u",
-                                      "CB_TRUSTED_HUMANS": "h", "MM_TRUSTED_HUMANS": "h",
-                                      "MM_AGENT_PREFIX": "agent-"}
