@@ -1092,7 +1092,7 @@ func TestThePayloadIsDecodedStrictly(t *testing.T) {
 			`"sha256":"` + sum(whole) + `","part":1,"last":true,"data":""}`, "unknown field"},
 		{"data after the object", putAll("chart.png", channel, whole) + " 1", "data after the object"},
 		{"no op", `{"name":"chart.png","channel":"home","length":1,"sha256":"` +
-			sum(whole) + `","part":1,"last":true,"data":""}`, `op "" is neither put nor get`},
+			sum(whole) + `","part":1,"last":true,"data":""}`, `op "" is not put, get or copy`},
 		{"a bad channel", `{"op":"put","name":"chart.png","channel":"Home","length":1,` +
 			`"sha256":"` + sum(whole) + `","part":1,"last":true,"data":""}`, "no channel token"},
 		{"no hash", `{"op":"put","name":"chart.png","channel":"home","length":1,` +
@@ -1101,6 +1101,10 @@ func TestThePayloadIsDecodedStrictly(t *testing.T) {
 			`"sha256":"` + sum(whole) + `","part":0,"last":true,"data":""}`, "parts start at 1"},
 		{"a get without its channel", `{"op":"get","id":"` + fileID + `"}`, "no channel token"},
 		{"a bad file id", `{"op":"get","id":"short","channel":"home"}`, "no file id"},
+		{"a copy without its sequence", `{"op":"copy","channel":"home"}`, "names no sequence"},
+		{"a copy of sequence 0", `{"op":"copy","channel":"home","seq":0}`, "names no sequence"},
+		{"a copy without its channel", `{"op":"copy","seq":4}`, "no channel token"},
+		{"a sequence on a get", `{"op":"get","id":"` + fileID + `","channel":"home","seq":4}`, "copy op only"},
 	} {
 		if _, err := r.ask(t, tc.pay); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err %v, want %q", tc.name, err, tc.want)

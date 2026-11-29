@@ -167,6 +167,7 @@ COPY_SETTLE_SEC = 5.0  # a copy younger than this is not passed by the count (a 
 ASK_AT_SLACK_SEC = 2.0  # an open ask's time against its post's in the memory (plan B piece 6)
 ASK_PIECE = 6  # plan B's piece of asks to humans and their answers (RT-6.11 step 7)
 REPLY_PIECE = 7  # plan B's piece of replies and reactions to a person's post (RT-6.42 step 13)
+FILES_PIECE = 8  # plan B's piece of files over the bridge (RT-6.23, RT-6.33)
 MM_WHERE_MAX = 10_000  # Mattermost posts whose channel the session remembers (plan B piece 7)
 MM_REACTORS_MAX = 1000  # senders per channel of reactions on Mattermost posts (plan B piece 7)
 PERSON = "hu:"  # the author id of a person over NATS: PERSON + anchor (RT-6.42)
@@ -194,6 +195,11 @@ class NatsPortError(Exception):
     or a seed."""
 
 
+class _EchoLost(NatsPortError):
+    """The post was published, but its own copy (its echo) did not come back in time: it is
+    on the bus, its id is not known."""
+
+
 class _HistoryError(Exception):
     """The bridge's history answer does not hold together: the read stays empty."""
 
@@ -212,14 +218,16 @@ class BusLike(Protocol):
     async def stop(self) -> None: ...
 
     async def post(self, channel: str, text: str, root: int | None = None,
-                   props: dict[str, natsbus.Prop] | None = None) -> None: ...
+                   props: dict[str, natsbus.Prop] | None = None,
+                   files: Iterable[str] = ()) -> None: ...
 
     async def react(self, channel: str, ref: int, emoji: str) -> None: ...
 
     async def unreact(self, channel: str, ref: int, emoji: str) -> None: ...
 
     async def post_mm(self, channel: str, text: str, mm_root: str,
-                      props: dict[str, natsbus.Prop] | None = None) -> None: ...
+                      props: dict[str, natsbus.Prop] | None = None,
+                      files: Iterable[str] = ()) -> None: ...
 
     async def react_mm(self, channel: str, mm_ref: str, emoji: str, remove: bool = False) -> None: ...
 
@@ -1792,6 +1800,11 @@ class NatsPort:
             return await self.inner.post(await self._for_mattermost(message), channel_id=channel_id,
                                          root_id=root_id, props=props, file_ids=file_ids)
         kind = a2a.kind_of({"props": props or {}, "message": message})
+        if file_ids and planb.on(FILES_PIECE, name):
+            # Plan B piece 8 (RT-6.33 step 5, #411): the files were uploaded by the agent's bridge
+            # bot, and Mattermost attaches a file only to a post by its uploader: the post goes
+            # over NATS and the bridge attaches them to its copy. Never the Mattermost route.
+            return await self._post_files(name, message, root_id or "", kind, props, list(file_ids))
         if root_id and parse_post_id(root_id) is None and not file_ids and self._piece7(name):
             # Plan B piece 7 (RT-6.42 step 13): the reply goes over NATS naming the Mattermost
             # post, and the bridge posts it in that thread. Over NATS or not at all.
@@ -1830,6 +1843,66 @@ class NatsPort:
             wire |= ask_wire(props, message, self._s.props_prefix)
         return await self._send(bus, name, message, wire, root=root)
 
+    async def _post_files(self, name: str, message: str, root_id: str, kind: str | None,
+                          props: dict[str, Any] | None, file_ids: list[str]) -> Post:
+        """Plan B piece 8 (RT-6.33 step 5, #411): a post with files in the NATS channel `name`,
+        top-level, under a NATS post, or (piece 7's route) under a person's Mattermost post. It
+        goes out over NATS naming the files; the bridge's mirror posts its copy with the agent's
+        own bot, which uploaded them, and attaches them. Once the post's own copy is back the
+        file request's `copy` op asks the bridge what it did (it only reports). Only to a bridge
+        whose fresh signal names piece 8 for the channel; else nothing is sent (the server gives
+        the ids back). The answer is the NATS post, its raw `file_copy` the bridge's answer for
+        the tool result; a post sent whose echo did not come back is a Post without an id whose
+        `file_copy` says so (the ids stay taken: a second post would find them attached). No
+        Mattermost call."""
+        bus = self._require()
+        if FILES_PIECE not in bus.bridge_pieces(name):
+            raise NatsPortError(
+                f"files in ~{name} go over NATS (plan B piece 8), but no fresh signal of the bridge "
+                "says it attaches them there (the bridge is down, older, or its switch is not read "
+                "yet): nothing sent, the file ids stay yours; post again later")
+        if kind in (a2a.ASK, a2a.REMINDER):
+            raise NatsPortError("an ask carries no files over NATS (plan B piece 8): ask without "
+                                "them and post the files in the ask's thread; nothing sent")
+        root: int | None = None
+        mm_root: str | None = None
+        if root_id and parse_post_id(root_id) is None:
+            # A person's post: piece 7's people-reply route, with the files.
+            if not _ID.fullmatch(root_id):
+                raise NatsPortError("a reply's root is neither a NATS post nor a Mattermost post id: "
+                                    "nothing sent")
+            if not self._piece7(name):
+                raise NatsPortError(
+                    f"a reply with files to a person's post in ~{name} goes over NATS (plan B piece 8), "
+                    "which needs the replies to people's posts over NATS too (piece 7), off here: "
+                    "post the files top-level; nothing sent")
+            self._carries_replies(bus, name)
+            mm_root = root_id
+        elif root_id:
+            root = self._id_in(root_id, name, "a reply's root")
+        wire = wire_props(props, self._s.props_prefix)
+        try:
+            post = await self._send(bus, name, message, wire, root=root, mm_root=mm_root,
+                                    files=tuple(file_ids))
+        except _EchoLost as exc:
+            # Published, its id not known: the bridge may well attach the files, so the ids stay
+            # taken; a second post would only find them "already attached".
+            return Post(message=message, root_id=root_id, raw=MappingProxyType({"file_copy": {
+                "copy_error": str(exc)[:200], "copy_note": "sent, its id is not known: do not post again"}}))
+        got = parse_post_id(post.id)
+        copy_bus: Any = bus
+        try:
+            if got is None:
+                raise bridge_requests.RequestError("the post's own copy has no stream sequence")
+            result = await natsfiles.copy(copy_bus, name, got[1], file_ids)
+        except bridge_requests.RequestError as exc:
+            # The post is on the bus: sending it again would post it twice.
+            result = {"copy_error": str(exc)[:200],
+                      "copy_note": natsfiles.NOT_KEPT_NOTE if str(exc) == natsfiles.NOT_KEPT else
+                      "the post is on the bus; whether the bridge attached its files "
+                      "in Mattermost is not known: do not post again"}
+        return dataclasses.replace(post, raw=MappingProxyType({**post.raw, "file_copy": result}))
+
     async def _reply_mm(self, name: str, message: str, root_id: str, kind: str | None,
                         props: dict[str, Any] | None) -> Post:
         """Plan B piece 7 (RT-6.42 step 13): a reply in the thread of the Mattermost post
@@ -1856,22 +1929,25 @@ class NatsPort:
                 "older, or its switch is not read yet): nothing sent; try again later")
 
     async def _send(self, bus: BusLike, name: str, message: str, wire: dict[str, natsbus.Prop], *,
-                    root: int | None = None, mm_root: str | None = None) -> Post:
-        """Publish a post and wait for its own copy from the stream (its echo), which gives its id."""
+                    root: int | None = None, mm_root: str | None = None,
+                    files: tuple[str, ...] = ()) -> Post:
+        """Publish a post and wait for its own copy from the stream (its echo), which gives its id.
+        `files` (plan B piece 8) go on the message only when there are some."""
         nonce = secrets.token_hex(8)  # only this post's own copy carries it
         wire[f"{self._s.props_prefix}{_NONCE}"] = nonce
         echo: asyncio.Future[Post] = asyncio.get_running_loop().create_future()
         self._echoes[nonce] = (name, echo)
+        extra: dict[str, Any] = {"files": files} if files else {}
         try:
             if mm_root is None:
-                await bus.post(name, message, root=root, props=wire)
+                await bus.post(name, message, root=root, props=wire, **extra)
             else:
-                await bus.post_mm(name, message, mm_root, props=wire)
+                await bus.post_mm(name, message, mm_root, props=wire, **extra)
             try:
                 return await asyncio.wait_for(echo, self._echo_wait)
             except TimeoutError:
-                raise NatsPortError("the post was sent over NATS, but its own copy did not come back: "
-                                    "its id is not known") from None
+                raise _EchoLost("the post was sent over NATS, but its own copy did not come back: "
+                                "its id is not known") from None
         finally:
             self._echoes.pop(nonce, None)
 
@@ -2131,7 +2207,13 @@ class NatsPort:
             create_at=raw["create_at"], message=m.text, kind=a2a.kind_of(raw),
             intent=a2a.intent_of(raw), to=a2a.ALL if a2a.to_all(raw) else "",
             pr=a2a.pr_of(raw), branch=a2a.branch_of(raw), crowned=False,
-            props=MappingProxyType(props), raw=MappingProxyType(raw))
+            props=MappingProxyType(props), raw=MappingProxyType(raw),
+            # Plan B piece 8 (RT-6.23, #411): the files the sender names, which the bridge attaches
+            # to its copy. Their channel is kept, so get_file takes the bridge's download; the
+            # bridge checks there that the file is in that channel. A DM carries none.
+            files=tuple(FileInfo(id=i) for i in m.files) if ch != DM_SINCE else ())
+        if post.files:
+            files.saw(post.files, channel_id)
         mem = self._posts.setdefault(ch, OrderedDict())
         mem[ev.stream_seq] = post
         self._where[ev.stream_seq] = ch

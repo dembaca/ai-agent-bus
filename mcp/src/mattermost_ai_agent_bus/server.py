@@ -1611,6 +1611,14 @@ async def _unasked(client: ChatPort, text: str, uid: str) -> list[str]:
     return sorted(n for n in named if not (uid and (asks.blocking(uid, n) or n.lower() in waiting)))
 
 
+def _with_copy(result: dict[str, Any], post: Post) -> dict[str, Any]:
+    """RT-6.33 step 5, plan B piece 8 (#411): what the bridge said about the files of a post
+    over NATS - the copy's Mattermost post id, the attached and the refused ids with the
+    reason, or that the copy follows - shown to the agent, never dropped."""
+    got = post.raw.get("file_copy") if post.raw else None
+    return result | dict(got) if isinstance(got, Mapping) else result
+
+
 def _with_unmentioned(result: dict[str, Any], removed: list[str],
                       unasked: list[str] | None = None, word: str = "",
                       ask: bool = False) -> dict[str, Any]:
@@ -1921,7 +1929,7 @@ async def post_message(
     not_reachable. While you hold the coordinator crown a post in your home or a
     DM starts with 👑. props: an object for whoever reads the post outside the
     bus; only keys with the CB_PROPS_PREFIX prefix (RT-6.16), any other is refused.
-    files: up to 10 file_ids from attach or the shell, uploaded to this channel (RT-6.33).
+    files: up to 10 file_ids from attach or the shell, uploaded to this channel (RT-6.33); over NATS the bridge posts them.
     """
     return _out("post_message", await post_as_bot(None, message, channel_id, root_id, to, kind,
                                                   channel_name=channel, props=props, files=files))
@@ -2096,7 +2104,8 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
     if word == "DONE" and post.root_id:
         _in_background(_task_closed(client, post.root_id))  # RT-6.9
     return await _claimed(client, post.root_id or root_id, message, uid, _with_unreachable(
-        _with_unmentioned(await slim.post(client, post), removed, await _unasked(client, message, uid), word),
+        _with_unmentioned(_with_copy(await slim.post(client, post), post), removed,
+                          await _unasked(client, message, uid), word),
         await _unreachable(client, message, post),
         word))
 
@@ -2183,7 +2192,8 @@ async def reply_as_bot(client: ChatPort | None, root_id: str, message: str,
     if word == "DONE" and post.root_id:
         _in_background(_task_closed(client, post.root_id))  # RT-6.9
     return await _claimed(client, post.root_id or root_id, message, uid, _with_unreachable(
-        _with_unmentioned(await slim.post(client, post), removed, await _unasked(client, message, uid), word),
+        _with_unmentioned(_with_copy(await slim.post(client, post), post), removed,
+                          await _unasked(client, message, uid), word),
         await _unreachable(client, message, post), word))
 
 

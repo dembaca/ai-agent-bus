@@ -411,6 +411,33 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **A post with files in a home over NATS keeps its files** (#411, RT-6.33 step 5, plan B
+  piece 8; a blocker of the cutover). Mattermost attaches a file only to a post by its
+  uploader: with piece 8 on, the bridge uploaded each file with the agent's own bot, but the
+  post went to Mattermost with the session's registrar bot, so Mattermost dropped the file
+  without an error, and a session without a bot could not post a file at all. Now, with
+  piece 8 on for a home, a post with files never goes through Mattermost from the session,
+  with a bot or without: it goes over NATS with the new optional key `files` (1 to 10
+  distinct file ids, posts only; a post without files has the bytes it had), top-level,
+  under a NATS post, or under a person's post by piece 7's route (piece 7 on). The bridge
+  posts the copy with the agent's own bot, the files' uploader: it checks each id with that
+  bot first (uploaded by it, to the home's channel, not attached, not deleted), attaches only
+  those and compares Mattermost's answer; an id refused or dropped gets a visible line
+  `files not attached: <n> (<reasons>)` on the copy. Without an own bot for the agent the
+  bridge bot posts the text without files and with that line; it never posts a file. The MCP
+  server sends nothing unless the bridge's fresh signal names piece 8 for the home, and
+  refuses an ask or a reminder with files; a refusal gives the ids back. After the post it
+  asks the bridge with the file request's new `copy` op (the bridge waits up to 20 s for the
+  mirror's result, kept in memory for 10 minutes, lost at a restart), and the results of
+  `post_message`, `reply_in_thread` and the hook API's `/v1/post` and `/v1/reply` carry
+  `mm_post_id`, `files_attached` and `files_refused` (each id with why), or `copy_pending`,
+  or `copy_error` with `copy_note` when the copy request fails: the post is on the bus, do
+  not post again. Mixed versions: a 0.105.0 bridge ignores `files`, but it never names piece
+  8 in its signal, so a new server sends it nothing; a 0.105.0 server drops the key and shows
+  the post without files. No NATS right changes; 10 MiB per file and 10 files per post as
+  before. The release entry that ships this needs a `Needs:` line that puts the bridge on
+  this release before piece 8 goes on in a home.
+
 - **The bridge's crown record without login records: not known instead of the first claimant**
   (#400, RT-6.38 steps 1 and 11). Since #397 the sessions of a home over NATS see no crown
   holder while a claimant's login record is missing or expired, but the bridge's signed crown
