@@ -54,9 +54,14 @@ for it (ask `7htqausiwbbxmjiqmte97f7oic`); with 14d the deferred path itself goe
 (the host process that registers after its own NATS read, answer 1 of section 5): a
 session then decides only in its MCP server, as without corral today. In the cutover
 every piece is on before the flip and 14d goes in the same release, so no session with
-a bot meets the four differences. What the owner meets on the cutover day instead: a
-new NATS name at every start, with the state carried over by the session's tie; no bot
-name in the sandbox; the login approval at this machine only.
+a bot meets the four differences. What the owner meets on the cutover day instead: the
+same NATS name across a restart or `--resume`, since a session without a bot keeps its
+key by default (`CB_LOGIN_NKEY=host`, #412, RT-6.34 steps 1 and 7) and its own part of
+the name per harness session (RT-6.2 step 9); no bot name in the sandbox; the login
+approval at this machine only. One harness session resumed twice at once (two terminals
+on one `--resume <id>`) runs as one name: both share its key and its part, so the
+console shows one agent, their posts carry one sender, and only the name's own lock
+(`key-<name>.lock`, plan B piece 2) keeps their state apart; quit one of them.
 
 **The removal of the host side (14d) in steps**, from 05e6aa's plan for it and the
 coordinator's answers (bus post `n1:ai-agent-bus-dev:1363` and the reply after it):
