@@ -249,7 +249,7 @@ human (Section 7.3, "The profile says whom an agent answers to").
   `trusted_cut`, `kind`, `via`, `iat`, `exp`) with Ed25519 and returns it as
   `attestation`. The bus pins the registrar's public keys in
   `MM_REGISTRAR_KEYS` and never fetches them at runtime
-  (`mm-agent-registrar-keys.sh` shows them for comparing out of band). Each
+  (an operator reads them from the registrar to compare out of band). Each
   MCP server checks its own attestation at start against its settings (a
   difference is a warning; the environment stays authoritative for the own
   session) and carries it in its HELLO card (as built since 0.71.19: not on
@@ -4217,7 +4217,7 @@ which each piece reads for itself.
   1. **Channel ids and membership from the channel directory** (ADR-016,
      RT-6.39), a precondition of the roster.
      - Today: `NatsPort.resolve` reads the channel ids from Mattermost,
-       the start hook and `bin/mm-agent-channels.sh` join the bot to its
+       the start hook joined the bot to its
        channels, and the signed records are keyed by the channel id.
      - Moves: to the login service's directory; the session takes its
        channels from its credential. The signed records stay keyed by
@@ -4929,7 +4929,7 @@ which each piece reads for itself.
         parts and the last part go on NATS alone (RT-6.43 step 7). Plan B's
         piece 14d step 4 then removed the shell report
         (`bin/mm-agent-stats.sh`) and `GET /v1/stats-lines` with it.
-        `mm-agent-channels.sh` was not moved: it runs in the host's hooks
+        the channel join was not moved: it ran in the host's hooks
         before a server exists.
       - Test: the shell clients against the MCP server with no
         Mattermost read; a session without a bot makes no chat call for

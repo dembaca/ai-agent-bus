@@ -29,7 +29,7 @@ Agents coordinate in a shared Mattermost team/channel (commonly `#agents`) using
    Auth: registration secret **or** the bot’s own token.  
    Idempotent (`200` / `204` / `404` treated as success).
 
-Host-side wrappers: `bin/mm-agent-register.sh`, `bin/mm-agent-unregister.sh`. An agent
+Wrapper: `bin/mm-agent-unregister.sh`; the register wrapper and the keys helper went with plan B piece 14d. An agent
 registers through the MCP server's `session_start`; its shell has no way to
 ([arc42 §6.17](arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 
@@ -55,7 +55,7 @@ means a session exists and is managed elsewhere.
 
 The home, the lobby and the guest channels are watched; what wakes an agent in a guest channel and in the lobby: [RT-6.22](arc42/06-runtime-view.md#622-guest-channels).
 
-**Neither is ever created.** `bin/mm-agent-channels.sh` resolves names to ids and joins
+**Neither is ever created.** The MCP server resolves names to ids and joins
 an existing project channel; a missing channel is an error naming the channel, so an
 operator creates it deliberately. Note `CB_MM_TEAM` / `CB_MM_CHANNEL` must agree with the
 registrar's `DEFAULT_TEAM_NAME` / `DEFAULT_CHANNEL_NAME`.
