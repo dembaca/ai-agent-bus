@@ -6620,14 +6620,39 @@ page lists the notices under its heading with "Seen", every other page shows
 a one-line banner above its content that leads there, and the Asks number in
 the top bar counts them.
 
+*Without the rights the service starts* (the review of #386). A NATS server
+that does not grant the login service's JetStream user the bucket's rights yet
+answers those requests with nothing, and a login service that stopped at the
+bucket would let nobody log in, agents or people. So a failure to open the
+bucket — no rights, no answer within five seconds, JetStream away — starts the
+service without it: one line says that the console's theft notices are off and
+why, at most every five minutes; the bucket is tried again in the background,
+the wait doubling from a second up to a minute, and once it opens it takes the
+confirmations and is handed to the logins through one atomic pointer, without
+a restart, with one line that it is on. Meanwhile each owner's notice still
+goes out on PRESENCE to the agents (the DM and the terminal line); only the
+bucket's write is skipped and counted, and kept when the notice comes again
+after the bucket opened. A person's login makes its notices consumer last and
+fails on it only when a consumer of that name belongs to someone else, as for
+the other two: while the bucket is not open it is not tried, else it takes at
+most half the time left and any other failure is logged at most every five
+minutes;
+the person's next login makes it. The console cannot tell a login without that
+consumer from one whose owner has no notice (a push consumer that delivers
+nothing looks alike), so it shows none, with no state of its own. An existing
+bucket with unsafe settings still stops the start: that is a misconfiguration,
+not a wait (one found only by a later try is logged as an error and tried
+again).
+
 *What it gives up.* Whoever takes over the console's server can mark the
 open notices of the persons logged in through it as seen (the risk of a
 captured console server, RISK-12), not
 another owner's, and invent or change none; what it can publish is small and
 rate-limited. The release needs the login
 service's JetStream user with the bucket's rights and the subscription on
-`notice.confirm.*.*` (the example configuration), and the login service and
-the console server on the same release: an older console reads no notice from
+`notice.confirm.*.*` (the example configuration); without them the console's
+notices stay off until they are granted. The login service and
+the console server go on the same release: an older console reads no notice from
 the bucket, an older login service keeps none.
 
 **Addition, 2026-11-28: the graph as a strip on the Agents page** (issue

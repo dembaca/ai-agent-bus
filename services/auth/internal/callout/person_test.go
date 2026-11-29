@@ -80,28 +80,36 @@ func personLab(t *testing.T) (*cl, *fakePersons) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.kept, err = notices.Open(ctx5(t), js, slogTo(l.logs)); err != nil {
-		t.Fatal(err)
-	}
-	l.svc.SetNoticeStore(c.kept)
 	served, stopServe := context.WithCancel(context.Background())
 	t.Cleanup(stopServe)
-	if err := c.kept.Serve(served, c.nc); err != nil {
-		t.Fatal(err)
+	keeper, err := notices.Starter{JS: js, NC: c.nc, Log: slogTo(l.logs)}.Start(served)
+	if err != nil || keeper.Store() == nil {
+		t.Fatalf("the notices store at the start: %v", err)
 	}
+	c.kept = keeper.Store()
+	l.svc.SetNoticeStore(keeper)
 	l.svc.SetConsumers(c.mgr)
-	cfg := l.realm.Config()
+	return c, c.personPath()
+}
+
+// personPath turns on the console's path of the lab's service, as the app
+// wires it, with ann (anchor ann.k) the one person; the login's record is
+// published on c.nc.
+func (c *cl) personPath() *fakePersons {
+	t := c.t
+	t.Helper()
+	cfg := c.realm.Config()
 	cfg.ClientID, cfg.ApproverGroup, cfg.OtherClients = consoleClient, "", []string{testrealm.Client}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	pv, err := token.New(ctx, cfg, l.chat)
+	pv, err := token.New(ctx, cfg, c.chat)
 	if err != nil {
 		t.Fatal(err)
 	}
 	fp := &fakePersons{anchors: map[string]string{"sub-ann": "ann.k"}, visible: []string{"home"}}
-	l.svc.SetPersons(pv, fp)
-	l.svc.SetAttester(NATSAttester{NC: c.nc, Stream: consumers.PresenceStream})
-	return c, fp
+	c.svc.SetPersons(pv, fp)
+	c.svc.SetAttester(NATSAttester{NC: c.nc, Stream: consumers.PresenceStream})
+	return fp
 }
 
 // consoleToken is an access token of the console's client for owner.

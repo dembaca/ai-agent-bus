@@ -210,8 +210,13 @@ func (s *Service) publishNotices(ctx context.Context, w watch, anchor, agent, nk
 				if !maybe {
 					s.releaseNotice("kept|"+id, now)
 				}
-				s.log.Warn("auth callout", "event", "notice not kept for the console", "kind", one.kind,
-					"maybe_kept", maybe, "err", err)
+				// While the store is off (the start without it, RT-6.35
+				// step 6) the store counts the skip and its own throttled
+				// line says so: none per notice here.
+				if !errors.Is(err, notices.ErrOff) {
+					s.log.Warn("auth callout", "event", "notice not kept for the console", "kind", one.kind,
+						"maybe_kept", maybe, "err", err)
+				}
 			}
 		}
 	}
