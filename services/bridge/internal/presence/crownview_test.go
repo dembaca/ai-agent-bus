@@ -1,0 +1,220 @@
+package presence
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	idHome  = "c1111111111111111111111111"
+	idOther = "c2222222222222222222222222"
+)
+
+func crownView(c *Claims, snap *Snapshot) *CrownView {
+	ids := map[string]string{"home": idHome, "empty": idOther}
+	return &CrownView{Homes: []string{"home", "empty"}, Claims: c, Presence: snap,
+		ChannelID: func(_ context.Context, home string) (string, error) { return ids[home], nil }}
+}
+
+// readClaims is a replay of claims (channel "home") read to its end at t0.
+func readClaims(claims map[string]time.Duration) *Claims {
+	c := &Claims{Clock: func() time.Time { return t0 }}
+	c.Begin()
+	seq := uint64(1)
+	for name, ago := range claims {
+		c.Observed("home", name, seq, t0.Add(-ago))
+		seq++
+	}
+	c.Seed(t0)
+	c.Commit()
+	return c
+}
+
+// The crown record's holder (RT-6.38 step 2, for RT-6.26): the lowest claim of
+// a claimant with a fresh presence (younger than 90 s, not offline or bye)
+// that is a member of the home, as the MCP server's crown_candidates orders
+// them; a claim or a membership older than 24 h counts for nothing.
+func TestTheCrownViewNamesTheLowestFreshMemberClaim(t *testing.T) {
+	c := readClaims(map[string]time.Duration{
+		"stale":    25 * time.Hour, // a claim older than ClaimKeep
+		"outsider": 5 * time.Hour,  // its membership is gone with the stream
+		"stranger": 4*time.Hour + time.Minute,
+		"late":     4 * time.Hour, // its presence exactly the window old
+		"gone":     3 * time.Hour, // offline
+		"agent-a":  2 * time.Hour,
+		"agent-b":  time.Hour,
+	})
+	snap := New()
+	snap.Clock = func() time.Time { return t0 }
+	for _, n := range []string{"stale", "outsider", "stranger", "agent-a", "agent-b"} {
+		snap.Observed(n, "anchor-"+n, "", Online, t0.Add(-10*time.Second))
+	}
+	snap.Observed("gone", "anchor-gone", "", Offline, t0.Add(-5*time.Second))
+	snap.Observed("late", "anchor-late", "", Online, t0.Add(-90*time.Second)) // exactly the window: not fresh
+	for _, n := range []string{"stale", "late", "gone", "agent-a", "agent-b"} {
+		snap.ObservedMember("home", n, t0.Add(-8*time.Hour), 1) // older than MemberKeep, within 24 h
+	}
+	snap.ObservedMember("home", "outsider", t0.Add(-25*time.Hour), 1)
+	snap.ObservedMember("other", "stranger", t0.Add(-time.Hour), 1) // a member of another channel only
+	snap.MarkMembersRead()
+	v := crownView(c, snap)
+	got, ok, err := v.Of(context.Background(), idHome)
+	want := Crown{Home: "home", Holder: "agent-a", Owner: "anchor-agent-a", Since: t0.Add(-2 * time.Hour)}
+	if err != nil || !ok || got != want {
+		t.Fatalf("crown %+v %v %v, want %+v", got, ok, err, want)
+	}
+	// The holder says bye: the next claim.
+	snap.Observed("agent-a", "anchor-agent-a", "", Bye, t0)
+	if got, _, _ := v.Of(context.Background(), idHome); got.Holder != "agent-b" || got.Owner != "anchor-agent-b" {
+		t.Fatalf("after bye: %+v", got)
+	}
+	// And goes offline: nobody left.
+	snap.Observed("agent-b", "anchor-agent-b", "", Offline, t0)
+	if got, ok, err := v.Of(context.Background(), idHome); err != nil || !ok || got != (Crown{Home: "home"}) {
+		t.Fatalf("all gone: %+v %v %v", got, ok, err)
+	}
+	// A home with no claim: nobody, no owner, no time.
+	if got, ok, err := v.Of(context.Background(), idOther); err != nil || !ok || got != (Crown{Home: "empty"}) {
+		t.Fatalf("empty home: %+v %v %v", got, ok, err)
+	}
+	// A channel the bridge does not bridge.
+	if _, ok, err := v.Of(context.Background(), "c3333333333333333333333333"); ok || err != nil {
+		t.Fatalf("other channel: %v %v", ok, err)
+	}
+}
+
+// The owner is the person's anchor, decoded from the presence subject's token
+// as the login service writes it: "~" for ".", "-" for none (RT-6.37 step 1).
+func TestTheCrownViewDecodesTheOwnerAnchor(t *testing.T) {
+	for token, want := range map[string]string{"first~last": "first.last", "-": "", "alice": "alice"} {
+		c := readClaims(map[string]time.Duration{"agent-a": time.Hour})
+		snap := New()
+		snap.Clock = func() time.Time { return t0 }
+		snap.Observed("agent-a", token, "", Online, t0)
+		snap.ObservedMember("home", "agent-a", t0, 1)
+		snap.MarkMembersRead()
+		got, _, err := crownView(c, snap).Of(context.Background(), idHome)
+		if err != nil || got.Holder != "agent-a" || got.Owner != want {
+			t.Errorf("token %q: %+v %v, want owner %q", token, got, err, want)
+		}
+	}
+	if OwnerAnchor("a~b") != "a.b" || OwnerAnchor("-") != "" || OwnerAnchor("") != "" {
+		t.Fatal("OwnerAnchor")
+	}
+}
+
+// The bus's name rule (the login service's and natsbus.AGENT_RE): upper case
+// and up to 128 characters; a narrower one would hide the real holder.
+func TestTheCrownViewTakesTheBusNameRule(t *testing.T) {
+	long := "A" + strings.Repeat("b", 127)
+	for _, name := range []string{"Agent-A", long, "x_1"} {
+		if ch, n, ok := ClaimSubject("presence.crown.home." + name); !ok || ch != "home" || n != name {
+			t.Errorf("claim %q: %q %q %v", name, ch, n, ok)
+		}
+		if ch, n, ok := Membership("presence.member.home." + name); !ok || ch != "home" || n != name {
+			t.Errorf("membership %q: %q %q %v", name, ch, n, ok)
+		}
+	}
+	for _, name := range []string{long + "c", "-a", "_a", "a*b"} {
+		if _, _, ok := ClaimSubject("presence.crown.home." + name); ok {
+			t.Errorf("claim %q accepted", name)
+		}
+		if _, _, ok := Membership("presence.member.home." + name); ok {
+			t.Errorf("membership %q accepted", name)
+		}
+	}
+	c := readClaims(map[string]time.Duration{long: 2 * time.Hour, "agent-b": time.Hour})
+	snap := New()
+	snap.Clock = func() time.Time { return t0 }
+	for _, n := range []string{long, "agent-b"} {
+		snap.Observed(n, "o", "", Online, t0)
+		snap.ObservedMember("home", n, t0, 1)
+	}
+	snap.MarkMembersRead()
+	if got, _, err := crownView(c, snap).Of(context.Background(), idHome); err != nil || got.Holder != long {
+		t.Fatalf("holder %+v %v", got, err)
+	}
+}
+
+// Before the claims and the memberships were read, and while the snapshot has
+// no server time, no holder is known, neither one nor none (503).
+func TestTheCrownViewBeforeItIsCaughtUp(t *testing.T) {
+	if _, _, err := crownView(&Claims{}, New()).Of(context.Background(), idHome); !errors.Is(err, ErrClaimsUnread) {
+		t.Fatalf("claims unread: %v", err)
+	}
+	c := readClaims(map[string]time.Duration{"agent-a": time.Hour})
+	snap := New()
+	snap.Clock = func() time.Time { return t0 }
+	v := crownView(c, snap)
+	snap.MarkMembersRead()
+	if _, _, err := v.Of(context.Background(), idHome); !errors.Is(err, ErrClaimsUnread) {
+		t.Fatalf("no server time: %v", err)
+	}
+	snap = New()
+	snap.Clock = func() time.Time { return t0 }
+	snap.Observed("agent-a", "o", "", Online, t0)
+	v = crownView(c, snap)
+	if _, _, err := v.Of(context.Background(), idHome); !errors.Is(err, ErrClaimsUnread) {
+		t.Fatalf("memberships unread: %v", err)
+	}
+	snap.ObservedMember("home", "agent-a", t0, 1)
+	snap.MarkMembersRead()
+	if got, _, err := v.Of(context.Background(), idHome); err != nil || got.Holder != "agent-a" {
+		t.Fatalf("caught up: %+v %v", got, err)
+	}
+	// A channel of no home stays 404 meanwhile.
+	if _, ok, err := crownView(&Claims{}, New()).Of(context.Background(), "c3333333333333333333333333"); ok || err != nil {
+		t.Fatalf("other channel before the claims: %v %v", ok, err)
+	}
+}
+
+// A home whose id lookup fails: not known yet (503) unless another home
+// matches; asked again only after ResolveRetry, logged once until it works.
+func TestTheCrownViewOnAFailedLookup(t *testing.T) {
+	var buf bytes.Buffer
+	now := t0
+	calls := 0
+	fail := true
+	v := &CrownView{Homes: []string{"home", "empty"}, Claims: readClaims(nil), Presence: New(),
+		Log: slog.New(slog.NewTextHandler(&buf, nil)), Clock: func() time.Time { return now },
+		ChannelID: func(_ context.Context, home string) (string, error) {
+			if home == "home" {
+				calls++
+				if fail {
+					return "", errors.New("boom")
+				}
+				return idHome, nil
+			}
+			return idOther, nil
+		}}
+	v.Presence.Clock = func() time.Time { return t0 }
+	v.Presence.Seed(t0)
+	v.Presence.MarkMembersRead()
+	for i := 0; i < 3; i++ {
+		if _, ok, err := v.Of(context.Background(), idHome); ok || !errors.Is(err, ErrHomeUnresolved) {
+			t.Fatalf("failed lookup: %v %v", ok, err)
+		}
+	}
+	if calls != 1 || strings.Count(buf.String(), "cannot be resolved") != 1 {
+		t.Fatalf("calls %d, log %q", calls, buf.String())
+	}
+	// The other home still answers.
+	if got, ok, err := v.Of(context.Background(), idOther); err != nil || !ok || got.Home != "empty" {
+		t.Fatalf("other home: %+v %v %v", got, ok, err)
+	}
+	now = now.Add(ResolveRetry)
+	v.Of(context.Background(), idHome)
+	if calls != 2 || strings.Count(buf.String(), "cannot be resolved") != 1 {
+		t.Fatalf("retry: calls %d, log %q", calls, buf.String())
+	}
+	now = now.Add(ResolveRetry)
+	fail = false
+	if got, ok, err := v.Of(context.Background(), idHome); err != nil || !ok || got.Home != "home" {
+		t.Fatalf("resolved: %+v %v %v", got, ok, err)
+	}
+}

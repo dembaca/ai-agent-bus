@@ -59,6 +59,14 @@ func TestMandateSignVerify(t *testing.T) {
 	if !strings.Contains(string(pb), `"until":"","note":"","iat"`) {
 		t.Fatalf("empty fields: %s", pb)
 	}
+	// home_name follows home (RT-6.26); a claims value without it signs the
+	// old payload above, byte for byte.
+	named := mandateVectorClaims()
+	named.HomeName = "proj-home"
+	pb, _ = json.Marshal(named)
+	if !strings.Contains(string(pb), `"home":"c1111111111111111111111111","home_name":"proj-home","set_by"`) {
+		t.Fatalf("home_name: %s", pb)
+	}
 }
 
 // Same key, different typ: no record passes as another kind.
@@ -263,7 +271,8 @@ func TestMandateRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, err := VerifyMandate(rec, vectorPub(), s.now())
-	want := MandateClaims{ChannelID: chanTeam, Home: chanPriv, SetBy: "alice", SetByID: "u-alice",
+	// home_name: the home's channel name, lower case, for its crown record (RT-6.26).
+	want := MandateClaims{ChannelID: chanTeam, Home: chanPriv, HomeName: "proj-home", SetBy: "alice", SetByID: "u-alice",
 		SetAtMs: s.now().UnixMilli(), Until: "2026-11-10", Note: "hello", Iat: s.now().Unix(), Exp: s.now().Add(MandateTTL).Unix()}
 	if err != nil || c != want {
 		t.Fatalf("claims: %+v %v", c, err)

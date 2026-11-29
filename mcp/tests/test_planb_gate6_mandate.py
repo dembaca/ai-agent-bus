@@ -3,7 +3,7 @@ where records only hold - plan B pieces 4 and 5 on - only the signed mandate rec
 no pinned post is read (no `pinned_posts` call), without pinned keys there is no mandate,
 and the holder is the NATS name that holds the home's own crown: its posts over NATS are
 marked `mandated`, a post by another name is not. A mandate for another home's crown has
-no holder until the bridge signs crown records (gate 6 PR 2c). With the switches off,
+no holder here without CB_RECORDS_URL (the bridge's crown record: test_planb_gate6_crown.py). With the switches off,
 everything is as before, the pinned-post read included."""
 
 import pytest
@@ -95,7 +95,8 @@ async def test_records_only_a_foreign_nats_holder_is_never_mandated(monkeypatch,
 
 
 async def test_records_only_another_homes_crown_resolves_no_holder(monkeypatch, records_only):
-    """RT-6.26 step 10: a mandate for ~hub's crown names no holder until gate 6 PR 2c, so it
+    """RT-6.26 step 10: without CB_RECORDS_URL a mandate for ~hub's crown names no holder
+    (only the bridge's crown record would, gate 6 PR 2c: test_planb_gate6_crown.py), so it
     mandates nothing - and no channel is read for the home's name."""
     c = _chat(monkeypatch, own=False)
     m, _ = await mandate.current(c, NOW)
@@ -104,7 +105,7 @@ async def test_records_only_another_homes_crown_resolves_no_holder(monkeypatch, 
     [item] = await _items(_event(_nats_post(HOLDER_NAME), "mention"))
     assert "mandated" not in item
     info = await mandate.info(c, NOW)
-    assert info["holder"] is None and "gate 6 PR 2c" in info["why"]
+    assert info["holder"] is None and "CB_RECORDS_URL" in info["why"]
 
 
 async def test_a_pinned_post_read_before_the_switches_counts_nothing_after(monkeypatch):
