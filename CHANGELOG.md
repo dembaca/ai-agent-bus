@@ -354,6 +354,20 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **A session of a home over NATS is reached by every name it owns** (#402, RT-6.36 steps 7
+  and 8, RT-6.37 step 6, RT-6.21, RT-6.14 step 10). A session has up to three names: its NATS
+  name, the bridge's bot of it (`nats-<name>`) and its own Mattermost bot; each side read only
+  one. Now a mention of the NATS name or the bridge's bot wakes the session as a mention of its
+  bot does (`identity.own_names`); `post_message(to=)` takes the NATS name and the bridge's bot
+  as well as the own bot: over NATS where the recipient states DMs over NATS, else to its own
+  bot, never to the bridge's bot, which nobody reads (refused with `did you mean …`); the
+  roster's rows carry their `names`, so a TASK naming any of them is checked, and a name no
+  agent has gets `unknown_names` with a `did you mean` instead of a false `not_reachable`; with
+  plan B piece 2 on, the roster's username and `shown_as` are the agent's own bot where the one
+  test of a link proves it (read only by a session that holds a bot), else the bridge's record.
+  A name counts only for the session that owns it: the NATS name from the presence subject, the
+  bridge's bot from its record bound to the owner, the own bot by the one test of a link; never
+  a name a presence states of itself.
 - **The bridge's crown record without login records: not known instead of the first claimant**
   (#400, RT-6.38 steps 1 and 11). Since #397 the sessions of a home over NATS see no crown
   holder while a claimant's login record is missing or expired, but the bridge's signed crown

@@ -12,7 +12,7 @@ import contextlib
 import logging
 import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import InitVar, dataclass, field
 from types import MappingProxyType
 from typing import Any
@@ -96,11 +96,14 @@ def classify_post(
     bot_username: str,
     channel_type: str | None = None,
     watched_channel_ids: set[str] | frozenset[str] | None = None,
+    own_names: Collection[str] = (),
 ) -> str | None:
     """Return event kind if the post is relevant for this bot, else None.
 
     Relevance (first match wins):
-      - mention: message contains <@bot_user_id> or @bot_username
+      - mention: message contains <@bot_user_id>, @bot_username or @ one of
+        own_names (identity.own_names: the session's NATS name and the
+        bridge's bot of it, #402, RT-6.36 step 8)
       - dm: channel type is D
       - watched_channel: post.channel_id is in watched_channel_ids
     Own posts are ignored.
@@ -109,7 +112,7 @@ def classify_post(
         return None
     if post.user_id == bot_user_id:
         return None
-    if unread.names_me(post.message, bot_user_id or "", bot_username or ""):
+    if unread.names_me(post.message, bot_user_id or "", bot_username or "", own_names):
         return "mention"
     ctype = (channel_type or "").upper()
     if ctype == "D":
@@ -422,6 +425,7 @@ class WebSocketInbox:
             bot_username=self._bot_username,
             channel_type=channel_type,
             watched_channel_ids=self.watched_channel_ids,
+            own_names=identity.own_names(self.client),
         )
         if not kind or await self._drop(post, kind):
             return
@@ -578,6 +582,7 @@ class WebSocketInbox:
             bot_username=self._bot_username,
             channel_type=channel_type,
             watched_channel_ids=self.watched_channel_ids,
+            own_names=identity.own_names(self.client),
         )
         if not kind or await self._drop(post, kind):
             return
@@ -750,7 +755,8 @@ class WebSocketInbox:
         as it was."""
         me, post = self._bot_user_id, event.post
         try:
-            found, tell = await departed.check(self.client, post, me, self._bot_username)
+            found, tell = await departed.check(self.client, post, me, self._bot_username,
+                                               identity.own_names(self.client))
         except Exception as exc:  # noqa: BLE001 — fail open
             log.info("departed agents in post %s not checked: %s", post.id or None, exc)
             return

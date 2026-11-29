@@ -1309,6 +1309,104 @@ class NatsPort:
             return None
         return rec if bus.accounts_of(anchor) == [rec.owner_account] else None
 
+    def bridge_name(self, name: str) -> str:
+        """The username of the bridge's bot of the NATS name `name` while its record is the
+        name's link in one of the homes (owned_link), '' for none (#402)."""
+        for home in self._homes:
+            rec = self.owned_link(name, home)
+            if rec is not None and rec.username:
+                return str(rec.username)
+        return ""
+
+    def bridge_part(self, username: str) -> str:
+        """The NATS name a username of the bridge's form (a home's bridge bot prefix plus a NATS
+        name) is made of, '' for any other: such a bot is the bridge's, which reads no DMs (#402)."""
+        bus = self._live()
+        low = username.strip().lstrip("@").lower()
+        if bus is None or not low:
+            return ""
+        for home in self._homes:
+            prefix = bus.bridge_prefix(home).lower()
+            if prefix and low.startswith(prefix) and is_nats_user(low[len(prefix):]):
+                return low[len(prefix):]
+        return ""
+
+    def named(self, to: str) -> str:
+        """The one fresh NATS name `to` names by a name only that session owns (#402, RT-6.36
+        step 7): the NATS name itself (its presence subject, which the login service pins) or the
+        bridge's bot of it (bridge_name: the record bound to the name's owner). Never a name a
+        presence states of itself. '' for none, and for a `to` that would name two."""
+        bus = self._live()
+        want = to.strip().lstrip("@").lower()
+        if bus is None or not want:
+            return ""
+        fresh = [n for n in bus.presence_snapshot() if bus.presence_of(n) != "offline"]
+        found = {n for n in fresh if n.lower() == want and is_nats_user(n)}
+        part = self.bridge_part(want)
+        found |= {n for n in fresh if part and n.lower() == part and self.bridge_name(n).lower() == want}
+        return next(iter(found)) if len(found) == 1 else ""
+
+    def names_of(self, name: str) -> list[str]:
+        """The names a NATS name is reached by that only its session owns (#402): the name and
+        the bridge's bot of it (bridge_name). Its own Mattermost bot needs the one test of a link
+        on Mattermost (bot_rows, lease.own_bots)."""
+        return list(dict.fromkeys(n for n in (name, self.bridge_name(name)) if n))
+
+    async def bot_rows(self, names: Iterable[str]) -> list[dict[str, Any]]:
+        """For the fresh NATS names among `names` whose presence names a bot: that bot as
+        Mattermost has it, {id, username, text} (text its custom status), for the one test of a
+        link (linked, lease._linked_owned) (#402). A bot of the bridge's form is left out: the
+        bridge's bot is never an agent's own. Two Mattermost reads for all names (cached by the
+        adapter); [] when there is no candidate, and when the read fails."""
+        bus = self._live()
+        if bus is None:
+            return []
+        bots = {b: n for n in names if (b := bus.bot_of(n)) and bus.presence_of(n) != "offline"}
+        if not bots:
+            return []
+        try:
+            got = await self.inner.usernames(set(bots))
+            users = await self.inner.bots_named({u for u in got.values() if u})
+        except Exception as exc:  # noqa: BLE001 — not read: no own bot is shown
+            log.info("nats: the agents' own bots were not read (%s)", type(exc).__name__)
+            return []
+        rows = []
+        for bot, username in got.items():
+            user = users.get(str(username).lower()) if username else None
+            if user is None or user.id != bot or self.bridge_part(user.username):
+                continue
+            rows.append({"id": bot, "username": user.username,
+                         "text": str((user.custom_status or {}).get("text") or "")})
+        return rows
+
+    async def own_bot(self, name: str) -> str:
+        """The username of the NATS name's own Mattermost bot, proven now by the one test of a
+        link (linked: the bot's status names the name's tag, the name's presence that bot), ''
+        for none (#402)."""
+        rows = await self.bot_rows([name])
+        links = self.linked(rows)
+        return next((str(r["username"]) for r in rows if links.get(str(r["id"])) == name), "")
+
+    async def direct_channel_with_bot(self, username: str) -> str:
+        """The Mattermost DM channel with `username` (RT-6.36 step 7, #402). A name of a NATS
+        agent (named: its NATS name or the bridge's bot of it) goes to the agent's own bot, the
+        one its presence names, proven by the one test of a link; never to the bridge's bot, which
+        reads no DMs: refused, with the name to use. Every other name is Mattermost's."""
+        name = self.named(username)
+        if name:
+            own = await self.own_bot(name)
+            if own:
+                return str(await self.inner.direct_channel_with_bot(own))
+            raise ValueError(f"{username.strip().lstrip('@')} is the agent {name}, which takes no DMs over "
+                             "NATS and has no Mattermost bot of its own: nothing sent; mention it in its "
+                             f"home instead (@{name})")
+        if part := self.bridge_part(username):
+            hint = (f"did you mean {self.named(part)}?" if self.named(part)
+                    else "no agent by that name is on the bus now")
+            raise ValueError(f"{username.strip().lstrip('@')} is the bridge's bot of the NATS name {part}, "
+                             f"which reads no DMs: nothing sent; {hint}")
+        return str(await self.inner.direct_channel_with_bot(username))
+
     def own_name(self) -> str:
         """This session's NATS name ('' without a bus): the id of its own row in roster_rows."""
         return self._bus.name if self._bus is not None else ""
@@ -1318,7 +1416,8 @@ class NatsPort:
         the names that announced their membership of the home within 24 h and are not offline.
         id is the NATS name; username is the bridge's prefix plus the name while the bridge's
         bot record is the name's (owned_link), else the NATS name itself, never the name the
-        presence states of itself; `away` is unreachable; the
+        presence states of itself (lease._rows puts the agent's own bot first where the one test
+        of a link proves it, #402); `names` every name only it owns (names_of); `away` is unreachable; the
         crown is the holder of the NATS view; the status word is the presence's `state`; the text carries the usage and version the
         presence states (read back by usage.from_status and release.from_status, which drop what
         they do not know). [] while the bus is not readable."""
@@ -1346,7 +1445,7 @@ class NatsPort:
             card = bus.card_of(name)
             reachable = presence == "online"
             rows.append({"id": name, "username": rec.username if rec is not None and rec.username else name,
-                         "create_at": 0, "presence": presence, "emoji": "", "status": card.state or "",
+                         "names": self.names_of(name), "create_at": 0, "presence": presence, "emoji": "", "status": card.state or "",
                          "text": " · ".join(p for p in (card.usage, card.release) if p),
                          "home": home if at_home else "", "guest": not at_home, "live": True, "until_ms": 0, "reachable": reachable,
                          "crown": reachable and bool(holder) and holder == name, "nats": True})
@@ -1931,12 +2030,18 @@ class NatsPort:
         return name
 
     async def _dm_linked(self, bus: BusLike, to: str) -> str:
-        """The one fresh NATS name linked to the bot username `to` (RT-6.37: the bot's status
-        names the name's tag and the name's presence names that bot), '' when there is none or a
-        tag fits two names. A person, an unknown name and a failed read name nobody."""
+        """The one fresh NATS name `to` names: the NATS name itself or the bridge's bot of it
+        (named, #402, no Mattermost read), else the one linked to the bot username `to` (RT-6.37:
+        the bot's status names the name's tag and the name's presence names that bot), '' when
+        there is none or a tag fits two names. A person, an unknown name, another bot of the
+        bridge's form and a failed read name nobody."""
         name = to.strip().lstrip("@").lower()
         if not name:
             return ""
+        if found := self.named(name):
+            return found
+        if self.bridge_part(name):
+            return ""  # the bridge's bot of no fresh name: direct_channel_with_bot refuses it
         try:
             users = await self.inner.bots_named({name})
         except Exception as exc:  # noqa: BLE001 — no read: the Mattermost DM path decides
