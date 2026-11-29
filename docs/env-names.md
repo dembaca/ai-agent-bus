@@ -153,8 +153,9 @@ reason for the rule and its tests name each of them:
 
 The rule covers every renamed name, not only these. A few more change
 behaviour silently when ignored without weakening a protection, for example
-`MM_LOGIN_NKEY`: a host falls back to an ephemeral key, and its sessions lose
-their names across a restart (#163). The refusal catches those too.
+`MM_LOGIN_NKEY` set to `host` for a session with a bot: it falls back to an
+ephemeral key, and the session loses its name across a restart (#163). A
+session without a bot keeps `host` by default since #412. The refusal catches those too.
 
 `MM_REGISTRAR_KEYS` (the pinned registrar keys) is not on the list: it keeps
 its name and goes with the registrar (see

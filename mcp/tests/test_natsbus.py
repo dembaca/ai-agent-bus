@@ -2752,6 +2752,11 @@ def test_a_late_registered_server_adopts_its_earlier_part(tmp_path: Path, monkey
     from mattermost_ai_agent_bus import session_file
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    # Keyed as Claude Code keys it, also when the suite runs inside an OpenCode or pi session
+    # (whose ids key the part of their own since #412).
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "late-registered")
+    for var in ("OPENCODE_SESSION_ID", "PI_SESSION_ID"):
+        monkeypatch.delenv(var, raising=False)
     uid = "u" * 26
     earlier = "abcdefghijklmnopqrstuvwxyz"
     keyed = session_file.keyed_path("nonce")
