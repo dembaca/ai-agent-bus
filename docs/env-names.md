@@ -84,10 +84,7 @@ What counts as set:
   value is set: an empty new name never falls back to the old name, and an
   empty value next to a non-empty one is a disagreement (rule 3). Two
   settings give "empty" a meaning of its own, so anything else would turn
-  them around: `MM_RELEASE_SIGNERS` set but empty refuses the update instead
-  of installing without a signature check (`bin/mm-agent-lib.sh`, function
-  `mm_release_signers`, its `${MM_RELEASE_SIGNERS+set}` test), and
-  `MM_STATS_CHANNEL=""` switches the statistics off (`stats.py`,
+  them around: `MM_STATS_CHANNEL=""` switches the statistics off (`stats.py`,
   function `channel`).
 - **An unexpanded placeholder: unset in the MCP server and the hooks, a
   refusal in the Go services and the console.** A value that is exactly
