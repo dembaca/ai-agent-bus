@@ -57,10 +57,10 @@ def test_the_hello_carries_the_normalised_trusted_names() -> None:
 
 
 def test_the_session_settings_take_the_trusted_names_from_the_environment() -> None:
-    env = {"MM_NATS_URL": "nats://127.0.0.1:1"}
-    assert compose.nats_settings_from_env("home", environ=env | {"MM_TRUSTED_HUMANS": "@Alice, bob"}
+    env = {"CB_NATS_URL": "nats://127.0.0.1:1"}
+    assert compose.nats_settings_from_env("home", environ=env | {"CB_TRUSTED_HUMANS": "@Alice, bob"}
                                           ).trusted == ("alice", "bob")  # type: ignore[union-attr]
-    assert compose.nats_settings_from_env("home", environ=env | {"MM_OWNER": "carol"}
+    assert compose.nats_settings_from_env("home", environ=env | {"CB_OWNER": "carol"}
                                           ).trusted == ("carol",)  # type: ignore[union-attr]
     assert compose.nats_settings_from_env("home", environ=env).trusted == ()  # type: ignore[union-attr]
 

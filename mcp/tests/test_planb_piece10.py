@@ -55,7 +55,7 @@ class World:
 @pytest.fixture
 def world(monkeypatch: pytest.MonkeyPatch) -> World:
     port, inner, fake = _world(monkeypatch, on="10")
-    monkeypatch.delenv("MM_RESPONSIBLE_HUMAN", raising=False)
+    monkeypatch.delenv("CB_RESPONSIBLE_HUMAN", raising=False)
     monkeypatch.delenv("CB_RESPONSIBLE_HUMAN", raising=False)
     monkeypatch.setattr(server, "_relay", permission.Relay())
     pusher = channel.Pusher()
@@ -315,7 +315,7 @@ async def test_against_a_real_server_the_prompt_goes_out_and_the_answer_comes_ba
     person's `yes <id>` it publishes on `bus.hu.dm.<agent>.<anchor>` arrives on the agent's DM
     consumer and becomes the verdict; no Mattermost call."""
     monkeypatch.delenv(planb.TEST_ENV, raising=False)
-    monkeypatch.delenv("MM_RESPONSIBLE_HUMAN", raising=False)
+    monkeypatch.delenv("CB_RESPONSIBLE_HUMAN", raising=False)
     monkeypatch.delenv("CB_RESPONSIBLE_HUMAN", raising=False)
     name = rig.names["alice"]
     for stream, cname, cfg in _consumer_specs(name, ["home"], {}):

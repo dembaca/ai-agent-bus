@@ -64,12 +64,13 @@ settings (flag, then environment):
   --ca-file <file>    CB_AUTHD_DIR_CA_FILE         extra root CA for the API (optional)
   --json                                           print the API's JSON instead of text
   -h, --help                                       this text
-  (the old names without CB_ are still read, with a warning, until the next release)
+  (the old names without CB_ are no longer read since 0.106.0: set alone, one refuses)
 
 exit codes: 0 ok, 1 failure, 2 usage error
 `
 
-// warnTo writes a deprecation warning of envname as one line to w.
+// warnTo writes a warning of envname (an old name set beside its new name
+// with the same value) as one line to w.
 func warnTo(w io.Writer) envname.Warn {
 	return func(msg string, args ...any) {
 		var kv strings.Builder

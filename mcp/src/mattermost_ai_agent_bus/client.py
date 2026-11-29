@@ -919,7 +919,7 @@ class MattermostAdapter:
         self._team_id = None
         self._channel_ids.clear()
         self._guests = None
-        # Under every name, so no old name the harness set disagrees (docs/env-names.md).
+        # Under the new name, its old ones removed, so none the harness set disagrees (docs/env-names.md).
         config.put("CB_MM_CHAT_URL", info.url)
         os.environ["MM_REG_BOT_NAME"] = info.name
         config.put("CB_MM_BOT_USERNAME", info.username)

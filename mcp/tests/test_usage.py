@@ -440,7 +440,7 @@ WORK_ID = "w" * 26
 
 def _announced(monkeypatch):
     """An agent that posted its HELLO: the thread the line goes to (ownpost.py)."""
-    monkeypatch.setenv("MM_BOT_USER_ID", UID)
+    monkeypatch.setenv("CB_MM_BOT_USER_ID", UID)
     ownpost.record(UID, WORK_ID, post_of({"id": HELLO, "message": "HELLO · bus", "create_at": 1000}))
 
 
@@ -549,7 +549,7 @@ async def test_no_context_line_for_a_runtime_that_reports_nothing(api, monkeypat
 async def test_the_context_line_waits_for_the_hello_and_a_failed_post_tries_again(api, monkeypatch):
     """RT-6.6 step 9: without a HELLO thread nothing is posted and the line waits; a post
     Mattermost refuses is tried again with the next report."""
-    monkeypatch.setenv("MM_BOT_USER_ID", UID)
+    monkeypatch.setenv("CB_MM_BOT_USER_ID", UID)
 
     class Failing(FakeChat):
         fail = True

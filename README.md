@@ -164,19 +164,19 @@ The bus's own variables carry the `CB_` prefix since 0.103.0 (`CB_MM_` for the o
 exist only because of Mattermost); the registrar's settings (`MM_REG_SECRET`,
 `MM_REGISTER_URL`, `MM_REGISTRAR_KEYS` and the others marked below) keep their names
 until the registrar goes. The mapping of old to new names is in [docs/env-
-names.md](docs/env-names.md). In 0.103.0 an old name still works when its new name is
-unset, with one deprecation warning naming the new one; both set to different values
-refuses the start and names both. The release that removes the fallbacks refuses to
-start when an old name is set without its new name, so rename yours now.
+names.md](docs/env-names.md). Since 0.106.0 the old names are no longer read: an old
+name set without its new name refuses the start (`<OLD> is no longer read since 0.106.0;
+set <NEW> instead`), and so do both set to different values; both equal pass with a
+warning that the old name can go. What each component then shows is in [docs/env-names.md](docs/env-names.md#after-the-fallbacks-go-refuse-never-ignore).
 
 | Variable | Purpose |
 |----------|---------|
-| `CB_MM_CHAT_URL` | Mattermost base URL (old names `MM_CHAT_URL` and `MATTERMOST_URL`: every one set must agree) |
+| `CB_MM_CHAT_URL` | Mattermost base URL (old names `MM_CHAT_URL` and `MATTERMOST_URL`: refused since 0.106.0 when set without it or to another value) |
 | `MM_REGISTER_URL` | [Registrar](#registrar) `…/register/v1/agents` |
 | `MM_REG_SECRET` | Registration credential: an enrollment token (bound bot) or the shared secret (unbound), see [Registrar](#registrar) — in the MCP server's environment only (a reference in its config, never a literal in a committed file); absent under host-managed sessions, by design |
 | `MM_REG_SECRET_GOPASS`, `MM_REG_SECRET_CMD` | Where the registration secret comes from instead of `MM_REG_SECRET`: a gopass path (the pi extension) or, for the pi extension, any command that prints it; the pi extension hands the server only the command, which pi runs for that server alone ([adapters/pi.md](adapters/pi.md)) |
 | `CB_WORKSPACE` | The workspace an MCP server outside Claude Code is keyed on (Cursor: `${workspaceFolder}`); default: the client's MCP roots, else the server's working directory ([arc42 §6.17](docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)) |
-| `CB_MM_BOT_TOKEN` | Bot token (old names `MM_BOT_TOKEN` and `MATTERMOST_TOKEN`: every one set must agree); **set ⇒ session already managed** (not in a corral sandbox: there the server drops it, RT-6.18 step 15) |
+| `CB_MM_BOT_TOKEN` | Bot token (old names `MM_BOT_TOKEN` and `MATTERMOST_TOKEN`: refused since 0.106.0 when set without it or to another value); **set ⇒ session already managed** (not in a corral sandbox: there the server drops it, RT-6.18 step 15) |
 | `CB_MM_TEAM` / `CB_MM_TEAM_ID` | Team name / resolved id |
 | `CB_MM_CHANNEL` / `CB_MM_CHANNEL_ID` | Default channel name / resolved id |
 | `CB_MM_PROJECT_CHANNEL` / `CB_MM_PROJECT_CHANNEL_ID` | Project channel name / resolved id (optional). Set ⇒ the session always registers a bot |
