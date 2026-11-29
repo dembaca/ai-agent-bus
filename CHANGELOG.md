@@ -557,8 +557,8 @@ What changes for everyone:
   not post again. Mixed versions: a 0.105.0 bridge ignores `files`, but it never names piece
   8 in its signal, so a new server sends it nothing; a 0.105.0 server drops the key and shows
   the post without files. No NATS right changes; 10 MiB per file and 10 files per post as
-  before. The release entry that ships this needs a `Needs:` line that puts the bridge on
-  this release before piece 8 goes on in a home.
+  before. This entry's `Needs:` line puts the bridge on this release before the files
+  switch (piece 8) goes on in a home.
 
 - **The bridge's crown record without login records: not known instead of the first claimant**
   (#400, RT-6.38 steps 1 and 11). Since #397 the sessions of a home over NATS see no crown
