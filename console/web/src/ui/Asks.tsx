@@ -11,6 +11,19 @@ import "./Asks.css"
 
 const MAX_COUNTED = 50
 
+/** A row's key and the key of its state (counts, unfolded): the asking agent and the
+ * ask's id, since two agents' records may list the same id. Agent names hold no `/`. */
+export function askKey(ask: Pick<Ask, "by" | "id">): string {
+  return `${ask.by}/${ask.id}`
+}
+
+/** The unfolded rows after a click on the row with `key`: only that row flips. */
+export function toggled(was: ReadonlySet<string>, key: string): ReadonlySet<string> {
+  const next = new Set(was)
+  if (!next.delete(key)) next.add(key)
+  return next
+}
+
 /** What the console counts of an ask's thread: all its posts (the small button's
  * number) and the replies by others (the red number's base). */
 interface Counts { total: number; others: number }
@@ -26,7 +39,7 @@ function useCounts(api: ConsoleApi, asks: Ask[], operator: Operator | null): Rec
       loadThread(api, ask.threadId).then((posts) => {
         if (gone) return
         const row = { total: posts.length, others: repliesByOthers(posts, ask.threadId, operator) }
-        setCounts((was) => ({ ...was, [ask.id]: row }))
+        setCounts((was) => ({ ...was, [askKey(ask)]: row }))
       }).catch(() => { /* no count for this ask until the next read */ })
     }
     return () => { gone = true }
@@ -87,11 +100,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
     Number(b.forMe) - Number(a.forMe) || a.at - b.at)
   const counts = useCounts(api, asks, operator)
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set())
-  const toggle = (id: string) => setUnfolded((was) => {
-    const next = new Set(was)
-    if (!next.delete(id)) next.add(id)
-    return next
-  })
+  const toggle = (key: string) => setUnfolded((was) => toggled(was, key))
   // No operator anchor yet (RT-6.43 step 6): "for you" is n/a, never guessed from a name.
   const unmarked = rows.some((a) => a.forMe === null)
   const open = rows.filter((a) => a.end === "open" || a.end === "expired").length
@@ -110,18 +119,19 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
       <section className="panel asks" aria-label="Asks">
         <ul className="asks__list">
           {rows.map((ask) => {
-            const isOpen = unfolded.has(ask.id)
-            const count = counts[ask.id]
+            const key = askKey(ask)
+            const isOpen = unfolded.has(key)
+            const count = counts[key]
             const total = count?.total
             const fresh = count === undefined ? 0 : unread(count.others, reads, ask.id)
             return (
-              <li key={ask.id} className="asks__item">
+              <li key={key} className="asks__item">
                 <div className="asks__row" role="button" tabIndex={0} aria-expanded={isOpen}
-                  onClick={() => toggle(ask.id)}
+                  onClick={() => toggle(key)}
                   onKeyDown={(e) => {
                     if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                       e.preventDefault()
-                      toggle(ask.id)
+                      toggle(key)
                     }
                   }}>
                   <span className="asks__chip">

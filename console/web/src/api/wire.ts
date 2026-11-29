@@ -11,7 +11,7 @@
 // shape and the literal words are guarded at load. The guards and the fixture
 // itself run in development only: the production bundle carries neither.
 import {
-  AGENT_STATES, HARNESS_LABEL, type AgentCard, type AgentStatsRow, type Post, type Report,
+  AGENT_STATES, HARNESS_LABEL, isNatsPostId, type AgentCard, type AgentStatsRow, type Post, type Report,
   type GraphData, type GroupsAnswer, type ReportSegment, type ReportStack, type TheftNotice, type ThreadPage,
 } from "./types"
 import type { WireAsk, WireMe } from "./http"
@@ -140,7 +140,7 @@ if (!import.meta.env.PROD) {
       || askForMe.card.answers.length < 2 || askForMe.card.decision === "") {
     throw new Error("wire fixture: the ask rows do not split title only and card")
   }
-  if (!/^n1:[a-z0-9][a-z0-9_-]{0,63}:[1-9][0-9]{0,17}$/.test(askOverNats.id)
+  if (!isNatsPostId(askOverNats.id)
       || askOverNats.thread_id !== askOverNats.id || askOverNats.card === undefined
       || !["approval", "question"].includes(askOverNats.kind)
       || !["open", "answered", "expired"].includes(askOverNats.end)) {

@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import { mockApi } from "../api/mock"
 import type { Ask } from "../api/types"
-import { answeredText, answersOf, Asks, NewBadge, Unfolded } from "./Asks"
+import { answeredText, answersOf, askKey, Asks, NewBadge, toggled, Unfolded } from "./Asks"
 import css from "./Asks.css?raw"
 import { PostRow } from "./Detail"
 import { ANSWER_DISABLED, ANSWER_IN_MATTERMOST, answerDisabled, overNats, ThreadDrawer } from "./ThreadDrawer"
@@ -195,6 +195,33 @@ describe("an ask over NATS (#380)", () => {
       <Asks api={mockApi()} asks={[{ ...nats, need: "<script>alert(1)</script>" }]} onThread={() => {}} />)
     expect(row).not.toContain("<script>")
     expect(row).toContain("&lt;script&gt;alert(1)&lt;/script&gt;")
+  })
+
+  it("two agents listing the same id are two rows, each with its own key and unfolding on its own", () => {
+    const mine = { ...base, by: "agent-x" }
+    const theirs = { ...base, by: "agent-y", need: "Ship theirs?" }
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {})
+    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[mine, theirs]} onThread={() => {}} />)
+    expect(errors).not.toHaveBeenCalled()  // no "two children with the same key"
+    errors.mockRestore()
+    expect(html.match(/class="asks__item"/g)).toHaveLength(2)
+    expect(html).toContain("Ship it?")
+    expect(html).toContain("Ship theirs?")
+    expect(askKey(mine)).not.toBe(askKey(theirs))
+    const one = toggled(new Set(), askKey(mine))
+    expect(one.has(askKey(mine))).toBe(true)
+    expect(one.has(askKey(theirs))).toBe(false)
+    const both = toggled(one, askKey(theirs))
+    expect([...both].sort()).toEqual([askKey(mine), askKey(theirs)].sort())
+    expect(toggled(both, askKey(mine)).has(askKey(theirs))).toBe(true)  // folding one keeps the other
+  })
+
+  it("the mock's ask over NATS shows its two answers disabled, saying to answer in Mattermost", async () => {
+    const nats = (await mockApi().asks()).find((a) => overNats(a))!
+    expect(nats.answers).toEqual(["go", "no-go"])
+    const html = unfolded(nats)
+    expect(html.match(/<button type="button" disabled/g)).toHaveLength(2)
+    expect(html).toContain(`title="${ANSWER_IN_MATTERMOST}"`)
   })
 
   it("the reader the API gives the title only sees no card of it", () => {

@@ -94,9 +94,15 @@ def test_an_ask_over_nats_is_listed_by_its_nats_id_not_counted_in_more() -> None
     rec = decode_ask_record(body, home="home")
     assert rec.asks == (_ask(1), nats) and rec.more == 4
     assert json.loads(body)["asks"][1]["mm"] == "n1:home:2105"
-    # without a home the encoder takes any channel's NATS id, never a DM's or a malformed one
-    assert [a.mm for a in decode_ask_record(encode_ask_record(
-        [_ask(3, mm="n1:other:7"), _ask(4, mm="n1:@dm:9")], 1)).asks] == ["n1:other:7"]
+    # without a home the encoder takes any channel's NATS id, never a DM's or a malformed one;
+    # the decoder without a home fails closed: it takes no NATS id at all, a Mattermost one still
+    loose = encode_ask_record([_ask(1), _ask(3, mm="n1:other:7"), _ask(4, mm="n1:@dm:9")], 1)
+    assert [a["mm"] for a in json.loads(loose)["asks"]] == [_id(1), "n1:other:7"]
+    with pytest.raises(MessageError):
+        decode_ask_record(loose)
+    with pytest.raises(MessageError):
+        decode_ask_record(body)
+    assert [a.mm for a in decode_ask_record(encode_ask_record([_ask(1)], 1)).asks] == [_id(1)]
 
 
 @pytest.mark.parametrize("bad", ["n1:other:7", "n1:@dm:9", "n1:home:0", "n1:home:", "n1:home:7 ",

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import type { Ask, ConsoleApi, Operator, Post } from "../api/types"
+import { isNatsPostId, type Ask, type ConsoleApi, type Operator, type Post } from "../api/types"
 import { repliesByOthers } from "../reads"
 import { PostRow } from "./Detail"
 import { loadThread } from "./threadPosts"
@@ -8,14 +8,13 @@ import { since } from "../clock"
 export const ANSWER_DISABLED = "answer in the chat for now"
 
 /** An ask over NATS (plan B piece 6, #380) is named by its NATS post id
- * `n1:<home>:<n>` (the shape of `ids.NATS_POST` in the MCP server). People
- * answer it on the bridge's copy in Mattermost (RT-6.11 step 7), which the
- * console cannot write to, so its disabled answer says where. */
-const NATS_ASK_ID = /^n1:[a-z0-9][a-z0-9_-]{0,63}:[1-9][0-9]{0,17}$/
+ * `n1:<home>:<n>` (isNatsPostId). People answer it on the bridge's copy in
+ * Mattermost (RT-6.11 step 7), which the console cannot write to, so its
+ * disabled answer says where. */
 export const ANSWER_IN_MATTERMOST = "answer in Mattermost, where the bridge copies the ask"
 
 export function overNats(ask: Pick<Ask, "id">): boolean {
-  return NATS_ASK_ID.test(ask.id)
+  return isNatsPostId(ask.id)
 }
 
 /** Why the answer is disabled, and where to answer instead. */

@@ -893,8 +893,8 @@ def decode_ask_record(data: bytes, *, home: str | None = None) -> AskRecord:
     """Strict: a record that is not format v1 within ASK_RECORD_MAX bytes, with an unknown,
     missing or duplicate key, more than ASK_MAX asks, a title over ASK_TITLE_MAX characters,
     a `human` that is neither NO_OWNER nor an anchor in subject form, or a malformed or
-    repeated `mm` (ask_id_ok: a Mattermost id, or a NATS post id of `home`, the record's
-    subject's home, when given), a card part off its type or bound or with a control or direction character
+    repeated `mm` (a Mattermost id, or a NATS post id of `home`, the record's subject's
+    home, ask_id_ok; without a `home` it fails closed and takes no NATS id), a card part off its type or bound or with a control or direction character
     (the line break only in the texts), a `chosen` that is none of the two to four `answers`,
     or an `exp` not after `iat` or more than ASK_VALID_SEC after it raises
     MessageError (dropped whole; the text carries none of it)."""
@@ -915,7 +915,8 @@ def decode_ask_record(data: bytes, *, home: str | None = None) -> AskRecord:
         if not isinstance(a, dict) or not _ASK_KEYS <= set(a) <= _ASK_KEYS | _ASK_CARD_KEYS:
             raise MessageError("ask keys")
         mm, kind, human, title, answered = a["mm"], a["kind"], a["human"], a["title"], a["answered"]
-        if not ask_id_ok(mm, home) or mm in seen:
+        if not (ask_id_ok(mm, home) if home is not None else isinstance(mm, str) and BOT_RE.fullmatch(mm)) \
+                or mm in seen:
             raise MessageError("ask id")
         seen.add(mm)
         if kind not in ASK_KINDS:

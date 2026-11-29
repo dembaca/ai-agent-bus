@@ -108,7 +108,9 @@ before 0.5.0 are described in the git history.
   `ask_card` and `ask_answers`, and lists it beside the Mattermost asks under exactly
   the same rule: the card only for the asked human and the people the asking agent
   trusts, the title alone for everyone else. The strict decoder drops a record whose
-  NATS id names another channel than its subject's home. Answering stays disabled: the
+  NATS id names another channel than its subject's home, and without a home it takes no
+  NATS id at all (it fails closed). Two agents' records that list the same id are two
+  rows, each with its own thread count and unfolding. Answering stays disabled: the
   row says "over NATS" and that it is answered in Mattermost, where the bridge copies
   the ask. The console server goes first, as for the card: one before this change drops
   an agent's whole record once it holds an ask over NATS, so the release that ships this

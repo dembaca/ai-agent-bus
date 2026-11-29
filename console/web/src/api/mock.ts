@@ -154,7 +154,7 @@ const asks = (): AskWire[] => [
     threadId: "n1:ai-agent-bus-dev:2105",
     context: "The ask goes over NATS; the bridge copies it into Mattermost, where people answer it.",
     recommendation: "Yes, the bridge carries piece 6 for this home.", where: "ai-agent-bus-dev",
-    decision: "Turn plan B piece 6 on for ai-agent-bus-dev", answers: [], chosen: null,
+    decision: "Turn plan B piece 6 on for ai-agent-bus-dev", answers: ["go", "no-go"], chosen: null,
   },
 ]
 
