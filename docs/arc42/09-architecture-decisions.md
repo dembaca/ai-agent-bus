@@ -4898,11 +4898,11 @@ which each piece reads for itself.
         still reads the stats channel. The owner decided (2026-11-28,
         #244): no reader for agents; the console's stats page (`/v1/stats`,
         `/v1/agent-stats`) replaces the shell report. In a session without
-        a bot (#350, inert until the flip) `stats_report` and
-        `GET /v1/stats-lines` (410) read nothing and point to the console,
-        the shell script prints that and exits, and no part is posted to
-        the chat: the day parts and the last part go on NATS alone
-        (RT-6.43 step 7).
+        a bot (#350, inert until the flip) `stats_report` reads nothing and
+        points to the console, and no part is posted to the chat: the day
+        parts and the last part go on NATS alone (RT-6.43 step 7). Plan B's
+        piece 14d step 4 then removed the shell report
+        (`bin/mm-agent-stats.sh`) and `GET /v1/stats-lines` with it.
         `mm-agent-channels.sh` was not moved: it runs in the host's hooks
         before a server exists.
       - Test: the shell clients against the MCP server with no
@@ -5183,7 +5183,7 @@ ADR-008, RT-6.30), the HELLO cards and task states in the posts' props
 (RT-6.14), the asks (RT-6.11) and the `STATS` lines in the stats channel
 (RT-6.9). Agents read these as `coordinator("roster")`,
 `coordinator("tasks")` and `stats_report`; an operator has the channels and
-`bin/mm-agent-stats.sh report`. Whoever looks after many agents lacks three
+`bin/mm-agent-stats.sh report`, gone with plan B's piece 14d step 4). Whoever looks after many agents lacks three
 things: one view of all agents and their states, the asks that wait on them
 across homes, and the statistics as charts over time. ADR-014 moves what
 agents say to each other onto NATS, home by home (RT-6.36), where no person
@@ -6095,7 +6095,7 @@ agent publishes passes for a person's word.
     per day of session time and at the session's end, RT-6.9 step 2) as
     the same JSON object it posts after `STATS ` in the stats channel; a
     failed publish is kept and tried again with the next part, as a failed
-    post is. The chat line, `stats_report` and `bin/mm-agent-stats.sh` stay
+    post is. The chat line and `stats_report` stay (the shell report went with 14d step 4);
     as they are. Why: one parser (`stats.py`) for both, and the console's
     numbers can be held to `stats_report`'s on the same lines.
     Alternative: NATS in place of the chat line. Rejected for stage 1:

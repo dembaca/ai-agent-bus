@@ -835,14 +835,6 @@ async def _(a: Audit) -> None:
     ).status_code == 200
 
 
-@row("hook_stats_lines")
-async def _(a: Audit) -> None:
-    """The route serves without a token (#342); since gate 7 (#350) it reads no STATS and
-    answers 410 with a pointer to the console's stats page."""
-    r = await a.call("GET", "/v1/stats-lines")
-    assert r.status_code == 410 and "console's stats page" in r.json()["error"]
-
-
 @row("hook_posts")
 async def _(a: Audit) -> None:
     r = await a.call(
@@ -1019,15 +1011,6 @@ async def _(a: Audit) -> None:
     api/v4 path is what gate 9 watches here (the recording server fails the row on it)."""
     out = await asyncio.to_thread(a.shell, "mm-agent-unread.sh", ["baseline"])
     assert out.returncode == 0, out.stderr
-
-
-@row("shell_stats")
-async def _(a: Audit) -> None:
-    """#342 serves the route; since gate 7 (#350) its 410 sends the report to the console's
-    stats page, and the script no longer falls back to its token check."""
-    out = await asyncio.to_thread(a.shell, "mm-agent-stats.sh", ["report", "--json"])
-    assert out.returncode == 1 and b"console's stats page" in out.stderr, out.stderr
-    assert b"CB_MM_BOT_TOKEN is required" not in out.stderr, out.stderr
 
 
 @row("shell_statusline")

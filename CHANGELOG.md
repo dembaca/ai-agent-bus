@@ -96,6 +96,15 @@ before 0.5.0 are described in the git history.
   meanwhile drops its intent instead of taking it again. RT-6.1 step 7 says why the
   workspace tie's lock is never swept. Switch off: nothing differs.
 
+### Removed
+
+- **The shell's stats report and its hook route** (plan B piece 14d step 4, RT-6.43
+  step 7). `bin/mm-agent-stats.sh report` and `GET /v1/stats-lines` are gone: the
+  console's stats page (`GET /v1/stats`, `GET /v1/agent-stats`) and the MCP tool
+  `stats_report` carry the numbers (RT-6.9 step 3). No behaviour changes for an
+  agent: the route answered 410 in a session without a bot since #350, and the report
+  printed that and exited.
+
 ### Changed
 
 - **A resumed session states its model, task and branch again; the console shows version
