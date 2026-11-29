@@ -58,6 +58,14 @@ before 0.5.0 are described in the git history.
 
 ### Changed
 
+- **A resumed session states its model, task and branch again; the console shows version
+  and context** (#352, RT-6.37 step 6). The MCP server keeps what the last `announce`
+  stated in the session's `last-<key>.env` and states it in its presence from its next
+  start in the same session, until a new `announce` replaces it, so the console no longer
+  shows "model n/a" for a resumed Claude Code session. The console server reads the
+  agent's version and context from the presence's existing `release` and `usage` fields
+  instead of leaving them empty.
+
 - **The console's panel "At a glance" as the design draws it** (#283): no white card
   of its own any more; its small upper-case label stands on the page's ground in line
   with the "Agents" heading, the four tiles, "Needs you" and "Flock by status" are the
