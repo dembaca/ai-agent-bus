@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import { mockApi } from "../api/mock"
-import type { Ask } from "../api/types"
+import type { AgentCard, Ask } from "../api/types"
 import { answeredText, answersOf, Asks, NewBadge, Unfolded } from "./Asks"
 import css from "./Asks.css?raw"
 import { PostRow } from "./Detail"
@@ -100,9 +100,10 @@ describe("Asks (#285)", () => {
   })
 
   it("the card is plain text, never markup", () => {
+    // markup stays text; the agent's markdown shows as its text (#367)
     const html = unfolded({ ...base, context: "<img src=x onerror=alert(1)> **bold**" })
     expect(html).not.toContain("<img")
-    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt; **bold**")
+    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt; bold")
   })
 
   it("answer 5: the answered state replaces the state in its column", () => {
@@ -151,6 +152,30 @@ describe("Asks (#285)", () => {
   it("keeps every write disabled: buttons and reply field", () => {
     const html = unfolded({ ...base, answers: three })
     expect(html.match(/<button type="button" disabled/g)?.length).toBe(3)
+  })
+})
+
+describe("an ask's card as plain text (#367)", () => {
+  it("shows an agent's markdown as its text, and markup as text, never as HTML", () => {
+    const ask: Ask = { ...base, forMe: true, kind: "approval",
+      context: "The **diff** is in `fleet.py`, see [the PR](https://example.org/pr/1).",
+      decision: "Merge **PR 361** <b>now</b>", recommendation: "", where: "" }
+    const html = renderToStaticMarkup(<Unfolded ask={ask} fresh={0} onThread={() => {}} />)
+    expect(html).toContain("The diff is in fleet.py, see the PR (https://example.org/pr/1).")
+    expect(html).toContain("Merge PR 361 &lt;b&gt;now&lt;/b&gt;")
+    expect(html).not.toContain("**")
+    expect(html).not.toContain("<b>")
+  })
+
+  it("says how many open asks the cards state that the list cannot show", () => {
+    const cards: AgentCard[] = [{
+      name: base.by, displayName: "x", statedName: "", nameShared: false, home: "dev", guests: [],
+      state: "working", crown: false, harness: "claude-code", model: "Opus 5.5", task: "", role: "member",
+      for: "dembaca", autonomous: false, trusts: [], capabilities: [], project: "", branch: null,
+      pr: null, ctx: null, limits: null, version: "", openAsks: 2, asksForOperator: null, helloAt: 0,
+      lastPostAt: null, helloPostId: "", tasks: [] }]
+    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[base]} cards={cards} onThread={() => {}} />)
+    expect(html).toMatch(/1 more ask the agents\s+state is not listed: asked over NATS/)
   })
 })
 

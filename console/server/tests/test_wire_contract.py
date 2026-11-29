@@ -85,15 +85,16 @@ def test_the_card_the_fixture_states(fleet_scenario) -> None:
 
 
 def test_a_guest_channel_is_no_home(fleet_scenario) -> None:
-    """#147: the home is what the bus itself states — the ask record's subject first
-    (RT-6.43 step 5), then a crown claim (only a home may be claimed, RT-6.38) — and
-    every other membership is a guest channel, never guessed as one of the home's."""
+    """#147: the home is what the bus itself states — the attestation's home first
+    (the login service's grant, #367), then the ask record's subject (RT-6.43 step 5),
+    then a crown claim (only a home may be claimed, RT-6.38) — and every other
+    membership is a guest channel, never guessed as one of the home's."""
     agent = FIXTURE["card"]["name"]
     assert (fleet_scenario.home_of(agent), fleet_scenario.guests_of(agent)) == (
         "dev", ["bgl-infra"])
     assert fleet_scenario.home_of("nobody") == "" and fleet_scenario.guests_of("nobody") == []
-    # an ask record's subject names the home: beside a membership it wins over the
-    # alphabet (a channel the agent is no member of is no home, test_fleet.py)
+    # an ask record's subject beside a membership wins over the alphabet, never over
+    # the attested home (without one: test_fleet.py)
     from mattermost_ai_agent_bus.natsbus import OpenAsk, encode_ask_record, encode_claim
     assert fleet_scenario.on_delivery(f"presence.member.home.{agent}", encode_claim(),
                                       ack(8, 8, 1763980800.0), "PRESENCE", "console")
@@ -102,7 +103,7 @@ def test_a_guest_channel_is_no_home(fleet_scenario) -> None:
     assert fleet_scenario.on_delivery(f"presence.ask.home.{agent}", record,
                                       ack(7, 7, 1763980800.0), "PRESENCE", "console")
     assert (fleet_scenario.home_of(agent), fleet_scenario.guests_of(agent)) == (
-        "home", ["bgl-infra", "dev"])
+        "dev", ["bgl-infra", "home"])
 
 
 def test_the_events_the_fixture_states(fleet_scenario) -> None:
@@ -301,14 +302,18 @@ def test_the_groups_the_fixture_states(fleet_scenario) -> None:
 
 def test_the_no_row_sentence_is_quoted_word_for_word() -> None:
     """#201 (Fable's review of #236): why an agent has no per-agent numbers is said by the
-    app's two constants (`console/web/src/ui/agents.ts`); the web README, the CHANGELOG and
-    ADR-015 quote them word for word, so no copy drifts from what the page says."""
+    app's constants (`console/web/src/ui/agents.ts`); the web README, the CHANGELOG and
+    ADR-015 quote them word for word, so no copy drifts from what the page says. Since
+    #367 an own agent before its first part has its row and its own sentence."""
     import re
     root = Path(__file__).parents[3]
     source = (root / "console/web/src/ui/agents.ts").read_text()
-    said = " ".join(re.search(rf'export const {name} =\s*"([^"]+)"', source).group(1)  # type: ignore[union-attr]
-                    for name in ("NO_STATS_ROW", "STATS_ROWS_NOTE"))
-    assert "until its first STATS part arrives" in said
+
+    def const(name: str) -> str:
+        return re.search(rf'export const {name} =\s*"([^"]+)"', source).group(1)  # type: ignore[union-attr]
+    said = " ".join(const(name) for name in ("NO_STATS_ROW", "STATS_ROWS_NOTE"))
+    assert "from its first STATS part on" in said
     for doc in ("console/web/README.md", "CHANGELOG.md", "docs/arc42/09-architecture-decisions.md"):
         text = " ".join((root / doc).read_text().split())
         assert said in text, doc
+        assert const("NO_PART_YET") in text, doc

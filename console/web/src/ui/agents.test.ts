@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { AgentCard, AgentState, Ask } from "../api/types"
-import { agentName, askerName, openAsksFirst, tokenCount } from "./agents"
+import { agentName, askerName, harnessAndModel, heldOrder, openAskCount, openAsksFirst, tokenCount } from "./agents"
 
 describe("tokenCount (#201)", () => {
   it("shortens for a dense cell and says n/a for null, never 0", () => {
@@ -64,5 +64,52 @@ describe("the open asks on top", () => {
       ask("may", 4, { mayAnswer: true }), ask("expired", 2, { end: "expired" }),
     ])
     expect(rows.map((a) => a.id)).toEqual(["mine", "may", "old", "expired"])
+  })
+})
+
+describe("the harness and the model (#367)", () => {
+  it("names the harness once when the agent wrote it into the model too", () => {
+    expect(harnessAndModel({ harness: "claude-code", model: "Claude Code · Opus 5.5" })).toBe("Claude Code · Opus 5.5")
+    expect(harnessAndModel({ harness: "claude-code", model: "claude code: Opus 5.5" })).toBe("Claude Code · Opus 5.5")
+    expect(harnessAndModel({ harness: "claude-code", model: "Opus 5.5" })).toBe("Claude Code · Opus 5.5")
+    expect(harnessAndModel({ harness: "claude-code", model: "Claude Code" })).toBe("Claude Code · model n/a")
+    expect(harnessAndModel({ harness: "claude-code", model: "" })).toBe("Claude Code · model n/a")
+    expect(harnessAndModel({ harness: null, model: "GLM 5.3" })).toBe("harness n/a · GLM 5.3")
+  })
+
+  it("keeps a model that only starts like the harness's name", () => {
+    expect(harnessAndModel({ harness: "claude-code", model: "Claude Codex 2" })).toBe("Claude Code · Claude Codex 2")
+  })
+})
+
+describe("the top bar's open asks (#367)", () => {
+  const ask = (id: string, by: string, extra: Partial<Ask> = {}): Ask => ({
+    id, by, displayName: by, home: "~bus-dev", kind: "approval",
+    human: null, need: id, at: 1, end: "open", forMe: false, mayAnswer: false,
+    agentGone: false, threadId: id, answers: [], chosen: null, ...extra,
+  })
+
+  it("counts an ask its agent's card states that the list cannot show: asked over NATS", () => {
+    // the badge said 0 while an agent waited: its ask has no Mattermost id, so the
+    // ask record counts it only in `more` and /v1/asks has no row for it
+    expect(openAskCount([], [card("a", "working", { openAsks: 1 })])).toEqual({ open: 1, forMe: 0, unlisted: 1 })
+  })
+
+  it("counts a listed ask once, an answered one not at all, and an unknown count as none", () => {
+    const asks = [ask("x", "a", { forMe: true }), ask("y", "a", { end: "answered" }), ask("z", "gone", { end: "expired" })]
+    const cards = [card("a", "working", { openAsks: 2 }), card("b", "idle", { openAsks: null }),
+                   card("c", "idle", { openAsks: 0 })]
+    expect(openAskCount(asks, cards)).toEqual({ open: 3, forMe: 1, unlisted: 1 })
+    // a card that states fewer than are listed takes nothing away
+    expect(openAskCount(asks, [card("a", "working", { openAsks: 0 })])).toEqual({ open: 2, forMe: 1, unlisted: 0 })
+  })
+})
+
+describe("the list's order while it is held (#367)", () => {
+  it("keeps the order drawn, drops the gone and puts the new after it", () => {
+    // an ask opened: the server moves group "z" first; under the pointer it stays where it was
+    expect(heldOrder(["z", "a", "m"], ["a", "m", "z"])).toEqual(["a", "m", "z"])
+    expect(heldOrder(["z", "new", "a"], ["a", "gone", "z"])).toEqual(["a", "z", "new"])
+    expect(heldOrder(["b", "a"], [])).toEqual(["b", "a"])  // nothing drawn yet: the live order
   })
 })

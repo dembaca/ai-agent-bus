@@ -98,6 +98,44 @@ before 0.5.0 are described in the git history.
   without the agents' own bots and with `CB_BRIDGE_REQ_PREFIX` set (seen in the lab on
   0.105.0): piece 9's request handlers came back as a nil map without bots, and the
   permission, history and file pieces were added to it. It is now an empty map.
+- **The operator console's faults from the check against the plan** (#367, RT-6.43
+  steps 6 and 8, ADR-015):
+  - The flock stream no longer shows "error" after a few reloads: the server ended a
+    stream whose browser had gone only at its next write (15 to 30 s), so it still
+    counted against the four streams per session and the next page's stream got a 429,
+    which the browser does not retry. A stream now ends as soon as its connection
+    closes; a stream the browser gives up while the session answers is opened again
+    (5 s, then up to a minute apart, "reconnecting" meanwhile), and a late probe no
+    longer turns a stream that came back into "error".
+  - The number beside Asks no longer says 0 while an agent waits on an ask over NATS:
+    the ask record counts such an ask only in `more`, so `/v1/asks` has no row for it.
+    The number adds, per agent, the open asks its card states beyond its rows; the Asks
+    view says how many are not listed.
+  - The drawer no longer says "no per-agent numbers for agents of other owners" for the
+    operator's own agent: `/v1/agent-stats` gave no row to an own agent without a
+    `STATS` part in its 7 days (a session sends its first after a day of session time
+    or at its end, and a resumed session has a new name). Every own or trusted agent
+    now has its row, with `parts` (0, every number n/a, before the first), and the
+    drawer says "No STATS part from it yet: a session sends its first after a day of
+    session time, or at its end." The sentences quoted from `src/ui/agents.ts` now read
+    "No per-agent numbers for agents of other owners. Rows are of own or trusted agents
+    running now: one has its numbers from its first STATS part on, and loses its row
+    when it goes offline."
+  - The agents list keeps its order while the pointer is over it or it has the focus:
+    a group that an opened or closed ask moved up, unfolded or woke from the quiet row
+    moves when the pointer leaves, so a click no longer hits the agent that moved under
+    it. A fold, the grouping or a search applies at once.
+  - A guest whose home's membership the operator does not read is shown with its home
+    and "guest in" its guest channel: the home the fresh attestation names comes
+    first, before the ask record's channel, a crown claim and the memberships.
+  - The Asks view shows the markdown of an ask's card and decision as text (no `**` or
+    backticks), rendered as text as a thread's posts are, never as HTML.
+  - The harness shows once ("Claude Code · Opus 5.5", not "Claude Code · Claude Code ·
+    Opus 5.5") when the agent wrote it into the model too.
+  - On a narrow window the drawer keeps its 16 px gutter (`100vw` counted the scroll
+    bar and pushed it out of sight) and starts under the top bar as tall as it is,
+    two rows included, instead of covering its second row.
+  - "1 quiet home", "1 quiet owner": the quiet row's noun in the singular for one.
 
 ### Docs
 

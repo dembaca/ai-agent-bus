@@ -466,13 +466,13 @@ def test_agent_rows_sums_each_window_per_agent() -> None:
         {"agent": B,
          "tok24h": None, "tok7d": {"all": 5000, "in": None, "read": 5000, "w5m": None, "w1h": None,
                                    "out": None, "ovh": 500, "coord": 400},
-         "posts24h": None, "wakes24h": None, "tools24h": None},
+         "posts24h": None, "wakes24h": None, "tools24h": None, "parts": 1},
         {"agent": A,
          "tok24h": {"all": 840, "in": 100, "read": 700, "w5m": None, "w1h": None, "out": 40,
                     "ovh": 130, "coord": 70},
          "tok7d": {"all": 855, "in": 110, "read": 700, "w5m": None, "w1h": None, "out": 45,
                    "ovh": 132, "coord": 71},
-         "posts24h": 4, "wakes24h": 3, "tools24h": 4}]
+         "posts24h": 4, "wakes24h": 3, "tools24h": 4, "parts": 2}]
 
 
 def test_agent_rows_without_tok_is_na_never_zero() -> None:
@@ -485,7 +485,8 @@ def test_agent_rows_without_tok_is_na_never_zero() -> None:
     assert book.agent_rows({A}) == [{"agent": A, "tok24h": None,
                                   "tok7d": {"all": 1100, "in": 1000, "read": None, "w5m": None,
                                             "w1h": None, "out": 100, "ovh": None, "coord": None},
-                                  "posts24h": 1, "wakes24h": None, "tools24h": None}]
+                                  "posts24h": 1, "wakes24h": None, "tools24h": None,
+                                  "parts": 2}]
 
 
 def test_agent_rows_keeps_a_stated_zero_and_nulls_an_empty_object() -> None:
@@ -542,6 +543,21 @@ def test_agent_rows_only_of_own_or_trusted_agents() -> None:
     assert fields(book.reports()[1])["lines"] == 4
 
 
+def test_an_own_agent_without_a_part_yet_has_its_row() -> None:
+    """#367: a session's first STATS part comes after a day of session time or at its end,
+    and a resumed session has a new name on the bus: an own or trusted agent without a part
+    in the window still gets its row, `parts` 0 and every number n/a (never 0), so the
+    browser tells "no part yet" from "another owner's agent" (no row)."""
+    f = fleet_with()
+    book = book_with((B, LINE, NOW - 600))  # carol's agent sent a part; dembaca's A none yet
+    assert book.agent_rows(f.own_or_trusted("dembaca")) == [
+        {"agent": A, "tok24h": None, "tok7d": None, "posts24h": None, "wakes24h": None,
+         "tools24h": None, "parts": 0}]
+    # a part older than the 7-day window counts as none
+    old = book_with((A, LINE, NOW - 8 * 86400), (A, LINE | {"sid": "666666666666"}, NOW - 600))
+    assert [r["parts"] for r in old.agent_rows({A})] == [1]
+
+
 def test_one_agent_row_that_cannot_be_computed_is_n_a(monkeypatch) -> None:
     """/v1/agent-stats: as the reports, one row that breaks the arithmetic says n/a and
     never fails the other rows or the endpoint."""
@@ -559,7 +575,7 @@ def test_one_agent_row_that_cannot_be_computed_is_n_a(monkeypatch) -> None:
     rows = {r["agent"]: r for r in book.agent_rows({A, B})}
     assert rows[A]["tok24h"] is not None
     assert rows[B] == {"agent": B, "tok24h": None, "tok7d": None,
-                       "posts24h": None, "wakes24h": None, "tools24h": None}
+                       "posts24h": None, "wakes24h": None, "tools24h": None, "parts": 2}
 
 
 # --- #283: the agents list's groups, counted on the server ---------------------------------

@@ -367,13 +367,13 @@ function stack(label: string, eq: number[], raw: number[]): ReportStack {
 // shows n/a for its tokens, never 0.
 const agentStats = (): AgentStatsRow[] => [
   { agent: "agent-mac-ai-agent-164534",
-    tok24h: null, tok7d: null, posts24h: 21, wakes24h: 14, tools24h: 96 },
+    tok24h: null, tok7d: null, posts24h: 21, wakes24h: 14, tools24h: 96, parts: 3 },
   { agent: "agent-mac-ai-agent-bb8f09",
     tok24h: { all: 92_100, in: 1_200, read: 90_000, w5m: null, w1h: null, out: 900,
               ovh: 21_230, coord: 4_460 },
     tok7d: { all: 640_000, in: 8_400, read: 610_000, w5m: 4_200, w1h: null, out: 9_800,
              ovh: 148_000, coord: 31_000 },
-    posts24h: 12, wakes24h: 9, tools24h: 61 },
+    posts24h: 12, wakes24h: 9, tools24h: 61, parts: 6 },
 ]
 
 // The groups and the panel's numbers (`GET /v1/groups`, #283): the real server counts them; the

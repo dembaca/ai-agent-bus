@@ -13,7 +13,7 @@ import { ThreadDrawer } from "./ui/ThreadDrawer"
 import { loadReads, saveReads, type Reads } from "./reads"
 import { Glance } from "./ui/Glance"
 import { Stats } from "./ui/Stats"
-import { isOpen, statsByAgent } from "./ui/agents"
+import { openAskCount, statsByAgent } from "./ui/agents"
 import { agentOf, asPlace, loadedPlace, neighbour, pushPlace, replacePlace, type Place } from "./nav"
 import { DEFAULT_PREFS, loadPrefs, savePrefs, type Prefs } from "./prefs"
 import { useTheme } from "./theme"
@@ -36,6 +36,8 @@ import { useTheme } from "./theme"
  * only a 503 that lasts longer than SYNC_GIVE_UP_MS is shown as an error. */
 const SYNC_RETRY_MS = 3_000
 const SYNC_GIVE_UP_MS = 120_000
+const STREAM_RETRY_MS = 5_000
+const STREAM_RETRY_MAX_MS = 60_000
 
 export function App({ api }: { api: ConsoleApi }) {
   const [cards, setCards] = useState<AgentCard[]>([])
@@ -83,16 +85,37 @@ export function App({ api }: { api: ConsoleApi }) {
       setCards((all) => all.filter((c) => c.name !== event.name))
     }
   }, [])
+  // The stream's newest state, and the wait before a refused stream is opened again.
+  const connNow = useRef<ConnState>("connecting")
+  const streamWait = useRef(STREAM_RETRY_MS)
+  const streamTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => { if (streamTimer.current) clearTimeout(streamTimer.current) }, [])
   const onState = useCallback((state: ConnState) => {
+    connNow.current = state
     if (state !== "error") {
+      if (state === "live") streamWait.current = STREAM_RETRY_MS
       setConn(state)
       return
     }
     // An EventSource hides its status code; the probe finds a real 401
     // (http.ts sends the operator to the server's /login for it) or a 503
-    // (syncing: the stream is opened again).
-    api.me().then(() => { setConn("error") }, (error: unknown) => {
-      if (!syncing(error)) setConn("error")
+    // (syncing: the stream is opened again). A session that answers was
+    // refused only the stream (#367: four per session, a 429; a proxy that
+    // cut it): it is opened again, 5 s later and then up to a minute apart,
+    // "reconnecting" meanwhile — never an "error" that stays. The probe's
+    // answer never overrides a state that came after it.
+    api.me().then(() => {
+      if (connNow.current !== "error") return
+      setConn("reconnecting")
+      if (streamTimer.current !== null) return
+      const wait = streamWait.current
+      streamWait.current = Math.min(wait * 2, STREAM_RETRY_MAX_MS)
+      streamTimer.current = setTimeout(() => {
+        streamTimer.current = null
+        setAttempt((n) => n + 1)
+      }, wait)
+    }, (error: unknown) => {
+      if (connNow.current === "error" && !syncing(error)) setConn("error")
     })
   }, [api, syncing])
   useEffect(() => api.watchFleet(onEvent, onState), [api, onEvent, onState, attempt])
@@ -316,14 +339,14 @@ export function App({ api }: { api: ConsoleApi }) {
     return () => { window.removeEventListener("keydown", key) }
   }, [detail, agent, view, closeDetail, go])
 
-  const open = asks.filter(isOpen).length
-  const forMe = asks.filter((a) => a.forMe && isOpen(a)).length
+  // the listed open asks and those the cards state beyond them (#367: an ask over NATS)
+  const { open, forMe, unlisted } = openAskCount(asks, cards)
 
   return (
     <div className="app">
       <TopBar
         view={view} setView={setView}
-        openAsks={open} forMe={forMe}
+        openAsks={open} forMe={forMe} unlisted={unlisted}
         conn={conn} operator={me?.username ?? "…"}
         theme={theme} onToggleTheme={toggle}
       />

@@ -1,4 +1,5 @@
 import { LogOut } from "lucide-react"
+import { useEffect, useRef } from "react"
 import type { ConnState } from "../api/types"
 import { toggleLabel, type Theme } from "../theme"
 import { Logo, MoonIcon, SunIcon } from "./icons"
@@ -20,19 +21,35 @@ const NAV: readonly View[] = ["agents", "asks", "stats"]
  * Asks and Stats, with the number of open asks
  * beside Asks (orange when one is the operator's), the flock stream's state
  * (one state for the whole console), the theme toggle, and the logged-in
- * operator with the logout. The console is read-only. */
-export function TopBar({ view, setView, openAsks, forMe, conn, operator, theme, onToggleTheme }: {
+ * operator with the logout. The console is read-only. Its height, also when a
+ * narrow window wraps it into two rows, is `--topbar-now` on the page: the
+ * drawer starts under it, never over it (#367). */
+export function TopBar({ view, setView, openAsks, forMe, unlisted = 0, conn, operator, theme,
+                         onToggleTheme }: {
   view: View
   setView: (view: View) => void
   openAsks: number
   forMe: number
+  /** Of `openAsks`, those the asks list cannot show (an ask over NATS, #367). */
+  unlisted?: number
   conn: ConnState
   operator: string
   theme: Theme
   onToggleTheme: () => void
 }) {
+  const bar = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const el = bar.current
+    if (!el || typeof ResizeObserver === "undefined") return
+    const set = () => { document.documentElement.style.setProperty("--topbar-now", `${el.offsetHeight}px`) }
+    set()
+    const watch = new ResizeObserver(set)
+    watch.observe(el)
+    return () => { watch.disconnect() }
+  }, [])
+  const notListed = unlisted > 0 ? ` (${unlisted} not in the list: asked over NATS)` : ""
   return (
-    <header className="topbar">
+    <header className="topbar" ref={bar}>
       <div className="topbar__inner">
         <button type="button" className="topbar__brand" onClick={() => setView("agents")}
           aria-label="Choirbus, the agents">
@@ -55,7 +72,7 @@ export function TopBar({ view, setView, openAsks, forMe, conn, operator, theme, 
               </span>
               {id === "asks" && (
                 <span className={"topbar__badge" + (forMe > 0 ? " topbar__badge--for-me" : "")}
-                  title={forMe > 0 ? `${openAsks} open, ${forMe} for you` : `${openAsks} open`}>
+                  title={(forMe > 0 ? `${openAsks} open, ${forMe} for you` : `${openAsks} open`) + notListed}>
                   {openAsks}
                 </span>
               )}

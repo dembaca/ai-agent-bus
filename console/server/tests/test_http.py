@@ -215,16 +215,34 @@ async def test_a_fleet_stream_counts_per_session() -> None:
         token = c.sessions.issue(auth.Operator(username="dembaca", display="d",
                                                groups=("operators",)), 3600)
         cookie = f"choirbus_session={token}"
+
+        async def stream() -> tuple[bytes, asyncio.StreamWriter]:
+            reader, writer = await asyncio.open_connection("127.0.0.1",
+                                                          c._http.bound_port)
+            writer.write(f"GET /v1/fleet HTTP/1.1\r\nHost: x\r\nCookie: {cookie}\r\n\r\n".encode())
+            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5.0)
+            return head.split(b"\r\n")[0], writer
+
+        held = []
         for _ in range(4):
-            status, _h, _b = await get(c, "/v1/fleet", cookie=cookie)
-            assert status in (200, None)  # the stream stays open
+            status, writer = await stream()
+            assert b"200" in status  # the stream stays open
+            held.append(writer)
         # the fifth stream of the same operator answers 429
-        reader, writer = await asyncio.open_connection("127.0.0.1",
-                                                      c._http.bound_port)
-        writer.write(f"GET /v1/fleet HTTP/1.1\r\nHost: x\r\nCookie: {cookie}\r\n\r\n".encode())
-        head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5.0)
-        assert b"429" in head.split(b"\r\n")[0]
+        status, writer = await stream()
+        assert b"429" in status
         writer.close()
+        # #367: a browser that goes away (a reload, a closed tab) frees its slot at
+        # once, not at the next keep-alive write: the next stream is let in
+        held.pop().close()
+        for _ in range(50):
+            await asyncio.sleep(0.02)
+            if sum(c._streams.values()) == 3:
+                break
+        status, writer = await stream()
+        assert b"200" in status
+        for w in [*held, writer]:
+            w.close()
     finally:
         await c.stop()
 

@@ -272,24 +272,28 @@ class StatsBook:
                 "stacks": [s for s in stacks if s is not None]}
 
     def agent_rows(self, shown: Collection[str]) -> list[dict[str, Any]]:
-        """`/v1/agent-stats` (#201): one row per agent in ``shown`` whose parts the
-        7-day window holds, the canvas's per-agent numbers: the token sums of the
-        last 24 hours and of the window (``tok24h``/``tok7d``: ``all`` and the split
-        by type, plus the bus overhead and coordination of the input), and the
-        posts, wakes and tool calls of the last 24 hours. ``shown`` are the agents
-        whose attestation names the logged-in operator as owner or trusted
-        (``Fleet.own_or_trusted``, ADR-015 point 15): no other agent gets a row,
-        and an agent without a known attestation none either. A field no part of
-        the window carries is ``None`` ("n/a", never 0) — the reports' rule
-        (RT-6.43 step 8) — and so is a window without any ``tok`` at all. One row
-        that cannot be computed has its numbers n/a; it never fails the others."""
+        """`/v1/agent-stats` (#201): one row per agent in ``shown``, the canvas's
+        per-agent numbers: the token sums of the last 24 hours and of the 7-day
+        window (``tok24h``/``tok7d``: ``all`` and the split by type, plus the bus
+        overhead and coordination of the input), the posts, wakes and tool calls of
+        the last 24 hours, and ``parts``, how many of its parts the window holds.
+        ``shown`` are the agents whose attestation names the logged-in operator as
+        owner or trusted (``Fleet.own_or_trusted``, ADR-015 point 15): no other
+        agent gets a row, and an agent without a known attestation none either. An
+        own or trusted agent without a part yet (a session's first part comes after
+        a day of session time or at its end, and a resumed session has a new name)
+        has its row all the same, ``parts`` 0 and every number n/a, so no row means
+        "not own or trusted", never "no part yet" (#367). A field no part of the
+        window carries is ``None`` ("n/a", never 0) — the reports' rule (RT-6.43
+        step 8) — and so is a window without any ``tok`` at all. One row that cannot
+        be computed has its numbers n/a; it never fails the others."""
         edge = self.server_now - WEEK_SEC
         day = self.server_now - DAY_SEC
-        groups: dict[str, list[tuple[float, dict[str, Any]]]] = {}
+        groups: dict[str, list[tuple[float, dict[str, Any]]]] = {agent: [] for agent in shown}
         for at, _seq, agent, line in self._lines:
-            if at >= edge and agent in shown:
-                groups.setdefault(agent, []).append((at, line))
-        return [_safe(lambda rs, a=agent: _row(a, rs, day), rows) or _row_na(agent)
+            if at >= edge and agent in groups:
+                groups[agent].append((at, line))
+        return [_safe(lambda rs, a=agent: _row(a, rs, day), rows) or _row_na(agent, len(rows))
                 for agent, rows in sorted(groups.items())]
 
 
@@ -344,13 +348,14 @@ def _row(agent: str, rows: list[tuple[float, dict[str, Any]]], day: float) -> di
             "tok7d": _tok([line for _at, line in rows]),
             "posts24h": _count(last_day, "posts"),
             "wakes24h": _count(last_day, "wakes"),
-            "tools24h": _count(last_day, "tools")}
+            "tools24h": _count(last_day, "tools"),
+            "parts": len(rows)}
 
 
-def _row_na(agent: str) -> dict[str, Any]:
+def _row_na(agent: str, parts: int) -> dict[str, Any]:
     """The row of an agent whose numbers could not be computed: all n/a."""
     return {"agent": agent, "tok24h": None, "tok7d": None,
-            "posts24h": None, "wakes24h": None, "tools24h": None}
+            "posts24h": None, "wakes24h": None, "tools24h": None, "parts": parts}
 
 
 def _safe(compute: Any, lines: list[Any]) -> Any:

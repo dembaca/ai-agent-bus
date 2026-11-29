@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react"
 import type { AgentCard, Ask, ConsoleApi, Operator } from "../api/types"
-import { askerName } from "./agents"
+import { askerName, openAskCount } from "./agents"
 import { AgentLabel } from "./AgentList"
 import { loadThread } from "./threadPosts"
 import { ANSWER_DISABLED } from "./ThreadDrawer"
+import { plainText } from "./Detail"
 import { since } from "../clock"
 import { repliesByOthers, unread, type Reads } from "../reads"
 import { SpeechBubbleIcon } from "./icons"
@@ -94,6 +95,8 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   // No operator anchor yet (RT-6.43 step 6): "for you" is n/a, never guessed from a name.
   const unmarked = rows.some((a) => a.forMe === null)
   const open = rows.filter((a) => a.end === "open" || a.end === "expired").length
+  // the open asks the agents' cards state beyond the list: asked over NATS (#367)
+  const { unlisted } = openAskCount(asks, cards)
   return (
     <>
       <div className="page-head">
@@ -102,6 +105,9 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
           <span className="page-head__sub">
             {open} open · answering is disabled for now: answer in the chat; the console
             shows an ask until the agent ends it (ADR-015, until the human security review).
+            {unlisted > 0 && <> {unlisted} more {unlisted === 1 ? "ask" : "asks"} the agents
+              state {unlisted === 1 ? "is" : "are"} not listed: asked over NATS, an agent's ask record
+              names only asks posted on Mattermost.</>}
             {unmarked && <> "For you" is n/a until your own credential on the bus gives your anchor.</>}
           </span>
         </div>
@@ -172,7 +178,9 @@ const CARD_PARTS = [["Context", "context"], ["Recommendation", "recommendation"]
  * hands the card only to the asked human and to those the asking agent trusts
  * ("may answer"), who also get the answer box; everybody else reads the title and
  * the answers an approval always has (go / no-go) as plain text. The texts are
- * plain text, never markup; long ones wrap, never cut. The box's buttons are
+ * plain text, never markup: an agent's markdown (`**`, backticks, links) is shown
+ * as its text, as a thread's posts are (`plainText`, rendered by React as text,
+ * never as HTML; #367); long ones wrap, never cut. The box's buttons are
  * disabled. */
 export function Unfolded({ ask, fresh, onThread }: {
   ask: Ask
@@ -183,12 +191,12 @@ export function Unfolded({ ask, fresh, onThread }: {
   const expired = ask.end === "expired"
   const answered = ask.end === "answered"
   const list = answersOf(ask)
-  const decision = ask.decision?.trim() ?? ""
+  const decision = plainText(ask.decision ?? "").trim()
   return (
     <div className="asks__unfolded">
       <div className="asks__unfolded-main">
         {CARD_PARTS.map(([caption, key]) => {
-          const text = ask[key]?.trim()
+          const text = plainText(ask[key] ?? "").trim()
           return text ? (
             <div key={key} className="asks__part">
               <p className="small muted asks__caption">{caption}</p>

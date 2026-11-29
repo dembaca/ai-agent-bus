@@ -4,7 +4,7 @@ import type { AgentCard, Ask, GroupBy, GroupsAnswer, Scope } from "../api/types"
 import { mockApi, mockGroups } from "../api/mock"
 import { DEFAULT_PREFS, type Prefs } from "../prefs"
 import { AgentList, EMPTY, foldPatch, matches } from "./AgentList"
-import { NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, statsByAgent } from "./agents"
+import { NO_LAST_POST, NO_PART_YET, NO_STATS_ROW, STATS_ROWS_NOTE, statsByAgent } from "./agents"
 import { Detail } from "./Detail"
 
 // The pages render from the API's own shapes: the mock's first snapshot, its
@@ -123,6 +123,15 @@ describe("the agents list (#283)", () => {
     expect(html).toMatch(/\d+ quiet homes/)
     expect(html).not.toContain("~quiet-2")
     expect(html).toContain('class="agents__quiet" aria-expanded="false"')
+  })
+
+  it("says one quiet home, never 1 quiet homes (#367)", async () => {
+    const { cards } = await fleet()
+    const one = cards.map((c, i) => (i === 0 ? { ...c, state: "offline" as const, home: "~quiet-0" }
+      : { ...c, home: "~awake" }))
+    const html = await list({ cards: one, asks: [], scope: "everyone" })
+    expect(html).toMatch(/>1 quiet home<|1<!-- --> quiet <!-- -->home</)
+    expect(html).not.toMatch(/1(<!-- -->)? quiet (<!-- -->)?homes/)
   })
 
   it("names the quiet row by the grouping, only in Everyone and only by home, repo or owner", async () => {
@@ -251,6 +260,26 @@ describe("the detail", () => {
     const other = cards.find((c) => !stats!.has(c.name))!
     expect(detail(other, stats)).toContain(`${NO_STATS_ROW} ${STATS_ROWS_NOTE}`)
     expect(detail(other, null)).toContain("Not read yet.")
+    // #367: an own agent before its first STATS part has its row with no part: it is
+    // never called another owner's
+    const fresh = statsByAgent([{ agent: own.name, tok24h: null, tok7d: null, posts24h: null,
+                                  wakes24h: null, tools24h: null, parts: 0 }])
+    const first = detail(own, fresh)
+    expect(first).toContain(NO_PART_YET)
+    expect(first).not.toContain(NO_STATS_ROW)
+    expect(first).not.toContain("<dt>tokens</dt>")
+  })
+
+  it("names the harness once in the row and the drawer (#367)", async () => {
+    const { cards, asks } = await fleet()
+    const doubled = { ...cards[0], harness: "claude-code" as const, model: "Claude Code · Opus 5.5" }
+    const html = renderToStaticMarkup(
+      <Detail api={mockApi()} card={doubled} ask={null} asks={asks} onClose={noop} onFail={noop} />)
+    expect(html).toContain("Claude Code · Opus 5.5 · for")
+    expect(html).not.toContain("Claude Code · Claude Code")
+    const row = await list({ cards: [doubled], asks: [], prefs: { folded: { [`home:${doubled.home}`]: false } } })
+    expect(row).toContain(">Claude Code · Opus 5.5<")
+    expect(row).not.toContain("Claude Code · Claude Code")
   })
 
   it("says plainly why a card shows no last post, never as silence (#201)", async () => {

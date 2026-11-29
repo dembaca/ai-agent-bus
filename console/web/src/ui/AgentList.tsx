@@ -1,10 +1,11 @@
 import type { AgentCard, AgentStatsRow, Ask, Group, GroupBy, GroupsAnswer, Scope } from "../api/types"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
 import { since } from "../clock"
 import { DEFAULT_PREFS, isFolded, type Prefs } from "../prefs"
 import {
-  NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, agentName, harnessLabel, stateClass, tokenCount,
+  NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, agentName, harnessAndModel, harnessLabel, heldOrder,
+  stateClass, tokenCount,
 } from "./agents"
 import { CrownIcon, SearchIcon } from "./icons"
 import "./AgentList.css"
@@ -15,7 +16,9 @@ export const EMPTY = "–"
 export const BY_LABEL: Record<GroupBy, string> = {
   home: "Home", repo: "Repo", owner: "Owner", status: "Status", none: "None",
 }
-const BY_NOUN: Partial<Record<GroupBy, string>> = { home: "homes", repo: "repos", owner: "owners" }
+const BY_NOUN: Partial<Record<GroupBy, [string, string]>> = {
+  home: ["home", "homes"], repo: ["repo", "repos"], owner: ["owner", "owners"],
+}
 
 export const SCOPE_LABEL: Record<Scope, string> = {
   mine: "Mine", trusting: "Trusting me", everyone: "Everyone",
@@ -50,6 +53,15 @@ export function foldPatch(prefs: Prefs, key: string, folded: boolean, searching:
  * (those the search holds), or none when the search holds none of them. */
 export interface Shown { group: Group; cards: AgentCard[]; folded: boolean }
 
+/** What the list last drew, per group key: the groups' order, each group's rows,
+ * whether it needed the operator and whether it slept (no one reachable, no ask). */
+interface Drawn {
+  groups: string[]
+  rows: Map<string, string[]>
+  needs: Map<string, boolean>
+  asleep: Map<string, boolean>
+}
+
 /** The start page's list (#283, the owner's design in the thread of
  * 2026-11-27): one row per agent in three columns, the agents grouped as the
  * server grouped them (`GET /v1/groups`: the counts, the reachable agents, the
@@ -57,7 +69,10 @@ export interface Shown { group: Group; cards: AgentCard[]; folded: boolean }
  * nothing over the cards). A group has a header that folds it; in "Everyone"
  * the groups start folded except those that need the operator, and groups with
  * nobody reachable and no open ask fold into one row. A row opens the agent's
- * drawer. Read-only (ADR-015 stage 1). */
+ * drawer. While the pointer is over the list or it has the focus, the groups and
+ * rows keep the order they had (an ask that opens moves its group up only when
+ * the pointer leaves), so a click never hits the row that moved under it (#367).
+ * Read-only (ADR-015 stage 1). */
 export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_PREFS,
                             onPrefs, query, onQuery, selected = null, panelFolded = false,
                             onOpenAgent, onVisible }: {
@@ -82,24 +97,47 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
 }) {
   const byName = useMemo(() => new Map(cards.map((c) => [c.name, c])), [cards])
   const searching = query.trim() !== ""
+  // the order last drawn, held while the pointer is over the list or it has the focus
+  const [pointer, setPointer] = useState(false)
+  const [focus, setFocus] = useState(false)
+  const drawn = useRef<Drawn>({ groups: [], rows: new Map(), needs: new Map(), asleep: new Map() })
+  const held = pointer || focus
   const [quietOpen, setQuietOpen] = useState(false)
   const waiting = useMemo(
     () => new Set(asks.filter((a) => a.forMe === true && a.end !== "answered").map((a) => a.by)), [asks])
 
   const shown: Shown[] = []
   const quiet: Shown[] = []
-  for (const group of answer?.groups ?? []) {
-    const members = group.agents.flatMap((n) => byName.get(n) ?? [])
+  // Held, a group keeps what the data decided when it was drawn: its place, its
+  // rows' order, whether it needed the operator (unfolded by default) and whether it
+  // slept in the quiet row. What the person does (a fold, the grouping, a search)
+  // applies at once.
+  const live = answer?.groups ?? []
+  const was = drawn.current
+  const groupKeys = held ? heldOrder(live.map((g) => g.key), was.groups) : live.map((g) => g.key)
+  const groupOf = new Map(live.map((g) => [g.key, g]))
+  const next: Drawn = { groups: groupKeys, rows: new Map(), needs: new Map(), asleep: new Map() }
+  for (const group of groupKeys.flatMap((k) => groupOf.get(k) ?? [])) {
+    const keep = held && was.needs.has(group.key)
+    const names = keep ? heldOrder(group.agents, was.rows.get(group.key) ?? []) : group.agents
+    const needsYou = keep ? was.needs.get(group.key) === true : group.asksForYou > 0
+    const sleeps = keep ? was.asleep.get(group.key) === true
+      : group.reachable === 0 && group.asksOpen === 0
+    next.rows.set(group.key, names)
+    next.needs.set(group.key, needsYou)
+    next.asleep.set(group.key, sleeps)
+    const members = names.flatMap((n) => byName.get(n) ?? [])
       .filter((c) => matches(c, query))
     if (searching && members.length === 0) continue
     const item: Shown = { group, cards: members,
       // a search shows its hits: no group hides them
-      folded: !searching && isFolded(prefs, group.key, group.asksForYou > 0) }
-    const asleep = prefs.scope === "everyone" && !searching && group.reachable === 0
-      && group.asksOpen === 0 && (prefs.by === "home" || prefs.by === "repo" || prefs.by === "owner")
+      folded: !searching && isFolded(prefs, group.key, needsYou) }
+    const asleep = prefs.scope === "everyone" && !searching && sleeps
+      && (prefs.by === "home" || prefs.by === "repo" || prefs.by === "owner")
       && prefs.folded[`${prefs.by}:${group.key}`] === undefined
     ;(asleep ? quiet : shown).push(item)
   }
+  drawn.current = next
   const rowsShown = [...shown, ...(quietOpen ? quiet : [])]
   const order = rowsShown.filter((s) => !s.folded).flatMap((s) => s.cards.map((c) => c.name))
   const orderKey = order.join("\n")
@@ -146,7 +184,10 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
         </div>
       </div>
 
-      <section className="agents" aria-label="Agents">
+      <section className="agents" aria-label="Agents"
+        onMouseEnter={() => setPointer(true)} onMouseLeave={() => setPointer(false)}
+        onFocus={() => setFocus(true)}
+        onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocus(false) }}>
         {shown.map((s) => (
           <GroupBlock key={s.group.key} item={s} by={prefs.by} stats={stats} waiting={waiting}
             selected={selected} panelFolded={panelFolded}
@@ -156,7 +197,7 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
           <button type="button" className="agents__quiet" aria-expanded={quietOpen}
             onClick={() => setQuietOpen(!quietOpen)}>
             {quietOpen ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
-            {quiet.length} quiet {BY_NOUN[prefs.by] ?? "groups"}
+            {quiet.length} quiet {(BY_NOUN[prefs.by] ?? ["group", "groups"])[quiet.length === 1 ? 0 : 1]}
             <span className="muted"> · nobody reachable, no open ask</span>
           </button>
         )}
@@ -258,7 +299,7 @@ function AgentRow({ card, by, stats, waits, panelFolded, selected, onOpen }: {
 }) {
   const state = stateClass(card.state)
   const name = agentName(card)
-  const model = `${harnessLabel(card.harness)} · ${card.model || "model n/a"}`
+  const model = harnessAndModel(card)
   const row = stats?.get(card.name) ?? null
   const today = row?.tok24h?.all ?? null
   const repo = by === "repo" ? "" : card.project

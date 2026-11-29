@@ -114,11 +114,19 @@ confirmed name. `statedName` is `""` when the presence states none.
 
 Each card names its `home` and, beside it, its `guests`: the channels its
 memberships name that are not its home (every granted channel gets one,
-RT-6.37). The home is what the bus itself states — the channel of the
-agent's ask record's subject first (RT-6.43 step 5), else the channel it
+RT-6.37). The home is what the bus itself states — the home the agent's
+fresh attestation names first (the login service's grant, RT-6.41 step 3; a
+guest whose home's membership the operator does not read showed its guest
+channel as its home before, #367), else the channel of the
+agent's ask record's subject (RT-6.43 step 5), else the channel it
 claims the crown of (only a home may be claimed, RT-6.38), else the first
 channel its memberships name; a statement that does not sit beside a
 membership is no home; nothing is guessed from an agent's name (#147).
+The fleet stream allows four streams per session (a fifth answers 429) and
+ends a stream as soon as its connection closes, so a reload or a closed tab
+frees its place at once (#367). `/v1/agent-stats` has a row for each own or
+trusted agent, with `parts` 0 and every number n/a before its first STATS
+part (#367): no row is another owner's agent.
 `/v1/groups?by=home|repo|owner|status|none&scope=mine|trusting|everyone`
 (#283, RT-6.43 step 11) counts what the agents list and its panel "At a
 glance" show: per group the agents' names, the state counts, the reachable and

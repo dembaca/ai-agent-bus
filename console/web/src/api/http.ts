@@ -138,12 +138,15 @@ export function httpApi(base: string): ConsoleApi {
       const source = new EventSource(`${strip}/v1/fleet`)
       source.onopen = () => { opened = true; onState?.("live") }
       source.onerror = () => {
-        // CLOSED without a session or a server: error; in between, the
-        // browser reconnects the stream itself.
-        if (!opened || source.readyState === EventSource.CLOSED) {
+        // CLOSED: the browser gave the stream up (an answer that is no 200
+        // stream: no session, the server not ready, too many streams): error,
+        // which the app looks into. Otherwise the browser reconnects the
+        // stream itself — "connecting" before the first open, never an error
+        // that a later open could not take back (#367).
+        if (source.readyState === EventSource.CLOSED) {
           onState?.("error")
         } else {
-          onState?.("reconnecting")
+          onState?.(opened ? "reconnecting" : "connecting")
         }
       }
       source.onmessage = (ev) => {

@@ -545,6 +545,35 @@ def test_an_ask_records_channel_is_a_home_only_beside_a_membership() -> None:
     assert (f.home_of(AGENT_A), f.guests_of(AGENT_A)) == ("zeta", ["dev"])
 
 
+def test_the_attested_home_names_a_guests_home_its_reader_does_not_see() -> None:
+    """#367: a guest in ~dev whose home's membership this person does not read was shown
+    with ~dev as its home and "guest in –". The fresh attestation names the home the
+    login service granted (RT-6.41 step 3), before any other step; an attestation that
+    names none ("") or ran out leaves the steps before as they were."""
+    from mattermost_ai_agent_bus.natsbus import encode_claim
+
+    def attested(home: str, seq: int, exp: float = 1e12) -> tuple[str, bytes, str]:
+        body = {"v": 1, "agent": AGENT_A, "home": home,
+                "owner": {"anchor": "dembaca", "name": "dembaca"},
+                "trusted": [], "cut": False, "iat": 1, "exp": int(exp)}
+        return (f"presence.attest.{AGENT_A}.v1", json.dumps(body).encode(),
+                ack("PRESENCE", "console", seq, seq, 1000.0 + seq))
+
+    f = Fleet()
+    feed(f,
+         (*presence(AGENT_A, "dembaca"), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         (f"presence.member.dev.{AGENT_A}", encode_claim(), ack("PRESENCE", "console", 2, 2, 1001.0)))
+    assert (f.home_of(AGENT_A), f.guests_of(AGENT_A)) == ("dev", [])
+    feed(f, attested("chat-next", 3))
+    assert (f.home_of(AGENT_A), f.guests_of(AGENT_A)) == ("chat-next", ["dev"])
+    card = f.card(AGENT_A)
+    assert card is not None and (card["home"], card["guests"]) == ("chat-next", ["dev"])
+    feed(f, attested("", 4))  # no home granted: the memberships answer again
+    assert (f.home_of(AGENT_A), f.guests_of(AGENT_A)) == ("dev", [])
+    feed(f, attested("chat-next", 5, exp=1004.0))  # ran out by the server's clock
+    assert f.home_of(AGENT_A) == "dev"
+
+
 def test_a_claim_of_a_channel_it_left_is_no_home() -> None:
     """Fable's delta review: claims never age out (the pruning takes members, asks and
     attestations), so a claim in a channel the agent has since left must not name a home

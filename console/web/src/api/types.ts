@@ -359,7 +359,8 @@ export interface TokenSums {
  * — token sums of the last 24 hours and of the 7-day window, the posts,
  * wakes and tool calls of the last 24 hours. Only own or trusted agents have
  * a row: those whose attestation names the logged-in operator as owner or
- * trusted (ADR-015 point 15). "24 hours" are the parts the server received
+ * trusted (ADR-015 point 15) — each of them, also before its first part
+ * (#367). "24 hours" are the parts the server received
  * in 24 hours; a long session's part may cover time before. A field no part
  * of the window carries is null, never 0. */
 export interface AgentStatsRow {
@@ -369,6 +370,10 @@ export interface AgentStatsRow {
   posts24h: number | null
   wakes24h: number | null
   tools24h: number | null
+  /** How many of its STATS parts the 7-day window holds: 0 for an own or
+   * trusted agent whose first part has not come (#367); absent from an
+   * older server, which sent no row then. */
+  parts?: number
 }
 
 /** The whole API the app needs (ADR-015 point 10). */
