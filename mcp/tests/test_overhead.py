@@ -163,8 +163,8 @@ def test_only_requests_of_this_session_count(tmp_path):
 @pytest.fixture
 def state(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    monkeypatch.setenv("MM_BOT_USER_ID", "u" * 26)
-    monkeypatch.delenv("MM_STATS_CHANNEL", raising=False)
+    monkeypatch.setenv("CB_MM_BOT_USER_ID", "u" * 26)
+    monkeypatch.delenv("CB_MM_STATS_CHANNEL", raising=False)
     return tmp_path
 
 

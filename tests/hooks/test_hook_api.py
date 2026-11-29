@@ -65,8 +65,8 @@ def test_listener_and_prompt_hook_through_the_server(mm, run):
     assert run(PROMPT, CORRAL_WORKDIR="/x/myproj").code == 0
     assert mm.custom_status()["text"] == f"working · myproj{VSEG} · ~agents"
     mm.unread_dm(1)
-    r = run(LISTEN, "--until", str(int(time.time()) + 20), MM_LISTEN_POLL_SEC="1",
-            MM_PROJECT_CHANNEL_ID=PROJECT)
+    r = run(LISTEN, "--until", str(int(time.time()) + 20), CB_LISTEN_POLL_SEC="1",
+            CB_MM_PROJECT_CHANNEL_ID=PROJECT)
     assert "1 unread mention(s) or DM(s)" in r.stdout
     assert (run.state_dir / f"listen-{ME}.env").exists()
 
@@ -102,7 +102,7 @@ def test_the_bot_token_never_shows_in_curls_argv(mm, run, tmp_path):
 
 # --- a hook API that misbehaves (RT-6.17 error handling) ------------------------
 
-IN_PROJECT = {"MM_PROJECT_CHANNEL_ID": PROJECT}
+IN_PROJECT = {"CB_MM_PROJECT_CHANNEL_ID": PROJECT}
 HOOKS = (STOP, PROMPT, COMPACT)
 
 
@@ -171,7 +171,7 @@ def test_a_slow_server_costs_each_hook_at_most_its_budget(mm, run):
             assert r.code == 0 and r.stdout == "" and time.monotonic() - t < budget + 1.5, hook
     with bad_api("slow-but-me") as ep:
         t = time.monotonic()
-        r = run(STOP, bus=None, MM_BUS_MAX_TIME="20", **ep, **IN_PROJECT)
+        r = run(STOP, bus=None, CB_BUS_MAX_TIME="20", **ep, **IN_PROJECT)
         assert r.code == 0 and r.stdout == "" and time.monotonic() - t < 9.5
 
 
@@ -199,7 +199,7 @@ def test_the_prompt_hook_clears_the_turn_without_a_server(mm, run, uid_from):
         key = hashlib.sha1(b"sess-gone").hexdigest()[:16]
         (run.state_dir / f"endpoint-sid-{key}.env").write_text(
             f"MM_BUS_ENDPOINT=http://127.0.0.1:9\nMM_BUS_KEY=x\nMM_BUS_PID=999999\nMM_BOT_USER_ID={ME}\n")
-        env["MM_BOT_USER_ID"] = None
+        env["CB_MM_BOT_USER_ID"] = None
     r = run(PROMPT, bus=None, **env)
     assert r.code == 0 and r.stdout == ""
     assert sleeper.wait(timeout=5) != 0

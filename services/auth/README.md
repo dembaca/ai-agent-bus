@@ -38,17 +38,18 @@ Read from the environment only. Nothing secret belongs in the repository, and
 no default carries a credential. Unknown variables are ignored, so one
 environment can serve several services.
 
-**Names (0.103.0).** Every name carries the `CB_` prefix
+**Names (0.106.0).** Every name carries the `CB_` prefix
 ([docs/env-names.md](../../docs/env-names.md)). The old names without it
-(`AUTH_…`, `AUTHD_…`, and `AUTH_MATTERMOST_URL`, `AUTH_MATTERMOST_TEAM`,
-`AUTH_MATTERMOST_TOKEN_FILE` for the three `CB_AUTH_MM_…` names) are
-deprecated: until the removal release (0.106.0) the service
-reads an old name when its new name is unset and logs one warning per process.
-Both names set to different values refuse the start and name both; equal values
-pass, with a warning that the old name can go. Empty counts as set; a value
-that is exactly an unexpanded `${NAME}` placeholder refuses the start, naming
-the variable (no manifest fills it in here). From the
-removal release on, an old name set without its new name refuses the start.
+(`AUTH_…`, `AUTHD_…`, `MM_STATS_CHANNEL`, and `AUTH_MATTERMOST_URL`,
+`AUTH_MATTERMOST_TEAM`, `AUTH_MATTERMOST_TOKEN_FILE` for the three
+`CB_AUTH_MM_…` names) are no longer read since 0.106.0. An old name set
+without its new name refuses the start (authd: exits non-zero) and names
+both, `AUTH_BRAKE_FILE is no longer read since 0.106.0; set CB_AUTH_BRAKE_FILE
+instead`, never a value; ignored, it would drop a protection without a word.
+Both names set to different values refuse the start too; equal values pass,
+with a warning that the old name can go. Empty counts as set; a value that is
+exactly an unexpanded `${NAME}` placeholder refuses the start, naming the
+variable (no manifest fills it in here).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |

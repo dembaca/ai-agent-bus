@@ -49,10 +49,10 @@ def test_both_unset_the_login_is_off_and_silent(monkeypatch, caplog):
 
 
 def test_one_without_the_other_is_a_logged_configuration_error(monkeypatch, caplog):
-    for name in ("MM_LOGIN_ISSUER", "MM_LOGIN_CLIENT_ID"):
-        monkeypatch.delenv("MM_LOGIN_ISSUER", raising=False)
-        monkeypatch.delenv("MM_LOGIN_CLIENT_ID", raising=False)
-        monkeypatch.setenv(name, ISSUER if name == "MM_LOGIN_ISSUER" else "agent-bus")
+    for name in ("CB_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID"):
+        monkeypatch.delenv("CB_LOGIN_ISSUER", raising=False)
+        monkeypatch.delenv("CB_LOGIN_CLIENT_ID", raising=False)
+        monkeypatch.setenv(name, ISSUER if name == "CB_LOGIN_ISSUER" else "agent-bus")
         caplog.clear()
         with caplog.at_level(logging.ERROR):
             assert login.settings_from_env() is None
@@ -63,8 +63,8 @@ def test_one_without_the_other_is_a_logged_configuration_error(monkeypatch, capl
     "http://kc.example.test/realms/bus", "ftp://localhost/x", "https://", "kc.example.test",
     "https://user:pw@kc.example.test/realms/bus"])
 def test_a_wrong_issuer_turns_the_login_off(monkeypatch, caplog, issuer):
-    monkeypatch.setenv("MM_LOGIN_ISSUER", issuer)
-    monkeypatch.setenv("MM_LOGIN_CLIENT_ID", "agent-bus")
+    monkeypatch.setenv("CB_LOGIN_ISSUER", issuer)
+    monkeypatch.setenv("CB_LOGIN_CLIENT_ID", "agent-bus")
     with caplog.at_level(logging.ERROR):
         assert login.settings_from_env() is None
     assert "login is off" in caplog.text
@@ -75,8 +75,8 @@ def test_a_wrong_issuer_turns_the_login_off(monkeypatch, caplog, issuer):
     "https://kc.example.test/realms/bus/", "http://localhost:8080/realms/bus",
     "http://127.0.0.1:8080/realms/bus", "http://[::1]:8080/realms/bus"])
 def test_https_or_http_on_loopback_is_accepted(monkeypatch, issuer):
-    monkeypatch.setenv("MM_LOGIN_ISSUER", issuer)
-    monkeypatch.setenv("MM_LOGIN_CLIENT_ID", "agent-bus")
+    monkeypatch.setenv("CB_LOGIN_ISSUER", issuer)
+    monkeypatch.setenv("CB_LOGIN_CLIENT_ID", "agent-bus")
     s = login.settings_from_env()
     assert s is not None
     assert s.issuer == issuer.rstrip("/")
@@ -84,15 +84,15 @@ def test_https_or_http_on_loopback_is_accepted(monkeypatch, issuer):
 
 
 def test_nkey_store_setting(monkeypatch, caplog):
-    monkeypatch.setenv("MM_LOGIN_ISSUER", ISSUER)
-    monkeypatch.setenv("MM_LOGIN_CLIENT_ID", "agent-bus")
-    monkeypatch.setenv("MM_LOGIN_NKEY", "HOST")
+    monkeypatch.setenv("CB_LOGIN_ISSUER", ISSUER)
+    monkeypatch.setenv("CB_LOGIN_CLIENT_ID", "agent-bus")
+    monkeypatch.setenv("CB_LOGIN_NKEY", "HOST")
     s = login.settings_from_env()
     assert s is not None and s.nkey_store == "host"
-    monkeypatch.setenv("MM_LOGIN_NKEY", "cloud")
+    monkeypatch.setenv("CB_LOGIN_NKEY", "cloud")
     with caplog.at_level(logging.ERROR):
         assert login.settings_from_env() is None
-    assert "MM_LOGIN_NKEY" in caplog.text
+    assert "CB_LOGIN_NKEY" in caplog.text
 
 
 async def test_start_without_settings_runs_nothing():
@@ -662,8 +662,8 @@ async def test_callers_waiting_for_a_successful_approval_share_its_token():
 
 
 async def test_start_is_idempotent(monkeypatch):
-    monkeypatch.setenv("MM_LOGIN_ISSUER", ISSUER)
-    monkeypatch.setenv("MM_LOGIN_CLIENT_ID", "agent-bus")
+    monkeypatch.setenv("CB_LOGIN_ISSUER", ISSUER)
+    monkeypatch.setenv("CB_LOGIN_CLIENT_ID", "agent-bus")
     ran = []
 
     async def run(self):
@@ -710,8 +710,8 @@ class _Spy:
 
 
 def _login_env(monkeypatch, tmp_path):
-    monkeypatch.setenv("MM_LOGIN_ISSUER", ISSUER)
-    monkeypatch.setenv("MM_LOGIN_CLIENT_ID", "agent-bus")
+    monkeypatch.setenv("CB_LOGIN_ISSUER", ISSUER)
+    monkeypatch.setenv("CB_LOGIN_CLIENT_ID", "agent-bus")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     # keystore.default() as chosen, never the real keychain in a test
     monkeypatch.setattr(keystore, "_chosen", keystore.HostFile(tmp_path / "login"))

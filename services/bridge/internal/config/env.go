@@ -13,23 +13,17 @@ type Lookup func(name string) (string, bool)
 // Warn logs one warning, slog style: a message and key-value pairs.
 type Warn func(msg string, args ...any)
 
-// oldNamesRemoved is the removal release's switch (docs/env-names.md, "After
-// the fallbacks go: refuse, never ignore"). From 0.103.0 to 0.105.0 it is
-// false: an old name alone is read with a deprecation warning. 0.106.0 sets
-// it to true: an old name alone then refuses the start, naming both names,
-// instead of being ignored. Nothing else changes with it. NewEnv copies it
-// into Env.refuseOld, so the tests can cover the refusal.
-const oldNamesRemoved = false
-
-// Env reads the bridge's settings by the reading rule of docs/env-names.md:
-// the new CB_ name first, else the old name with one deprecation warning,
-// and a refusal when both are set and differ. One Env is one process's
-// reader: it warns once per old name.
+// Env reads the bridge's settings by docs/env-names.md ("The reading rule"
+// and "After the fallbacks go: refuse, never ignore"): only the new CB_ name
+// is read. Since 0.106.0 an old name set without its new name refuses the
+// start, naming both, instead of being ignored: an ignored old name would
+// fail open (a pinned CA file dropped without a word). Both set and different
+// refuse too; both equal pass with one warning that the old name can go. One
+// Env is one process's reader: it warns once per old name.
 type Env struct {
-	lookup    Lookup
-	warn      Warn
-	refuseOld bool // oldNamesRemoved; a field so the tests can cover it
-	warned    map[string]bool
+	lookup Lookup
+	warn   Warn
+	warned map[string]bool
 }
 
 // NewEnv is a reader over lookup that warns through warn (nil: no warnings).
@@ -37,21 +31,23 @@ func NewEnv(lookup Lookup, warn Warn) *Env {
 	if warn == nil {
 		warn = func(string, ...any) {}
 	}
-	return &Env{lookup: lookup, warn: warn, refuseOld: oldNamesRemoved, warned: map[string]bool{}}
+	return &Env{lookup: lookup, warn: warn, warned: map[string]bool{}}
 }
 
 // OSEnv is the process's environment.
 func OSEnv(warn Warn) *Env { return NewEnv(os.LookupEnv, warn) }
 
 // Get is the value of the setting newName, formerly oldName; "" when neither
-// is set. The error names both names, or the one that holds an unexpanded
-// placeholder, never a value: a value may be a secret. An oldName of ""
+// is set. oldName is never read as the value: set without newName it refuses
+// with "<OLD> is no longer read since 0.106.0; set <NEW> instead". The error
+// names both names, or the one that holds an unexpanded placeholder, never a
+// value: a value may be a secret. An oldName of ""
 // is a setting new after the rename, with no old spelling: only newName is
 // read (docs/env-names.md lists it with the same name in both columns).
 func (e *Env) Get(newName, oldName string) (string, error) {
 	if oldName == "" || newName == oldName {
 		// A setting that was never renamed: one name, one read, and no
-		// deprecation warning about itself.
+		// warning about itself.
 		v, _, err := e.read(newName)
 		return v, err
 	}
@@ -66,19 +62,15 @@ func (e *Env) Get(newName, oldName string) (string, error) {
 	switch {
 	case !oset:
 		return nv, nil
-	case nset && nv != ov:
+	case !nset:
+		return "", fmt.Errorf("%s is no longer read since 0.106.0; set %s instead", oldName, newName)
+	case nv != ov:
 		return "", fmt.Errorf("%s and %s are both set, to different values: set only %s",
 			newName, oldName, newName)
-	case nset:
-		e.once(oldName, "config: "+oldName+" is set with the same value as "+newName+
-			"; the old name can go", "old", oldName, "new", newName)
-		return nv, nil
-	case e.refuseOld:
-		return "", fmt.Errorf("%s is no longer read: rename it to %s", oldName, newName)
 	default:
-		e.once(oldName, "config: "+oldName+" is deprecated, read as "+newName+
-			"; rename it, the old name goes in 0.106.0", "old", oldName, "new", newName)
-		return ov, nil
+		e.once(oldName, "config: "+oldName+" is set with the same value as "+newName+
+			"; it is no longer read, the old name can go", "old", oldName, "new", newName)
+		return nv, nil
 	}
 }
 

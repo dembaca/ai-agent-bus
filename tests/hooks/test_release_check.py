@@ -68,9 +68,9 @@ def origin(tmp_path):
 
 
 def check(run, tmp_path, origin, signers, *args, **env):
-    env.setdefault("MM_RELEASE_URL", str(origin))
-    return run(CHECK, *args, MM_BUS_HOST_DIR=str(tmp_path / "host" / "current"),
-               MM_RELEASE_SIGNERS=signers, **env)
+    env.setdefault("CB_RELEASE_URL", str(origin))
+    return run(CHECK, *args, CB_BUS_HOST_DIR=str(tmp_path / "host" / "current"),
+               CB_RELEASE_SIGNERS=signers, **env)
 
 
 def fields(run) -> dict[str, list[str]]:
@@ -140,14 +140,14 @@ def test_a_failed_check_changes_nothing(run, tmp_path, keys, origin):
     """RT-6.30: no network, a malformed URL or a lightweight tag: release.env
     stays as it was; the try is recorded."""
     sign(origin, "v90.1.0", keys["owner"])
-    nowhere = check(run, tmp_path, origin, pub(keys["owner"]), MM_RELEASE_URL=str(tmp_path / "none"))
+    nowhere = check(run, tmp_path, origin, pub(keys["owner"]), CB_RELEASE_URL=str(tmp_path / "none"))
     assert nowhere.code != 0 and not (run.state_dir / "release-check.at").exists()  # stamps a success only
     assert check(run, tmp_path, origin, pub(keys["owner"])).code == 0
     before = (run.state_dir / "release.env").read_bytes()
     empty = tmp_path / "empty.git"
     subprocess.run(["git", "init", "-q", "--bare", str(empty)], check=True)
     for url in (str(empty), "http://example.invalid/x.git", str(tmp_path / "none")):
-        r = check(run, tmp_path, origin, pub(keys["owner"]), MM_RELEASE_URL=url)
+        r = check(run, tmp_path, origin, pub(keys["owner"]), CB_RELEASE_URL=url)
         assert r.code != 0, url
         assert (run.state_dir / "release.env").read_bytes() == before
     set_version(origin, "90.2.0")
@@ -207,8 +207,8 @@ def test_the_installers_check_names_the_release(run, tmp_path, keys, origin, hos
     (90.1.0, installed from the clone)."""
     set_version(origin, "90.2.0")
     sign(origin, "v90.2.0", keys["owner"])
-    r = run(INSTALL, "--check", MM_BUS_HOST_DIR=str(host), MM_RELEASE_URL=str(origin),
-            MM_RELEASE_SIGNERS=pub(keys["owner"]))
+    r = run(INSTALL, "--check", CB_BUS_HOST_DIR=str(host), CB_RELEASE_URL=str(origin),
+            CB_RELEASE_SIGNERS=pub(keys["owner"]))
     assert "newest release v90.2.0, its signature checked" in r.stdout, r.stderr
     assert "release:    release v90.2.0 is out (minor; signature checked) — to install it: " in r.stdout
 
@@ -264,12 +264,12 @@ def test_the_installer_waits_for_a_running_check(run, tmp_path, host):
     installer, one a killed check left ten minutes ago does not."""
     lock = run.state_dir / "release-check.lock"
     lock.mkdir(parents=True)
-    r = run(INSTALL, "--from", str(clone(tmp_path)), MM_BUS_HOST_DIR=str(host), **uv(tmp_path))
+    r = run(INSTALL, "--from", str(clone(tmp_path)), CB_BUS_HOST_DIR=str(host), **uv(tmp_path))
     assert r.code != 0 and "a release check runs on this host" in r.stderr
     assert not (host.parent / ".install.lock").exists()
     old = time.time() - 900
     os.utime(lock, (old, old))
-    r = run(INSTALL, "--from", str(clone(tmp_path)), MM_BUS_HOST_DIR=str(host), **uv(tmp_path))
+    r = run(INSTALL, "--from", str(clone(tmp_path)), CB_BUS_HOST_DIR=str(host), **uv(tmp_path))
     assert "a release check runs" not in r.stderr, r.stderr
 
 

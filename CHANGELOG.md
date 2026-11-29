@@ -7,6 +7,53 @@ before 0.5.0 are described in the git history.
 
 ### Breaking
 
+- **The old setting names are no longer read: set alone, they refuse the start**
+  ([#169](https://github.com/dembaca/ai-agent-bus/issues/169); the owner's decision of
+  2026-11-28 to remove the fallbacks in the cutover release 0.106.0 instead of 0.105.0).
+  An old name with a `CB_` successor (`MM_*`, `AUTH_*`, `AUTHD_*`, `BRIDGE_*`,
+  `CONSOLE_*`, the aliases `MATTERMOST_URL` and `MATTERMOST_TOKEN`) is never read again.
+  Set without its new name (empty counts as set) it refuses the start and names both,
+  never a value: `<OLD> is no longer read since 0.106.0; set <NEW> instead`. Old and new
+  name set to different values refuse as before; equal values pass with one warning per
+  process that the old name can go. An old name that was simply ignored would drop the
+  setting without a word, for some a protection (the release signers, the trusted
+  humans, a pinned CA), so it refuses instead. The registrar's names (`MM_REG_SECRET`,
+  `MM_REGISTER_URL`, `MM_REGISTRAR_KEYS`, `MM_AGENT_PREFIX`, `MM_BOT_ATTESTATION`, …)
+  are untouched. What each component does
+  ([docs/env-names.md](docs/env-names.md#after-the-fallbacks-go-refuse-never-ignore)):
+  - the MCP server does not start (`config.EnvRefused`), with every refused setting in
+    one message; the shell scripts exit 2, and they now also check the settings only
+    the MCP server reads;
+  - the plugin's SessionStart hook shows `The AI agent bus is off in this session:
+    <reason>. Its MCP server refuses to start until the setting is fixed; tell your
+    human.` (RT-6.34 step 4); the other hooks stay silent;
+  - the login service and `authd` refuse the start, also with the callout off, with
+    exit code 2 and the reason in their JSON log (`authd`'s directory commands on
+    stderr, before any request), one line per refused name; the login service also
+    refuses `MM_STATS_CHANNEL`;
+  - the bridge stops at its start;
+  - the console server refuses its start; its build refuses `VITE_CONSOLE_API` set alone
+    or differing, and the app reads `VITE_CB_CONSOLE_API` only;
+  - the OpenCode and pi plugins add no server and give no bus for `MM_AGENT_BUS_ROOT`
+    set alone, the reason printed once; an OpenCode user `environment` with
+    `MM_WORKSPACE` or `MM_CHANNEL_PUSH` alone or differing is reported and adds no
+    server.
+
+  Exceptions: values the bus writes for itself (`MM_BUS_ENDPOINT`, `MM_BUS_KEY` and the
+  other internal ones) are still read under their old name alone, quietly; files the
+  bus wrote are read under either spelling, the last line winning. On a host whose
+  installed corral hooks predate 0.103.0 (nothing deletes an installed hook) the hooks
+  write old names alone into the sandbox: the session gets no bus, and the refusal names
+  both and adds `(an old corral host hook wrote it here, from a release before 0.103.0:
+  remove the mm-bus entries under preStart and postEnd in ~/.config/corral/config.yml)`.
+  What the bus hands a process of its own version goes under the new names only: the
+  children's environment, the pass list of the release record check
+  (`mm_registrar_release`), the plugins' server entry. The writers of files (session
+  files, endpoint files) still write both names in this release, since an older sweep or
+  kept session file may meet one of this release; they go to the new names only in a
+  later release. `skills/ai-agent-bus/SKILL.md` and the Claude Code and Cursor adapter
+  docs now name `CB_AGENT_BUS_ROOT`.
+
 - **corral's host process goes: plan B piece 14d, the MCP server's part** (#244, built
   on `cutover/plan-b` for the cutover release; RT-6.18 step 15, RT-6.30, RT-6.32,
   RT-6.34). The MCP server has no host process (`--host`), no relay

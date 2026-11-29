@@ -90,15 +90,14 @@ if [[ -z "$BOT_TOKEN" || -z "$USER_NAME" ]]; then
   exit 1
 fi
 
-# Each under its new and its old name (#169).
-mm_env_set CB_MM_CHAT_URL MM_CHAT_URL "$URL"
+# Each under its new name only (#169, since 0.106.0).
+mm_env_set CB_MM_CHAT_URL MM_CHAT_URL MATTERMOST_URL "$URL"
 export MM_REG_BOT_NAME="$NAME"
 mm_env_set CB_MM_BOT_USERNAME MM_BOT_USERNAME "$USER_NAME"
 # The registrar's username prefix, learned from this registration (arc42 §7.1).
 MM_AGENT_PREFIX="$(MM_AGENT_PREFIX='' mm_agent_prefix)"
 export MM_AGENT_PREFIX
 mm_env_set CB_MM_BOT_USER_ID MM_BOT_USER_ID "$USER_ID"
-export MATTERMOST_URL="$URL"
 if [[ -n "$ATTESTATION" ]]; then
   export MM_BOT_ATTESTATION="$ATTESTATION"
 else
@@ -108,8 +107,7 @@ fi
 # (curl gets it on stdin), and on the host none may have it (arc42 §7.3). The
 # session file and the export lines below read the variables.
 CB_MM_BOT_TOKEN="$BOT_TOKEN"
-MM_BOT_TOKEN="$BOT_TOKEN"
-MATTERMOST_TOKEN="$BOT_TOKEN"
+unset MM_BOT_TOKEN MATTERMOST_TOKEN
 
 # The registrar may have written fewer trusted names than were sent (RT-6.8).
 SENT_TRUSTED=()

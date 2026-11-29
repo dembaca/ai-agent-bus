@@ -61,7 +61,7 @@ _LAST_MAX = 1024
 # The variables that configure trusted humans, by name or by id: any of them
 # set turns the owner split and the gate on (gate.active), whether or not a
 # lookup resolves them now.
-# Read through config.env, which takes each old name for its new one (docs/env-names.md).
+# Read through config.env, which refuses an old name set alone since 0.106.0 (docs/env-names.md).
 TRUSTED_VARS = ("CB_MM_TRUSTED_HUMAN_USER_IDS", "CB_TRUSTED_HUMANS", "CB_MM_OWNER_USER_ID", "CB_OWNER")
 
 class _Nobody(frozenset[str]):

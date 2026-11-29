@@ -15,7 +15,7 @@ SCRIPT = "bin/mm-agent-statusline.sh"
 
 
 def test_host_managed_session_shows_its_name(run):
-    r = run(SCRIPT, MM_BOT_USERNAME="agent-x-1")
+    r = run(SCRIPT, CB_MM_BOT_USERNAME="agent-x-1")
     assert r.stdout == "@agent-x-1"
 
 
@@ -27,13 +27,13 @@ def test_agent_managed_session_is_found_by_session_id(run):
         f"MM_BOT_USERNAME=agent-y-2\nMM_BOT_USER_ID={ME}\nMM_BOT_TOKEN=secret\n")
     (d / f"coord-{ME}.env").write_text(f"CROWN_UNTIL={int(time.time()) + 600}\n")
     r = run(SCRIPT, stdin=json.dumps({"session_id": "sess-1"}),
-            MM_BOT_USERNAME=None, MM_BOT_USER_ID=None)
+            CB_MM_BOT_USERNAME=None, CB_MM_BOT_USER_ID=None)
     assert r.stdout == "👑 @agent-y-2" and "secret" not in r.stdout
 
 
 def test_off_the_bus_prints_nothing(run):
     r = run(SCRIPT, stdin=json.dumps({"session_id": "none"}),
-            MM_BOT_USERNAME=None, MM_BOT_USER_ID=None)
+            CB_MM_BOT_USERNAME=None, CB_MM_BOT_USER_ID=None)
     assert r.code == 0 and r.stdout == ""
 
 
@@ -95,7 +95,7 @@ def _status(ctx=40.0, five=None, seven=None, size=200000):
 
 def test_tap_reports_numbers_only_and_output_is_unchanged(run, api):
     """RT-6.10 step 3: name and 👑 as before; ctx, windows and the cost sent, not the model."""
-    r = run(SCRIPT, stdin=_status(62.5, 40, 12), MM_BOT_USERNAME="agent-x-1", **api.env)
+    r = run(SCRIPT, stdin=_status(62.5, 40, 12), CB_MM_BOT_USERNAME="agent-x-1", **api.env)
     assert r.code == 0 and r.stdout == "@agent-x-1" and r.stderr == ""
     (got,) = api.wait(1)
     assert got["path"] == "/v1/usage" and got["auth"] == "Bearer " + "k" * 8
@@ -109,7 +109,7 @@ def test_tap_without_rate_limits_sends_ctx_only(run, api):
     """RT-6.10 step 3: null and missing fields are left out."""
     stdin = json.dumps({"context_window": {"used_percentage": 10, "context_window_size": None},
                         "rate_limits": {"five_hour": {"used_percentage": None}}})
-    run(SCRIPT, stdin=stdin, MM_BOT_USERNAME="agent-x-1", **api.env)
+    run(SCRIPT, stdin=stdin, CB_MM_BOT_USERNAME="agent-x-1", **api.env)
     (got,) = api.wait(1)
     assert {k: v for k, v in got.items() if k not in ("path", "auth")} == {"ctx": 10}
 
@@ -118,21 +118,21 @@ def test_tap_sends_the_cost_where_there_are_no_limits(run, api):
     """RT-6.10 step 3 (ADR-008 amendment): behind a gateway the JSON has the cost and no
     rate_limits; the cumulative cost goes along, a negative or missing one does not."""
     stdin = json.dumps({"context_window": {"used_percentage": 10}, "cost": {"total_cost_usd": 4.2}})
-    run(SCRIPT, stdin=stdin, MM_BOT_USERNAME="agent-x-1", **api.env)
+    run(SCRIPT, stdin=stdin, CB_MM_BOT_USERNAME="agent-x-1", **api.env)
     (got,) = api.wait(1)
     assert {k: v for k, v in got.items() if k not in ("path", "auth")} == {"ctx": 10, "cost_usd": 4.2}
 
 
 def test_tap_drops_a_negative_cost(run, api):
     stdin = json.dumps({"context_window": {"used_percentage": 10}, "cost": {"total_cost_usd": -1}})
-    run(SCRIPT, stdin=stdin, MM_BOT_USERNAME="agent-x-1", **api.env)
+    run(SCRIPT, stdin=stdin, CB_MM_BOT_USERNAME="agent-x-1", **api.env)
     (got,) = api.wait(1)
     assert "cost_usd" not in got
 
 
 def test_tap_throttle_ten_cents(run, api):
     """RT-6.10 step 3: a cost that moved by less than $0.10 sends nothing within 60 s, $0.10 does."""
-    env = {"MM_BOT_USERNAME": "agent-x-1", **api.env}
+    env = {"CB_MM_BOT_USERNAME": "agent-x-1", **api.env}
     def at(cost):
         return json.dumps({"context_window": {"used_percentage": 10}, "cost": {"total_cost_usd": cost}})
     run(SCRIPT, stdin=at(1.00), **env)
@@ -144,13 +144,13 @@ def test_tap_throttle_ten_cents(run, api):
 
 
 def test_tap_sends_nothing_without_numbers(run, api):
-    run(SCRIPT, stdin=json.dumps({"session_id": "s"}), MM_BOT_USERNAME="agent-x-1", **api.env)
+    run(SCRIPT, stdin=json.dumps({"session_id": "s"}), CB_MM_BOT_USERNAME="agent-x-1", **api.env)
     api.quiet(0)
 
 
 def test_usage_only_prints_nothing_and_still_reports(run, api):
     """RT-6.10 step 3: --usage-only, the line a status line script of its own calls."""
-    r = run(SCRIPT, "--usage-only", stdin=_status(33), MM_BOT_USERNAME="agent-x-1", **api.env)
+    r = run(SCRIPT, "--usage-only", stdin=_status(33), CB_MM_BOT_USERNAME="agent-x-1", **api.env)
     assert r.code == 0 and r.stdout == "" and r.stderr == ""
     assert api.wait(1)[0]["ctx"] == 33
 
@@ -158,7 +158,7 @@ def test_usage_only_prints_nothing_and_still_reports(run, api):
 def test_tap_throttle_one_point_or_a_minute(run, api):
     """RT-6.10 step 3: a change under one point sends nothing within 60 s, one of a
     point or more sends, and so does a minute without."""
-    env = {"MM_BOT_USERNAME": "agent-x-1", **api.env}
+    env = {"CB_MM_BOT_USERNAME": "agent-x-1", **api.env}
     run(SCRIPT, stdin=_status(40, 10), **env)
     api.wait(1)
     run(SCRIPT, stdin=_status(40.6, 10.4), **env)
@@ -181,7 +181,7 @@ def test_tap_sends_nothing_when_the_throttle_file_cannot_be_written(run, api):
     run.state_dir.mkdir(parents=True, exist_ok=True)
     run.state_dir.chmod(0o500)  # nothing can be written there
     try:
-        r = run(SCRIPT, stdin=_status(40, 10), MM_BOT_USERNAME="agent-x-1", **api.env)
+        r = run(SCRIPT, stdin=_status(40, 10), CB_MM_BOT_USERNAME="agent-x-1", **api.env)
         assert r.code == 0 and r.stdout == "@agent-x-1"
         api.quiet(0)
     finally:
@@ -195,7 +195,7 @@ def test_tap_never_waits_for_a_dead_endpoint(run):
     try:
         for env in (hang.env, {"MM_BUS_ENDPOINT": "http://127.0.0.1:9", "MM_BUS_KEY": "k"}):
             t = time.time()
-            r = run(SCRIPT, stdin=_status(50), MM_BOT_USERNAME="agent-x-1", **env)
+            r = run(SCRIPT, stdin=_status(50), CB_MM_BOT_USERNAME="agent-x-1", **env)
             assert r.code == 0 and r.stdout == "@agent-x-1" and r.stderr == ""
             assert time.time() - t < 1.0
     finally:
@@ -209,5 +209,5 @@ def test_tap_finds_the_server_by_its_endpoint_file(run, api):
     key = hashlib.sha1(b"s").hexdigest()[:16]
     (run.state_dir / f"endpoint-sid-{key}.env").write_text(
         f"MM_BUS_ENDPOINT={api.env['MM_BUS_ENDPOINT']}\nMM_BUS_KEY={api.env['MM_BUS_KEY']}\n")
-    run(SCRIPT, stdin=_status(20), MM_BOT_USERNAME="agent-x-1")
+    run(SCRIPT, stdin=_status(20), CB_MM_BOT_USERNAME="agent-x-1")
     assert api.wait(1)[0]["ctx"] == 20
