@@ -13,8 +13,14 @@ describe("the shell", () => {
     expect(html).toMatch(/aria-current="page"><span class="topbar__label"><span>Agents<\/span>/)
     expect(html.indexOf(">Agents<")).toBeLessThan(html.indexOf(">Asks<"))
     expect(html.indexOf(">Asks<")).toBeLessThan(html.indexOf(">Stats<"))
-    // the Overview and the Graph are gone, the brand leads to Agents
-    for (const gone of ["Overview", "Graph", "Reports", "Bus map"]) expect(html).not.toContain(gone)
+    // the Overview and the Graph are no views of the menu, the brand leads to Agents
+    const menu = html.slice(html.indexOf('aria-label="Views"'), html.indexOf("</nav>"))
+    for (const gone of ["Overview", "Graph", "Reports", "Bus map"]) expect(menu).not.toContain(gone)
+    for (const gone of ["Overview", "Reports", "Bus map"]) expect(html).not.toContain(gone)
+    // #353: the graph is a strip at the Agents page's right edge, folded at start
+    expect(html).toContain('aria-label="Graph, folded"')
+    expect(html).toContain('aria-label="Unfold the graph"')
+    expect(html).not.toContain('aria-label="Fold the graph"')
     expect(html).toContain('aria-label="Choirbus, the agents"')
     expect(html).toContain("<h1>Agents</h1>")
     expect(html).toContain('aria-label="At a glance')

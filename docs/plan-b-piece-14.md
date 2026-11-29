@@ -154,12 +154,12 @@ Gates 16 to 21 are dropped (the cutover above); the checklist below the table ta
 | 1 | piece 5b merged (done: #295, 1ca76c91); its follow-ups fixed (done in #305, 5fa89883: unknown post ids asked at the bridge first, each reply's root checked, own copies recognised after a restart); still open: attachments through the file request | #295, #305, #244 comment on #295 | before the cutover release |
 | 2 | piece 10 merged (permission prompts by DM; done: #300, 81ba3075) | #300 | before the cutover release |
 | 3 | piece 8: no Mattermost fallback while the bus is down (raise, or document in RT-6.33); a file id no seen post named and files of a DM still take Mattermost: solved or accepted | #286 comment | before the cutover release |
-| 4 | piece 7: the synchronous posts (`post_sync`, `post_by_name_sync`, the BYE) moved off Mattermost; a refused reaction told to the agent | ADR-014 item 7 "Built", #294 comment | before the cutover release |
+| 4 | piece 7: the synchronous posts (`post_sync`, `post_by_name_sync`, the BYE) moved off Mattermost; a refused reaction told to the agent; **the BYE is done** (#342: `ownpost.bye` posts it over NATS in a session without a bot, `server._bye_on_nats`) | ADR-014 item 7 "Built", #294 comment | before the cutover release |
 | 5 | piece 11: the inbox's backfill at a Mattermost WebSocket connect, and the WebSocket itself, gone for a fully switched session; an outage longer than the bridge's 10-minute catch-up recovered (history replay or longer catch-up) or accepted | ADR-014 item 11, #293 comment | before the cutover release |
-| 6 | piece 4 and 5: the mandate's read of pinned posts and its "no bot" check, the ask mode and debug card reads, off Mattermost; PR 2a: without a bot a home's id (`get_channel_id`) comes from the channel record, not Mattermost (RT-6.22 step 7) | ADR-014 items 4 and 6 | before the cutover release |
-| 7 | piece 13: STATS read on NATS (needs the owner's call on the right, RISK-22), the last part no longer posted to the chat | ADR-014 item 13 | before the cutover release |
+| 6 | piece 4 and 5: the mandate's read of pinned posts and its "no bot" check, the ask mode and debug card reads, off Mattermost; **also** the home's own channel id, which the watched-channel resolutions still read from Mattermost even with every piece on (homes.py:27, found by the gate 9 audit: the inbox's connect, the upload checks of `attach`/`get_file`/`hook_files`, the counts of `pending`/`turn-end`/`listen`) | ADR-014 items 4 and 6 | before the cutover release; PR 1 built: with `CB_RECORDS_URL` set the ask mode, mandate and debug records are read from the bridge (`…/register/v1/{modes,mandates,debug}/<channel id>`), without a token, so a session without a bot reads them; unset as before (`test_planb_gate6.py`); PR 2a built: without a bot a home's id (`get_channel_id`) comes from the channel record, not Mattermost (RT-6.22 step 7, `test_planb_gate6_home_id.py`) |
+| 7 | piece 13: STATS read on NATS: the owner decided 2026-11-28 (#244) that agents get no reader (RISK-22) and the console's stats page replaces the shell report; the last part no longer posted to the chat in a session without a bot (done: #350) | ADR-014 item 13 | before the cutover release |
 | 8 | piece 2: the sweep cleans name-keyed files, or the docs name the manual clean-up | #253 comment | before the cutover release (14c adds more such files); **done**: `mm-agent-sweep.sh` removes them by pattern, kept while a running MCP server names it in its endpoint file (`CB_STATE_KEY`, also for sessions without a bot id) or `copied-<name>.env` names a bot with a session (RT-6.1 step 7) |
-| 9 | an audit test: every tool, hook API route and shell client in a fully switched session makes zero Mattermost calls (section 6) | ADR-014 "every piece alike" | before the cutover release |
+| 9 | an audit test: every tool, hook API route and shell client in a fully switched session makes zero Mattermost calls (section 6); **built**: `mcp/tests/test_planb_gate9_audit.py` runs every tool, route and shell client against a real nats-server whose records carry every piece, with the real Mattermost adapter refusing to leave the process and wire guards on httpx and the WebSocket - every row is green or asserts the exact calls it still makes, naming the gate that removes them (gate 3: a file id no seen post named; gate 6: the mandate's pinned posts and the home's channel id; gate 4 and piece 14c-2b's users/me reads fell away with #342, which serves the hook API without a token and posts the BYE over NATS, gate 7's STATS reads with #350, which points to the console's stats page) | ADR-014 "every piece alike" | before the cutover release |
 | 10 | lab rights and config: `bridge_members`, `bridge_crown`, `bridge_planb`, `CB_BRIDGE_HOMES` for every switched channel; every channel's `chat_ids` in the directory | #270, #279, #280, #293 comments | lab |
 | 11 | piece 6 accepted by the owner: mentions only of bound persons, no fallback while the bridge is down, non-members only logged; the console's ask record takes NATS ids; a reminder test after a restart | #281 comment | lab |
 | 12 | piece 9 accepted: a foreign agent can show the crown until the bridge knows memberships and the owner rule; testrig timing of a crown change; a hard stop of the coordinator | #279 comment | lab |
@@ -174,6 +174,13 @@ Gates 16 to 21 are dropped (the cutover above); the checklist below the table ta
 | 21 | the owner's approval of the last piece | ADR-014 acceptance | dropped by the cutover (2026-11-28) |
 
 The issues behind the dropped gates stay open; none of them holds the cutover back.
+
+**Gate 6's switch-over order.** The slash commands (`/agent-ask-mode`,
+`/agent-mandate`, `/agent-debug`) reach the bridge first, and its records are current,
+before any session sets `CB_RECORDS_URL`. The registrar and the bridge sign with the same
+pinned keys, so a session cannot tell an old registrar-era record the bridge still serves
+from a fresh one. The mandate's "newer than the kept one" check lives in the process's
+memory only, so a restarted session takes whatever the bridge serves.
 
 ### The cutover checklist, in order
 

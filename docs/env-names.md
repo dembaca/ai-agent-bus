@@ -328,7 +328,7 @@ each component's pull request renames its own reads.
 | `MM_WORKSPACE` | `CB_WORKSPACE` | no | `hookapi.py`, `hosted.py`, `session_file.py`; `bin/mm-agent-lib.sh` | |
 | `MM_RELEASE_SIGNERS` | `CB_RELEASE_SIGNERS` | no | `release.py`; `adapters/corral/90-mm-session-stop.sh`, `bin/mm-agent-host-install.sh`, `bin/mm-agent-lib.sh`, `bin/mm-agent-release-check.sh` | also in the hooks table |
 | `MM_RELEASE_URL` | `CB_RELEASE_URL` | no | `release.py`; `adapters/corral/90-mm-session-stop.sh`, `bin/mm-agent-host-install.sh`, `bin/mm-agent-lib.sh`, `bin/mm-agent-release-check.sh` | also in the hooks table |
-| `CB_RECORDS_URL` | `CB_RECORDS_URL` | no | `release.py` | new with plan B piece 14b (#244): no old spelling; the bridge's address for the signed records, where the release notice reads `GET …/register/v1/release` and checks the bridge's signature; unset: off, the host's release check as before. Built for the release record; the other signed records follow |
+| `CB_RECORDS_URL` | `CB_RECORDS_URL` | no | `release.py` | new with plan B piece 14b (#244): no old spelling; the bridge's address for the signed records, where the release notice reads `GET …/register/v1/release` and checks the bridge's signature; unset: off, the host's release check as before. Since plan B gate 6 also where the ask mode, mandate and debug records are read (`…/register/v1/{modes,mandates,debug}/<channel id>`, RT-6.25 step 8, RT-6.26 step 8, RT-6.31 step 2; unset: the registrar's as before; set but refused: none read). The attestations stay the registrar's |
 | `CB_PLANB_TEST` | `CB_PLANB_TEST` | no | `planb.py` | new with #244: no old spelling; plan B pieces switched on for tests, read only while pytest runs a test |
 
 #### Why the channel names get `CB_MM_` and `BRIDGE_HOMES` does not
@@ -370,7 +370,7 @@ most names of the table above; those are renamed there.
 | `MM_REL_GIT_DIR` | `CB_REL_GIT_DIR` | no | `bin/mm-agent-host-install.sh`, `bin/mm-agent-lib.sh`, `bin/mm-agent-release-check.sh` | internal; exported by `bin/mm-agent-release-check.sh` |
 | `MM_REL_TMP` | `CB_REL_TMP` | no | `bin/mm-agent-host-install.sh`, `bin/mm-agent-lib.sh`, `bin/mm-agent-release-check.sh` | internal; exported by `bin/mm-agent-release-check.sh` |
 
-#### Keys in the session files (16)
+#### Keys in the session files (18)
 
 These are keys in the files the bus writes into the host's state directory
 (`KEY=value` lines), not variables a person sets. A kept session file lives
@@ -385,8 +385,10 @@ either (see [Values the bus writes for itself](#values-the-bus-writes-for-itself
 | `MM_BUS_PID` | `CB_BUS_PID` | no | `hookapi.py`; `bin/mm-agent-sweep.sh` | |
 | `MM_CLAUDE_SID` | `CB_CLAUDE_SID` | no | `hosted.py`; `adapters/corral/90-mm-session-stop.sh` | in `claude-sid.env` |
 | `CB_COPIED_FROM` | `CB_COPIED_FROM` | no | `session_file.py`; `bin/mm-agent-sweep.sh` | new with plan B piece 2b: no old spelling, in `copied-<name>.env`, one line per bot id copied from (RT-6.2 step 9); the sweep ties a NATS name to its bots by it (RT-6.1 step 7) |
+| `CB_APPENDED` | `CB_APPENDED` | no | `session_file.py` | new with plan B piece 14c-1c: no old spelling, in `copied-<name>.env`, a counter claim appended whole to the name's `stats-` file whose removal failed, written when an open takeover is narrowed to its counters (`CB_MOVING`): the claim is removed later, never appended again (RT-6.2 step 9) |
 | `CB_APPENDING` | `CB_APPENDING` | no | `session_file.py` | new with plan B piece 14c-1b: no old spelling, in `copied-<name>.env`, `<claim file>:<size>`: an append of a counter claim into the name's `stats-` file, journaled before it, so the next start tells a done append from one a kill cut short (RT-6.2 step 9) |
 | `CB_TAKING` | `CB_TAKING` | no | `session_file.py` | new with plan B piece 14c-1b: no old spelling, in `copied-<name>.env`, the key whose state the name is taking over; written before the copy, removed after it, so a start finds a takeover a kill interrupted and finishes it (RT-6.2 step 9) |
+| `CB_MOVING` | `CB_MOVING` | no | `session_file.py` | new with plan B piece 14c-1c: no old spelling, in `copied-<name>.env`, the key whose counters the name still has to move: a takeover whose counter move a claim left behind kept open, narrowed from `CB_TAKING` while the name runs on, so a later start moves only the counters (RT-6.2 step 9) |
 | `CB_TAKEN_BY` | `CB_TAKEN_BY` | no | `session_file.py`; `bin/mm-agent-sweep.sh` | new with plan B piece 14c-1: no old spelling, in `copied-<name>.env`, the name of the later start of the session that took the name's state over (RT-6.2 step 9); the sweep ties such a name to no bot (RT-6.1 step 7) |
 | `CB_TIE` | `CB_TIE` | no | `session_file.py` | new with plan B piece 14c-1: no old spelling, in `copied-<name>.env`, `<harness>:<16 hex>` (`claude`, `opencode`, `pi` or `workspace`, then sha1 of the session id or the workspace, as `keyed_path` hashes it): which session the name served, for the takeover at its next start (RT-6.2 step 9) |
 | `MM_KEPT_CLAUDE_SID` | `CB_KEPT_CLAUDE_SID` | no | `adapters/corral/10-mm-session-start.sh`, `bin/mm-agent-lib.sh` | |
@@ -651,7 +653,8 @@ that address is `CB_RECORDS_URL` (decided 2026-11-27 by the owner, in phase 5
 of the NATS decision as plan B,
 [ADR-014](arc42/09-architecture-decisions.md)); it is built for the release
 record with plan B piece 14b (unset: off, the host's release check as before),
-and the other signed records follow. Until then `MM_REGISTER_URL` keeps
+and for the ask mode, mandate and debug records with plan B gate 6 (unset: the
+registrar's, as before). Until then `MM_REGISTER_URL` keeps
 working under its name. `MM_REG_SECRET`, `MM_REG_SECRET_GOPASS` and
 `MM_REG_SECRET_CMD` get no new name: hosts delete them, and the stored value
 they point to, two weeks after the registrar's shutdown (the same decision).
