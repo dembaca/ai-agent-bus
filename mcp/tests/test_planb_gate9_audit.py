@@ -584,6 +584,16 @@ async def audit(rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> An
     assert bus is not None
     await until(lambda: bool(bus.synced), what="the presence replay")
     await until(lambda: 6 in bus.bridge_pieces(HOME), what="the bridge's signal")
+    # The session's own membership announcements run in the bus's background task
+    # (natsbus._announce_members) and come back through its presence consumer. A row that
+    # ticks the crown (the inbox's connect: lease._command_nats claims only as a member)
+    # before that echo stands as no member: no claim, no crown, no header and so none of
+    # the mandate's pinned-post read the wait_for_events row expects. Every row starts
+    # with the memberships read back, as a session a moment after its start has them.
+    await until(
+        lambda: all(bus.is_member(ch, bus.name) for ch in CHANNELS),
+        what="the session's own memberships read back",
+    )
     assert (
         port.bot_needed() == ""
     )  # the 14a predicate: this session needs no Mattermost bot
