@@ -22,15 +22,19 @@ shows ``n/a``.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
+import secrets
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, Collection
 
-from mattermost_ai_agent_bus import natsbus
+from mattermost_ai_agent_bus import natsbus, release, usage
 from mattermost_ai_agent_bus.natsbus import (
     CHANNEL_RE, Attestation, agent_ok, decode_attestation,
-    AskRecord, PresenceCard, card_block, card_text, decode_ask_record, decode_claim, decode_presence,
+    AskRecord, Notice, PresenceCard, card_block, card_text, decode_ask_record, decode_claim, decode_notice,
+    decode_presence,
     decode_presence_bot, decode_presence_card, decode_presence_name,
     owner_of_token, owner_token,
     parse_ack,
@@ -44,6 +48,27 @@ ASK_EXPIRED_SEC = 24 * 3600
 # clock: a time this far past the presence that states it is dropped (n/a), a nearer one
 # is shown as that presence's time (a post cannot follow what states it).
 LAST_POST_SKEW_SEC = 300
+# The login service's theft notice (RT-6.34, the ADR-015 addition "the theft notice in the
+# console"): shown while it lives (its exp, 24 h), then as expired for as long again, then gone.
+NOTICE_KEPT_SEC = 24 * 3600
+NOTICE_MAX = 64  # notices kept, the newest
+
+
+def notice_id(n: Notice) -> str:
+    """A notice's id for the browser (its dismiss key): kind, id, verdict and iat hashed, so no
+    session id or host key reaches the page."""
+    return hashlib.sha256(f"{n.kind}:{n.sid}:{n.verdict}:{int(n.iat)}".encode()).hexdigest()[:16]
+
+
+# The graph's person ids (#353): a keyed hash of the anchor token, the key made at the
+# process's start and never stored or sent, so `/v1/graph` hands out no anchor (an
+# owner's username) while one person keeps one id across answers.
+_PERSON_KEY = secrets.token_bytes(32)
+
+
+def person_id(token: str) -> str:
+    """The opaque node id of the person behind an anchor token (`/v1/graph`, #353)."""
+    return "person:" + hmac.new(_PERSON_KEY, token.encode(), hashlib.sha256).hexdigest()[:20]
 
 
 def last_post_at(stated: int | None, presence_at: float) -> int | None:
@@ -79,6 +104,8 @@ class Fleet:
     _asks: dict[str, tuple[int, float, str, AskRecord]] = field(default_factory=dict)
     # agent -> Attestation (the login service's record, RT-6.41)
     _attests: dict[str, tuple[int, float, Attestation]] = field(default_factory=dict)
+    # notice id -> (owner token of its subject, the notice) (RT-6.34): the theft notices
+    _notices: dict[str, tuple[str, Notice]] = field(default_factory=dict)
     count: Callable[[], None] | None = None   # the process-wide counter (#158, telemetry)
     _presence_cseq: int = 0
     _server_now: float = 0.0
@@ -198,6 +225,21 @@ class Fleet:
                     self._asks[t[3]] = (ack.stream_seq, ack.time, t[2], record)
                     return True
                 return False
+            if (len(t) == 5 and t[0] == p and t[1] == "notice" and t[4] == "v1"
+                    and t[3] in natsbus.NOTICE_VERDICTS):
+                # The login service's theft notice (RT-6.34): strict as natsbus reads it, the
+                # verdict the subject's; the subject's owner token decides whose it is, and
+                # notices() shows it only to that anchor (the ADR-015 addition).
+                notice = decode_notice(data)
+                if notice.verdict != t[3]:
+                    raise ValueError("verdict is not the subject's")
+                key = notice_id(notice)
+                if key in self._notices or notice.exp + NOTICE_KEPT_SEC <= self.server_now:
+                    return False
+                self._notices[key] = (t[2], notice)
+                while len(self._notices) > NOTICE_MAX:
+                    del self._notices[min(self._notices, key=lambda k: self._notices[k][1].iat)]
+                return True
             if (len(t) == 4 and t[0] == p and t[1] == "attest"
                     and t[3] == "v1" and agent_ok(t[2])):
                 att = decode_attestation(data, t[2])
@@ -238,6 +280,8 @@ class Fleet:
         self._attests = {a: row for a, row in self._attests.items()
                          if row[1] >= edge}
         self._asks = {a: row for a, row in self._asks.items() if self._ask_exp(row) > self.server_now}
+        self._notices = {k: row for k, row in self._notices.items()
+                         if row[1].exp + NOTICE_KEPT_SEC > self.server_now}
         for ch in list(self._members):
             self._members[ch] = {a: m for a, m in self._members[ch].items() if m[1] >= edge}
             if not self._members[ch]:
@@ -371,6 +415,10 @@ class Fleet:
             record = att[2] if att and att[2].exp > self.server_now else None
             presence = self._presence.get(agent, (0.0, "offline"))
             stated = self._cards.get(agent, PresenceCard())
+            # the status text's numbers and version the presence states (RT-6.37 step 6);
+            # unknown (None, "") when an older MCP server states none
+            stated_usage = usage.from_status(stated.usage or "")
+            stated_release = release.from_status(stated.release or "")
             out.append({
                 "name": agent,
                 "displayName": self.shown_name(agent),
@@ -397,9 +445,10 @@ class Fleet:
                 "project": "",
                 "branch": stated.branch,
                 "pr": None,
-                "ctx": None,
+                # per-agent numbers: own or trusted agents only, as `lastPostAt` (#201)
+                "ctx": stated_usage.get("ctx") if agent in mine else None,
                 "limits": None,
-                "version": "",
+                "version": stated_release.get("version", ""),
                 # unknown is null here, not 0: an older MCP server states no asks
                 "openAsks": stated.asks,
                 "asksForOperator": None,
@@ -461,6 +510,94 @@ class Fleet:
             if anchor in {owner_token(a) for a in people}:
                 out.add(agent)
         return out
+
+    def notices(self, anchor: str | None) -> list[dict[str, Any]]:
+        """The theft notices for the operator (RT-6.34, the ADR-015 addition), newest first: only
+        those whose subject names the operator's own anchor (subject form, from the login's own
+        record; none before it came). A notice of another anchor is dropped, counted: the
+        login service's filter delivers none. Each row names the agent, what was used
+        (`session`, `host_key`) and how (`copied`, `moved`), its times in ms and `end`: `live`
+        until exp, then `expired` (nobody confirmed it); never the session id or the network."""
+        if not anchor:
+            return []
+        for key, (owner, _n) in list(self._notices.items()):
+            if owner != anchor:
+                del self._notices[key]
+                if self.count is not None:
+                    self.count()
+                log.warning("console: a theft notice for another owner dropped")
+        now = self.server_now
+        return [{"id": key, "agent": n.agent or None, "kind": n.kind, "verdict": n.verdict,
+                 "at": int(n.iat * 1000), "exp": int(n.exp * 1000),
+                 "end": "live" if n.exp > now else "expired"}
+                for key, (_o, n) in sorted(self._notices.items(), key=lambda kv: -kv[1][1].iat)]
+
+    def graph(self, anchor: str | None = None,
+              allowed: Collection[str] | None = None) -> dict[str, Any]:
+        """`/v1/graph` (#353, RT-6.43 step 12): the agents of the list's scope as a graph. Nodes: the agents
+        of `allowed` (the scope's names, as `/v1/groups` takes them: Fleet.own,
+        Fleet.own_or_trusted, None for everyone), their owners (as attested) and the channels
+        they are members of; edges: each agent's owner (`trusts`), its home (`coordinates`)
+        and its guest channels (`guest`). A person or channel without an agent of the scope
+        is left out, so the graph never names more of another owner's agents than the list
+        does.
+
+        `anchor`: the operator's, from the login's own record (RT-6.43 step 2), never a
+        value the browser sends. The person node it names is marked `you` (ADR-015
+        point 7), matched by anchor, so two people of one name stay apart.
+
+        Node ids carry their kind, so no two kinds can meet: `agent:<name>`,
+        `channel:<name>` and `person:<opaque>` (`person_id`, a keyed hash of the
+        anchor token: no owner's anchor leaves the server, the label is the name the
+        cards show as `for`); an edge's id is `<kind>:<from>-><to>`, so a channel
+        named `owner` is no edge's twin."""
+        shown = [a for a in self.agents() if allowed is None or a in allowed]
+        in_scope = set(shown)
+        nodes: list[dict[str, Any]] = []
+        edges: list[dict[str, str]] = []
+
+        def edge(kind: str, src: str, dst: str) -> None:
+            edges.append({"id": f"{kind}:{src}->{dst}", "from": src, "to": dst, "kind": kind})
+
+        # anchor token -> the name it is shown under: the anchor is the identity
+        # (RT-6.41), the name only labels the node, so two people of one name stay
+        # two nodes. An owner without an attestation is the presence subject's
+        # owner token, its name read back (RT-6.37 step 1).
+        people: dict[str, str] = {}
+        for agent in shown:
+            record = self._fresh_attestation(agent)
+            if record:
+                # an attestation's anchor is in name form ("." kept), the login's own
+                # record's in subject form ("." as "~"): the token is what both share
+                token, name = owner_token(record.owner_anchor), record.owner_name
+            else:
+                name = self._owners.get(agent, "")
+                token = owner_token(name)
+            if token != natsbus.NO_OWNER:
+                people.setdefault(token, name)
+                edge("trusts", f"agent:{agent}", person_id(token))
+        me = anchor or ""
+        for token, name in people.items():
+            person: dict[str, Any] = {"id": person_id(token), "kind": "person", "label": name}
+            if me and token == me:
+                person["you"] = True
+            nodes.append(person)
+        for channel in self.channels():
+            members = [a for a in sorted(self._members.get(channel, {})) if a in in_scope]
+            if not members:
+                continue  # no agent of the scope there: the channel is not shown
+            nodes.append({"id": f"channel:{channel}", "kind": "channel", "label": channel})
+            for agent in members:
+                edge("coordinates" if self.home_of(agent) == channel else "guest",
+                     f"agent:{agent}", f"channel:{channel}")
+        for agent in shown:
+            node: dict[str, Any] = {"id": f"agent:{agent}", "kind": "agent",
+                                    "label": self.shown_name(agent),
+                                    "state": self.state_of(agent)}
+            if any(self.holder_of(ch) == agent for ch in self._claims):
+                node["crown"] = True
+            nodes.append(node)
+        return {"nodes": nodes, "edges": edges}
 
     def asks(self, anchor: str | None = None) -> list[dict[str, Any]]:
         """The open asks of every fresh record, as `/v1/asks` rows (the ADR's spellings).

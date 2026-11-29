@@ -39,9 +39,9 @@ type Config struct {
 	Inbox       string   // CB_BRIDGE_INBOX, the bridge's own reply inbox prefix, default _INBOX_bridge; it must match the right _INBOX_bridge.>
 	// The agents' own bots (RT-6.44): with an admin token the bridge posts each
 	// agent's copies under a bot of its own; unset, under the one bridge bot.
-	AdminToken string // CB_BRIDGE_MM_ADMIN_TOKEN_FILE, optional: the admin bot's token (system_admin), used by the bot management and the slash commands' lookups
+	AdminToken string // CB_BRIDGE_MM_ADMIN_TOKEN_FILE, optional: the admin account's personal access token (a regular user with system_admin, no bot: Mattermost lets no bot create bots), used by the bot management and the slash commands' lookups
 	BotPrefix  string // CB_BRIDGE_MM_BOT_PREFIX, required with AdminToken: the agent bots' username prefix
-	HideBotDM  bool   // CB_BRIDGE_MM_HIDE_BOT_DM, default true: hide the admin bot's welcome DM with each new bot
+	HideBotDM  bool   // CB_BRIDGE_MM_HIDE_BOT_DM, default true: hide the welcome DM each new bot sends the admin account
 
 	// The slash commands and their signed records (issue #151 step 3). The whole
 	// feature is off while CommandsListen is empty.
@@ -443,7 +443,7 @@ func (c Config) checkTokens() error {
 		return fmt.Errorf("CB_BRIDGE_MM_ADMIN_TOKEN_FILE is empty")
 	case c.AdminToken == c.MMToken:
 		return fmt.Errorf("CB_BRIDGE_MM_ADMIN_TOKEN_FILE holds the posting bot's token " +
-			"(CB_BRIDGE_MM_TOKEN_FILE): the admin bot must be an account of its own")
+			"(CB_BRIDGE_MM_TOKEN_FILE): the admin account must be an account of its own")
 	}
 	return nil
 }

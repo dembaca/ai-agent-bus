@@ -7,6 +7,46 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **Gate 9 of the cutover checklist: the audit test of zero Mattermost calls**
+  (#244, ADR-014 "every piece alike"). `mcp/tests/test_planb_gate9_audit.py` builds
+  the fully switched session of the cutover - a real nats-server whose presence
+  records carry every plan B piece for the home, the guest channel and the lobby,
+  the bridge's signal, and the real MattermostAdapter with its transport refused:
+  any method that would leave the process records the attempt and raises what the
+  token-less adapter raises, with wire guards on httpx and the WebSocket so paths
+  that bypass the adapter cannot pass unheard - and runs every MCP tool, every
+  hook API route and every token-free shell client of `bin/` against it (the shell
+  clients in their own processes against a recording chat server). Every row is
+  green, or asserts the exact calls it still reaches today, each naming the gate
+  or piece that removes them: a landing gate fails exactly its rows, a new site
+  fails its row at once, and the positive checks run in every row. Guard tests
+  keep the rows in step with the tools, routes and clients. On main 533edb94 the
+  open rows are gate 3's unseen file id and gate 6's pinned-post and home-id
+  resolutions; #342's served hook API and NATS BYE took the piece 14c-2b and gate 4
+  rows off, #350's pointer to the console's stats page the gate 7 rows.
+
+- **The console's graph as a strip on the Agents page** (#353, RT-6.43 step 12, ADR-015;
+  the owner's design note of 2026-11-28, which partly reverses the graph's removal by
+  #283). A narrow strip without a label at the page's right edge, one icon button, folded
+  at the start; a click unfolds the graph from the right, 400 to 460 px wide, with the
+  people, channels and agents of the list's scope (Mine, Trusting me, Everyone) and its
+  search, and a click on an agent opens the detail drawer over it. React Flow and dagre are
+  back, as a chunk of their own that loads only when the strip unfolds; whether it is open
+  is remembered per person in the browser. Not in the menu. The server's `GET /v1/graph`
+  is back too, now `?scope=mine|trusting|everyone`: only the agents of the scope, by the
+  same rule as `/v1/groups`, and only their owners and channels, so the graph names no
+  more of another owner's agents than the list does; ids carry their kind, and a person's
+  is an opaque keyed hash, never the owner's anchor. Without asks, trusted humans or
+  edges between agents, which the old view had.
+- **The signed records from the bridge: plan B gate 6, part 1** (#244, RT-6.25 step 8,
+  RT-6.26 step 8, RT-6.31 step 2). With `CB_RECORDS_URL` set, the MCP server reads a
+  home's ask mode, mandate and debug records from the bridge
+  (`…/register/v1/modes|mandates|debug/<channel id>`), parsed as the release notice parses
+  the setting, with no Authorization header, so a session without a Mattermost bot reads
+  them too; verified as before against the pinned keys. A setting the release notice
+  refuses (plain http to a host that is not loopback, credentials, a query) reads none,
+  never the registrar's. The texts and `bus_info` (`from: bridge`) say the bridge when
+  the kept record was read there; the `source` values stay. Unset, nothing changes; the attestations stay the registrar's.
 - **The hook API, status and heartbeat without a Mattermost token: plan B piece 14c-2b**
   (#244, RT-6.17, RT-6.18 step 13, RT-6.6 step 13, RT-6.2 step 9, ADR-014). A session
   that decided to run without a bot and has its NATS name is served by the hook API
@@ -42,7 +82,56 @@ before 0.5.0 are described in the git history.
   the flip (14c-2c) follow. The docs no longer say the crown claim carries the bot's id:
   it is `{"v":1}` under the session's NATS name.
 
+- **A stranded counter claim keeps the takeover open: plan B piece 14c-1c** (#244, RT-6.2
+  step 9), behind piece 2's switch. A claim the counter move leaves behind (its pid runs
+  again, or an append whose journal line failed) no longer lets the takeover be marked
+  done: the source gets no `CB_TAKEN_BY`, the intent narrows to the counters (`CB_MOVING`),
+  and a later start moves only the counters, so a file the
+  name deleted while it ran does not come back. An append cut short by a full disk is cut
+  back to its journaled size. The narrowing resolves the journal while the name still owns
+  its file (`CB_APPENDED` for a claim appended whole whose removal failed: removed later,
+  never appended again); when it cannot be written the latch refuses and the key stays the
+  bot id. A start re-reads under a predecessor's lock whether another
+  start began to take it, and an unfinished takeover whose source another name took
+  meanwhile drops its intent instead of taking it again. RT-6.1 step 7 says why the
+  workspace tie's lock is never swept. Switch off: nothing differs.
+
 ### Changed
+
+- **A home's id without a Mattermost bot comes from the channel record: plan B gate 6,
+  PR 2a** (#244, RT-6.22 step 7, RT-6.2 step 1). In a session that runs without a bot,
+  `get_channel_id` answers the session's own homes from the channel record
+  (`NatsPort.resolve`), as `get_channel` already did, instead of asking Mattermost: the
+  home's id at the inbox's connect, and with it `wait_for_events`, `attach`, `get_file`,
+  the hook API's pending, files and turn-end routes and the shell listener. Any other
+  name, or another team, is not found, without a Mattermost call. Inert with a bot, and
+  no session decides to run without one until plan B piece 14c-2c. The gate 9 audit's
+  home-id rows are gone: those routes reach no Mattermost, the inbox's connect only the
+  mandate's pinned posts.
+
+- **A resumed session states its model, task and branch again; the console shows version
+  and context** (#352, RT-6.37 step 6). The MCP server keeps what the last `announce`
+  stated in the session's `last-<key>.env` and states it in its presence from its next
+  start in the same session, until a new `announce` replaces it, so the console no longer
+  shows "model n/a" for a resumed Claude Code session. The console server reads the
+  agent's version and context from the presence's existing `release` and `usage` fields
+  instead of leaving them empty.
+
+- **The console's panel "At a glance" as the design draws it** (#283): no white card
+  of its own any more; its small upper-case label stands on the page's ground in line
+  with the "Agents" heading, the four tiles, "Needs you" and "Flock by status" are the
+  cards. Folded, the rail shows its three numbers in small boxes. Style only.
+
+- **The stats report on the console's stats page in a session without a bot: plan B gate 7**
+  (#244, #350, RT-6.43 step 7, RT-6.9, ADR-014 item 13). The owner decided on 2026-11-28
+  that agents get no reader on the NATS `STATS` stream; the console's stats page replaces
+  the shell report. In a session without a Mattermost bot `stats_report` reads nothing and
+  answers one line that the report is on the console, `GET /v1/stats-lines` answers 410 with
+  the same words, `bin/mm-agent-stats.sh report` prints them and exits with 1 (no fallback
+  to Mattermost), and no part is posted to the chat: the day parts and the last part go on
+  NATS alone, whatever piece 13 says, and without a bot no chat line backs up a lost last
+  part (the log says so). Inert: no session is without a bot before the flip, and with a
+  bot nothing changes.
 
 - **The MCP server's entry point leaves `hosted.py`: plan B piece 14d, first part**
   (#244, the keyless session RT-6.18; internal, no change of behaviour). The console
@@ -67,6 +156,24 @@ before 0.5.0 are described in the git history.
   a machine without a desktop browser (SSH, no `DISPLAY`, a headless pi) the log alone
   remains. The theft notices stay a DM. With nobody at the machine, a new login of a
   bot-less session waits (the price the owner accepted, RISK-29).
+- **The theft notice also as a terminal line, and in the console** (#244, RT-6.34, the
+  ADR-015 addition "the theft notice in the console"; the owner's decision of 2026-11-28).
+  When the login service reports a copied Keycloak session or host key, the owner's agent
+  that tells it now also puts one `Bus warning:` line for the human into its own terminal,
+  naming the affected agent, never the session id or the network: at every session start
+  while the record lives (24 h) and once at a turn end per server process (Claude Code's
+  `SessionStart` and Stop hooks, the OpenCode plugin, the pi extension; the hook API's
+  `theft` field and `POST /v1/notice/shown`). Live now for every session with a bot, where
+  the DM stays as before. A session without a bot gets the line and makes no Mattermost
+  call; that branch is inert until the flip (plan B piece 14c-2c), since every session
+  still registers its bot. The told mark is now keyed by the session's state key, never
+  by an empty one (`notice-.env`). The Stop hook also shows the login and theft lines
+  when the turn has no bus session. The login service adds the person's own anchor's two
+  notice subjects to each console login's presence consumer (it ships with the login
+  service image; no right changes), and the console's Asks view shows the notice while it
+  lives, then as "expired, unconfirmed", with a dismiss kept in that browser only
+  (`GET /v1/notices`). A move is still only logged by the servers and shown in the
+  console.
 
 ### Fixed
 
@@ -74,11 +181,20 @@ before 0.5.0 are described in the git history.
   resolved** (plan B piece 14c-2c's first PR, #244, RT-6.17, RT-6.34). The hook API
   answers a channel name that is none of the session's channels over NATS (`/v1/files`,
   `/v1/post`, `/v1/posts` with `channel=`) with a `400`, not the `502` 'bus unreachable'
-  of a Mattermost call without a token, and the home's own name resolves to its NATS id.
+  of a Mattermost call without a token, and the home's own name resolves to its NATS id
+  (the lookup is plan B gate 6's PR 2a, #371; this PR adds the hook API's tests).
   A login ask an earlier session with a bot left open is resolved in the bus record when
   the session decides to run without a bot, with no Mattermost call (its post keeps no
   mark), instead of waiting up to 7 days on the console. Inert until piece 14c-2c flips
   the decision: with a bot nothing changes.
+- **The console's login no longer lowers the approver flag at every renewal** (#244,
+  RT-6.42 step 3). The console's Keycloak client writes group claims as full paths
+  (`/BGL_AGENT_APPROVERS`), `CB_AUTH_APPROVER_GROUP` names the short name, and the
+  login service compared them exactly: every console renewal wrote the person's account
+  record with `approver: false`, and their answers in Mattermost arrived `not_approver`.
+  Now a top-level group matches with or without its leading `/` on either side; a
+  subgroup's path `/parent/X` matches only itself, and nothing else loosens (no case
+  folding, no trimming, no prefix match). The operator groups still compare exactly.
 - The bridge no longer drops replies and reactions on a NATS post whose copy is a
   Mattermost reply (lab: `create_post.root_id: Invalid RootId`, `save_reaction.invalid`).
   A reply to such a copy joins the copy's thread, since Mattermost refuses a reply as a
@@ -91,6 +207,21 @@ before 0.5.0 are described in the git history.
   without the agents' own bots and with `CB_BRIDGE_REQ_PREFIX` set (seen in the lab on
   0.105.0): piece 9's request handlers came back as a nil map without bots, and the
   permission, history and file pieces were added to it. It is now an empty map.
+- The bridge's admin token (`CB_BRIDGE_MM_ADMIN_TOKEN_FILE`) is a regular (non-bot)
+  user's personal access token with `system_admin`, no longer a bot's (#366, RT-6.44):
+  Mattermost refuses `POST /api/v4/bots` to a bot's session whatever its roles, so with
+  the admin bot the deployment view asked for every agent bot's creation failed (lab:
+  `403 api.context.permissions.app_error`). The start check accepts an admin account
+  with `system_admin` whether or not it is a bot and still refuses one without it, one
+  that is the posting bot, and a posting bot with a role beyond the posting roles. A
+  bot admin starts with a warning (`agent bots cannot be created with a bot admin`):
+  it uses the agents' bots already there and reads accounts, but asks for no new bot,
+  and those agents post as the bridge bot. Operators: create a dedicated service user
+  with `system_admin`, enable Personal Access Tokens, and mount its token instead.
+  A marked bot the admin account owns is bound to the agent's owner only while the
+  bridge never minted it a token (a creation cut short before its bind), so a bot the
+  admin, as a person, owns is never taken over; and the bridge warns once when an
+  account record of the login service binds the admin account to a person.
 
 ### Docs
 

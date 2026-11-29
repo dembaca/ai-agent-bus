@@ -299,6 +299,23 @@ def test_the_groups_the_fixture_states(fleet_scenario) -> None:
     assert got == FIXTURE["groups"]
 
 
+def test_the_graph_the_fixture_states(fleet_scenario) -> None:
+    """#353: `/v1/graph?scope=mine` for the operator's own agent: its owner's node marked
+    as the operator's from the anchor, its home and its guest channel, the keys the
+    browser's types take as they are. A person's id is a keyed hash whose key lives only
+    in the process: the fixture holds a stand-in, put in its place here."""
+    from console_server import groups
+    from console_server.fleet import person_id
+    f = fleet_scenario
+    allowed = groups.scope_agents("mine", f.own("dembaca"), f.own_or_trusted("dembaca"))
+    got = json.dumps(f.graph("dembaca", allowed))
+    assert person_id("dembaca") in got and got.count("dembaca") == 1  # the label only
+    assert json.loads(got.replace(person_id("dembaca"), "person:5f2b9c0d41e7a3b86c10")) == FIXTURE["graph"]
+    # another operator's "mine" holds none of it: no node, not even the channels
+    other = groups.scope_agents("mine", f.own("carol"), f.own_or_trusted("carol"))
+    assert f.graph("carol", other) == {"nodes": [], "edges": []}
+
+
 def test_the_no_row_sentence_is_quoted_word_for_word() -> None:
     """#201 (Fable's review of #236): why an agent has no per-agent numbers is said by the
     app's two constants (`console/web/src/ui/agents.ts`); the web README, the CHANGELOG and
@@ -312,3 +329,17 @@ def test_the_no_row_sentence_is_quoted_word_for_word() -> None:
     for doc in ("console/web/README.md", "CHANGELOG.md", "docs/arc42/09-architecture-decisions.md"):
         text = " ".join((root / doc).read_text().split())
         assert said in text, doc
+
+
+def test_the_theft_notice_row_the_fixture_states() -> None:
+    """RT-6.34, the ADR-015 addition: one row of /v1/notices, from the record the login service
+    publishes (`theft.go`'s shape, read by `natsbus.decode_notice`), for the operator's own anchor."""
+    from console_server.fleet import Fleet
+    f = Fleet(presence_subject="presence")
+    want = FIXTURE["notice"]
+    rec = {"v": 1, "kind": want["kind"], "verdict": want["verdict"],
+           "sid": "a1b2c3d4-0000-4000-8000-000000000000", "network": "203.0.113.0/24",
+           "agent": want["agent"], "iat": want["at"] // 1000, "exp": want["exp"] // 1000}
+    assert f.on_delivery(f"presence.notice.{owner_token('dembaca')}.{want['verdict']}.v1",
+                         json.dumps(rec).encode(), ack(1, 1, want["at"] / 1000 + 10), "PRESENCE", "console")
+    assert f.notices(owner_token("dembaca")) == [want]

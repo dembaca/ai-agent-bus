@@ -64,6 +64,7 @@ const SLOW_MS = 8000
 export const WAIT_SEC = 50
 // After a failed or empty-handed poll, and the base of the pause after "replaced".
 export const RETRY_SEC = 15
+
 // The same unread counter, stall or reaction again after the turn it woke:
 // wait 1, 2, 4 … min, at most 30.
 export const WAKE_BACKOFF_MS = 60_000
@@ -192,6 +193,11 @@ export function busFile(env: Env, directory: string, prefix = "endpoint"): strin
 // the caller speaks for, sent as CLIENT_HEADER (the host refuses another one's
 // with 403 and client_session "refused", RT-6.18 step 6); forbidden: called then.
 export const CLIENT_HEADER = "X-Bus-Client-Session"
+
+// The keys of the theft warnings an answer carries (RT-6.34), strings only.
+export const theftKeysOf = (r: any): string[] =>
+  Array.isArray(r?.theft_keys) ? r.theft_keys.filter((k: unknown): k is string => typeof k === "string") : []
+
 export function hookApi(env: Env, directory: string, missing: () => void = () => {},
                         client: { session?: () => string; forbidden?: () => void } = {}) {
   // signal: ends the call when it aborts (an unload, a shutdown), as the timeout does.
@@ -788,10 +794,20 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
     await bus("POST", "/v1/login/shown", {})
   }
 
+  // The theft warning of a copied login key (RT-6.34): the server's line for the human, by
+  // notify() only (never into the model's context), marked shown with its keys once out.
+  const showTheft = async (text: string, keys: string[]): Promise<void> => {
+    if (!text || !keys.length || !ctx?.hasUI) return
+    notify(text)
+    await bus("POST", "/v1/notice/shown", { keys })
+  }
+
   const loginLine = async () => {
     try {
       if (!ctx?.hasUI) return
-      const r = await bus("GET", "/v1/login")
+      // start=1: every live theft warning, again at each session start while it lives (RT-6.34).
+      const r = await bus("GET", "/v1/login?start=1")
+      await showTheft(typeof r?.theft === "string" ? r.theft : "", theftKeysOf(r))
       const line = typeof r?.line === "string" ? r.line : ""
       if (line) {
         await showLogin(line) // the server's own wording (#198)
@@ -873,6 +889,9 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
     const r = await bus("GET", `/v1/turn-end?${q}`, undefined, SLOW_MS)
     // The answer carries the waiting login line (#198): one call, no second endpoint.
     const login = typeof r?.login === "string" ? r.login : ""
+    // And the theft warning for the human (RT-6.34).
+    const theft = typeof r?.theft === "string" ? r.theft : ""
+    const theftKeys = theftKeysOf(r)
     // The human typed meanwhile, or a wake-up went out: that run ends with its own check.
     if (t.human !== human || t.running || t.ours) return
     // The posts an answer names are marked only now that the block goes out, so
@@ -887,13 +906,15 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
       else if (r.action === "signoff") t.signoffAsked = true
       await stat("block", { kind: r.action })
       await inject(r.action, String(r.reason))
-      notify([String(r.banner || ""), login].filter(Boolean).join("\n"))
+      notify([String(r.banner || ""), login, theft].filter(Boolean).join("\n"))
       if (login && ctx?.hasUI) await bus("POST", "/v1/login/shown", {})
+      if (theft && theftKeys.length && ctx?.hasUI) await bus("POST", "/v1/notice/shown", { keys: theftKeys })
       deliver(String(r.reason))
       return
     }
     if (r && !r.error) await stat("turn_end")
     await showLogin(login) // the line alone when nothing blocked the turn
+    await showTheft(theft, theftKeys)
     // A window the server opened (RT-6.2 step 3) says its gates hold: reachable
     // between turns, for as long as the session lives (ADR-009). A failed check
     // changes nothing about that.

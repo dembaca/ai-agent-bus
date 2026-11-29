@@ -17,17 +17,26 @@ link and logs in becomes the owner.
 
 `Combined` runs both where there is a bot: the approval goes on when at least one
 reached the human.
+
+A theft notice of the login service (a copied session or host key) is told two ways too: one
+line in the terminal of the agent that tells it (`theft_pending`, with a bot and without one,
+handed to the harness by the hook API) and, while the session has a bot, a direct message.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TextIO
 from urllib.parse import urlsplit
 
@@ -307,3 +316,152 @@ class DMNotifier:
         text = REFUSED_TEXT.format(bot=me.username)
         stats.record("post", chars=len(text), w="other")  # RT-6.9: the host's own post
         await client.post(text, channel_id=dm)
+
+
+# --- the theft notice as a terminal line (RT-6.34) ------------------------------------------
+#
+# The teller of a copied login key (NatsPort._on_notice) queues one line per record here, with a
+# bot and without one; the hook API hands it to the harness (GET /v1/login, the turn-end
+# answers), whose hook or plugin puts it in the human's terminal. A session start shows every
+# record while it lives; a turn end shows each once per process (`theft_shown`). The line names
+# the agent and what only the human can do, never the session id, the network, the key or a link.
+
+THEFT_PREFIX = "Bus warning: "
+THEFT_MAX = 16  # pending records kept, the newest
+THEFT_KIND = "theft"  # session_file.STATE_KINDS: theft-<key>.env, beside the told mark (notice-)
+_THEFT_KEY_RE = re.compile(r"[0-9a-f]{16}")
+
+
+@dataclass(frozen=True)
+class Theft:
+    """One pending theft line: its opaque key (theft_key), the agent the record named, what was
+    copied (`session` or `host_key`) and the record's lifetime in server time."""
+
+    key: str
+    agent: str
+    kind: str
+    iat: float
+    exp: float
+
+    def line(self) -> str:
+        return THEFT_PREFIX + notice_text(self.agent or "the agent", self.kind)
+
+
+_theft: dict[str, Theft] = {}
+_theft_shown: set[str] = set()  # shown at a turn end of this process
+
+
+def theft_key(kind: str, sid: str, iat: float) -> str:
+    """The record's key (`kind:sid:iat`, hashed): what the harness hands back as shown, so no
+    session id or host key reaches a hook."""
+    return hashlib.sha256(f"{kind}:{sid}:{int(iat)}".encode()).hexdigest()[:16]
+
+
+def _theft_file(state: str) -> Path:
+    from .session_file import state_dir, state_key
+
+    return state_dir() / f"{THEFT_KIND}-{state_key(state)}.env"
+
+
+def _theft_live(now: float | None = None) -> list[Theft]:
+    now = time.time() if now is None else now
+    for key in [k for k, t in _theft.items() if t.exp <= now]:
+        del _theft[key]
+        _theft_shown.discard(key)
+    return sorted(_theft.values(), key=lambda t: t.iat)
+
+
+def _theft_save(state: str) -> None:
+    from .session_file import key_ok, write_private
+
+    if not key_ok(state):  # no key (no bot, no name yet): kept in memory only
+        return
+    text = "".join(f"{t.key}={t.kind} {t.agent or '-'} {int(t.iat)} {int(t.exp)}\n" for t in _theft_live())
+    try:
+        write_private(_theft_file(state), text)
+    except OSError as exc:  # a restart shows it again only after the consumer's replay
+        log.warning("login notice: the pending warning was not written: %s", type(exc).__name__)
+
+
+# The longest life a kept record may claim: the login service's 24 h (NoticeLifetime) plus slack.
+THEFT_LIFE_MAX_SEC = 24 * 3600 + 600
+
+
+def theft_pending(agent: str, kind: str, key: str, iat: float, exp: float, *, state: str = "") -> bool:
+    """Queue the terminal line of a copied login key (RT-6.34); False when that record is queued
+    already or is expired. `state` is the session's state key (identity.self_key): the pending
+    records are kept in `theft-<key>.env` until they expire, so a restarted server shows them."""
+    if exp <= time.time() or key in _theft or not _THEFT_KEY_RE.fullmatch(key):
+        return False
+    if not 0 < exp - iat <= THEFT_LIFE_MAX_SEC:  # a record lives 24 h, as theft_load checks too
+        return False
+    _theft[key] = Theft(key=key, agent=agent, kind="host_key" if kind == "host_key" else "session",
+                        iat=float(iat), exp=float(exp))
+    while len(_theft) > THEFT_MAX:
+        oldest = min(_theft.values(), key=lambda t: t.iat).key
+        del _theft[oldest]
+        _theft_shown.discard(oldest)
+    _theft_save(state)
+    return True
+
+
+
+
+def theft_load(state: str) -> int:
+    """The pending records a server before a restart kept under `state`; the live ones are
+    queued again (shown at the next session start or turn end). The number queued."""
+    from .natsbus import agent_ok
+    from .session_file import key_ok
+
+    if not key_ok(state):
+        return 0
+    try:
+        text = _theft_file(state).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return 0
+    added = 0
+    for row in text.splitlines():
+        key, _, rest = row.partition("=")
+        parts = rest.split(" ")
+        if len(parts) != 4 or parts[0] not in ("session", "host_key"):
+            continue
+        try:
+            iat, exp = float(parts[2]), float(parts[3])
+        except ValueError:
+            continue
+        if not 0 < exp - iat <= THEFT_LIFE_MAX_SEC:
+            # The login service's record lives 24 h (theft.go NoticeLifetime): a row that claims
+            # longer was not written from such a record, so a planted file cannot hold a false
+            # alarm for ever (review of #362).
+            continue
+        agent = "" if parts[1] == "-" else parts[1]
+        if agent and not agent_ok(agent):
+            continue
+        added += theft_pending(agent, parts[0], key, iat, exp)
+    return added
+
+
+def theft_now(*, start: bool = False) -> list[Theft]:
+    """The lines to show now: at a session start every live record, at a turn end those not
+    shown at a turn end of this process yet."""
+    return [t for t in _theft_live() if start or t.key not in _theft_shown]
+
+
+def theft_line(*, start: bool = False) -> str:
+    """The lines to show now as one text, '' for none (shown already, or expired)."""
+    return "\n".join(t.line() for t in theft_now(start=start))
+
+
+def theft_shown(key: str) -> bool:
+    """The harness put the record's line into its terminal: no second one at a turn end of this
+    process. False for a key that names no pending record."""
+    if key not in _theft:
+        return False
+    _theft_shown.add(key)
+    return True
+
+
+def theft_reset() -> None:
+    """Forget every pending line (tests)."""
+    _theft.clear()
+    _theft_shown.clear()

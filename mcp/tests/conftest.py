@@ -79,6 +79,7 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     monkeypatch.setattr(session_file, "_tie_fd", None)
     monkeypatch.setattr(session_file, "_tie_refused", "")
     monkeypatch.setattr(session_file, "_claims", set())
+    monkeypatch.setattr(session_file, "_stranded", [])
     monkeypatch.setattr(session_file, "_mirrors", {})
     monkeypatch.setattr(session_file, "_key_listener", None)
     # RT-6.6 step 5: the thread records, failed reads and roster of another test.
@@ -144,6 +145,10 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     monkeypatch.setattr(_stats, "_unpublished", [])
     monkeypatch.setattr(_stats, "_final", None)
     monkeypatch.setattr(_asks, "on_change", None)
+    # The theft warnings a teller queued (RT-6.34): per process, so per test.
+    from mattermost_ai_agent_bus import login_notice as _login_notice
+
+    _login_notice.theft_reset()
     yield
     # monkeypatch restores the real environment itself; session_start also writes
     # into os.environ, so make sure nothing leaks into the next test.

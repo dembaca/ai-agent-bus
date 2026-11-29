@@ -185,7 +185,8 @@ func TestAnOperatorsCredentialReadsOnlyAndLivesFifteenMinutes(t *testing.T) {
 }
 
 // Through the real server: the login's two consumers deliver presence, ask
-// records and STATS lines; every other right is refused.
+// records, the theft notices of the person's own anchor (RT-6.34) and STATS
+// lines; every other right is refused.
 func TestAnOperatorReadsThroughTheirOwnConsumersOnly(t *testing.T) {
 	c, _ := personLab(t)
 	key := newHost()
@@ -199,7 +200,9 @@ func TestAnOperatorReadsThroughTheirOwnConsumersOnly(t *testing.T) {
 	if ci == nil {
 		t.Fatal("no presence consumer")
 	}
-	want := []string{"presence.person." + login + ".v1", "presence.*.*", "presence.attest.*.v1", "presence.crown.home.*", "presence.member.home.*", "presence.ask.home.*"}
+	want := []string{"presence.person." + login + ".v1", "presence.*.*", "presence.attest.*.v1",
+		"presence.notice.ann~k.copied.v1", "presence.notice.ann~k.moved.v1",
+		"presence.crown.home.*", "presence.member.home.*", "presence.ask.home.*"}
 	if !slices.Equal(ci.Config.FilterSubjects, want) || ci.Config.InactiveThreshold != 15*time.Minute ||
 		ci.Config.DeliverPolicy != nats.DeliverLastPerSubjectPolicy || ci.Config.AckPolicy != nats.AckNonePolicy ||
 		ci.Config.DeliverSubject != "deliver.person."+login+".presence" || ci.Config.Metadata["agent"] != "" {
@@ -213,14 +216,15 @@ func TestAnOperatorReadsThroughTheirOwnConsumersOnly(t *testing.T) {
 	}
 
 	got := c.listen(a, "deliver.person."+login+".presence", "deliver.person."+login+".stats")
-	for _, s := range []string{"presence.alice.agent-x", "presence.ask.home.agent-x", "presence.ask.secret.agent-y", "stats.agent-x"} {
+	for _, s := range []string{"presence.alice.agent-x", "presence.ask.home.agent-x", "presence.ask.secret.agent-y",
+		"presence.notice.bob.copied.v1", "presence.notice.ann~k.copied.v1", "stats.agent-x"} {
 		if err := c.nc.Publish(s, []byte(`{"v":1}`)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	seen := map[string]bool{}
 	deadline := time.After(3 * time.Second)
-	for len(seen) < 4 {
+	for len(seen) < 5 {
 		select {
 		case m := <-got:
 			seen[m.Subject] = true
@@ -229,7 +233,8 @@ func TestAnOperatorReadsThroughTheirOwnConsumersOnly(t *testing.T) {
 		}
 	}
 	if !seen["presence.person."+login+".v1"] || !seen["presence.alice.agent-x"] || !seen["presence.ask.home.agent-x"] ||
-		!seen["stats.agent-x"] || seen["presence.ask.secret.agent-y"] {
+		!seen["stats.agent-x"] || seen["presence.ask.secret.agent-y"] ||
+		!seen["presence.notice.ann~k.copied.v1"] || seen["presence.notice.bob.copied.v1"] {
 		t.Fatalf("delivered %v", seen)
 	}
 
@@ -384,15 +389,15 @@ func TestTheDocumentedMinimalRightsMakeAnOperatorsConsumers(t *testing.T) {
 		t.Fatalf("the login's record: %v", err)
 	}
 	for range 2 { // made, then kept
-		if err := mgr.EnsurePerson(ctx5(t), "person-ann~k", login, []string{"home"}, 8); err != nil {
+		if err := mgr.EnsurePerson(ctx5(t), "person-ann~k", "ann~k", login, []string{"home"}, 8); err != nil {
 			t.Fatalf("EnsurePerson: %v", err)
 		}
 	}
-	if err := mgr.EnsurePerson(ctx5(t), "person-ann~k", login, []string{"home", "lobby"}, 8); err != nil {
+	if err := mgr.EnsurePerson(ctx5(t), "person-ann~k", "ann~k", login, []string{"home", "lobby"}, 8); err != nil {
 		t.Fatalf("EnsurePerson with other channels: %v", err)
 	}
 	for _, bad := range [][2]string{{"person.x", login}, {"person-x", strings.ToUpper(login)}, {"person-x", login[:26]}, {"person-*", login}} {
-		if mgr.EnsurePerson(ctx5(t), bad[0], bad[1], nil, 8) == nil {
+		if mgr.EnsurePerson(ctx5(t), bad[0], "ann~k", bad[1], nil, 8) == nil {
 			t.Errorf("EnsurePerson(%q, %q) accepted", bad[0], bad[1])
 		}
 	}

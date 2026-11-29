@@ -4,8 +4,8 @@ The server of the operator console, stage 1, **reading only**: it reads
 the NATS homes' presence, crown claims and memberships through the
 JetStream consumers the login service makes for each logged-in operator, serves the API of
 [ADR-015 point 10](../../docs/arc42/09-architecture-decisions.md) —
-`GET /v1/fleet` as server-sent events, `/v1/me`, `/v1/asks`, `/v1/groups`,
-`/v1/stats`, `/v1/agent-stats` (own or trusted agents only), `/v1/threads/<id>`, and `GET /metrics` in the Prometheus text
+`GET /v1/fleet` as server-sent events, `/v1/me`, `/v1/asks`, `/v1/groups`, `/v1/graph`,
+`/v1/stats`, `/v1/agent-stats` (own or trusted agents only), `/v1/notices` (the theft notices about the operator's own anchor, RT-6.34), `/v1/threads/<id>`, and `GET /metrics` in the Prometheus text
 format (#158, RT-6.43 step 10: behind the operator's login like the rest,
 the console's own observations and that session's agent numbers, labels
 bounded — no agent, owner or home) — and with it the built browser app.
@@ -56,7 +56,7 @@ its home (`lastPostAt`; dropped when more than 5 minutes after the
 presence that states it, else at most that presence's time; on the cards
 of own or trusted agents only, `Fleet.own_or_trusted` with the operator's
 anchor as for `/v1/agent-stats`, null on every other card and before the
-login's own record arrived) (RT-6.37 step 6, self-stated: shown as text,
+login's own record arrived), and the version (`version`, on every card) and the context (`ctx`, in percent, on the cards of own or trusted agents only like `lastPostAt`, else null) the presence's `release` and `usage` fields carry as the status text states them (RT-6.37 step 6, self-stated: shown as text,
 never trusted); everything the bus does not carry today, and those fields
 from an older MCP server, arrive as unknown (`null`/empty), never guessed as zero — the app shows `n/a`.
 
@@ -132,6 +132,18 @@ asks in view whoever owns the asking agent. The token sum covers only the
 agents the operator may see per-agent numbers of (own or trusted) that state a
 count and says how many (`tokensAgents` of `total`); null where none states a count; without the anchor nothing is mine and
 no ask is for you. An unknown `by` or `scope` is a 400.
+`/v1/graph?scope=mine|trusting|everyone` (#353, RT-6.43 step 12; "mine" without
+it) answers the graph strip beside the agents list: the agents of the scope, by
+the same rule as `/v1/groups` (`groups.scope_agents`), the people who own them
+(labelled with the name the cards show as `for`, the operator's own marked `you`
+from the login's own record) and the channels they are members of; edges `trusts`
+(agent to owner), `coordinates` (to its home) and `guest` (to a guest channel).
+Ids carry their kind: `agent:<name>`, `channel:<name>`, `person:<opaque>` (a keyed
+hash of the anchor token, `fleet.person_id`, whose key is made at the process's
+start and never leaves it, so no owner's anchor is handed out), an edge's
+`<kind>:<from>-><to>`. A person or channel without an agent of the scope is left
+out, so the graph names no more of another owner's agents than the list does. An
+unknown `scope` is a 400.
 
 The asks and the reports (the console on the bus as its operator,
 RT-6.43, steps 6 to 8): every MCP server with a NATS link publishes one
