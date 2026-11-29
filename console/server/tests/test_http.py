@@ -130,6 +130,16 @@ async def test_groups_answer_empty_and_refuse_an_unknown_grouping(console: Conso
         assert status == 400, bad
 
 
+async def test_graph_of_an_empty_fleet_and_refuse_an_unknown_scope(console: Console) -> None:
+    """#353: the graph beside the list is empty for an empty fleet; a scope that does not
+    exist is a 400, as for the list's groups."""
+    status, _headers, body = await get(console, "/v1/graph?scope=everyone")
+    assert status == 200
+    assert json.loads(body) == {"nodes": [], "edges": []}
+    status, _headers, _body = await get(console, "/v1/graph?scope=all")
+    assert status == 400
+
+
 async def test_threads_answer_an_empty_page(console: Console) -> None:
     status, _headers, body = await get(console, "/v1/threads/anything")
     assert status == 200
@@ -190,7 +200,7 @@ async def test_every_v1_route_answers_401_without_a_session() -> None:
     await c.start(discover=fake_discover)
     try:
         for path in ("/v1/me", "/v1/asks", "/v1/notices", "/v1/stats", "/v1/agent-stats", "/v1/groups",
-                     "/v1/threads/x"):
+                     "/v1/graph", "/v1/threads/x"):
             status, headers, _b = await get(c, path)
             assert status == 401, path
             assert headers.get("cache-control") == "no-store", path

@@ -23,10 +23,12 @@ shows ``n/a``.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import logging
+import secrets
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, Collection
 
 from mattermost_ai_agent_bus import natsbus, release, usage
 from mattermost_ai_agent_bus.natsbus import (
@@ -56,6 +58,17 @@ def notice_id(n: Notice) -> str:
     """A notice's id for the browser (its dismiss key): kind, id, verdict and iat hashed, so no
     session id or host key reaches the page."""
     return hashlib.sha256(f"{n.kind}:{n.sid}:{n.verdict}:{int(n.iat)}".encode()).hexdigest()[:16]
+
+
+# The graph's person ids (#353): a keyed hash of the anchor token, the key made at the
+# process's start and never stored or sent, so `/v1/graph` hands out no anchor (an
+# owner's username) while one person keeps one id across answers.
+_PERSON_KEY = secrets.token_bytes(32)
+
+
+def person_id(token: str) -> str:
+    """The opaque node id of the person behind an anchor token (`/v1/graph`, #353)."""
+    return "person:" + hmac.new(_PERSON_KEY, token.encode(), hashlib.sha256).hexdigest()[:20]
 
 
 def last_post_at(stated: int | None, presence_at: float) -> int | None:
@@ -518,6 +531,73 @@ class Fleet:
                  "at": int(n.iat * 1000), "exp": int(n.exp * 1000),
                  "end": "live" if n.exp > now else "expired"}
                 for key, (_o, n) in sorted(self._notices.items(), key=lambda kv: -kv[1][1].iat)]
+
+    def graph(self, anchor: str | None = None,
+              allowed: Collection[str] | None = None) -> dict[str, Any]:
+        """`/v1/graph` (#353, RT-6.43 step 12): the agents of the list's scope as a graph. Nodes: the agents
+        of `allowed` (the scope's names, as `/v1/groups` takes them: Fleet.own,
+        Fleet.own_or_trusted, None for everyone), their owners (as attested) and the channels
+        they are members of; edges: each agent's owner (`trusts`), its home (`coordinates`)
+        and its guest channels (`guest`). A person or channel without an agent of the scope
+        is left out, so the graph never names more of another owner's agents than the list
+        does.
+
+        `anchor`: the operator's, from the login's own record (RT-6.43 step 2), never a
+        value the browser sends. The person node it names is marked `you` (ADR-015
+        point 7), matched by anchor, so two people of one name stay apart.
+
+        Node ids carry their kind, so no two kinds can meet: `agent:<name>`,
+        `channel:<name>` and `person:<opaque>` (`person_id`, a keyed hash of the
+        anchor token: no owner's anchor leaves the server, the label is the name the
+        cards show as `for`); an edge's id is `<kind>:<from>-><to>`, so a channel
+        named `owner` is no edge's twin."""
+        shown = [a for a in self.agents() if allowed is None or a in allowed]
+        in_scope = set(shown)
+        nodes: list[dict[str, Any]] = []
+        edges: list[dict[str, str]] = []
+
+        def edge(kind: str, src: str, dst: str) -> None:
+            edges.append({"id": f"{kind}:{src}->{dst}", "from": src, "to": dst, "kind": kind})
+
+        # anchor token -> the name it is shown under: the anchor is the identity
+        # (RT-6.41), the name only labels the node, so two people of one name stay
+        # two nodes. An owner without an attestation is the presence subject's
+        # owner token, its name read back (RT-6.37 step 1).
+        people: dict[str, str] = {}
+        for agent in shown:
+            record = self._fresh_attestation(agent)
+            if record:
+                # an attestation's anchor is in name form ("." kept), the login's own
+                # record's in subject form ("." as "~"): the token is what both share
+                token, name = owner_token(record.owner_anchor), record.owner_name
+            else:
+                name = self._owners.get(agent, "")
+                token = owner_token(name)
+            if token != natsbus.NO_OWNER:
+                people.setdefault(token, name)
+                edge("trusts", f"agent:{agent}", person_id(token))
+        me = anchor or ""
+        for token, name in people.items():
+            person: dict[str, Any] = {"id": person_id(token), "kind": "person", "label": name}
+            if me and token == me:
+                person["you"] = True
+            nodes.append(person)
+        for channel in self.channels():
+            members = [a for a in sorted(self._members.get(channel, {})) if a in in_scope]
+            if not members:
+                continue  # no agent of the scope there: the channel is not shown
+            nodes.append({"id": f"channel:{channel}", "kind": "channel", "label": channel})
+            for agent in members:
+                edge("coordinates" if self.home_of(agent) == channel else "guest",
+                     f"agent:{agent}", f"channel:{channel}")
+        for agent in shown:
+            node: dict[str, Any] = {"id": f"agent:{agent}", "kind": "agent",
+                                    "label": self.shown_name(agent),
+                                    "state": self.state_of(agent)}
+            if any(self.holder_of(ch) == agent for ch in self._claims):
+                node["crown"] = True
+            nodes.append(node)
+        return {"nodes": nodes, "edges": edges}
 
     def asks(self, anchor: str | None = None) -> list[dict[str, Any]]:
         """The open asks of every fresh record, as `/v1/asks` rows (the ADR's spellings).

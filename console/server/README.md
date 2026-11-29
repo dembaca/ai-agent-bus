@@ -4,7 +4,7 @@ The server of the operator console, stage 1, **reading only**: it reads
 the NATS homes' presence, crown claims and memberships through the
 JetStream consumers the login service makes for each logged-in operator, serves the API of
 [ADR-015 point 10](../../docs/arc42/09-architecture-decisions.md) —
-`GET /v1/fleet` as server-sent events, `/v1/me`, `/v1/asks`, `/v1/groups`,
+`GET /v1/fleet` as server-sent events, `/v1/me`, `/v1/asks`, `/v1/groups`, `/v1/graph`,
 `/v1/stats`, `/v1/agent-stats` (own or trusted agents only), `/v1/notices` (the theft notices about the operator's own anchor, RT-6.34), `/v1/threads/<id>`, and `GET /metrics` in the Prometheus text
 format (#158, RT-6.43 step 10: behind the operator's login like the rest,
 the console's own observations and that session's agent numbers, labels
@@ -132,6 +132,18 @@ asks in view whoever owns the asking agent. The token sum covers only the
 agents the operator may see per-agent numbers of (own or trusted) that state a
 count and says how many (`tokensAgents` of `total`); null where none states a count; without the anchor nothing is mine and
 no ask is for you. An unknown `by` or `scope` is a 400.
+`/v1/graph?scope=mine|trusting|everyone` (#353, RT-6.43 step 12; "mine" without
+it) answers the graph strip beside the agents list: the agents of the scope, by
+the same rule as `/v1/groups` (`groups.scope_agents`), the people who own them
+(labelled with the name the cards show as `for`, the operator's own marked `you`
+from the login's own record) and the channels they are members of; edges `trusts`
+(agent to owner), `coordinates` (to its home) and `guest` (to a guest channel).
+Ids carry their kind: `agent:<name>`, `channel:<name>`, `person:<opaque>` (a keyed
+hash of the anchor token, `fleet.person_id`, whose key is made at the process's
+start and never leaves it, so no owner's anchor is handed out), an edge's
+`<kind>:<from>-><to>`. A person or channel without an agent of the scope is left
+out, so the graph names no more of another owner's agents than the list does. An
+unknown `scope` is a 400.
 
 The asks and the reports (the console on the bus as its operator,
 RT-6.43, steps 6 to 8): every MCP server with a NATS link publishes one
