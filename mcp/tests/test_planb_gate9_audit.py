@@ -1051,8 +1051,8 @@ async def _(a: Audit) -> None:
 # differ), a new site fails its row at once, and the positive checks run in every row.
 # #342 took the users/me reads, the BYE (over NATS, ownpost.bye) and the hook API's serving
 # off the list, #350 (gate 7) the STATS reads, gate 6's PR 2a (#371) the home's channel-id
-# resolution, gate 6 PR 2b the mandate's pinned posts (records only: the signed record alone,
-# RT-6.26 step 10); a file id no seen post named remains.
+# resolution and gate 6 PR 2b the mandate's pinned posts (records only: the signed record
+# alone, RT-6.26 step 10); a file id no seen post named remains.
 KNOWN: dict[str, tuple[str, tuple[str, ...]]] = {
     # tools
     "get_file_unknown_id": (
