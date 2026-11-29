@@ -261,8 +261,7 @@ async def test_the_crown_over_nats_without_my_own_attestation_does_not_stand_for
     attested(w.fake, NAME_B, ("u1", "alice"), ALICE)
     claimant(w.fake, NAME_ME, 30, owner="alice")
     claimant(w.fake, NAME_B, 20, owner="u1")
-    view = w.view()
-    assert view is not None and view.holder == "" and view.candidates == ()
+    assert w.view() is None  # without my own record the crown is not known (RT-6.38, #397)
 
 
 async def test_a_foreign_sender_is_shown_by_name_not_by_its_anchor(w: World) -> None:
@@ -299,7 +298,10 @@ async def test_with_my_own_record_a_sender_without_a_usable_one_has_no_owner_and
     claimant(w.fake, NAME_ME, 30, owner="u1")
     claimant(w.fake, NAME_B, 20, owner="alice")  # older: it would hold the crown by name
     view = w.view()
-    assert view is not None and NAME_B not in view.candidates and view.holder == NAME_ME
+    if case == "another anchor":  # a usable record says it is not alice's: it does not stand
+        assert view is not None and NAME_B not in view.candidates and view.holder == NAME_ME
+    else:  # its record is not known: nobody holds, not even me (RT-6.38, #397)
+        assert view is None
 
 
 async def test_a_record_for_another_anchor_is_foreign_even_without_my_own_record(w: World) -> None:
@@ -312,8 +314,10 @@ async def test_a_record_for_another_anchor_is_foreign_even_without_my_own_record
     assert await foreign(w, NAME_B) == {NAME_B: ""}
     claimant(w.fake, NAME_ME, 30, owner="alice")
     claimant(w.fake, NAME_B, 20, owner="alice")
+    assert w.view() is None  # without my own record the crown is not known (RT-6.38, #397)
+    attested(w.fake, NAME_ME, ("alice", "alice"), (("alice", "alice"),))
     view = w.view()
-    assert view is not None and NAME_B not in view.candidates
+    assert view is not None and NAME_B not in view.candidates and view.holder == NAME_ME
 
 
 # --- the cut list of the host -----------------------------------------------------------------------
@@ -432,8 +436,7 @@ async def test_my_own_record_expired_keeps_an_old_name_holder_foreign(w: World) 
     assert not await owners.peer(w.port, NAME_A)  # type: ignore[arg-type]
     claimant(w.fake, NAME_ME, 30, owner="u1")
     claimant(w.fake, NAME_A, 10, owner="alice")
-    view = w.view()
-    assert view is not None and NAME_A not in view.candidates and view.holder != NAME_A
+    assert w.view() is None  # neither record is usable: the crown is not known (RT-6.38, #397)
 
 
 async def test_before_my_own_record_arrives_another_record_already_ends_the_name_comparison(w: World) -> None:
@@ -447,6 +450,9 @@ async def test_a_lone_claimant_without_a_record_does_not_show_as_the_holder(w: W
     attested(w.fake, NAME_ME, ("u1", "alice"), ALICE)
     w.fake.claims.clear()
     claimant(w.fake, NAME_A, 10, owner="alice")  # I am no claimant
+    assert w.view() is None  # its record is not known yet (RT-6.38, #397)
+    w.fake.attestations[NAME_A] = Attestation("u9", "alice", (("u9", "alice"),), False,
+                                              w.fake.server_now + 600)  # not the presence's anchor
     view = w.view()
     assert view is not None and view.holder == "" and view.candidates == ()
 

@@ -1086,16 +1086,17 @@ def _dump(obj: Any) -> str:
 async def session_start(
     name: str, display_name: str = "", unique: bool = True
 ) -> str:
-    """Register an ephemeral Mattermost bot via the registrar.
+    """Register an ephemeral Mattermost bot via the registrar; a session without a bot
+    (fully switched to NATS) answers no_bot.
 
     Requires MM_REG_SECRET and MM_REGISTER_URL / CB_MM_CHAT_URL.
-    A session suffix is appended to ``name`` (set unique=false to opt out): a live
+    A session suffix is appended to ``name`` (unique=false opts out): a live
     name cannot be registered twice. Joins every CB_MM_PROJECT_CHANNEL entry (home,
     then guest channels, RT-6.22). Returns
     session fields (name, username, user_id, url) and the join result. The bot
-    token goes to a 0600 session file so the Claude Code hooks can see it.
-    When this session already has a bot (taken over after `claude --continue`),
-    returns that one with reused=true instead of registering another. Bots of
+    token goes to a 0600 session file for the Claude Code hooks.
+    A bot this session already has (taken over after `claude --continue`) comes
+    back with reused=true, no new one. Bots of
     sessions that ended over CB_SESSION_KEEP_SEC (24 h) ago are unregistered
     first (reaped_stale_bots). Refused inside a corral sandbox (RT-6.18).
     """

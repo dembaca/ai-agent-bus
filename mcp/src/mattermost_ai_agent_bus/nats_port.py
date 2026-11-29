@@ -584,6 +584,7 @@ class NatsPort:
         self._notice_recent: dict[tuple[str, str, str], float] = {}  # (kind, id, verdict) -> monotonic
         self._ambiguous: set[str] = set()  # link tags that fit more than one fresh name (RT-6.37)
         self._own_missing = False  # plan B piece 4: the missing own attestation was logged
+        self._crown_unread = ""  # who lacks a usable record while the crown is unknown, logged (#397)
         # People over NATS (RT-6.42)
         self._keys = _Keys()
         self._person_names: dict[str, str] = {}  # person id -> the name the bridge last showed
@@ -3631,7 +3632,11 @@ class NatsPort:
         nor mine, while the bus is not attached, failed, not connected or not synced, or the
         trusted humans were not read yet, or the echo of this agent's own presence (published
         every 30 s) has not come back for more than OWN_ECHO_SEC by the monotonic clock: a
-        half-open connection delivers nothing, and the others take over after 90 s."""
+        half-open connection delivers nothing, and the others take over after 90 s. Also None
+        with records on (RT-6.38 step 1, #397) while this session's own attestation is not usable
+        or a claimant's is missing or expired (not read yet, an outage of the login service):
+        each session would otherwise see itself as the only claimant and hold the crown. A
+        claimant whose fresh attestation names another anchor than its presence does not stand."""
         bus = self._bus
         if (bus is None or self._fatal is not None or not bus.connected or not bus.synced
                 or self._names is None or home not in self._homes
@@ -3645,9 +3650,22 @@ class NatsPort:
         agents: dict[str, owners.Owner | None] = {}
         records_on = self._records_on()
         if records_on:
-            # With records, a claimant without a usable one does not stand at all, also
-            # when it is the only one (it would otherwise show as the holder).
-            order = [a for a in order if a == me or self._circle(a) is not None]
+            # With records the crown fails closed (#397): without a usable record of this
+            # session, or with a claimant's record not known (none, expired), nobody can tell
+            # who stands, so the view is unknown (never free, never mine) until they arrive. A
+            # claimant whose fresh record names another anchor than its presence does not
+            # stand at all, also when it is the only one (it would otherwise show as the holder).
+            unread = [a for a in order if a != me and bus.attestation_of(a) is None]
+            if self._circle(me) is None:
+                unread.insert(0, me)
+            if unread:
+                said = ", ".join(unread)
+                if said != self._crown_unread:
+                    self._crown_unread = said
+                    log.info("crown over NATS not known: no usable login record of %s (RT-6.38)", said)
+                return None
+            self._crown_unread = ""
+            order = [a for a in order if self._circle(a) is not None]
         for a in dict.fromkeys([*order, me]):
             circle = self._circle(a)
             agents[a] = (owners.Owner(owner=circle.owner_anchor, trusts=circle.trusted_anchors, cut=circle.cut,
