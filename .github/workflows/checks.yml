@@ -13,6 +13,14 @@ on:
 permissions:
   contents: read
 
+# A superseded push to a pull request branch stops its older run at once; a push
+# to a branch tip or a manual run keeps its own group (run_id), so nothing queues
+# behind it and nothing cancels a dispatched tip run. The publish job's own
+# concurrency below is untouched by this.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # Every job has a timeout-minutes so a hang fails in minutes rather than
   # holding the runner to GitHub's 6 h default. Each is a wide margin over the
@@ -40,11 +48,33 @@ jobs:
           python3 scripts/doc-check.py "${args[@]}"
 
   tests:
+    # Plan B's split of the old one-job suite (the wall-clock analysis of dembaca's ask, 2026-11-29): the plain
+    # suite, the real-nats-server tests and the hooks run as three parallel
+    # jobs of one runner each — every check of the one job stays, same
+    # commands, the wall-clock is no longer their sum. tests-nats re-runs the
+    # plain tests too (the suite has no marker for the real-server ones), so a
+    # failure shows in the plain job minutes earlier; a marker for the
+    # real-server tests is the follow-up.
+    name: tests, plain MCP suite
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.py != 'false' }}
     runs-on: ubuntu-latest
-    # The suite takes 7-8 min in CI. This bounds a hang (a stuck test once held
-    # the runner to GitHub's 6 h default), with room for a slow runner.
+    # Like the 3.11 job's bound for the same suite; a hang fails in minutes.
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: MCP server
+        run: uv run --directory mcp pytest -q --durations=20
+
+  tests-nats:
+    name: tests, real nats-server
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.py != 'false' }}
+    runs-on: ubuntu-latest
+    # The old suite's wall (7-8 min plain plus the real-server tests). This
+    # bounds a hang (a stuck test once held the runner to GitHub's 6 h default),
+    # with room for a slow runner.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -52,9 +82,20 @@ jobs:
       - uses: ./.github/actions/nats-server
       - run: echo "MM_TEST_NATS=1" >> "$GITHUB_ENV"
       - name: MCP server
-        run: uv run --directory mcp pytest -q
+        run: uv run --directory mcp pytest -q --durations=20
+
+  tests-hooks:
+    name: tests, hooks against a fake Mattermost
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.py != 'false' }}
+    runs-on: ubuntu-latest
+    # The hooks' own bound, out of the old one-job suite.
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
       - name: hooks against a fake Mattermost
-        run: uv run --directory mcp pytest -q ../tests/hooks
+        run: uv run --directory mcp pytest -q ../tests/hooks --durations=20
 
   mcp-python-311:
     name: MCP server on Python 3.11
@@ -76,7 +117,7 @@ jobs:
         # The reason the caller logs is still the TLS one, only later; that test
         # is about the message, not about the interpreter.
         run: >-
-          uv run --directory mcp --python 3.11 pytest -q
+          uv run --directory mcp --python 3.11 pytest -q --durations=20
           --deselect tests/test_natsbus.py::test_a_server_that_does_not_speak_tls_first_is_named_in_the_log
 
   opencode-plugin:
@@ -181,7 +222,7 @@ jobs:
       - run: echo "MM_TEST_NATS=1" >> "$GITHUB_ENV"
       - name: console server
         run: |
-          uv run --directory console/server pytest -q
+          uv run --directory console/server pytest -q --durations=20
           uv run --directory console/server --with mypy mypy src
       # The reviews' image findings, held by CI: the image builds and the
       # server starts and answers /healthz (the login keeps retrying its
