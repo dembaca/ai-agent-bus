@@ -354,7 +354,7 @@ func (m *Mirror) react(ctx context.Context, sender, ref, post, emoji string) err
 }
 
 // unreact removes the sender's reaction wherever it went: the own bot's, by
-// its record, through Bots.Unreact (its client, or the admin bot as the bot,
+// its record, through Bots.Unreact (its client, or the admin account as the bot,
 // so a bot in its backoff loses no removal), and the sender's place in the
 // bridge bot's count, in case it reacted before its bot was there; the
 // bridge bot's reaction goes when that count reaches 0. A reaction or post

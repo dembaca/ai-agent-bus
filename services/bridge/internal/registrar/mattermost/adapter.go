@@ -537,21 +537,44 @@ func (m *Adapter) RevokeAll(ctx context.Context, a core.Agent) error {
 	return m.revoke(ctx, a, true)
 }
 
-func (m *Adapter) revoke(ctx context.Context, a core.Agent, all bool) error {
+// Issued says whether the agent holds a token this adapter minted (its
+// description is Cfg.TokenDescription), active or not, reading every page.
+func (m *Adapter) Issued(ctx context.Context, a core.Agent) (bool, error) {
+	tokens, err := m.tokens(ctx, a)
+	if err != nil {
+		return false, err
+	}
+	for _, t := range tokens {
+		if t.Description == m.Cfg.TokenDescription {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// tokens is every page of the agent's token list.
+func (m *Adapter) tokens(ctx context.Context, a core.Agent) ([]AccessToken, error) {
 	var tokens []AccessToken
 	for page := 0; ; page++ {
 		if page == maxTokenPages {
-			return fmt.Errorf("more than %d tokens", maxTokenPages*tokenPage)
+			return nil, fmt.Errorf("more than %d tokens", maxTokenPages*tokenPage)
 		}
 		var batch []AccessToken
 		path := fmt.Sprintf("/api/v4/users/%s/tokens?page=%d&per_page=%d", url.PathEscape(a.ID), page, tokenPage)
 		if err := m.do(ctx, http.MethodGet, path, nil, m.Cfg.Token, &batch); err != nil {
-			return err
+			return nil, err
 		}
 		tokens = append(tokens, batch...)
 		if len(batch) < tokenPage {
-			break
+			return tokens, nil
 		}
+	}
+}
+
+func (m *Adapter) revoke(ctx context.Context, a core.Agent, all bool) error {
+	tokens, err := m.tokens(ctx, a)
+	if err != nil {
+		return err
 	}
 	var errs []error
 	for _, t := range tokens {
