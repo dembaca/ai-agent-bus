@@ -366,8 +366,13 @@ before 0.5.0 are described in the git history.
   plan B piece 2 on, the roster's username and `shown_as` are the agent's own bot where the one
   test of a link proves it (read only by a session that holds a bot), else the bridge's record.
   A name counts only for the session that owns it: the NATS name from the presence subject, the
-  bridge's bot from its record bound to the owner, the own bot by the one test of a link; never
-  a name a presence states of itself.
+  bridge's bot from its record bound to the owner, the own bot by the one test of a link bound to
+  the owner; never a name a presence states of itself. A session without a bot makes no
+  Mattermost call for any of it: a mistyped NATS-form name in a TASK gets `unknown_names` from
+  the NATS side, and a DM that would stay on Mattermost is refused (`this session has no bot to
+  DM from`); `to=nats-<name>` before the bridge's signal is refused with `did you mean`; with
+  plan B piece 2 off a linked bot's row is found by its NATS names too; `did you mean` never
+  names the sender; a presence's unknown bot id is not asked again for 60 s.
 - **The bridge's crown record without login records: not known instead of the first claimant**
   (#400, RT-6.38 steps 1 and 11). Since #397 the sessions of a home over NATS see no crown
   holder while a claimant's login record is missing or expired, but the bridge's signed crown

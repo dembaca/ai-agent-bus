@@ -327,6 +327,11 @@ def parse_dm_id(value: str) -> int | None:
 _HASH_PART = re.compile(rf"[a-z2-7]{{{natsbus.NAME_HASH_LEN}}}")  # an agent name's end (#274)
 
 
+# How long a bot id that a presence states and Mattermost lacks is not asked again (bot_rows,
+# #402): the adapter's PEER_TTL_SEC for the bots it reads by name (client.py, not imported here).
+NO_BOT_TTL_SEC = 60.0
+
+
 def is_nats_user(user_id: str) -> bool:
     """The author id of a post that came over NATS: an agent name (natsbus.agent_ok) that ends
     in its hash part, NAME_HASH_LEN (25) characters of base32, so that no name, with or
@@ -594,6 +599,7 @@ class NatsPort:
         self._names: AbstractSet[str] | None = None  # this session's trusted humans, read by prime (RT-6.38)
         self._notice_recent: dict[tuple[str, str, str], float] = {}  # (kind, id, verdict) -> monotonic
         self._ambiguous: set[str] = set()  # link tags that fit more than one fresh name (RT-6.37)
+        self._no_bot: dict[str, float] = {}  # bot id -> monotonic: a presence's bot Mattermost lacks (bot_rows)
         self._own_missing = False  # plan B piece 4: the missing own attestation was logged
         self._crown_unread = ""  # who lacks a usable record while the crown is unknown, logged (#397)
         self._crown_why = ""  # why the last crown_view was unknown for the records, '' otherwise (#397)
@@ -1357,11 +1363,17 @@ class NatsPort:
         Mattermost has it, {id, username, text} (text its custom status), for the one test of a
         link (linked, lease._linked_owned) (#402). A bot of the bridge's form is left out: the
         bridge's bot is never an agent's own. Two Mattermost reads for all names (cached by the
-        adapter); [] when there is no candidate, and when the read fails."""
+        adapter); [] when there is no candidate, and when the read fails. A session without a bot
+        (identity.bot_less) reads nothing on Mattermost and gets []. A bot id Mattermost does not
+        know is not asked again for NO_BOT_TTL_SEC: a presence that states one costs no request per
+        roster read or shown_as."""
         bus = self._live()
-        if bus is None:
+        if bus is None or identity.bot_less(self):
             return []
-        bots = {b: n for n in names if (b := bus.bot_of(n)) and bus.presence_of(n) != "offline"}
+        now = time.monotonic()
+        self._no_bot = {b: t for b, t in self._no_bot.items() if now - t < NO_BOT_TTL_SEC}
+        bots = {b: n for n in names
+                if (b := bus.bot_of(n)) and bus.presence_of(n) != "offline" and b not in self._no_bot}
         if not bots:
             return []
         try:
@@ -1370,6 +1382,8 @@ class NatsPort:
         except Exception as exc:  # noqa: BLE001 — not read: no own bot is shown
             log.info("nats: the agents' own bots were not read (%s)", type(exc).__name__)
             return []
+        for bot in set(bots) - {b for b, u in got.items() if u}:
+            self._no_bot[bot] = now
         rows = []
         for bot, username in got.items():
             user = users.get(str(username).lower()) if username else None
@@ -1381,25 +1395,50 @@ class NatsPort:
 
     async def own_bot(self, name: str) -> str:
         """The username of the NATS name's own Mattermost bot, proven now by the one test of a
-        link (linked: the bot's status names the name's tag, the name's presence that bot), ''
-        for none (#402)."""
+        link bound to the owner (lease._linked_owned: the bot's status names the name's tag, the
+        name's presence that bot, the bot's owner is the name's), '' for none (#402)."""
         rows = await self.bot_rows([name])
-        links = self.linked(rows)
+        links = await lease._linked_owned(self, self, rows) if rows else {}
         return next((str(r["username"]) for r in rows if links.get(str(r["id"])) == name), "")
 
+    def _tail_name(self, to: str) -> str:
+        """The one fresh NATS name `to` ends in after a prefix of its own (`nats-<name>` before
+        the bridge's signal named its prefix, or for a home this port does not serve), '' for
+        none (#402)."""
+        bus = self._live()
+        low = to.strip().lstrip("@").lower()
+        if bus is None or not is_nats_user(low):
+            return ""
+        found = [n for n in bus.presence_snapshot() if bus.presence_of(n) != "offline"
+                 and len(low) > len(n) and low.endswith(n.lower())]
+        return found[0] if len(found) == 1 else ""
+
     async def direct_channel_with_bot(self, username: str) -> str:
-        """The Mattermost DM channel with `username` (RT-6.36 step 7, #402). A name of a NATS
+        """The Mattermost DM channel with `username` (RT-6.36 step 7, #402). A session without a
+        bot (identity.bot_less) has none: refused before any Mattermost call. A name of a NATS
         agent (named: its NATS name or the bridge's bot of it) goes to the agent's own bot, the
-        one its presence names, proven by the one test of a link; never to the bridge's bot, which
-        reads no DMs: refused, with the name to use. Every other name is Mattermost's."""
+        one its presence names, proven by the one test of a link bound to the owner; never to the
+        bridge's bot, which reads no DMs: refused, with the name to use. So is a NATS name behind
+        another prefix (_tail_name) that is not the agent's own bot. Every other name is
+        Mattermost's."""
+        to = username.strip().lstrip("@")
         name = self.named(username)
+        if identity.bot_less(self):
+            raise ValueError(f"this session has no bot to DM from: nothing sent to {to}; mention it "
+                             f"in its home{f' (@{name})' if name else ''}")
         if name:
             own = await self.own_bot(name)
             if own:
                 return str(await self.inner.direct_channel_with_bot(own))
-            raise ValueError(f"{username.strip().lstrip('@')} is the agent {name}, which takes no DMs over "
-                             "NATS and has no Mattermost bot of its own: nothing sent; mention it in its "
-                             f"home instead (@{name})")
+            raise ValueError(f"{to} is the agent {name}: this DM cannot go over NATS and {name} has no "
+                             "Mattermost bot of its own: nothing sent; mention it in its home instead "
+                             f"(@{name})")
+        if tail := self._tail_name(to):
+            own = await self.own_bot(tail)
+            if own.lower() == to.lower():
+                return str(await self.inner.direct_channel_with_bot(own))
+            raise ValueError(f"{to} is no name of the agent {tail} that reaches it (a bot of the bridge's "
+                             f"form reads no DMs): nothing sent; did you mean {tail}?")
         if part := self.bridge_part(username):
             hint = (f"did you mean {self.named(part)}?" if self.named(part)
                     else "no agent by that name is on the bus now")
@@ -2042,6 +2081,8 @@ class NatsPort:
             return found
         if self.bridge_part(name):
             return ""  # the bridge's bot of no fresh name: direct_channel_with_bot refuses it
+        if identity.bot_less(self):
+            return ""  # no Mattermost read without a bot: direct_channel_with_bot refuses it
         try:
             users = await self.inner.bots_named({name})
         except Exception as exc:  # noqa: BLE001 — no read: the Mattermost DM path decides

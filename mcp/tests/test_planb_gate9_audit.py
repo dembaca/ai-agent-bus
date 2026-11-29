@@ -796,6 +796,23 @@ async def _(a: Audit) -> None:
     assert out["refused"] == f"to: {hookapi.NEEDS_BOT}"
 
 
+@row("task_unknown_nats_name")
+async def _(a: Audit) -> None:
+    """#402 (RT-6.14 step 10): a TASK naming a NATS-form name nobody has is told as unknown
+    from the NATS side alone; no Mattermost bot is read for it."""
+    out = json.loads(await server.post_message(message=f"`TASK` · for @{'q' * 25}, the audit row"))
+    assert out["id"] and out["unknown_names"] == [
+        f"{'q' * 25} (no agent of this bus by that name that I can see)"]
+
+
+@row("dm_from_bot_less")
+async def _(a: Audit) -> None:
+    """#402 (RT-6.36 step 7): `post_message(to=...)` of a session without a bot to a name that
+    no DM over NATS reaches is refused with its own reason, before any DM lookup."""
+    out = json.loads(await server.post_message(message="`FYI` · the audit row", to="peer-bot"))
+    assert out["posted"] is False and "this session has no bot to DM from" in out["refused"]
+
+
 @row("list_recent")
 async def _(a: Audit) -> None:
     rows = json.loads(await server.list_recent())
@@ -1120,8 +1137,10 @@ async def test_the_start_s_own_users_me_read(audit: Any) -> None:
 # --- the guards: every tool, route and shell client has a row ---------------------------------------
 
 # Rows that are sites, not one tool/route/client: the exit work, the unknown file id, the
-# attach to a DM and the hand-over of an event.
-SITES = frozenset({"exit", "get_file_unknown_id", "attach_to_dm", "hand_over"})
+# attach to a DM, the hand-over of an event, a TASK naming an unknown NATS-form name and a DM
+# from a session without a bot.
+SITES = frozenset({"exit", "get_file_unknown_id", "attach_to_dm", "hand_over", "task_unknown_nats_name",
+                   "dm_from_bot_less"})
 
 
 def _tool_rows() -> set[str]:

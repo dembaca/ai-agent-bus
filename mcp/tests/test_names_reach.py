@@ -198,3 +198,124 @@ async def test_a_mention_of_another_owners_bridge_record_name_is_no_row(
     await _msg(bus, f"presence.bot.{AGENT_B}.v1", _bot_body(AGENT_B, owner_account=OTHER))
     members = await departed._members(inner, WORK)  # type: ignore[arg-type]
     assert "bb-" + AGENT_B not in members and AGENT_B in members
+
+
+# --- the security review of #415 ---------------------------------------------------------------
+
+UNKNOWN = "q" * 25  # a well-formed NATS name nobody has
+
+
+async def test_a_bot_less_session_answers_an_unknown_nats_name_without_mattermost(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.14 step 10, gate 9: a mistyped NATS-form name in a TASK of a session without a bot
+    is told as unknown from the NATS side alone; nothing reads Mattermost's bots."""
+    port, bus, inner = await _world(monkeypatch)
+    monkeypatch.setattr(identity, "bot_less", lambda client: True)
+
+    async def home_id() -> str:  # the login service's channel record, as the session read it
+        return WORK
+    monkeypatch.setattr(port, "work_channel_id", home_id)
+    inner.reads.clear()
+    bad, unknown = await departed.unreachable(port, f"TASK for @{UNKNOWN} and @bb-{AGENT_A}",  # type: ignore[arg-type]
+                                              "agent-me", WORK)
+    assert bad == [] and unknown == [f"{UNKNOWN} (no agent of this bus by that name that I can see)"]
+    assert not {"bots_named", "usernames", "is_member"} & set(inner.reads)
+
+
+async def test_a_bot_less_session_refuses_every_dm_on_mattermost_before_a_read(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    port, bus, inner = await _world(monkeypatch)
+    _own_bot(inner)
+    await _msg(bus, f"presence.alice.{AGENT_A}", encode_presence("online", OWN_BOT, "agent-own"))
+    monkeypatch.setattr(identity, "bot_less", lambda client: True)
+    inner.reads.clear()
+    for to in (AGENT_A, "bb-" + AGENT_A, "agent-own", "peer-bot"):
+        with pytest.raises(ValueError, match="this session has no bot to DM from"):
+            await port.direct_channel_with_bot(to)
+    assert await port._dm_linked(bus, "agent-own") == ""
+    assert await port.bot_rows([AGENT_A]) == []
+    assert inner.reads == [] and inner.dms == set()
+
+
+async def test_with_piece_2_off_a_linked_bot_row_is_known_by_the_nats_names(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Plan B piece 2 off: the roster is Mattermost's bots; a bot whose link to agent-a the one
+    test of a link bound to the owner proves is also agent-a's NATS name and the bridge's bot of
+    it, so neither is told as unknown."""
+    port, bus, inner = await _world(monkeypatch, piece="")
+    _own_bot(inner)
+    inner.members = [inner.bots["agent-own"]]
+    await _msg(bus, f"presence.alice.{AGENT_A}", encode_presence("online", OWN_BOT, "agent-own"))
+    members = await departed._members(inner, WORK)  # type: ignore[arg-type]
+    assert members[AGENT_A]["id"] == OWN_BOT and members["bb-" + AGENT_A]["id"] == OWN_BOT
+    _, unknown = await departed.unreachable(inner, f"TASK for @{AGENT_A} and @bb-{AGENT_A}",  # type: ignore[arg-type]
+                                            "agent-me", WORK)
+    assert unknown == []
+    inner.native_owners[OWN_BOT] = "mallory"  # bound to the owner: another owner's bot links none
+    assert AGENT_A not in await departed._members(inner, WORK)  # type: ignore[arg-type]
+
+
+async def test_with_piece_2_off_the_bridges_bot_of_a_bot_less_member_is_present(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    port, bus, inner = await _world(monkeypatch, piece="")
+    await _msg(bus, f"presence.bot.{AGENT_B}.v1", _bot_body(AGENT_B, bot="c" * 26, username="bb-" + AGENT_B))
+    assert await departed._present(port, WORK, [AGENT_B, "bb-" + AGENT_B]) == [AGENT_B, "bb-" + AGENT_B]  # type: ignore[arg-type]
+
+
+async def test_a_dm_with_files_to_a_nats_name_is_refused_in_neutral_words(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """A DM with files never tries NATS: its refusal does not claim the agent takes no DMs
+    over NATS (RT-6.36 step 7)."""
+    from mattermost_ai_agent_bus import server
+    port, bus, inner = await _world(monkeypatch)
+    out = await server.post_as_bot(port, "FYI · the log", to=AGENT_A, files=["/nonexistent/log.txt"])  # type: ignore[arg-type]
+    assert out["posted"] is False
+    assert out["refused"] == (f"{AGENT_A} is the agent {AGENT_A}: this DM cannot go over NATS and {AGENT_A} "
+                              f"has no Mattermost bot of its own: nothing sent; mention it in its home "
+                              f"instead (@{AGENT_A})")
+    assert inner.dms == set()
+
+
+async def test_a_bot_id_mattermost_lacks_is_not_asked_again_within_the_ttl(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    port, bus, inner = await _world(monkeypatch)
+    await _msg(bus, f"presence.alice.{AGENT_A}", encode_presence("online", "u" * 26, "agent-ghost"))
+    inner.reads.clear()
+    for _ in range(3):
+        assert await port.bot_rows([AGENT_A]) == []
+        await lease.shown_as(inner, {AGENT_A})  # type: ignore[arg-type]
+    assert inner.reads.count("usernames") == 1
+    port._no_bot = {b: t - 3600 for b, t in port._no_bot.items()}  # the TTL ran out
+    await port.bot_rows([AGENT_A])
+    assert inner.reads.count("usernames") == 2
+
+
+async def test_the_dm_path_binds_the_own_bot_to_the_owner(monkeypatch: pytest.MonkeyPatch) -> None:
+    port, bus, inner = await _world(monkeypatch)
+    _own_bot(inner, owner="mallory")  # linked both ways, but another owner's bot
+    await _msg(bus, f"presence.alice.{AGENT_A}", encode_presence("online", OWN_BOT, "agent-own"))
+    assert await port.own_bot(AGENT_A) == ""
+    with pytest.raises(ValueError, match="no Mattermost bot of its own"):
+        await port.direct_channel_with_bot(AGENT_A)
+    assert inner.dms == set()
+
+
+async def test_a_nats_name_behind_a_prefix_the_bridge_never_named_is_refused(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """`nats-<name>` before the bridge's signal named its prefix (or for a home this port does
+    not serve) never reaches a bridge-made bot: refused with the name to use."""
+    port, bus, inner = await _world(monkeypatch)
+    inner.bots["nats-" + AGENT_A] = ChannelUser(id="c" * 26, username="nats-" + AGENT_A)
+    with pytest.raises(ValueError, match=f"did you mean {AGENT_A}"):
+        await port.direct_channel_with_bot("nats-" + AGENT_A)
+    assert inner.dms == set()
+
+
+async def test_did_you_mean_never_names_the_sender(monkeypatch: pytest.MonkeyPatch) -> None:
+    port, bus, inner = await _world(monkeypatch)
+    rows = await departed._members(inner, WORK)  # type: ignore[arg-type]
+    assert departed.did_you_mean("xx-" + AGENT_A, rows) == "bb-" + AGENT_A
+    assert departed.did_you_mean("xx-" + AGENT_A, rows, ("agent-me", "bb-" + AGENT_A)) == ""
+    _, unknown = await departed.unreachable(inner, f"TASK for @xx-{AGENT_A}", "agent-me", WORK,  # type: ignore[arg-type]
+                                            {AGENT_A, "bb-" + AGENT_A})
+    assert unknown == [f"xx-{AGENT_A} (no agent of this bus by that name that I can see)"]
