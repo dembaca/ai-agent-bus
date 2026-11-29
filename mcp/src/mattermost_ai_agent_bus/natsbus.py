@@ -1132,11 +1132,10 @@ def decode_person(data: bytes) -> PersonMessage:
 # "." as "~") is the author, never the body. The body names the ask by its stream sequence and
 # binds the answer to the ask's wording by the hash of its card (ask_card_sha256). Strict as a
 # person's body: format v1 with exactly its fields, no unknown or duplicate key.
-ANSWER_MAX = 1024  # bytes of a console answer's body: a name of 64 characters fits even escaped
-ANSWER_NAME_MAX = 64  # characters of the display name (one line)
+ANSWER_MAX = 1024  # bytes of a console answer's body: the person's publish limit (#410); v1 is far less
 ANSWER_CHOICES = ("go", "no", "A", "B", "C", "D")
 ASK_SEQ_MAX = 10**18 - 1  # an ask's stream sequence, as ids.NATS_POST takes it (18 digits)
-_ANSWER_KEYS = {"v", "kind", "ask", "choice", "card", "name"}
+_ANSWER_KEYS = {"v", "kind", "ask", "choice", "card"}
 _CARD_HASH_RE = re.compile(r"[0-9a-f]{64}")
 
 
@@ -1168,12 +1167,11 @@ class DropLog:
 @dataclass(frozen=True)
 class ConsoleAnswer:
     """A person's answer from the console (format v1). The person is not part of it: it is
-    the subject's last token. `name` is for display only and never read as a name."""
+    the subject's last token, and the body carries no name either."""
 
     ask: int  # the ask's stream sequence: the ask n1:<home>:<ask>
     choice: str  # one of ANSWER_CHOICES
     card: str  # ask_card_sha256 of the ask as the console showed it
-    name: str
 
 
 def decode_console_answer(data: bytes) -> ConsoleAnswer:
@@ -1195,10 +1193,7 @@ def decode_console_answer(data: bytes) -> ConsoleAnswer:
     card = obj["card"]
     if not isinstance(card, str) or not _CARD_HASH_RE.fullmatch(card):
         raise MessageError("card is not a SHA-256 in hex")
-    name = obj["name"]
-    if not _card_line(name, ANSWER_NAME_MAX) or name != card_text(name, ANSWER_NAME_MAX):
-        raise MessageError("name is not one line of at most 64 characters")
-    return ConsoleAnswer(ask, choice, card, name)
+    return ConsoleAnswer(ask, choice, card)
 
 
 @dataclass(frozen=True)

@@ -323,11 +323,11 @@ NATS credential, on a subject of its own beside the bridge's `hu`:
 ```
 
 The person is the subject's last token, never the body. The body, format v1, at
-most 1024 bytes, exactly these six keys:
+most 1024 bytes, exactly these five keys:
 
 ```json
 {"v": 1, "kind": "answer", "ask": 4711, "choice": "go",
- "card": "3f0c…64 lower-case hex…", "name": "Dem Baca"}
+ "card": "3f0c…64 lower-case hex…"}
 ```
 
 | Field | Meaning |
@@ -337,9 +337,11 @@ most 1024 bytes, exactly these six keys:
 | `ask` | The ask's stream sequence: the ask `n1:<home>:<ask>`, an integer from 1 to 18 digits |
 | `choice` | `go` or `no` (👍 and 👎) for an ask with no answers or two; on one with two answers `go` picks `answers[0]` and `no` picks `answers[1]`, as the thumbs do, so a console labels its buttons with the answers. `A` to `D` (the keycaps, by position) for one with three or four |
 | `card` | SHA-256 of the ask's card as the console showed it, 64 lower-case hex characters (below) |
-| `name` | The person's name to show, one line of 1 to 64 characters without control or direction characters, normalised like a card line. Never an identity |
 
-A decoder refuses an unknown key (an author such as `by` among them), a missing or
+The body names nobody: the bridge's later note "answered in the console by <name>"
+takes the name from the subject's anchor, never from the body.
+
+A decoder refuses an unknown key (an author or a `name` among them), a missing or
 duplicate one, a wrong type and a longer body; a dropped answer is logged with its
 reason and home alone.
 

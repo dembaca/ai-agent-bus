@@ -502,10 +502,10 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # the more_pending item of wait_for_events. Counting what the bus costs must not cost
 # tokens itself: a change here is a deliberate one, with this hash updated in the same PR
 # and a reason in its body. The plugin version and a digest's clock time are left out.
-# Last change (#392 merged with #397 and #384): the console answer's sentence (via: console,
-# RT-6.11 step 8) beside the session_start doc's no_bot answer of a bot-less session and
-# the `replayed` field (RT-6.42 step 12).
-_MODEL_TEXT_SHA256 = "a8b7524bf0c61ce28f5c7d038c80f59020acf582ed8dae3f80ca6290773a03a5"
+# Last change (#392, its review): the instructions' console answer line made shorter, and four
+# lines beside it ("then your closing terminal reply", a login approval ask, the 'Bus warning'
+# line, "never as a task"), so the static text stays within test_stats.STATIC_BOUND.
+_MODEL_TEXT_SHA256 = "e44816cc1c380d881b387a2767bdcf9bbe76d9ae492a80b56d99495f0225a98a"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

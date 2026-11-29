@@ -49,16 +49,15 @@ CARD = {"context": "The review is done.", "recommendation": "Merge it.", "decisi
 
 
 def _body(**kw: Any) -> bytes:
-    return json.dumps({"v": 1, "kind": "answer", "ask": SEQ, "choice": "go", "card": "a" * 64,
-                       "name": "Dem Baca"} | kw).encode()
+    return json.dumps({"v": 1, "kind": "answer", "ask": SEQ, "choice": "go", "card": "a" * 64} | kw).encode()
 
 
 # --- the decoder (natsbus) ----------------------------------------------------------------------
 
 def test_the_protocols_body_decodes() -> None:
-    """RT-6.11 step 8: protocol.md's example, exactly its six fields."""
+    """RT-6.11 step 8: protocol.md's example, exactly its five fields."""
     got = decode_console_answer(_body())
-    assert got == ConsoleAnswer(SEQ, "go", "a" * 64, "Dem Baca")
+    assert got == ConsoleAnswer(SEQ, "go", "a" * 64)
 
 
 @pytest.mark.parametrize("body", [
@@ -66,15 +65,14 @@ def test_the_protocols_body_decodes() -> None:
     _body(author="dembaca"),
     _body(anchor="dembaca"),
     _body(props={}),
-    json.dumps({"v": 1, "kind": "answer", "ask": SEQ, "choice": "go", "card": "a" * 64}).encode(),  # no name
+    _body(name="Dem Baca"),  # a name: no reader used it, so since the #285 review an unknown key
+    json.dumps({"v": 1, "kind": "answer", "ask": SEQ, "choice": "go"}).encode(),  # no card
     _body(v=2), _body(v=True), _body(kind="reaction"), _body(kind=["answer"]),
     _body(ask=0), _body(ask=-1), _body(ask="77"), _body(ask=True), _body(ask=7.0), _body(ask=10**18),
     _body(choice="yes"), _body(choice="a"), _body(choice="E"), _body(choice=1), _body(choice=None),
     _body(card="A" * 64), _body(card="a" * 63), _body(card="a" * 65), _body(card="g" * 64), _body(card=None),
-    _body(name=""), _body(name="x" * 65), _body(name="two\nlines"), _body(name="rtl\u202ename"),
-    _body(name=" padded "), _body(name=7),
-    _body(name="x" * 64)[:-1] + b" " * 1100 + b"}",  # over 1024 bytes
-    b'{"v":1,"kind":"answer","ask":77,"ask":78,"choice":"go","card":"' + b"a" * 64 + b'","name":"n"}',  # duplicate key
+    _body()[:-1] + b" " * 1100 + b"}",  # over 1024 bytes
+    b'{"v":1,"kind":"answer","ask":77,"ask":78,"choice":"go","card":"' + b"a" * 64 + b'"}',  # duplicate key
     b"", b"[]", b"not json", "{\"v\":1}".encode(),
 ])
 def test_a_console_answer_is_decoded_strictly(body: bytes) -> None:
@@ -86,7 +84,7 @@ def test_a_console_answer_is_decoded_strictly(body: bytes) -> None:
 
 
 def test_the_largest_valid_body_fits_its_bound() -> None:
-    body = _body(ask=10**18 - 1, choice="D", name="\u00e9" * 64)
+    body = _body(ask=10**18 - 1, choice="D")
     assert len(body) <= natsbus.ANSWER_MAX and decode_console_answer(body).ask == 10**18 - 1
 
 
@@ -187,7 +185,7 @@ async def test_the_answer_comes_on_the_people_consumer_with_the_author_from_the_
     bus.on_answer = got.append
     bus._on_person = people.append
     n = bus.name
-    ok = _body(card="c" * 64, name="Secret Name")
+    ok = _body(card="c" * 64)
     await bus._on_person_deliver("home", "bus.ans.home.a~b", _hu_reply(n, 10, 1), ok)
     await bus._on_person_deliver("home", "bus.ans.home.a~b", _hu_reply(n, 10, 2), ok)  # a repeat
     await bus._on_person_deliver("home", "bus.ans.home.-", _hu_reply(n, 11, 3), ok)  # nobody's
@@ -260,7 +258,7 @@ class World:
         self._seq += 1
         await self.port._on_console_answer(AnswerEvent(
             where, anchor, self._seq, time.time() if at is None else at,
-            ConsoleAnswer(ask, choice, self.card(f"n1:{where}:{ask}") if card is None else card, "Dem Baca")))
+            ConsoleAnswer(ask, choice, self.card(f"n1:{where}:{ask}") if card is None else card)))
 
     async def items(self, timeout: float = 1.0) -> list[tuple[Any, dict[str, Any]]]:
         events = await self.inbox.take(timeout_sec=timeout, max_events=10)
@@ -368,7 +366,7 @@ async def test_these_answers_approve_nothing_and_are_dropped(
                 await w.answer(c)
         elif case == "another home":
             await w.port._on_console_answer(AnswerEvent("elsewhere", "dembaca", 600, time.time(),
-                                                        ConsoleAnswer(SEQ, "go", card, "Dem Baca")))
+                                                        ConsoleAnswer(SEQ, "go", card)))
         elif case == "reused number":
             # after a stream reset another sender's post holds the ask's number in the memory
             w.port._dispatch(Event("home", "agent" + "x" * 20, SEQ, time.time(), Message("post", "not the ask")), WORK)
