@@ -120,8 +120,9 @@ before 0.5.0 are described in the git history.
   the rig's pytest with its probes, echo and fault check, and the real-server rig runs.
   Every check stays, the same commands (`tests-nats` re-runs the plain tests too: the suite
   has no marker for the real-server ones yet), and a PR's wall-clock ceases to be their
-  sum: measured 14.0 min median to an expected ~9 (the old `tests` was 13.7 min as one
-  job, `harness` 13.7). `--durations=20` in the CI pytest calls names the slowest tests in
+  sum: measured on this PR's own run 9.6 min (checks) and 9.3 min (testrig), against about
+  13.5 min median before (the old `tests` was 13.7 min as one job, `harness` 13.7).
+  `--durations=20` in the CI pytest calls names the slowest tests in
   the logs, and a superseded push to a pull request branch cancels its older run
   (`concurrency`, PR events only: pushes to a branch tip and manual dispatches keep their
   own group and are never cancelled). No required check names existed (no branch

@@ -30,9 +30,9 @@ permissions:
 
 # A superseded push to a pull request branch stops its older run at once; a
 # push to a branch tip keeps its own group (run_id), so nothing queues behind
-# it. A manual dispatch of the small harness below is not affected either: its
-# runs share nothing to cancel (the nightly full run is dispatched by hand and
-# must never be cancelled).
+# it. A manual dispatch of the small harness below is not affected either, and
+# neither is the nightly full run (the schedule dispatches it: a scheduled or
+# by-hand run shares nothing to cancel and is never cancelled).
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
