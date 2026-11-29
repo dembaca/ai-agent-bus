@@ -202,8 +202,10 @@ CROWN_UNBOUND = ("this session has no owner beside an agent with an owner among 
                  "candidates of ~{home}: no holder")
 CROWN_UNREADABLE = ("an owner among the crown's candidates of ~{home}, or this session's own, is "
                     "not readable: no holder")
-CROWN_OWNER_DIFFERS = ("the owner anchor of {name} here is not the one the bridge's crown record "
-                       "of ~{home} names: no holder")
+CROWN_OWNER_DIFFERS = ("the owner of {name} as this session reads it is not the one the bridge's "
+                       "crown record of ~{home} names: no holder")
+CROWN_NOT_SYNCED = ("this session's bus is not synced ({why}): the crown of ~{home} is not judged "
+                    "here, no holder")
 CROWN_CACHE_SEC = 30  # a crown record read is kept at most this long; it lives 120 s
 CROWN_RETRY_SEC = 5  # a failed read (not known yet, unreadable) is tried again after this
 NOT_KNOWN_YET = "not known yet"
@@ -487,25 +489,29 @@ async def _record_holder(client: ChatPort, m: Mandate,
     step 4) over the record's candidates in their order, with this session's trust in place
     of theirs (its trusted humans in doubt, owners.names_in_doubt as lease._election reads
     them; its own owner; its own anchors, client.own_anchors, None when unreadable, which
-    makes every agent compared by anchor foreign as it does there). A candidate's owner is
-    the record's: '' skips it as lease does (owner-less agents stand only where nobody has
-    one); otherwise this session's own read of it (owners.known), whose anchor, where it is
-    compared by anchor, must be the record's (else CROWN_OWNER_DIFFERS). So one agent of a
+    makes every agent compared by anchor foreign as it does there). As the home's own view,
+    it judges only while this session's bus is synced (lease.nats_state ok, else
+    CROWN_NOT_SYNCED). Each candidate's owner is this session's own read of it
+    (owners.known; None: CROWN_UNREADABLE), cross-checked with the record's: where one says
+    it has an owner and the other none, or, compared by anchor, the anchors differ, no holder
+    (CROWN_OWNER_DIFFERS); owner-less on both sides it is skipped as lease does (owner-less
+    agents stand only where nobody has one). So one agent of a
     foreign owner circle among the candidates means no holder (CROWN_FOREIGN), wherever it
     stands in the list. A cut list (`truncated`) gives no holder (CROWN_CUT) whenever the
     rule would read past the cut, which is whenever the owner split is on and the visible
     part does not already give nobody. The holder still passes _nats_peer at its use."""
     if not record.candidates:
         return "", f"the crown of ~{m.home} is not held", None
+    state = lease.nats_state()
+    if state.kind != "ok" or state.view is None:
+        return "", CROWN_NOT_SYNCED.format(why=state.why or state.kind, home=m.home), None
     names, me = await owners.names_in_doubt(client)
     order = [c.name for c in record.candidates]
     agents: dict[str, owners.Owner | None] = {}
     for c in record.candidates:
-        if not c.owner:
-            agents[c.name] = owners.Owner(owner="", trusts=frozenset(), cut=False)
-            continue
         agent = await owners.known(client, c.name) if names else None
-        if agent is not None and agent.by_anchor and agent.owner != c.owner:
+        if agent is not None and (bool(agent.owner) != bool(c.owner)
+                                  or (agent.by_anchor and agent.owner != c.owner)):
             return "", CROWN_OWNER_DIFFERS.format(name=c.name, home=m.home), None
         agents[c.name] = agent
     if names and me and me not in agents:

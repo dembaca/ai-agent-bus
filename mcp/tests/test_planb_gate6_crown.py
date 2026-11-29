@@ -333,6 +333,7 @@ def _two(hub, first, second):
 
 
 PEER = (HUB_NAME, "anchor-dembaca", MINE)
+OWNERLESS = "unbound · via agent-registrar"  # a description that names no owner
 ALIEN = (FOREIGN_NAME, "carol", FOREIGN)
 
 
@@ -358,10 +359,28 @@ async def test_a_peer_first_then_a_foreign_one_is_no_holder_too(hub):
     assert await mandate.holder(hub, m, now=hub.t) == ("", mandate.CROWN_FOREIGN.format(home="hub"))
 
 
-async def test_an_ownerless_first_candidate_is_skipped_for_the_peer(hub):
-    """A candidate without a provable owner stands only where nobody has one: the peer after
-    it holds, and only its post is mandated."""
+async def test_the_records_no_owner_never_beats_the_readers_own_read(hub):
+    """The record says the first candidate has no owner, this session reads a foreign one:
+    they disagree on whether there is an owner at all, so no holder (never skipped)."""
     _two(hub, (FOREIGN_NAME, "", FOREIGN), PEER)
+    m, _ = await mandate.current(hub, hub.t)
+    assert await mandate.holder(hub, m, now=hub.t) == (
+        "", mandate.CROWN_OWNER_DIFFERS.format(name=FOREIGN_NAME, home="hub"))
+
+
+async def test_an_owner_the_reader_cannot_see_is_no_holder(hub):
+    """The reverse: the record names an owner, this session reads the agent owner-less (its
+    bus has not seen that agent's attestation yet, say): no holder, never skipped."""
+    _two(hub, (FOREIGN_NAME, "carol", OWNERLESS), PEER)
+    m, _ = await mandate.current(hub, hub.t)
+    assert await mandate.holder(hub, m, now=hub.t) == (
+        "", mandate.CROWN_OWNER_DIFFERS.format(name=FOREIGN_NAME, home="hub"))
+
+
+async def test_an_ownerless_first_candidate_is_skipped_for_the_peer(hub):
+    """A candidate without an owner on both sides stands only where nobody has one: the peer
+    after it holds, and only its post is mandated."""
+    _two(hub, (FOREIGN_NAME, "", OWNERLESS), PEER)
     m, _ = await mandate.current(hub, hub.t)
     assert await mandate.holder(hub, m, now=hub.t) == (HUB_NAME, "")
     items = await _items(_event(_nats_post(FOREIGN_NAME, 7), "mention"),
@@ -420,6 +439,8 @@ async def test_a_cut_list_is_no_holder_where_the_rule_needs_what_was_cut(hub):
     mandate._crowns.clear()
     assert await mandate.holder(hub, m, now=hub.t) == (peers[0], "")
     # Cut, and only owner-less agents visible: one behind the cut may have an owner.
+    for n in peers:
+        hub.descriptions[n] = OWNERLESS
     hub.crown_records[HUB] = crown(candidates=[cand(n, "", NOW_MS - 60_000 + i)
                                                for i, n in enumerate(peers)], truncated=True)
     mandate._crowns.clear()
@@ -427,6 +448,8 @@ async def test_a_cut_list_is_no_holder_where_the_rule_needs_what_was_cut(hub):
     # Cut, with a foreign agent visible: nobody whatever was cut, by the visible reason.
     hub._agents |= {FOREIGN_NAME}
     hub.descriptions[FOREIGN_NAME] = FOREIGN
+    for n in peers:
+        hub.descriptions[n] = MINE
     hub.crown_records[HUB] = crown(candidates=[cand(FOREIGN_NAME, "carol", NOW_MS - 70_000), *listed[:15]],
                                    truncated=True)
     mandate._crowns.clear()
@@ -441,3 +464,83 @@ def test_equal_claim_times_are_in_order():
     rec = attest._crown_record(payload, KID)
     assert isinstance(rec, attest.CrownRecord)
     assert [c.name for c in rec.candidates] == [FOREIGN_NAME, HUB_NAME] and not rec.truncated
+
+
+async def test_no_holder_while_the_readers_bus_is_not_synced(hub, monkeypatch):
+    """As the home's own view (none while unsynced), the reader judges another home's
+    candidates only while its own bus is synced: its owner reads may be stale before."""
+    monkeypatch.setattr(lease, "nats_state", lambda: lease.NatsState("unknown", None, "not synced"))
+    m, _ = await mandate.current(hub, hub.t)
+    assert await mandate.holder(hub, m, now=hub.t) == (
+        "", mandate.CROWN_NOT_SYNCED.format(why="not synced", home="hub"))
+    [item] = await _items(_event(_nats_post(HUB_NAME), "mention"))
+    assert "mandated" not in item
+
+
+# --- the reader against the home's rule, view by view (Fable's L2 on #395) ---------------
+
+_X = frozenset({"x"})
+_P = owners.Owner(owner="x", trusts=_X, cut=False, by_anchor=True)  # a peer: x trusts x
+_A = owners.Owner(owner="x", trusts=frozenset({"x", "z"}), cut=False, by_anchor=True)  # trusts z too
+_F = owners.Owner(owner="carol", trusts=frozenset({"carol"}), cut=False, by_anchor=True)
+_N = owners.Owner(owner="", trusts=frozenset(), cut=False, by_anchor=True)  # no owner
+_ME = "agent-me-" + "m" * 26
+
+
+def _n(k: str) -> str:
+    return f"agent-{k}-" + k * 26
+
+
+# (case, [(key, the reader's read, the record's owner)], my owner, my names, my anchors,
+#  truncated, the holder's key or "", the reason, whether the home's rule gives the same holder)
+_VIEWS = [
+    ("foreign first", [("f", _F, "carol"), ("p", _P, "x")], _P, {"dembaca"}, _X, False, "",
+     mandate.CROWN_FOREIGN, True),
+    ("foreign after a peer", [("p", _P, "x"), ("f", _F, "carol")], _P, {"dembaca"}, _X, False, "",
+     mandate.CROWN_FOREIGN, True),
+    ("owner-less then a peer", [("n", _N, ""), ("p", _P, "x")], _P, {"dembaca"}, _X, False, "p", "", True),
+    ("two trust lists", [("a", _A, "x"), ("p", _P, "x")], _P, {"dembaca"}, _X, False, "",
+     mandate.CROWN_FOREIGN, True),
+    ("no own anchors", [("p", _P, "x")], _P, {"dembaca"}, None, False, "", mandate.CROWN_FOREIGN, True),
+    ("an empty own-anchor list", [("p", _P, "x")], _P, {"dembaca"}, frozenset(), False, "",
+     mandate.CROWN_FOREIGN, True),
+    ("this session without an owner", [("p", _P, "x")], _N, {"dembaca"}, _X, False, "",
+     mandate.CROWN_UNBOUND, True),
+    ("an owner not readable", [("p", None, "x"), ("q", _P, "x")], _P, {"dembaca"}, _X, False, "",
+     mandate.CROWN_UNREADABLE, True),
+    ("the owner split off, a cut list", [("f", _F, "carol"), ("p", _P, "x")], _P, set(), _X, True,
+     "f", "", True),
+    ("the owner split on, a cut list", [("p", _P, "x"), ("q", _P, "x")], _P, {"dembaca"}, _X, True, "",
+     mandate.CROWN_CUT, False),  # the home sees what was cut; the reader fails closed
+    ("an owner that differs behind a peer", [("p", _P, "x"), ("q", _P, "")], _P, {"dembaca"}, _X, False,
+     "", mandate.CROWN_OWNER_DIFFERS, False),  # the record and the read disagree: fails closed
+]
+
+
+@pytest.mark.parametrize("case,cands,mine,names,anchors,cut,want,why,agree", _VIEWS, ids=[v[0] for v in _VIEWS])
+async def test_the_reader_agrees_with_the_homes_rule(hub, monkeypatch, case, cands, mine, names, anchors,
+                                                    cut, want, why, agree):
+    reads = {_n(k): o for k, o, _ in cands} | {_ME: mine}
+
+    async def known(_client, name):
+        return reads[name]
+
+    async def in_doubt(_client):
+        return (names, _ME) if names else (set(), "")
+
+    async def own_anchors(_self):
+        return anchors
+    monkeypatch.setattr(owners, "known", known)
+    monkeypatch.setattr(owners, "names_in_doubt", in_doubt)
+    monkeypatch.setattr(type(hub), "own_anchors", own_anchors)
+    order = [_n(k) for k, _, _ in cands]
+    hub.crown_records[HUB] = crown(candidates=[cand(_n(k), rec, NOW_MS - 60_000 + i)
+                                               for i, (k, _, rec) in enumerate(cands)], truncated=cut)
+    m, _ = await mandate.current(hub, hub.t)
+    name, reason, _ = await mandate._record_holder(hub, m, attest.verify_crown(
+        hub.crown_records[HUB], attest.pinned(), channel_id=HUB)[0])
+    fmt = {"home": "hub", "max": 16, "name": _n("q")}
+    assert (name, reason) == ((_n(want) if want else ""), why.format(**fmt) if why else "")
+    # The home's own sessions, with the same trust and the agents' true owners (the reads):
+    home = lease.standing(order, _ME if names else "", names, reads if names else {}, anchors).ids
+    assert (name == (home[0] if home else "")) is agree

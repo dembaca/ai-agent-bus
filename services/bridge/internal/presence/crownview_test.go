@@ -490,3 +490,24 @@ func TestTheCrownViewCapsTheCandidates(t *testing.T) {
 		t.Fatalf("at the cap: %d %v", len(got.Candidates), got.Truncated)
 	}
 }
+
+// A malformed owner token beside a valid foreign anchor: only the malformed
+// one becomes "", the foreign agent keeps its owner (so a reader still sees
+// the foreign owner circle).
+func TestAMalformedOwnerLeavesTheOthersOwners(t *testing.T) {
+	c := readClaims(map[string]time.Duration{"bad-owner": 2 * time.Hour, "foreign-x": time.Hour})
+	snap := New()
+	snap.Clock = func() time.Time { return t0 }
+	snap.Observed("bad-owner", "Not An Anchor", "", Online, t0)
+	snap.Observed("foreign-x", "carol~x", "", Online, t0)
+	for _, n := range []string{"bad-owner", "foreign-x"} {
+		snap.ObservedMember("home", n, t0, 1)
+	}
+	snap.MarkMembersRead()
+	got, _, err := crownView(c, snap).Of(context.Background(), idHome)
+	want := []Candidate{{Name: "bad-owner", Owner: "", Since: t0.Add(-2 * time.Hour)},
+		{Name: "foreign-x", Owner: "carol.x", Since: t0.Add(-time.Hour)}}
+	if err != nil || !reflect.DeepEqual(got.Candidates, want) {
+		t.Fatalf("candidates %+v %v", got, err)
+	}
+}
