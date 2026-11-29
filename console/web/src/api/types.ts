@@ -150,6 +150,22 @@ export type FleetEvent =
  * else, ADR-015, the owner's decision of 2026-11-28). The wire sends `for_me`/
  * `may_answer`/`agent_gone` and the card as one `card` object; the app speaks
  * `forMe`/`mayAnswer`/`agentGone` and keeps the card's parts on the ask. */
+/** The login service's theft notice about the operator's own login key (RT-6.34, the ADR-015
+ * addition "the theft notice in the console"): `GET /v1/notices`, only those whose subject
+ * names the operator's own anchor. The agent the record names (null for none), what was used
+ * from two networks in turn (`session`: the Keycloak session, `host_key`: the machine's key)
+ * and how (`copied`: in turn, `moved`: once), its times in ms; `end` turns `expired` at `exp`:
+ * nobody confirmed it. Never the session id or the network. */
+export interface TheftNotice {
+  id: string
+  agent: string | null
+  kind: "session" | "host_key"
+  verdict: "copied" | "moved"
+  at: number
+  exp: number
+  end: "live" | "expired"
+}
+
 export interface Ask {
   /** The ask's Mattermost post id. */
   id: string
@@ -413,6 +429,8 @@ export interface ConsoleApi {
   watchFleet(onEvent: (event: FleetEvent) => void,
              onState?: (state: ConnState) => void): () => void
   asks(): Promise<Ask[]>
+  /** `GET /v1/notices`: the theft notices about the operator's own login key (RT-6.34). */
+  notices(): Promise<TheftNotice[]>
   /** `GET /v1/groups`: the groups of the list and the panel's numbers (#283). */
   groups(by: GroupBy, scope: Scope): Promise<GroupsAnswer>
   /** `GET /v1/graph`: the graph beside the list, over the same scope (#353). */
