@@ -95,6 +95,12 @@ def harness(name: str | None = None) -> str:
 
 
 def _me() -> str:
+    """The key of the counters: the env's bot id, but for a session decided without a bot the
+    name nobot.hold set (a stale CB_MM_BOT_USER_ID must not key its counters, review of #342)."""
+    from . import nobot  # nobot sets the user: imported late
+
+    if _uid and nobot.held():
+        return _uid
     return config.env("CB_MM_BOT_USER_ID") or _uid
 
 
@@ -1039,6 +1045,12 @@ async def publish_nats(data: dict[str, Any] | None) -> str:
 final_nats: str | None = None
 
 
+# What a session without a Mattermost bot is told when it asks for the report: agents get no
+# reader on the STATS stream (the owner's decision of 2026-11-28, #244, RT-6.43 step 7).
+CONSOLE_POINTER = ("the stats report is on the console's stats page (/v1/stats); agents have no "
+                   "reader on the STATS stream")
+
+
 def over_nats(client: ChatPort) -> bool:
     """Plan B piece 13 (RT-6.43 step 7, ADR-014 phase 5): this home's STATS go on NATS alone,
     no chat line and no Mattermost token needed. Off without a NATS link to publish on."""
@@ -1063,14 +1075,20 @@ def _line(data: dict[str, Any]) -> str:
 async def tick(client: ChatPort, uid: str) -> float | None:
     """The heartbeat's part check (stall.watch, RT-6.9 step 2): once the
     current part is a day old, post its STATS line and start the next.
-    The channel is joined first, so a server that cannot reach it cuts
-    nothing and tries again at the next tick; a part whose post failed is
-    posted first then. Seconds until the next part is due; never raises."""
+    Over NATS (piece 13 on, or a session without a bot with a NATS link) the part is only
+    published, nothing is joined or posted. Otherwise the channel is joined first, so a
+    server that cannot reach it cuts nothing and tries again at the next tick; a part whose
+    post failed is posted first then. Seconds until the next part is due; never raises."""
     name = channel()
     if not name or _source is None or not uid:
         return None
-    nats = over_nats(client)
-    if not nats and not client.token:
+    from . import identity
+
+    # A session without a bot never posts a part to the chat (the same as the last part, RT-6.9
+    # step 2, RT-6.43 step 7): with a NATS link its parts go on NATS alone, whatever piece 13 says.
+    bot_less = identity.bot_less(client)
+    nats = over_nats(client) or (bot_less and nats_publish is not None)
+    if not nats and (bot_less or not client.token):
         return None
     set_user(uid)
     left = due()
@@ -1125,11 +1143,16 @@ def post_sync(client: ChatPort, data: dict[str, Any]) -> str:
     The counter file and its lock go either way: on a server without the
     channel the counts would only pile up.
     """
+    from . import identity
+
     name = channel()
+    # A session without a bot never posts the last part to the chat (RT-6.9 step 2, RT-6.43
+    # step 7); its NATS publish (server._final_stats_on_nats) is all there is.
+    bot_less = identity.bot_less(client)
     # Piece 13 on and the last part really published on NATS: no chat line. Otherwise (until
     # piece 14 the server still holds a token) the chat line is the durable copy, as today.
     nats = bool(name) and over_nats(client) and final_nats == "published"
-    if not name or (not nats and not client.token):
+    if not name or (not nats and not bot_less and not client.token):
         return "off" if not name or not over_nats(client) else (
             f"last part not on NATS ({final_nats or 'not tried'}) and no token: not posted")
     lines = [*_unposted, _line(data)]
@@ -1138,6 +1161,14 @@ def post_sync(client: ChatPort, data: dict[str, Any]) -> str:
     # was switched on mid-session can be here; their parts were published on NATS as well.
     _unposted.clear()
     try:
+        if bot_less:
+            # No chat line backs the last part up here: say whether NATS got it, and log a loss.
+            if final_nats != "published":
+                log.info("overhead stats: the last part is lost (not on NATS: %s, bot-less, no chat line)",
+                         final_nats or "not tried")
+            if dropped:
+                log.info("overhead stats: %d earlier unposted line(s) dropped, bot-less", dropped)
+            return f"bot-less: not posted to the chat (last part on NATS: {final_nats or 'not sent'})"
         if nats:  # piece 13: the last part went on NATS (server._final_stats_on_nats)
             if dropped:
                 log.info("overhead stats: %d earlier unposted line(s) dropped, on NATS", dropped)
