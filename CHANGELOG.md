@@ -30,6 +30,30 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **Gate 6 of the cutover checklist, PR 2c: another home's crown holder from the bridge's
+  signed crown record** (#244, RT-6.26 step 10, RT-6.38 step 11). With its command listener
+  on, the bridge signs a crown record per home it bridges (`GET /register/v1/crowns/<channel
+  id>`, `mm-agent-crown+jwt`, 120 s: the holder's NATS name and owner anchor, or nobody; 503
+  `not known yet` before it has read the claims), and its mandate record names the home
+  (`home_name`). Where records only hold, a mandate for another home's crown takes that
+  record's holder, read from `CB_RECORDS_URL` only and kept 30 s: only that name's posts over
+  NATS are mandated, after the session's own peer and owner check; no record, a refused or
+  stale one, a 503 or an empty holder mean no holder, and `bus_info` says which. The release
+  entry needs the line `Needs: bridge user with the crown consumer right of the example
+  config, wherever CB_BRIDGE_COMMANDS_LISTEN_ADDR is set.` (an Unreleased entry may not carry
+  a `Needs:` line).
+- **Gate 6 of the cutover checklist, PR 2b: the mandate from the signed record alone** (#244,
+  RT-6.26 step 10). In a home with plan B pieces 4 and 5 on, only the signed mandate record
+  counts: no pinned post is read (the `wait_for_events` row of the zero-Mattermost audit
+  loses its `pinned_posts` call), and without pinned signing keys there is no mandate. The
+  holder is the NATS name that holds the home's crown over NATS, so its posts over NATS are
+  marked `mandated`; a mandate for another home's crown mandates nothing until the bridge
+  signs crown records. While a session configured over NATS has not read the switches (its
+  bus not running or not synced yet, or the home's record gone stale) no mandate holds and
+  nothing is read, even with pieces 4 and 5 off: it fails closed until the switches are read,
+  then takes the old path if they are off. A plain Mattermost session changes nothing.
+  The test switch `CB_PLANB_TEST` stands in for the switch records only when it names both
+  pieces (#385).
 - **Gate 9 of the cutover checklist: the audit test of zero Mattermost calls**
   (#244, ADR-014 "every piece alike"). `mcp/tests/test_planb_gate9_audit.py` builds
   the fully switched session of the cutover - a real nats-server whose presence
@@ -119,7 +143,27 @@ before 0.5.0 are described in the git history.
   meanwhile drops its intent instead of taking it again. RT-6.1 step 7 says why the
   workspace tie's lock is never swept. Switch off: nothing differs.
 
+### Removed
+
+- **The shell's stats report and its hook route** (plan B piece 14d step 4, RT-6.43
+  step 7). `bin/mm-agent-stats.sh report` and `GET /v1/stats-lines` are gone: the
+  console's stats page (`GET /v1/stats`, `GET /v1/agent-stats`) and the MCP tool
+  `stats_report` carry the numbers (RT-6.9 step 3). No behaviour changes for an
+  agent: the route answered 410 in a session without a bot since #350, and the report
+  printed that and exited.
+
 ### Changed
+
+- **A home's id without a Mattermost bot comes from the channel record: plan B gate 6,
+  PR 2a** (#244, RT-6.22 step 7, RT-6.2 step 1). In a session that runs without a bot,
+  `get_channel_id` answers the session's own homes from the channel record
+  (`NatsPort.resolve`), as `get_channel` already did, instead of asking Mattermost: the
+  home's id at the inbox's connect, and with it `wait_for_events`, `attach`, `get_file`,
+  the hook API's pending, files and turn-end routes and the shell listener. Any other
+  name, or a `team_name`, is not found, without a Mattermost call. Inert with a bot, and
+  no session decides to run without one until plan B piece 14c-2c. The gate 9 audit's
+  home-id rows are gone: those routes reach no Mattermost, the inbox's connect only the
+  mandate's pinned posts.
 
 - **A resumed session states its model, task and branch again; the console shows version
   and context** (#352, RT-6.37 step 6). The MCP server keeps what the last `announce`
@@ -189,6 +233,28 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **The bridge's crown record: the lookup off the request's context, no races, 503 while
+  NATS is down** (#390, RT-6.38 step 11). A home's Mattermost channel id is looked up off
+  the request's context (5 s at most) and kept once resolved, so an aborted request no
+  longer leaves 30 s of 503 behind; concurrent first requests make one lookup and one log
+  line, and a success always ends the failure. While the bridge's NATS connection is down,
+  and after a reconnect until its claims reader is caught up again, its crown records
+  answer 503 `not known yet` instead of the last holder or nobody. The request scaffold
+  takes the bus's name rule (`[A-Za-z0-9][A-Za-z0-9_-]{0,127}`), so an agent with an
+  upper-case or long name gets its answers: its permission DMs come from the bridge bot,
+  and its header line, which needs a bot of its own such a name never has, is refused
+  with an answer that says so instead of "try again". The
+  claims' error without the `bridge_crown` right is logged at most once a minute, from
+  the first one, and a start without that right is tested against a real NATS server.
+
+- **The console's login no longer lowers the approver flag at every renewal** (#244,
+  RT-6.42 step 3). The console's Keycloak client writes group claims as full paths
+  (`/BGL_AGENT_APPROVERS`), `CB_AUTH_APPROVER_GROUP` names the short name, and the
+  login service compared them exactly: every console renewal wrote the person's account
+  record with `approver: false`, and their answers in Mattermost arrived `not_approver`.
+  Now a top-level group matches with or without its leading `/` on either side; a
+  subgroup's path `/parent/X` matches only itself, and nothing else loosens (no case
+  folding, no trimming, no prefix match). The operator groups still compare exactly.
 - The bridge no longer drops replies and reactions on a NATS post whose copy is a
   Mattermost reply (lab: `create_post.root_id: Invalid RootId`, `save_reaction.invalid`).
   A reply to such a copy joins the copy's thread, since Mattermost refuses a reply as a
@@ -201,6 +267,21 @@ before 0.5.0 are described in the git history.
   without the agents' own bots and with `CB_BRIDGE_REQ_PREFIX` set (seen in the lab on
   0.105.0): piece 9's request handlers came back as a nil map without bots, and the
   permission, history and file pieces were added to it. It is now an empty map.
+- The bridge's admin token (`CB_BRIDGE_MM_ADMIN_TOKEN_FILE`) is a regular (non-bot)
+  user's personal access token with `system_admin`, no longer a bot's (#366, RT-6.44):
+  Mattermost refuses `POST /api/v4/bots` to a bot's session whatever its roles, so with
+  the admin bot the deployment view asked for every agent bot's creation failed (lab:
+  `403 api.context.permissions.app_error`). The start check accepts an admin account
+  with `system_admin` whether or not it is a bot and still refuses one without it, one
+  that is the posting bot, and a posting bot with a role beyond the posting roles. A
+  bot admin starts with a warning (`agent bots cannot be created with a bot admin`):
+  it uses the agents' bots already there and reads accounts, but asks for no new bot,
+  and those agents post as the bridge bot. Operators: create a dedicated service user
+  with `system_admin`, enable Personal Access Tokens, and mount its token instead.
+  A marked bot the admin account owns is bound to the agent's owner only while the
+  bridge never minted it a token (a creation cut short before its bind), so a bot the
+  admin, as a person, owns is never taken over; and the bridge warns once when an
+  account record of the login service binds the admin account to a person.
 
 ### Docs
 

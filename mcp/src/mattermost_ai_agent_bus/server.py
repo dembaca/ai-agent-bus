@@ -2719,9 +2719,8 @@ async def coordinator(action: str = "who", scope: str = "home") -> str:
 
 @tool()
 async def stats_report(versions: int = 3) -> str:
-    """The bus's overhead per plugin version from the stats channel, as
-    `bin/mm-agent-stats.sh report --json` gives it (RT-6.9): the newest
-    `versions`. Read-only."""
+    """The bus's overhead per plugin version from the stats channel (RT-6.9):
+    the newest `versions`. Read-only."""
     name = stats.channel()
     if not name:
         return _refused("stats_report", "stats are off (CB_MM_STATS_CHANNEL)")

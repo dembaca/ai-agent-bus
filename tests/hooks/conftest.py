@@ -350,7 +350,7 @@ def run(mm, tmp_path):
     API (RT-6.17) by env (bus="env"), by its file (bus="file") or none (bus=None).
     fd_token=True: the token on fd 3 instead (MM_BOT_TOKEN_FD), as the corral
     host hooks hand it to mm-agent-status.sh. with_api=True: a script outside API_USERS gets
-    the hook API and no token too (plan B piece 13: mm-agent-stats.sh)."""
+    the hook API and no token too (plan B piece 13)."""
     state = tmp_path / "state"
 
     def _run(script: str, *args: str, stdin: str = "{}", bus: str | None = "env",

@@ -1109,9 +1109,21 @@ class NatsPort:
 
     async def get_channel_id(self, channel_name: str | None = None,
                              team_name: str | None = None) -> str:
+        """The adapter's, but a guest or the lobby over NATS (piece 12) by the directory's id.
+        Without a Mattermost bot (identity.bot_less, plan B gate 6, RT-6.22 step 7) the
+        session's homes too come from the directory (resolve), as in get_channel, so the
+        channels the bus watches (homes.watched_channel_ids, RT-6.2 step 1) need no Mattermost
+        call; any other name, or a team_name, is NotFound without one."""
         cid = self._named12(channel_name) if not team_name else None
         if cid:
             return cid
+        if identity.bot_less(self):
+            n = (channel_name or self.inner.work_channel_name).strip().lstrip("~").lower()
+            known = {} if team_name else await self.resolve()
+            if n in known:
+                return known[n]
+            raise NotFound(f"~{n} is no channel of this session over NATS, and without a "
+                           "Mattermost bot no other channel is looked up")
         return await self.inner.get_channel_id(channel_name, team_name)
 
     async def join_channel(self, channel_name: str) -> str:

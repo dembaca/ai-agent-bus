@@ -220,10 +220,12 @@ func TestTheApproversGroupNeverGatesTheStart(t *testing.T) {
 	r := newRealm(t)
 	v := verifier(t, r, human(nil), nil)
 	for name, edit := range map[string]func(jwt.MapClaims){
-		"other groups":     func(c jwt.MapClaims) { c["groups"] = []string{"staff"} },
-		"no groups":        func(c jwt.MapClaims) { delete(c, "groups") },
-		"not a list":       func(c jwt.MapClaims) { c["groups"] = group },
-		"the group's path": func(c jwt.MapClaims) { c["groups"] = []string{"/" + group} },
+		"other groups":      func(c jwt.MapClaims) { c["groups"] = []string{"staff"} },
+		"no groups":         func(c jwt.MapClaims) { delete(c, "groups") },
+		"not a list":        func(c jwt.MapClaims) { c["groups"] = group },
+		"a subgroup's path": func(c jwt.MapClaims) { c["groups"] = []string{"/parent/" + group} },
+		"two slashes":       func(c jwt.MapClaims) { c["groups"] = []string{"//" + group} },
+		"another case":      func(c jwt.MapClaims) { c["groups"] = []string{strings.ToUpper(group)} },
 	} {
 		id, err := v.Verify(context.Background(), r.token(edit))
 		if err != nil || id.Approver {
@@ -678,6 +680,73 @@ func TestTheConsolesPathProvesTheBindingAndRefusesNothingForIt(t *testing.T) {
 		got, err := verifier(t, r, dir, nil).VerifyRealm(context.Background(), tok)
 		if err != nil || got.ChatProven || got.ChatID != "" || got.ChatAuthData != "" {
 			t.Errorf("%s: %+v %v", name, got, err)
+		}
+	}
+}
+
+// RT-6.42 step 3: a top-level group matches with or without its leading "/",
+// on either side; nothing else loosens.
+func TestSameApproverGroup(t *testing.T) {
+	for _, tc := range []struct {
+		claim, want string
+		match       bool
+	}{
+		{"X", "/X", true},
+		{"/X", "X", true},
+		{"/X", "/X", true},
+		{"X", "X", true},
+		{"/p/X", "X", false},
+		{"X", "/p/X", false},
+		{"/p/X", "/p/X", true},
+		{"p/X", "/p/X", false},
+		{"/p/X", "/X", false},
+		{"//X", "X", false},
+		{"X", "//X", false},
+		{"//X", "/X", false},
+		{"", "", false},
+		{"/", "", false},
+		{"", "/", false},
+		{"/", "/", true}, // exact, as before: no slash is dropped from it
+		{"/", "X", false},
+		{"x", "X", false},
+		{"/x", "X", false},
+		{"X", "/x", false},
+		{" X", "X", false},
+		{"/X/", "X", false},
+		{"XY", "X", false},
+		{"/XY", "/X", false},
+	} {
+		if got := sameApproverGroup(tc.claim, tc.want); got != tc.match {
+			t.Errorf("sameApproverGroup(%q, %q) = %v, want %v", tc.claim, tc.want, got, tc.match)
+		}
+	}
+}
+
+// RT-6.42 step 3: the console's client writes full paths, the configured group
+// is a short name (the lab's case): the person is an approver on the console's
+// path and the agent's, and a short configured group never takes a subgroup of
+// the same name.
+func TestAFullPathClaimMatchesAShortApproversGroup(t *testing.T) {
+	r := newRealm(t)
+	for name, tc := range map[string]struct {
+		configured, claim string
+		want              bool
+	}{
+		"full path, short group": {group, "/" + group, true},
+		"short claim, full path": {"/" + group, group, true},
+		"a subgroup's path":      {group, "/parent/" + group, false},
+	} {
+		groups := func(c jwt.MapClaims) { c["groups"] = []string{"staff", tc.claim} }
+		agent := verifier(t, r, human(nil), func(c *Config) { c.ApproverGroup = tc.configured })
+		if id, err := agent.Verify(context.Background(), r.token(groups)); err != nil || id.Approver != tc.want || !id.ApproverKnown {
+			t.Errorf("%s, agent: %+v, %v", name, id, err)
+		}
+		cons := verifier(t, r, brokenChat{}, func(c *Config) {
+			c.ClientID, c.ApproverGroup, c.OtherClients = console, tc.configured, []string{client}
+		})
+		tok := r.token(func(c jwt.MapClaims) { consoleClaims(c); groups(c) })
+		if id, err := cons.VerifyRealm(context.Background(), tok); err != nil || id.Approver != tc.want || !id.ApproverKnown {
+			t.Errorf("%s, console: %+v, %v", name, id, err)
 		}
 	}
 }

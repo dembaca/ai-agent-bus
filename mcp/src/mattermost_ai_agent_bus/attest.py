@@ -64,6 +64,10 @@ MANDATE_TYP = "mm-agent-mandate+jwt"
 MANDATE_NOTE_MAX = 200
 # The registrar's signed debug setting of a home (RT-6.31, ADR-010 phase 2).
 DEBUG_TYP = "mm-agent-debug+jwt"
+# The bridge's crown record of a bridged home (RT-6.26 step 10, RT-6.38; plan B gate 6 PR 2c):
+# who holds its crown over NATS, signed by the same key as the home's other records, 120 s.
+CROWN_TYP = "mm-agent-crown+jwt"
+CROWN_LIFE_SEC = 120
 # The registrar's signed release record (RT-6.32, ADR-011 phase 3): the
 # release keys it offers and the version hosts update themselves to: a fixed
 # v<x.y.z>, or RELEASE_LATEST, the newest release tag the host's release check
@@ -90,6 +94,9 @@ MAX_LEN = 8192
 _SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
 _HANDLE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _ID = re.compile(r"[a-z0-9]{26}")  # a Mattermost id
+_HOME_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")  # a home's name, lower case (natsbus.CHANNEL_RE)
+_NATS_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")  # an agent's NATS name (natsbus.AGENT_RE)
+_ANCHOR = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")  # an owner anchor (natsbus.OWNER_RE)
 
 # The status words bus_info shows (RT-6.24 step 2).
 VALID, INVALID, UNVERIFIED, NONE = "valid", "invalid", "unverified", "none"
@@ -365,6 +372,7 @@ class MandateRecord:
     iat: int
     exp: int
     kid: str
+    home_name: str = ""  # the home's name, lower case (the bridge's records since gate 6 PR 2c); '' in older ones
 
 
 def _mandate_record(payload: Mapping[str, Any], kid: str) -> MandateRecord | str:
@@ -372,6 +380,9 @@ def _mandate_record(payload: Mapping[str, Any], kid: str) -> MandateRecord | str
     channel_id, home = payload.get("channel_id"), payload.get("home")
     set_by_id, set_by = payload.get("set_by_id"), _handle(payload.get("set_by"))
     set_at, until, note = _int(payload.get("set_at_ms")), payload.get("until", ""), payload.get("note", "")
+    home_name = payload.get("home_name", "")
+    if not (isinstance(home_name, str) and (not home_name or _HOME_NAME.fullmatch(home_name))):
+        return "bad claims"
     if not (isinstance(channel_id, str) and _ID.fullmatch(channel_id)
             and isinstance(home, str) and _ID.fullmatch(home)
             and isinstance(set_by_id, str) and _ID.fullmatch(set_by_id)
@@ -381,7 +392,7 @@ def _mandate_record(payload: Mapping[str, Any], kid: str) -> MandateRecord | str
         return "bad claims"
     return MandateRecord(channel_id=channel_id, home=home, set_by=set_by,
                          set_by_id=set_by_id, set_at_ms=set_at, until=until, note=note,
-                         iat=payload["iat"], exp=payload["exp"], kid=kid)
+                         iat=payload["iat"], exp=payload["exp"], kid=kid, home_name=home_name)
 
 
 def verify_mandate(token: object, keys: Mapping[str, Ed25519PublicKey], *, channel_id: str,
@@ -397,6 +408,65 @@ def verify_mandate(token: object, keys: Mapping[str, Ed25519PublicKey], *, chann
                                   parse=_mandate_record)
     except Exception as exc:  # noqa: BLE001 — strict: malformed is invalid, never an error
         log.debug("mandate record not verified: %s", type(exc).__name__)
+        return None, "malformed"
+    if record is not None and record.channel_id != channel_id:
+        return None, "channel_id mismatch"
+    return record, why
+
+
+# --- the crown of a bridged home (RT-6.26 step 10, RT-6.38; plan B gate 6 PR 2c) -----
+
+@dataclass(frozen=True)
+class CrownRecord:
+    """A verified crown record: the bridge's word on who holds the crown of the
+    home `channel_id` (`home`, its name, lower case) over NATS: `holder` (its NATS
+    name) with its owner anchor `owner` ('' when none is provable) and its latest claim time
+    `since_ms` (when it claimed, not since when it holds; unused here), or nobody ('', '', 0)."""
+
+    channel_id: str
+    home: str
+    holder: str
+    owner: str
+    since_ms: int
+    iat: int
+    exp: int
+    kid: str
+
+
+def _crown_record(payload: Mapping[str, Any], kid: str) -> CrownRecord | str:
+    """The record's claims, typed; why not when one is missing or malformed. Nobody
+    holds it only as an empty holder with an empty owner and since_ms 0. A holder comes
+    with its claim time (since_ms > 0) and its owner anchor, '' when the bridge found no
+    provable owner (such a holder is never a peer). A record that claims to live longer
+    than CROWN_LIFE_SEC is refused too."""
+    channel_id, home = payload.get("channel_id"), payload.get("home")
+    holder, owner, since = payload.get("holder"), payload.get("owner"), _int(payload.get("since_ms"))
+    if not (isinstance(channel_id, str) and _ID.fullmatch(channel_id)
+            and isinstance(home, str) and _HOME_NAME.fullmatch(home)
+            and isinstance(holder, str) and isinstance(owner, str) and since is not None
+            and payload["exp"] - payload["iat"] <= CROWN_LIFE_SEC):
+        return "bad claims"
+    if holder:
+        if not (_NATS_NAME.fullmatch(holder) and (not owner or _ANCHOR.fullmatch(owner)) and since > 0):
+            return "bad claims"
+    elif owner or since != 0:
+        return "bad claims"
+    return CrownRecord(channel_id=channel_id, home=home, holder=holder, owner=owner,
+                       since_ms=since, iat=payload["iat"], exp=payload["exp"], kid=kid)
+
+
+def verify_crown(token: object, keys: Mapping[str, Ed25519PublicKey], *, channel_id: str,
+                 now: float | None = None) -> tuple[CrownRecord | None, str]:
+    """The bridge's crown record for the home `channel_id` when it is sound
+    (RT-6.26 step 10): a pinned key signed it, EdDSA and the crown type (a mandate
+    or mode record is refused here), not expired, issued not later than now (both
+    with SKEW_SEC), for this home. Else (None, why). Never raises."""
+    try:
+        record, why = _verify_jws(token, keys, typ=CROWN_TYP,
+                                  now=time.time() if now is None else now,
+                                  parse=_crown_record)
+    except Exception as exc:  # noqa: BLE001 — strict: malformed is invalid, never an error
+        log.debug("crown record not verified: %s", type(exc).__name__)
         return None, "malformed"
     if record is not None and record.channel_id != channel_id:
         return None, "channel_id mismatch"

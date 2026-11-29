@@ -300,7 +300,8 @@ func TestTheMandateCommandAndItsRecordOverHTTP(t *testing.T) {
 	}
 	rec := recordOf(t, get(t, read, "/register/v1/mandates/"+modeChan))
 	c, err := core.VerifyMandate(rec, testPub(), testNow)
-	want := core.MandateClaims{ChannelID: modeChan, Home: homeChan, SetBy: "dembaca", SetByID: human,
+	// home_name names the home for its crown record (RT-6.26).
+	want := core.MandateClaims{ChannelID: modeChan, Home: homeChan, HomeName: "home", SetBy: "dembaca", SetByID: human,
 		SetAtMs: testNow.UnixMilli(), Until: "2027-01-20", Note: "ship it",
 		Iat: testNow.Unix(), Exp: testNow.Add(core.MandateTTL).Unix()}
 	if err != nil || c != want {

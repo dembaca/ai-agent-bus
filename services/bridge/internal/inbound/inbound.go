@@ -98,7 +98,7 @@ type Bridge struct {
 	MM        Mattermost
 	// Users reads an account for the proof check in a home with plan B piece
 	// 4 on alone (RT-6.42 step 3, #266): only a system admin's token sees how
-	// an account logs in (auth_service, auth_data), the bridge's admin bot's
+	// an account logs in (auth_service, auth_data), the bridge's admin account's
 	// (CB_BRIDGE_MM_ADMIN_TOKEN_FILE). Every other read, and every read in a
 	// home with the piece off, goes through MM, as before. Without it, no
 	// account is bound in a home with piece 4 on.

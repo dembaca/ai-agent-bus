@@ -56,6 +56,7 @@ from mattermost_ai_agent_bus import (
     hookapi,
     identity,
     lease,
+    mandate,
     mattermost_ws,
     nobot,
     ownpost,
@@ -777,6 +778,13 @@ async def _(a: Audit) -> None:
     assert isinstance(events, list)
     inbox = server._inbox
     assert inbox is not None and inbox.connected  # over NATS: no Mattermost WebSocket
+    # The mandate's read, forced here at a settled point, so the row never depends on whether
+    # the heartbeat's read (mandate.tick) ran yet: records only (RT-6.26 step 10), no keys
+    # pinned, so no pinned post is read and none holds.
+    client = server._get_client()
+    assert mandate.records_only(client)
+    assert await mandate.refresh(client)
+    assert await mandate.current(client) == (None, mandate.NO_KEYS)
 
 
 @row("stats_report")
@@ -833,14 +841,6 @@ async def _(a: Audit) -> None:
     assert (
         await a.call("GET", "/v1/last-post", query={"unanswered": "1"})
     ).status_code == 200
-
-
-@row("hook_stats_lines")
-async def _(a: Audit) -> None:
-    """The route serves without a token (#342); since gate 7 (#350) it reads no STATS and
-    answers 410 with a pointer to the console's stats page."""
-    r = await a.call("GET", "/v1/stats-lines")
-    assert r.status_code == 410 and "console's stats page" in r.json()["error"]
 
 
 @row("hook_posts")
@@ -916,15 +916,15 @@ async def _(a: Audit) -> None:
 
 @row("hook_files")
 async def _(a: Audit) -> None:
-    """The route serves without a token (#342); the upload's channel check still resolves
-    the watched channels over Mattermost (gate 6's home-name site)."""
+    """The route serves without a token (#342), and since gate 6's PR 2a (#371) the upload's
+    channel check takes the home's id from the channel record, so the upload goes through."""
     r = await a.call(
         "POST",
         "/v1/files",
         query={"name": "note.txt", "channel": HOME},
         raw=b"the audit",
     )
-    assert r.status_code == 502
+    assert r.status_code == 200 and r.json()["file_id"] == FILE_ID, r.text
 
 
 @row("hook_turn_end")
@@ -1021,15 +1021,6 @@ async def _(a: Audit) -> None:
     assert out.returncode == 0, out.stderr
 
 
-@row("shell_stats")
-async def _(a: Audit) -> None:
-    """#342 serves the route; since gate 7 (#350) its 410 sends the report to the console's
-    stats page, and the script no longer falls back to its token check."""
-    out = await asyncio.to_thread(a.shell, "mm-agent-stats.sh", ["report", "--json"])
-    assert out.returncode == 1 and b"console's stats page" in out.stderr, out.stderr
-    assert b"CB_MM_BOT_TOKEN is required" not in out.stderr, out.stderr
-
-
 @row("shell_statusline")
 async def _(a: Audit) -> None:
     out = await asyncio.to_thread(a.shell, "mm-agent-statusline.sh", ["--usage-only"])
@@ -1042,50 +1033,16 @@ async def _(a: Audit) -> None:
 # the gate or piece that removes them. A landing gate fails exactly its rows (the attempts
 # differ), a new site fails its row at once, and the positive checks run in every row.
 # #342 took the users/me reads, the BYE (over NATS, ownpost.bye) and the hook API's serving
-# off the list, #350 (gate 7) the STATS reads; the home's channel-id resolution and the
-# mandate's pinned posts remain.
-_HOME_ID = (
-    "gate 6: the home's own channel id still resolves over Mattermost - "
-    "watched_channel_ids' get_channel_id of the home (homes.py:27)"
-)
-
+# off the list, #350 (gate 7) the STATS reads, gate 6's PR 2a (#371) the home's channel-id
+# resolution and gate 6 PR 2b the mandate's pinned posts (records only: the signed record
+# alone, RT-6.26 step 10); a file id no seen post named remains.
 KNOWN: dict[str, tuple[str, tuple[str, ...]]] = {
     # tools
-    "attach": (_HOME_ID, ("get_channel_id",)),
-    "get_file": (_HOME_ID, ("get_channel_id",)),
     "get_file_unknown_id": (
         "gate 3: a file id no seen post named still takes today's "
         "Mattermost path (files.py:102-105 -> the adapter's file_info; "
         "without a bot the error escapes the tool's refusal handling)",
         ("file_info",),
-    ),
-    "wait_for_events": (
-        "gate 6: the inbox's connect still reaches Mattermost for the mandate's "
-        "pinned posts (mandate.py:247) and the home's channel id (homes.py:27); "
-        "the gate-5 backfill reads are gone (#342: the unread rows come from NATS)",
-        ("get_channel_id", "pinned_posts"),
-    ),
-    # the hook API (served without a token since #342)
-    "hook_pending": (
-        "gate 6: the route serves, and the unread counts still resolve the watched "
-        "channels over Mattermost (homes.py:27)",
-        ("get_channel_id",),
-    ),
-    "hook_files": (
-        "gate 6: the route serves, and the upload's channel check still resolves "
-        "the watched channels over Mattermost (homes.py:27)",
-        ("get_channel_id",),
-    ),
-    "hook_turn_end": (
-        "gate 6: the route serves, and the turn's posts still resolve the watched "
-        "channels over Mattermost (homes.py:27)",
-        ("get_channel_id",),
-    ),
-    # the shell clients
-    "shell_listen": (
-        "gate 6: the listen window's pending count resolves the watched channels "
-        "over Mattermost through the served route (homes.py:27)",
-        ("get_channel_id",),
     ),
 }
 

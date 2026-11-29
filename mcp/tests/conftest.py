@@ -129,7 +129,7 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     askroute._looked.clear()
     askroute._fetched.clear()
     # What the mandate reader keeps per process (RT-6.26).
-    for kept in (mandate._reads, mandate._fetched, mandate._judged, mandate._noted):
+    for kept in (mandate._reads, mandate._fetched, mandate._judged, mandate._noted, mandate._crowns):
         kept.clear()
     # The version segment of the status text (RT-6.30) only where a test asks
     # for it (test_release.py): the others compare whole status texts.
