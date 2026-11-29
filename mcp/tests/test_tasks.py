@@ -501,7 +501,10 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # the more_pending item of wait_for_events. Counting what the bus costs must not cost
 # tokens itself: a change here is a deliberate one, with this hash updated in the same PR
 # and a reason in its body. The plugin version and a digest's clock time are left out.
-_MODEL_TEXT_SHA256 = "9bf1a76eb76337fd465224bb6930963ddd72adadeebc474ab9a05deb7c6aeb42"
+# Last change (#397, on top of #384's): the session_start doc names its no_bot answer of a
+# bot-less session (and is shortened elsewhere to stay within test_stats.STATIC_BOUND).
+# Recomputed in the merge of main into cutover/plan-b for both sides' texts.
+_MODEL_TEXT_SHA256 = "b3b95957c67525ad9a7bad94b7a548198149f6ff21cdd9ac8cf1b3c585a7a85d"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

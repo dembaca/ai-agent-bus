@@ -66,7 +66,7 @@ from mattermost_ai_agent_bus import (
 from mattermost_ai_agent_bus.client import MattermostAdapter
 from mattermost_ai_agent_bus.model import FileInfo
 from mattermost_ai_agent_bus.nats_port import NatsPort
-from mattermost_ai_agent_bus.natsbus import NatsSettings
+from mattermost_ai_agent_bus.natsbus import Message, NatsSettings, encode
 
 HOME, GUEST, LOBBY = "home", "guest", "lobby"
 CHANNELS = (HOME, GUEST, LOBBY)
@@ -74,6 +74,7 @@ CHANNELS = (HOME, GUEST, LOBBY)
 PIECES = "1,2,3,4,5,6,7,8,9,10,11,12,13"
 HOME_ID, GUEST_ID, LOBBY_ID = "h" * 26, "g" * 26, "l" * 26
 FILE_ID, OTHER_FILE_ID = "f" * 26, "z" * 26
+OTHER_AGENT = "m" * 25  # another agent's NATS name, for the hand_over row
 STATS_CHANNEL = "agents-stats"
 CHAT = "https://chat.invalid"
 ROOT = Path(__file__).resolve().parents[2]  # the repo, for bin/'s shell clients
@@ -796,6 +797,17 @@ async def _(a: Audit) -> None:
     assert await mandate.current(client) == (None, mandate.NO_KEYS)
 
 
+@row("hand_over")
+async def _(a: Audit) -> None:
+    """Handing an event over (websocket_inbox._hand_over) cleared Mattermost's unread display
+    with view_channel even without a bot (#397); the wait_for_events row hands none over.
+    Another agent's post in the home, which has a channel id (a DM over NATS has none)."""
+    await a.bridge.admin.publish(f"bus.ch.{HOME}.{OTHER_AGENT}", encode(Message("post", "the audit's post")))
+    await a.bridge.admin.flush()
+    events = json.loads(await server.wait_for_events(timeout_sec=5))
+    assert any("the audit's post" in json.dumps(e) for e in events), events
+
+
 @row("stats_report")
 async def _(a: Audit) -> None:
     """Gate 7 (#350): without a bot the tool reads no STATS and points to the console's
@@ -1087,9 +1099,9 @@ async def test_the_start_s_own_users_me_read(audit: Any) -> None:
 
 # --- the guards: every tool, route and shell client has a row ---------------------------------------
 
-# Rows that are sites, not one tool/route/client: the exit work, the unknown file id and the
-# attach to a DM.
-SITES = frozenset({"exit", "get_file_unknown_id", "attach_to_dm"})
+# Rows that are sites, not one tool/route/client: the exit work, the unknown file id, the
+# attach to a DM and the hand-over of an event.
+SITES = frozenset({"exit", "get_file_unknown_id", "attach_to_dm", "hand_over"})
 
 
 def _tool_rows() -> set[str]:
