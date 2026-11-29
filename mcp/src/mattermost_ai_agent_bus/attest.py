@@ -420,7 +420,8 @@ def verify_mandate(token: object, keys: Mapping[str, Ed25519PublicKey], *, chann
 class CrownRecord:
     """A verified crown record: the bridge's word on who holds the crown of the
     home `channel_id` (`home`, its name, lower case) over NATS: `holder` (its NATS
-    name) with its owner anchor `owner` since `since_ms`, or nobody ('' all three, 0)."""
+    name) with its owner anchor `owner` ('' when none is provable) and its latest claim time
+    `since_ms` (when it claimed, not since when it holds; unused here), or nobody ('', '', 0)."""
 
     channel_id: str
     home: str
@@ -434,8 +435,10 @@ class CrownRecord:
 
 def _crown_record(payload: Mapping[str, Any], kid: str) -> CrownRecord | str:
     """The record's claims, typed; why not when one is missing or malformed. Nobody
-    holds it only as an empty holder with an empty owner and since_ms 0; a record that
-    claims to live longer than CROWN_LIFE_SEC is refused too."""
+    holds it only as an empty holder with an empty owner and since_ms 0. A holder comes
+    with its claim time (since_ms > 0) and its owner anchor, '' when the bridge found no
+    provable owner (such a holder is never a peer). A record that claims to live longer
+    than CROWN_LIFE_SEC is refused too."""
     channel_id, home = payload.get("channel_id"), payload.get("home")
     holder, owner, since = payload.get("holder"), payload.get("owner"), _int(payload.get("since_ms"))
     if not (isinstance(channel_id, str) and _ID.fullmatch(channel_id)
@@ -444,7 +447,7 @@ def _crown_record(payload: Mapping[str, Any], kid: str) -> CrownRecord | str:
             and payload["exp"] - payload["iat"] <= CROWN_LIFE_SEC):
         return "bad claims"
     if holder:
-        if not (_NATS_NAME.fullmatch(holder) and _ANCHOR.fullmatch(owner) and since > 0):
+        if not (_NATS_NAME.fullmatch(holder) and (not owner or _ANCHOR.fullmatch(owner)) and since > 0):
             return "bad claims"
     elif owner or since != 0:
         return "bad claims"

@@ -512,7 +512,10 @@ async def _crown(client: ChatPort, m: Mandate, now: float) -> tuple[attest.Crown
 async def _nats_peer(client: ChatPort, name: str, owner: str | None) -> bool:
     """Step 10: the NATS holder is a peer by this session's own check (owners.peer, never the
     record's word); for another home's crown its owner anchor, where the agent is compared by
-    anchor, must also be the one the bridge's crown record names."""
+    anchor, must also be the one the bridge's crown record names, and a record that names no
+    owner ('': none provable) names no peer."""
+    if owner is not None and not owner:
+        return False
     if not await _peer(client, name):
         return False
     if owner is None:
@@ -655,7 +658,7 @@ async def info(client: ChatPort, now: float | None = None) -> dict[str, Any]:
         if name and only:
             if await _nats_peer(client, name, owner):
                 out["holder"] = name
-            elif owner is not None and await _peer(client, name):
+            elif owner and await _peer(client, name):
                 why = CROWN_OWNER.format(name=name, home=m.home)
             else:
                 why = f"{name} is foreign, or not shown to be a peer: never mandated"

@@ -111,6 +111,7 @@ async def test_an_empty_holder_is_no_holder(hub):
     (crown(holder="", owner="anchor-dembaca", since=0), "bad claims"),
     (crown(holder="", owner="", since=5), "bad claims"),
     (crown(holder="has space"), "bad claims"),
+    (crown(since=0), "bad claims"),  # a holder comes with its claim time
     (crown(home="Hub"), "bad claims"),
     (crown(life=3600), "bad claims"),
 ])
@@ -233,3 +234,48 @@ async def test_the_adapter_raises_crown_not_known_on_the_bridges_503(monkeypatch
     with pytest.raises(CrownNotKnown):
         await c.crown_record(HUB)
     await c.close()
+
+
+def _by_anchor(monkeypatch, anchor: str):
+    async def known(_client, _name):
+        return owners.Owner(owner=anchor, trusts=frozenset(), cut=False, by_anchor=True)
+
+    async def peer(_client, _name):
+        return True
+    monkeypatch.setattr(owners, "known", known)
+    monkeypatch.setattr(mandate, "_peer", peer)
+
+
+async def test_a_dotted_owner_anchor_is_mandated_when_peer_and_anchor_match(hub, monkeypatch):
+    """The bridge signs the decoded anchor, `first.last`: with the session's own peer check
+    and the agent's anchor equal to it, the holder's post is mandated."""
+    _by_anchor(monkeypatch, "andreas.dembach")
+    hub.crown_records[HUB] = crown(owner="andreas.dembach")
+    [item] = await _items(_event(_nats_post(HUB_NAME), "mention"))
+    assert item.get("mandated") == REG
+    assert (await mandate.info(hub))["holder"] == HUB_NAME
+
+
+async def test_an_empty_owner_is_never_a_peer(hub, monkeypatch):
+    """A holder without a provable owner (`owner` ""): the record verifies, the holder is
+    named, but never a peer - not mandated, and bus_info calls it foreign."""
+    _by_anchor(monkeypatch, "")
+    hub.crown_records[HUB] = crown(owner="")
+    m, _ = await mandate.current(hub, hub.t)
+    assert await mandate.holder(hub, m, now=hub.t) == (HUB_NAME, "")
+    [item] = await _items(_event(_nats_post(HUB_NAME), "mention"))
+    assert "mandated" not in item
+    info = await mandate.info(hub)
+    assert info["holder"] is None
+    assert info["why"] == f"{HUB_NAME} is foreign, or not shown to be a peer: never mandated"
+
+
+async def test_a_failed_refresh_drops_the_kept_record_while_unexpired(hub):
+    """After 30 s the kept record is read again; a failed read gives no holder, even though
+    the old token would still verify (it is not kept past its read's 30 s)."""
+    m, _ = await mandate.current(hub, hub.t)
+    assert (await mandate.holder(hub, m, now=hub.t))[0] == HUB_NAME
+    hub.crown_records[HUB] = ValueError("bridge down")
+    assert await mandate.holder(hub, m, now=hub.t + 30) == (
+        "", mandate.CROWN_NOT_READ.format(home="hub", why="ValueError"))
+    assert hub.fetched_crowns == [HUB, HUB]
