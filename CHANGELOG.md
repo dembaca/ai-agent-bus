@@ -72,6 +72,8 @@ Rollout, in this order (the lab first, the cutover checklist's steps c and d):
    at the upgrade are not carried into the bucket. The console server goes before
    every agent also for the asks: an older console server drops an agent's whole ask
    record once it holds an ask over NATS (#381); the smoke test's asks row checks it.
+   Every replica of the login service goes at once: a mixed pair flips the filters of
+   the people's consumers at each renewal (#410).
    Then check that every approver's
    account record says `approver: true`: a person whose approvals came back
    `not_approver` logs in to the console again (#375).
