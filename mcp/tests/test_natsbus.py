@@ -2686,8 +2686,11 @@ def test_two_botless_servers_in_one_workspace_never_share_a_name(
 def test_a_server_with_a_bot_never_takes_the_workspace_tie_for_its_nonce(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """#412 (Fable): a server with a bot, adopting the part its earlier start kept under the
-    workspace's key, takes no tie lock and is never marked refused: only a lock this process
-    already holds (its own bot-less start) lets it adopt the workspace's part."""
+    workspace's key, keeps no tie lock and is never marked refused: it probes the lock, adopts
+    when no live sibling holds it (a restart) and makes its own part when one does."""
+    import fcntl
+    import os
+
     from mattermost_ai_agent_bus import session_file
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
@@ -2702,14 +2705,20 @@ def test_a_server_with_a_bot_never_takes_the_workspace_tie_for_its_nonce(
     monkeypatch.setattr(session_file, "_hold_tie", no_lock)
     keyed = session_file.keyed_path("nonce")
     session_file._keep_nonce(keyed, "k" * 26)
-    monkeypatch.setattr(session_file, "_tie_fd", None)  # not held: no adoption, a part of its own
-    own = session_file.nonce()
-    assert own != "k" * 26 and session_file.tie_refused() == "" and keyed.exists()
-    (tmp_path / "ai-agent-bus").mkdir(exist_ok=True)
+    monkeypatch.setattr(session_file, "_tie_fd", None)
+    lock = session_file.state_dir() / f"tie-{session_file.tie().partition(':')[2]}.lock"
+    other = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)  # a live bot-less sibling holds the tie
+    try:
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        own = session_file.nonce()  # no adoption: a part of its own
+        assert own != "k" * 26 and session_file.tie_refused() == "" and keyed.exists()
+    finally:
+        os.close(other)
     for f in session_file.state_dir().glob("nonce-u*.env"):
         f.unlink()
-    monkeypatch.setattr(session_file, "_tie_fd", 99)  # held by this process's bot-less start
-    assert session_file.nonce() == "k" * 26 and not keyed.exists()  # adopted by the rename
+    # The sibling gone (a restart): the probe gets the lock, adopts by the rename, keeps nothing.
+    assert session_file.nonce() == "k" * 26 and not keyed.exists()
+    assert session_file._tie_fd is None and session_file.tie_refused() == ""
 
 
 def test_the_session_nonce_is_made_once_and_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

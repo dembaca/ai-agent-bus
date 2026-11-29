@@ -709,6 +709,27 @@ def _hold_tie() -> bool:
     return True
 
 
+def _tie_free() -> bool:
+    """Whether no other live server holds this workspace's tie lock: this process holds it, or
+    a probe gets it and releases it at once (the fd is closed). Never keeps the lock and never
+    sets tie_refused: for a server with a bot (#412), which must not block a later bot-less
+    sibling nor lose its own CB_TIE."""
+    if _tie_fd is not None:
+        return True
+    path = state_dir() / f"tie-{tie().partition(':')[2]}.lock"
+    try:
+        _state_parent(path)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except OSError:
+        return False
+    try:
+        return _flock(fd)
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
 def tie_refused() -> str:
     """Why this process took no predecessor over and tied nothing ("" when it did not refuse)."""
     return _tie_refused
@@ -1076,13 +1097,13 @@ def _unbound_nonce_path(*, hold: bool = True) -> Path | None:
     sessions in one workspace never share it; with no session id, on the workspace, and then
     only for the holder of its tie lock (_hold_tie). None: a second live server of that
     workspace, which gets a part of its own that is not kept (#412). hold=False (a server with
-    a bot adopting its earlier part) takes no lock: only one this process already holds counts,
-    so a session with a bot never keeps the tie lock nor marks itself refused."""
+    a bot adopting its earlier part) keeps no lock and marks nothing refused: it only probes the
+    tie lock (_tie_free), so a session with a bot never holds it."""
     harness, _ = session_tie()
     if harness == "claude":
         return keyed_path("nonce")
     if harness == "workspace":
-        held = _hold_tie() if hold else _tie_fd is not None
+        held = _hold_tie() if hold else _tie_free()
         return keyed_path("nonce") if held else None
     return state_dir() / f"nonce-{tie().replace(':', '-')}.env"
 
