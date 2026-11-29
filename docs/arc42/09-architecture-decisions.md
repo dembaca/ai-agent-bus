@@ -4878,10 +4878,10 @@ which each piece reads for itself.
         The `testrig` run and the lab check follow when the switch lands.
   13. **STATS and the shell clients on the NATS side.**
       - Moves: the STATS of the stats channel (`CB_MM_STATS_CHANNEL`) go
-        on NATS alone (RT-6.43), and `stats_report` and
-        `bin/mm-agent-stats.sh` read them there. `mm-agent-status`,
-        `-unread`, `-stats` and `-channels` ask the MCP server's NATS side
-        instead of Mattermost.
+        on NATS alone (RT-6.43). No agent reads them there: the console's
+        stats page replaces `stats_report` and `bin/mm-agent-stats.sh`
+        (decided below). `mm-agent-status`, `-unread`, `-stats` and
+        `-channels` ask the MCP server's NATS side instead of Mattermost.
       - Switch: STATS and shell clients over NATS. Way back: STATS posted
         to the stats channel again, which still holds the old ones; the
         shell clients read Mattermost with the registrar's bot again;
@@ -4891,12 +4891,21 @@ which each piece reads for itself.
         `GET /v1/stats-lines`. Reading STATS on NATS is not built: an
         agent's credential holds no consumer on `STATS`, and giving it one
         lets every agent read every agent's lines (RISK-22), so the report
-        still reads the stats channel; the owner decides on the right.
+        still reads the stats channel. The owner decided (2026-11-28,
+        #244): no reader for agents; the console's stats page (`/v1/stats`,
+        `/v1/agent-stats`) replaces the shell report. In a session without
+        a bot (#350, inert until the flip) `stats_report` and
+        `GET /v1/stats-lines` (410) read nothing and point to the console,
+        the shell script prints that and exits, and no part is posted to
+        the chat: the day parts and the last part go on NATS alone
+        (RT-6.43 step 7).
         `mm-agent-channels.sh` was not moved: it runs in the host's hooks
         before a server exists.
-      - Test: `stats_report` from NATS alone; the shell clients against
-        the MCP server with no Mattermost read. Lab: a day's STATS read
-        back, and the shell clients in the test home.
+      - Test: the shell clients against the MCP server with no
+        Mattermost read; a session without a bot makes no chat call for
+        `stats_report`, `GET /v1/stats-lines` or a part. Lab: a day's STATS
+        on the console's stats page, and the shell clients in the test
+        home.
   14. **Registration ends, all or nothing** (#151 step 5).
       - **Amended 2026-11-28: a cutover.** Decided by the owner on
         2026-11-28 16:46 (ask `7htqausiwbbxmjiqmte97f7oic`): the piece is

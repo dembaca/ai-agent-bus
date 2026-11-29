@@ -20,10 +20,14 @@ type fakeSink struct {
 	}
 	reacted   []string
 	unreacted []string
-	err       error // every call fails with it when set
+	err       error  // every call fails with it when set
+	badRoot   string // a Create under this root is refused (400)
 }
 
 func (f *fakeSink) Create(_ context.Context, _, text, root string, props map[string]any) (string, error) {
+	if root != "" && root == f.badRoot {
+		return "", &Refused{Status: 400, Err: errors.New("Invalid RootId")}
+	}
 	if f.err != nil {
 		return "", f.err
 	}
