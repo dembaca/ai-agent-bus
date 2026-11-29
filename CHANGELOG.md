@@ -7,6 +7,20 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **Plan B gate 5: an outage longer than the bridge's catch-up is replayed** (#244,
+  RT-6.42 step 12, plan B piece 11; the owner's answer of 2026-11-28 to fix, not
+  accept, this gap). A session without a bot has no Mattermost WebSocket and no
+  inbox backfill, and the bridge's own catch-up reaches back 10 minutes, so a
+  person's "stop" or answer to an ask from a longer bridge or NATS outage was
+  lost. Now, with piece 11 on, once the bridge's signal for a channel is fresh
+  again the MCP server reads the gap through the bridge's history (piece 5b) from
+  the last people event before the outage, once (a failed read tried again at the
+  next looks, three times in all), and queues the people's posts, and their
+  reactions on posts of the gap, that no key holds as live events: authored
+  `hu:<anchor>` and marked by the same `may_approve` as a live event, judged for
+  the reads by the answer's record and the live rule, never lifting a mark. With
+  the switch off nothing changes. Tests in `mcp/tests/test_planb_gate5_replay.py`.
+
 - **Gate 9 of the cutover checklist: the audit test of zero Mattermost calls**
   (#244, ADR-014 "every piece alike"). `mcp/tests/test_planb_gate9_audit.py` builds
   the fully switched session of the cutover - a real nats-server whose presence

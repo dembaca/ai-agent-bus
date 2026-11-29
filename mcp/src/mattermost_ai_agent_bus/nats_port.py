@@ -184,6 +184,7 @@ HISTORY_LIMIT = 200  # the bridge's most posts one answer part carries (history.
 HISTORY_PAGES = 5  # how many pages one read walks at most
 HISTORY_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000  # the bridge reads back 14 days at most
 HISTORY_MARGIN_MS = 60_000  # inside that bound, so the bridge's clock never refuses the first read
+REPLAY_TRIES = 3  # how often the replay of one outage is asked of the bridge at most (RT-6.42 step 12)
 MM_CHANNEL_MAX = 10_000  # Mattermost post ids whose channel is kept for thread and reactions
 
 
@@ -604,6 +605,9 @@ class NatsPort:
         # Plan B piece 11: channel -> its last people event over NATS when its people stopped being
         # heard (no fresh signal, nothing read on Mattermost); the start of the way back's catch-up
         self._unheard: dict[str, int] = {}
+        # ... and the replay of that gap through the bridge's history once the signal is back
+        # (RT-6.42 step 12): channel -> (its start, the tries left), while a failed one is owed
+        self._replay_owed: dict[str, tuple[int, int]] = {}
         # Events that came over NATS from a person without a fresh approver record, judged as
         # they came, for the reads (`unapproved`): key -> monotonic time, kept as long as an ask
         self._unapproved: OrderedDict[tuple[str, ...], float] = OrderedDict()
@@ -2237,7 +2241,8 @@ class NatsPort:
     def _hear(self, ch: str, on: bool) -> None:
         """Plan B piece 11 (RT-6.42 step 12): with the switch on and no fresh signal, the
         channel's people are not heard, said once in the log (and by bus_info while it holds).
-        When the signal is back they come over NATS again; when the switch goes off while no
+        When the signal is back they come over NATS again, and the gap is replayed through the
+        bridge's history (`_replay`, gate 5 of #244); when the switch goes off while no
         signal is fresh, the way back reads Mattermost from the channel's last people event
         before they stopped being heard, as when a signal runs out; from the moment they
         stopped when no signal was fresh before (called before `_switched` changes), so
@@ -2254,6 +2259,7 @@ class NatsPort:
             start = self._unheard.pop(ch)
             if on:
                 log.info("nats: the people of ~%s are heard again (the bridge's signal)", ch)
+                self._start_replay(ch, start, REPLAY_TRIES)
             else:
                 log.info("nats: plan B piece 11 is off for ~%s: its people are read on Mattermost again", ch)
                 self._start_catch_up(ch, start)
@@ -2290,6 +2296,71 @@ class NatsPort:
         for ch, start in list(self._owed.items()):
             del self._owed[ch]
             self._start_catch_up(ch, start)
+        for ch, (start, tries) in list(self._replay_owed.items()):
+            del self._replay_owed[ch]
+            if ch not in self._unheard:  # not heard again: the next gap's replay starts earlier
+                self._start_replay(ch, start, tries)
+
+    def _start_replay(self, ch: str, start: int, tries: int) -> None:
+        if tries <= 0 or not self._piece11(ch) or self._live() is None:
+            return
+        task = asyncio.create_task(self._replay(ch, start, tries))
+        self._catching_up.add(task)
+        task.add_done_callback(self._catching_up.discard)
+
+    async def _replay(self, ch: str, start: int, tries: int) -> None:
+        """Plan B piece 11 (RT-6.42 step 12): once a channel's people are heard again, the gap is
+        read through the bridge's history (piece 5b) from the last people event before they
+        stopped being heard, so a post the bridge's own catch-up (10 minutes) no longer reaches
+        comes too. Posts and reactions no key holds are delivered as a live person's event is:
+        authored `hu:<anchor>` by the bridge's answer, judged as the history read judges them and
+        again by the live rule (`_judge`, never lifting), so the inbox marks them by the same
+        `may_approve` a live event goes through. Once per gap; a failed read is tried again at
+        the next looks, REPLAY_TRIES times in all; never Mattermost."""
+        bus = self._live()
+        cid = (await self._people_map()).get(ch)
+        if bus is None or cid is None:
+            return
+        now = int(max(time.time(), bus.server_now) * 1000)
+        if start <= 0:  # no people event known: never further back than the keys reach
+            start = now - int(PEOPLE_KEY_SEC * 1000) + PEOPLE_MARGIN_MS
+        # The margin only while the keys still hold the events it reads again; further back an
+        # event at the edge would come twice, the last before the outage, so none is read.
+        reach = now - start < int(PEOPLE_KEY_SEC * 1000) - PEOPLE_MARGIN_MS
+        since = max(1, start - PEOPLE_MARGIN_MS if reach else start)
+        try:
+            posts, more_left = await self._history_walk(ch, since_ms=since, per_page=None, strict=True)
+        except Exception as exc:  # noqa: BLE001 — tried again at the next look
+            if tries > 1:
+                self._replay_owed[ch] = (start, tries - 1)
+            log.warning("nats: the replay of ~%s through the bridge's history failed (%s)%s", ch,
+                        type(exc).__name__, f": tried again in {PEOPLE_CHECK_SEC:.0f} s" if tries > 1
+                        else ": given up, what people wrote while they were not heard is not delivered")
+            return
+        told = 0
+        for p in posts:
+            if not is_person(p.user_id):
+                continue
+            anchor = p.user_id[len(PERSON):]
+            if p.create_at >= since and self._keys.take(("post", p.id)):
+                self._judge(("post", p.id), anchor, lift=False)
+                self._people_at[ch] = max(self._people_at.get(ch, 0), p.create_at)
+                post = await self._with_files(p) if p.raw.get("file_count") else p
+                self._tell(PostEvent(post=post, channel_type=None, edited=False))
+                told += 1
+        for p in posts:
+            for r in p.reactions:
+                if not is_person(r.user_id) or r.create_at < since:
+                    continue
+                anchor = r.user_id[len(PERSON):]
+                if self._keys.take_reaction("reaction", p.id, r.emoji_name, anchor):
+                    self._judge(("reaction", p.id, r.emoji_name, anchor), anchor, lift=False)
+                    self._judge(("reaction", r.post_id, r.emoji_name, anchor), anchor, lift=False)
+                    self._people_at[ch] = max(self._people_at.get(ch, 0), r.create_at)
+                    self._tell(ReactionEvent(r, cid))
+                    told += 1
+        log.info("nats: ~%s replayed through the bridge's history: %d people's events of the gap%s",
+                 ch, told, " (the page cap left newer posts unread)" if more_left else "")
 
     async def _watch_people(self) -> None:
         while True:
@@ -2886,9 +2957,10 @@ class NatsPort:
         return posts
 
     async def _history_walk(self, channel: str, *, since_ms: int | None, per_page: int | None,
-                            pages: int = HISTORY_PAGES) -> tuple[list[Post], bool]:
+                            pages: int = HISTORY_PAGES, strict: bool = False) -> tuple[list[Post], bool]:
         """`_history_posts` with whether the page cap left `more` posts unread (the oldest
-        window, not the newest)."""
+        window, not the newest). `strict`: a failed or malformed answer raises instead of
+        reading nothing (the replay tries again)."""
         if per_page is not None and per_page <= 0:
             return [], False
         since = self._history_since(since_ms)
@@ -2927,6 +2999,8 @@ class NatsPort:
         except Exception as exc:  # noqa: BLE001 — the read is empty, never Mattermost
             log.warning("nats: the history read of ~%s failed (%s): nothing read",
                         channel, str(exc)[:200])
+            if strict:
+                raise
             return [], False
         if more_left:
             log.warning("nats: the history read of ~%s stopped at %d pages (cursor %d) with more "
@@ -2939,6 +3013,8 @@ class NatsPort:
         except Exception as exc:  # noqa: BLE001 — a malformed answer maps to nothing
             log.warning("nats: the history read of ~%s did not map (%s): nothing read",
                         channel, str(exc)[:200])
+            if strict:
+                raise
             return [], False
         if since_ms is not None and since_ms > 0:
             posts = [post for post in posts if post.create_at >= since_ms]  # since, as Mattermost's

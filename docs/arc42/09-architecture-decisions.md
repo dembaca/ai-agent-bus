@@ -4828,7 +4828,10 @@ which each piece reads for itself.
         `get_thread` and an ask's reminders, which stop once they read an
         answer the session never heard as an event. What people wrote
         during an outage longer than the bridge's catch-up (10 minutes)
-        comes as no event over NATS. Tests in
+        is replayed through the bridge's history (piece 5b) once the
+        signal is fresh again, posts no key holds queued as live ones
+        with the live trust rule (RT-6.42 step 12, gate 5 of #244; tests in
+        `mcp/tests/test_planb_gate5_replay.py`). Tests in
         `mcp/tests/test_planb_piece11.py`, one against a real `nats-server`
         for both switch states. The `testrig` run and the lab check follow
         when the switch lands.
