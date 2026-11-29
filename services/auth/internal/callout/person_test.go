@@ -228,9 +228,9 @@ func TestAnOperatorPublishesOnlySmallConfirmations(t *testing.T) {
 	t.Cleanup(nc.Close)
 	a := &agent{name: "person-ann~k", nc: nc, errs: make(chan error, 16)}
 	login := loginToken(key)
-	if nc.MaxPayload() != notices.MaxRequest {
-		t.Fatalf("the server told the login a payload limit of %d, want %d", nc.MaxPayload(), notices.MaxRequest)
-	}
+	// the server tells the login its limit in the INFO it sends after the
+	// first PONG, which may come in after Connect returned
+	waitFor(t, "the server's payload limit told to the login", func() bool { return nc.MaxPayload() == notices.MaxRequest })
 	got := c.listen(a, "deliver.person."+login+".presence")
 	big := []byte(`{"v":1,"pad":"` + strings.Repeat("x", 2048) + `"}`) // within PRESENCE's 4096
 	if err := c.nc.Publish("presence.alice.agent-x", big); err != nil {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 
+	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/theft"
 )
 
@@ -51,7 +52,9 @@ type Noticer interface {
 }
 
 // NoticeStore keeps the owner's notice for the operator console until the
-// owner confirms it (RT-6.34, notices.Store): anchor in its plain form.
+// owner confirms it (RT-6.34, notices.Store): anchor in its plain form. An
+// error that wraps notices.ErrNotKept says nothing was written; any other may
+// have kept the record.
 type NoticeStore interface {
 	Add(ctx context.Context, anchor, kind, verdict, agent string, at time.Time) (string, error)
 }
@@ -203,12 +206,24 @@ func (s *Service) publishNotices(ctx context.Context, w watch, anchor, agent, nk
 			_, err := st.Add(c, anchor, one.kind, verdict, agent, now)
 			cancel()
 			if err != nil {
-				s.releaseNotice("kept|"+id, now)
-				s.log.Warn("auth callout", "event", "notice not kept for the console", "kind", one.kind, "err", err)
+				maybe := mayBeKept(err)
+				if !maybe {
+					s.releaseNotice("kept|"+id, now)
+				}
+				s.log.Warn("auth callout", "event", "notice not kept for the console", "kind", one.kind,
+					"maybe_kept", maybe, "err", err)
 			}
 		}
 	}
 }
+
+// mayBeKept says whether a failed Add may have kept the record all the same:
+// unless the store says it wrote nothing (notices.ErrNotKept: refused before
+// the write or by the server), the error came on the way — a deadline, a
+// timeout, the context's end, a lost connection — and the record may be
+// stored. Such a claim stays, so a retry writes no second record; only a clear
+// refusal gives it back.
+func mayBeKept(err error) bool { return !errors.Is(err, notices.ErrNotKept) }
 
 // NoticeCooldown is how long one id and verdict goes unnoticed after a record:
 // the guard's block, so a refused session's retries tell the owner once.

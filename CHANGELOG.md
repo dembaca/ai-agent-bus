@@ -51,7 +51,10 @@ before 0.5.0 are described in the git history.
   at the start on the bucket, as it does on a bucket whose age is not 30 days, or
   without discard new or direct get), and the login service and the console server go
   on the same release: an older console server reads no notice from the bucket,
-  and an older login service keeps none.
+  and an older login service keeps none. The login service now opens a third
+  connection, `authd-notices`, as its JetStream user, so a NATS server that
+  limits connections per user or account must allow one more; no new right is
+  needed.
 
 - **Gate 9 of the cutover checklist: the audit test of zero Mattermost calls**
   (#244, ADR-014 "every piece alike"). `mcp/tests/test_planb_gate9_audit.py` builds

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"sync"
@@ -11,9 +12,64 @@ import (
 	"time"
 
 	gojwt "github.com/golang-jwt/jwt/v5"
+	"github.com/nats-io/nats.go"
 
+	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/theft"
 )
+
+// lateStore answers its first Add with err, having kept the record first
+// when kept says so, and keeps every later one.
+type lateStore struct {
+	stubStore
+	err  error
+	kept bool
+	n    int
+}
+
+func (s *lateStore) Add(ctx context.Context, anchor, kind, verdict, agent string, at time.Time) (string, error) {
+	s.n++
+	if s.n == 1 {
+		if s.kept {
+			_, _ = s.stubStore.Add(ctx, anchor, kind, verdict, agent, at)
+		}
+		return "", s.err
+	}
+	return s.stubStore.Add(ctx, anchor, kind, verdict, agent, at)
+}
+
+// RT-6.34, the delta review of #386: an Add that timed out (or lost its
+// connection) on the way may have stored the record, so its claim stays and
+// the next occasion writes no second one; only a store that says it kept
+// nothing (notices.ErrNotKept: a wait for the cap that ran out, the server's
+// refusal) gives the claim back, and the next occasion keeps it.
+func TestATimedOutKeepIsNotWrittenTwice(t *testing.T) {
+	now := time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name  string
+		err   error
+		kept  bool
+		calls int
+	}{
+		{"a deadline after the write", context.DeadlineExceeded, true, 1},
+		{"a NATS timeout after the write", fmt.Errorf("nats: %w", nats.ErrTimeout), true, 1},
+		{"a lost connection on the way", nats.ErrConnectionClosed, true, 1},
+		{"refused before the write", fmt.Errorf("%w: waiting to add: %w", notices.ErrNotKept, context.DeadlineExceeded), false, 2},
+		{"refused by the server", fmt.Errorf("%w: nats: maximum bytes exceeded", notices.ErrNotKept), false, 2},
+	} {
+		st := &lateStore{err: c.err, kept: c.kept}
+		s := &Service{cfg: Config{}.WithDefaults(), log: slog.New(slog.DiscardHandler)}
+		s.SetWatcher(&stubWatch{host: theft.Same, session: theft.Copied})
+		s.SetNoticeStore(st)
+		w := s.watchTheft("UAHOST", "sess-1", "203.0.113.7:1")
+		for i := range 3 {
+			s.publishNotices(context.Background(), w, "bob", "agent-abc", "UAHOST", "sess-1", now.Add(time.Duration(i)*time.Minute))
+		}
+		if len(st.adds) != 1 || st.n != c.calls {
+			t.Errorf("%s: %d records in %d Adds, want 1 in %d", c.name, len(st.adds), st.n, c.calls)
+		}
+	}
+}
 
 // RT-6.34, #154 step 3: the issue is watched under the host key (reported) and
 // the token's Keycloak session (refused when it alternates), from the client's
@@ -174,7 +230,7 @@ type flakyStore struct {
 
 func (s *flakyStore) Add(ctx context.Context, anchor, kind, verdict, agent string, at time.Time) (string, error) {
 	if s.fail() {
-		return "", errors.New("bucket unavailable")
+		return "", fmt.Errorf("%w: making room: bucket unavailable", notices.ErrNotKept)
 	}
 	return s.stubStore.Add(ctx, anchor, kind, verdict, agent, at)
 }

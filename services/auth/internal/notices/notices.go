@@ -102,6 +102,8 @@ var (
 	ErrExpired      = errors.New("notices: past its life")
 	ErrChanged      = errors.New("notices: the record changed meanwhile")
 	ErrUnsafeBucket = errors.New("notices: bucket configuration is unsafe")
+	// ErrNotKept marks an Add that wrote nothing (Add).
+	ErrNotKept = errors.New("notices: the notice was not kept")
 )
 
 // Record is one notice as the bucket keeps it and the console reads it. It
@@ -261,10 +263,24 @@ func (s *Store) Refused() int64 { return s.refused.Load() }
 // the oldest confirmed or past its life goes first, then the oldest open moved
 // one, then the oldest open copied one. Waiting for another Add of this
 // process ends with ctx.
+//
+// An error wraps ErrNotKept when nothing was written: refused before the
+// write or answered by the server. Any other error (a deadline, a timeout, the
+// connection lost while the record was on its way) may have kept it.
 func (s *Store) Add(ctx context.Context, anchor, kind, verdict, agent string, at time.Time) (string, error) {
+	key, inFlight, err := s.keep(ctx, anchor, kind, verdict, agent, at)
+	if err != nil && !inFlight {
+		return "", fmt.Errorf("%w: %w", ErrNotKept, err)
+	}
+	return key, err
+}
+
+// keep is Add; inFlight says that its error came while the record was on its
+// way to the server, with no answer from it.
+func (s *Store) keep(ctx context.Context, anchor, kind, verdict, agent string, at time.Time) (string, bool, error) {
 	if !anchorRE.MatchString(anchor) || (kind != "session" && kind != "host_key") ||
 		(verdict != "copied" && verdict != "moved") || (agent != "" && !agentRE.MatchString(agent)) {
-		return "", ErrInvalid
+		return "", false, ErrInvalid
 	}
 	life := CopiedLife
 	if verdict == "moved" {
@@ -273,32 +289,36 @@ func (s *Store) Add(ctx context.Context, anchor, kind, verdict, agent string, at
 	select {
 	case s.add <- struct{}{}:
 	case <-ctx.Done():
-		return "", fmt.Errorf("notices: waiting to add: %w", ctx.Err())
+		return "", false, fmt.Errorf("notices: waiting to add: %w", ctx.Err())
 	}
 	defer func() { <-s.add }()
 	if err := s.trim(ctx, anchor, at); err != nil {
-		return "", fmt.Errorf("notices: making room: %w", err)
+		return "", false, fmt.Errorf("notices: making room: %w", err)
 	}
 	for range 3 {
 		key, err := newKey()
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		body, err := json.Marshal(Record{V: 1, Key: key, Kind: kind, Verdict: verdict, Agent: agent,
 			Iat: at.Unix(), Exp: at.Add(life).Unix(), State: StateOpen})
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		_, err = s.kv.Create(ctx, AnchorKey(anchor)+"."+key, body)
 		if errors.Is(err, jetstream.ErrKeyExists) {
 			continue // a key drawn twice: draw again
 		}
 		if err != nil {
-			return "", err
+			// the server's own refusal, or no stream that heard it, wrote
+			// nothing; anything else came while the record was on its way
+			var api *jetstream.APIError
+			answered := errors.As(err, &api) || errors.Is(err, jetstream.ErrNoStreamResponse)
+			return "", !answered, err
 		}
-		return key, nil
+		return key, false, nil
 	}
-	return "", errors.New("notices: no free key")
+	return "", false, errors.New("notices: no free key")
 }
 
 // trim makes room for one more record of the owner.

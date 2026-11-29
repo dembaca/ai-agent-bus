@@ -209,7 +209,9 @@ func TestAnAddWaitingForTheCapGivesUpWithItsContext(t *testing.T) {
 	s.add <- struct{}{} // another Add holds the cap
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	if _, err := s.Add(ctx, "ann", "session", "copied", "", time.Now()); !errors.Is(err, context.DeadlineExceeded) {
+	// nothing was written: the caller may try again (ErrNotKept)
+	if _, err := s.Add(ctx, "ann", "session", "copied", "", time.Now()); !errors.Is(err, context.DeadlineExceeded) ||
+		!errors.Is(err, ErrNotKept) {
 		t.Fatalf("a waiting Add: %v", err)
 	}
 	<-s.add
@@ -245,7 +247,7 @@ func TestANoticeIsKeptOpenForItsLife(t *testing.T) {
 	}
 	for _, bad := range [][4]string{{"Ann", "session", "copied", ""}, {"-", "session", "copied", ""},
 		{"ann", "token", "copied", ""}, {"ann", "session", "stolen", ""}, {"ann", "session", "copied", "a.b"}} {
-		if _, err := s.Add(ctx5(t), bad[0], bad[1], bad[2], bad[3], at); !errors.Is(err, ErrInvalid) {
+		if _, err := s.Add(ctx5(t), bad[0], bad[1], bad[2], bad[3], at); !errors.Is(err, ErrInvalid) || !errors.Is(err, ErrNotKept) {
 			t.Errorf("Add%v: %v", bad, err)
 		}
 	}
