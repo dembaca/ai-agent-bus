@@ -196,3 +196,48 @@ async def test_a_bot_less_session_refuses_a_file_no_seen_post_named(monkeypatch)
     assert json.loads(out[0])["refused"] == (
         f"file {TXT} was not named by a post this session saw; "
         "a session without a bot reads no Mattermost file")
+
+
+def _bot_less_chat(cls: type) -> FakeChat:
+    from mattermost_ai_agent_bus import nobot
+    c = cls()
+    c.token = None
+    nobot.reset()
+    nobot.hold(c)
+    return c
+
+
+@pytest.mark.asyncio
+async def test_a_bot_less_session_refuses_a_seen_file_nats_does_not_serve(monkeypatch):
+    """RT-6.23 error handling, plan B gate 3: a seen file whose channel does not serve files
+    over NATS (piece 8 off, or a DM) is refused without a bot, no Mattermost call."""
+    from mattermost_ai_agent_bus import nobot
+
+    class _NoCall(FakeChat):
+        async def file_info(self, file_id: str) -> FileInfo:
+            raise AssertionError("no Mattermost call without a bot")
+
+    files.saw([FileInfo(id=TXT)], "c1")
+    try:
+        out = await _get(monkeypatch, _bot_less_chat(_NoCall), TXT)
+    finally:
+        nobot.reset()
+        files._seen.pop(TXT, None)
+    assert json.loads(out[0])["refused"] == (
+        f"file {TXT}: its channel does not serve files over NATS (plan B piece 8 off, or a DM); "
+        "a session without a bot reads no Mattermost file; restart the session to register one")
+
+
+@pytest.mark.asyncio
+async def test_a_bridge_or_bus_failure_is_refused_with_its_error(monkeypatch):
+    """RT-6.23 error handling: with piece 8 on, the port's error (the bridge away, the bus
+    down) comes back as `refused` with its text, never an escaping exception."""
+    from mattermost_ai_agent_bus.nats_port import NatsPortError
+
+    class _Down(FakeChat):
+        async def fetch_file(self, file_id: str):
+            raise NatsPortError("~home runs over NATS (plan B piece 8), but the bus is not up")
+
+    out = await _get(monkeypatch, _Down(), TXT)
+    assert json.loads(out[0])["refused"] == (
+        "~home runs over NATS (plan B piece 8), but the bus is not up")

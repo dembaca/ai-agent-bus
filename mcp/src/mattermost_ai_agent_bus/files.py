@@ -138,8 +138,9 @@ async def fetch(client: ChatPort, file_id: str) -> Fetched:
         if not channel_of(file_id):
             raise Refused(f"file {file_id} was not named by a post this session saw; "
                           "a session without a bot reads no Mattermost file")
-        raise Refused(f"file {file_id}: plan B piece 8 is off for its channel; "
-                      "a session without a bot reads no Mattermost file")
+        raise Refused(f"file {file_id}: its channel does not serve files over NATS (plan B "
+                      "piece 8 off, or a DM); a session without a bot reads no Mattermost file; "
+                      "restart the session to register one")
     info = await client.file_info(file_id)
     meta: dict[str, Any] = hint(info)
     if info.mime_type:

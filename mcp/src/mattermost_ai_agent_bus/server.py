@@ -36,6 +36,7 @@ from .compose import BusClient
 from .homes import guest_ids
 from .ids import InvalidId, dm_seq, mm_id, mm_name, post_id_arg
 from .model import Answer, Mark, Post, Refused
+from .nats_port import NatsPortError
 from .port import ChatPort
 from .registration import RegistrationPort
 from .sandbox import corral_sandbox, sandbox_refusal
@@ -2773,7 +2774,7 @@ async def get_file(file_id: str) -> list[str | Image]:
         return [_out("get_file", {"refused": bad})]
     try:
         got = await files.fetch(_get_client(), file_id)
-    except Refused as exc:
+    except (Refused, NatsPortError) as exc:  # NatsPortError: the bridge's or the bus's (RT-6.23)
         return [_out("get_file", {"refused": str(exc)})]
     text = _out("get_file", got.meta)
     return [text, Image(data=got.image, format=got.image_format)] if got.image else [text]

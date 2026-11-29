@@ -766,6 +766,14 @@ async def _(a: Audit) -> None:
                        "a session without a bot reads no Mattermost file")
 
 
+@row("attach_to_dm")
+async def _(a: Audit) -> None:
+    """Gate 3's DM case (RT-6.33 step 2): `attach(to=...)` without a bot is refused with the
+    hook API's reason for `?to=`, before any DM lookup: no Mattermost call."""
+    out = json.loads(await server.attach_text(name="note.txt", text="the audit", to="peer-bot"))
+    assert out["refused"] == f"to: {hookapi.NEEDS_BOT}"
+
+
 @row("list_recent")
 async def _(a: Audit) -> None:
     rows = json.loads(await server.list_recent())
@@ -1124,8 +1132,9 @@ async def test_the_start_s_own_users_me_read(audit: Any) -> None:
 
 # --- the guards: every tool, route and shell client has a row ---------------------------------------
 
-# Rows that are sites, not one tool/route/client: the exit work and the unknown file id.
-SITES = frozenset({"exit", "get_file_unknown_id"})
+# Rows that are sites, not one tool/route/client: the exit work, the unknown file id and the
+# attach to a DM.
+SITES = frozenset({"exit", "get_file_unknown_id", "attach_to_dm"})
 
 
 def _tool_rows() -> set[str]:
