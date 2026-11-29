@@ -177,17 +177,12 @@ Where each component shows it (built in 0.106.0):
 
 - **The MCP server** does not start: the message goes to stderr, prefixed
   `ai-agent-bus:`, and `config.check()` puts every refused setting into one
-  message, separated by `;`. The host process (`--host`) refuses its start the
-  same way.
+  message, separated by `;`.
 - **The shell scripts** (`mm_env` in `bin/mm-agent-lib.sh`) put the text into
   `CB_ENV_ERR` and return 2; a script that sources the library without
   `CB_ENV_DEFER=1` writes `refused: <reason>` and exits 2.
-- **The corral session-start hook** (`adapters/corral/10-mm-session-start.sh`)
-  gives the session no bus and names both names in its reason. The corral
-  session-stop hook (`90-mm-session-stop.sh`) still removes the bot, and skips
-  the self-update, so a refused `MM_RELEASE_SIGNERS` never installs without its
-  signers.
-- **The plugin's SessionStart hook without corral** (`hooks/session-start-link.sh`)
+- **The plugin's SessionStart hook** (`hooks/session-start-link.sh`), in a corral
+  sandbox as anywhere,
   shows, as `systemMessage` and as `additionalContext`:
   `The AI agent bus is off in this session: <reason>. Its MCP server refuses to start until the setting is fixed; tell your human.`
   The other hooks stay silent: the session has no bus.
@@ -212,19 +207,21 @@ Two exceptions, both values the bus wrote and no person set:
 
 - **Internal values** (marked *internal* in the tables, `config.INTERNAL` and
   `CB_ENV_INTERNAL`) are still read under their old name alone, quietly and
-  never refused; names that differ still refuse. Among them are the relay
-  values `MM_BUS_ENDPOINT`, `MM_BUS_KEY` and `MM_BUS_MCP_ENDPOINT` the plugins
-  read.
+  never refused; names that differ still refuse. Among them are
+  `MM_BUS_ENDPOINT` and `MM_BUS_KEY`, which the plugins read, and
+  `MM_BUS_MCP_ENDPOINT`, which an old corral host hook sets.
 - **Files the bus wrote** are read as before: either spelling, the last line
   winning (`config.value`, `mm_kv`, `mm_load_env_file`); see
   [Values the bus writes for itself](#values-the-bus-writes-for-itself).
 
-In a keyless sandbox an old name alone of a setting the host's session hook
-writes there (its chat, bot, team, channel, kind, push, stats channel and
-human settings: `config.HOOK_WRITTEN`, `CB_ENV_HOOK_WRITTEN` in the shell, a
-test compares both with the hook) comes from a hook before 0.103.0, so the
-refusal there ends with
-`(the host's session hook wrote it here: it is older than 0.103.0, update the bus on the host)`;
+Nothing deletes the corral hooks a host installed (`adapters/corral.md`), so on
+a host whose hooks predate 0.103.0 they still write the old names alone into
+the sandbox: that session gets no bus, and the refusal names both. For a
+setting those hooks wrote there (the chat, bot, team, channel, kind, push,
+stats channel and human settings: `config.HOOK_WRITTEN`, `CB_ENV_HOOK_WRITTEN`
+in the shell; the hooks are deleted, so the set is pinned as it was and a test
+holds both to one list) in a keyless sandbox, the refusal ends with
+`(an old corral host hook wrote it here, from a release before 0.103.0: remove the mm-bus entries under preStart and postEnd in ~/.config/corral/config.yml)`;
 any other old name there (one an env grant passes in) gets the plain refusal.
 Equal names there pass without a warning.
 
@@ -262,8 +259,7 @@ A list that knows only one spelling either lets the other one through (a
 deny or unset list) or drops it (an allow or pass list). So in 0.103.0
 **every such list carried both the old and the new name**, and a pattern
 that matches `MM_` names also matches `CB_` names. In the removal release
-the old names leave the pass lists (`CHILD_ENV`, the `self_update` and
-`mm_registrar_release` pass lists, the start line to the host process), but
+the old names leave the pass lists (the `mm_registrar_release` pass list), but
 stay in the deny and unset lists for as long as the refusal above lasts: a
 deny entry too many costs nothing. The old-to-new maps themselves
 (`config.RENAMED` in the MCP server, `CB_ENV_NAMES` in the shell, `RENAMED`
@@ -321,14 +317,11 @@ Writing both names doubles every secret that travels this way, so the
 [lists of names](#lists-of-names) had to hold both before the writers did.
 
 **In the removal release the writers above still write both names**: an
-older sweep, host process, relay or kept session file may meet one of
+older sweep or kept session file may meet one of
 0.106.0 during an update. They go to the new name only in a later release.
 What the bus hands a process of its own version is new names only since
 0.106.0, since such a reader no longer reads the old ones:
 
-- the start line the session-start hook hands the host process (the token as
-  `CB_MM_BOT_TOKEN`; the kept session's id still goes as both
-  `CB_BUS_KEPT_SID` and `MM_BUS_KEPT_SID`);
 - the variables set for children (`config.put` in the MCP server,
   `mm_env_set` and `mm_emit_session_exports` in `bin/mm-agent-lib.sh`; they
   unset the old names, so none inherited is left to disagree; the export

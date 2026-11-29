@@ -24,11 +24,9 @@ before 0.5.0 are described in the git history.
   - the MCP server does not start (`config.EnvRefused`), with every refused setting in
     one message; the shell scripts exit 2, and they now also check the settings only
     the MCP server reads;
-  - the corral session-start hook gives the session no bus and names both in its
-    reason; the plugin's SessionStart hook without corral shows `The AI agent bus is off
-    in this session: <reason>. Its MCP server refuses to start until the setting is
-    fixed; tell your human.` (RT-6.34 step 4); the other hooks stay silent; the corral
-    session-stop hook still removes the bot and skips the self-update;
+  - the plugin's SessionStart hook shows `The AI agent bus is off in this session:
+    <reason>. Its MCP server refuses to start until the setting is fixed; tell your
+    human.` (RT-6.34 step 4); the other hooks stay silent;
   - the login service and `authd` refuse the start, also with the callout off, with
     exit code 2 and the reason in their JSON log (`authd`'s directory commands on
     stderr, before any request), one line per refused name; the login service also
@@ -41,20 +39,20 @@ before 0.5.0 are described in the git history.
     `MM_WORKSPACE` or `MM_CHANNEL_PUSH` alone or differing is reported and adds no
     server.
 
-  Exceptions: values the bus writes for itself (the relay's `MM_BUS_ENDPOINT`,
-  `MM_BUS_KEY`, `MM_BUS_MCP_ENDPOINT` and the other internal ones) are still read
-  under their old name alone, quietly; files the bus wrote are read under either
-  spelling, the last line winning. In a keyless sandbox an old name alone comes from a
-  host session hook before 0.103.0: the refusal there adds `(the host's session hook
-  wrote it here: it is older than 0.103.0, update the bus on the host)`. What the bus
-  hands a process of its own version goes under the new names only: the start line to
-  the host process, the children's environment, the pass lists of the self-update and
-  the release checks, the plugins' server entry. The writers of files and of the relay's
-  message (session files, endpoint files, `claude-sid.env`, the relay's session values)
-  and the sandbox's environment still write both names in this release, since an older
-  sweep, host process or session file may meet one of this release; they go to the new
-  names only in a later release. `skills/ai-agent-bus/SKILL.md` and the Claude Code and
-  Cursor adapter docs now name `CB_AGENT_BUS_ROOT`.
+  Exceptions: values the bus writes for itself (`MM_BUS_ENDPOINT`, `MM_BUS_KEY` and the
+  other internal ones) are still read under their old name alone, quietly; files the
+  bus wrote are read under either spelling, the last line winning. On a host whose
+  installed corral hooks predate 0.103.0 (nothing deletes an installed hook) the hooks
+  write old names alone into the sandbox: the session gets no bus, and the refusal names
+  both and adds `(an old corral host hook wrote it here, from a release before 0.103.0:
+  remove the mm-bus entries under preStart and postEnd in ~/.config/corral/config.yml)`.
+  What the bus hands a process of its own version goes under the new names only: the
+  children's environment, the pass list of the release record check
+  (`mm_registrar_release`), the plugins' server entry. The writers of files (session
+  files, endpoint files) still write both names in this release, since an older sweep or
+  kept session file may meet one of this release; they go to the new names only in a
+  later release. `skills/ai-agent-bus/SKILL.md` and the Claude Code and Cursor adapter
+  docs now name `CB_AGENT_BUS_ROOT`.
 
 - **corral's host process goes: plan B piece 14d, the MCP server's part** (#244, built
   on `cutover/plan-b` for the cutover release; RT-6.18 step 15, RT-6.30, RT-6.32,

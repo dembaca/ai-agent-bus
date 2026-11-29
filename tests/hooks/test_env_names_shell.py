@@ -155,11 +155,12 @@ def test_a_keyless_sandbox_refuses_old_names_and_says_the_host_wrote_them(tmp_pa
     assert r.returncode == 0 and r.stderr == ""
     r = _bash(SHOW, {marker: "tcp://127.0.0.1:1", "MM_CHAT_URL": "https://a"}, tmp_path)
     assert r.returncode == 2
-    assert ("MM_CHAT_URL is no longer read since 0.106.0; set CB_MM_CHAT_URL instead (the host's session hook"
-            " wrote it here: it is older than 0.103.0, update the bus on the host)") in r.stderr
+    assert ("MM_CHAT_URL is no longer read since 0.106.0; set CB_MM_CHAT_URL instead (an old corral host hook"
+            " wrote it here, from a release before 0.103.0: remove the mm-bus entries under preStart and"
+            " postEnd in ~/.config/corral/config.yml)") in r.stderr
     # An old name the hook never writes (an env grant, say) is refused there without that hint.
     r = _bash(SHOW, {marker: "tcp://127.0.0.1:1", "MM_LEASE_SEC": "600"}, tmp_path)
-    assert r.returncode == 2 and "session hook" not in r.stderr
+    assert r.returncode == 2 and "host hook" not in r.stderr
     assert "MM_LEASE_SEC is no longer read since 0.106.0; set CB_LEASE_SEC instead" in r.stderr
     r = _bash(SHOW, {marker: "tcp://127.0.0.1:1", "CB_MM_TEAM": "a", "MM_TEAM": "b"}, tmp_path)
     assert r.returncode == 2 and "CB_MM_TEAM, MM_TEAM are set to different values; set only CB_MM_TEAM" in r.stderr
