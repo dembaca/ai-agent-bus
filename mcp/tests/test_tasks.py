@@ -505,7 +505,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # without a bot) on top of this branch's instructions without the host process.
 # #411 (PR 414): SKILL.md names what a post with files over NATS answers (files_attached,
 # files_refused; copy_pending, copy_error: do not post again).
-_MODEL_TEXT_SHA256 = "bbd8645f99eda37de84901fe2182335ec2ba26a15dfb1a8db108796045979d22"
+_MODEL_TEXT_SHA256 = "5431eaf63b1e2524d650bf817db427c96349df3c3f2a13c87c75dff80c7229c3"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

@@ -1929,7 +1929,7 @@ async def post_message(
     not_reachable. While you hold the coordinator crown a post in your home or a
     DM starts with 👑. props: an object for whoever reads the post outside the
     bus; only keys with the CB_PROPS_PREFIX prefix (RT-6.16), any other is refused.
-    files: up to 10 file_ids from attach or the shell, uploaded to this channel (RT-6.33); in a NATS home the bridge posts them.
+    files: up to 10 file_ids from attach or the shell, uploaded to this channel (RT-6.33); over NATS the bridge posts them.
     """
     return _out("post_message", await post_as_bot(None, message, channel_id, root_id, to, kind,
                                                   channel_name=channel, props=props, files=files))
