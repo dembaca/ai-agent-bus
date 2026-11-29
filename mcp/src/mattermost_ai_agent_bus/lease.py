@@ -485,7 +485,8 @@ def nats_notes() -> list[str]:
         out.append(f"the kept state stays keyed by the bot id, not by the NATS name: {refused} "
                    "(plan B piece 2, RT-6.2 step 9)")
     if refused := session_file.tie_refused():
-        out.append(f"this session takes no earlier state over and leaves none for a later start: {refused} "
+        out.append(f"this session takes no earlier state over and leaves none for a later start, and its "
+                   f"NATS name is not kept either: {refused} "
                    "(the workspace tie without a bot, plan B piece 2, RT-6.2 step 9)")
     state = nats_state()
     if state.kind == "down":

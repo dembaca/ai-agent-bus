@@ -48,7 +48,7 @@ import os
 import re
 import threading
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 from urllib.parse import SplitResult, urlsplit
@@ -86,8 +86,41 @@ NKEY_ENV = "CB_LOGIN_NKEY"
 
 def shared_key() -> bool:
     """True when every session of this host uses one NATS key (`CB_LOGIN_NKEY=host`,
-    decision 10): the agent's name then carries the session's own part (#163)."""
-    return env(NKEY_ENV, "ephemeral").strip().lower() == "host"
+    decision 10, or its default for a session that may run without a bot): the agent's name
+    then carries the session's own part (#163)."""
+    return nkey_store() == "host"
+
+
+def botless_expected(environ: Mapping[str, str] | None = None) -> bool:
+    """Whether this session may run without a Mattermost bot, read from its settings alone,
+    before any login: no bot token handed in, and its home, every guest channel and the lobby
+    listed in CB_NATS_HOMES (the pre-filter of nobot.deferrable; the decision itself needs the
+    login and comes later, nobot.decide)."""
+    from . import compose
+
+    if env("CB_MM_BOT_TOKEN", environ=environ).strip():
+        return False
+    # CB_MM_PROJECT_CHANNEL as client.channel_list reads it (comma-separated, a leading ~
+    # dropped; the adapter is the composition root's alone, test_adapter_boundary)
+    project = (n.strip().lstrip("~").strip() for n in env("CB_MM_PROJECT_CHANNEL", environ=environ).split(","))
+    chans = [*(n for n in project if n), env("CB_MM_CHANNEL", "agents", environ=environ).strip().lstrip("~")]
+    names = [c.lower() for c in chans if c]
+    listed = compose.nats_homes_from_env(environ)
+    return bool(names) and all(c in listed for c in names)
+
+
+def nkey_store(environ: Mapping[str, str] | None = None) -> str:
+    """Where the NATS user key lives: CB_LOGIN_NKEY when set (`ephemeral` or `host`, lower
+    case; anything else is returned as given and refused by settings_from_env). Unset: `host`
+    for a session that may run without a bot (botless_expected), so a restart keeps its NATS
+    name and the state keyed by it (RT-6.34 step 7; the owner's go of 2026-11-29); `ephemeral`
+    otherwise, as before: a session with a bot keys its state by the bot."""
+    raw = env(NKEY_ENV, environ=environ).strip().lower()
+    if raw:
+        return raw
+    return "host" if botless_expected(environ) else "ephemeral"
+
+
 NKEY_STORES = ("ephemeral", "host")
 
 
@@ -232,7 +265,7 @@ def settings_from_env() -> Settings | None:
         if not issuer or not client:
             raise ConfigError("CB_LOGIN_ISSUER and CB_LOGIN_CLIENT_ID must both be set")
         check_url(issuer, "CB_LOGIN_ISSUER")
-        store = env(NKEY_ENV, "ephemeral").strip().lower()
+        store = nkey_store()
         if store not in NKEY_STORES:
             raise ConfigError(f"{NKEY_ENV} must be one of: {', '.join(NKEY_STORES)}")
     except ConfigError as exc:
