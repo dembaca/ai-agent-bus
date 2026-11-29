@@ -39,7 +39,7 @@ ln -s /ABS/PATH/ai-agent-bus/pi/mattermost-agent-bus.ts \
 
 or for one project (`.pi/extensions/`, after pi's project trust), as an `extensions`
 path in pi's settings, or for one run with `pi --extension /ABS/PATH/…/pi/mattermost-agent-bus.ts`.
-A copied file (not linked) needs `CB_AGENT_BUS_ROOT=/ABS/PATH/ai-agent-bus` (`MM_AGENT_BUS_ROOT` is still read)
+A copied file (not linked) needs `CB_AGENT_BUS_ROOT=/ABS/PATH/ai-agent-bus` (`MM_AGENT_BUS_ROOT` alone is refused since 0.106.0)
 in pi's environment. It needs no `npm install`: its only import from pi is types.
 `/reload` loads a changed file (after a `git pull` here).
 

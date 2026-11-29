@@ -165,7 +165,7 @@ async def test_trusted_humans_not_resolved_keep_a_foreign_owner_from_the_crown(
     """ADR-016, RT-6.38: MM_TRUSTED_HUMANS names alice, but the lookup resolves nobody
     (a 503, or a typo's 404): prime takes the configured names, never "none", so an older
     claim of another owner does not hold the crown."""
-    monkeypatch.setenv("MM_TRUSTED_HUMANS", "alice")
+    monkeypatch.setenv("CB_TRUSTED_HUMANS", "alice")
     w.inner.trusted = {}
     if why == "unreadable":
         async def down() -> dict[str, str]:
@@ -182,8 +182,8 @@ async def test_trusted_humans_configured_by_id_alone_keep_a_foreign_owner_from_t
         w: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-016, RT-6.38: only MM_TRUSTED_HUMAN_USER_IDS is set and nothing resolves:
     prime is in doubt, never "none", so an older claim of another owner does not hold."""
-    monkeypatch.delenv("MM_TRUSTED_HUMANS", raising=False)
-    monkeypatch.setenv("MM_TRUSTED_HUMAN_USER_IDS", HUMAN)
+    monkeypatch.delenv("CB_TRUSTED_HUMANS", raising=False)
+    monkeypatch.setenv("CB_MM_TRUSTED_HUMAN_USER_IDS", HUMAN)
     w.inner.trusted = {}
     await w.prime()
     claimant(w.fake, NAME_ME, 30, owner="alice")
@@ -372,7 +372,7 @@ async def test_who_names_the_bot_linked_to_the_nats_holder(w: World) -> None:
 
 async def test_take_is_taken_for_the_holder_and_pending_for_everyone_else(
         w: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("MM_BOT_USER_ID", BOT)  # the crown log's file (RT-6.6 step 11)
+    monkeypatch.setenv("CB_MM_BOT_USER_ID", BOT)  # the crown log's file (RT-6.6 step 11)
     await _two(w, me_first=False)
     out = await lease.command(w.port, "take")  # type: ignore[arg-type]
     assert out.startswith("pending: @agent-a holds the crown over NATS") and "cannot be overtaken" in out
@@ -547,7 +547,7 @@ async def test_a_holder_whose_post_gets_no_receipt_yields_within_the_wait_plus_a
     from mattermost_ai_agent_bus.client import post_of
     now = [time.time()]
     monkeypatch.setattr(receipt, "time", SimpleNamespace(time=lambda: now[0]))
-    monkeypatch.delenv("MM_ACK_WAIT_SEC", raising=False)
+    monkeypatch.delenv("CB_ACK_WAIT_SEC", raising=False)
     receipt.reset()
     await _two(w, me_first=True)
     await w.tick()
@@ -695,8 +695,8 @@ async def test_the_holder_yields_within_the_wait_plus_one_crown_beat_through_the
     from mattermost_ai_agent_bus.client import post_of
     now = [time.time()]
     monkeypatch.setattr(receipt, "time", SimpleNamespace(time=lambda: now[0]))
-    monkeypatch.delenv("MM_ACK_WAIT_SEC", raising=False)
-    monkeypatch.setenv("MM_CROWN_BEAT_SEC", "15")
+    monkeypatch.delenv("CB_ACK_WAIT_SEC", raising=False)
+    monkeypatch.setenv("CB_CROWN_BEAT_SEC", "15")
     receipt.reset()
     await _two(w, me_first=True)
     await w.tick()
@@ -799,22 +799,22 @@ async def test_a_fatal_port_is_the_same_as_none(w: World, caplog: pytest.LogCapt
 
 async def test_compose_registers_a_home_it_could_not_build_a_port_for(
         monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    monkeypatch.setenv("MM_CHAT_URL", "https://chat.example")
-    monkeypatch.setenv("MM_CHANNEL", "agents")
-    monkeypatch.setenv("MM_NATS_HOMES", "agents")
-    monkeypatch.setenv("MM_NATS_URL", "tls://nats.example:4222")  # no login
+    monkeypatch.setenv("CB_MM_CHAT_URL", "https://chat.example")
+    monkeypatch.setenv("CB_MM_CHANNEL", "agents")
+    monkeypatch.setenv("CB_NATS_HOMES", "agents")
+    monkeypatch.setenv("CB_NATS_URL", "tls://nats.example:4222")  # no login
     with caplog.at_level(logging.ERROR):
         client = compose.client_from_env()
     assert compose.nats_port_of(client) is None
     assert lease.is_nats_home("agents") and lease.nats_state().kind == "down"
     assert lease.crown_hint("agents") == "crown over NATS not reachable"
-    monkeypatch.setenv("MM_LOGIN_ISSUER", "https://kc.example/realms/x")
-    monkeypatch.setenv("MM_LOGIN_CLIENT_ID", "bus")
+    monkeypatch.setenv("CB_LOGIN_ISSUER", "https://kc.example/realms/x")
+    monkeypatch.setenv("CB_LOGIN_CLIENT_ID", "bus")
     client = compose.client_from_env()
     port = compose.nats_port_of(client)
     assert isinstance(port, NatsPort) and lease.is_nats_home("agents")
     assert lease.nats_state().kind == "unknown"  # a port that is not up yet: not readable, not down
-    monkeypatch.delenv("MM_NATS_HOMES")
+    monkeypatch.delenv("CB_NATS_HOMES")
     compose.client_from_env()
     assert not lease.is_nats_home("agents")
 
@@ -952,7 +952,7 @@ async def test_a_silent_holder_in_its_last_lease_does_not_yield_over_a_missing_r
     from mattermost_ai_agent_bus.client import post_of
     now = [time.time()]
     monkeypatch.setattr(receipt, "time", SimpleNamespace(time=lambda: now[0]))
-    monkeypatch.delenv("MM_ACK_WAIT_SEC", raising=False)
+    monkeypatch.delenv("CB_ACK_WAIT_SEC", raising=False)
     receipt.reset()
     await _two(w, me_first=True)
     await w.tick()

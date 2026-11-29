@@ -125,7 +125,7 @@ def host_state_dir() -> Path:
 # The workspace the client named in roots/list, when the environment names none.
 _roots_dir: str | None = None
 # Where the workspace may come from, before roots and cwd (RT-6.17 step 2).
-# Read through config.env, which takes MM_WORKSPACE for CB_WORKSPACE (docs/env-names.md).
+# Read through config.env, which refuses MM_WORKSPACE set alone since 0.106.0 (docs/env-names.md).
 WORKSPACE_VARS = ("CLAUDE_PROJECT_DIR", "CB_WORKSPACE")
 
 

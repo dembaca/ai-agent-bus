@@ -103,7 +103,7 @@ def test_a_keyed_run_pins_its_keys_for_later_runs(run, tmp_path, keys):
     assert keys_in(f) == [body(keys["stranger"])]
     again = install(run, tmp_path, dest, f"v{third}", pub(keys["stranger"]))
     assert again.code == 0 and "Pinned" not in again.stdout and "Replaced" not in again.stdout
-    alone = run(INSTALL, "--replace-signers", MM_BUS_HOST_DIR=str(dest))
+    alone = run(INSTALL, "--replace-signers", CB_BUS_HOST_DIR=str(dest))
     assert alone.code != 0 and "--replace-signers goes with --release" in alone.stderr
 
 
@@ -113,16 +113,16 @@ def test_forget_signers_removes_the_pinned_keys(run, tmp_path, keys):
     WARNING; it takes no other option and removes no symlink."""
     dest = tmp_path / "host" / "current"
     f = pin(tmp_path, keys["owner"])
-    r = run(INSTALL, "--forget-signers", MM_BUS_HOST_DIR=str(dest), MM_RELEASE_SIGNERS=None)
+    r = run(INSTALL, "--forget-signers", CB_BUS_HOST_DIR=str(dest), CB_RELEASE_SIGNERS=None)
     assert r.code == 0, r.stderr
     assert not f.exists() and f"Forgot the release keys pinned in {f}" in r.stdout
-    assert "No release keys pinned" in run(INSTALL, "--forget-signers", MM_BUS_HOST_DIR=str(dest)).stdout
-    bad = run(INSTALL, "--forget-signers", "--rollback", MM_BUS_HOST_DIR=str(dest))
+    assert "No release keys pinned" in run(INSTALL, "--forget-signers", CB_BUS_HOST_DIR=str(dest)).stdout
+    bad = run(INSTALL, "--forget-signers", "--rollback", CB_BUS_HOST_DIR=str(dest))
     assert bad.code != 0 and "--forget-signers takes no other option" in bad.stderr
     target = tmp_path / "elsewhere"
     target.write_text(body(keys["owner"]) + "\n")
     f.symlink_to(target)
-    r = run(INSTALL, "--forget-signers", MM_BUS_HOST_DIR=str(dest))
+    r = run(INSTALL, "--forget-signers", CB_BUS_HOST_DIR=str(dest))
     assert r.code != 0 and "is a symlink or no regular file; refused, nothing removed" in r.stderr
     assert f.is_symlink() and target.exists()
     f.unlink()
@@ -224,7 +224,7 @@ def test_release_and_rollback_refuse_a_withdrawn_version(run, tmp_path, host):
     assert r.code == 0, r.stderr
     assert "90.0.1 is withdrawn (by the CHANGELOG of v90.1.0" in r.stderr and "--withdrawn-ok" in r.stderr
     assert os.readlink(host) == "releases/90.0.1"
-    rb = dict(MM_BUS_HOST_DIR=str(host), **uv(tmp_path))
+    rb = dict(CB_BUS_HOST_DIR=str(host), **uv(tmp_path))
     before, names = os.readlink(host), releases(host)
     # previous is the -dev build of VERSION from the clone, withdrawn as well.
     unchanged(run(INSTALL, "--rollback", **rb), host, before, names, f"{VERSION} is withdrawn")
@@ -265,7 +265,7 @@ def test_a_redirected_state_home_neither_downgrades_nor_empties_the_list(run, tm
     sign(origin, "v90.0.2", keys["owner"])
     unchanged(install(run, tmp_path, host, "v90.0.2", None, XDG_STATE_HOME=str(moved)), host, before, names,
               "90.0.2 is withdrawn")
-    r = run(INSTALL, "--forget-signers", MM_BUS_HOST_DIR=str(host), XDG_STATE_HOME=str(moved))
+    r = run(INSTALL, "--forget-signers", CB_BUS_HOST_DIR=str(host), XDG_STATE_HOME=str(moved))
     assert r.code == 0 and not f.exists() and f"Forgot the release keys pinned in {f}" in r.stdout
 
 

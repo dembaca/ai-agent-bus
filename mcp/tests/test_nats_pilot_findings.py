@@ -80,9 +80,9 @@ async def test_post_message_to_a_person_refuses_and_says_why(chat):  # noqa: F81
 
 
 def test_the_instructions_say_a_home_over_nats_is_not_seen_in_mattermost(monkeypatch):
-    monkeypatch.delenv("MM_NATS_HOMES", raising=False)
+    monkeypatch.delenv("CB_NATS_HOMES", raising=False)
     assert "runs over NATS" not in server._instructions()
-    monkeypatch.setenv("MM_NATS_HOMES", "home")
+    monkeypatch.setenv("CB_NATS_HOMES", "home")
     text = server._instructions()
     # the instructions are made before the NATS side is built: they point at over_nats,
     # which says whether the home really runs over NATS, and claim nothing themselves
