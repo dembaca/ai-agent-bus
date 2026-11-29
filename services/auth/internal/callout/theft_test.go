@@ -145,6 +145,116 @@ type failingNoticer struct{}
 
 func (failingNoticer) Notice(context.Context, string, []byte) error { return errors.New("no stream") }
 
+// slowStore keeps as stubStore does, a while after it was asked: concurrent
+// callouts meet inside the write.
+type slowStore struct{ stubStore }
+
+func (s *slowStore) Add(ctx context.Context, anchor, kind, verdict, agent string, at time.Time) (string, error) {
+	time.Sleep(20 * time.Millisecond)
+	return s.stubStore.Add(ctx, anchor, kind, verdict, agent, at)
+}
+
+// flaky fails its first writes, then passes them on.
+type flaky struct {
+	mu    sync.Mutex
+	fails int
+}
+
+func (f *flaky) fail() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fails--
+	return f.fails >= 0
+}
+
+type flakyStore struct {
+	flaky
+	stubStore
+}
+
+func (s *flakyStore) Add(ctx context.Context, anchor, kind, verdict, agent string, at time.Time) (string, error) {
+	if s.fail() {
+		return "", errors.New("bucket unavailable")
+	}
+	return s.stubStore.Add(ctx, anchor, kind, verdict, agent, at)
+}
+
+type flakyNoticer struct {
+	flaky
+	stubNoticer
+}
+
+func (n *flakyNoticer) Notice(ctx context.Context, subject string, body []byte) error {
+	if n.fail() {
+		return errors.New("no stream")
+	}
+	return n.stubNoticer.Notice(ctx, subject, body)
+}
+
+// RT-6.34, the review of #386: concurrent callouts of one copied session
+// write one record and publish one notice: each mark is claimed before its
+// write, not after it.
+func TestConcurrentCalloutsKeepOneNotice(t *testing.T) {
+	st := &slowStore{}
+	n := &stubNoticer{}
+	s := &Service{cfg: Config{}.WithDefaults(), log: slog.New(slog.DiscardHandler)}
+	s.SetWatcher(&stubWatch{host: theft.Same, session: theft.Copied})
+	s.SetNoticer(n)
+	s.SetNoticeStore(st)
+	now := time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)
+	w := s.watchTheft("UAHOST", "sess-1", "203.0.113.7:1")
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			s.publishNotices(context.Background(), w, "bob", "agent-abc", "UAHOST", "sess-1", now)
+		}()
+	}
+	close(start)
+	wg.Wait()
+	st.mu.Lock()
+	kept := len(st.adds)
+	st.mu.Unlock()
+	n.mu.Lock()
+	told := len(n.subjects)
+	n.mu.Unlock()
+	if kept != 1 || told != 1 {
+		t.Fatalf("16 concurrent callouts kept %d records and published %d notices, want 1 and 1", kept, told)
+	}
+}
+
+// RT-6.34, the review of #386: a write that failed is tried again at the next
+// occasion, not 30 minutes later, and only that one: the record the bucket
+// refused once is kept at the next retry without a second notice on
+// PRESENCE, and a notice PRESENCE refused is published again without a
+// second record.
+func TestAFailedWriteIsTriedAgainAtTheNextOccasion(t *testing.T) {
+	now := time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name        string
+		storeFails  int
+		noticeFails int
+	}{{"the bucket", 1, 0}, {"PRESENCE", 0, 1}} {
+		st := &flakyStore{flaky: flaky{fails: c.storeFails}}
+		n := &flakyNoticer{flaky: flaky{fails: c.noticeFails}}
+		s := &Service{cfg: Config{}.WithDefaults(), log: slog.New(slog.DiscardHandler)}
+		s.SetWatcher(&stubWatch{host: theft.Same, session: theft.Copied})
+		s.SetNoticer(n)
+		s.SetNoticeStore(st)
+		w := s.watchTheft("UAHOST", "sess-1", "203.0.113.7:1")
+		for i := range 3 {
+			s.publishNotices(context.Background(), w, "bob", "agent-abc", "UAHOST", "sess-1", now.Add(time.Duration(i)*time.Minute))
+		}
+		if len(st.adds) != 1 || len(n.subjects) != 1 {
+			t.Errorf("%s failed once: %d records and %d notices after three retries, want 1 and 1",
+				c.name, len(st.adds), len(n.subjects))
+		}
+	}
+}
+
 // RT-6.34, issue #373: each notice is kept for the console too, under the
 // owner's anchor in its plain form, both verdicts, with the same cooldown; a
 // failed publish on PRESENCE still keeps it.

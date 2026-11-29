@@ -428,8 +428,15 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	defer stop()
 	// The owners' "Seen" on their notices (RT-6.34): taken on
 	// notice.confirm.*.*, checked against the record of the sender's own
-	// anchor, never answered.
-	if err := kept.Serve(runCtx, jsnc); err != nil {
+	// anchor, never answered. On a connection of its own (the JetStream user,
+	// whose right that subscribe is): a flood of confirmations queues there,
+	// never beside every login's consumers on authd-js.
+	confirmnc, err := connect(s.JSURL, "authd-notices", jsUser)
+	if err != nil {
+		return fmt.Errorf("NATS (notices): %w", err)
+	}
+	defer confirmnc.Close()
+	if err := kept.Serve(runCtx, confirmnc); err != nil {
 		return err
 	}
 	// The trust index's sweep runs beside the logins, never inside one; it

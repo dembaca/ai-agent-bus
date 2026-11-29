@@ -1,7 +1,8 @@
 # The operator console's browser app, "Choirbus" (ADR-015 pilot)
 
 The browser app of the operator console ([ADR-015](../../docs/arc42/09-architecture-decisions.md)),
-built as a **read-only pilot**: React with TypeScript on Vite, as
+built as a **pilot that reads, with one write** (the owner's "Seen" on a
+warning about their own login key): React with TypeScript on Vite, as
 [`site/`](../../site) already is. It runs against a mock of the console API in
 development and against the console server ([`../server`](../server)) in its
 image.
@@ -16,13 +17,16 @@ image.
 - **Read-only, answering disabled** (ADR-015 stage 1, addition of 2026-11-28,
   #285): nothing posts but the owner's "Seen" on their own theft notice
   (RT-6.34, the addition of 2026-11-29, #373): a copied notice stays on the
-  Asks page as "unconfirmed" until then or 30 days, a moved one for its day;
-  "Seen" (`POST /v1/notices/confirm`) takes it off in every browser of that
-  owner, and nothing about it is kept in the browser. The Asks view lists the asks, a click unfolds a row
+  Asks page, under its heading, as "unconfirmed" (the danger style) until then
+  or 30 days, a moved one for its day; every other page shows a one-line
+  banner above its content that leads there, and the Asks number in the top
+  bar counts it; "Seen" (`POST /v1/notices/confirm`) takes it off in every
+  browser of that owner, and nothing about it is kept in the browser. The Asks view lists the asks, a click unfolds a row
   (the answer box, "Chat with agent"), the thread opens as a drawer with its
   posts. The answer buttons and the drawer's reply field are visibly disabled
   ("answer in the chat for now"); no write endpoint, publish right or answer
-  binding exists before the human security review. The red count of replies by
+  binding for asks exists: the human review of the console is done
+  (2026-11-29), and answering comes with its own build (#285). The red count of replies by
   others (never the ask's own post or the operator's own) uses the read position
   per person and ask, kept in this browser's
   `localStorage` (`src/reads.ts`), since the server has no per-person store. The unfolded ask shows

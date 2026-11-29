@@ -8,7 +8,10 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -200,6 +203,76 @@ func TestAnOperatorsCredentialReadsOnlyAndLivesFifteenMinutes(t *testing.T) {
 		!slices.Equal(p.Sub.Allow, natsjwt.StringList{"deliver.person." + login + ".>"}) || len(p.Sub.Deny) != 0 || p.Resp != nil {
 		t.Fatalf("permissions %+v", p)
 	}
+	// RISK-12: its one publish is a confirmation, so that is all it may send
+	if uc.Limits.Payload != notices.MaxRequest || uc.Limits.Subs != maxPersonSubs {
+		t.Fatalf("limits %+v", uc.Limits)
+	}
+}
+
+// RISK-12, the review of #386: through the real server, a person's login
+// publishes at most notices.MaxRequest bytes — more closes the login before
+// the service sees it — while what is delivered to it may be larger: the
+// limit is on its publishes only.
+func TestAnOperatorPublishesOnlySmallConfirmations(t *testing.T) {
+	c, _ := personLab(t)
+	key := newHost()
+	pub, _ := key.PublicKey()
+	// the socket under the client: a captured console server need not keep to
+	// its client library's check, so the server's own is tried below it
+	d := &rawDialer{}
+	nc, err := nats.Connect(c.url, nats.Nkey(pub, key.Sign), nats.Token(c.consoleToken("ann", nil)),
+		nats.SetCustomDialer(d), nats.MaxReconnects(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	a := &agent{name: "person-ann~k", nc: nc, errs: make(chan error, 16)}
+	login := loginToken(key)
+	if nc.MaxPayload() != notices.MaxRequest {
+		t.Fatalf("the server told the login a payload limit of %d, want %d", nc.MaxPayload(), notices.MaxRequest)
+	}
+	got := c.listen(a, "deliver.person."+login+".presence")
+	big := []byte(`{"v":1,"pad":"` + strings.Repeat("x", 2048) + `"}`) // within PRESENCE's 4096
+	if err := c.nc.Publish("presence.alice.agent-x", big); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(3 * time.Second)
+	for delivered := false; !delivered; {
+		select {
+		case m := <-got:
+			delivered = m.Subject == "presence.alice.agent-x" && len(m.Data) == len(big)
+		case <-deadline:
+			t.Fatal("a presence larger than the publish limit was not delivered")
+		}
+	}
+	over := []byte(`{"v":1,"key":"` + strings.Repeat("z", notices.MaxRequest) + `"}`)
+	subject := notices.ConfirmSubject("ann~k", login)
+	if err := nc.Publish(subject, over); !errors.Is(err, nats.ErrMaxPayload) {
+		t.Fatalf("the client sent %d bytes: %v", len(over), err)
+	}
+	if err := nc.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.conn.Write([]byte("PUB " + subject + " " + strconv.Itoa(len(over)) + "\r\n" + string(over) + "\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the login closed for its payload", nc.IsClosed)
+	if err := nc.LastError(); err == nil || !strings.Contains(strings.ToLower(err.Error()), "maximum payload") {
+		t.Fatalf("closed with %v", err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := c.kept.Refused(); n != 0 {
+		t.Fatalf("the service saw %d confirmations", n)
+	}
+}
+
+// rawDialer keeps the client's socket for a test to write to.
+type rawDialer struct{ conn net.Conn }
+
+func (d *rawDialer) Dial(network, address string) (net.Conn, error) {
+	c, err := net.Dial(network, address)
+	d.conn = c
+	return c, err
 }
 
 // Through the real server: the login's two consumers deliver presence, ask

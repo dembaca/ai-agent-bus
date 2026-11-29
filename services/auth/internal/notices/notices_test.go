@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -120,6 +121,100 @@ func TestTheBucketIsSafe(t *testing.T) {
 	}
 	if _, err := Open(ctx5(t), js2, nil); !errors.Is(err, ErrUnsafeBucket) {
 		t.Fatalf("an unsafe bucket opened: %v", err)
+	}
+
+	// A shorter age loses open copied notices before their 30 days: the start
+	// stops, saying why.
+	_, js3 := jsServer(t)
+	short := Config()
+	short.TTL = time.Hour
+	if _, err := js3.CreateKeyValue(ctx5(t), short); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(ctx5(t), js3, nil); !errors.Is(err, ErrUnsafeBucket) || !strings.Contains(err.Error(), "max_age is not 720h0m0s") {
+		t.Fatalf("a bucket of an hour's age opened: %v", err)
+	}
+
+	// What the service relies on, each alone: the age of 30 days exactly,
+	// discard new (a full bucket refuses the new record, never drops an open
+	// one) and direct get (the service's one read right on the records).
+	good := st.CachedInfo()
+	if err := checkBucket(good); err != nil {
+		t.Fatalf("the bucket made here: %v", err)
+	}
+	for want, edit := range map[string]func(*jetstream.StreamConfig){
+		"max_age is not":      func(c *jetstream.StreamConfig) { c.MaxAge = 2 * CopiedLife },
+		"discard is not new":  func(c *jetstream.StreamConfig) { c.Discard = jetstream.DiscardOld },
+		"allow_direct is off": func(c *jetstream.StreamConfig) { c.AllowDirect = false },
+	} {
+		info := *good
+		edit(&info.Config)
+		if err := checkBucket(&info); !errors.Is(err, ErrUnsafeBucket) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", want, err)
+		}
+	}
+}
+
+// RT-6.34, the review of #386: at the cap the open moved reports go before
+// any open copied notice, so a thief who keeps logging in from fresh networks
+// cannot push the copy out with moves that lapse a day later.
+func TestMovedReportsNeverPushOutACopiedNotice(t *testing.T) {
+	s, _, _, logs := open(t)
+	at := time.Unix(1764061800, 0)
+	copiedKey, err := s.Add(ctx5(t), "ann", "host_key", "copied", "agent-a", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen, err := s.Add(ctx5(t), "ann", "session", "copied", "agent-a", at.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Confirm(ctx5(t), "ann", login, seen, at.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var moves []string
+	for i := range PerAnchor + 20 {
+		k, err := s.Add(ctx5(t), "ann", "session", "moved", "agent-a", at.Add(time.Duration(i+1)*time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		moves = append(moves, k)
+	}
+	if r, _, ok := record(t, s, "ann", copiedKey); !ok || r.State != StateOpen {
+		t.Fatalf("the open copied notice went under a flood of moves: %+v %v", r, ok)
+	}
+	if _, _, ok := record(t, s, "ann", seen); ok {
+		t.Fatal("the confirmed record outlived open ones")
+	}
+	kept := 0
+	for i, k := range moves {
+		if _, _, ok := record(t, s, "ann", k); ok {
+			kept++
+		} else if i >= len(moves)-(PerAnchor-1) {
+			t.Fatalf("a newer move (%d) went before an older one", i)
+		}
+	}
+	if kept != PerAnchor-1 {
+		t.Fatalf("%d moves kept, want %d beside the copy", kept, PerAnchor-1)
+	}
+	if strings.Contains(logs.String(), "copied=true") {
+		t.Fatalf("a copied notice was dropped: %s", logs.String())
+	}
+}
+
+// RT-6.34, the review of #386: an Add waiting for another Add of this process
+// (the cap's lock) gives up with its context.
+func TestAnAddWaitingForTheCapGivesUpWithItsContext(t *testing.T) {
+	s, _, _, _ := open(t)
+	s.add <- struct{}{} // another Add holds the cap
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := s.Add(ctx, "ann", "session", "copied", "", time.Now()); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a waiting Add: %v", err)
+	}
+	<-s.add
+	if _, err := s.Add(ctx5(t), "ann", "session", "copied", "", time.Now()); err != nil {
+		t.Fatalf("once free: %v", err)
 	}
 }
 
@@ -336,10 +431,53 @@ func TestConfirmationsAreRateLimited(t *testing.T) {
 	}
 	waitFor(t, func() bool { return s.Refused() == int64(ConfirmBurst+5) }, "all refused")
 	s.lmu.Lock()
-	l := s.limiters["ann"]
+	o := s.owners["ann"]
 	s.lmu.Unlock()
-	if l == nil || l.Tokens() >= 1 {
+	if o == nil || o.rate.TokensAt(s.Now()) >= 1 {
 		t.Fatal("the owner's rate was not spent")
+	}
+}
+
+// RT-6.34, the review of #386: a flood over one owner's rate is counted in
+// full but logged once per owner in RateLogEvery, the next line saying how
+// many went unlogged; another owner's refusals are logged on their own.
+func TestRateRefusalsAreLoggedOncePerInterval(t *testing.T) {
+	s, nc, _, logs := open(t)
+	var mu sync.Mutex
+	at := time.Now()
+	s.Now = func() time.Time { mu.Lock(); defer mu.Unlock(); return at }
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	if err := s.Serve(ctx, nc); err != nil {
+		t.Fatal(err)
+	}
+	send := func(tok string, n int) {
+		t.Helper()
+		for range n {
+			if err := nc.Publish(ConfirmSubject(tok, login), []byte(`{"v":1,"key":"zzzzzzzzzzzzzzzz"}`)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	rateLines := func() int { return strings.Count(logs.String(), "reason=rate") }
+	const flood = 200
+	send("ann", ConfirmBurst+flood)
+	waitFor(t, func() bool { return s.Refused() == int64(ConfirmBurst+flood) }, "the flood counted")
+	if got := rateLines(); got != 1 {
+		t.Fatalf("%d lines for a flood of %d over the rate, want 1", got, flood)
+	}
+	send("bob", ConfirmBurst+1)
+	waitFor(t, func() bool { return s.Refused() == int64(2*ConfirmBurst+flood+1) }, "bob's counted")
+	if got := rateLines(); got != 2 {
+		t.Fatalf("%d rate lines after another owner's, want 2", got)
+	}
+	mu.Lock()
+	at = at.Add(RateLogEvery)
+	mu.Unlock()
+	send("ann", ConfirmBurst+1)
+	waitFor(t, func() bool { return s.Refused() == int64(3*ConfirmBurst+flood+2) }, "the next interval counted")
+	if got := rateLines(); got != 3 || !strings.Contains(logs.String(), "unlogged="+strconv.Itoa(flood-1)) {
+		t.Fatalf("%d rate lines, want 3 with unlogged=%d: %s", got, flood-1, logs.String())
 	}
 }
 

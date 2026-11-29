@@ -233,7 +233,12 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	uc.Expires = now.Add(Lifetime).Unix()
 	uc.Permissions = personPermissions(tok, login)
 	uc.Limits.Subs = maxPersonSubs
-	uc.Limits.Payload = maxPayload
+	// Its one publish is a confirmation of at most notices.MaxRequest bytes, so
+	// that is its payload limit: the server closes a login that publishes more,
+	// and a captured console server floods the login service with small,
+	// rate-limited requests at most (RISK-12). NATS checks this limit on what
+	// the client publishes only, never on what is delivered to it.
+	uc.Limits.Payload = notices.MaxRequest
 	uc.AllowedConnectionTypes.Add(jwt.ConnectionTypeStandard)
 	uc.Tags.Add("person")
 	vr := jwt.CreateValidationResults()

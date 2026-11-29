@@ -205,6 +205,13 @@ async def test_every_v1_route_answers_401_without_a_session() -> None:
             assert status == 401, path
             assert headers.get("cache-control") == "no-store", path
             assert "nosniff" in headers.get("x-content-type-options", ""), path
+        # RT-6.34, the console's one write: from the page's own Origin, a well-formed
+        # key, but no session (none, or a cookie the server never issued): 401
+        for cookie in (None, "choirbus_session=forged"):
+            status, headers, _b = await get(c, "/v1/notices/confirm?id=k3x9q2m4n5p6r7s8", cookie=cookie,
+                                            origin="http://127.0.0.1:8747", method="POST")
+            assert status == 401, cookie
+            assert headers.get("cache-control") == "no-store", cookie
         status, _h, _b = await get(c, "/")
         assert status == 303  # the browser app goes to the login first
     finally:

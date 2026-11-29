@@ -16,18 +16,28 @@ before 0.5.0 are described in the git history.
   `BUS_NOTICES`, which only it writes (no session id, host key or network in it):
   a copied notice stays "unconfirmed" until its owner presses **Seen** or 30 days
   pass; a moved one is a report and lives a day without a confirmation; at most
-  64 per owner. "Seen" is the console's one write to the bus: the console server
+  64 per owner, open moved ones dropped before an open copied one, so a stream of
+  moves cannot push out the copy. In the console the notice shows on every page:
+  the Asks page lists it under its heading with **Seen**, every other page shows
+  a one-line banner that leads there, and the Asks number in the top bar counts
+  it. "Seen" is the console's one write to the bus: the console server
   (`POST /v1/notices/confirm?id=`, the page's own Origin only, an open notice of
   the operator's own anchor, else 404 and nothing sent) publishes
   `{"v":1,"key":…}` on `notice.confirm.<anchor>.<login>`, the one subject the
-  person's credential now allows; the login service checks the subject, the
+  person's credential now allows, at most 128 bytes (its payload limit: a larger
+  publish closes that login); the login service takes it on a NATS connection of
+  its own (`authd-notices`, as its JetStream user), checks the subject, the
   owner's rate, the body and the record under that anchor alone, writes it
   confirmed against the revision it read and answers nothing (a refusal is
-  logged and counted). Each console login reads its own anchor's records through
-  a third consumer, so a notice seen in one browser is gone in every browser of
+  counted and logged, one over the rate at most once a minute per owner). The
+  rate, the cap and that log hold per login service process. Each console login
+  reads its own anchor's records through a third consumer, so a notice seen in
+  one browser is gone in every browser of
   that owner, on every console server and after a restart. The per-browser
   dismiss and its `localStorage` are gone; the agents' terminal line and DM are
-  unchanged. No configured subject prefix may be `notice`.
+  unchanged. No configured subject prefix may be `notice`. Notices still on
+  PRESENCE at the upgrade are not carried into the bucket: the console shows
+  only those noticed after it.
   **New rights:** a person's credential publishes exactly
   `notice.confirm.<anchor>.<login>` (an allow list in place of its `deny ">"`,
   issued by the login service, no server setting); the login service's
@@ -38,7 +48,8 @@ before 0.5.0 are described in the git history.
   beside `_INBOX.>` (`services/auth/nats-server.example.conf`).
   **Before the release:** the NATS server grants the login service's JetStream
   user these rights before the new login service starts (without them it stops
-  at the start on the bucket), and the login service and the console server go
+  at the start on the bucket, as it does on a bucket whose age is not 30 days, or
+  without discard new or direct get), and the login service and the console server go
   on the same release: an older console server reads no notice from the bucket,
   and an older login service keeps none.
 

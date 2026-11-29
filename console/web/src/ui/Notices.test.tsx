@@ -2,11 +2,15 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { TheftNotice } from "../api/types"
 import { httpApi } from "../api/http"
-import { noticeText, Notices } from "./Notices"
+import { mockApi } from "../api/mock"
+import { Asks } from "./Asks"
+import { NoticeBanner, noticeText, Notices } from "./Notices"
+import { badgeTitle, TopBar } from "./TopBar"
 
 // RT-6.34, the ADR-015 addition of 2026-11-29 "a theft notice stays until its owner confirms
-// it": the entry on the Asks page with its "Seen" button; a copied one stays unconfirmed past the
-// old 24 h + 24 h, a moved one goes after its day; nothing is kept in the browser.
+// it": the entry on the Asks page, under its heading, with its "Seen" button; a banner on every
+// other page and the Asks number in the top bar; a copied one stays unconfirmed past the old
+// 24 h + 24 h, a moved one goes after its day; nothing is kept in the browser.
 
 const NOW = 1_764_061_800_000
 const HOUR = 3_600_000
@@ -28,6 +32,9 @@ describe("the theft notice (RT-6.34)", () => {
     expect(html).toContain("unconfirmed")
     expect(html).not.toContain("dismiss")
     expect(html).not.toContain("expired")
+    // a warning, never the green of an open ask
+    expect(html).toMatch(/<span class="chip chip--danger"[^>]*>unconfirmed<\/span>/)
+    expect(html).not.toContain("chip--open")
     expect(noticeText({ ...base, kind: "host_key" })).toContain("Rotate the host key")
     expect(noticeText({ ...base, verdict: "moved" })).toContain("Nothing is refused")
   })
@@ -43,8 +50,49 @@ describe("the theft notice (RT-6.34)", () => {
     const moved: TheftNotice = { ...base, verdict: "moved", exp: base.at + 24 * HOUR }
     const html = renderToStaticMarkup(<Notices notices={[moved]} onSeen={noSeen} nowMs={NOW} />)
     expect(html).toContain("until ")
+    expect(html).toContain("Your login key was used from another network: agent-b")
     expect(html).not.toContain("unconfirmed")
+    expect(html).not.toContain("chip--open")
     expect(renderToStaticMarkup(<Notices notices={[moved]} onSeen={noSeen} nowMs={moved.exp} />)).toBe("")
+  })
+
+  it("sits under the Asks heading, above the asks", () => {
+    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[]} onThread={() => {}}
+      notices={<Notices notices={[base]} onSeen={noSeen} nowMs={NOW} />} />)
+    const heading = html.indexOf("<h1>Asks</h1>")
+    const warning = html.indexOf('aria-label="Login warnings"')
+    expect(heading).toBeGreaterThanOrEqual(0)
+    expect(warning).toBeGreaterThan(heading)
+    expect(warning).toBeLessThan(html.indexOf('aria-label="Asks"'))
+  })
+
+  it("shows on every other page as a banner that leads to Asks, until its life ends", () => {
+    let shown = 0
+    const html = renderToStaticMarkup(<NoticeBanner notices={[base]} onShow={() => { shown++ }} nowMs={NOW} />)
+    expect(html).toContain('role="alert"')
+    expect(html).toContain("Your login key was copied: agent-b.")
+    expect(html).toContain(">Show on Asks</button>")
+    expect(html).not.toContain("dismiss")  // only Seen ends it
+    expect(shown).toBe(0)
+    const two = renderToStaticMarkup(<NoticeBanner notices={[base, { ...base, id: "m", verdict: "moved" }]}
+      onShow={() => {}} nowMs={NOW} />)
+    expect(two).toContain("2 warnings about your login key, 1 of them copied.")
+    expect(renderToStaticMarkup(<NoticeBanner notices={[]} onShow={() => {}} nowMs={NOW} />)).toBe("")
+    expect(renderToStaticMarkup(<NoticeBanner notices={[base]} onShow={() => {}} nowMs={base.exp} />)).toBe("")
+  })
+
+  it("is counted in the Asks number, marked as the operator's", () => {
+    const html = renderToStaticMarkup(
+      <TopBar view="agents" setView={() => {}} openAsks={3} forMe={0} warnings={1} conn="live"
+        operator="dembaca" theme="light" onToggleTheme={() => {}} />)
+    expect(html).toMatch(/class="topbar__badge topbar__badge--for-me"[^>]*>4<\/span>/)
+    expect(badgeTitle(3, 0, 1)).toBe("3 open; 1 warning about your login key")
+    expect(badgeTitle(3, 1, 2)).toBe("3 open, 1 for you; 2 warnings about your login key")
+    expect(badgeTitle(3, 0, 0)).toBe("3 open")
+    const none = renderToStaticMarkup(
+      <TopBar view="agents" setView={() => {}} openAsks={3} forMe={0} conn="live"
+        operator="dembaca" theme="light" onToggleTheme={() => {}} />)
+    expect(none).toMatch(/class="topbar__badge"[^>]*>3<\/span>/)
   })
 
   it("keeps nothing in the browser", () => {

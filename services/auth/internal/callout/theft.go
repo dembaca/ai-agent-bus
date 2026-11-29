@@ -180,12 +180,12 @@ func (s *Service) publishNotices(ctx context.Context, w watch, anchor, agent, nk
 		verdict := one.v.String()
 		// One notice per id and verdict in a block's time: a refused session's
 		// every retry says "copied" again, and the owner must not get a DM per
-		// retry (RT-6.34). A copy after a move is its own notice.
-		if !s.noticeDue(one.kind+"|"+one.id+"|"+verdict, now) {
-			continue
-		}
-		told := false
-		if n != nil {
+		// retry (RT-6.34). A copy after a move is its own notice. The PRESENCE
+		// publish and the console's record each claim a mark of their own
+		// before they write, so of concurrent callouts only one writes, and
+		// give it back when the write fails, so the next occasion tries again.
+		id := one.kind + "|" + one.id + "|" + verdict
+		if n != nil && s.claimNotice("told|"+id, now) {
 			body, err := json.Marshal(Notice{V: 1, Kind: one.kind, Verdict: verdict, SID: one.id,
 				Network: w.network, Agent: agent, Iat: now.Unix(), Exp: now.Add(NoticeLifetime).Unix()})
 			if err == nil {
@@ -194,23 +194,18 @@ func (s *Service) publishNotices(ctx context.Context, w watch, anchor, agent, nk
 				cancel()
 			}
 			if err != nil {
+				s.releaseNotice("told|"+id, now)
 				s.log.Warn("auth callout", "event", "notice not published", "kind", one.kind, "err", err)
-			} else {
-				told = true
 			}
 		}
-		if st != nil {
+		if st != nil && s.claimNotice("kept|"+id, now) {
 			c, cancel := context.WithTimeout(ctx, 2*time.Second)
 			_, err := st.Add(c, anchor, one.kind, verdict, agent, now)
 			cancel()
 			if err != nil {
+				s.releaseNotice("kept|"+id, now)
 				s.log.Warn("auth callout", "event", "notice not kept for the console", "kind", one.kind, "err", err)
-			} else {
-				told = true
 			}
-		}
-		if told {
-			s.noticePublished(one.kind+"|"+one.id+"|"+verdict, now)
 		}
 	}
 }
@@ -219,17 +214,15 @@ func (s *Service) publishNotices(ctx context.Context, w watch, anchor, agent, nk
 // the guard's block, so a refused session's retries tell the owner once.
 const NoticeCooldown = 30 * time.Minute
 
-// noticeDue says whether the key was not published within NoticeCooldown.
-func (s *Service) noticeDue(key string, now time.Time) bool {
+// claimNotice marks key as written at now unless it was within
+// NoticeCooldown, in one step under the lock: of concurrent callouts for one
+// id and verdict only the first gets it.
+func (s *Service) claimNotice(key string, now time.Time) bool {
 	s.nmu.Lock()
 	defer s.nmu.Unlock()
-	at, ok := s.notices[key]
-	return !ok || now.Sub(at) >= NoticeCooldown
-}
-
-func (s *Service) noticePublished(key string, now time.Time) {
-	s.nmu.Lock()
-	defer s.nmu.Unlock()
+	if at, ok := s.notices[key]; ok && now.Sub(at) < NoticeCooldown {
+		return false
+	}
 	if s.notices == nil {
 		s.notices = map[string]time.Time{}
 	}
@@ -239,6 +232,17 @@ func (s *Service) noticePublished(key string, now time.Time) {
 		if now.Sub(at) > 24*time.Hour {
 			delete(s.notices, k)
 		}
+	}
+	return true
+}
+
+// releaseNotice gives back the claim made at at, after its write failed; a
+// claim made since stays.
+func (s *Service) releaseNotice(key string, at time.Time) {
+	s.nmu.Lock()
+	defer s.nmu.Unlock()
+	if got, ok := s.notices[key]; ok && got.Equal(at) {
+		delete(s.notices, key)
 	}
 }
 

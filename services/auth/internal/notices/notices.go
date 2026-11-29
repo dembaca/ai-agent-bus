@@ -10,14 +10,22 @@
 //
 // A copied notice stays open until its owner confirms it or it is 30 days old
 // (the bucket's age); a moved one is a report: it lives 24 hours and needs no
-// confirmation. At most PerAnchor records per owner; the oldest confirmed or
-// past its life goes first, then the oldest open one. A refused confirmation
-// is logged and counted, never answered: the person's credential holds no
-// inbox, and the console learns the outcome from the record itself.
+// confirmation. At most PerAnchor records per owner; at the cap the oldest
+// confirmed or past its life goes first, then the oldest open moved one, and
+// an open copied one only when nothing else is left, so a thief's stream of
+// moves cannot push out the copy. A refused confirmation is counted, never
+// answered (the person's credential holds no inbox, and the console learns the
+// outcome from the record itself), and logged; a refusal over the owner's rate
+// at most once per owner in RateLogEvery, so a flood fills no disk.
+//
+// The cap, the owner's rate and that log mark hold per process: two login
+// services each keep their own, so together they let through up to twice the
+// rate, and two Adds of one owner in two processes may pass the cap by one.
 package notices
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -63,6 +71,9 @@ const (
 	// ConfirmPerSec and ConfirmBurst limit the confirmations of one owner.
 	ConfirmPerSec = 1.0
 	ConfirmBurst  = 10
+	// RateLogEvery is how often one owner's refusals over the rate are
+	// logged; each one is counted.
+	RateLogEvery = time.Minute
 
 	// StateOpen and StateConfirmed are a record's states.
 	StateOpen      = "open"
@@ -148,13 +159,23 @@ func AnchorOf(tok string) (string, bool) {
 type Store struct {
 	kv  jetstream.KeyValue
 	log *slog.Logger
-	// Now is the clock; time.Now unless a test sets it.
+	// Now is the clock (the owners' rate and its log too); time.Now unless a
+	// test sets it.
 	Now func() time.Time
 
-	mu       sync.Mutex // one Add at a time in this process: the cap holds
-	lmu      sync.Mutex
-	limiters map[string]*rate.Limiter
-	refused  atomic.Int64
+	// add lets one Add at a time make room and write in this process, so the
+	// cap holds; a channel, so an Add waiting for it gives up with its context.
+	add     chan struct{}
+	lmu     sync.Mutex
+	owners  map[string]*owner // by anchor token
+	refused atomic.Int64
+}
+
+// owner is one owner's rate and when a refusal over it was last logged.
+type owner struct {
+	rate   *rate.Limiter
+	logged time.Time
+	quiet  int64 // refusals over the rate not logged since
 }
 
 // Open returns the store over the bucket, making it when it is missing. js
@@ -184,7 +205,7 @@ func Open(ctx context.Context, js jetstream.JetStream, log *slog.Logger) (*Store
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Store{kv: kv, log: log, Now: time.Now, limiters: map[string]*rate.Limiter{}}, nil
+	return &Store{kv: kv, log: log, Now: time.Now, add: make(chan struct{}, 1), owners: map[string]*owner{}}, nil
 }
 
 func checkBucket(info *jetstream.StreamInfo) error {
@@ -207,8 +228,18 @@ func checkBucket(info *jetstream.StreamInfo) error {
 	if c.MaxMsgSize <= 0 || c.MaxMsgSize > MaxValue {
 		bad = append(bad, fmt.Sprintf("max_msg_size not within 1 and %d", MaxValue))
 	}
-	if c.MaxAge <= 0 || c.MaxAge > CopiedLife {
-		bad = append(bad, "max_age not within 0 and "+CopiedLife.String())
+	if c.MaxAge != CopiedLife {
+		// shorter loses open copied notices before their 30 days, longer keeps
+		// what the console no longer shows
+		bad = append(bad, "max_age is not "+CopiedLife.String())
+	}
+	if c.Discard != jetstream.DiscardNew {
+		// a full bucket must refuse the new record, never drop an open one
+		bad = append(bad, "discard is not new")
+	}
+	if !c.AllowDirect {
+		// the records are read by direct get, the service's one read right on them
+		bad = append(bad, "allow_direct is off")
 	}
 	if c.MaxMsgsPerSubject != 1 {
 		bad = append(bad, "history is not 1")
@@ -227,7 +258,9 @@ func (s *Store) Refused() int64 { return s.refused.Load() }
 
 // Add keeps a new notice for the owner (anchor in its plain form) and returns
 // its key: open, for CopiedLife when copied, MovedLife when moved. At the cap
-// the oldest confirmed or past its life goes first, then the oldest open.
+// the oldest confirmed or past its life goes first, then the oldest open moved
+// one, then the oldest open copied one. Waiting for another Add of this
+// process ends with ctx.
 func (s *Store) Add(ctx context.Context, anchor, kind, verdict, agent string, at time.Time) (string, error) {
 	if !anchorRE.MatchString(anchor) || (kind != "session" && kind != "host_key") ||
 		(verdict != "copied" && verdict != "moved") || (agent != "" && !agentRE.MatchString(agent)) {
@@ -237,8 +270,12 @@ func (s *Store) Add(ctx context.Context, anchor, kind, verdict, agent string, at
 	if verdict == "moved" {
 		life = MovedLife
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	select {
+	case s.add <- struct{}{}:
+	case <-ctx.Done():
+		return "", fmt.Errorf("notices: waiting to add: %w", ctx.Err())
+	}
+	defer func() { <-s.add }()
 	if err := s.trim(ctx, anchor, at); err != nil {
 		return "", fmt.Errorf("notices: making room: %w", err)
 	}
@@ -276,9 +313,14 @@ func (s *Store) trim(ctx context.Context, anchor string, at time.Time) error {
 	defer func() { _ = lister.Stop() }()
 	type held struct {
 		key  string
-		done bool // confirmed, past its life or unreadable
+		rank int // the order they go in
 		iat  int64
 	}
+	const (
+		done   = iota // confirmed, past its life or unreadable
+		moved         // open, a report
+		copied        // open, the copy: the last to go
+	)
 	var all []held
 	for k := range lister.Keys() {
 		e, err := s.kv.Get(ctx, k)
@@ -290,10 +332,17 @@ func (s *Store) trim(ctx context.Context, anchor string, at time.Time) error {
 		}
 		var r Record
 		if json.Unmarshal(e.Value(), &r) != nil {
-			all = append(all, held{key: k, done: true})
+			all = append(all, held{key: k, rank: done})
 			continue
 		}
-		all = append(all, held{key: k, done: r.State != StateOpen || r.Exp <= at.Unix(), iat: r.Iat})
+		h := held{key: k, rank: copied, iat: r.Iat}
+		switch {
+		case r.State != StateOpen || r.Exp <= at.Unix():
+			h.rank = done
+		case r.Verdict != "copied":
+			h.rank = moved
+		}
+		all = append(all, h)
 	}
 	if err := ctx.Err(); err != nil {
 		return err // the listing may have stopped short
@@ -302,20 +351,14 @@ func (s *Store) trim(ctx context.Context, anchor string, at time.Time) error {
 		return nil
 	}
 	slices.SortFunc(all, func(a, b held) int {
-		if a.done != b.done {
-			if a.done {
-				return -1
-			}
-			return 1
-		}
-		return int(a.iat - b.iat)
+		return cmp.Or(cmp.Compare(a.rank, b.rank), cmp.Compare(a.iat, b.iat))
 	})
 	for _, h := range all[:len(all)-PerAnchor+1] {
 		if err := s.kv.Delete(ctx, h.key); err != nil {
 			return err
 		}
 		s.log.Warn("notices", "event", "notice dropped at the cap", "anchor", strings.ReplaceAll(anchor, ".", "~"),
-			"open", !h.done, "cap", PerAnchor)
+			"open", h.rank != done, "copied", h.rank == copied, "cap", PerAnchor)
 	}
 	return nil
 }
@@ -383,7 +426,9 @@ func (s *Store) Confirm(ctx context.Context, tok, login, key string, now time.Ti
 }
 
 // Serve takes the confirmations on notice.confirm.*.* in the service's queue
-// group until ctx ends. It answers none.
+// group until ctx ends. It answers none. nc should be a connection of its own
+// (the app's authd-notices), so a flood of confirmations queues there and not
+// beside every login's consumers.
 func (s *Store) Serve(ctx context.Context, nc *nats.Conn) error {
 	sub, err := nc.QueueSubscribe(ConfirmPrefix+".*.*", queue, func(m *nats.Msg) { s.take(ctx, m) })
 	if err != nil {
@@ -415,7 +460,7 @@ func (s *Store) take(ctx context.Context, m *nats.Msg) {
 		return
 	}
 	if !s.allow(tok) {
-		s.refuse("rate", tok, login, nil)
+		s.refuseRate(tok, login)
 		return
 	}
 	key, err := decodeRequest(m.Data)
@@ -448,18 +493,43 @@ func (s *Store) refuse(reason, tok, login string, err error) {
 	s.log.Warn("notices", attrs...)
 }
 
+// refuseRate counts a confirmation over the owner's rate and logs it at most
+// once per owner in RateLogEvery, with how many went unlogged since.
+func (s *Store) refuseRate(tok, login string) {
+	n, now := s.refused.Add(1), s.Now()
+	s.lmu.Lock()
+	o := s.owner(tok)
+	if !o.logged.IsZero() && now.Sub(o.logged) < RateLogEvery {
+		o.quiet++
+		s.lmu.Unlock()
+		return
+	}
+	quiet := o.quiet
+	o.logged, o.quiet = now, 0
+	s.lmu.Unlock()
+	s.log.Warn("notices", "event", "confirmation refused", "reason", "rate", "anchor", tok, "login", login,
+		"refused", n, "unlogged", quiet)
+}
+
+// allow spends one of the owner's confirmations.
 func (s *Store) allow(tok string) bool {
 	s.lmu.Lock()
 	defer s.lmu.Unlock()
-	l, ok := s.limiters[tok]
+	return s.owner(tok).rate.AllowN(s.Now(), 1)
+}
+
+// owner is the owner's rate and log mark, made at their first confirmation;
+// s.lmu held. The map is bounded: when full it starts over.
+func (s *Store) owner(tok string) *owner {
+	o, ok := s.owners[tok]
 	if !ok {
-		if len(s.limiters) >= maxLimiters {
-			clear(s.limiters)
+		if len(s.owners) >= maxLimiters {
+			clear(s.owners)
 		}
-		l = rate.NewLimiter(rate.Limit(ConfirmPerSec), ConfirmBurst)
-		s.limiters[tok] = l
+		o = &owner{rate: rate.NewLimiter(rate.Limit(ConfirmPerSec), ConfirmBurst)}
+		s.owners[tok] = o
 	}
-	return l.Allow()
+	return o
 }
 
 // decodeRequest reads a confirmation's body strictly: {"v":1,"key":"<key>"},

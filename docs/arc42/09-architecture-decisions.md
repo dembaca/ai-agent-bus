@@ -6569,7 +6569,11 @@ checked at its start as the directory's bucket is): a record
 anchor in hex and the notice's key (16 of a-z0-9 from `crypto/rand`), with no
 session id, host key or network; `exp` is 30 days after `iat` for a copied
 notice, 24 hours for a moved one. At most 64 records per owner: a 65th drops
-the oldest confirmed or past its life first, then the oldest open one, logged.
+the oldest confirmed or past its life first, then the oldest open moved one,
+and an open copied one only when no other is left, logged; a thief who keeps
+logging in from fresh networks thus cannot push out the copy with moves that
+lapse a day later. The start checks the bucket's age (exactly 30 days),
+discard new and direct get as well.
 Rejected: the console server writing the bucket itself (nobody would check what
 it writes, and a captured server could invent or rewrite its persons'
 notices); the login service's admin API over HTTP with the operator's token
@@ -6582,7 +6586,9 @@ the directory's bucket (attacker-driven records beside the bindings).
 *"Seen" is the console's one publish.* A person's credential, issued as before (the person's
 credential, RT-6.43 step 2), now allows exactly one publish subject,
 `notice.confirm.<anchor>.<login>`: an allow list without a deny, so every other
-subject stays refused; the subscribe right is unchanged. The body is
+subject stays refused; the subscribe right is unchanged. Its payload limit
+is that request's 128 bytes, so a larger publish closes the login; NATS checks
+it on the login's publishes only, not on what is delivered to it. The body is
 `{"v":1,"key":"<key>"}`. The login service takes it in its queue group and
 answers nothing (the credential holds no inbox): it checks the subject (four
 tokens, an anchor that is no `-`, a login), the owner's rate (one a second, ten
@@ -6590,7 +6596,10 @@ at once), the body (strict, at most 128 bytes) and the record under the
 subject's anchor alone, so another owner's key is unknown there; an unknown,
 confirmed or past one writes nothing. It writes the record `confirmed` with the
 time and the login against the revision it read, so of two instances one
-writes. A refusal is logged and counted. No configured prefix may be `notice`,
+writes. A refusal is counted and logged, one over the rate at most once a
+minute per owner. The confirmations come in on a NATS connection of the
+service's own, apart from the logins' consumers. The rate, the cap and that log
+hold per process. No configured prefix may be `notice`,
 the root of these subjects.
 
 *Every browser of that owner.* Each console login gets a third consumer,
@@ -6606,12 +6615,16 @@ in five seconds; the anchor comes from the login's own record, never from the
 browser; 200 once the confirmed record came back, 202 before. "Seen" in one
 browser is gone in every browser of that owner, on every console server and
 after a restart. A copied notice is shown as "unconfirmed" until then or its 30
-days, a moved one as a report until its day ends.
+days, a moved one as a report until its day ends, on every page: the Asks
+page lists the notices under its heading with "Seen", every other page shows
+a one-line banner above its content that leads there, and the Asks number in
+the top bar counts them.
 
 *What it gives up.* Whoever takes over the console's server can mark the
 open notices of the persons logged in through it as seen (the risk of a
 captured console server, RISK-12), not
-another owner's, and invent or change none. The release needs the login
+another owner's, and invent or change none; what it can publish is small and
+rate-limited. The release needs the login
 service's JetStream user with the bucket's rights and the subscription on
 `notice.confirm.*.*` (the example configuration), and the login service and
 the console server on the same release: an older console reads no notice from
