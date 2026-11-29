@@ -151,7 +151,7 @@ class AuditChat(MattermostAdapter):
                 self.attempts.append(name)
                 raise RuntimeError(
                     self.no_bot
-                    or "bot token required (session_start or CB_MM_BOT_TOKEN)"
+                    or "bot token required (outside a corral sandbox: session_start or CB_MM_BOT_TOKEN)"
                 )
         else:
 
@@ -159,7 +159,7 @@ class AuditChat(MattermostAdapter):
                 self.attempts.append(name)
                 raise RuntimeError(
                     self.no_bot
-                    or "bot token required (session_start or CB_MM_BOT_TOKEN)"
+                    or "bot token required (outside a corral sandbox: session_start or CB_MM_BOT_TOKEN)"
                 )
 
         fn.__name__ = name
@@ -1158,7 +1158,6 @@ def test_every_tool_has_a_row(monkeypatch: pytest.MonkeyPatch) -> None:
     """A new tool fails this until the audit has a row for it (the attach tool is registered
     under its tool name); a removed tool leaves a stale row behind."""
     monkeypatch.setattr(server, "HOST_MANAGED", False)
-    monkeypatch.setattr(server, "UNAVAILABLE", False)
     for push in (False, True):  # the push check's channel_ok comes and goes with PUSH
         monkeypatch.setattr(server, "PUSH", push)
         tools = {fn.__name__ for fn in server._tools()}

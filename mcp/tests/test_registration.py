@@ -59,17 +59,6 @@ def test_a_bot_not_kept_says_bye_then_goes(monkeypatch, exit_state):
     assert order == [f"bye {BOT}"] and reg.calls == ["shutdown_sync"]
 
 
-def test_the_host_keeps_the_bot_offline_only(monkeypatch, exit_state):
-    """RT-6.18 step 9: corral's postEnd keeps the bot; the server only goes."""
-    reg = FakeRegistrar()
-    reg.session = reg.info
-    monkeypatch.setattr(server, "_client", reg)
-    server._keep_on_exit()
-    assert reg.calls == ["keep_sync"]
-    server._cleanup_on_exit()  # handled already
-    assert reg.calls == ["keep_sync"]
-
-
 @pytest.mark.anyio
 async def test_session_start_registers_and_sets_up(monkeypatch):
     """RT-6.1: a new bot is registered, then joins its channels."""

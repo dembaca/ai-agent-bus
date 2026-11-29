@@ -7,7 +7,7 @@ import os
 
 import pytest
 
-from mattermost_ai_agent_bus import config, entry, hookapi, hosted, owners, release, sandbox, session_file, stats
+from mattermost_ai_agent_bus import config, entry, hookapi, owners, sandbox, session_file, stats
 
 SECRET = "s3cret-value-never-shown"
 
@@ -99,12 +99,11 @@ def test_three_names_of_one_setting(monkeypatch, caplog, new, old, alias):
     assert config.env(new) == "other"
 
 
-@pytest.mark.parametrize("main", [entry.main, hosted.main])
-def test_the_start_is_refused_on_a_disagreement(monkeypatch, capsys, main):
+def test_the_start_is_refused_on_a_disagreement(monkeypatch, capsys):
     monkeypatch.setenv("CB_TRUSTED_HUMANS", "alice")
     monkeypatch.setenv("MM_TRUSTED_HUMANS", "mallory")
     with pytest.raises(SystemExit) as exc:
-        main([])
+        entry.main([])
     assert exc.value.code == 1
     err = capsys.readouterr().err
     assert "CB_TRUSTED_HUMANS, MM_TRUSTED_HUMANS are set to different values" in err
@@ -113,8 +112,9 @@ def test_the_start_is_refused_on_a_disagreement(monkeypatch, capsys, main):
 
 @pytest.mark.parametrize("marker", ["CB_BUS_MCP_ENDPOINT", "MM_BUS_MCP_ENDPOINT"])
 def test_a_keyless_sandbox_reads_old_names_quietly(monkeypatch, caplog, marker):
-    """The host hook wrote the settings there, an older one under the MM_ names
-    only: no deprecation warning. Names that differ still refuse."""
+    """The old host hook wrote the settings there, an older one under the MM_ names
+    only: no deprecation warning (the guard names the hooks, RT-6.18 step 15). Names
+    that differ still refuse."""
     monkeypatch.setenv(marker, "tcp://127.0.0.1:1")
     monkeypatch.setenv("MM_LEASE_SEC", "600")
     assert config.env("CB_LEASE_SEC") == "600"
@@ -123,19 +123,6 @@ def test_a_keyless_sandbox_reads_old_names_quietly(monkeypatch, caplog, marker):
     monkeypatch.setenv("MM_OWNER", "mallory")
     with pytest.raises(config.EnvConflict):
         config.lookup("CB_OWNER")
-
-
-def test_the_host_process_refuses_a_disagreement(monkeypatch, tmp_path, capsys):
-    """--host: the start line's settings are checked like the environment."""
-    monkeypatch.setattr(hosted, "read_start", lambda _stdin: (
-        "k", {"CB_TRUSTED_HUMANS": "alice", "MM_TRUSTED_HUMANS": "mallory"}))
-    monkeypatch.setattr(os, "environ", dict(os.environ))
-    ready = tmp_path / "ready"
-    code = hosted.host_main(["--ready-file", str(ready), "--state-dir", str(tmp_path / "state"), "--foreground"])
-    assert code == 1 and not ready.exists()
-    err = capsys.readouterr().err
-    assert "CB_TRUSTED_HUMANS, MM_TRUSTED_HUMANS are set to different values; set only CB_TRUSTED_HUMANS" in err
-    assert "alice" not in err and "mallory" not in err
 
 
 def test_no_module_reads_a_renamed_setting_past_config():
@@ -183,43 +170,16 @@ def test_an_empty_new_stats_channel_beside_an_old_one_is_refused(monkeypatch):
         stats.channel()
 
 
-@pytest.mark.parametrize("name", ["CB_RELEASE_SIGNERS", "MM_RELEASE_SIGNERS"])
-def test_empty_release_signers_reach_the_check_as_set(monkeypatch, name):
-    """Set but empty refuses the update in the shell check (bin/mm-agent-lib.sh,
-    mm_release_signers): the child must see the name, empty, not miss it."""
-    monkeypatch.setenv(name, "")
-    env = release.child_env()
-    assert name in env and env[name] == ""
-
-
 # --- lists of names --------------------------------------------------------------------
 
 
 def test_the_lists_carry_both_spellings():
-    for new in ("CB_RELEASE_URL", "CB_RELEASE_SIGNERS", "CB_BUS_HOST_DIR", "CB_MM_CHAT_URL"):
-        assert {new, config.RENAMED[new][0]} <= set(release.CHILD_ENV)
     # Lists read through config.env name the new name only; env reads the old one too.
     assert set(owners.TRUSTED_VARS) == {"CB_MM_TRUSTED_HUMAN_USER_IDS", "CB_TRUSTED_HUMANS",
                                         "CB_MM_OWNER_USER_ID", "CB_OWNER"}
     assert set(sandbox.SANDBOX_MARKERS) == {"CORRAL_SANDBOX", "CB_BUS_MCP_ENDPOINT", "CB_BUS_ENDPOINT"}
     assert "CB_WORKSPACE" in session_file.WORKSPACE_VARS and "MM_WORKSPACE" not in session_file.WORKSPACE_VARS
-    assert set(hosted._TOKEN_ENV) == {"CB_MM_BOT_TOKEN", "MM_BOT_TOKEN", "MATTERMOST_TOKEN"}
-    for new in ("CB_AGENT_SESSION_FILE", "CB_BUS_KEY", "CB_BUS_MCP_ENDPOINT", "CB_BUS_ENDPOINT",
-                "CB_BUS_UNAVAILABLE"):
-        assert set(config.spellings(new)) <= hosted._HOST_ENV_DENY
-    assert {"CB_WORKSPACE", "MM_WORKSPACE", "CB_CHANNEL_PUSH", "MM_CHANNEL_PUSH"} <= set(hosted.NAMING)
-
-
-def test_the_start_line_takes_cb_names_and_denies_both_spellings():
-    import io
-    import json
-
-    names = ["CB_MM_CHAT_URL", "MM_CHAT_URL", "CB_TRUSTED_HUMANS", "CB_MM_BOT_TOKEN",
-             "CB_BUS_KEY", "MM_BUS_KEY", "CB_AGENT_SESSION_FILE", "MM_AGENT_SESSION_FILE",
-             "CB_BUS_UNAVAILABLE", "MM_REG_SECRET"]
-    line = json.dumps({"key": "k" * 64, "env": dict.fromkeys(names, "v")}) + "\n"
-    _, env = hosted.read_start(io.BytesIO(line.encode()))
-    assert sorted(env) == ["CB_MM_BOT_TOKEN", "CB_MM_CHAT_URL", "CB_TRUSTED_HUMANS", "MM_CHAT_URL"]
+    assert set(sandbox.OLD_HOST_ENV) == {"CB_BUS_MCP_ENDPOINT", "CB_BUS_UNAVAILABLE"}
 
 
 @pytest.mark.parametrize(("marker", "seen"), [
@@ -291,23 +251,6 @@ def test_a_file_the_bus_wrote_is_read_last_line_first(tmp_path):
     assert config.value(data, "CB_BUS_PID") == "2" and config.value(data, "CB_SESSION_PID") == "3"
     p.write_text("CB_SERVER_ENDED=1700000000\nMM_SERVER_ENDED=1700000005\n")
     assert session_file.ended_at(session_file.parse(p)) == 1700000005.0
-
-
-def test_the_relay_sends_both_names_and_the_host_folds_them(monkeypatch):
-    values = hosted.session_values({"MM_WORKSPACE": "/p"}, cwd="/p")
-    assert values["CB_WORKSPACE"] == values["MM_WORKSPACE"] == "/p"
-    assert values["CB_CHANNEL_PUSH"] == values["MM_CHANNEL_PUSH"]
-    checked = hosted.check_session(values)
-    assert checked["CB_WORKSPACE"] == "/p" and "MM_WORKSPACE" not in checked
-    # A relay of the version before sends only the old names.
-    old = hosted.check_session({"MM_WORKSPACE": "/p", "MM_CHANNEL_PUSH": "1", "cwd": "/p"})
-    assert old == {"CB_WORKSPACE": "/p", "CB_CHANNEL_PUSH": "1", "cwd": "/p"}
-    assert hosted.identity(old) == hosted.identity(checked)
-    with pytest.raises(ValueError, match="CB_WORKSPACE and session.MM_WORKSPACE differ"):
-        hosted.check_session({"CB_WORKSPACE": "/p", "MM_WORKSPACE": "/q"})
-    env: dict[str, str] = {}
-    hosted.apply_session(checked, environ=env)
-    assert env["CB_CHANNEL_PUSH"] == env["MM_CHANNEL_PUSH"]
 
 
 def test_put_and_drop_cover_every_name():

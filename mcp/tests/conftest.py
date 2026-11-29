@@ -71,7 +71,6 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     # Only the host process of a keyless session sets it (RT-6.18).
     from mattermost_ai_agent_bus import session_file
 
-    monkeypatch.setattr(session_file, "_hosted_dir", None)
     # The kept state's key and its lock (RT-6.2 step 9) are per process: none per test.
     monkeypatch.setattr(session_file, "_nats_name", None)
     monkeypatch.setattr(session_file, "_key_fds", {})
