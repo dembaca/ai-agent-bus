@@ -109,6 +109,12 @@ def main(argv: list[str] | None = None) -> int:
     co.add_argument("--deadline-sec", type=float, default=400.0,
                     help="a take-over that takes longer is counted as missing")
     co.add_argument("--summary", action="store_true", help="after the JSON, the table")
+    nobot = co.add_mutually_exclusive_group()
+    nobot.add_argument("--no-bot", action="store_true",
+                       help="sessions without a Mattermost bot: no token, the home's plan B records "
+                            "with every piece (RT-6.18 step 13); NATS only")
+    nobot.add_argument("--mixed", action="store_true",
+                       help="every other session without a Mattermost bot (the first has one)")
 
     args = ap.parse_args(argv)
     if args.cmd == "measurands":
@@ -226,14 +232,16 @@ def _told_gone(run: runner.Run) -> bool:
 
 
 def _coord_run(args: argparse.Namespace) -> int:
-    """`coord-run`: the report, and exit 1 when not one take-over was measured or the
-    stub did not know a call (a slow take-over is a finding, not a broken rig)."""
+    """`coord-run`: the report, and exit 1 when not one take-over was measured, the
+    stub did not know a call, two sessions held the crown at once, or (`--no-bot`) a
+    request reached the stub (a slow take-over is a finding, not a broken rig)."""
     from . import coord
 
     try:
         run = asyncio.run(coord.coord_run(transport=args.transport, stops=args.stops,
                                           sessions=args.sessions, heartbeat_sec=args.heartbeat_sec,
-                                          deadline_sec=args.deadline_sec))
+                                          deadline_sec=args.deadline_sec,
+                                          bots="none" if args.no_bot else "mixed" if args.mixed else "all"))
     except (RuntimeError, OSError, ValueError) as exc:
         print(f"bus-testrig: {exc}", file=sys.stderr)
         return EXIT_NO_RUN
@@ -243,6 +251,14 @@ def _coord_run(args: argparse.Namespace) -> int:
         print(runner.summary([run]))
     if run.unknown:
         print(f"bus-testrig: the stub did not know {len(run.unknown)} call(s)", file=sys.stderr)
+        return EXIT_BAD_RUN
+    if run.bots == "none" and run.mattermost_calls:
+        print(f"bus-testrig: {run.mattermost_calls} request(s) of sessions without a bot reached "
+              "Mattermost", file=sys.stderr)
+        return EXIT_BAD_RUN
+    if run.two_crowns:
+        print(f"bus-testrig: two sessions held the crown at once ({run.two_crowns} sample(s))",
+              file=sys.stderr)
         return EXIT_BAD_RUN
     if not run.takeovers:
         print(f"bus-testrig: no take-over was measured ({len(run.stops)} stop(s)); "
