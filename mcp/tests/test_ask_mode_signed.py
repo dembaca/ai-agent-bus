@@ -76,7 +76,7 @@ class _Client(FakeChat):
 
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
-    for v in ("MM_ASK_ROUTE", "MM_ASK_ROUTE_WAIT_MIN"):
+    for v in ("CB_ASK_ROUTE", "CB_ASK_ROUTE_WAIT_MIN"):
         monkeypatch.delenv(v, raising=False)
     for kept in (askroute._looked, askroute._warned, askroute._fetched, askroute._noted):
         kept.clear()
@@ -365,7 +365,7 @@ async def test_a_record_kept_without_a_crown_is_confirmed_by_the_next_holder(pin
 
 async def test_bus_info_shows_the_signed_source(pinned, monkeypatch):
     class _Info(_Client):
-        trusted_source = "MM_TRUSTED_HUMANS"
+        trusted_source = "CB_TRUSTED_HUMANS"
         channel_name = "agents"
 
         async def username(self, uid):

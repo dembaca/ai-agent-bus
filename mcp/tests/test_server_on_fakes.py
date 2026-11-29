@@ -58,7 +58,7 @@ async def wired(monkeypatch):
     for marker in sandbox.SANDBOX_MARKERS:  # outside a corral sandbox: it self-registers (RT-6.18)
         monkeypatch.delenv(marker, raising=False)
     monkeypatch.setattr(stats, "_uid", "")
-    monkeypatch.delenv("MM_RESPONSIBLE_HUMAN", raising=False)
+    monkeypatch.delenv("CB_RESPONSIBLE_HUMAN", raising=False)
     yield bus, source, built
     if server._inbox is not None:
         await server._inbox.close()

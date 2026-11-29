@@ -105,21 +105,29 @@ export type Options = {
 // opencode/plugin/mattermost-agent-bus.ts and pi/mattermost-agent-bus.ts
 // (pi/test/ compares them; RT-6.20 step 2, RT-6.27 step 2).
 
-// The CB_ names (docs/env-names.md, #169): the reading rule of the bus's page.
-// The new name first; the old one when only it is set, with one deprecation
-// warning per process (none for the relay's internal values, none in a keyless
-// sandbox, whose host hook wrote the old names); an unexpanded ${NAME} counts as
-// unset; an empty value counts as set, so an empty new name never falls back;
-// two names with different values are an EnvConflict naming both, never a value,
+// The CB_ names (docs/env-names.md, #169): the reading rule of the bus's page,
+// after its fallbacks went in REMOVAL ("refuse, never ignore"). A person's
+// setting is read under its new name only: its old name set without the new one
+// is an EnvRefused naming both, never a value, and the plugin does not start the
+// bus; both set to the same value pass with one warning per process that the old
+// name can go (none in a keyless sandbox, whose host hook wrote them). The
+// relay's internal values, which the host hook writes, still take the old name
+// when only it is set, without a warning: a value the bus wrote itself is no
+// setting a person could lose. An unexpanded ${NAME} counts as unset; an empty
+// value counts as set, so an empty new name never falls back; two names with
+// different values are an EnvConflict naming both, never a value. Either is
 // reported once per process (the plugin then behaves as without a bus). A file
 // the bus wrote keeps the last line of either spelling, nothing refuses.
 const PLACEHOLDER = /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/
 const warned = new Set<string>()
 const conflictsWarned = new Set<string>()
+export const REMOVAL = "0.106.0"
 
 export class EnvConflict extends Error {}
+// An old name set without its new one: refused, never ignored.
+export class EnvRefused extends EnvConflict {}
 
-export function envFirst(env: Env, names: readonly string[], warn = true): string {
+export function envFirst(env: Env, names: readonly string[], internal = false): string {
   const found = names
     .map((n) => [n, env[n]] as const)
     .filter(([, v]) => v !== undefined && !PLACEHOLDER.test(v as string))
@@ -129,17 +137,22 @@ export function envFirst(env: Env, names: readonly string[], warn = true): strin
                           `set only ${names[0]}`)
   }
   const [from, value] = found[0]
-  if (warn && from !== names[0] && !keyless(env) && !warned.has(from)) {
-    warned.add(from)
-    console.warn(`[${SERVER}] ${from} is deprecated; set ${names[0]} instead ` +
-                 `(the old name goes in a later release)`)
+  if (internal) return value as string
+  if (from !== names[0]) {
+    throw new EnvRefused(`${from} is no longer read since ${REMOVAL}; set ${names[0]} instead`)
+  }
+  for (const [old] of found.slice(1)) {
+    if (keyless(env) || warned.has(old)) continue
+    warned.add(old)
+    console.warn(`[${SERVER}] ${old} is no longer read since ${REMOVAL} and can go: ` +
+                 `${names[0]} holds the same value`)
   }
   return value as string
 }
 
-// The relay's values, which the host hook sets: never a deprecation warning.
+// The relay's values, which the host hook sets: the old name still read, never a warning.
 export function relayEnv(env: Env, names: readonly string[]): string {
-  return envFirst(env, names, false)
+  return envFirst(env, names, true)
 }
 
 // A keyless sandbox: the host hook started the session's server and wrote the
@@ -336,23 +349,29 @@ export async function loadSplit(root: string | null): Promise<Split | null> {
   return null
 }
 
-// The bus checkout: the option, CB_AGENT_BUS_ROOT (the old MM_ name still
-// read), or the checkout this file
+// The bus checkout: the option, CB_AGENT_BUS_ROOT, or the checkout this file
 // really lies in (opencode/plugin/) (a symlink into .opencode/plugins/ resolves).
-// The checkout from the environment: CB_AGENT_BUS_ROOT first (#169). A conflict
-// is reported once and yields none, so the plugin finds its own checkout.
-function rootOf(env: Env): string {
+// The checkout from the environment: CB_AGENT_BUS_ROOT only (#169). A conflict
+// is reported once and yields none, so the plugin finds its own checkout; the
+// old MM_AGENT_BUS_ROOT alone is refused, reported once, and yields null: no
+// checkout, no bus (rootRefused; docs/env-names.md, "refuse, never ignore").
+function rootOf(env: Env): string | null {
   try {
     return envFirst(env, ["CB_AGENT_BUS_ROOT", "MM_AGENT_BUS_ROOT"])
   } catch (e) {
     if (!(e instanceof EnvConflict)) throw e
     reportConflict(e)
-    return ""
+    return e instanceof EnvRefused ? null : ""
   }
 }
 
+// The environment names the checkout under its old name only: the plugin adds no server.
+export const rootRefused = (env: Env): boolean => rootOf(env) === null
+
 export function busRoot(options: Options, env: Env, here: string): string | null {
-  for (const dir of [options.root, rootOf(env), dirname(dirname(dirname(real(here) || here)))]) {
+  const configured = rootOf(env)
+  if (configured === null) return null
+  for (const dir of [options.root, configured, dirname(dirname(dirname(real(here) || here)))]) {
     if (dir && existsSync(join(dir, "mcp", "pyproject.toml"))) return dir
   }
   return null
@@ -425,22 +444,24 @@ export function dropMcp(editor: any): string[] {
 // session: the bound OpenCode session's id, as OPENCODE_SESSION_ID, which the
 // relay hands the host as an identity value (RT-6.18 step 6, RT-6.20 step 1);
 // a server configured by hand gets it too.
-// The server entry's two settings go under both names. A user's `environment`
-// that names one spelling of a pair is copied to the other, so the server never
-// sees a disagreement it would refuse (#169, RT-6.20 step 2). Both set to
-// different values stays a disagreement, as it should.
+// The server entry's two settings go under their new names only (#169, RT-6.20
+// step 2): the old ones are no longer read since REMOVAL. A user's `environment`
+// that names an old one without its new one, or both with different values, is
+// refused as the server would refuse it: reported once, and no server is added.
 const SERVER_PAIRS: ReadonlyArray<readonly [string, string]> = [
   ["CB_WORKSPACE", "MM_WORKSPACE"],
   ["CB_CHANNEL_PUSH", "MM_CHANNEL_PUSH"],
 ]
 
-export function bothSpellings(environment: Record<string, string>): Record<string, string> {
-  const out = { ...environment }
-  for (const [a, b] of SERVER_PAIRS) {
-    if (a in environment && !(b in environment)) out[b] = environment[a]
-    else if (b in environment && !(a in environment)) out[a] = environment[b]
+export function serverEnvRefused(environment: Record<string, string>): boolean {
+  try {
+    for (const pair of SERVER_PAIRS) envFirst(environment, pair)
+    return false
+  } catch (e) {
+    if (!(e instanceof EnvConflict)) throw e
+    reportConflict(e)
+    return true
   }
-  return out
 }
 
 export function addMcp(editor: any, options: Options, root: string | null, directory: string,
@@ -454,6 +475,7 @@ export function addMcp(editor: any, options: Options, root: string | null, direc
     })
   }
   if (options.mcp !== false && !own) {
+    if (serverEnvRefused(options.environment ?? {})) return false
     const command =
       options.command ??
       (root ? ["uv", "run", "--locked", "--project", join(root, "mcp"), "mattermost-ai-agent-bus-mcp"] : null)
@@ -468,13 +490,10 @@ export function addMcp(editor: any, options: Options, root: string | null, direc
     // the tree may be read-only, a checkout under a corral read grant or the
     // host copy (RT-6.28), whose own mcp/.venv is the host's.
     const venv = !options.command && root ? { UV_PROJECT_ENVIRONMENT: venvDir(env, root) } : {}
-    // The two settings go under both names, so a child of either version reads
-    // them (#169); the server reads CB_ first.
+    // The two settings under their new names only (#169).
     const environment = { CLAUDE_CODE_SESSION_ID: "", CLAUDE_PROJECT_DIR: "",
-                          CB_CHANNEL_PUSH: "0", MM_CHANNEL_PUSH: "0",
-
-                          CB_WORKSPACE: dir, MM_WORKSPACE: dir,
-                          ...venv, ...bothSpellings(options.environment ?? {}),
+                          CB_CHANNEL_PUSH: "0", CB_WORKSPACE: dir,
+                          ...venv, ...(options.environment ?? {}),
                           ...(session ? { OPENCODE_SESSION_ID: session } : {}) }
     // Direct tools, not Code Mode (issue #152): the model sees the bus tools and
     // their docs as written, as in Claude Code and pi, and the token split counts
@@ -484,7 +503,7 @@ export function addMcp(editor: any, options: Options, root: string | null, direc
     // #152. `false` is the server's whole setting, no per-tool one.
     if (command) editor.set(SERVER, { type: "local", command, environment, cwd: dir, codemode: false })
   }
-  return Boolean(own && !own.environment?.CB_WORKSPACE && !own.environment?.MM_WORKSPACE)
+  return Boolean(own && !own.environment?.CB_WORKSPACE)
 }
 
 // The skill as OpenCode reads a SKILL.md: name and description from the
@@ -558,7 +577,7 @@ export async function setup(ctx: Plugin.Context) {
     if (!unkeyed || warned) return
     warned = true
     console.warn(`[${SERVER}] no MCP server found for ${directory}; set CB_WORKSPACE in its environment ` +
-                 `(MM_WORKSPACE is still read; adapters/opencode.md)`)
+                 `(adapters/opencode.md)`)
   }, {
     // Every call names the bound session; the host refuses another's (RT-6.18 step 6).
     session: () => bound()?.id || "",
@@ -1087,9 +1106,13 @@ export async function setup(ctx: Plugin.Context) {
   }
 
   const root = busRoot(options, env, fileURLToPath(import.meta.url))
+  // MM_AGENT_BUS_ROOT without CB_AGENT_BUS_ROOT: refused and reported once, no
+  // server is added (docs/env-names.md, "refuse, never ignore").
+  const refused = rootRefused(env)
   split = await usageLoader.load(root)
   await keep(ctx.mcp.transform((editor: any) => {
     for (const [n, cfg] of editor.list()) if (n === SERVER || runsBus(cfg)) busNames.add(n)
+    if (refused) return
     if (!relay) {
       unkeyed = addMcp(editor, options, root, directory, env)
       return

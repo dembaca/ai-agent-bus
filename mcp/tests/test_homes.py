@@ -43,9 +43,9 @@ class Home(FakeChat):
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    monkeypatch.setenv("MM_BOT_USER_ID", BOT)
+    monkeypatch.setenv("CB_MM_BOT_USER_ID", BOT)
     monkeypatch.setenv("CORRAL_WORKDIR", "/work/proj")
-    for var in ("MM_AGENT_PREFIX", "MM_BOT_USERNAME", "MM_REG_BOT_NAME", "MM_LEASE_SEC"):
+    for var in ("MM_AGENT_PREFIX", "CB_MM_BOT_USERNAME", "MM_REG_BOT_NAME", "CB_LEASE_SEC"):
         monkeypatch.delenv(var, raising=False)
     lease._TYPES.clear()
     c = Home(username="agent-me")
@@ -258,7 +258,7 @@ async def test_trusted_humans_not_resolved_keep_a_foreign_older_agent_from_stand
     resolves nobody (a 503, or a typo's 404): the split stays on with the
     configured names, so an older reachable agent of another owner does not
     stand, and neither does anyone beside it."""
-    monkeypatch.setenv("MM_TRUSTED_HUMANS", "dembaca")
+    monkeypatch.setenv("CB_TRUSTED_HUMANS", "dembaca")
     owned.trusted = {}
     if why == "unreadable":
         async def down():
@@ -278,8 +278,8 @@ async def test_trusted_humans_configured_by_id_alone_keep_a_foreign_agent_from_s
     configured", so an older agent of another owner does not stand. Nor does
     one whose description names an owner no username can be (a NUL): "nobody
     is a peer" is a value, not a name a description could match."""
-    monkeypatch.delenv("MM_TRUSTED_HUMANS", raising=False)
-    monkeypatch.setenv("MM_TRUSTED_HUMAN_USER_IDS", "h" * 26)
+    monkeypatch.delenv("CB_TRUSTED_HUMANS", raising=False)
+    monkeypatch.setenv("CB_MM_TRUSTED_HUMAN_USER_IDS", "h" * 26)
     owned.trusted = {}
     owned.descriptions[FAR] = far
     rows = [{"id": FAR, "reachable": True}, {"id": BOT, "reachable": True}]

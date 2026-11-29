@@ -254,6 +254,21 @@ func TestTheConsolesTokenCheckRefusesBothOfTheBus(t *testing.T) {
 	}
 }
 
+// The protective settings of docs/env-names.md that the callout reads: each
+// old name alone refuses the start, naming its new name and no value, also
+// beside a working configuration under the new names; ignored, it would
+// switch a protection off.
+func TestTheProtectiveOldNamesRefuseTheCallout(t *testing.T) {
+	for _, old := range []string{"AUTH_NATS_CA_FILE", "AUTH_BRAKE_FILE", "AUTH_DIRECTORY_IMPORTED", "AUTH_APPROVER_GROUP",
+		"AUTH_OPERATOR_GROUP", "AUTH_DIRECTORY_ADMIN_GROUP", "AUTH_KEYCLOAK_AUDIENCE", "AUTH_NAME_BINDING"} {
+		_, _, err := LoadSettings(env(map[string]string{old: "/run/a-secret-value"}))
+		if !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), old+" is no longer read since 0.106.0; set CB_"+old+" instead") ||
+			strings.Contains(err.Error(), "a-secret-value") {
+			t.Errorf("%s alone: %v", old, err)
+		}
+	}
+}
+
 // The callout's CA file: an empty new name beside a set old name refuses
 // (empty is set, it never falls back), the new name alone is read, and an
 // unexpanded placeholder refuses instead of dropping the pinned CA.
@@ -273,18 +288,28 @@ func TestTheNATSCAFileSetting(t *testing.T) {
 	}
 }
 
-// The old AUTH_ names still configure the callout until the removal release;
-// two names of one setting that differ refuse (docs/env-names.md).
-func TestOldNamesStillConfigureTheCallout(t *testing.T) {
+// The old AUTH_ names no longer configure the callout since 0.106.0: alone,
+// each one refuses, naming both; two names of one setting that differ refuse
+// (docs/env-names.md, "After the fallbacks go").
+func TestOldNamesRefuseTheCallout(t *testing.T) {
 	old := map[string]string{}
 	for k, v := range envMap(nil) {
 		k = strings.TrimPrefix(k, "CB_")
 		k = strings.Replace(k, "AUTH_MM_", "AUTH_MATTERMOST_", 1)
 		old[k] = v
 	}
-	s, on, err := LoadSettings(envname.New(envname.Map(old), nil))
-	if err != nil || !on || s.MattermostURL != "https://chat.example" || s.Callout.Account != "BUS" {
-		t.Fatalf("old names: %+v %v %v", s, on, err)
+	_, _, err := LoadSettings(envname.New(envname.Map(old), nil))
+	if !errors.Is(err, ErrConfig) {
+		t.Fatalf("old names alone: %v", err)
+	}
+	for k := range old {
+		n := "CB_" + strings.Replace(k, "AUTH_MATTERMOST_", "AUTH_MM_", 1)
+		if !strings.Contains(err.Error(), k+" is no longer read since 0.106.0; set "+n+" instead") {
+			t.Errorf("no refusal of %s: %v", k, err)
+		}
+	}
+	if strings.Contains(err.Error(), "/run/secrets") {
+		t.Fatalf("a value in the refusal: %v", err)
 	}
 	both := envMap(map[string]string{"AUTH_NATS_SEED_FILE": "/run/secrets/other"})
 	if _, _, err := LoadSettings(envname.New(envname.Map(both), nil)); !errors.Is(err, ErrConfig) ||

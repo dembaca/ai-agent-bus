@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url"
 
 import ocBus from "../../opencode/plugin/mattermost-agent-bus.ts"
 import { busFile as ocBusFile } from "../../opencode/plugin/mattermost-agent-bus.ts"
-import mattermostAgentBus, { busFile, busRoot, create, envFirst, EnvConflict, fileFirst, hookApi, keyless, MCP_TIMEOUT_SEC, mcpConfig, secretCommand, SERVER, SKILL,
+import mattermostAgentBus, { busFile, busRoot, create, envFirst, EnvConflict, EnvRefused, fileFirst, hookApi, keyless, MCP_TIMEOUT_SEC, mcpConfig, secretCommand, SERVER, SKILL,
   chars, timing, venvDir, waitSec, wakeBackoffMs, contextSegments, COORDINATION, Meter, OVERHEAD, requestSplit, Segments,
   TASK, toolCategory, waitResult, busTool, pyJson } from "../mattermost-agent-bus.ts"
 
@@ -175,7 +175,7 @@ test("RT-6.27 step 1: the MCP server and the skill at session_start, nothing whe
   assert.deepEqual(f.registered, [{ name: SERVER, config: {
     command: "uv", args: ["run", "--locked", "--project", join(REPO, "mcp"), "mattermost-ai-agent-bus-mcp"],
     env: { CLAUDE_CODE_SESSION_ID: "", CLAUDE_PROJECT_DIR: "", PI_SESSION_ID: "",
-           CB_CHANNEL_PUSH: "0", MM_CHANNEL_PUSH: "0", CB_WORKSPACE: ws, MM_WORKSPACE: ws,
+           CB_CHANNEL_PUSH: "0", CB_WORKSPACE: ws, // the new names only (0.106.0)
            UV_PROJECT_ENVIRONMENT: join(homedir(), ".cache", "mm-agent-bus", `venv-${sha16(realpathSync(REPO))}`) },
     cwd: ws, exposure: "direct", timeout: MCP_TIMEOUT_SEC,
     description: f.registered[0].config.description } }])
@@ -843,15 +843,18 @@ test("RT-6.9 step 2: the uncovered front per input type, oldest first (amendment
 
 
 
-test("RT-6.20: a keyless sandbox silences every old name, not only the relay's", () => {
+test("RT-6.20: a keyless sandbox silences the can-go warning, never the refusal", () => {
   const box: string[] = []
   const orig = console.warn
   console.warn = (...a: unknown[]) => { box.push(a.map(String).join(" ")) }
   try {
-    // the hook wrote MM_BUS_MCP_ENDPOINT; a non-relay old name is the hook's too
-    assert.equal(envFirst({ CB_BUS_MCP_ENDPOINT: "tcp://h", MM_AGENT_BUS_ROOT: "/o" },
+    // the hook wrote both names alike: no warning a person could act on
+    assert.equal(envFirst({ CB_BUS_MCP_ENDPOINT: "tcp://h", CB_AGENT_BUS_ROOT: "/o", MM_AGENT_BUS_ROOT: "/o" },
                           ["CB_AGENT_BUS_ROOT", "MM_AGENT_BUS_ROOT"]), "/o")
-    // empty counts as set, ${NAME} as unset: neither hides the warning
+    // an old name alone is refused there too (docs/env-names.md, "refuse, never ignore")
+    assert.throws(() => envFirst({ CB_BUS_MCP_ENDPOINT: "tcp://h", MM_AGENT_BUS_ROOT: "/o" },
+                                 ["CB_AGENT_BUS_ROOT", "MM_AGENT_BUS_ROOT"]), EnvRefused)
+    // empty counts as set, ${NAME} as unset
     assert.equal(keyless({ CB_BUS_MCP_ENDPOINT: "" }), true)
     assert.equal(keyless({ CB_BUS_MCP_ENDPOINT: "${CB_BUS_MCP_ENDPOINT}" }), false)
   } finally { console.warn = orig }
@@ -859,24 +862,46 @@ test("RT-6.20: a keyless sandbox silences every old name, not only the relay's",
 })
 // --- the CB_ names (#169) --------------------------------------------------
 
-test("RT-6.27: a setting reads CB_ first, then MM_ with one warning", () => {
+test("RT-6.27: an old name alone is refused; both alike pass with one can-go warning", () => {
   assert.equal(envFirst({ CB_WORKSPACE: "/n" }, ["CB_WORKSPACE", "MM_WORKSPACE"]), "/n")
+  assert.throws(() => envFirst({ MM_AGENT_BUS_ROOT: "/secret-o" }, ["CB_AGENT_BUS_ROOT", "MM_AGENT_BUS_ROOT"]),
+                (e: Error) => e instanceof EnvRefused && e instanceof EnvConflict &&
+                  e.message === "MM_AGENT_BUS_ROOT is no longer read since 0.106.0; set CB_AGENT_BUS_ROOT instead")
   const got: string[] = []
   const orig = console.warn
   console.warn = (...a: unknown[]) => { got.push(a.map(String).join(" ")) }
   try {
-    assert.equal(envFirst({ MM_AGENT_BUS_ROOT: "/o" }, ["CB_AGENT_BUS_ROOT", "MM_AGENT_BUS_ROOT"]), "/o")
-    assert.equal(envFirst({ MM_AGENT_BUS_ROOT: "/o2" }, ["CB_AGENT_BUS_ROOT", "MM_AGENT_BUS_ROOT"]), "/o2")
+    const both = { CB_AGENT_BUS_ROOT: "/o", MM_AGENT_BUS_ROOT: "/o" }
+    assert.equal(envFirst(both, ["CB_AGENT_BUS_ROOT", "MM_AGENT_BUS_ROOT"]), "/o")
+    assert.equal(envFirst(both, ["CB_AGENT_BUS_ROOT", "MM_AGENT_BUS_ROOT"]), "/o")
   } finally { console.warn = orig }
-  assert.equal(got.filter((m) => m.includes("MM_AGENT_BUS_ROOT is deprecated")).length, 1)
+  assert.deepEqual(got, [`[${SERVER}] MM_AGENT_BUS_ROOT is no longer read since 0.106.0 and can go: ` +
+                         `CB_AGENT_BUS_ROOT holds the same value`])
+})
+
+test("RT-6.27: an old MM_AGENT_BUS_ROOT alone registers no MCP server", async () => {
+  const got: string[] = []
+  const orig = console.warn
+  console.warn = (...a: unknown[]) => { got.push(a.map(String).join(" ")) }
+  let f: ReturnType<typeof fakePi>
+  try {
+    assert.equal(busRoot({ MM_AGENT_BUS_ROOT: REPO }, join(REPO, "pi", "x.ts")), null)
+    f = fakePi({ CB_BUS_ENDPOINT: endpoint, CB_BUS_KEY: KEY, MM_AGENT_BUS_ROOT: REPO })
+  } finally { console.warn = orig }
+  await f.emit("session_start", { reason: "startup" })
+  assert.deepEqual(f.registered, [])
+  assert.equal(got.filter((m) => m.includes("MM_AGENT_BUS_ROOT is no longer read since 0.106.0; " +
+                                            "set CB_AGENT_BUS_ROOT instead")).length, 1)
 })
 
 test("RT-6.27: empty counts as set, a ${NAME} placeholder as unset, a conflict names both", () => {
   assert.equal(envFirst({ CB_WORKSPACE: "" }, ["CB_WORKSPACE", "MM_WORKSPACE"]), "")
   assert.throws(() => envFirst({ CB_WORKSPACE: "", MM_WORKSPACE: "/o" },
                                ["CB_WORKSPACE", "MM_WORKSPACE"]), EnvConflict)
-  assert.equal(envFirst({ CB_WORKSPACE: "${CB_WORKSPACE}", MM_WORKSPACE: "/o" },
-                        ["CB_WORKSPACE", "MM_WORKSPACE"]), "/o")
+  // a placeholder new name is unset: the old name beside it is alone, and refused
+  assert.throws(() => envFirst({ CB_WORKSPACE: "${CB_WORKSPACE}", MM_WORKSPACE: "/o" },
+                               ["CB_WORKSPACE", "MM_WORKSPACE"]), EnvRefused)
+  assert.equal(envFirst({ MM_WORKSPACE: "${MM_WORKSPACE}" }, ["CB_WORKSPACE", "MM_WORKSPACE"]), "")
   assert.throws(() => envFirst({ CB_BUS_KEY: "new-secret", MM_BUS_KEY: "old-secret" },
                                ["CB_BUS_KEY", "MM_BUS_KEY"]),
                 (e: Error) => e instanceof EnvConflict && !e.message.includes("secret"))

@@ -86,9 +86,9 @@ def sign(c: Path, tag: str, key: Path) -> None:
 
 
 def install(run, tmp_path, dest, tag, signers, *args, **env):
-    env.setdefault("MM_RELEASE_URL", str(clone(tmp_path)))
-    return run(INSTALL, "--release", tag, *args, **uv(tmp_path), MM_BUS_HOST_DIR=str(dest),
-               MM_RELEASE_SIGNERS=signers, **env)
+    env.setdefault("CB_RELEASE_URL", str(clone(tmp_path)))
+    return run(INSTALL, "--release", tag, *args, **uv(tmp_path), CB_BUS_HOST_DIR=str(dest),
+               CB_RELEASE_SIGNERS=signers, **env)
 
 
 def bump(v: str) -> str:
@@ -100,7 +100,7 @@ def bump(v: str) -> str:
 def host(run, tmp_path):
     """A host whose current is an unsigned install from the clone (RT-6.28)."""
     dest = tmp_path / "host" / "current"
-    r = run(INSTALL, "--from", str(clone(tmp_path)), **uv(tmp_path), MM_BUS_HOST_DIR=str(dest))
+    r = run(INSTALL, "--from", str(clone(tmp_path)), **uv(tmp_path), CB_BUS_HOST_DIR=str(dest))
     assert r.code == 0, r.stderr
     return dest
 
@@ -235,7 +235,7 @@ def test_release_refuses_a_failed_fetch_and_a_malformed_version(run, tmp_path, k
     before, names = os.readlink(host), releases(host)
     empty = tmp_path / "empty"
     empty.mkdir()
-    unchanged(install(run, tmp_path, host, "v90.2.0", pinned, MM_RELEASE_URL=str(empty)),
+    unchanged(install(run, tmp_path, host, "v90.2.0", pinned, CB_RELEASE_URL=str(empty)),
               host, before, names, "could not fetch v90.2.0")
     unchanged(install(run, tmp_path, host, "v90.2.0", pinned), host, before, names,
               "could not fetch v90.2.0")
@@ -244,7 +244,7 @@ def test_release_refuses_a_failed_fetch_and_a_malformed_version(run, tmp_path, k
     r = install(run, tmp_path, host, "v1.2.3;touch-x", pinned)
     unchanged(r, host, before, names, "--release takes a version tag")
     assert "touch-x" not in r.stderr
-    unchanged(install(run, tmp_path, host, "v90.2.0", pinned, MM_RELEASE_URL="http://x/y.git"),
+    unchanged(install(run, tmp_path, host, "v90.2.0", pinned, CB_RELEASE_URL="http://x/y.git"),
               host, before, names, "must be an https:// URL")
 
 
@@ -274,12 +274,12 @@ def test_release_refuses_an_installer_a_sandbox_can_change(run, tmp_path, keys):
     from test_host_install import planted
     plant = planted(tmp_path)
     dest = tmp_path / "current"
-    r = run(str(plant / INSTALL), "--release", "v90.0.0", MM_BUS_HOST_DIR=str(dest),
-            MM_RELEASE_SIGNERS=pub(keys["owner"]))
+    r = run(str(plant / INSTALL), "--release", "v90.0.0", CB_BUS_HOST_DIR=str(dest),
+            CB_RELEASE_SIGNERS=pub(keys["owner"]))
     assert r.code != 0 and "can be changed from inside a corral sandbox" in r.stderr
     assert f"{dest}/bin/mm-agent-host-install.sh" in r.stderr and not dest.exists()
-    r = run(INSTALL, "--release", "v90.0.0", MM_BUS_HOST_DIR=str(dest),
-            MM_RELEASE_SIGNERS=pub(keys["owner"]), CORRAL_WORKDIR=str(ROOT))
+    r = run(INSTALL, "--release", "v90.0.0", CB_BUS_HOST_DIR=str(dest),
+            CB_RELEASE_SIGNERS=pub(keys["owner"]), CORRAL_WORKDIR=str(ROOT))
     assert r.code != 0 and "workdir" in r.stderr and not dest.exists()
 
 
@@ -378,7 +378,7 @@ def test_release_marks_are_never_lowered(run, tmp_path, keys):
     dest = tmp_path / "host" / "current"
     assert install(run, tmp_path, dest, f"v{VERSION}", pinned).code == 0
     # The keyed run pinned the keys on the host (decision (4)): forget them.
-    assert run(INSTALL, "--forget-signers", MM_BUS_HOST_DIR=str(dest)).code == 0
+    assert run(INSTALL, "--forget-signers", CB_BUS_HOST_DIR=str(dest)).code == 0
     r = install(run, tmp_path, dest, f"v{VERSION}", None)
     assert r.code == 0 and "already the current release" in r.stdout
     assert (dest / "SOURCE").read_text().startswith("SOURCE=signed\n")
