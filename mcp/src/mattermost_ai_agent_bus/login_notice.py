@@ -211,6 +211,23 @@ NOTICE_HOST_KEY = (
 )
 
 
+def settle_without_bot(key: str) -> int:
+    """A session decided without a bot (nobot.hold, plan B piece 14, RT-6.34): the login asks
+    an earlier session with a bot left open under this session's key (copied with the kept
+    state at the latch, RT-6.2 step 9) are resolved in the bus record only, since this
+    session's DMNotifier settles none (no token: no reaction, no Mattermost call). Only asks
+    titled ASK_TITLE; returns how many. Their Mattermost posts keep no done mark."""
+    if not key:
+        return 0
+    heads = asks.titles(key)
+    done = sum(1 for pid in asks.open_asks(key)
+               if heads.get(pid) == ASK_TITLE and asks.resolve(key, pid))
+    if done:
+        log.info("login: %d open login ask(s) of an earlier session with a bot resolved in the "
+                 "bus record (no bot now: no mark in Mattermost)", done)
+    return done
+
+
 def notice_text(agent: str, kind: str) -> str:
     """The theft notice to the responsible human (RT-6.34): what was used and what only they can do."""
     return (NOTICE_HOST_KEY if kind == "host_key" else NOTICE_SESSION).format(agent=agent)
