@@ -300,8 +300,8 @@ def test_a_failing_shown_source_states_none_and_the_presence_still_goes() -> Non
 # --- against a real nats-server ----------------------------------------------------------------------
 
 async def test_an_early_presence_carries_the_shown_status(rig: Rig) -> None:
-    """presence_soon sends the presence now, not after the heartbeat (30 s here)."""
-    bus, _ = await rig.agent("alice", bus_kw={"heartbeat_sec": 30})
+    """presence_soon sends the presence now, not after the heartbeat (120 s here)."""
+    bus, _ = await rig.agent("alice", bus_kw={"heartbeat_sec": 120})
     got: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
 
     async def seen(msg: Any) -> None:
@@ -315,8 +315,10 @@ async def test_an_early_presence_carries_the_shown_status(rig: Rig) -> None:
     try:
         until = int(time.time()) + 600
         bus.shown_source = lambda: {"home": "home", "emoji": WORKING, "text": "working · ~home", "until": until}
+        while not got.empty():  # a presence of the start-up (a reconnect's) is not the early one
+            got.get_nowait()
         bus.presence_soon()
-        # Well below the 30 s heartbeat: what comes is the early presence, not the next beat.
+        # Far below the 120 s heartbeat: what comes is the early presence, not the next beat.
         body = await asyncio.wait_for(got.get(), 15)
         assert body["status"] == "online"
         assert body["shown"] == {"home": "home", "emoji": WORKING, "text": "working · ~home", "until": until}
