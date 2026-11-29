@@ -5437,7 +5437,8 @@ The console is the operators' view of the bus itself.
    list is grouped by is not repeated in the row. A group has a header
    (name, a small bar of its states, "n of m reachable", "k working", a chip
    "n for you" when an ask of the group is for the operator, at the right
-   the tokens of today) that folds and unfolds it; groups with an ask for
+   the tokens of today, in input-token equivalents, the raw count in the
+   tooltip) that folds and unfolds it; groups with an ask for
    the operator come first. A scope switch picks Mine (the agents whose
    fresh attestation names the operator as owner, the default), Trusting me
    (those plus the others' agents that name the operator as trusted) or
@@ -5482,7 +5483,9 @@ The console is the operators' view of the bus itself.
      older MCP server, a session without a Mattermost bot).
    - **On the row:** left the name with the crown and "waits on you" when
      one of its open asks is the operator's, below it harness and model,
-     below that the context bar and the tokens of today; in the middle the
+     below that the context bar and the tokens of today (input-token
+     equivalents as on the stats page, the raw count in the tooltip, the raw
+     count alone where the version states no split); in the middle the
      state and "last post …"; at the right repo and branch with the PR
      chip, small, above the task.
    - **In the detail only:** the full card (role, `for` with
@@ -6268,9 +6271,13 @@ answer, and the sum of today's tokens, and with it the panel's numbers for
 the operator's own agents and for the whole flock. The same rule as the
 per-agent rows holds: a group's token sum covers only the agents the
 operator may see numbers of (own or trusted, point 15) and that state a
-count, says how many that are (`tokensAgents` of `total`; the list shows "6
-of 7 agents" only when that leaves agents out), and is null (n/a), never 0,
-when none of them states a count. The panel's ask tiles count over all open
+count, says how many that are (`tokensAgents` of `total`), and is null (n/a),
+never 0, when none of them states a count. The list shows the same in
+input-token equivalents as the stats page counts them (`tokensEq` over
+`tokensEqAgents` agents, the raw sum of exactly those in `tokensEqRaw`, "n of"
+`tokensSeen`, the group's agents the operator may see numbers of; "6 of
+7 agents" only when that leaves agents out); with no agent that states the
+split it shows the raw sum, marked "raw". The panel's ask tiles count over all open
 asks in view (`glance.asks`: for you, may answer, open), whoever owns the
 asking agent. Without the operator's anchor nothing is "mine" and no ask is
 "for you". "Mine" counts the agents whose fresh attestation names the

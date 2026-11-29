@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react"
 import type { AgentCard, AgentStatsRow, Ask, ConsoleApi, Post, ThreadPage } from "../api/types"
 import { clock, since } from "../clock"
 import {
-  NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, agentName, askerName, harnessLabel, isOpen, stateClass, tokenCount,
+  NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, agentName, askerName, harnessLabel, isOpen, stateClass, tokenCount, tokensToday,
 } from "./agents"
 import { AgentLabel, Context, SharedMark, nameTitle } from "./AgentList"
 import { CrownIcon } from "./icons"
@@ -144,7 +144,7 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail }: 
 }
 
 /** The agent's numbers of the last 24 hours (#201, `GET /v1/agent-stats`):
- * tokens with the split by type, posts, wakes and tool calls. `row`: undefined
+ * tokens (in input-token equivalents, as the stats page counts, and raw) with the split by type, posts, wakes and tool calls. `row`: undefined
  * while none was read, null when the agent has none (another owner's, not
  * running now, or an own one before its first STATS part). A number no part states is n/a, never 0; no share of the
  * overhead is computed here (its sums cover only the parts that state it). */
@@ -152,8 +152,10 @@ function Today({ row }: { row: AgentStatsRow | null | undefined }) {
   const tok = row?.tok24h ?? null
   const n = (v: number | null | undefined) => (v === null || v === undefined ? "n/a" : String(v))
   const t = (v: number | null | undefined) => tokenCount(v ?? null)
+  const day = tokensToday(row?.tok24hEq ?? null, tok?.all ?? null)
   const facts: Array<[string, string]> = row ? [
-    ["tokens", t(tok?.all)],
+    ["tokens (input-token equivalents)", day !== null && !day.raw ? day.text : "n/a"],
+    ["tokens (raw)", t(tok?.all)],
     ["input", t(tok?.in)],
     ["cache read", t(tok?.read)],
     ["cache write 5 m", t(tok?.w5m)],
@@ -172,7 +174,8 @@ function Today({ row }: { row: AgentStatsRow | null | undefined }) {
         <>
           <dl>
             {facts.map(([k, v]) => (
-              <div key={k} className="detail__fact"><dt>{k}</dt><dd>{v}</dd></div>
+              <div key={k} className="detail__fact"><dt>{k}</dt>
+                <dd title={k.startsWith("tokens (input") ? day?.title : undefined}>{v}</dd></div>
             ))}
           </dl>
           <p className="muted small detail__today-note">

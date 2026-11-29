@@ -44,11 +44,17 @@ def _counts(cards: list[dict[str, Any]]) -> dict[str, int]:
 
 
 def _numbers(cards: list[dict[str, Any]], open_asks: list[dict[str, Any]],
-             tokens: Mapping[str, int | None], seen: Collection[str]) -> dict[str, Any]:
+             tokens: Mapping[str, int | None], seen: Collection[str],
+             tokens_eq: Mapping[str, float | None] | None = None) -> dict[str, Any]:
     states = _counts(cards)
     names = {c["name"] for c in cards}
     mine = [a for a in open_asks if a["by"] in names]
     summed = [tokens[n] for n in names if n in seen and tokens.get(n) is not None]
+    eq = tokens_eq or {}
+    summed_eq = [eq[n] for n in names if n in seen and eq.get(n) is not None]
+    # the raw tokens of exactly those agents, so the two numbers cover the same ones
+    raw_eq = [tokens[n] for n in names if n in seen and eq.get(n) is not None
+              and tokens.get(n) is not None]
     return {
         "total": len(cards),
         "states": states,
@@ -62,6 +68,15 @@ def _numbers(cards: list[dict[str, Any]], open_asks: list[dict[str, Any]],
         # is fewer than `total`); null (n/a) when none, never 0
         "tokens": sum(summed) if summed else None,  # type: ignore[arg-type]
         "tokensAgents": len(summed),
+        # how many of the group's agents the operator may see numbers of: what the counts above
+        # are "n of" (the others' numbers are never summed, nor counted)
+        "tokensSeen": sum(1 for n in names if n in seen),
+        # the same in input-token equivalents (as the stats page), over the agents that state
+        # them; null when none does, never 0
+        "tokensEq": sum(summed_eq) if summed_eq else None,
+        "tokensEqAgents": len(summed_eq),
+        # the raw sum of exactly the agents counted in `tokensEq`; null when `tokensEq` is
+        "tokensEqRaw": sum(raw_eq) if summed_eq and raw_eq else None,  # type: ignore[arg-type]
     }
 
 
@@ -117,6 +132,7 @@ def groups(cards: list[dict[str, Any]], asks: list[dict[str, Any]],
     open_asks = [a for a in asks if a["end"] != "answered"]
     tokens: dict[str, int | None] = {
         r["agent"]: (r["tok24h"] or {}).get("all") for r in agent_rows}
+    tokens_eq: dict[str, float | None] = {r["agent"]: r.get("tok24hEq") for r in agent_rows}
     seen = set(own_or_trusted)
     shown = [c for c in cards if allowed is None or c["name"] in allowed]
     keyed: dict[str, tuple[str, list[dict[str, Any]]]] = {}
@@ -127,7 +143,7 @@ def groups(cards: list[dict[str, Any]], asks: list[dict[str, Any]],
     for key, (label, members) in keyed.items():
         out.append({"key": key, "label": label,
                     "agents": sorted(c["name"] for c in members),
-                    **_numbers(members, open_asks, tokens, seen)})
+                    **_numbers(members, open_asks, tokens, seen, tokens_eq)})
     if by == "status":
         out.sort(key=lambda g: STATUS_ORDER.index(g["key"]))
     else:
@@ -135,6 +151,6 @@ def groups(cards: list[dict[str, Any]], asks: list[dict[str, Any]],
         out.sort(key=lambda g: (g["asksForYou"] == 0, g["label"].lower()))
     mine_cards = [c for c in cards if c["name"] in set(own)]
     return {"by": by, "scope": scope, "groups": out,
-            "glance": {"mine": _numbers(mine_cards, open_asks, tokens, seen),
-                       "flock": _numbers(cards, open_asks, tokens, seen),
+            "glance": {"mine": _numbers(mine_cards, open_asks, tokens, seen, tokens_eq),
+                       "flock": _numbers(cards, open_asks, tokens, seen, tokens_eq),
                        "asks": _glance_asks(open_asks)}}

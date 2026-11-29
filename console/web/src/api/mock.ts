@@ -368,10 +368,12 @@ function stack(label: string, eq: number[], raw: number[]): ReportStack {
 // shows n/a for its tokens, never 0.
 const agentStats = (): AgentStatsRow[] => [
   { agent: "agent-mac-ai-agent-164534",
-    tok24h: null, tok7d: null, posts24h: 21, wakes24h: 14, tools24h: 96 },
+    tok24h: null, tok24hEq: null, tok7d: null, posts24h: 21, wakes24h: 14, tools24h: 96 },
   { agent: "agent-mac-ai-agent-bb8f09",
     tok24h: { all: 92_100, in: 1_200, read: 90_000, w5m: null, w1h: null, out: 900,
               ovh: 21_230, coord: 4_460 },
+    // the stats page's weights: 1.2k + 90k * 0.1 + 0.9k * 5
+    tok24hEq: 14_700,
     tok7d: { all: 640_000, in: 8_400, read: 610_000, w5m: 4_200, w1h: null, out: 9_800,
              ovh: 148_000, coord: 31_000 },
     posts24h: 12, wakes24h: 9, tools24h: 61 },
@@ -393,12 +395,17 @@ function numbers(members: AgentCard[], open: Ask[], rows: AgentStatsRow[], mine:
   const its = open.filter((a) => names.has(a.by))
   const seen = members.filter(mine).map((c) => c.name)
   const sums = rows.filter((r) => seen.includes(r.agent) && names.has(r.agent) && r.tok24h?.all != null)
+  const eqs = sums.filter((r) => r.tok24hEq != null)
   return {
     total: members.length, states, reachable: members.length - states.offline, working: states.working,
     asksOpen: its.length, asksForYou: its.filter((a) => a.forMe === true).length,
     asksMayAnswer: its.filter((a) => a.mayAnswer === true).length,
     tokens: sums.length ? sums.reduce((n, r) => n + (r.tok24h?.all ?? 0), 0) : null,
     tokensAgents: sums.length,
+    tokensSeen: seen.length,
+    tokensEq: eqs.length ? eqs.reduce((n, r) => n + (r.tok24hEq ?? 0), 0) : null,
+    tokensEqAgents: eqs.length,
+    tokensEqRaw: eqs.length ? eqs.reduce((n, r) => n + (r.tok24h?.all ?? 0), 0) : null,
   }
 }
 
