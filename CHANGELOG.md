@@ -7,6 +7,23 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **Answering an ask from the operator console, the MCP server's side** (#285, RT-6.11
+  step 8, RT-6.42 step 14; the owner's go on the design, ask n1:ai-agent-bus-dev:2341). A
+  person's answer to an ask over NATS comes on `<bus>.ans.<home>.<anchor>` under their own
+  NATS credential, with the body `{"v":1,"kind":"answer","ask","choice","card","name"}`
+  (`docs/protocol.md`). The MCP server decodes it strictly (no unknown key, the author from
+  the subject's anchor, never the body, at most 1024 bytes) and takes it only for an open
+  ask of its own session (its own post at the ask's time, as after a restart), with the
+  SHA-256 of the ask's card as the session posted it (`natsbus.ask_card_sha256`, the one
+  definition the console server is to reuse) and a choice the chat offers on that ask (go
+  or no, A to D). It then is the reaction that choice stands for, with `via: console`,
+  judged by the same rules: trusted anchors, `not_approver`, `expired` after 24 h, and a
+  second identical answer counts once. Anything else is dropped and logged with its reason
+  and home alone. Nothing reaches a session until the login service grants the publish
+  right and gives the people consumer the filter `<bus>.ans.<channel>.*` (a later PR),
+  and the console sends answers (another). `SKILL.md` and the MCP instructions say so in
+  one sentence each.
+
 - **Gate 9 of the cutover checklist: the audit test of zero Mattermost calls**
   (#244, ADR-014 "every piece alike"). `mcp/tests/test_planb_gate9_audit.py` builds
   the fully switched session of the cutover - a real nats-server whose presence

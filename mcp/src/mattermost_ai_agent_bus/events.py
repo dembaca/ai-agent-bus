@@ -29,10 +29,12 @@ class PostEvent:
 
 @dataclass(frozen=True)
 class ReactionEvent:
-    """A reaction added to a post; channel_id is "" when the event names none."""
+    """A reaction added to a post; channel_id is "" when the event names none. `via` is
+    "console" for a person's answer from the operator console (RT-6.11 step 8), else ""."""
 
     reaction: Reaction
     channel_id: str
+    via: str = ""
 
 
 @dataclass(frozen=True)

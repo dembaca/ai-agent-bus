@@ -9,7 +9,8 @@ The permission model, from the host's side:
   the side channel of condition 1).
 * The host never talks to JetStream. It reads only through the push consumers the
   login service makes for its agent (ack none), subscribed by their literal deliver
-  subject `deliver.<name>.ch.<channel>`, `.hu.<channel>` (people, RT-6.42), `.dm` and
+  subject `deliver.<name>.ch.<channel>`, `.hu.<channel>` (people, RT-6.42, and a person's
+  answer from the console, RT-6.11 step 8), `.dm` and
   `.presence`.
 * The login service gets everything in the CONNECT `auth_token` (Keycloak access
   token, channels, `since`) and the host's nkey signature over the server's nonce.
@@ -831,6 +832,57 @@ def _shed_card(kept: list[OpenAsk]) -> bool:
     return False
 
 
+def clean_ask(a: OpenAsk) -> OpenAsk:
+    """One ask as the record carries it: every part cut to its bounds and normalised (the
+    encoder's, and the card hash's, so both read the same card)."""
+    answers, chosen = _clean_answers(a.answers, a.chosen)
+    return OpenAsk(
+        mm=a.mm, kind=a.kind if a.kind in ASK_KINDS else "approval",
+        human=a.human if a.human == NO_OWNER or HUMAN_TOKEN_RE.fullmatch(a.human or "") else NO_OWNER,
+        title=card_text(a.title, ASK_TITLE_MAX) or "",
+        asked=max(0, int(a.asked)), answered=bool(a.answered),
+        context=card_block(a.context, ASK_CONTEXT_MAX) or "",
+        recommendation=card_block(a.recommendation, ASK_RECOMMENDATION_MAX) or "",
+        decision=card_block(a.decision, ASK_DECISION_MAX) or "",
+        where=card_text(a.where, ASK_WHERE_MAX) or "", answers=answers, chosen=chosen)
+
+
+def ask_card_bytes(a: OpenAsk) -> bytes:
+    """The canonical bytes of an ask's card (RT-6.11 step 8, protocol.md), which a console
+    answer's `card` hashes: the ask as the record carries it (clean_ask), as JSON with sorted
+    keys, no spaces, UTF-8 (no \\u escapes but the ones JSON needs), of exactly these keys, an
+    absent part as "" or []: `v` (1), `mm`, `kind`, `title`, `asked`, `context`,
+    `recommendation`, `decision`, `where`, `answers`. Left out: `human` (its form differs
+    between the session and the record), `answered` and `chosen` (the ask's state, not its
+    wording). The console server hashes the ask it decoded from the record, the asking
+    session its own ask and the one it last published, with this one function."""
+    c = clean_ask(a)
+    obj = {"v": 1, "mm": c.mm, "kind": c.kind, "title": c.title, "asked": c.asked,
+           "context": c.context, "recommendation": c.recommendation, "decision": c.decision,
+           "where": c.where, "answers": list(c.answers)}
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                      allow_nan=False).encode("utf-8")
+
+
+def ask_card_sha256(a: OpenAsk) -> str:
+    """The hash a console answer carries in `card`: SHA-256 of ask_card_bytes, 64 lower-case hex."""
+    return hashlib.sha256(ask_card_bytes(a)).hexdigest()
+
+
+def published_cards(body: bytes) -> dict[str, str]:
+    """Each ask's card hash as an ask record the encoder made carries it (its parts may have
+    been shed to fit, encode_ask_record): ask id -> ask_card_sha256. {} for anything else."""
+    try:
+        raw = json.loads(body)["asks"]
+        return {a["mm"]: ask_card_sha256(OpenAsk(
+            mm=a["mm"], kind=a["kind"], human=a["human"], title=a["title"], asked=a["asked"],
+            context=a.get("context", ""), recommendation=a.get("recommendation", ""),
+            decision=a.get("decision", ""), where=a.get("where", ""),
+            answers=tuple(a.get("answers", ())))) for a in raw}
+    except (ValueError, KeyError, TypeError):
+        return {}
+
+
 def ask_id_ok(value: object, home: str | None = None) -> bool:
     """An ask's id as the record carries it (RT-6.43 step 5): its Mattermost post id (26 of
     [a-z0-9]), or for an ask over NATS (plan B piece 6, RT-6.11 step 7) its NATS post id
@@ -860,16 +912,7 @@ def encode_ask_record(asks: Iterable[OpenAsk], iat: int, more: int = 0, *,
             more += 1
             continue
         seen.add(a.mm)
-        answers, chosen = _clean_answers(a.answers, a.chosen)
-        clean.append(OpenAsk(
-            mm=a.mm, kind=a.kind if a.kind in ASK_KINDS else "approval",
-            human=a.human if a.human == NO_OWNER or HUMAN_TOKEN_RE.fullmatch(a.human or "") else NO_OWNER,
-            title=card_text(a.title, ASK_TITLE_MAX) or "",
-            asked=max(0, int(a.asked)), answered=bool(a.answered),
-            context=card_block(a.context, ASK_CONTEXT_MAX) or "",
-            recommendation=card_block(a.recommendation, ASK_RECOMMENDATION_MAX) or "",
-            decision=card_block(a.decision, ASK_DECISION_MAX) or "",
-            where=card_text(a.where, ASK_WHERE_MAX) or "", answers=answers, chosen=chosen))
+        clean.append(clean_ask(a))
     clean.sort(key=lambda a: a.asked)
     kept, more = clean[:ASK_MAX], more + max(0, len(clean) - ASK_MAX)
     iat = int(iat)
@@ -1060,6 +1103,56 @@ def decode_person(data: bytes) -> PersonMessage:
     if ref is not None and not _seq(ref):
         raise MessageError("ref is not a sequence")
     return PersonMessage(kind, mm, name, emoji=emoji, ref=ref)
+
+
+# --- a person's answer from the operator console (RT-6.11 step 8, RT-6.42 step 14) ----------
+# The console publishes a person's answer to an agent's open ask on `<bus>.ans.<home>.<anchor>`
+# under the person's own NATS credential (ADR-015, #285): the anchor (the subject's last token,
+# "." as "~") is the author, never the body. The body names the ask by its stream sequence and
+# binds the answer to the ask's wording by the hash of its card (ask_card_sha256). Strict as a
+# person's body: format v1 with exactly its fields, no unknown or duplicate key.
+ANSWER_MAX = 1024  # bytes of a console answer's body: a name of 64 characters fits even escaped
+ANSWER_NAME_MAX = 64  # characters of the display name (one line)
+ANSWER_CHOICES = ("go", "no", "A", "B", "C", "D")
+ASK_SEQ_MAX = 10**18 - 1  # an ask's stream sequence, as ids.NATS_POST takes it (18 digits)
+_ANSWER_KEYS = {"v", "kind", "ask", "choice", "card", "name"}
+_CARD_HASH_RE = re.compile(r"[0-9a-f]{64}")
+
+
+@dataclass(frozen=True)
+class ConsoleAnswer:
+    """A person's answer from the console (format v1). The person is not part of it: it is
+    the subject's last token. `name` is for display only and never read as a name."""
+
+    ask: int  # the ask's stream sequence: the ask n1:<home>:<ask>
+    choice: str  # one of ANSWER_CHOICES
+    card: str  # ask_card_sha256 of the ask as the console showed it
+    name: str
+
+
+def decode_console_answer(data: bytes) -> ConsoleAnswer:
+    """Strict (RT-6.11 step 8): a `<bus>.ans` body of at most ANSWER_MAX bytes, format v1,
+    kind `answer`, with exactly its fields, each of its type and bound; anything else raises
+    MessageError, whose text holds none of the body."""
+    if len(data) > ANSWER_MAX:
+        raise MessageError("answer too big")
+    obj = _obj(data)
+    _exact(obj, _ANSWER_KEYS)
+    if obj["kind"] != "answer":
+        raise MessageError("unknown kind")
+    ask = obj["ask"]
+    if not _seq(ask) or ask > ASK_SEQ_MAX:
+        raise MessageError("ask is not a sequence")
+    choice = obj["choice"]
+    if not isinstance(choice, str) or choice not in ANSWER_CHOICES:
+        raise MessageError("choice is none of go, no, A to D")
+    card = obj["card"]
+    if not isinstance(card, str) or not _CARD_HASH_RE.fullmatch(card):
+        raise MessageError("card is not a SHA-256 in hex")
+    name = obj["name"]
+    if not _card_line(name, ANSWER_NAME_MAX) or name != card_text(name, ANSWER_NAME_MAX):
+        raise MessageError("name is not one line of at most 64 characters")
+    return ConsoleAnswer(ask, choice, card, name)
 
 
 @dataclass(frozen=True)
@@ -1540,6 +1633,17 @@ class PersonEvent:
     message: PersonMessage
 
 
+@dataclass(frozen=True)
+class AnswerEvent:
+    """A person's answer from the console, from `<bus>.ans.<where>.<anchor>` (RT-6.11 step 8)."""
+
+    where: str  # the channel name
+    anchor: str  # the subject's last token as a person: always an anchor, never UNBOUND
+    stream_seq: int
+    time: float  # the server's timestamp, seconds since the epoch
+    answer: ConsoleAnswer
+
+
 class LoginLike(Protocol):
     async def access_token(self) -> str: ...
     def nkey(self) -> NKey: ...
@@ -1564,6 +1668,7 @@ class Notice:
 
 EventCallback = Callable[[Event], Awaitable[None] | None]
 PersonCallback = Callable[[PersonEvent], Awaitable[None] | None]
+AnswerCallback = Callable[[AnswerEvent], Awaitable[None] | None]
 NoticeCallback = Callable[[Notice], Awaitable[None] | None]
 FatalCallback = Callable[[NatsBusError], Awaitable[None] | None]
 DM_SINCE = "@dm"  # the key of `since` for direct messages (no channel name can look like it)
@@ -1623,6 +1728,8 @@ class NatsBus:
         self.on_person_gap: Callable[[str], None] | None = None  # a gap on a person's consumer (RT-6.42)
         # A person's direct message to this agent (plan B piece 10, RT-6.13): `where` is DM_SINCE.
         self.on_person_dm: PersonCallback | None = None
+        # A person's answer from the console on the people consumer (RT-6.11 step 8).
+        self.on_answer: AnswerCallback | None = None
         self._heartbeat_sec = heartbeat_sec
         self._gap_sec = gap_reconnect_sec
         self._connect_timeout = connect_timeout
@@ -1707,6 +1814,7 @@ class NatsBus:
         self._ask_sent: tuple[OpenAsk, ...] | None = None  # the asks of the last record published
         self._ask_sent_at = 0.0  # monotonic
         self._ask_failed: tuple[tuple[OpenAsk, ...], float] | None = None  # (asks, retry after)
+        self._ask_cards: dict[str, str] = {}  # ask id -> card hash, as the last record carried it
         self._loop: asyncio.AbstractEventLoop | None = None  # the bus's loop, for asks_changed
         self._synced = False
         self._presence_read = False  # True once the stored presence stream was read (a new session says so in its hello)
@@ -2408,15 +2516,21 @@ class NatsBus:
             return False
         if self._ask_failed is not None and self._ask_failed[0] == asks and now < self._ask_failed[1]:
             return False
+        body = encode_ask_record(asks, self._iat(), home=self._channel(self._s.home))
         try:
-            await self._publish(self._ask_subject, encode_ask_record(
-                asks, self._iat(), home=self._channel(self._s.home)))
+            await self._publish(self._ask_subject, body)
         except NatsBusError:
             self._ask_failed = (asks, now + 60.0)
             raise
         self._ask_failed = None
         self._ask_sent, self._ask_sent_at = asks, now
+        self._ask_cards = published_cards(body)
         return True
+
+    def published_card(self, ask: str) -> str:
+        """The card hash of the ask as the last ask record this bus published carried it, ""
+        for none (RT-6.11 step 8): what a console showed when the record had to shed a part."""
+        return self._ask_cards.get(ask, "")
 
     async def publish_stats(self, body: bytes) -> None:
         """One STATS part on `<stats>.<name>` (RT-6.43 step 7), the body stats.nats_body made;
@@ -2828,7 +2942,10 @@ class NatsBus:
 
     async def _on_person_deliver(self, channel: str, subject: str, reply: str | None, data: bytes) -> None:
         """A person's event (RT-6.42) from `<name>_hu_<channel>`: the subject is
-        `<bus>.hu.<channel>.<anchor>`, the person its last token, never the body's."""
+        `<bus>.hu.<channel>.<anchor>`, the person its last token, never the body's. The same
+        consumer's second filter, `<bus>.ans.<channel>.*`, brings a person's answer from the
+        console (RT-6.11 step 8): the anchor its last token too, never `-`, the body strict
+        (decode_console_answer), handed to `on_answer`; it shares the people's gaps and repeats."""
         key = f"hu.{channel}"  # its gaps and repeats, apart from the channel's agents
         ack = parse_ack(reply, BUS_STREAM, f"{self.name}_hu_{channel}")
         if ack is None:
@@ -2838,10 +2955,12 @@ class NatsBus:
         self._see(ack.time)
         gap = self._gaps.observe(key, ack.consumer_seq)
         tokens = subject.split(".")
-        if len(tokens) != 4 or tokens[:3] != [self._s.bus, "hu", channel]:
+        answer = len(tokens) == 4 and tokens[:3] == [self._s.bus, "ans", channel]
+        if not answer and (len(tokens) != 4 or tokens[:3] != [self._s.bus, "hu", channel]):
             log.warning("nats bus: dropped a person's message on %s with an unexpected subject", channel)
             return
-        anchor = tokens[3] if tokens[3] == UNBOUND else owner_of_token(tokens[3])
+        # A console answer comes under the person's own credential: an anchor, never UNBOUND.
+        anchor = tokens[3] if tokens[3] == UNBOUND and not answer else owner_of_token(tokens[3])
         if not anchor:
             log.warning("nats bus: dropped a person's message on %s: the sender is no anchor", channel)
             return
@@ -2862,6 +2981,9 @@ class NatsBus:
                 self._last_time.pop(key, None)
             else:
                 return  # a repeat
+        if answer:
+            await self._on_answer_deliver(channel, key, anchor, ack, at, data)
+            return
         try:
             message = decode_person(data)
         except MessageError as exc:
@@ -2879,6 +3001,29 @@ class NatsBus:
         except Exception as exc:
             log.warning("nats bus: person callback failed: %s", type(exc).__name__)
             return  # not handed: a repeat is handed again
+        self._handed(key, ack.stream_seq, at)
+
+    async def _on_answer_deliver(self, channel: str, key: str, anchor: str, ack: Any, at: int,
+                                 data: bytes) -> None:
+        """A person's answer from the console (RT-6.11 step 8), past the subject, gap and repeat
+        checks of _on_person_deliver: decoded strictly and handed to `on_answer`; a body that
+        does not decode is dropped with its reason and the home, never its content."""
+        try:
+            got = decode_console_answer(data)
+        except MessageError as exc:
+            log.warning("nats bus: dropped a malformed console answer on %s (seq %d): %s",
+                        channel, ack.stream_seq, exc)
+            self._handed(key, ack.stream_seq, at)  # never readable: no replay on every reconnect
+            return
+        callback = self.on_answer
+        if callback is not None:
+            try:
+                res = callback(AnswerEvent(channel, anchor, ack.stream_seq, ack.time, got))
+                if inspect.isawaitable(res):
+                    await res
+            except Exception as exc:
+                log.warning("nats bus: console answer callback failed: %s", type(exc).__name__)
+                return  # not handed: a repeat is handed again
         self._handed(key, ack.stream_seq, at)
 
     async def _on_notice_msg(self, anchor: str, verdict: str, msg: Any, ack: Any) -> None:

@@ -182,6 +182,14 @@ def choice_of(emoji: str) -> int | None:
     return _CHOICE_NAMES.index(emoji) + 1 if emoji in _CHOICE_NAMES else None
 
 
+def answer_reaction(answer: Answer) -> str:
+    """The reaction name Mattermost gives an answer, one that answer_of or choice_of reads back:
+    the thumbs for yes and no, the keycaps' names for the alternatives (RT-6.11 step 8)."""
+    if answer in (Answer.YES, Answer.NO):
+        return "+1" if answer is Answer.YES else "-1"
+    return _CHOICE_NAMES[[Answer.ONE, Answer.TWO, Answer.THREE, Answer.FOUR].index(answer)]
+
+
 def clean_answer_mark(text: str) -> str:
     """The text without a leading answer mark."""
     return _ANSWER_MARK.sub("", text, count=1)

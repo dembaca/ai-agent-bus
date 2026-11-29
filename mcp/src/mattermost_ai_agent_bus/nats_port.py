@@ -117,6 +117,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import hmac
 import json
 import logging
 import re
@@ -135,7 +136,7 @@ from . import a2a, config, files, identity, lease, natsbus, natsfiles, owners, p
 from . import requests as bridge_requests
 from .events import ChatEvent, EventSource, EventStream, MembershipEvent, PostEvent, ReactionEvent
 from .ids import _ID, NATS_POST, dm_seq
-from .model import Channel, FileInfo, NotFound, Post, Reaction, Thread, UnreadChannel
+from .model import Answer, Channel, FileInfo, NotFound, Post, Reaction, Thread, UnreadChannel
 from .natsbus import BOT_RE, DM_SINCE, Attestation, Event, NameMismatch, NatsBus, NatsBusError, NatsSettings
 from .port import AttestedCircle
 
@@ -287,6 +288,8 @@ class BusLike(Protocol):
 
     def asks_changed(self) -> None: ...
 
+    def published_card(self, ask: str) -> str: ...
+
     async def publish_stats(self, body: bytes) -> None: ...
 
     async def member(self, channel: str) -> None: ...
@@ -332,6 +335,23 @@ def is_nats_user(user_id: str) -> bool:
     or a name that the login service never issues."""
     return (natsbus.agent_ok(user_id) and _HASH_PART.fullmatch(user_id[-natsbus.NAME_HASH_LEN:]) is not None
             and not _ID.fullmatch(user_id))
+
+
+CONSOLE = "console"  # `via` of an answer from the operator console (RT-6.11 step 8)
+# The answer a console choice is: go and no as 👍 and 👎, the alternatives as the keycaps by
+# position, under the names Mattermost gives them (a2a.answer_reaction; asks.answer_of reads them).
+_CONSOLE_YES_NO = {"go": Answer.YES, "no": Answer.NO}
+_CONSOLE_KEYCAPS = {"A": Answer.ONE, "B": Answer.TWO, "C": Answer.THREE, "D": Answer.FOUR}
+
+
+def console_emoji(choice: str, answers: int) -> str | None:
+    """The reaction a console answer's `choice` stands for on an ask with `answers` answers, as
+    the chat offers them (asks.marks): go or no for none or two (👍 and 👎), A to D for three or
+    four, by position (the keycaps); None for a choice the chat would not offer there."""
+    if choice in _CONSOLE_YES_NO:
+        return a2a.answer_reaction(_CONSOLE_YES_NO[choice]) if answers in (0, 2) else None
+    i = "ABCD".find(choice) if choice in _CONSOLE_KEYCAPS else -1
+    return a2a.answer_reaction(_CONSOLE_KEYCAPS[choice]) if answers in (3, 4) and 0 <= i < answers else None
 
 
 def person_id(anchor: str) -> str:
@@ -708,6 +728,7 @@ class NatsPort:
                 self._bus = bus
                 bus.on_person_gap = self._person_gap
                 bus.on_person_dm = self._on_person_dm  # plan B piece 10 (RT-6.13 step 7)
+                bus.on_answer = self._on_console_answer  # a person's answer from the console (RT-6.11 step 8)
                 bus.card_source = self._card
                 bus.dm_source = self._dm_on  # plan B piece 3: stated in every presence
                 bus.shown_source = lease.presence_shown  # plan B piece 9: None while it is off
@@ -2467,10 +2488,71 @@ class NatsPort:
             return ask is not None
         if ask is None:
             return True
+        return self._own_at(ch, seq, ask)
+
+    def _own_at(self, ch: str, seq: int, ask: natsbus.OpenAsk) -> bool:
+        """Whether the memory's post `seq` of `ch` is the session's own, sent at the ask's time:
+        the ask itself, not a post that took its number after a stream reset (RT-6.11 step 7)."""
         post = self._posts[ch][seq]
         me = identity.key_now(self)  # the bot, without one the NATS name (piece 14c-2a)
         own = bool(me) and post.user_id == me
         return own and abs(post.create_at / 1000 - ask.asked) <= ASK_AT_SLACK_SEC
+
+    def _own_open_ask(self, ch: str, seq: int) -> natsbus.OpenAsk | None:
+        """This session's open ask `n1:<ch>:<seq>` (ask_source), None for none: when the memory
+        holds that number it must be the session's own post at the ask's time (_own_at), as for a
+        person's answer after a restart (RT-6.11 step 7); without it the open ask alone counts.
+        Raises when the open asks cannot be read."""
+        at = self._where.get(seq)
+        if at is not None and at != ch:
+            return None
+        ask = next((a for a in self._asks() if a.mm == post_id(ch, seq)), None)
+        if ask is None or at is None:
+            return ask
+        return ask if self._own_at(ch, seq, ask) else None
+
+    async def _on_console_answer(self, ev: natsbus.AnswerEvent) -> None:
+        """A person's answer from the operator console (RT-6.11 step 8): the reaction a chat
+        answer would be, never more. It counts only for an open ask of this session
+        (_own_open_ask) whose card hash it carries (natsbus.ask_card_sha256, of the ask as the
+        session has it or as its last record carried it) and with a choice among the ask's
+        answers (console_emoji); the author is the subject's anchor. Then it goes the reaction's
+        way, `via: console`: trust, approver and expiry are judged as for a chat reaction
+        (server._event_items), and a second identical answer is a second 👍 (the inbox's keys).
+        Anything else is dropped, logged with the reason and the home alone."""
+        why = await self._console_answer(ev)
+        if why:
+            log.warning("nats: dropped a console answer in ~%s: %s", ev.where, why)
+
+    async def _console_answer(self, ev: natsbus.AnswerEvent) -> str:
+        """_on_console_answer's checks and its reaction; the reason it was dropped, "" when told."""
+        ch, got = ev.where, ev.answer
+        cid = (await self._people_map()).get(ch)
+        if cid is None:
+            return "the channel is not known"
+        try:
+            ask = self._own_open_ask(ch, got.ask)
+        except Exception as exc:  # noqa: BLE001 — unknown: no answer
+            return f"the open asks were not read ({type(exc).__name__})"
+        if ask is None:
+            return "no open ask of this session"
+        bus = self._live()
+        cards = [natsbus.ask_card_sha256(ask), bus.published_card(ask.mm) if bus is not None else ""]
+        if not any(c and hmac.compare_digest(got.card, c) for c in cards):
+            return "the card does not match the ask's"
+        emoji = console_emoji(got.choice, len(natsbus.clean_ask(ask).answers))
+        if emoji is None:
+            return "the choice is none of the ask's answers"
+        uid, ms, target = person_id(ev.anchor), int(ev.time * 1000), post_id(ch, got.ask)
+        # Judged and kept for the reads as a person's reaction on the NATS ask (_on_person).
+        self._judge(("reaction", target, emoji, ev.anchor), ev.anchor)
+        if self._where.get(got.ask) == ch:
+            bucket = self._reacts.setdefault(got.ask, {})
+            if (emoji, uid) in bucket or len(bucket) < MAX_REACTIONS:
+                bucket[(emoji, uid)] = ms
+        self._tell(ReactionEvent(Reaction(user_id=uid, post_id=target, emoji_name=emoji, create_at=ms), cid,
+                                 via=CONSOLE))
+        return ""
 
     def _judge(self, key: tuple[str, ...], anchor: str, approved: bool | None = None, *,
                lift: bool = True) -> None:

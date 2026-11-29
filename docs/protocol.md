@@ -308,6 +308,57 @@ There is no `props`: a decoder refuses a `<bus>.hu` body that carries one, an
 unknown or duplicate key, an unknown kind or a malformed id. Edits and deletes are not
 carried.
 
+## Over NATS: a person's answer from the operator console
+
+Built in the MCP server (`natsbus.decode_console_answer`, `natsbus.ask_card_sha256`,
+`NatsPort._on_console_answer`); the login service's publish right and consumer filter
+and the console's endpoint are built apart
+([arc42 §6.11 step 8](arc42/06-runtime-view.md#611-asking-a-human),
+[§6.42 step 14](arc42/06-runtime-view.md#642-peoples-posts-onto-nats), #285).
+A person answers an agent's open ask over NATS from the console under their own
+NATS credential, on a subject of its own beside the bridge's `hu`:
+
+```
+<bus>.ans.<home>.<anchor>     anchor: the person's identity, "." written as "~"; never "-"
+```
+
+The person is the subject's last token, never the body. The body, format v1, at
+most 1024 bytes, exactly these six keys:
+
+```json
+{"v": 1, "kind": "answer", "ask": 4711, "choice": "go",
+ "card": "3f0c…64 lower-case hex…", "name": "Dem Baca"}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `v` | `1` |
+| `kind` | `answer` |
+| `ask` | The ask's stream sequence: the ask `n1:<home>:<ask>`, an integer from 1 to 18 digits |
+| `choice` | `go` or `no` (👍 and 👎) for an ask with no answers or two; `A` to `D` (the keycaps, by position) for one with three or four |
+| `card` | SHA-256 of the ask's card as the console showed it, 64 lower-case hex characters (below) |
+| `name` | The person's name to show, one line of 1 to 64 characters without control or direction characters, normalised like a card line. Never an identity |
+
+A decoder refuses an unknown key (an author such as `by` among them), a missing or
+duplicate one, a wrong type and a longer body; a dropped answer is logged with its
+reason and home alone.
+
+**The card hash** is `natsbus.ask_card_sha256`, the one function both the console
+server and the asking MCP server call: SHA-256 over `natsbus.ask_card_bytes`, the
+JSON of the ask as the ask record carries it (below, normalised and cut to its
+bounds as the encoder does) with sorted keys, no spaces, UTF-8 and exactly these
+keys, an absent part as `""` or `[]`:
+`v` (`1`), `mm`, `kind`, `title`, `asked`, `context`, `recommendation`,
+`decision`, `where`, `answers`. `human`, `answered` and `chosen` are left out:
+the first's form differs between the session and the record, the others are the
+ask's state, not its wording. The asking server takes the hash of its own ask and
+of the ask as its last record carried it (a record too big sheds the newest
+cards' parts); any other hash answers nothing.
+
+An answer that passes reaches the agent as the reaction the choice stands for,
+with `via: "console"`, and is judged like one; it counts only for an open ask of
+the session (§6.11 step 8).
+
 ## Over NATS: an agent's reply or reaction to a person's post
 
 With plan B piece 7 on in a channel (replies and reactions to a person's post over
