@@ -5,13 +5,13 @@ The hooks (hooks/*.sh) and the scripts an agent runs (bin/mm-agent-listen.sh,
 -post, -poll, -status) hold no bot token. They call this small HTTP API
 instead, served next to the WebSocket inbox in the server's event loop:
 
-    GET  /v1/me             {user_id, username, project, crown_until, channel, state_key?, relay?}
+    GET  /v1/me             {user_id, username, project, crown_until, channel, state_key?}
     GET  /v1/pending        {count[, stall: 1][, channels: [{id, type, pending, fyi}]]}
                             (?detail=1: up to 5 channels, with fyi counts)
     GET  /v1/last-post      {at, message, signed_off[, release][, unanswered]}: the own latest
                             post in the work channel; release {newest, line}: the notice of a
-                            release the host's check passed (or, with CB_RECORDS_URL, the
-                            bridge's signed record names), for the turn-end banner (RT-6.30);
+                            release the bridge's signed record names (CB_RECORDS_URL), for
+                            the turn-end banner (RT-6.30);
                             ?unanswered=1: unanswered [{post_id, root_id, channel, author}],
                             the posts that wait for an answer in their thread and were not
                             reminded of yet; reading marks nothing (RT-6.2 step 2)
@@ -80,9 +80,7 @@ A file of another server that still runs is not overwritten: one MCP server
 per workspace, and per Claude Code session id (a harness started from a Claude
 Code shell inherits it; the file names each server's MCP client, warning()).
 No file is keyed on /, the home directory or above it (session_file.unkeyed):
-the server waits for the client's roots or a variable naming the workspace. The host process of a keyless corral session
-(RT-6.18, hosted.py) serves it with the session's key from preStart and writes
-no file: the sandbox has both in its environment.
+the server waits for the client's roots or a variable naming the workspace.
 
 The answers come from the server's own modules, no script runs behind them:
 the status from lease.py, the pending count from unread.py.
@@ -170,22 +168,15 @@ _ONE_AGENT_HOOKS = ("one agent, one bot (RT-6.18 step 6). Continue that session 
 
 
 def client_session_refusal(sent: str, environ: Mapping[str, str] | None = None) -> str:
-    """Why the hook API refuses a caller, or "" (RT-6.18 step 6): the host
-    serves the OpenCode session whose relay came first (OPENCODE_SESSION_ID);
-    a hook call naming another one is refused, so a second OpenCode process
+    """Why the hook API refuses a caller, or "" (RT-6.18 step 6): a server
+    started for one OpenCode session (OPENCODE_SESSION_ID in its environment)
+    serves that one; a hook call naming another one is refused, so a second OpenCode process
     or a restarted one never sets this bot's presence or reads its posts. A
     call without the header (an older plugin, another harness) is served."""
     own = (os.environ if environ is None else environ).get("OPENCODE_SESSION_ID", "")
     if not own or not sent or hmac.compare_digest(sent.encode(), own.encode()):
         return ""
     return ("this bus serves another OpenCode session: " + _ONE_AGENT_HOOKS)
-
-
-def _hosted() -> Any:
-    """hosted.py when this process is a keyless session's host process (RT-6.18),
-    else None: the plain server never imports it (entry.py), and its relay state
-    (the no-relay warning, a waiting plugin) exists only in the host process."""
-    return sys.modules.get(f"{__package__}.hosted")
 
 
 def ring() -> None:
@@ -505,8 +496,8 @@ class HookAPI:
         raw = await asyncio.wait_for(reader.readexactly(length), READ_TIMEOUT_SEC) if length else b""
         if route is None:
             return 404, {"error": "no such route"}
-        # RT-6.18 step 6: the hooks of another OpenCode session than the one the
-        # host serves are refused, marked so the plugin tells its session.
+        # RT-6.18 step 6: the hooks of another OpenCode session than the one this
+        # server serves are refused, marked so the plugin tells its session.
         sent = headers.get(CLIENT_HEADER, "")
         if why := client_session_refusal(sent):
             log.warning("hook API %s %s refused: %s", method, url.path, why)
@@ -535,10 +526,10 @@ class HookAPI:
             # with the 503, so a session without a bot (plan B) does not lose the
             # approval (review of #230).
             answer: dict[str, Any] = {"error": "no bus session"}
-            if client is not None and (why := nobot.status()):
-                # Plan B piece 14c-2b: the bot's decision open, its registration under way or
-                # failed, or decided without one and the NATS bus not up (no name yet).
-                answer["no_bot"] = NO_NAME if nobot.held() else why
+            if client is not None and nobot.held():
+                # Plan B piece 14c-2b: decided without a bot and the NATS bus not up (no name
+                # yet); the host process's open or failed decision went with plan B piece 14d.
+                answer["no_bot"] = NO_NAME
             if route is turn_end:
                 if line := login_line():
                     answer["login"] = line
@@ -719,18 +710,13 @@ async def me(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]
     who = await identity.self_me(client)  # without a bot: the NATS name (plan B piece 14c-2b)
     uid = who.id
     project = _project(client)
-    # channel: the agent confirmed the channel check (RT-6.12); the hooks of a
-    # keyless session cannot see the file that says so (RT-6.18).
-    # relay: a keyless session's host process has had no relay since its start
-    # (RT-6.18): the harness most likely lacks the bus plugin.
-    relay = h.relay_warning() if (h := _hosted()) else ""
+    # channel: the agent confirmed the channel check (RT-6.12).
     return 200, {"user_id": uid, "username": who.username,
                  "project": project, "crown_until": lease.crown_until(uid),
                  "channel": session_file.key_ok(uid) and channel.confirmed(uid),
                  # The key of the kept state when it is not the bot id (RT-6.2 step 9): the NATS
                  # name with plan B piece 2 on; the hooks' files follow it (mm_state_key).
-                 **({"state_key": key} if (key := session_file.state_key(uid)) != uid else {}),
-                 **({"relay": relay} if relay else {})}
+                 **({"state_key": key} if (key := session_file.state_key(uid)) != uid else {})}
 
 
 async def pending(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
@@ -763,29 +749,19 @@ async def last_post(client: ChatPort, query: Mapping[str, str], body: Mapping[st
 
 def _release() -> dict[str, Any]:
     """The release notice for the turn-end banner (RT-6.30, RT-6.2 step 8),
-    riding on the read the Stop hook makes every turn end: the host's check
-    is the server's to read, in a keyless session too, or the bridge's signed
-    record when CB_RECORDS_URL is set (plan B piece 14b: then never the
-    file, and no self-update line). Before the first check, the self-update
-    line alone (RT-6.32), named by the version it names.
+    riding on the read the Stop hook makes every turn end: the bridge's signed
+    record when CB_RECORDS_URL is set (plan B piece 14b), else none.
     older: the newest is older than this server's version, decided where the
-    line is, so the hook names no installer for it (RT-6.30 step 6).
-    source: "record" when the bridge's record gave the line, so the hook names
-    the marketplace rather than the host's installer (RT-6.30 step 8)."""
-    if release.records_configured():
-        state, _why = release.cached_record()
-        text = release.record_line(state=state)
-        if not (state and text):
-            return {}
-        return {"release": {"newest": state.newest, "line": text, "source": "record",
-                            **({"older": True} if release.older(state) else {})}}
-    state = release.read_state()
-    text = release.line(state=state)
-    newest = state.newest if state else release.target_version(release.read_auto().get("TARGET", ""))
-    if not (newest and text):
+    line is (RT-6.30 step 6).
+    source: "record", so the hook names the harness's marketplace (RT-6.30 step 8)."""
+    if not release.records_configured():
         return {}
-    return {"release": {"newest": newest, "line": text,
-                        **({"older": True} if state and release.older(state) else {})}}
+    state, _why = release.cached_record()
+    text = release.record_line(state=state)
+    if not (state and text):
+        return {}
+    return {"release": {"newest": state.newest, "line": text, "source": "record",
+                        **({"older": True} if release.older(state) else {})}}
 
 
 async def _last(client: ChatPort, query: Mapping[str, str],
@@ -1153,8 +1129,7 @@ def _fields(body: Mapping[str, Any], required: str,
 
 def _tools() -> Any:
     """The MCP server's module, whose tools post: loaded by the stdio server,
-    and by the host process of a keyless session at the first relay
-    handshake (RT-6.18), never imported from here."""
+    never imported from here."""
     return sys.modules.get(f"{__package__}.server")
 
 
@@ -1491,10 +1466,9 @@ async def notice_shown(client: ChatPort, query: Mapping[str, str], body: Mapping
 
 
 async def waiting(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
-    """A harness plugin waits for its first session (RT-6.18 step 11, RT-6.20
-    step 1): the host holds back its no-relay warning."""
-    if h := _hosted():
-        h.client_waiting()
+    """A harness plugin under the old host hooks' variables says it waits for its first
+    session (RT-6.20 step 1): answered, nothing to do since the host process is gone
+    (RT-6.18 step 15)."""
     return 200, {"ok": True}
 
 

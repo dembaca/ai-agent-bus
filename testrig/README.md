@@ -327,6 +327,25 @@ target of 30 s.
 `--transport mattermost` is accepted, but the stand-in does not carry the
 Mattermost election to a crown, so that take-over is not yet measured.
 
+`coord-run --no-bot` runs the same stops with sessions that have no Mattermost bot (plan B
+piece 14, RT-6.18 step 13): no token, no registrar, and the admin writes what the login
+service writes for a fully switched home (`Admin.play_planb`, again every 600 s): the
+home's plan B record with pieces 1 to 13, each agent's channel record and its attestation
+(with piece 4 on, a claimant without one does not stand, and every session would see only
+itself as the holder). Each session's `session_start` decides no bot from those records
+(`CB_PLANB_TEST` would not do, the decision ignores it), and its crown log is keyed by its
+NATS name. `--mixed` gives every other session its bot (the first has one). The report adds
+`bots`, `two_crowns` (samples in which two live sessions' crown logs both held the crown),
+`mattermost_calls` (what reached the stub) and each stop's `killed_bot`/`successor_bot`;
+the run exits 1 on two crowns, and with `--no-bot` on any request to the stub. The consumers
+follow `consumers/manager.go` here too: the attestations, the people's lanes and the channel
+record. `tests/test_coord_nobot.py` runs one stop of each against a real nats-server.
+
+```
+uv run --directory testrig bus-testrig coord-run --no-bot --stops 1 --sessions 2 --summary
+uv run --directory testrig bus-testrig coord-run --mixed --stops 1 --sessions 2 --summary
+```
+
 CI (`.github/workflows/testrig.yml`): the `harness` job runs `--fault all --count
 10`, one hard stop and, with `CB_PLANB_TEST=2`, a cut of 20 posts on every PR; the
 `full-nats` job runs 100 messages per fault, 50 hard stops and, with

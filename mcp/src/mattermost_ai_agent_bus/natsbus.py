@@ -18,9 +18,7 @@ The permission model, from the host's side:
   last stream sequence seen per channel.
 
 Nothing here logs, stores or puts into an exception the access token or the seed:
-the seed stays in the login, whose `nkey()` gives only a `sign` function. In the host
-process of a keyless corral session that login is `login_relay.RelayedLogin`, which
-got the seed from the relay in the sandbox that keeps it (#154).
+the seed stays in the login, whose `nkey()` gives only a `sign` function (#154).
 """
 
 from __future__ import annotations
@@ -1682,8 +1680,7 @@ class NatsBus:
         self.shown_source: Callable[[], Mapping[str, Any] | None] | None = None
         self._presence_soon = asyncio.Event()  # presence_soon: the heartbeat sends now
         self._dm: dict[str, bool] = {}  # agent -> its newest presence states DMs over NATS
-        # The open asks for the ask record (RT-6.43 step 5): the MCP server sets it (a hosted
-        # one maybe after start); `human` is the asked human's username, mapped here through
+        # The open asks for the ask record (RT-6.43 step 5): the MCP server sets it; `human` is the asked human's username, mapped here through
         # the own attestation. None publishes no record.
         self.ask_source: Callable[[], Iterable[OpenAsk]] | None = None
         self._ask_now = asyncio.Event()

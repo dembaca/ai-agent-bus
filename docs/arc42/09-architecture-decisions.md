@@ -3728,7 +3728,12 @@ decided against it (Context).
    only a last connection still refused makes a run untrustworthy, its
    aborted CONNECTs counted (since #218).
    `coord-run` hard-stops the crown holder and reads the take-over from the
-   successor's crown log (RT-6.6 step 11). It runs on one machine, not in
+   successor's crown log (RT-6.6 step 11). `coord-run --no-bot` runs the same
+   stops with sessions that hold no Mattermost token (RT-6.18 step 13; the rig
+   writes the plan B record with every piece, the channel records and the
+   attestations), `--mixed` with every other session holding its bot; both count
+   samples with two holders. The first runs (2026-11-29, one stop of two
+   sessions each) measured one crown and a take-over of about 94 to 95 s. It runs on one machine, not in
    the Lab, and CI runs it (small on every PR, 100 messages per fault and
    50 hard stops nightly). **First finding** (2026-11-26, small runs of 10
    messages and a few stops): no loss under restart, hang, cut, blackhole,
@@ -4730,6 +4735,20 @@ which each piece reads for itself.
        switch goes on anywhere (not before the merge): the `bridge_crown`
        right in the lab, the `testrig` measurement of the time from a crown
        change to its mirror, and a hard stop of the coordinator in the lab.
+       The bridge's signed crown record of a home (plan B gate 6 PR 2c,
+       RT-6.38 step 11) names no holder but the ordered list of candidates
+       (claim time, stream sequence, name; at most 16, `truncated` beyond),
+       each with its owner anchor, under a new type `mm-agent-crown2+jwt`,
+       and the reading session applies the home's own standing rule
+       (`lease.standing`) to that list with its own trust (RT-6.26 step 10).
+       The owner's decision A of 2026-11-29 (#390 point 6, ask
+       n1:ai-agent-bus-dev:2588): the reader mirrors the home's rule rather
+       than taking its first peer, so a foreign owner circle among the
+       candidates means no holder there as in the home itself. The bridge
+       signs the list because the rule depends on the reading session's own
+       trust list: a holder the bridge picked could not apply it, and a
+       second copy of the rule in the bridge would drift from the MCP
+       server's.
   10. **Permission prompts by DM to the responsible human** (RT-6.13), and
       a person's other DMs to the agent. Needs the roster (piece 2) and
       people's events with a fresh signal.
