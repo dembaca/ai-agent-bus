@@ -62,11 +62,6 @@ def test_empty_counts_as_set(tmp_path):
     # An empty new name never falls back: next to a value it is a disagreement.
     r = _bash(SHOW, {"CB_MM_CHAT_URL": "", "MM_CHAT_URL": "https://a"}, tmp_path)
     assert r.returncode == 2
-    # MM_RELEASE_SIGNERS set but empty refuses the update (mm_release_signers): so does its new name.
-    r = _bash('source "$1"; echo "${CB_RELEASE_SIGNERS+set}"; mm_release_signers "$2" || echo "refused: $CB_REL_ERR"',
-              {"MM_RELEASE_SIGNERS": ""}, tmp_path, str(tmp_path))
-    assert r.stdout.splitlines()[0] == "set"
-    assert "refused: CB_RELEASE_SIGNERS" in r.stdout
 
 
 def test_an_unexpanded_placeholder_counts_as_unset(tmp_path):

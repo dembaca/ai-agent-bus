@@ -617,7 +617,7 @@ with it. They need no fallback, no refusal and no new spelling in the
 | `MM_REG_BOT_NAME` | `client.py`, `server.py`, `session_file.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-register.sh`, `bin/mm-agent-sweep.sh`, `bin/mm-agent-unregister.sh` | the registrar's short name of the bot; names the session file and unregisters the bot |
 | `MM_AGENT_PREFIX` | `client.py`, `session_file.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-register.sh`, `bin/mm-agent-sweep.sh` | the username prefix of the registrar's bots, set from its answer (`client.py`); the bridge's bots have their own, `BRIDGE_BOT_PREFIX` |
 | `MM_BOT_ATTESTATION` | `attest.py`, `session_file.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-register.sh` | the registrar's signed record of the bot |
-| `MM_REGISTRAR_KEYS` | `askroute.py`, `attest.py`, `client.py`, `debug.py`, `mandate.py`, `owners.py`, `release.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-registrar-keys.sh` (prints an `export` line of it), `bin/mm-agent-release-check.sh` | the pinned registrar keys; they also check the registrar's release record |
+| `MM_REGISTRAR_KEYS` | `askroute.py`, `attest.py`, `client.py`, `debug.py`, `mandate.py`, `owners.py`, `release.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-registrar-keys.sh` (prints an `export` line of it) | the pinned registrar keys; they also check the registrar's release record |
 
 `MM_REGISTRAR_KEYS` pins more than the registrar's bots: it also checks the
 release record the registrar serves (the update notice and its `Needs:` and

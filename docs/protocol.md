@@ -551,12 +551,10 @@ Prefer WebSocket for interactive agents; poll is fine for cron-style loops.
 
 ## Security
 
-- Treat `MM_REG_SECRET` like a deploy credential (creates/destroys bots). Prefer the
-  host-managed lifecycle above, which keeps it out of the agent's reach entirely,
-  with the hooks installed on the host by `bin/mm-agent-host-install.sh`, never run
-  from the plugin directory or a checkout a sandbox can write
-  ([arc42 §7.1](arc42/07-deployment-view.md#71-production-deployment-corral-host-managed)).
-  Keep it in gopass, not in the login environment
+- Treat `MM_REG_SECRET` like a deploy credential (creates/destroys bots). The
+  host-managed lifecycle that kept it out of the agent's reach — the hooks the installer
+  put on a host — went with plan B piece 14d, so the secret now sits in the MCP server's
+  environment as anywhere else; keep it in gopass, not in the login environment
   ([arc42 §7.3](arc42/07-deployment-view.md#73-trust-assumptions)).
 - Ephemeral bots reduce leftover identities; rotate the secret if leaked.
 - A tool that crashes answers with its **cause**, not the SDK's bare `Error executing

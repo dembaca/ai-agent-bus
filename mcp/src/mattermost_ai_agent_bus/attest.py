@@ -79,8 +79,7 @@ CROWN_MAX_CANDIDATES = 16  # the bridge's presence.MaxCandidates and core.MaxCro
 RELEASE_TYP = "mm-agent-release+jwt"
 RELEASE_LATEST = "latest"
 RELEASE_SIGNERS_MAX = 16
-# One release key line, as mm_release_parse_keys in bin/mm-agent-lib.sh reads
-# it: an Ed25519 type, its base64, an optional comment.
+# One release key line: an Ed25519 type, its base64, an optional comment.
 RELEASE_KEY = re.compile(r"(ssh-ed25519|sk-ssh-ed25519@openssh\.com)[ \t]+([A-Za-z0-9+/]+={0,2})([ \t].*)?")
 # A record's version, x.y.z, each number at most six digits: the notice
 # compares versions as ints (release._key), and a signed record must not name a
@@ -587,7 +586,7 @@ class ReleaseRecord:
 
 def release_key(line: object) -> str | None:
     """`<type> <base64>` of one release key line when it is one: the shape of
-    mm_release_parse_keys, and a base64 that decodes to an SSH key blob of
+    RELEASE_KEY, and a base64 that decodes to an SSH key blob of
     that type, re-encoded in standard base64 so one key has one spelling. None
     otherwise. `set_at_ms` of the record is the registrar's start time and keys
     nothing here."""
