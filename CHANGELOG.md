@@ -255,12 +255,14 @@ before 0.5.0 are described in the git history.
 ### Fixed
 
 - **The crown over NATS without login records: no holder instead of every session** (#397,
-  RT-6.38 step 1). With records on (plan B piece 4), a claimant without a usable record
-  stood only when it was the session itself, so in an outage of the login service every
-  session saw itself as the only claimant and held the crown. Now the view is unknown (no
-  holder, never mine) while this session's own record is not usable or a claimant's is
-  missing or expired, logged once per change; once the records arrive the claim order
-  decides again. A claimant whose fresh record names another anchor still does not stand.
+  RT-6.38 step 1). Once records are on (any login record seen in the process, or plan B
+  piece 4 on), a claimant without a usable record stood only when it was the session itself,
+  so in an outage of the login service every session saw itself as the only claimant and
+  held the crown. Now the view is unknown (no holder, never mine) while this session's own
+  record is not usable or a claimant's is missing, expired or undecodable: a warning once
+  per change, and `take` says whose record is missing. Once the records arrive the claim
+  order decides again. A claimant whose fresh record names another anchor still does not
+  stand. The bridge's crown record does not follow this rule yet (#400).
 - **No Mattermost call when the inbox hands over an event without a bot** (#397): the
   unread clear (`view_channel`) is skipped; the zero-Mattermost audit has a row for it.
 - **The `session_start` tool doc names its `no_bot` answer** of a session fully switched to

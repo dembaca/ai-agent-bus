@@ -585,6 +585,7 @@ class NatsPort:
         self._ambiguous: set[str] = set()  # link tags that fit more than one fresh name (RT-6.37)
         self._own_missing = False  # plan B piece 4: the missing own attestation was logged
         self._crown_unread = ""  # who lacks a usable record while the crown is unknown, logged (#397)
+        self._crown_why = ""  # why the last crown_view was unknown for the records, '' otherwise (#397)
         # People over NATS (RT-6.42)
         self._keys = _Keys()
         self._person_names: dict[str, str] = {}  # person id -> the name the bridge last showed
@@ -3637,6 +3638,7 @@ class NatsPort:
         or a claimant's is missing or expired (not read yet, an outage of the login service):
         each session would otherwise see itself as the only claimant and hold the crown. A
         claimant whose fresh attestation names another anchor than its presence does not stand."""
+        self._crown_why = ""
         bus = self._bus
         if (bus is None or self._fatal is not None or not bus.connected or not bus.synced
                 or self._names is None or home not in self._homes
@@ -3662,7 +3664,8 @@ class NatsPort:
                 said = ", ".join(unread)
                 if said != self._crown_unread:
                     self._crown_unread = said
-                    log.info("crown over NATS not known: no usable login record of %s (RT-6.38)", said)
+                    log.warning("crown over NATS not known: no usable login record of %s (RT-6.38)", said)
+                self._crown_why = f"no usable login record of {said}: missing or expired"
                 return None
             self._crown_unread = ""
             order = [a for a in order if self._circle(a) is not None]
@@ -3686,6 +3689,11 @@ class NatsPort:
                                claim_age=bus.server_now - mine[1] if mine is not None else None,
                                claimants=tuple(order), members=tuple(sorted(a for a in seen if bus.is_member(home, a))),
                                why=why)
+
+    def crown_unknown_why(self, home: str) -> str:
+        """Why the last crown_view of a home was unknown for the login records (#397): '' when
+        that was not the reason."""
+        return self._crown_why
 
     def lowest_claim(self, home: str, names: Iterable[str]) -> str:
         """Of `names`, the one whose claim is first in claim order (server time, sequence) in
