@@ -13,6 +13,7 @@ package token
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/MicahParks/keyfunc/v3"
@@ -280,11 +281,33 @@ func (v *Verifier) inApproverGroup(claims jwt.MapClaims) bool {
 	}
 	groups, _ := claims[v.cfg.ApproverClaim].([]any)
 	for _, g := range groups {
-		if s, ok := g.(string); ok && s == v.cfg.ApproverGroup {
+		if s, ok := g.(string); ok && sameApproverGroup(s, v.cfg.ApproverGroup) {
 			return true
 		}
 	}
 	return false
+}
+
+// sameApproverGroup compares a group claim with the configured approvers' group
+// (RT-6.42 step 3). Keycloak's group mapper writes a top-level group as "X" or,
+// with full paths on (the console's client), as "/X": for a top-level group the
+// two forms are the same group. So exactly one leading "/" is dropped from each
+// side when what is left is not empty and holds no further "/", and the rest is
+// compared exactly. A subgroup's path ("/parent/X") never equals a short name,
+// and nothing else loosens: no case folding, no trimming, no prefix match, an
+// empty string never matches. The operator group compares exactly (package
+// callout, CB_AUTH_OPERATOR_GROUP).
+func sameApproverGroup(claim, want string) bool {
+	return claim != "" && want != "" && topLevelGroup(claim) == topLevelGroup(want)
+}
+
+// topLevelGroup is a top-level group's short name for "/X"; any other string
+// stays as it is.
+func topLevelGroup(g string) string {
+	if rest, ok := strings.CutPrefix(g, "/"); ok && rest != "" && !strings.Contains(rest, "/") {
+		return rest
+	}
+	return g
 }
 
 // groups lists every string of the group claim.
