@@ -31,7 +31,8 @@ type Config struct {
 	// Account is the NATS account the agents land in, the tenant (the
 	// user JWT's audience in a server configured with accounts).
 	Account string
-	// Lobby is the lobby's channel name; empty: no lobby.
+	// Lobby is the lobby's channel name; empty: no lobby. It is granted
+	// like any channel, only to its members (grant).
 	Lobby string
 	// NamePrefix comes before the hash in an agent's name; empty by default
 	// (#274). The MCP server's natsbus name_prefix must be the same.
