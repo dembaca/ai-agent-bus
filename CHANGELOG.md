@@ -94,9 +94,6 @@ What changes for everyone:
   set alone, refuses the start; the registrar's names keep `MM_`.
 - **The shell's stats report and `GET /v1/stats-lines` are removed** (piece 14d
   step 4, #387; under Removed).
-
-### Breaking
-
 - **corral's host process goes: plan B piece 14d, the MCP server's part** (#244, built
   on `cutover/plan-b` for the cutover release; RT-6.18 step 15, RT-6.30, RT-6.32,
   RT-6.34). The MCP server has no host process (`--host`), no relay
