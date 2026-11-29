@@ -941,7 +941,8 @@ def _being_taken(name: str) -> bool:
 def _copy_source(bot_id: str, name: str) -> tuple[str | None, list[int]]:
     """The key whose kept state the latch copies to `name` (RT-6.2 step 9), and the lock fds
     it holds for that. Decided by the owner (#328): the state carries over across a restart
-    for every harness, CB_LOGIN_NKEY is ephemeral there, every process a new name (a session without a bot defaults to host since #412). So: the
+    for every harness, CB_LOGIN_NKEY is ephemeral there
+    by default (every process a new name; host without a bot since #412). So: the
     newest predecessor (_candidates) whose lock this process can take (_claim: its process is
     gone), checked again under that lock for a CB_TAKEN_BY another start wrote meanwhile, its
     own unfinished takeover finished first (_finish); a predecessor still running is passed
@@ -1069,17 +1070,20 @@ def _keep_nonce(path: Path, value: str) -> None:
                                             "gets a new name", type(exc).__name__)
 
 
-def _unbound_nonce_path() -> Path | None:
+def _unbound_nonce_path(*, hold: bool = True) -> Path | None:
     """Where a server without a bot id keeps its part: keyed on the harness's session id
     (session_tie: Claude Code's as keyed_path, OpenCode's and pi's of their own), so two live
     sessions in one workspace never share it; with no session id, on the workspace, and then
     only for the holder of its tie lock (_hold_tie). None: a second live server of that
-    workspace, which gets a part of its own that is not kept (#412)."""
+    workspace, which gets a part of its own that is not kept (#412). hold=False (a server with
+    a bot adopting its earlier part) takes no lock: only one this process already holds counts,
+    so a session with a bot never keeps the tie lock nor marks itself refused."""
     harness, _ = session_tie()
     if harness == "claude":
         return keyed_path("nonce")
     if harness == "workspace":
-        return keyed_path("nonce") if _hold_tie() else None
+        held = _hold_tie() if hold else _tie_fd is not None
+        return keyed_path("nonce") if held else None
     return state_dir() / f"nonce-{tie().replace(':', '-')}.env"
 
 
@@ -1102,7 +1106,7 @@ def nonce() -> str:
         # earlier start kept. The rename takes the keyed file away, so only one
         # bot can adopt it; a second one makes its own (two live sessions never
         # share a name).
-        keyed = _unbound_nonce_path()
+        keyed = _unbound_nonce_path(hold=False)
         try:
             # Claim it by the rename first, then read: two bots racing get one
             # winner, and the loser's rename finds nothing and makes its own part.

@@ -477,7 +477,7 @@ server knows one issuer at a time.
   defaults to `ephemeral` there), so a restarted session gets a new name and,
   once consumers exist, a new durable consumer. A session without a bot keeps
   its key on disk by default (`host`, #412) and the session's own part of the
-  name, so a restart keeps its name (RT-6.34 step 1).
+  name, so a restart keeps its name (RT-6.34 steps 1 and 7).
 - **Memberships are asked all at once,** one lookup per channel in parallel,
   for at most 17 channels (home and 16 guests), within the request's
   deadline.

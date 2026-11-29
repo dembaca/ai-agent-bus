@@ -2683,6 +2683,35 @@ def test_two_botless_servers_in_one_workspace_never_share_a_name(
         monkeypatch.delenv(var)
 
 
+def test_a_server_with_a_bot_never_takes_the_workspace_tie_for_its_nonce(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#412 (Fable): a server with a bot, adopting the part its earlier start kept under the
+    workspace's key, takes no tie lock and is never marked refused: only a lock this process
+    already holds (its own bot-less start) lets it adopt the workspace's part."""
+    from mattermost_ai_agent_bus import session_file
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    for var in ("CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID", "PI_SESSION_ID"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(session_file, "read", lambda: {"CB_MM_BOT_USER_ID": "u" * 26})
+    monkeypatch.setattr(session_file, "_tie_refused", "")
+
+    def no_lock() -> bool:
+        raise AssertionError("a server with a bot took the tie lock")
+
+    monkeypatch.setattr(session_file, "_hold_tie", no_lock)
+    keyed = session_file.keyed_path("nonce")
+    session_file._keep_nonce(keyed, "k" * 26)
+    monkeypatch.setattr(session_file, "_tie_fd", None)  # not held: no adoption, a part of its own
+    own = session_file.nonce()
+    assert own != "k" * 26 and session_file.tie_refused() == "" and keyed.exists()
+    (tmp_path / "ai-agent-bus").mkdir(exist_ok=True)
+    for f in session_file.state_dir().glob("nonce-u*.env"):
+        f.unlink()
+    monkeypatch.setattr(session_file, "_tie_fd", 99)  # held by this process's bot-less start
+    assert session_file.nonce() == "k" * 26 and not keyed.exists()  # adopted by the rename
+
+
 def test_the_session_nonce_is_made_once_and_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """#163: a resumed session and a restarted server keep the name."""
     from mattermost_ai_agent_bus import session_file
