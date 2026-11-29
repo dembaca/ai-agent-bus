@@ -575,20 +575,31 @@ _refused = ""
 LOCK_RETRIES = 3
 LOCK_RETRY_SEC = 0.05
 
+# How long a start that keeps its part waits for the lock beside its nonce file (_hold_nonce,
+# nonce(wait=...)): an MCP reconnect or a quick `--resume` starts the new server while the old
+# one still does its exit work (its BYE and last STATS part on NATS, up to about 5 s), and the
+# new one must not get a new name for that overlap. Waited in a thread (server._nats_start).
+NONCE_LOCK_WAIT_SEC = 6.0
 
-def _flock(fd: int) -> bool:
+
+def _flock(fd: int, wait: float = 0.0) -> bool:
     """LOCK_EX | LOCK_NB on `fd`, tried again LOCK_RETRIES times LOCK_RETRY_SEC apart while
-    another holds it: True when taken, False while held. Other errors raise OSError."""
-    for attempt in range(LOCK_RETRIES + 1):
+    another holds it, and LOCK_RETRY_SEC apart until `wait` seconds have passed: True when
+    taken, False while held. Other errors raise OSError. It sleeps: a `wait` belongs in a
+    thread, never in the event loop."""
+    deadline = time.monotonic() + wait
+    attempt = 0
+    while True:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return True
         except OSError as exc:
             if exc.errno not in (errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES):
                 raise
-        if attempt < LOCK_RETRIES:
-            time.sleep(LOCK_RETRY_SEC)
-    return False
+        attempt += 1
+        if attempt > LOCK_RETRIES and time.monotonic() >= deadline:
+            return False
+        time.sleep(LOCK_RETRY_SEC)
 
 
 def _hold_key(name: str) -> str:
@@ -1107,24 +1118,68 @@ def _keep_nonce(path: Path, value: str) -> None:
                                             "gets a new name", type(exc).__name__)
 
 
-def _unbound_nonce_path(*, hold: bool = True) -> Path | None:
+# The open lock files <nonce file>.lock this process holds for its whole run (a session id's
+# tie): a second live server of the same session id makes its own part, not kept.
+_nonce_fds: dict[str, int] = {}
+
+
+def _hold_nonce(path: Path, *, hold: bool, wait: float = 0.0) -> bool:
+    """Take the lock beside the nonce file `path` (flock, _flock): for the rest of the process
+    (hold, waiting up to `wait` seconds for a predecessor's exit work), else as a probe
+    released by _end_probe after the rename, never waiting. False while another live process
+    holds it, or when it cannot be made (fail-safe: no lock, no kept part)."""
+    global _probe_fd
+    lock = path.with_suffix(".lock")
+    if str(lock) in _nonce_fds:
+        return True
+    try:
+        _state_parent(lock)
+        fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except OSError:
+        return False
+    try:
+        held = _flock(fd, wait if hold else 0.0)
+    except OSError:
+        held = False
+    if not held:
+        os.close(fd)
+        return False
+    if hold:
+        _nonce_fds[str(lock)] = fd
+    else:
+        _end_probe()
+        _probe_fd = fd
+    return True
+
+
+def fresh_nonce() -> str:
+    """A part of the name of its own, kept nowhere: a restart gets a new name."""
+    return base64.b32encode(os.urandom(16)).decode().lower().rstrip("=")
+
+
+def _unbound_nonce_path(*, hold: bool = True, wait: float = 0.0) -> Path | None:
     """Where a server without a bot id keeps its part: keyed on the harness's session id
-    (session_tie: Claude Code's as keyed_path, OpenCode's and pi's of their own), so two live
-    sessions in one workspace never share it; with no session id, on the workspace, and then
-    only for the holder of its tie lock (_hold_tie). None: a second live server of that
-    workspace, which gets a part of its own that is not kept (#412). hold=False (a server with
-    a bot adopting its earlier part) keeps no lock and marks nothing refused: it only probes the
-    tie lock (_tie_free), so a session with a bot never holds it."""
+    (session_tie: Claude Code's as keyed_path, OpenCode's and pi's of their own), and then
+    only for the holder of the lock beside the nonce file (_hold_nonce); with no session id,
+    on the workspace, and then only for the holder of its tie lock (_hold_tie), never on a
+    workspace too broad to key (unkeyed: / or the home directory). So two live servers never
+    share a part. None: a second live server, or no workspace to key, which gets a part of
+    its own that is not kept (#412). hold=False (a server with a bot adopting its earlier
+    part) keeps no lock and marks nothing refused: it only probes the lock (_tie_free,
+    _hold_nonce), so a session with a bot never holds it. Read only once the client named
+    itself and its roots came (server._settle_session, RT-6.2 step 9). `wait`: how long the
+    lock beside a session id's nonce file is waited for (NONCE_LOCK_WAIT_SEC)."""
     harness, _ = session_tie()
-    if harness == "claude":
-        return keyed_path("nonce")
     if harness == "workspace":
+        if unkeyed():
+            return None
         held = _hold_tie() if hold else _tie_free()
         return keyed_path("nonce") if held else None
-    return state_dir() / f"nonce-{tie().replace(':', '-')}.env"
+    path = keyed_path("nonce") if harness == "claude" else state_dir() / f"nonce-{tie().replace(':', '-')}.env"
+    return path if _hold_nonce(path, hold=hold, wait=wait) else None
 
 
-def nonce() -> str:
+def nonce(*, wait: float = 0.0) -> str:
     """The session's own part of the agent name (#163, RT-6.36): 16 random bytes as
     26 lower-case base32 characters, made once and kept per bot
     (`nonce-<uid>.env`), or without a bot id per session (_unbound_nonce_path), so a
@@ -1133,7 +1188,9 @@ def nonce() -> str:
     have two session ids or, in one workspace without any, one tie lock (since #412 a
     session without a bot shares the host key by default, CB_LOGIN_NKEY). A server
     that registered late takes the part its earlier start kept under the session's
-    key, so its name does not change once more."""
+    key, so its name does not change once more. `wait`: how long a server without a bot
+    waits for the lock beside its session's nonce file (_hold_nonce); it sleeps, so a wait
+    is for a thread (NatsPort.settle_session from server._nats_start)."""
     uid = config.value(read(), "CB_MM_BOT_USER_ID")
     if uid:
         path = state_dir() / f"nonce-{uid}.env"
@@ -1158,13 +1215,13 @@ def nonce() -> str:
         if value := _nonce_in(path):
             return value
     else:
-        unbound = _unbound_nonce_path()
-        if unbound is None:  # a second live server of this workspace: its own part, not kept
-            return base64.b32encode(os.urandom(16)).decode().lower().rstrip("=")
+        unbound = _unbound_nonce_path(wait=wait)
+        if unbound is None:  # a second live server, or no workspace to key: its own part, not kept
+            return fresh_nonce()
         path = unbound
         if value := _nonce_in(path):
             return value
-    value = base64.b32encode(os.urandom(16)).decode().lower().rstrip("=")
+    value = fresh_nonce()
     _keep_nonce(path, value)
     return value
 
