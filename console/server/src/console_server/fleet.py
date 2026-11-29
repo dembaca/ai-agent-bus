@@ -401,7 +401,8 @@ class Fleet:
                 "project": "",
                 "branch": stated.branch,
                 "pr": None,
-                "ctx": stated_usage.get("ctx"),
+                # per-agent numbers: own or trusted agents only, as `lastPostAt` (#201)
+                "ctx": stated_usage.get("ctx") if agent in mine else None,
                 "limits": None,
                 "version": stated_release.get("version", ""),
                 # unknown is null here, not 0: an older MCP server states no asks

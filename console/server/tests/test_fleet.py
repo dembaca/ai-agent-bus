@@ -566,13 +566,29 @@ def test_the_card_reads_version_and_context_from_the_presence() -> None:
     f = Fleet()
     card = PresenceCard(harness="claude-code", usage="ctx 62% \u00b7 5h 40%",
                         release="v0.105.0 unchecked")
-    feed(f, (*presence_with("agent-a", card), ack("PRESENCE", "console", 1, 1, 1000.0)))
-    c = f.card("agent-a")
+    feed(f, (*attestation_of("agent-a", "dembaca", "dembaca"), ack("PRESENCE", "console", 1, 1, 1_699_999_000.0)))
+    feed(f, (*presence_with("agent-a", card), ack("PRESENCE", "console", 10, 10, 1_700_000_000.0)))
+    c = f.card("agent-a", "dembaca")
     assert c is not None
     assert (c["ctx"], c["version"]) == (62, "0.105.0")
     feed(f, (*presence_with("agent-a", PresenceCard(harness="claude-code", usage="soon",
                                                     release="v1")),
-             ack("PRESENCE", "console", 2, 2, 1010.0)))
-    c = f.card("agent-a")
+             ack("PRESENCE", "console", 11, 11, 1_700_000_010.0)))
+    c = f.card("agent-a", "dembaca")
     assert c is not None
     assert (c["ctx"], c["version"]) == (None, "")
+
+
+def test_the_context_shows_only_on_own_or_trusted_cards() -> None:
+    """RT-6.37 step 6, #201: the context is a per-agent number, so only the cards of own or
+    trusted agents carry it; the version stays on every card."""
+    own, other = f"agent-{'a' * 26}", f"agent-{'b' * 26}"
+    f = Fleet()
+    feed(f, (*attestation_of(own, "dembaca", "dembaca"), ack("PRESENCE", "console", 1, 1, 1_699_999_000.0)),
+         (*attestation_of(other, "erin", "erin"), ack("PRESENCE", "console", 2, 2, 1_699_999_000.0)))
+    for i, agent in enumerate((own, other)):
+        feed(f, (*presence_with(agent, PresenceCard(usage="ctx 62%", release="v0.105.0")),
+                 ack("PRESENCE", "console", 10 + i, 10 + i, 1_700_000_000.0)))
+    shown = {c["name"]: (c["ctx"], c["version"]) for c in f.cards("dembaca")}
+    assert shown == {own: (62, "0.105.0"), other: (None, "0.105.0")}
+    assert {c["ctx"] for c in f.cards()} == {None}
