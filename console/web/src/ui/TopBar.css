@@ -170,6 +170,9 @@
   color: var(--gone);
 }
 .notice button { border: 0; background: none; color: inherit; cursor: pointer; font-size: 15px; line-height: 1; }
+/* a warning about the operator's own login key (RT-6.34): on every page but Asks, until "Seen" */
+.notice--login { align-items: center; flex-wrap: wrap; font-weight: 600; }
+.notice--login button { font-size: inherit; font-weight: 600; text-decoration: underline; padding: 0; }
 
 @media (max-width: 760px) {
   .topbar__inner { padding: 0 16px; }

@@ -24,7 +24,7 @@ code does today and point here where a decision will change them.
 | ADR-013 | The channel banner shows what waits: the home's 👑 server writes it on a change only, at most once a minute; a stall in red, asks waiting on a human in amber, else the crown and the agents by status; display only, never input; a human's banner is left alone and told to its human; without the licence or the permission everything stays as today; later the 👑 prefix only on asks and routings | Withdrawn (2026-11-16): depends on the Mattermost edition and a permission setting; the header carries the rare facts instead | — |
 
 | ADR-014 | Agent-to-agent traffic over NATS JetStream; Mattermost stays the humans' chat behind one central adapter per tenant; agents log in through Keycloak (device flow) and a login service issues 15-minute NATS credentials bound to the host's own key; a clean-room build from Cotal's protocol description with a message format of the bus's own (no wire compatibility with Cotal); tools, hook API and bus logic unchanged behind the ports; parallel operation switched per home channel, the registrar shut down last; the sender NATS-native (last subject token, agents read only through push consumers the login service makes, no signed envelope) | Accepted (2026-11-22) by the owner, with the review's recommendations; three later points open (below), none of them blocks the first NATS code. Phase 2 built; phase 3 built in part in 0.97.0: the login service with the host's Keycloak login, consumers, a home over NATS, owner, presence and crown over NATS (RT-6.34 to RT-6.38), the attestation after 0.97.0 (RT-6.41); phase 1 built in part: the fault-run rig `testrig/` runs against the bus over NATS (first finding: a hard-stopped coordinator's crown passes after 89 to 120 s, target 30 s); not built: the central adapter, the pod path, role addressing, files over NATS, signed human-origin events, shutting the registrar down; agent DMs over NATS built 2026-11-27 behind plan B's switch (#244 piece 3), and every check of a trusted human and of an agent's owner from the login service's records (#244 piece 4), and asks to humans and their answers over NATS (#244 piece 6). Amendment 2026-11-26: phase 5 as plan B (no Mattermost token in any agent), pieces in order, proposed; its switch per channel, a flag in the channel directory, decided by the owner | — |
-| ADR-015 | Operator web console: a web application for the people who look after the agents, with the agents by state, who trusts and who coordinates whom, the bus's statistics as charts, and the open asks answered beside their thread; no chat. It stands alone on the bus on NATS, with Keycloak as its only login and no dependency on Mattermost (decided by the owner on 2026-11-23). Recommended: on NATS as the logged-in operator, with a credential of that person's own from the login service, so NATS says who answered and the asking agent's server still decides whether it approves | Proposed (2026-11-23), not accepted; eight points open for the owner, three decided on 2026-11-23 (ADR-016). Stage 1's read-only pilot is built (2026-11-24): the browser app (#89) and its server (#94) — the login of point 4 and the API of point 10 with its SSE — one read-only NATS account, the pilot's documented deviation, since replaced: the console reads as each logged-in operator with a credential of that person's own from the login service (the addition of 2026-11-25, points 1 to 7, RT-6.43), and the static account is gone. The fleet's "now" carries a monotonic floor: a delivery-silent console ages presence out and drops the crown, a jump of the host's wall clock changes nothing, and only a genuinely newer server stamp re-anchors it (#108). Of the addition of 2026-11-25, the asks and `STATS` on NATS are built too (points 8 to 15, the MCP server's and the console's part, and the login service's stream and rights for them): each MCP server publishes its ask record and its `STATS` parts, the console receives them through each login's own consumers, decodes them strictly and shows the asks read-only and the two reports. #158 adds the metrics page: `GET /metrics` in the Prometheus text format behind the operator's login — the console's own observations aggregated, counted process-wide at the event (requests by bounded route buckets, streams, the readers' connection states, connects, renewals, decoder refusals) and the agent numbers of that session's own reading, served only while it is live, in bounded labels (no agent, owner or home; only the newest versions keep their own label), so a scrape starts nothing and needs no new right; the session cookie is never a scrape credential; the unattended variant the owner approved: a Bearer scrape token gates a listener of the page's own (CB_CONSOLE_METRICS_LISTEN_ADDR, loopback by default), served from a service reading of one fleet and stats book — consumers the login service makes, an account subscribe-only on the two deliver subjects, aggregates only. #201's first piece adds the per-agent numbers the design canvas shows: `GET /v1/agent-stats`, one row per own or trusted agent (its attestation names the logged-in operator as owner or trusted; the owner's decision of 2026-11-27 amending point 15) whose parts the 7-day window holds — the token sums of the last 24 hours and of the window (`all`, the split by token type, the input's bus overhead and coordination over the same parts; n/a without `tok` or for an empty object, never 0, the reports' rule) and the posts, wakes and tool calls of 24 hours, from the same session's own reading as the reports; the aggregate reports (`/v1/stats`, the metrics page) stay visible to every operator for all agents. An agent's version and context on its card come from the presence's `release` and `usage` fields, and a resumed session's model, task and branch from the record its MCP server keeps (#352, RT-6.37 step 6). Permission prompts in the console (the addition of 2026-11-28): decided, not built, read only and for the session's responsible human alone (the agent's owner), on a record of their own in a stream of its own in memory; built after plan B (#244) | — |
+| ADR-015 | Operator web console: a web application for the people who look after the agents, with the agents by state, who trusts and who coordinates whom, the bus's statistics as charts, and the open asks answered beside their thread; no chat. It stands alone on the bus on NATS, with Keycloak as its only login and no dependency on Mattermost (decided by the owner on 2026-11-23). Recommended: on NATS as the logged-in operator, with a credential of that person's own from the login service, so NATS says who answered and the asking agent's server still decides whether it approves | Proposed (2026-11-23), not accepted; eight points open for the owner, three decided on 2026-11-23 (ADR-016). Stage 1's read-only pilot is built (2026-11-24): the browser app (#89) and its server (#94) — the login of point 4 and the API of point 10 with its SSE — one read-only NATS account, the pilot's documented deviation, since replaced: the console reads as each logged-in operator with a credential of that person's own from the login service (the addition of 2026-11-25, points 1 to 7, RT-6.43), and the static account is gone. The fleet's "now" carries a monotonic floor: a delivery-silent console ages presence out and drops the crown, a jump of the host's wall clock changes nothing, and only a genuinely newer server stamp re-anchors it (#108). Of the addition of 2026-11-25, the asks and `STATS` on NATS are built too (points 8 to 15, the MCP server's and the console's part, and the login service's stream and rights for them): each MCP server publishes its ask record and its `STATS` parts, the console receives them through each login's own consumers, decodes them strictly and shows the asks read-only and the two reports. #158 adds the metrics page: `GET /metrics` in the Prometheus text format behind the operator's login — the console's own observations aggregated, counted process-wide at the event (requests by bounded route buckets, streams, the readers' connection states, connects, renewals, decoder refusals) and the agent numbers of that session's own reading, served only while it is live, in bounded labels (no agent, owner or home; only the newest versions keep their own label), so a scrape starts nothing and needs no new right; the session cookie is never a scrape credential; the unattended variant the owner approved: a Bearer scrape token gates a listener of the page's own (CB_CONSOLE_METRICS_LISTEN_ADDR, loopback by default), served from a service reading of one fleet and stats book — consumers the login service makes, an account subscribe-only on the two deliver subjects, aggregates only. #201's first piece adds the per-agent numbers the design canvas shows: `GET /v1/agent-stats`, one row per own or trusted agent (its attestation names the logged-in operator as owner or trusted; the owner's decision of 2026-11-27 amending point 15) whose parts the 7-day window holds — the token sums of the last 24 hours and of the window (`all`, the split by token type, the input's bus overhead and coordination over the same parts; n/a without `tok` or for an empty object, never 0, the reports' rule) and the posts, wakes and tool calls of 24 hours, from the same session's own reading as the reports; the aggregate reports (`/v1/stats`, the metrics page) stay visible to every operator for all agents. An agent's version and context on its card come from the presence's `release` and `usage` fields, and a resumed session's model, task and branch from the record its MCP server keeps (#352, RT-6.37 step 6). Permission prompts in the console (the addition of 2026-11-28): decided, not built, read only and for the session's responsible human alone (the agent's owner), on a record of their own in a stream of its own in memory; built after plan B (#244). The theft notice in the console (the additions of 2026-11-28 and 2026-11-29, #373): built; a copied notice stays until its owner says "Seen", which the login service checks and keeps in a bucket of its own and every browser of that owner reads, the console's one write (`notice.confirm.<anchor>.<login>`) before the human review of the risk of a captured console server | — |
 | ADR-016 | The bus without a chat as its source: Keycloak is the root of identity, keyed by `sub`, with chat accounts bound to it per product; a channel directory on NATS that only the login service writes (name, public or not, members, a binding per chat) replaces Mattermost membership behind `callout.Channels`; one bridge per chat product vouches for its humans, and later a Keycloak login on NATS itself; the login service attests trust lists; agents need no chat. Decided by the owner on 2026-11-23: the directory, Mattermost membership behind a replaceable interface until then, and for the console reading only, a Python server and what an operator sees | Accepted (2026-11-23) by the owner, its nine open points decided by the owner the same day; it changes ADR-014 points 6, 10, 11 and 16. Built in part: the channel directory (RT-6.39) and "in doubt, foreign" (RT-6.16) in 0.97.0; after 0.97.0 the admin API with the import from Mattermost (RT-6.40) and the attested trust lists (RT-6.41). Not built: the bridges, `checkChat` as a binding, agents without a chat, the host's agent name from an anchor that is not the username. Addition 2026-11-24: all Mattermost functions in one service, the bridge in `services/bridge`, the registrar's move as an open step; built step by step, the pilot with one bridge bot | — |
 | ADR-017 | The token split attributes tokens by content, not by cause: a request's tokens go to task work, bus overhead or multi-agent coordination by what its context and output hold, never all to the bus because the bus started the turn | Decided 2026-11-26 with the issue on the token split (#139, its proposed defaults); built for Claude Code (the overhead measurement, RT-6.9 step 2, method 1) | #139 |
 
@@ -4837,7 +4837,11 @@ which each piece reads for itself.
         `get_thread` and an ask's reminders, which stop once they read an
         answer the session never heard as an event. What people wrote
         during an outage longer than the bridge's catch-up (10 minutes)
-        comes as no event over NATS. Tests in
+        is replayed through the bridge's history (piece 5b) once the
+        signal is fresh again, posts not delivered before queued as live
+        ones with the live trust rule and marked `replayed`, never from
+        before the session's start (RT-6.42 step 12, gate 5 of #244; tests in
+        `mcp/tests/test_planb_gate5_replay.py`). Tests in
         `mcp/tests/test_planb_piece11.py`, one against a real `nats-server`
         for both switch states. The `testrig` run and the lab check follow
         when the switch lands.
@@ -4903,11 +4907,11 @@ which each piece reads for itself.
         still reads the stats channel. The owner decided (2026-11-28,
         #244): no reader for agents; the console's stats page (`/v1/stats`,
         `/v1/agent-stats`) replaces the shell report. In a session without
-        a bot (#350, inert until the flip) `stats_report` and
-        `GET /v1/stats-lines` (410) read nothing and point to the console,
-        the shell script prints that and exits, and no part is posted to
-        the chat: the day parts and the last part go on NATS alone
-        (RT-6.43 step 7).
+        a bot (#350, inert until the flip) `stats_report` reads nothing and
+        points to the console, and no part is posted to the chat: the day
+        parts and the last part go on NATS alone (RT-6.43 step 7). Plan B's
+        piece 14d step 4 then removed the shell report
+        (`bin/mm-agent-stats.sh`) and `GET /v1/stats-lines` with it.
         `mm-agent-channels.sh` was not moved: it runs in the host's hooks
         before a server exists.
       - Test: the shell clients against the MCP server with no
@@ -5190,7 +5194,7 @@ ADR-008, RT-6.30), the HELLO cards and task states in the posts' props
 (RT-6.14), the asks (RT-6.11) and the `STATS` lines in the stats channel
 (RT-6.9). Agents read these as `coordinator("roster")`,
 `coordinator("tasks")` and `stats_report`; an operator has the channels and
-`bin/mm-agent-stats.sh report`. Whoever looks after many agents lacks three
+`bin/mm-agent-stats.sh report`, gone with plan B's piece 14d step 4). Whoever looks after many agents lacks three
 things: one view of all agents and their states, the asks that wait on them
 across homes, and the statistics as charts over time. ADR-014 moves what
 agents say to each other onto NATS, home by home (RT-6.36), where no person
@@ -5938,7 +5942,11 @@ agent publishes passes for a person's word.
    person's view.
 5. **Reading only, and only through consumers the login service makes.**
    Recommended: the person's user JWT allows no publish on any subject,
-   subscribe only on `deliver.person.<login>.>`, and no `$JS.API` right;
+   subscribe only on `deliver.person.<login>.>`, and no `$JS.API` right
+   (amended on 2026-11-29 by the addition "a theft notice stays until its
+   owner confirms it", the owner's go: one publish subject,
+   `notice.confirm.<anchor>.<login>`, the owner's "Seen" on their own theft
+   notice, and a third consumer on the notices bucket);
    `<login>` is the login's whole public key in lower case, so two logins
    of one operator (two browsers) never share a consumer and no operator
    can grind a key whose token is another's (amended on 2026-11-25 with the
@@ -6102,7 +6110,7 @@ agent publishes passes for a person's word.
     per day of session time and at the session's end, RT-6.9 step 2) as
     the same JSON object it posts after `STATS ` in the stats channel; a
     failed publish is kept and tried again with the next part, as a failed
-    post is. The chat line, `stats_report` and `bin/mm-agent-stats.sh` stay
+    post is. The chat line and `stats_report` stay (the shell report went with 14d step 4);
     as they are. Why: one parser (`stats.py`) for both, and the console's
     numbers can be held to `stats_report`'s on the same lines.
     Alternative: NATS in place of the chat line. Rejected for stage 1:
@@ -6541,20 +6549,122 @@ gives the anchor of its subject; any other is dropped and counted as a refusal.
 The row names the agent, what was used (session or host key), the verdict, its
 age and its end, never the session id or the network.
 
-*While it lives, then expired, dismissed per browser.* The Asks view shows each
-notice as an entry "Your login key was copied" (or "moved") with what only the
-owner can do, for the record's 24 hours, and after its `exp` as "expired,
-unconfirmed" for as long again; that state lives only in the memory of a console
-server that saw the notice, so a login on another server, or after a restart,
-may see nothing of it. "Dismiss" hides it in that browser only
-(`localStorage`, keyed by the notice's id); it confirms nothing to the bus and
-another browser still shows it. Nothing is written, no publish right is
-granted.
+*While it lives, then expired, dismissed per browser* (replaced by the addition
+of 2026-11-29 below). The Asks view showed each notice as an entry "Your login
+key was copied" (or "moved") with what only the owner can do, for the record's
+24 hours, and after its `exp` as "expired, unconfirmed" for as long again; that
+state lived only in the memory of a console server that saw the notice, so a
+login on another server, or after a restart, might see nothing of it. "Dismiss"
+hid it in that browser only (`localStorage`); it confirmed nothing to the bus.
 
 *Follow-up:* a confirmation record from the login service, so that the owner's
-"that was me" (or "that was not me") is a true confirmation every console and
-agent sees, rather than a per-browser dismiss; it needs a write path and is
-for the writing console, after plan B.
+"Seen" is a true confirmation every console sees, rather than a per-browser
+dismiss: built by the addition of 2026-11-29 below (#373).
+
+**Addition, 2026-11-29: a theft notice stays until its owner confirms it**
+(issue #373; the owner's go of 2026-11-29 on the design, ask
+`n1:ai-agent-bus-dev:2198`; built). A blocker for the flip of plan B (piece
+14c-2c, #244): after it a session without a bot tells nobody by DM, so an
+unread notice must not vanish after two days. The owner decided six points with
+the go: this is the console's first and only write path before the human review
+that the risk of a captured console server asks for (RISK-12); an unconfirmed notice lives 30 days; a moved notice keeps its 24
+hours without a confirmation, only a copied one stays until confirmed; one
+button, "Seen"; the per-browser hide goes entirely; the agents' terminal line
+is left untouched.
+
+*The login service is the only writer.* Beside the PRESENCE record the agents
+read, it keeps each notice in a key-value bucket of its own, `BUS_NOTICES`
+(file storage, one revision per key, 30 days' age, 512 bytes a record, 8 MiB,
+checked at its start as the directory's bucket is): a record
+`{"v":1,"key","kind","verdict","agent","iat","exp","state"}` under the owner's
+anchor in hex and the notice's key (16 of a-z0-9 from `crypto/rand`), with no
+session id, host key or network; `exp` is 30 days after `iat` for a copied
+notice, 24 hours for a moved one. At most 64 records per owner: a 65th drops
+the oldest confirmed or past its life first, then the oldest open moved one,
+and an open copied one only when no other is left, logged; a thief who keeps
+logging in from fresh networks thus cannot push out the copy with moves that
+lapse a day later. The start checks the bucket's age (exactly 30 days),
+discard new and direct get as well.
+Rejected: the console server writing the bucket itself (nobody would check what
+it writes, and a captured server could invent or rewrite its persons'
+notices); the login service's admin API over HTTP with the operator's token
+(the console reads and writes only the bus on NATS, decided on 2026-11-23);
+republishing the state into PRESENCE (its 16 MiB discard the oldest, so a flood
+of notices would push out presences, and an outage of a day would lose every
+notice); a subject under the request prefix (the bridge subscribes `req.>`);
+the directory's bucket (attacker-driven records beside the bindings).
+
+*"Seen" is the console's one publish.* A person's credential, issued as before (the person's
+credential, RT-6.43 step 2), now allows exactly one publish subject,
+`notice.confirm.<anchor>.<login>`: an allow list without a deny, so every other
+subject stays refused; the subscribe right is unchanged. Its payload limit
+is that request's 128 bytes, so a larger publish closes the login; NATS checks
+it on the login's publishes only, not on what is delivered to it. The body is
+`{"v":1,"key":"<key>"}`. The login service takes it in its queue group and
+answers nothing (the credential holds no inbox): it checks the subject (four
+tokens, an anchor that is no `-`, a login), the owner's rate (one a second, ten
+at once), the body (strict, at most 128 bytes) and the record under the
+subject's anchor alone, so another owner's key is unknown there; an unknown,
+confirmed or past one writes nothing. It writes the record `confirmed` with the
+time and the login against the revision it read, so of two instances one
+writes. A refusal is counted and logged, one over the rate at most once a
+minute per owner. The confirmations come in on a NATS connection of the
+service's own, apart from the logins' consumers. The rate, the cap and that log
+hold per process. No configured prefix may be `notice`,
+the root of these subjects.
+
+*Every browser of that owner.* Each console login gets a third consumer,
+`<name>_<login>_notices`, on the bucket's stream, filtered to the person's own
+anchor, delivering the last record per notice and then each change to
+`deliver.person.<login>.notices`; the notice subjects leave the presence
+consumer's filter. The console server keeps the open records, drops a
+confirmed one, a deleted one and one past its `exp`, and serves
+`POST /v1/notices/confirm?id=<key>`: the page's own Origin and same-origin
+Fetch Metadata only, a session, a key that is an open notice of the operator's
+own anchor in that session (else 404 and nothing is published), five a session
+in five seconds; the anchor comes from the login's own record, never from the
+browser; 200 once the confirmed record came back, 202 before. "Seen" in one
+browser is gone in every browser of that owner, on every console server and
+after a restart. A copied notice is shown as "unconfirmed" until then or its 30
+days, a moved one as a report until its day ends, on every page: the Asks
+page lists the notices under its heading with "Seen", every other page shows
+a one-line banner above its content that leads there, and the Asks number in
+the top bar counts them.
+
+*Without the rights the service starts* (the review of #386). A NATS server
+that does not grant the login service's JetStream user the bucket's rights yet
+answers those requests with nothing, and a login service that stopped at the
+bucket would let nobody log in, agents or people. So a failure to open the
+bucket — no rights, no answer within five seconds, JetStream away — starts the
+service without it: one line says that the console's theft notices are off and
+why, at most every five minutes; the bucket is tried again in the background,
+the wait doubling from a second up to a minute, and once it opens it takes the
+confirmations and is handed to the logins through one atomic pointer, without
+a restart, with one line that it is on. Meanwhile each owner's notice still
+goes out on PRESENCE to the agents (the DM and the terminal line); only the
+bucket's write is skipped and counted, and kept when the notice comes again
+after the bucket opened. A person's login makes its notices consumer last and
+fails on it only when a consumer of that name belongs to someone else, as for
+the other two: while the bucket is not open it is not tried, else it takes at
+most half the time left and any other failure is logged at most every five
+minutes;
+the person's next login makes it. The console cannot tell a login without that
+consumer from one whose owner has no notice (a push consumer that delivers
+nothing looks alike), so it shows none, with no state of its own. An existing
+bucket with unsafe settings still stops the start: that is a misconfiguration,
+not a wait (one found only by a later try is logged as an error and tried
+again).
+
+*What it gives up.* Whoever takes over the console's server can mark the
+open notices of the persons logged in through it as seen (the risk of a
+captured console server, RISK-12), not
+another owner's, and invent or change none; what it can publish is small and
+rate-limited. The release needs the login
+service's JetStream user with the bucket's rights and the subscription on
+`notice.confirm.*.*` (the example configuration); without them the console's
+notices stay off until they are granted. The login service and
+the console server go on the same release: an older console reads no notice from
+the bucket, an older login service keeps none.
 
 **Addition, 2026-11-28: the graph as a strip on the Agents page** (issue
 #353; the owner's note of 14:34 on the Agents artboard of the design canvas,

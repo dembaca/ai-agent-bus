@@ -25,12 +25,6 @@ instead, served next to the WebSocket inbox in the server's event loop:
                             channel, else 403), newest first (?limit=N, at
                             most 200, or ?since=MS)
     GET  /v1/ask-reactions  {fresh}: reactions to open asks not handed over yet
-    GET  /v1/stats-lines    {channel, lines: [STATS line objects]} (?limit=N,
-                            default and at most 500, the newest): the stats
-                            channel's lines for mm-agent-stats.sh, which holds no token
-                            (RT-6.43 step 7); 410 {error: the report is on the console's
-                            stats page} in a session without a Mattermost bot, which reads
-                            nothing; 404 until plan B's piece 13 is on for the home
     POST /v1/presence       {state: working|idle|listening|bus, label?, until?} → {ok}
                             (idle, listening: the turn ended, open permission
                             prompts close, RT-6.13)
@@ -114,7 +108,7 @@ from urllib.parse import parse_qs, urlsplit
 from . import config
 from . import (
     a2a, asks, attach, channel, files, gate, identity, lease, life, model, nobot, ownpost, release,
-    session_file, stall, stats, planb, tasks, turnend, unanswered, unread, usage,
+    session_file, stall, stats, tasks, turnend, unanswered, unread, usage,
 )
 from .homes import guest_ids, watched_channel_ids
 from .ids import NATS_POST, InvalidId, mm_id, mm_name, post_id_arg
@@ -752,33 +746,6 @@ async def pending(client: ChatPort, query: Mapping[str, str], body: Mapping[str,
     if rows and query.get("detail") == "1":
         result["channels"] = await unread.detail(client, rows)
     return 200, result
-
-
-STATS_LINES_MAX = 500  # most lines GET /v1/stats-lines answers (RT-6.43 step 7)
-
-
-async def stats_lines(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
-    """The STATS lines mm-agent-stats.sh reports on, read with this session (RT-6.43 step 7,
-    plan B piece 13): the shell holds no token, so the server reads for it. Not served while
-    the piece is off for the home, as before. ?limit=N (default and at most STATS_LINES_MAX)
-    keeps the newest N lines, so the answer stays bounded. A session without a Mattermost bot
-    reads nothing and gets 410 with the console's stats page as the place (RT-6.43 step 7, the
-    owner's decision of 2026-11-28: agents get no reader on STATS)."""
-    if identity.bot_less(client):
-        return 410, {"error": stats.CONSOLE_POINTER}
-    if not planb.on(13, client.work_channel_name):
-        return 404, {"error": "no such route"}
-    limit = query.get("limit", str(STATS_LINES_MAX))
-    if not limit.isdigit() or int(limit) < 1:
-        raise BadRequest("limit: a count")
-    name = stats.channel()
-    if not name:
-        return 409, {"error": "stats are off (CB_MM_STATS_CHANNEL)"}
-    try:
-        lines = await stats.read_lines(client, name)
-    except Exception as exc:  # noqa: BLE001 — off the bus, the channel missing or not readable
-        return 502, {"error": f"cannot read ~{name}: {type(exc).__name__}"}
-    return 200, {"channel": name, "lines": lines[-min(int(limit), STATS_LINES_MAX):]}
 
 
 async def last_post(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
@@ -1538,7 +1505,6 @@ _ROUTES: dict[tuple[str, str], Route] = {
     ("GET", "/v1/me"): me,
     ("GET", "/v1/pending"): pending,
     ("GET", "/v1/last-post"): last_post,
-    ("GET", "/v1/stats-lines"): stats_lines,
     ("GET", "/v1/posts"): posts,
     ("GET", "/v1/ask-reactions"): ask_reactions,
     ("POST", "/v1/presence"): presence,
@@ -1558,7 +1524,7 @@ _ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/v1/waiting"): waiting,
 }
 # Routes that make several Mattermost calls: at most MAX_HEAVY_RUNS at once.
-_HEAVY_ROUTES = frozenset({stats_lines, pending, presence, post_route, reply_route, files_route, turn_end, wake,
+_HEAVY_ROUTES = frozenset({pending, presence, post_route, reply_route, files_route, turn_end, wake,
                            handoff})
 # ADR-007 amendment step 1: the hooks' and the listener's reads are a sign of
 # the agent, its posts through the shell take up what was pushed; presence
