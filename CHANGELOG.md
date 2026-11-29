@@ -7,7 +7,7 @@ before 0.5.0 are described in the git history.
 
 Needs: every channel on nats with every piece on, bridge and login service on this release, new names set.
 Needs: login service and console server on this release before the agents, with the notices rights of the example config.
-Needs: bridge user with the crown consumer right, and the attest one wherever its commands listener is set.
+Needs: bridge user with the crown and attest consumer rights of the example config, wherever its commands listener is set.
 Needs: login service jetstream user with the goals stream rights before its start, bridge user with its goals subject.
 Needs: bridge on this release before the files switch goes on in a home, or file posts are refused.
 Needs: corral hosts without the bus entries under prestart and postend, every bus setting granted.
