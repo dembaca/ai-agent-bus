@@ -18,14 +18,20 @@ before 0.5.0 are described in the git history.
   Its payload limit rises from 128 to 1024 bytes, an answer's bound: NATS holds one
   limit per connection, and the notices service still refuses a confirmation over
   128 bytes itself. Each agent's people consumer `<agent>_hu_<channel>` gets the
-  second filter `<bus>.ans.<channel>.*` on the same deliver subject, made anew at the
-  agent's next credential; every agent's credential denies `<bus>.ans.>`, and the
+  second filter `<bus>.ans.<channel>.*` on the same deliver subject, updated in place
+  at the agent's next credential so it keeps its position (made anew only if NATS
+  refuses the update; any consumer whose filters alone differ is updated so); every agent's credential denies `<bus>.ans.>`, and the
   bridge's and the other static users of the example configuration hold no right
   there (proven against a live NATS server). The `BUS` stream's `<bus>.>` already
   keeps it. Rights and filter come in this one release, so the order the MCP
   server's side asks for holds; never add the filter to a consumer by hand. A trust
   record written before this release names no home, so a person answers nowhere
-  until that agent's next credential.
+  until that agent's next credential, and the lobby takes none. Upgrade all `authd`
+  replicas together: an older one would make the people consumers again without the
+  filter. No person sees a console answer on `<bus>.ans`, only the agents of that
+  channel, so the bridge's note "answered in the console by <name>" under the ask's
+  Mattermost copy (the owner's yes, recommendation 2 of the ask) is required before
+  the console's answer endpoint ships.
 
 - **Plan B gate 5: an outage longer than the bridge's catch-up is replayed** (#244,
   RT-6.42 step 12, plan B piece 11; the owner's answer of 2026-11-28 to fix, not

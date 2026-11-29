@@ -21,6 +21,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/nats-io/nkeys"
 
+	"github.com/dembaca/ai-agent-bus/services/auth/internal/consumers"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
 )
@@ -272,4 +273,104 @@ func (c *cl) personClaims(t *testing.T, key nkeys.KeyPair) *natsjwt.UserClaims {
 		t.Fatal(err)
 	}
 	return uc
+}
+
+// Through real agent logins and the trust index the login service writes
+// itself: ann's right is on the trusting agent's home alone, never on its
+// guest channel, and never on the lobby, which no record holds, also when
+// a hello names it as its home.
+func TestARealAgentLoginGivesTheRightOnItsHomeOnly(t *testing.T) {
+	c, dir := answerLab(t)
+	c.setup() // bob is a member of home and secret
+	c.svc.SetTrust(trustMap{"ann": "ann.k"})
+	ix := &directory.TrustIndex{Store: dir, Log: slogTo(c.logs)}
+	c.svc.SetTrustIndex(ix)
+	if _, err := c.login("bob", newHost(), Hello{Home: "home", Guests: []string{"secret"}, Lobby: true, Trusted: []string{"ann"}}); err != nil {
+		t.Fatal(err)
+	}
+	lobbyAgent, err := c.login("bob", newHost(), Hello{Home: "lobby", Lobby: true, Trusted: []string{"ann"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	homes, err := (directory.Persons{Store: dir}).Answerable(ctx5(t), "sub-ann")
+	if err != nil || !slices.Equal(homes, []string{"bobhome", "home"}) {
+		t.Fatalf("ann answers in %v (%v); the lobby agent %s", homes, err, lobbyAgent.name)
+	}
+	a, err := c.operator(c.consoleToken("ann", nil), newHost())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.published(t, a, "bus.ans.home.ann~k", answerBody(0)) {
+		t.Fatal("the trusting agent's home refused")
+	}
+	for _, s := range []string{"bus.ans.secret.ann~k", "bus.ans.lobby.ann~k"} {
+		if c.published(t, a, s, answerBody(0)) {
+			t.Errorf("publish %s allowed", s)
+		}
+	}
+}
+
+// A connection keeps the rights of the credential it was given: after bob's
+// host drops ann, her open connection may still answer in bobhome until its
+// credential's 15 minutes end (NATS closes it at the JWT's exp, which
+// TestAnOperatorsCredentialReadsOnlyAndLivesFifteenMinutes pins), while her
+// next credential has no such right. The expiry itself is not waited for
+// here: Lifetime is a constant 15 minutes.
+func TestAnOpenConnectionKeepsItsRightUntilItsCredentialEnds(t *testing.T) {
+	c, dir := answerLab(t)
+	key := newHost()
+	old, err := c.operator(c.consoleToken("ann", nil), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dir.PutAgentTrust(ctx5(t), directory.AgentTrust{Agent: "agent-bob1", Owner: "bob.k",
+		Channels: []string{"bobhome"}, Home: "bobhome", Exp: time.Now().Add(Lifetime).Unix()}); err != nil {
+		t.Fatal(err)
+	}
+	renewed, err := c.operator(c.consoleToken("ann", nil), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.published(t, renewed, "bus.ans.bobhome.ann~k", answerBody(0)) {
+		t.Fatal("the renewed credential still answers in bobhome")
+	}
+	if !c.published(t, old, "bus.ans.bobhome.ann~k", answerBody(0)) {
+		t.Fatal("the open connection lost its right before its credential ended")
+	}
+}
+
+// The upgrade (L3 of the review of #285): an agent's people consumer made
+// by a release before the <bus>.ans filter is updated in place at the next
+// login, so it keeps its position: a person's post published while nobody
+// listened is still delivered.
+func TestAnOlderPeopleConsumerGetsTheFilterInPlace(t *testing.T) {
+	c := newConsumerLab(t, nil)
+	c.setup()
+	host := newHost()
+	pub, _ := host.PublicKey()
+	agent := DefaultNamePrefix + name("bob", pub, "")
+	durable := agent + "_hu_home"
+	if _, err := c.js.AddConsumer("BUS", &nats.ConsumerConfig{Durable: durable, DeliverSubject: "deliver." + agent + ".hu.home",
+		AckPolicy: nats.AckNonePolicy, DeliverPolicy: nats.DeliverNewPolicy, InactiveThreshold: consumers.DefaultInactiveThreshold,
+		FilterSubject: "bus.hu.home.*", Metadata: map[string]string{"agent": agent, "owner": "bob"}}); err != nil {
+		t.Fatal(err)
+	}
+	before := c.info("BUS", durable).Created
+	c.publish("bus.hu.home.alice", "while nobody listened")
+	bob, err := c.login("bob", host, Hello{Home: "home"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ci := c.info("BUS", durable)
+	if ci == nil || !ci.Created.Equal(before) ||
+		!slices.Equal(filtersOfInfo(ci)[:2], []string{"bus.hu.home.*", "bus.ans.home.*"}) {
+		t.Fatalf("consumer %+v (made %v, before %v)", ci, ci.Created, before)
+	}
+	if !strings.Contains(c.logs.String(), "filters updated") {
+		t.Errorf("no update in the log: %s", c.logs.String())
+	}
+	got := take(c.listen(bob, "deliver."+agent+".hu.home"), time.Second)
+	if len(got) != 1 || string(got[0].Data) != "while nobody listened" {
+		t.Fatalf("delivered %v", got)
+	}
 }

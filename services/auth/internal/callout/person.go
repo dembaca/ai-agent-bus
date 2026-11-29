@@ -33,7 +33,7 @@ import (
 // to an ask, for each home where an agent that is the person's or trusts the
 // person directly asks (issue 285, the owner's go of 2026-11-29, ask
 // n1:ai-agent-bus-dev:2341; Persons.Answerable). The asking agent's MCP server
-// checks the answer (RT-6.42 step 14). No JetStream API, no inbox: what the
+// checks the answer (RT-6.11, the MCP side in PR #392). No JetStream API, no inbox: what the
 // person reads comes from three push consumers the login service makes for
 // that login (consumers.EnsurePerson), so whoever takes over the console's
 // server can read what the person reads, mark that person's own notices seen
@@ -180,7 +180,7 @@ func loginOf(key string) string { return strings.ToLower(key) }
 const AnswerToken = "ans"
 
 // MaxAnswer is a person's payload limit: an answer is at most 1024 bytes
-// (the MCP server's decode_console_answer refuses more, RT-6.42 step 14),
+// (the MCP server's decode_console_answer refuses more, RT-6.11, PR #392),
 // and a confirmation at most notices.MaxRequest (128), which the notices
 // service checks itself. NATS holds one payload limit per connection, so it
 // is the larger of the two, the smallest that covers both.
@@ -277,11 +277,13 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	uc.Limits.Subs = maxPersonSubs
 	// It publishes a confirmation of at most notices.MaxRequest bytes or an
 	// answer of at most MaxAnswer, so MaxAnswer is its payload limit: the
-	// server closes a login that publishes more, and a captured console server
-	// floods the login service with small, rate-limited confirmations and the
-	// trusting agents with small answers at most (RISK-12, RISK-14). NATS
-	// checks this limit on what the client publishes only, never on what is
-	// delivered to it.
+	// server closes a login that publishes more. A captured console server
+	// sends the login service small confirmations, which the notices service
+	// rate-limits, and small answers, which no one rate-limits: each reaches
+	// every agent whose people consumer reads that channel, guests included,
+	// and is stored in BUS, as an agent's own posts may be (RISK-12,
+	// RISK-14). NATS checks this limit on what the client publishes only,
+	// never on what is delivered to it.
 	uc.Limits.Payload = MaxAnswer
 	uc.AllowedConnectionTypes.Add(jwt.ConnectionTypeStandard)
 	uc.Tags.Add("person")
