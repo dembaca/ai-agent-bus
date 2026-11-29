@@ -194,7 +194,7 @@ def signed() -> bool:
     """Whether the registrar's keys are pinned (MM_REGISTRAR_KEYS): then only
     its signed record sets a home's mode (step 8), else a trusted human's post
     (step 2)."""
-    return bool(attest.pinned())
+    return attest.configured()
 
 
 def stored(uid: str, home: str, *, source: str | None = None) -> dict[str, str] | None:
