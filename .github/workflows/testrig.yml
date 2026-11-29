@@ -28,13 +28,26 @@ on:
 permissions:
   contents: read
 
+# A superseded push to a pull request branch stops its older run at once; a
+# push to a branch tip keeps its own group (run_id), so nothing queues behind
+# it. A manual dispatch of the small harness below is not affected either, and
+# neither is the nightly full run (the schedule dispatches it: a scheduled or
+# by-hand run shares nothing to cancel and is never cancelled).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  harness:
+  # The small harness, split into two parallel jobs (the wall-clock analysis of
+  # dembaca's ask, 2026-11-29): the suite with its quick checks, and the real-server rigs.
+  # Every step of the one job stays, same commands; the rigs no longer wait for
+  # the suite (or the suite for the take-over's deliberate staleness waits).
+  harness-suite:
     # A PR or push runs the small harness; the schedule and a manual dispatch run
     # the full job below instead.
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: testrig
@@ -61,7 +74,7 @@ jobs:
       # `CB_TESTRIG_REQUIRE_BUS=1` turns that skip into a failure: a silent
       # skip is what hid the ordering above, so CI asks for the bus explicitly.
       - name: tests
-        run: uv run --locked --group dev pytest -q
+        run: uv run --locked --group dev pytest -q --durations=20
         env:
           CB_TESTRIG_REQUIRE_BUS: "1"
 
@@ -69,6 +82,45 @@ jobs:
       # does not: the echo run proves the second half on every build.
       - name: echo run, no Lab and no server
         run: uv run --locked bus-testrig echo-run
+
+      # The probes drive the *real* bus code over the stub. A test of the stub's
+      # own shape cannot see a difference between what it invents and what the
+      # bus parses (review of #60: a top-level `custom_status` object against
+      # Mattermost's JSON string in `props.customStatus`), so these run here and
+      # fail on a gap instead of being a guard nobody executes.
+      # `--directory ../mcp` also changes the working directory, so a relative
+      # script path is looked for inside `mcp/`. The shell expands $(pwd) first;
+      # the job's `working-directory` is `testrig`.
+      - name: the stub passes the bus's own readers
+        run: |
+          uv run --directory ../mcp --with httpx python "$(pwd)/scripts/probe_status_shape.py"
+          uv run --directory ../mcp --with httpx python "$(pwd)/scripts/stub_roundtrip.py"
+
+      - name: a fault really changes the numbers
+        run: uv run --locked python scripts/ci_fault_check.py
+
+  harness-rigs:
+    # The same gate as the suite's job: the rigs are part of the small harness.
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    # The NATS rigs take a few minutes (the take-over's staleness waits are the
+    # finding, ~90-150 s each); 20 keeps room for a slow runner.
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: testrig
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
+        with:
+          enable-cache: true
+
+      - uses: ./.github/actions/nats-server
+
+      - name: sync the bus
+        run: uv sync --locked --directory ../mcp
 
       # `bus-run` drives the real server, so it needs the bus's own project
       # synced; the step above did that. A baseline that loses a frame or has an
@@ -101,22 +153,6 @@ jobs:
         run: uv run --locked bus-testrig bus-run --transport nats --fault cut --count 20 --summary
         env:
           CB_PLANB_TEST: "2"
-
-      # The probes drive the *real* bus code over the stub. A test of the stub's
-      # own shape cannot see a difference between what it invents and what the
-      # bus parses (review of #60: a top-level `custom_status` object against
-      # Mattermost's JSON string in `props.customStatus`), so these run here and
-      # fail on a gap instead of being a guard nobody executes.
-      # `--directory ../mcp` also changes the working directory, so a relative
-      # script path is looked for inside `mcp/`. The shell expands $(pwd) first;
-      # the job's `working-directory` is `testrig`.
-      - name: the stub passes the bus's own readers
-        run: |
-          uv run --directory ../mcp --with httpx python "$(pwd)/scripts/probe_status_shape.py"
-          uv run --directory ../mcp --with httpx python "$(pwd)/scripts/stub_roundtrip.py"
-
-      - name: a fault really changes the numbers
-        run: uv run --locked python scripts/ci_fault_check.py
 
   # ADR-014 phase 4: 100 messages per fault and 50 hard stops of the coordinator,
   # over NATS. Each stop waits for the dead holder's presence to go stale (about

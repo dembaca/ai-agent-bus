@@ -21,7 +21,6 @@ import logging
 import os
 import re
 import ssl
-import stat
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -54,7 +53,6 @@ RECORD_HOUR = 3600        # a record's whole validity (services/bridge/internal/
 # the agent.
 RECORD_NOTE = "a human installs a release through the harness's marketplace; never you"
 _VER = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
-_TAG = re.compile(r"^v\d+\.\d+\.\d+$")
 # The bridge's address: scheme, host (IPv6 in brackets) and a plain path, no
 # credentials, query or fragment.
 _HTTP_URL = re.compile(r"^(https?)://([A-Za-z0-9.:\[\]-]+)(/[A-Za-z0-9._~%+-]*)*$")
@@ -89,73 +87,42 @@ def _plugin_version() -> str:
 VERSION = _plugin_version()
 
 
-def _read(path: Path, limit: int) -> str | None:
-    """A regular file's text, never through a symlink, at most `limit` bytes."""
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except OSError:
-        return None
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return None
-        return os.read(fd, limit).decode("utf-8", "replace")
-    except OSError:
-        return None
-    finally:
-        os.close(fd)
-
-
-def running(root: Path | None = None) -> tuple[str, str]:
-    """What kind of tree this server runs (RT-6.30): ("signed",
-    tag) for a host copy whose signature an installer of an older release verified,
-    ("release", tag) for one it installed without the keys, ("plugin", "") for a
-    tree without a SOURCE file that is no host copy's release (the plugin, a
-    checkout), else ("unsigned", ""): a clone, a host copy from before 0.81.0. Like
-    mm_release_kind, which tells host copies only."""
+def running(root: Path | None = None) -> str:
+    """What kind of tree this server runs (RT-6.30): "unsigned" for a host copy
+    (a tree under `releases/`, from an installer before 0.106.0), else "plugin"
+    (the harness's plugin tree, a checkout). Never "signed": the tree's SOURCE
+    file is not read, since an agent in the sandbox can write it, and nothing on
+    a host checks a release's signature any more."""
     root = root or ROOT
-    text = _read(root / "SOURCE", 4096)
-    if text is None:
-        return ("unsigned", "") if root.parent.name == "releases" else ("plugin", "")
-    lines = text.splitlines()
-    tag = next((ln[4:] for ln in lines if ln.startswith("TAG=")), "")
-    if _TAG.match(tag):
-        if "SOURCE=signed" in lines:
-            return "signed", tag
-        if "SOURCE=release" in lines:
-            return "release", tag
-    return "unsigned", ""
+    return "unsigned" if root.parent.name == "releases" else "plugin"
 
 
 def source_label(root: Path | None = None) -> str:
-    kind, tag = running(root)
-    return {"signed": f"signed release {tag}", "release": f"release {tag} (signature not checked)",
-            "plugin": "plugin"}.get(kind, "unsigned")
+    return running(root)
 
 
 # The roster's version (ADR-011 point 6): one segment of the status text,
-# `v0.83.0`, `v0.83.0 unchecked`, `v0.83.0 unsigned` or `v0.83.0 plugin`; older
+# `v0.83.0 unsigned` or `v0.83.0 plugin`; older servers also wrote a bare
+# `v0.83.0` (their SOURCE file's "signed") and `v0.83.0 unchecked`. Older
 # readers skip a segment they do not know (usage.from_status, home_of, the
 # status word). lease.status_text cuts it before the label.
-_SOURCE_WORD = {"signed": "", "release": "unchecked", "unsigned": "unsigned", "plugin": "plugin"}
 _SEGMENT = re.compile(r"^v(\d+\.\d+\.\d+)(?: (unchecked|unsigned|plugin))?$")
 
 
 def segment() -> str:
     """The status segment of this server's version; '' when it has none."""
-    if not VERSION:
-        return ""
-    word = _SOURCE_WORD[running()[0]]
-    return f"v{VERSION} {word}" if word else f"v{VERSION}"
+    return f"v{VERSION} {running()}" if VERSION else ""
 
 
 def from_status(text: str) -> dict[str, str]:
-    """The version an agent's status text names: {version[, source]}, source
-    "unchecked", "unsigned" or "plugin" (none: a signed release); {} when it
+    """The version an agent's status text names: {version, source}, source
+    "unchecked", "unsigned" or "plugin"; a bare version (an older server's claim
+    of a signed release, which nothing can check) reads as "unsigned". {} when it
     names none."""
     for piece in str(text).split(" · "):
         m = _SEGMENT.match(piece.strip())
         if m:
-            return {"version": m[1], **({"source": m[2]} if m[2] else {})}
+            return {"version": m[1], "source": m[2] or "unsigned"}
     return {}
 
 
@@ -460,7 +427,7 @@ def record_notice(have: str | None = None, state: State | None = None, why: str 
         return out
     out["record"] = "read"
     out["newest"] = state.newest
-    out["signature"] = "checked"
+    out["record_signature"] = "checked"
     if state.checked_at:
         out["checked_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(state.checked_at))
     if _key(state.newest) > _key(have):

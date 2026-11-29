@@ -114,6 +114,19 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **CI runs the suites as parallel jobs** (dembaca's ask of 2026-11-29, the wall-clock
+  analysis of that day's runs). `tests` is three parallel jobs — the plain MCP suite, the
+  real-nats-server tests (`MM_TEST_NATS=1`) and the hooks suite — and `harness` is two —
+  the rig's pytest with its probes, echo and fault check, and the real-server rig runs.
+  Every check stays, the same commands (`tests-nats` re-runs the plain tests too: the suite
+  has no marker for the real-server ones yet), and a PR's wall-clock ceases to be their
+  sum: measured on this PR's own run 9.6 min (checks) and 9.3 min (testrig), against about
+  13.5 min median before (the old `tests` was 13.7 min as one job, `harness` 13.7).
+  `--durations=20` in the CI pytest calls names the slowest tests in
+  the logs, and a superseded push to a pull request branch cancels its older run
+  (`concurrency`, PR events only: pushes to a branch tip and manual dispatches keep their
+  own group and are never cancelled). No required check names existed (no branch
+  protection, no rulesets), so the renamed jobs need no aggregators.
 - **The flip's tests against a real nats-server, and `coord-run --no-bot`** (#244, plan B
   piece 14c-2c, gate 16 of `docs/plan-b-piece-14.md`; tests only, no behaviour changes).
   `mcp/tests/test_planb_flip_nats.py` runs a session without a Mattermost bot whole, with
@@ -478,6 +491,28 @@ before 0.5.0 are described in the git history.
   console.
 
 ### Fixed
+
+- **No "signed release" from a file the sandbox can write** (RT-6.30 steps 4 and 5;
+  Fable's security read before the cutover release 0.106.0). The MCP server took
+  `signed release <tag>` from the `SOURCE` file in its own tree, which an agent in the
+  sandbox can write, and the roster showed a bare version as signed, while nothing on a
+  host checks a release's signature since 0.106.0. It now reports only what it can tell
+  from where it runs: `unsigned` for a host copy under `releases/`, else `plugin`; the
+  `SOURCE` file is not read. Its status segment is always `v<x.y.z> unsigned` or
+  `v<x.y.z> plugin`, and an older server's bare `v<x.y.z>` reads as `unsigned`.
+  `bus_info`'s `release.signature: checked` is now `release.record_signature`: it is the
+  bridge's release record's signature, never a release's.
+- **A broken `MM_REGISTRAR_KEYS` fails closed** (RT-6.24 step 4, RT-6.25 and RT-6.26
+  step 8; the same read). A setting whose entries were all no key counted as "no key
+  pinned": a trusted human's pinned post mandated and set the ask mode again, and nothing
+  showed it. Set but without a valid key, it is now pinned but not checkable: no ask mode
+  and no mandate from a post, no record verifies, the own attestation is `invalid`, and
+  other agents are judged by their profile, as for a pinned key that verifies nothing.
+  `bus_info` warns, naming the setting, never its value; with some valid entries the
+  valid ones stay and the warning names how many were left out.
+- **The login service's attestation over NATS needs `v: 1`** (the same read): already
+  refused by the strict decoder for every message, now pinned by tests for a missing,
+  boolean, string or float `v`.
 
 - **A session of a home over NATS is reached by every name it owns** (#402, RT-6.36 steps 7
   and 8, RT-6.37 step 6, RT-6.21, RT-6.14 step 10). A session has up to three names: its NATS

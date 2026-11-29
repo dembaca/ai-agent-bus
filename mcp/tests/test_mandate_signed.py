@@ -147,6 +147,23 @@ async def test_without_pinned_keys_the_post_holds_and_no_record_is_read(monkeypa
     assert c.fetched_mandates == []
 
 
+async def test_a_broken_setting_mandates_nothing(monkeypatch):
+    """RT-6.26 step 8: MM_REGISTRAR_KEYS set but without a valid key is pinned but not
+    checkable: neither the pinned post nor the record mandates, and no post is read."""
+    monkeypatch.setenv(attest.KEYS_ENV, "not-a-key")
+    assert mandate.signed()
+    c = _Homes()
+    c.pinned = [_mandate()]
+    c.mandate_records[WORK] = record()
+    monkeypatch.setattr(server, "_get_client", lambda: c)
+    monkeypatch.setattr(gate, "_coord", None)
+    monkeypatch.setattr(lease, "crown_held", lambda uid: False)
+    m, _ = await mandate.current(c, NOW)
+    assert m is None and c.pinned_reads == 0
+    [item] = await _items(_event(_post(HOLDER), "mention"))
+    assert "mandated" not in item
+
+
 # --- who may set it, off, lifetime ------------------------------------------------------
 
 async def test_a_record_counts_only_when_a_trusted_human_set_it(chat):

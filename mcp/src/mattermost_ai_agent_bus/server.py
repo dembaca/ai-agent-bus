@@ -1207,7 +1207,7 @@ def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
         "lobby": client.channel_name,
         **({"over_nats": over} if (over := lease.nats_visibility()) else {}),
         "release": release.info(VERSION),
-        **_joined_warning(sandbox.old_host_warning()),
+        **_joined_warning(sandbox.old_host_warning(), attest.keys_warning()),
     }
     if identity.bot_less(client):
         out["nats_name"] = identity.nats_name(client) or None  # None: the NATS bus is not up yet
@@ -1251,7 +1251,7 @@ async def bus_info() -> str:
                 "settings into the session"),
             "release": release.info(VERSION),
             **_joined_warning(_hook_warning().get("warning", ""), *hookapi.start_notes(),
-                              sandbox.old_host_warning()),
+                              sandbox.old_host_warning(), attest.keys_warning()),
         })
     trusted = await client.trusted_humans()
     humans: list[dict[str, str | None]] = []
@@ -1270,7 +1270,7 @@ async def bus_info() -> str:
     unbound = (profile.unbound_warning(me.username) if own.status != attest.VALID
                and profile.unbound(await client.bot_description(me.id)) else "")
     # RT-6.18 step 15: the old corral host hooks still set their variables here.
-    warnings = [w for w in (unbound, *own.warnings, _hook_warning().get("warning", ""),
+    warnings = [w for w in (unbound, *own.warnings, attest.keys_warning(), _hook_warning().get("warning", ""),
                             sandbox.old_host_warning(), *lease.nats_notes(), *config.unknown_names()) if w]
     return _out("bus_info", {
         "version": VERSION,
