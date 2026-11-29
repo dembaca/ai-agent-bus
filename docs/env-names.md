@@ -284,7 +284,7 @@ each component's pull request renames its own reads.
 | `MM_ASK_ROUTE_WAIT_MIN` | `CB_ASK_ROUTE_WAIT_MIN` | no | `askroute.py` | |
 | `MM_BOT_TOKEN` | `CB_MM_BOT_TOKEN` | yes | `client.py`, `compose.py`, `hosted.py`, `registration.py`, `server.py`, `session_file.py`; `adapters/corral/10-mm-session-start.sh`, `adapters/corral/90-mm-session-stop.sh`, `bin/mm-agent-channels.sh`, `bin/mm-agent-lib.sh`, `bin/mm-agent-register.sh`, `bin/mm-agent-status.sh`, `bin/mm-agent-sweep.sh`, `bin/mm-agent-unread.sh`, `bin/mm-agent-unregister.sh`, `testrig/src/bus_testrig/bus.py` | |
 | `MATTERMOST_TOKEN` | `CB_MM_BOT_TOKEN` | yes | `client.py`, `hosted.py`, `server.py`, `session_file.py`; `adapters/corral/10-mm-session-start.sh`, `adapters/corral/90-mm-session-stop.sh`, `bin/mm-agent-lib.sh`, `bin/mm-agent-register.sh`, `bin/mm-agent-status.sh`, `bin/mm-agent-sweep.sh`, `bin/mm-agent-unread.sh`, `bin/mm-agent-unregister.sh` | alias of `MM_BOT_TOKEN` today; dropped with the fallbacks |
-| `MM_BOT_USER_ID` | `CB_MM_BOT_USER_ID` | yes | `client.py`, `hookapi.py`, `lease.py`, `nats_port.py`, `owners.py`, `server.py`, `session_file.py`, `stats.py`; `adapters/corral/10-mm-session-start.sh`, `bin/mm-agent-lib.sh`, `bin/mm-agent-listen.sh`, `bin/mm-agent-register.sh`, `bin/mm-agent-stats.sh`, `bin/mm-agent-status.sh`, `bin/mm-agent-statusline.sh`, `bin/mm-agent-sweep.sh` | |
+| `MM_BOT_USER_ID` | `CB_MM_BOT_USER_ID` | yes | `client.py`, `hookapi.py`, `lease.py`, `nats_port.py`, `owners.py`, `server.py`, `session_file.py`, `stats.py`; `adapters/corral/10-mm-session-start.sh`, `bin/mm-agent-lib.sh`, `bin/mm-agent-listen.sh`, `bin/mm-agent-register.sh`, `bin/mm-agent-status.sh`, `bin/mm-agent-statusline.sh`, `bin/mm-agent-sweep.sh` | |
 | `MM_BOT_USERNAME` | `CB_MM_BOT_USERNAME` | yes | `client.py`, `nats_port.py`, `session_file.py`; `adapters/corral/10-mm-session-start.sh`, `bin/mm-agent-lib.sh`, `bin/mm-agent-listen.sh`, `bin/mm-agent-register.sh`, `bin/mm-agent-statusline.sh`, `bin/mm-agent-sweep.sh` | |
 | `MM_BRIDGE_BOT` | `CB_MM_BRIDGE_BOT` | yes | `compose.py`, `lease.py`, `nats_port.py` | the bridge's Mattermost bot account |
 | `MM_BUS_ENDPOINT` | `CB_BUS_ENDPOINT` | no | `hookapi.py`, `hosted.py`, `sandbox.py`; `adapters/corral/10-mm-session-start.sh`, `bin/mm-agent-lib.sh`, `bin/mm-agent-register.sh` | internal: the hook API, set by the host hook |
@@ -320,7 +320,7 @@ each component's pull request renames its own reads.
 | `MM_RESPONSIBLE_HUMAN` | `CB_RESPONSIBLE_HUMAN` | no | `attest.py`, `login.py`, `owners.py`, `profile.py`, `server.py`; `adapters/corral/10-mm-session-start.sh`, `bin/mm-agent-lib.sh` | |
 | `MM_SESSION_KEEP_SEC` | `CB_SESSION_KEEP_SEC` | no | `client.py`, `server.py`, `session_file.py`; `adapters/corral/10-mm-session-start.sh`, `bin/mm-agent-lib.sh`, `bin/mm-agent-sweep.sh` | |
 | `MM_STALL_SEC` | `CB_STALL_SEC` | no | `stall.py` | |
-| `MM_STATS_CHANNEL` | `CB_MM_STATS_CHANNEL` | yes | `server.py`, `stats.py`; `adapters/corral/10-mm-session-start.sh`, `bin/mm-agent-lib.sh`, `bin/mm-agent-stats.sh`; `services/auth` (`internal/app/callout.go`) | the Mattermost channel; over NATS the login service's stats prefix counts; the login service's STATS import reads this channel (RT-6.45) |
+| `MM_STATS_CHANNEL` | `CB_MM_STATS_CHANNEL` | yes | `server.py`, `stats.py`; `adapters/corral/10-mm-session-start.sh`, `bin/mm-agent-lib.sh`; `services/auth` (`internal/app/callout.go`) | the Mattermost channel; over NATS the login service's stats prefix counts; the login service's STATS import reads this channel (RT-6.45) |
 | `MM_TEAM` | `CB_MM_TEAM` | yes | `client.py`, `session_file.py`; `adapters/corral/10-mm-session-start.sh`, `bin/mm-agent-channels.sh`, `bin/mm-agent-lib.sh`, `bin/mm-agent-poll.sh`, `testrig/src/bus_testrig/bus.py` | |
 | `MM_TRUSTED_HUMAN_USER_IDS` | `CB_MM_TRUSTED_HUMAN_USER_IDS` | yes | `client.py`, `owners.py`, `permission.py`; `adapters/corral/10-mm-session-start.sh` | Mattermost user ids |
 | `MM_TRUSTED_HUMANS` | `CB_TRUSTED_HUMANS` | no | `attest.py`, `client.py`, `compose.py`, `login.py`, `natsbus.py`, `owners.py`, `permission.py`, `profile.py`, `server.py`; `adapters/corral/10-mm-session-start.sh`, `bin/mm-agent-lib.sh`, `services/auth/internal/callout/service.go`, `services/auth/internal/directory/directory.go` | human names; the NATS side reads them too |
@@ -692,6 +692,8 @@ list, so a name here is one the guard accepts in the code without a mapping.
 | `BUS_BRIDGE_SEEN` | a NATS bucket name, a constant |
 | `BUS_BRIDGE_RECORDS` | a NATS bucket name, a constant |
 | `BUS_DIRECTORY` | a NATS bucket name, a constant |
+| `BUS_NOTICES` | a NATS bucket name, a constant (the theft notices, RT-6.34) |
+| `KV_BUS_NOTICES` | that bucket's stream name, a constant |
 | `BRIDGE_KEYS` | the Python constant `_BRIDGE_KEYS` |
 | `BRIDGE_TTL_SEC` | a constant in `nats_port.py` |
 | `BRIDGE_USER_PUBLIC_NKEY` | a placeholder in `nats-server.example.conf` |

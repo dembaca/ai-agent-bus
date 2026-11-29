@@ -11,6 +11,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 
+	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/theft"
 )
 
@@ -48,6 +49,14 @@ type Watcher interface {
 // logged, never a reason to refuse or allow differently.
 type Noticer interface {
 	Notice(ctx context.Context, subject string, body []byte) error
+}
+
+// NoticeStore keeps the owner's notice for the operator console until the
+// owner confirms it (RT-6.34, notices.Store): anchor in its plain form. An
+// error that wraps notices.ErrNotKept says nothing was written; any other may
+// have kept the record.
+type NoticeStore interface {
+	Add(ctx context.Context, anchor, kind, verdict, agent string, at time.Time) (string, error)
 }
 
 // NATSNoticer publishes on the service's JetStream connection, off the JetStream
@@ -106,6 +115,20 @@ func (s *Service) noticeHook() Noticer {
 	return s.noticer
 }
 
+// SetNoticeStore sets where the console's notices are kept. nil (the
+// default) keeps none: the console then shows no notice.
+func (s *Service) SetNoticeStore(n NoticeStore) {
+	s.cmu.Lock()
+	defer s.cmu.Unlock()
+	s.store = n
+}
+
+func (s *Service) storeHook() NoticeStore {
+	s.cmu.RLock()
+	defer s.cmu.RUnlock()
+	return s.store
+}
+
 // noticeSubject is where the owner's notice is published (RT-6.34): the owner
 // as one subject token and the verdict, on the login service's presence prefix.
 // One subject per verdict, so a move never erases a waiting copy.
@@ -140,10 +163,11 @@ func (s *Service) watchTheft(nkey, sid, addr string) watch {
 
 // publishNotices tells the owner's servers what the guard saw, best effort: a
 // moved record is a report, a copied one is the copy — the session refused, the
-// host key to rotate.
+// host key to rotate. The same notice is kept for the console (NoticeStore):
+// a copied one until its owner confirms it, a moved one for a day (RT-6.34).
 func (s *Service) publishNotices(ctx context.Context, w watch, anchor, agent, nkey, sid string, now time.Time) {
-	n := s.noticeHook()
-	if n == nil {
+	n, st := s.noticeHook(), s.storeHook()
+	if n == nil && st == nil {
 		return
 	}
 	for _, one := range []struct {
@@ -159,41 +183,66 @@ func (s *Service) publishNotices(ctx context.Context, w watch, anchor, agent, nk
 		verdict := one.v.String()
 		// One notice per id and verdict in a block's time: a refused session's
 		// every retry says "copied" again, and the owner must not get a DM per
-		// retry (RT-6.34). A copy after a move is its own notice.
-		if !s.noticeDue(one.kind+"|"+one.id+"|"+verdict, now) {
-			continue
+		// retry (RT-6.34). A copy after a move is its own notice. The PRESENCE
+		// publish and the console's record each claim a mark of their own
+		// before they write, so of concurrent callouts only one writes, and
+		// give it back when the write fails, so the next occasion tries again.
+		id := one.kind + "|" + one.id + "|" + verdict
+		if n != nil && s.claimNotice("told|"+id, now) {
+			body, err := json.Marshal(Notice{V: 1, Kind: one.kind, Verdict: verdict, SID: one.id,
+				Network: w.network, Agent: agent, Iat: now.Unix(), Exp: now.Add(NoticeLifetime).Unix()})
+			if err == nil {
+				c, cancel := context.WithTimeout(ctx, 2*time.Second)
+				err = n.Notice(c, s.noticeSubject(anchor, verdict), body)
+				cancel()
+			}
+			if err != nil {
+				s.releaseNotice("told|"+id, now)
+				s.log.Warn("auth callout", "event", "notice not published", "kind", one.kind, "err", err)
+			}
 		}
-		body, err := json.Marshal(Notice{V: 1, Kind: one.kind, Verdict: verdict, SID: one.id,
-			Network: w.network, Agent: agent, Iat: now.Unix(), Exp: now.Add(NoticeLifetime).Unix()})
-		if err != nil {
-			continue
+		if st != nil && s.claimNotice("kept|"+id, now) {
+			c, cancel := context.WithTimeout(ctx, 2*time.Second)
+			_, err := st.Add(c, anchor, one.kind, verdict, agent, now)
+			cancel()
+			if err != nil {
+				maybe := mayBeKept(err)
+				if !maybe {
+					s.releaseNotice("kept|"+id, now)
+				}
+				// While the store is off (the start without it, RT-6.35
+				// step 6) the store counts the skip and its own throttled
+				// line says so: none per notice here.
+				if !errors.Is(err, notices.ErrOff) {
+					s.log.Warn("auth callout", "event", "notice not kept for the console", "kind", one.kind,
+						"maybe_kept", maybe, "err", err)
+				}
+			}
 		}
-		c, cancel := context.WithTimeout(ctx, 2*time.Second)
-		err = n.Notice(c, s.noticeSubject(anchor, verdict), body)
-		cancel()
-		if err != nil {
-			s.log.Warn("auth callout", "event", "notice not published", "kind", one.kind, "err", err)
-			continue
-		}
-		s.noticePublished(one.kind+"|"+one.id+"|"+verdict, now)
 	}
 }
+
+// mayBeKept says whether a failed Add may have kept the record all the same:
+// unless the store says it wrote nothing (notices.ErrNotKept: refused before
+// the write or by the server), the error came on the way — a deadline, a
+// timeout, the context's end, a lost connection — and the record may be
+// stored. Such a claim stays, so a retry writes no second record; only a clear
+// refusal gives it back.
+func mayBeKept(err error) bool { return !errors.Is(err, notices.ErrNotKept) }
 
 // NoticeCooldown is how long one id and verdict goes unnoticed after a record:
 // the guard's block, so a refused session's retries tell the owner once.
 const NoticeCooldown = 30 * time.Minute
 
-// noticeDue says whether the key was not published within NoticeCooldown.
-func (s *Service) noticeDue(key string, now time.Time) bool {
+// claimNotice marks key as written at now unless it was within
+// NoticeCooldown, in one step under the lock: of concurrent callouts for one
+// id and verdict only the first gets it.
+func (s *Service) claimNotice(key string, now time.Time) bool {
 	s.nmu.Lock()
 	defer s.nmu.Unlock()
-	at, ok := s.notices[key]
-	return !ok || now.Sub(at) >= NoticeCooldown
-}
-
-func (s *Service) noticePublished(key string, now time.Time) {
-	s.nmu.Lock()
-	defer s.nmu.Unlock()
+	if at, ok := s.notices[key]; ok && now.Sub(at) < NoticeCooldown {
+		return false
+	}
 	if s.notices == nil {
 		s.notices = map[string]time.Time{}
 	}
@@ -203,6 +252,17 @@ func (s *Service) noticePublished(key string, now time.Time) {
 		if now.Sub(at) > 24*time.Hour {
 			delete(s.notices, k)
 		}
+	}
+	return true
+}
+
+// releaseNotice gives back the claim made at at, after its write failed; a
+// claim made since stays.
+func (s *Service) releaseNotice(key string, at time.Time) {
+	s.nmu.Lock()
+	defer s.nmu.Unlock()
+	if got, ok := s.notices[key]; ok && got.Equal(at) {
+		delete(s.notices, key)
 	}
 }
 

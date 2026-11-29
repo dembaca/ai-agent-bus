@@ -126,6 +126,9 @@ class FakeChat:
         self.mandate_records: dict[str, str | BaseException] = {}
         self.guests: set[str] = set()   # guest_channel_ids (RT-6.22)
         self.fetched_mandates: list[str] = []
+        # RT-6.26 step 10: the bridge's crown record per home (or what it raises), each read.
+        self.crown_records: dict[str, str | BaseException] = {}
+        self.fetched_crowns: list[str] = []
         # RT-6.31: the registrar's debug record per home (or what it raises), each read.
         self.debug_records: dict[str, str | BaseException] = {}
         self.fetched_debug: list[str] = []
@@ -309,6 +312,15 @@ class FakeChat:
         it raises; None (404) for a home without one. Counted in `fetched_mandates`."""
         self.fetched_mandates.append(channel_id)
         got = self.mandate_records.get(channel_id)
+        if isinstance(got, BaseException):
+            raise got
+        return got
+
+    async def crown_record(self, channel_id: str) -> str | None:
+        """`crown_records[channel_id]` (RT-6.26 step 10): a JWS, or an exception it
+        raises; None (404) for a home without one. Counted in `fetched_crowns`."""
+        self.fetched_crowns.append(channel_id)
+        got = self.crown_records.get(channel_id)
         if isinstance(got, BaseException):
             raise got
         return got

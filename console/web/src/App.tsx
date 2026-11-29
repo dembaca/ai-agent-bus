@@ -8,7 +8,7 @@ import { TopBar, type View } from "./ui/TopBar"
 import { Footer } from "./ui/Footer"
 import { AgentList } from "./ui/AgentList"
 import { Asks } from "./ui/Asks"
-import { Notices } from "./ui/Notices"
+import { NoticeBanner, Notices, openNotices } from "./ui/Notices"
 import { Detail } from "./ui/Detail"
 import { ThreadDrawer } from "./ui/ThreadDrawer"
 import { loadReads, saveReads, type Reads } from "./reads"
@@ -25,9 +25,12 @@ import { useTheme } from "./theme"
  * #353), Asks and Stats, one live flock, the asks,
  * the chosen view, an agent's or an ask's detail as a drawer from the right
  * (not modal, the open agent in the address), and the footer
- * with the console's build (#182). Read-only (ADR-015 stage 1): nothing here
- * posts; the answer buttons and the thread's reply field are visibly disabled
- * (#285) and answers stay in the humans' chat until the human security review.
+ * with the console's build (#182). It reads (ADR-015 stage 1) and writes one
+ * thing, the owner's "Seen" on a warning about their own login key (RT-6.34),
+ * which every page shows: the Asks page under its heading, every other page as
+ * a banner above its content, and the Asks number counts it. Nothing here
+ * posts: the answer buttons and the thread's reply field are visibly disabled
+ * and answers stay in the humans' chat until answering gets its own build (#285).
  *
  * One connection state for the whole app (Fable's point 6): the flock
  * stream's own state shows in the top bar, every view's failed load in the
@@ -154,6 +157,19 @@ export function App({ api }: { api: ConsoleApi }) {
     const timer = setInterval(loadNotices, 30_000)
     return () => { clearInterval(timer) }
   }, [loadNotices])
+  // The owner's "Seen" (RT-6.34): taken off the list at once, then read again; a refusal is
+  // said and the next read shows the notice again.
+  const seeNotice = useCallback(async (id: string) => {
+    try {
+      await api.confirmNotice(id)
+      setNotices((was) => was.filter((n) => n.id !== id))
+    } catch (error: unknown) {
+      fail("Seen", error)
+      throw error
+    } finally {
+      void loadNotices()
+    }
+  }, [api, fail, loadNotices])
   // The per-agent numbers (#201, `GET /v1/agent-stats`): rows of own or
   // trusted agents only, read every 30 s like the asks; null until the first
   // answer, so a cell says "not read yet" rather than "another owner's".
@@ -333,12 +349,13 @@ export function App({ api }: { api: ConsoleApi }) {
 
   const open = asks.filter(isOpen).length
   const forMe = asks.filter((a) => a.forMe && isOpen(a)).length
+  const warnings = openNotices(notices).length
 
   return (
     <div className="app">
       <TopBar
         view={view} setView={setView}
-        openAsks={open} forMe={forMe}
+        openAsks={open} forMe={forMe} warnings={warnings}
         conn={conn} operator={me?.username ?? "…"}
         theme={theme} onToggleTheme={toggle}
       />
@@ -349,6 +366,9 @@ export function App({ api }: { api: ConsoleApi }) {
             <button type="button" aria-label="dismiss" onClick={() => setNotice(null)}>×</button>
           </div>
         )}
+        {/* RT-6.34: a warning about the operator's own login key on every page;
+            the Asks page lists it under its heading, with "Seen" */}
+        {view !== "asks" && <NoticeBanner notices={notices} onShow={() => setView("asks")} />}
         <div className="solo">
           <div className="view">
             {view === "agents" && (
@@ -370,8 +390,8 @@ export function App({ api }: { api: ConsoleApi }) {
                   selected={agent?.name ?? null} theme={theme} onOpenAgent={openAgent} onFail={fail} />
               </div>
             )}
-            {view === "asks" && <Notices notices={notices} />}
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}
+              notices={<Notices notices={notices} onSeen={seeNotice} />}
               onThread={(row) => setThreadAsk(row.id)} />}
             {view === "stats" && <Stats api={api} onFail={fail} range={prefs.range} onRange={(range) => setPrefs({ range })} />}
           </div>

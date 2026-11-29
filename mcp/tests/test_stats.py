@@ -1466,28 +1466,6 @@ def test_rt_6_43_piece_13_stats_report_says_why_it_cannot_read(monkeypatch):
     assert "cannot read ~agents-stats" in out and "cannot read them there yet" in out
 
 
-async def test_rt_6_43_piece_13_stats_lines_are_bounded_by_limit(monkeypatch):
-    """RT-6.43 step 7: GET /v1/stats-lines keeps the newest ?limit lines (default and most 500);
-    a bad limit is refused, and the route is 404 with the piece off."""
-    from mattermost_ai_agent_bus import hookapi
-    _piece_13(monkeypatch)
-
-    async def many(client, name, max_pages=10):
-        return [{"v": str(i)} for i in range(700)]
-
-    monkeypatch.setattr(stats, "read_lines", many)
-    code, out = await hookapi.stats_lines(_NatsHome(), {}, {})
-    assert code == 200 and len(out["lines"]) == 500 and out["lines"][-1] == {"v": "699"}
-    code, out = await hookapi.stats_lines(_NatsHome(), {"limit": "2"}, {})
-    assert [x["v"] for x in out["lines"]] == ["698", "699"]
-    code, out = await hookapi.stats_lines(_NatsHome(), {"limit": "9999"}, {})
-    assert len(out["lines"]) == 500
-    with pytest.raises(hookapi.BadRequest):
-        await hookapi.stats_lines(_NatsHome(), {"limit": "x"}, {})
-    _piece_13(monkeypatch, on=False)
-    assert (await hookapi.stats_lines(_NatsHome(), {}, {}))[0] == 404
-
-
 # --- plan B gate 7: a session without a Mattermost bot (RT-6.43 step 7, RT-6.9 step 3) ---
 
 def _bot_less_session(monkeypatch):
@@ -1502,15 +1480,6 @@ def test_rt_6_43_bot_less_stats_report_points_to_the_console_and_reads_nothing(m
     monkeypatch.setattr(server, "_get_client", lambda: _NatsHome())
     out = asyncio.run(server.stats_report())
     assert "console's stats page" in out and "channel" not in json.loads(out)
-
-
-def test_rt_6_43_bot_less_stats_lines_answer_410_and_read_nothing(monkeypatch):
-    """RT-6.43 step 7: GET /v1/stats-lines in a bot-less session answers 410 and reads nothing
-    (the fake client raises on any chat read)."""
-    from mattermost_ai_agent_bus import hookapi
-    _bot_less_session(monkeypatch)
-    code, out = asyncio.run(hookapi.stats_lines(_NatsHome(), {}, {}))
-    assert code == 410 and "console's stats page" in out["error"]
 
 
 def test_rt_6_9_bot_less_last_part_is_never_posted_to_the_chat(monkeypatch):

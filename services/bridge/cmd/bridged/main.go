@@ -102,7 +102,10 @@ func run(log *slog.Logger) error {
 	// Plan B piece 9 (piece9.go): the agents' bots show their status, and the
 	// crown holder's header line is written with its own bot; nil without
 	// the agents' own bots.
-	p9 := newPiece9(cfg, log, client, bots, snapshot, planb)
+	// The crown claims (crowns.go): one view for piece 9 and the crown records.
+	claims := &presence.Claims{}
+	unreadOnDisconnect(nc, claims)
+	p9 := newPiece9(cfg, log, client, bots, snapshot, planb, claims)
 	// The request scaffold (ADR-014 phase 5): requests on <req>.<kind>.<agent>
 	// get this phase's "not built" answer on deliver.<agent>.req.<request id>
 	// until a piece is wired in; piece 5 answers the history read and piece 8
@@ -288,7 +291,7 @@ func run(log *slog.Logger) error {
 			bots.RunRecords(ctx, agentbots.RecordEvery)
 		}()
 	}
-	p9.run(ctx, &wg, nc)
+	p9.run(ctx, &wg)
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /healthz", h)
@@ -321,6 +324,14 @@ func run(log *slog.Logger) error {
 			return err
 		}
 		cmds.PruneDebug(ctx)
+		// The crown records (RT-6.26, RT-6.38): who holds each bridged home's
+		// crown by the claims, for a mandate's session without a bot.
+		ids := map[string]func(context.Context) (string, error){}
+		for _, home := range cfg.Homes {
+			ids[home] = channelOnce(cfg.MMTeam, home, client)
+		}
+		cmds.SetCrowns(crownView(cfg.Homes, claims, snapshot, nc, log,
+			func(ctx context.Context, home string) (string, error) { return ids[home](ctx) }))
 		cmds.Reads(mux)
 		log.Info("bridge: slash commands on", "addr", cfg.CommandsListen, "kid", att.Kid(),
 			"mode", len(cfg.ModeCommandTokens) > 0, "mandate", len(cfg.MandateCommandTokens) > 0,
@@ -330,6 +341,9 @@ func run(log *slog.Logger) error {
 				"(CB_BRIDGE_COMMANDS_ALLOW_HTTP); the command tokens and the records go in clear text")
 		}
 	}
+	crowns := cmds != nil
+	(&crownClaims{claims: claims, deliver: cfg.Deliver + ".crown", log: log,
+		want: func() bool { return crowns || p9.on() }}).run(ctx, &wg, nc)
 	// The release record (RT-6.32, #151 step 4): the registrar's route is always
 	// answered, with the registrar's exact 404 while no release is set — a host
 	// treats it as normal, and an absent route would count as a failed read. The

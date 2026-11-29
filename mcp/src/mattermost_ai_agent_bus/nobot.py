@@ -185,6 +185,21 @@ def hold(client: Any) -> None:
     # name now (identity.self_key, plan B piece 14c-2a), as a bot's id was set at its registration.
     if identity.bot_less(client) and (name := identity.nats_name(client)):
         stats.set_user(name)
+        # An earlier session with a bot may have left its login ask open (RT-6.34): no
+        # DMNotifier settles it now, so the bus record does, without a Mattermost call.
+        from . import login_notice, session_file
+
+        if why := session_file.latch_refused():
+            # The name is another live server's (the latch was refused, RT-6.2 step 9): its
+            # asks-<name>.env is that process's, whose own login ask may be running; leave it
+            # (review of #369).
+            log.info("registration: the open login asks are left alone, the latch was refused (%s)", why)
+        else:
+            try:
+                login_notice.settle_without_bot(name)
+            except Exception as exc:  # noqa: BLE001 — a kept file: the decision stands
+                log.warning("registration: the open login asks were not resolved (%s)",
+                            type(exc).__name__)
     log.info("registration: no Mattermost bot for this session, every channel and piece runs over NATS")
 
 

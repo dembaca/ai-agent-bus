@@ -56,6 +56,7 @@ def test_the_bridge_mandate_record_passes_the_checker():
     assert why == "" and rec is not None
     assert (rec.home, rec.set_by, rec.set_by_id) == (HOME, SET_BY, SET_BY_ID)
     assert (rec.until, rec.note) == ("2027-01-20", "ship it")
+    assert rec.home_name == "home"  # the home's name since gate 6 PR 2c (RT-6.26 step 10)
     assert (rec.set_at_ms, rec.iat, rec.exp, rec.kid) == (SET_AT_MS, NOW, NOW + 3600, KID)
     assert attest.verify_mandate(token, _keys(), channel_id=HOME, now=NOW) == (None, "channel_id mismatch")
     assert attest.verify_mode(token, _keys(), channel_id=CHANNEL, now=NOW)[0] is None

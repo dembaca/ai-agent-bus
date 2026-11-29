@@ -206,6 +206,9 @@ func TestRefusals(t *testing.T) {
 			c.change(e)
 		}
 		reps, err := e.w.Piece(context.Background(), "agent-a", req(t, c.payload))
+		if c.name == "no bot" && (err == nil || !strings.Contains(err.Error(), "try again")) {
+			t.Errorf("no bot now: %v", err)
+		}
 		var rep requests.Reply
 		if len(reps) > 0 {
 			rep = reps[0]
@@ -216,6 +219,24 @@ func TestRefusals(t *testing.T) {
 		if e.bot.calls != 0 {
 			t.Errorf("%s: the bot was called %d times", c.name, e.bot.calls)
 		}
+	}
+}
+
+// RT-6.38 step 11, #390: a holder whose name is no Mattermost username (the
+// bus allows upper case and 128 characters) never has a bot of its own: the
+// answer says so for good, never "try again", and no bot is asked.
+func TestANameThatNeverHasABotIsRefusedForGood(t *testing.T) {
+	e := newEnv(t)
+	e.claims.Observed("home", "Agent-A", 1, now.Add(-2*time.Hour))
+	e.w.Presence.(*presence.Snapshot).Observed("Agent-A", "o", "", presence.Online, now)
+	var asked []string
+	e.w.Possible = func(agent string) bool { asked = append(asked, agent); return agent == strings.ToLower(agent) }
+	_, err := e.w.Piece(context.Background(), "Agent-A", req(t, line(BusHeader)))
+	if err == nil || !strings.Contains(err.Error(), "never has a bot of its own") || strings.Contains(err.Error(), "try again") {
+		t.Fatalf("answer %v", err)
+	}
+	if e.bot.calls != 0 || len(asked) != 1 {
+		t.Fatalf("bot calls %d, asked %v", e.bot.calls, asked)
 	}
 }
 
