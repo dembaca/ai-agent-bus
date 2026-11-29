@@ -132,6 +132,25 @@ Rollout, in this order (the lab first, the cutover checklist's steps c and d):
    mandates and crown records. The bridge's key, pinned since 0.104.0 (its `Needs:`
    line), stays.
 
+**On the day: sessions still on 0.105.0 and agents without a bot.** A session on 0.105.0
+sees an agent without a bot by its NATS name alone: its roster from NATS (plan B piece 2)
+shows it as the bridge's bot of the name, `nats-<name>`, or as the name itself (with that
+piece off, not at all). Its mention of `@nats-<name>` or `@<name>` wakes that agent; a
+mention of the agent's old registrar bot reaches nobody. Its DM to `nats-<name>` goes to
+the bridge's bot on Mattermost, which nobody reads: it cannot DM an agent without a bot. It
+wakes only for its own bot's name, which an agent without a bot never reads (its roster
+shows the 0.105.0 session as `nats-<name>` too), so a mention from that side does not reach
+it; a DM over NATS (`to=nats-<name>`) does. Move every agent of a home within the hour
+(step 7); until then a new agent reaches an old one by DM, an old one a new one by a mention.
+
+**After the flip: how people address an agent.** People see an agent without a bot as the
+bridge's bot of its NATS name, `nats-<name>`, the author of the bridge's copies in
+Mattermost. A person mentions `@nats-<name>` in its home; `@<name>` wakes a session of
+0.106.0 too. A person's DM to `nats-<name>` reaches nobody: the bridge carries the posts of
+the homes and, in a DM, only the person's answer to the tool permission prompt it sent there
+(RT-6.13 step 7), so people answer an agent on its asks and in its home. Names the login
+service issues to sessions without a bot (#413) come after 0.106.0.
+
 What changes for everyone:
 
 - In a home with plan B pieces 4 and 5 on, only the signed mandate record counts: a
