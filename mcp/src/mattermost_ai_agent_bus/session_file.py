@@ -709,11 +709,17 @@ def _hold_tie() -> bool:
     return True
 
 
+# The tie lock a probe (_tie_free) holds until nonce() has adopted by the rename, then closes.
+_probe_fd: int | None = None
+
+
 def _tie_free() -> bool:
     """Whether no other live server holds this workspace's tie lock: this process holds it, or
-    a probe gets it and releases it at once (the fd is closed). Never keeps the lock and never
-    sets tie_refused: for a server with a bot (#412), which must not block a later bot-less
-    sibling nor lose its own CB_TIE."""
+    a probe gets it, held only until nonce()'s rename is done (_end_probe), so a bot-less
+    sibling starting meanwhile waits and finds the file gone. Never keeps the lock beyond that
+    and never sets tie_refused: for a server with a bot (#412), which must not block a later
+    bot-less sibling nor lose its own CB_TIE."""
+    global _probe_fd
     if _tie_fd is not None:
         return True
     path = state_dir() / f"tie-{tie().partition(':')[2]}.lock"
@@ -723,11 +729,21 @@ def _tie_free() -> bool:
     except OSError:
         return False
     try:
-        return _flock(fd)
+        held = _flock(fd)
     except OSError:
-        return False
-    finally:
+        held = False
+    if not held:
         os.close(fd)
+        return False
+    _probe_fd = fd
+    return True
+
+
+def _end_probe() -> None:
+    global _probe_fd
+    if _probe_fd is not None:
+        os.close(_probe_fd)
+        _probe_fd = None
 
 
 def tie_refused() -> str:
@@ -1137,6 +1153,8 @@ def nonce() -> str:
             pass
         except OSError:
             pass  # an unusable keyed file: a new part is made below
+        finally:
+            _end_probe()  # the probe's lock, held across the rename
         if value := _nonce_in(path):
             return value
     else:

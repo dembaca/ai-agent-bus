@@ -2718,7 +2718,7 @@ def test_a_server_with_a_bot_never_takes_the_workspace_tie_for_its_nonce(
         f.unlink()
     # The sibling gone (a restart): the probe gets the lock, adopts by the rename, keeps nothing.
     assert session_file.nonce() == "k" * 26 and not keyed.exists()
-    assert session_file._tie_fd is None and session_file.tie_refused() == ""
+    assert session_file._tie_fd is None and session_file._probe_fd is None and session_file.tie_refused() == ""
 
 
 def test_the_session_nonce_is_made_once_and_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
