@@ -7,6 +7,16 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **Gate 6 of the cutover checklist, PR 2b: the mandate from the signed record alone** (#244,
+  RT-6.26 step 10). In a home with plan B pieces 4 and 5 on, only the signed mandate record
+  counts: no pinned post is read (the `wait_for_events` row of the zero-Mattermost audit
+  loses its `pinned_posts` call), and without pinned signing keys there is no mandate. The
+  holder is the NATS name that holds the home's crown over NATS, so its posts over NATS are
+  marked `mandated`; a mandate for another home's crown mandates nothing until the bridge
+  signs crown records. While a session configured over NATS has not read the switches (its
+  bus not running or not synced yet, or the home's record gone stale) no mandate holds and
+  nothing is read, even with pieces 4 and 5 off: it fails closed until the switches are read,
+  then takes the old path if they are off. A plain Mattermost session changes nothing.
 - **Gate 9 of the cutover checklist: the audit test of zero Mattermost calls**
   (#244, ADR-014 "every piece alike"). `mcp/tests/test_planb_gate9_audit.py` builds
   the fully switched session of the cutover - a real nats-server whose presence
