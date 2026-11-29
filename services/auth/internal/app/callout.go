@@ -27,6 +27,7 @@ import (
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/envname"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/mattermost"
+	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/theft"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
 )
@@ -395,6 +396,30 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	runCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	// The theft notices for the console (RT-6.34): their bucket, which only
+	// this service writes; a person's consumers read from it. The owners'
+	// "Seen" on them is taken on notice.confirm.*.*, checked against the
+	// record of the sender's own anchor, never answered, on a connection of
+	// its own (the JetStream user, whose right that subscribe is): a flood of
+	// confirmations queues there, never beside every login's consumers on
+	// authd-js. Without the bucket's rights (a server not updated yet), the
+	// subscribe right on notice.confirm.*.* or JetStream the service starts
+	// all the same, with the console's notices off, and takes the bucket once
+	// it opens; a bucket with unsafe settings found at the first try stops the
+	// start, one found later keeps the notices off (RT-6.35 step 6).
+	confirmnc, err := connect(s.JSURL, "authd-notices", jsUser)
+	if err != nil {
+		return fmt.Errorf("NATS (notices): %w", err)
+	}
+	defer confirmnc.Close()
+	mgr.SetNoticesOpen(false)
+	kept, err := notices.Starter{JS: js, NC: confirmnc, Log: log, Up: func() { mgr.SetNoticesOpen(true) }}.Start(runCtx)
+	if err != nil {
+		return err
+	}
+	defer func() { stop(); <-kept.Done() }()
 	// The directory answers membership once the import has run; until then
 	// Mattermost does, by username, as before (ADR-016, decision 2).
 	svc, err := callout.New(s.Callout, issuer, xkey, v, directory.Channels{Store: dir, Fallback: mm}, brake, log)
@@ -412,12 +437,11 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	svc.SetPlanB(dir, callout.NATSPlanB{NC: jsnc})
 	// A copied session or host key is noticed for the owner (#154 step 3).
 	svc.SetNoticer(callout.NATSNoticer{NC: jsnc})
+	svc.SetNoticeStore(kept)
 	if pv != nil {
 		svc.SetPersons(pv, directory.Persons{Store: dir, Log: log})
 		log.Info("the console's path on", "client", s.Callout.Console.ClientID, "operators", s.Callout.Console.OperatorGroup)
 	}
-	runCtx, stop := context.WithCancel(ctx)
-	defer stop()
 	// The trust index's sweep runs beside the logins, never inside one; it
 	// stops with the service.
 	swept := make(chan struct{})

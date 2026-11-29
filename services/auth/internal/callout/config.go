@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/consumers"
+	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
 )
 
 // Defaults of the configuration.
@@ -94,6 +95,12 @@ func (c Config) check() error {
 	for what, v := range map[string]string{"subject prefix": c.Subjects.Prefix, "presence prefix": c.Subjects.Presence, "stats prefix": c.Subjects.Stats} {
 		if v == inboxPrefix {
 			return fmt.Errorf("callout: %s %q is the inbox prefix: an agent could publish onto replies", what, v)
+		}
+	}
+	for what, v := range map[string]string{"subject prefix": c.Subjects.Prefix, "presence prefix": c.Subjects.Presence,
+		"stats prefix": c.Subjects.Stats, "request prefix": c.Subjects.Req} {
+		if v == notices.ConfirmRoot {
+			return fmt.Errorf("callout: %s %q is the root of the owners' confirmations (RT-6.34): a right on it would be one there", what, v)
 		}
 	}
 	if c.Subjects.Presence == c.Subjects.Prefix {

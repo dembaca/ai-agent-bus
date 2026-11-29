@@ -7,6 +7,111 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **Plan B gate 5: an outage longer than the bridge's catch-up is replayed** (#244,
+  RT-6.42 step 12, plan B piece 11; the owner's answer of 2026-11-28 to fix, not
+  accept, this gap). A session without a bot has no Mattermost WebSocket and no
+  inbox backfill, and the bridge's own catch-up reaches back 10 minutes, so a
+  person's "stop" or answer to an ask from a longer bridge or NATS outage was
+  lost. Now, with piece 11 on, once the bridge's signal for a channel is fresh
+  again the MCP server reads the gap through the bridge's history (piece 5b) from
+  the last people event before the outage, once (a failed read tried again at the
+  next looks, three times in all), one task per channel, a gap of more than 1000
+  posts read in steps at the next looks, and never from before the session's
+  start. The people's posts, and their reactions on posts of the gap, that were
+  not delivered before come as live events, oldest first: authored `hu:<anchor>`
+  and marked by the same `may_approve` as a live event, judged for the reads by
+  the answer's record and the live rule, never lifting a mark. Each carries the
+  new field `replayed: true` (a channel tag's `replayed` attribute), and the
+  skill says: read its thread and check it is still wanted before acting. Not replayed: a reaction on a post from before the outage, and
+  direct messages. With the switch off nothing changes. Tests in
+  `mcp/tests/test_planb_gate5_replay.py`.
+
+- **A theft notice stays in the console until its owner confirms it** (#373,
+  RT-6.34, the ADR-015 addition of 2026-11-29; the owner's go on the design, ask
+  `n1:ai-agent-bus-dev:2198`; a blocker for the flip of plan B, #244). A copied
+  login key or session (the theft notice of #362) used to show in the console for
+  24 hours and then 24 hours as "expired, unconfirmed", dismissed per browser.
+  Now the login service keeps each notice in a key-value bucket of its own,
+  `BUS_NOTICES`, which only it writes (no session id, host key or network in it):
+  a copied notice stays "unconfirmed" until its owner presses **Seen** or 30 days
+  pass; a moved one is a report and lives a day without a confirmation; at most
+  64 per owner, open moved ones dropped before an open copied one, so a stream of
+  moves cannot push out the copy. In the console the notice shows on every page:
+  the Asks page lists it under its heading with **Seen**, every other page shows
+  a one-line banner that leads there, and the Asks number in the top bar counts
+  it. "Seen" is the console's one write to the bus: the console server
+  (`POST /v1/notices/confirm?id=`, the page's own Origin only, an open notice of
+  the operator's own anchor, else 404 and nothing sent) publishes
+  `{"v":1,"key":…}` on `notice.confirm.<anchor>.<login>`, the one subject the
+  person's credential now allows, at most 128 bytes (its payload limit: a larger
+  publish closes that login); the login service takes it on a NATS connection of
+  its own (`authd-notices`, as its JetStream user), checks the subject, the
+  owner's rate, the body and the record under that anchor alone, writes it
+  confirmed against the revision it read and answers nothing (a refusal is
+  counted and logged, one over the rate at most once a minute per owner). The
+  rate, the cap and that log hold per login service process. Each console login
+  reads its own anchor's records through a third consumer, so a notice seen in
+  one browser is gone in every browser of
+  that owner, on every console server and after a restart. The per-browser
+  dismiss and its `localStorage` are gone; the agents' terminal line and DM are
+  unchanged. No configured subject prefix may be `notice`. Notices still on
+  PRESENCE at the upgrade are not carried into the bucket: the console shows
+  only those noticed after it.
+  **New rights:** a person's credential publishes exactly
+  `notice.confirm.<anchor>.<login>` (an allow list in place of its `deny ">"`,
+  issued by the login service, no server setting); the login service's
+  JetStream user publishes `$JS.API.STREAM.CREATE.KV_BUS_NOTICES`,
+  `$JS.API.STREAM.INFO.KV_BUS_NOTICES`, `$JS.API.DIRECT.GET.KV_BUS_NOTICES.>`,
+  `$KV.BUS_NOTICES.>`, `$JS.API.CONSUMER.*.KV_BUS_NOTICES` and
+  `$JS.API.CONSUMER.*.KV_BUS_NOTICES.>`, and subscribes `notice.confirm.*.*`
+  beside `_INBOX.>` (`services/auth/nats-server.example.conf`).
+  **Before the release:** the NATS server grants the login service's JetStream
+  user these rights before the new login service starts. Without them, the
+  subscribe right on `notice.confirm.*.*` alone included (a subscription the
+  server refuses keeps the store off, #398), the service starts all the same
+  and logs that the console's theft notices are off
+  (`theft notices for the console are off: <reason>; trying again`, at most
+  every five minutes); agents and people log in, the agents' notices on PRESENCE
+  go on, and the store comes up once the rights are granted (a server reload),
+  without a restart. A bucket whose age is not 30 days, or without discard new
+  or direct get, still stops the start when the first try finds it; one found
+  only by a later try (JetStream gave the first no answer within five seconds)
+  keeps the console's notices off and is logged as an error, at once and then
+  at most every five minutes (#398). The login service and the console
+  server go on the same release: an older console server reads no notice from
+  the bucket, and an older login service keeps none. The login service now opens a third
+  connection, `authd-notices`, as its JetStream user, so a NATS server that
+  limits connections per user or account must allow one more; no new right is
+  needed.
+
+- **Gate 6 of the cutover checklist, PR 2c: another home's crown holder from the bridge's
+  signed crown record** (#244, RT-6.26 step 10, RT-6.38 step 11). With its command listener
+  on, the bridge signs a crown record per home it bridges (`GET /register/v1/crowns/<channel
+  id>`, `mm-agent-crown2+jwt`, 120 s: the candidates in the crown's order, at most 16 with
+  `truncated` beyond, each with its NATS name, owner anchor and claim time, an empty list for
+  nobody; 503 `not known yet` before it has read the claims), and its mandate record names the
+  home (`home_name`). Where records only hold, a mandate for another home's crown takes the
+  holder that home's own standing rule elects over the record's candidates, applied with the
+  session's own trust (#390 point 6, the owner's decision of 2026-11-29), read from
+  `CB_RECORDS_URL` only and kept 30 s: only that name's posts over NATS are mandated, after
+  the session's own peer and owner check; no record, a refused or stale one, a 503, an empty
+  list, a foreign owner circle among the candidates or a cut list the rule would need in full
+  mean no holder, and `bus_info` says which. The release
+  entry needs the line `Needs: bridge user with crown and attest consumer rights, wherever
+  CB_BRIDGE_COMMANDS_LISTEN_ADDR is set.` (the example config's `bridge_crown` and, since #400,
+  `bridge_attest`; an Unreleased entry may not carry a `Needs:` line).
+- **Gate 6 of the cutover checklist, PR 2b: the mandate from the signed record alone** (#244,
+  RT-6.26 step 10). In a home with plan B pieces 4 and 5 on, only the signed mandate record
+  counts: no pinned post is read (the `wait_for_events` row of the zero-Mattermost audit
+  loses its `pinned_posts` call), and without pinned signing keys there is no mandate. The
+  holder is the NATS name that holds the home's crown over NATS, so its posts over NATS are
+  marked `mandated`; a mandate for another home's crown mandates nothing until the bridge
+  signs crown records. While a session configured over NATS has not read the switches (its
+  bus not running or not synced yet, or the home's record gone stale) no mandate holds and
+  nothing is read, even with pieces 4 and 5 off: it fails closed until the switches are read,
+  then takes the old path if they are off. A plain Mattermost session changes nothing.
+  The test switch `CB_PLANB_TEST` stands in for the switch records only when it names both
+  pieces (#385).
 - **Gate 9 of the cutover checklist: the audit test of zero Mattermost calls**
   (#244, ADR-014 "every piece alike"). `mcp/tests/test_planb_gate9_audit.py` builds
   the fully switched session of the cutover - a real nats-server whose presence
@@ -116,6 +221,17 @@ before 0.5.0 are described in the git history.
   an agent's whole record once it holds an ask over NATS, so the release that ships this
   needs a line that the console server is updated before the agents.
 
+- **A home's id without a Mattermost bot comes from the channel record: plan B gate 6,
+  PR 2a** (#244, RT-6.22 step 7, RT-6.2 step 1). In a session that runs without a bot,
+  `get_channel_id` answers the session's own homes from the channel record
+  (`NatsPort.resolve`), as `get_channel` already did, instead of asking Mattermost: the
+  home's id at the inbox's connect, and with it `wait_for_events`, `attach`, `get_file`,
+  the hook API's pending, files and turn-end routes and the shell listener. Any other
+  name, or a `team_name`, is not found, without a Mattermost call. Inert with a bot, and
+  no session decides to run without one until plan B piece 14c-2c. The gate 9 audit's
+  home-id rows are gone: those routes reach no Mattermost, the inbox's connect only the
+  mandate's pinned posts.
+
 - **A resumed session states its model, task and branch again; the console shows version
   and context** (#352, RT-6.37 step 6). The MCP server keeps what the last `announce`
   stated in the session's `last-<key>.env` and states it in its presence from its next
@@ -184,6 +300,66 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **The bridge's crown record without login records: not known instead of the first claimant**
+  (#400, RT-6.38 steps 1 and 11). Since #397 the sessions of a home over NATS see no crown
+  holder while a claimant's login record is missing or expired, but the bridge's signed crown
+  record still listed the claimants with their owners from the presence subjects, so in an
+  outage of the login service the record named a holder the sessions did not see. Now the
+  bridge reads the login records whenever its command listener is on, and once records are
+  on (one seen since its start, or plan B piece 4 on in the home) the record answers 503
+  `not known yet` while a qualifying claimant's record is missing or expired, leaves out a
+  claimant whose record names another owner, and takes each owner from the record. Before the
+  records' first replay is read it answers 503 too. A record is expired at its `exp`, as on
+  the MCP side (the permission DMs read it so too). The bridge's NATS user needs the
+  `bridge_attest` consumer right of the example config wherever `CB_BRIDGE_COMMANDS_LISTEN_ADDR`
+  is set; without it the crown records stay 503.
+- **A session without a bot: an unknown channel name is a `400`, the old login ask is
+  resolved** (plan B piece 14c-2c's first PR, #244, RT-6.17, RT-6.34). The hook API
+  answers a channel name that is none of the session's channels over NATS (`/v1/files`,
+  `/v1/post`, `/v1/posts` with `channel=`) with a `400`, not the `502` 'bus unreachable'
+  of a Mattermost call without a token, and the home's own name resolves to its NATS id
+  (the lookup is plan B gate 6's PR 2a, #371; this PR adds the hook API's tests).
+  A login ask an earlier session with a bot left open is resolved in the bus record when
+  the session decides to run without a bot, with no Mattermost call (its post keeps no
+  mark), instead of waiting up to 7 days on the console. Inert until piece 14c-2c flips
+  the decision: with a bot nothing changes.
+- **The crown over NATS without login records: no holder instead of every session** (#397,
+  RT-6.38 step 1). Once records are on (any login record seen in the process, or plan B
+  piece 4 on), a claimant without a usable record stood only when it was the session itself,
+  so in an outage of the login service every session saw itself as the only claimant and
+  held the crown. Now the view is unknown (no holder, never mine) while this session's own
+  record is not usable or a claimant's is missing, expired or undecodable: a warning once
+  per change, and `take` says whose record is missing. Once the records arrive the claim
+  order decides again. A claimant whose fresh record names another anchor still does not
+  stand. The bridge's crown record follows the same rule since #400.
+- **No Mattermost call when the inbox hands over an event without a bot** (#397): the
+  unread clear (`view_channel`) is skipped; the zero-Mattermost audit has a row for it.
+- **The `session_start` tool doc names its `no_bot` answer** of a session fully switched to
+  NATS (#397).
+- **Test rig: the presence consumer of `test_natsbus.py` delivers the attestations** as
+  the login service's consumers do (#397).
+- **The bridge's crown record: the lookup off the request's context, no races, 503 while
+  NATS is down** (#390, RT-6.38 step 11). A home's Mattermost channel id is looked up off
+  the request's context (5 s at most) and kept once resolved, so an aborted request no
+  longer leaves 30 s of 503 behind; concurrent first requests make one lookup and one log
+  line, and a success always ends the failure. While the bridge's NATS connection is down,
+  and after a reconnect until its claims reader is caught up again, its crown records
+  answer 503 `not known yet` instead of the last holder or nobody. The request scaffold
+  takes the bus's name rule (`[A-Za-z0-9][A-Za-z0-9_-]{0,127}`), so an agent with an
+  upper-case or long name gets its answers: its permission DMs come from the bridge bot,
+  and its header line, which needs a bot of its own such a name never has, is refused
+  with an answer that says so instead of "try again". The
+  claims' error without the `bridge_crown` right is logged at most once a minute, from
+  the first one, and a start without that right is tested against a real NATS server.
+
+- **The console's login no longer lowers the approver flag at every renewal** (#244,
+  RT-6.42 step 3). The console's Keycloak client writes group claims as full paths
+  (`/BGL_AGENT_APPROVERS`), `CB_AUTH_APPROVER_GROUP` names the short name, and the
+  login service compared them exactly: every console renewal wrote the person's account
+  record with `approver: false`, and their answers in Mattermost arrived `not_approver`.
+  Now a top-level group matches with or without its leading `/` on either side; a
+  subgroup's path `/parent/X` matches only itself, and nothing else loosens (no case
+  folding, no trimming, no prefix match). The operator groups still compare exactly.
 - The bridge no longer drops replies and reactions on a NATS post whose copy is a
   Mattermost reply (lab: `create_post.root_id: Invalid RootId`, `save_reaction.invalid`).
   A reply to such a copy joins the copy's thread, since Mattermost refuses a reply as a
@@ -196,6 +372,27 @@ before 0.5.0 are described in the git history.
   without the agents' own bots and with `CB_BRIDGE_REQ_PREFIX` set (seen in the lab on
   0.105.0): piece 9's request handlers came back as a nil map without bots, and the
   permission, history and file pieces were added to it. It is now an empty map.
+- In a session without a bot, `get_file` for a file id no seen post named no longer
+  calls Mattermost and lets the adapter's "no Mattermost bot" error escape: it is
+  refused (`file <id> was not named by a post this session saw; a session without a
+  bot reads no Mattermost file`), and `attach(to=…)` refuses a DM as the hook API's
+  `?to=` does (plan B gate 3, #244; RT-6.23 step 2, RT-6.33 step 2). Files in DMs
+  between agents are not carried without a bot, pending the owner's acceptance.
+- The bridge's admin token (`CB_BRIDGE_MM_ADMIN_TOKEN_FILE`) is a regular (non-bot)
+  user's personal access token with `system_admin`, no longer a bot's (#366, RT-6.44):
+  Mattermost refuses `POST /api/v4/bots` to a bot's session whatever its roles, so with
+  the admin bot the deployment view asked for every agent bot's creation failed (lab:
+  `403 api.context.permissions.app_error`). The start check accepts an admin account
+  with `system_admin` whether or not it is a bot and still refuses one without it, one
+  that is the posting bot, and a posting bot with a role beyond the posting roles. A
+  bot admin starts with a warning (`agent bots cannot be created with a bot admin`):
+  it uses the agents' bots already there and reads accounts, but asks for no new bot,
+  and those agents post as the bridge bot. Operators: create a dedicated service user
+  with `system_admin`, enable Personal Access Tokens, and mount its token instead.
+  A marked bot the admin account owns is bound to the agent's owner only while the
+  bridge never minted it a token (a creation cut short before its bind), so a bot the
+  admin, as a person, owns is never taken over; and the bridge warns once when an
+  account record of the login service binds the admin account to a person.
 
 ### Docs
 

@@ -50,6 +50,13 @@ type ClaimsReader struct {
 	// Heartbeat and Inactive set the idle heartbeat (5 s) and the inactive
 	// threshold (30 s); the tests shorten them.
 	Heartbeat, Inactive time.Duration
+	// Backoff is the first wait after a failure (1 s), doubled up to a
+	// minute; Clock (nil: time.Now) times the error log, at most one a
+	// minute; CreateWait bounds the create request (5 s: a refused right
+	// answers nothing, so the request runs out). The tests set them.
+	Backoff    time.Duration
+	Clock      func() time.Time
+	CreateWait time.Duration
 }
 
 func (r *ClaimsReader) beats() (heartbeat, inactive time.Duration) {
@@ -63,18 +70,27 @@ func (r *ClaimsReader) beats() (heartbeat, inactive time.Duration) {
 	return heartbeat, inactive
 }
 
-// claimsRetryMax bounds the wait after failures in a row: a create right not
-// granted yet (an image before the lab's configuration) logs one error a
-// minute, not one a second.
+// claimsRetryMax bounds the wait after failures in a row, and is the least
+// time between two error lines: a create right not granted yet (an image
+// before the lab's configuration) logs one error a minute, not one a second.
 const claimsRetryMax = time.Minute
 
 // Run makes consumers and reads them until ctx ends.
 func (r *ClaimsReader) Run(ctx context.Context, nc *nats.Conn) error {
-	backoff := time.Second
+	first := r.Backoff
+	if first == 0 {
+		first = time.Second
+	}
+	now := r.Clock
+	if now == nil {
+		now = time.Now
+	}
+	backoff := first
+	var logged time.Time // the last error line, zero for none since the last read
 	for ctx.Err() == nil {
 		err := r.consume(ctx, nc)
 		if err == nil || ctx.Err() != nil {
-			backoff = time.Second
+			backoff, logged = first, time.Time{}
 			continue
 		}
 		wait := backoff
@@ -84,9 +100,13 @@ func (r *ClaimsReader) Run(ctx context.Context, nc *nats.Conn) error {
 			wait = inactive + heartbeat
 			r.Log.Warn("crown claims: the consumer of an earlier start is still there; waiting for it to go",
 				"wait", wait.String(), "error", err)
-		} else {
-			r.Log.Error("crown claims: the claims cannot be read; no crown shown, no header line written; trying again",
+		} else if t := now(); logged.IsZero() || t.Sub(logged) >= claimsRetryMax {
+			logged = t
+			r.Log.Error("crown claims: the claims cannot be read; no crown shown, no header line written, "+
+				"the crown records answer 503; trying again (logged at most once a minute)",
 				"wait", wait.String(), "error", err)
+		} else {
+			r.Log.Debug("crown claims: the claims still cannot be read", "wait", wait.String(), "error", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -199,7 +219,11 @@ func (r *ClaimsReader) create(ctx context.Context, nc *nats.Conn, deliver string
 	if err != nil {
 		return err
 	}
-	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	wait := r.CreateWait
+	if wait == 0 {
+		wait = 5 * time.Second
+	}
+	rctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	m, err := nc.RequestWithContext(rctx, "$JS.API.CONSUMER.CREATE."+r.Stream+"."+ClaimsConsumer+"."+ClaimsFilter, body)
 	if err != nil {

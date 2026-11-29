@@ -1809,7 +1809,8 @@ class NatsBus:
         for ch in self.channels:
             if not CHANNEL_RE.fullmatch(ch):
                 raise ValueError("invalid channel name")
-        planb.attach(self.planb_pieces, lambda: self._synced)  # known once the presence replay is read
+        planb.attach(self.planb_pieces, lambda: self._synced,  # known once the presence replay is read
+                     self.planb_held)
         _ = self.name
         retry = False
         try:

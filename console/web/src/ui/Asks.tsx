@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import type { AgentCard, Ask, ConsoleApi, Operator } from "../api/types"
 import { askerName } from "./agents"
 import { AgentLabel } from "./AgentList"
@@ -85,9 +85,12 @@ export function answeredText(ask: Ask): string {
  * 2026-11-28): the answer buttons say "answer in the chat for now", and for an ask
  * over NATS (#380, marked "over NATS" in its meta line) "answer in Mattermost, where
  * the bridge copies the ask". The need is plain text, never markup. */
-export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThread }: {
+export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThread, notices = null }: {
   api: ConsoleApi
   asks: Ask[]
+  /** The warnings about the operator's own login key (Notices, RT-6.34): under the heading,
+   * above the asks. */
+  notices?: ReactNode
   /** The flock: an ask shows its agent's name as the list does (#199). */
   cards?: readonly AgentCard[]
   /** Per ask, the posts the operator had seen when the thread was last open. */
@@ -110,12 +113,14 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
         <div className="page-head__title">
           <h1>Asks</h1>
           <span className="page-head__sub">
-            {open} open · answering is disabled for now: answer in the chat; the console
-            shows an ask until the agent ends it (ADR-015, until the human security review).
+            {open} open · answer in the chat for now: the human review of the console is done
+            (2026-11-29), and answering here comes with its own build (#285); the console shows an
+            ask until the agent ends it.
             {unmarked && <> "For you" is n/a until your own credential on the bus gives your anchor.</>}
           </span>
         </div>
       </div>
+      {notices}
       <section className="panel asks" aria-label="Asks">
         <ul className="asks__list">
           {rows.map((ask) => {
