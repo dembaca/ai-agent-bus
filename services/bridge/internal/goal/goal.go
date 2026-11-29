@@ -28,6 +28,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/nats-io/nats.go"
@@ -133,8 +134,9 @@ type Step struct {
 // caller that needs proof reads its own record back through its goals consumer
 // (RT-6.46 step 2).
 type Result struct {
-	V         int  `json:"v"`
-	Published bool `json:"published"`
+	V         int    `json:"v"`
+	Published bool   `json:"published"`
+	At        string `json:"at"` // the record's at, which the caller's read-back must carry
 }
 
 // Publisher stores a record on the goals subject of its home.
@@ -178,6 +180,10 @@ func (n NATS) Publish(ctx context.Context, subject string, body []byte) error {
 	if n.NC == nil {
 		return errors.New("no NATS connection")
 	}
+	// nats.go's LastError keeps the last asynchronous error until the next one
+	// replaces it, so a refusal from before a granted right would answer every
+	// later publish: only an error that arrived during this publish is its own.
+	before := n.NC.LastError()
 	if err := n.NC.Publish(subject, body); err != nil {
 		return err
 	}
@@ -186,9 +192,11 @@ func (n NATS) Publish(ctx context.Context, subject string, body []byte) error {
 	if err := n.NC.FlushWithContext(flush); err != nil {
 		return err
 	}
-	// LastError returns and clears the last asynchronous error: an unrelated
-	// one is dropped, the one this publish got is what matters here.
-	return refusedPublish(n.NC.LastError(), subject)
+	after := n.NC.LastError()
+	if after == before {
+		return nil
+	}
+	return refusedPublish(after, subject)
 }
 
 // Writer answers one home's goal request: the home is served, the claims name
@@ -258,7 +266,7 @@ func (w *Writer) Piece(ctx context.Context, agent string, req requests.Request) 
 	if err := w.Publisher.Publish(ctx, w.subject(p.Home), body); err != nil {
 		return nil, fmt.Errorf("the record was not published: %w", err)
 	}
-	out, err := json.Marshal(Result{V: 1, Published: true})
+	out, err := json.Marshal(Result{V: 1, Published: true, At: at})
 	if err != nil {
 		return nil, err
 	}
@@ -354,8 +362,9 @@ func step(s Step) error {
 	}
 	for _, l := range s.Links {
 		u, err := url.Parse(l)
-		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || len(l) > maxLink || !printable(l) {
-			return fmt.Errorf("a link is an https URL with a host and no userinfo, at most %d bytes", maxLink)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || len(l) > maxLink || !printable(l) ||
+			strings.ContainsFunc(l, unicode.IsSpace) {
+			return fmt.Errorf("a link is an https URL with a host, no userinfo and no space, at most %d bytes", maxLink)
 		}
 	}
 	return nil

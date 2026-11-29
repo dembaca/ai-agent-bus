@@ -5,7 +5,8 @@ import json
 
 import pytest
 
-from mattermost_ai_agent_bus import natsbus, server
+from mattermost_ai_agent_bus import nats_port, natsbus, server
+from mattermost_ai_agent_bus import requests as bridge_requests
 
 
 def _record(home="home", percent=40):
@@ -145,3 +146,67 @@ async def test_refusals(port):
     port(Plain())
     out = json.loads(await server.goal(action="read"))
     assert "needs a home over NATS" in out["refused"]
+
+
+class _GoalBus:
+    """The port's bus as goal_write sees it: its name and the record its goals consumer holds."""
+
+    def __init__(self, record=None):
+        self.name, self.record = "agenta", record
+
+    def goal_record(self, home):
+        return self.record if home == "home" else None
+
+
+def _nats_port(bus):
+    p = object.__new__(nats_port.NatsPort)
+    p._fatal, p._bus, p._homes = None, bus, ("home",)
+    return p
+
+
+def _bridge(monkeypatch, bus, *, deliver=True):
+    """The bridge as it answers and stores (goal.go): the estimate's by/at its own, the empty
+    optional fields gone, and the record's at in its answer."""
+    at = "2026-11-29T10:00:00Z"
+
+    def stored(g):
+        g = {k: v for k, v in g.items() if v not in ("", [], None, 0)}
+        if "estimate" in g:
+            g["estimate"] = {**{k: v for k, v in g["estimate"].items() if v != ""}, "by": bus.name, "at": at}
+        if "steps" in g:
+            g["steps"] = [{k: v for k, v in s.items() if v not in ("", [], None, 0)} for s in g["steps"]]
+        return g
+
+    async def request(_bus, kind, payload):
+        assert kind == "goal"
+        if deliver:
+            bus.record = {"v": 1, "home": "home", "by": bus.name, "at": at,
+                          "goals": [stored(g) for g in payload["goals"]]}
+        return {"v": 1, "published": True, "at": at}
+    monkeypatch.setattr(bridge_requests, "request", request)
+
+
+_ESTIMATED = [{"id": "plan-b", "title": "Plan B", "repo": "", "state": "active",
+               "estimate": {"percent": 40, "end": "", "by": "someone", "at": "2020-01-01T00:00:00Z"},
+               "steps": [{"name": "gate 3", "state": "open", "weight": 0, "who": "", "links": []}]}]
+
+
+@pytest.mark.asyncio
+async def test_a_write_with_an_estimate_confirms(monkeypatch):
+    """The bridge writes the estimate's by/at itself and drops empty fields: the read-back
+    compares what it keeps, so the write confirms (RT-6.46 step 2)."""
+    bus = _GoalBus()
+    _bridge(monkeypatch, bus)
+    out = await _nats_port(bus).goal_write("home", _ESTIMATED, confirm_sec=0.5)
+    assert out == {"v": 1, "stored": True, "confirmed": True}
+
+
+@pytest.mark.asyncio
+async def test_a_write_confirms_only_by_a_new_record(monkeypatch):
+    """The session's own earlier record with the same goals is no proof: nothing new arrived."""
+    bus = _GoalBus()
+    _bridge(monkeypatch, bus)
+    await _nats_port(bus).goal_write("home", _ESTIMATED, confirm_sec=0.5)
+    _bridge(monkeypatch, bus, deliver=False)
+    with pytest.raises(bridge_requests.RequestError, match="did not arrive"):
+        await _nats_port(bus).goal_write("home", _ESTIMATED, confirm_sec=0.2)

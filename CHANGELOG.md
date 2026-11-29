@@ -25,6 +25,11 @@ before 0.5.0 are described in the git history.
   whatever piece 9's switches say, so a bridge whose user lacks that right refuses goal
   records and writes no header line until it is granted. The prefixes:
   `CB_AUTH_GOALS_PREFIX` and `CB_BRIDGE_GOALS_PREFIX`, both default `goals`.
+  A write counts as stored only when the session's own goals consumer delivers a new
+  record by it, with the `at` the bridge answered and the sent goals as the bridge keeps
+  them (empty fields left out, each estimate's `by`/`at` the bridge's); a refused publish
+  is answered as an error, but only one refused during that write, so a right granted
+  later works without a restart of the bridge; a link with whitespace is refused.
 
 - **Gate 9 of the cutover checklist: the audit test of zero Mattermost calls**
   (#244, ADR-014 "every piece alike"). `mcp/tests/test_planb_gate9_audit.py` builds

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -85,7 +86,7 @@ func TestAValidRecordIsStoredUnderTheHomesSubject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(reps) != 1 || string(reps[0].Result) != `{"v":1,"published":true}` {
+	if len(reps) != 1 || string(reps[0].Result) != `{"v":1,"published":true,"at":"`+now.Format(time.RFC3339)+`"}` {
 		t.Fatalf("answer %v", reps)
 	}
 	if e.pub.subject != "goals.home.v1" || e.pub.calls != 1 {
@@ -208,6 +209,13 @@ func TestRefusals(t *testing.T) {
 		{name: "a link without a host", payload: payload(edit(func(g map[string]any) {
 			g["steps"] = []map[string]any{{"name": "s", "state": "open", "links": []string{"https:///x"}}}
 		})), text: "host"},
+		// url.Parse and printable both take a space in the path; a reader's link does not.
+		{name: "a link with a space", payload: payload(edit(func(g map[string]any) {
+			g["steps"] = []map[string]any{{"name": "s", "state": "open", "links": []string{"https://example.org/a b"}}}
+		})), text: "no space"},
+		{name: "a link with a no-break space", payload: payload(edit(func(g map[string]any) {
+			g["steps"] = []map[string]any{{"name": "s", "state": "open", "links": []string{"https://example.org/a\u00a0b"}}}
+		})), text: "no space"},
 		{name: "a title with a bidi override", payload: payload(edit(func(g map[string]any) {
 			g["title"] = "abc\u202Edef"
 		})), text: "printable"},
@@ -342,5 +350,57 @@ func TestNATSOnARealServer(t *testing.T) {
 	}
 	if err := (NATS{}).Publish(context.Background(), "goals.home.v1", nil); err == nil {
 		t.Fatal("no connection accepted")
+	}
+}
+
+// A refusal is the publish's own, never an earlier one (RT-6.46 step 2): nats.go
+// keeps LastError until the next error, so once the right is granted (a config
+// reload, no reconnect) the next publish is stored and answered as stored.
+func TestARefusalDoesNotOutliveTheGrant(t *testing.T) {
+	opts := func(allow string) *natsserver.Options {
+		return &natsserver.Options{Host: "127.0.0.1", Port: -1, NoLog: true, NoSigs: true,
+			Users: []*natsserver.User{{Username: "bridge", Password: "x", Permissions: &natsserver.Permissions{
+				Publish:   &natsserver.SubjectPermission{Allow: []string{allow}},
+				Subscribe: &natsserver.SubjectPermission{Allow: []string{"goals.>", "_INBOX.>"}}}}}}
+	}
+	srv, err := natsserver.NewServer(opts("goals.other.v1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.Start()
+	if !srv.ReadyForConnections(5 * time.Second) {
+		t.Fatal("nats-server not ready")
+	}
+	t.Cleanup(srv.Shutdown)
+	nc, err := nats.Connect(srv.ClientURL(), nats.UserInfo("bridge", "x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	got := make(chan struct{}, 4)
+	if _, err := nc.Subscribe("goals.home.v1", func(*nats.Msg) { got <- struct{}{} }); err != nil {
+		t.Fatal(err)
+	}
+	if err := nc.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	pub := NATS{NC: nc}
+	if err := pub.Publish(context.Background(), "goals.home.v1", []byte(`{"v":1}`)); err == nil {
+		t.Fatal("a publish without the right answered as stored")
+	}
+	grant := opts("goals.home.v1")
+	grant.Port = srv.Addr().(*net.TCPAddr).Port
+	if err := srv.ReloadOptions(grant); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		if err := pub.Publish(context.Background(), "goals.home.v1", []byte(`{"v":1}`)); err != nil {
+			t.Fatalf("publish %d after the grant: %v", i+1, err)
+		}
+		select {
+		case <-got:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("publish %d after the grant never arrived", i+1)
+		}
 	}
 }

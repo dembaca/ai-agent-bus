@@ -534,6 +534,35 @@ def _notice_mark(uid: str, key: str, iat: float) -> None:
 
 
 
+# The goal record's optional fields (the bridge's `omitempty`, goal.go): the bridge drops them
+# when empty, so a sent "" or [] or 0 is the stored record's absence (RT-6.46 step 2).
+_GOAL_OPTIONAL = ("repo", "start", "estimate", "steps")
+_STEP_OPTIONAL = ("weight", "who", "links")
+
+
+def _kept_goals(goals: Any) -> Any:
+    """`goals` as the bridge stores them, for the write's read-back: the optional fields that
+    are empty dropped, and the estimate without `by`/`at`, which the bridge writes itself (the
+    sender and its time). Anything not a list of goals is returned as it is."""
+    if not isinstance(goals, list):
+        return goals
+    kept: list[Any] = []
+    for g in goals:
+        if not isinstance(g, dict):
+            kept.append(g)
+            continue
+        g = {k: v for k, v in g.items() if not (k in _GOAL_OPTIONAL and not v)}
+        est = g.get("estimate")
+        if isinstance(est, dict):
+            g["estimate"] = {k: v for k, v in est.items() if k not in ("by", "at") and not (k == "end" and not v)}
+        steps = g.get("steps")
+        if isinstance(steps, list):
+            g["steps"] = [{k: v for k, v in s.items() if not (k in _STEP_OPTIONAL and not v)}
+                          if isinstance(s, dict) else s for s in steps]
+        kept.append(g)
+    return kept
+
+
 class NatsPort:
     """The chat port of a session with a home over NATS (module docstring). Members
     not defined here are the Mattermost adapter's (`__getattr__`)."""
@@ -3814,20 +3843,26 @@ class NatsPort:
         bridge, `<req>.goal.<agent>`, which publishes it only when the claims name this agent
         the home's crown holder, and then this session's own goals consumer must deliver the
         record back — the streams answer no publish (no_ack), so the request alone proves
-        nothing. Raises RequestError when it refused, did not answer, or did not arrive."""
+        nothing. The record that confirms is a new delivery, by this agent, with the `at` the
+        bridge answered, and its goals equal the sent ones as the bridge keeps them (_kept_goals:
+        empty fields dropped, the estimate's `by`/`at` the bridge's own). Raises RequestError
+        when it refused, did not answer, or did not arrive."""
         from . import requests  # only a NATS home asks the bridge from here
 
         bus = self._require()
+        before = bus.goal_record(home)
         out = await requests.request(bus, "goal",  # type: ignore[arg-type]
                                       {"v": 1, "home": home, "goals": goals})
         if not out.get("published"):
             raise requests.RequestError("the bridge did not answer that it published the record")
-        want = json.dumps(goals, sort_keys=True)
+        at = out.get("at")
+        want = _kept_goals(goals)
         deadline = time.monotonic() + max(0.1, confirm_sec)
         while True:
             rec = bus.goal_record(home)
-            if rec is not None and rec.get("by") == bus.name \
-                    and json.dumps(rec.get("goals"), sort_keys=True) == want:
+            if rec is not None and rec is not before and rec.get("by") == bus.name \
+                    and (not isinstance(at, str) or rec.get("at") == at) \
+                    and _kept_goals(rec.get("goals")) == want:
                 return {"v": 1, "stored": True, "confirmed": True}
             if time.monotonic() >= deadline:
                 raise requests.RequestError(
