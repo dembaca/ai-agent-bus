@@ -21,8 +21,8 @@ before 0.5.0 are described in the git history.
   not delivered before come as live events, oldest first: authored `hu:<anchor>`
   and marked by the same `may_approve` as a live event, judged for the reads by
   the answer's record and the live rule, never lifting a mark. Each carries the
-  new field `replayed: true` (a channel tag's `replayed` attribute): it is late,
-  so the agent reads its thread before it acts. Not replayed: a reaction on a post from before the outage, and
+  new field `replayed: true` (a channel tag's `replayed` attribute), and the
+  skill says: read its thread and check it is still wanted before acting. Not replayed: a reaction on a post from before the outage, and
   direct messages. With the switch off nothing changes. Tests in
   `mcp/tests/test_planb_gate5_replay.py`.
 

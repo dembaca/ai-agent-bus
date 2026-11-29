@@ -372,6 +372,15 @@ class _Keys:
         self._at[key] = now
         return True
 
+    def drop(self, key: tuple[str, ...]) -> None:
+        """Give a key back: its event was not delivered after all."""
+        self._at.pop(key, None)
+
+    def held(self, key: tuple[str, ...]) -> bool:
+        """Whether a key is held now, without taking it."""
+        at = self._at.get(key)
+        return at is not None and at >= time.monotonic() - self._ttl
+
     def take_reaction(self, kind: str, mm: str, emoji: str, sender: str) -> bool:
         """A reaction's or unreaction's key; the opposite kind's is cleared, so a reaction
         taken back and given again counts again."""
@@ -2377,53 +2386,87 @@ class NatsPort:
         next look, so a long gap is read in steps of that size, every PEOPLE_CHECK_SEC. A failed
         read is tried again at the next looks, REPLAY_TRIES times in all; never Mattermost."""
         bus = self._live()
+        if bus is None:
+            return  # the bus is gone for good: nothing to read it with
         cid = (await self._people_map()).get(ch)
-        if bus is None or cid is None:
+        if cid is None:
+            self._owe_replay(ch, since, tries - 1, "the channel's id is not known")
             return
+        cursor: list[int] = []
         try:
-            posts, more_left = await self._history_walk(ch, since_ms=since, per_page=None, strict=True)
+            posts, more_left = await self._history_walk(ch, since_ms=since, per_page=None, strict=True,
+                                                        cursor_out=cursor)
         except Exception as exc:  # noqa: BLE001 — tried again at the next look
-            if tries > 1:
-                owed = self._replay_owed.get(ch)
-                self._replay_owed[ch] = (min(owed[0], since), max(owed[1], tries - 1)) if owed \
-                    else (since, tries - 1)
-            log.warning("nats: the replay of ~%s through the bridge's history failed (%s)%s", ch,
-                        type(exc).__name__, f": tried again in {PEOPLE_CHECK_SEC:.0f} s" if tries > 1
-                        else ": given up, what people wrote while they were not heard is not delivered")
+            self._owe_replay(ch, since, tries - 1, type(exc).__name__)
             return
-        found: list[tuple[int, int, PostEvent | ReactionEvent]] = []
+        # What to deliver, oldest first; no key is taken before its event is delivered, so a
+        # delivery that fails leaves the rest to the retry.
+        found: list[tuple[int, int, tuple[str, ...], Post | Reaction]] = []
         for p in posts:
-            if is_person(p.user_id) and p.create_at >= since:
-                anchor = p.user_id[len(PERSON):]
-                if self._replay_take(("post", p.id), partial(self._keys.take, ("post", p.id))):
-                    self._judge(("post", p.id), anchor, lift=False)
-                    post = await self._with_files(p) if p.raw.get("file_count") else p
-                    found.append((p.create_at, 0, PostEvent(post=post, channel_type=None, edited=False,
-                                                            replayed=True)))
+            if is_person(p.user_id) and p.create_at >= since and self._replay_new(("post", p.id)):
+                found.append((p.create_at, 0, ("post", p.id), p))
             for r in p.reactions:
-                if not is_person(r.user_id) or r.create_at < since:
-                    continue
-                anchor = r.user_id[len(PERSON):]
-                key = ("reaction", p.id, r.emoji_name, anchor)
-                if self._replay_take(key, partial(self._keys.take_reaction, "reaction", p.id,
-                                                  r.emoji_name, anchor)):
-                    self._judge(key, anchor, lift=False)
-                    self._judge(("reaction", r.post_id, r.emoji_name, anchor), anchor, lift=False)
-                    found.append((r.create_at, 1, ReactionEvent(r, cid, replayed=True)))
+                rkey = ("reaction", p.id, r.emoji_name, r.user_id[len(PERSON):])
+                if is_person(r.user_id) and r.create_at >= since and self._replay_new(rkey):
+                    found.append((r.create_at, 1, rkey, r))
         found.sort(key=lambda f: (f[0], f[1]))
-        for at, _, event in found:
-            self._people_at[ch] = max(self._people_at.get(ch, 0), at)
-            self._tell(event)
-        newest = max((p.create_at for p in posts), default=since)
-        if more_left and newest > since:
-            # the page cap: the rest from the newest post read, at the next look (the keys and
-            # the count drop what that post's millisecond reads again)
-            owed = self._replay_owed.get(ch)
-            self._replay_owed[ch] = (min(owed[0], newest), REPLAY_TRIES) if owed else (newest, REPLAY_TRIES)
-        elif more_left:
-            log.warning("nats: the replay of ~%s stopped: a full read holds one millisecond", ch)
+        told = 0
+        taken: tuple[str, ...] | None = None
+        try:
+            for at, _, key, item in found:
+                taken = None
+                anchor = key[-1] if key[0] == "reaction" else item.user_id[len(PERSON):]
+                event: PostEvent | ReactionEvent
+                if isinstance(item, Post):
+                    if not self._replay_take(key, partial(self._keys.take, key)):
+                        continue  # came live meanwhile
+                    taken = key
+                    self._judge(key, anchor, lift=False)
+                    post = await self._with_files(item) if item.raw.get("file_count") else item
+                    event = PostEvent(post=post, channel_type=None, edited=False, replayed=True)
+                else:
+                    if not self._replay_take(key, partial(self._keys.take_reaction, *key)):
+                        continue
+                    taken = key
+                    self._judge(key, anchor, lift=False)
+                    self._judge(("reaction", item.post_id, item.emoji_name, anchor), anchor, lift=False)
+                    event = ReactionEvent(item, cid, replayed=True)
+                self._people_at[ch] = max(self._people_at.get(ch, 0), at)
+                self._tell(event)
+                taken = None
+                told += 1
+        except Exception as exc:  # noqa: BLE001 — the rest at the next look; delivered ones are held
+            if taken is not None:  # taken but not delivered: given back for the retry
+                self._keys.drop(taken)
+                self._replay_seen.pop(taken, None)
+            self._owe_replay(ch, since, tries - 1, f"a delivery failed: {type(exc).__name__}")
+            return
+        if more_left:
+            # the page cap: the rest from the next unread page (or the newest post read), at the
+            # next look; the keys and the count drop what that millisecond reads again
+            nxt = max([p.create_at for p in posts] + cursor)
+            if nxt > since:
+                self._owe_replay(ch, nxt, REPLAY_TRIES, "")
+            else:
+                log.warning("nats: the replay of ~%s stopped: a full read did not move on", ch)
         log.info("nats: ~%s replayed through the bridge's history: %d people's events of the gap%s",
-                 ch, len(found), " (the page cap: the rest at the next look)" if more_left else "")
+                 ch, told, " (the page cap: the rest at the next look)" if more_left else "")
+
+    def _replay_new(self, key: tuple[str, ...]) -> bool:
+        """Whether the replay has not delivered this event and no key holds it (nothing taken)."""
+        return key not in self._replay_seen and not self._keys.held(key)
+
+    def _owe_replay(self, ch: str, since: int, tries: int, why: str) -> None:
+        """Owe the channel's replay from `since` with `tries` left (why: a failure, logged; "" for
+        the rest after the page cap); merged with one owed already."""
+        if why:
+            log.warning("nats: the replay of ~%s through the bridge's history failed (%s)%s", ch, why,
+                        f": tried again in {PEOPLE_CHECK_SEC:.0f} s" if tries > 0
+                        else ": given up, what people wrote while they were not heard is not delivered")
+        if tries <= 0:
+            return
+        owed = self._replay_owed.get(ch)
+        self._replay_owed[ch] = (min(owed[0], since), max(owed[1], tries)) if owed else (since, tries)
 
     async def _watch_people(self) -> None:
         while True:
@@ -2561,6 +2604,8 @@ class NatsPort:
             return
         if m.kind == "reaction":
             self._replay_saw(("reaction", m.mm, m.emoji, ev.anchor))
+        else:  # taken back: given again it counts again, also for the replay
+            self._replay_seen.pop(("reaction", m.mm, m.emoji, ev.anchor), None)
         self._people_at[ch] = max(self._people_at.get(ch, 0), ms)
         on_nats = m.ref is not None and self._on_nats(ch, m.ref)
         if m.kind == "reaction":
@@ -3023,10 +3068,12 @@ class NatsPort:
         return posts
 
     async def _history_walk(self, channel: str, *, since_ms: int | None, per_page: int | None,
-                            pages: int = HISTORY_PAGES, strict: bool = False) -> tuple[list[Post], bool]:
+                            pages: int = HISTORY_PAGES, strict: bool = False,
+                            cursor_out: list[int] | None = None) -> tuple[list[Post], bool]:
         """`_history_posts` with whether the page cap left `more` posts unread (the oldest
         window, not the newest). `strict`: a failed or malformed answer raises instead of
-        reading nothing (the replay tries again)."""
+        reading nothing (the replay tries again). `cursor_out` gets the cursor of the next
+        unread page when the page cap left posts unread (the replay goes on there)."""
         if per_page is not None and per_page <= 0:
             return [], False
         since = self._history_since(since_ms)
@@ -3084,6 +3131,8 @@ class NatsPort:
             return [], False
         if since_ms is not None and since_ms > 0:
             posts = [post for post in posts if post.create_at >= since_ms]  # since, as Mattermost's
+        if cursor_out is not None and more_left:
+            cursor_out.append(cursor)
         return posts, more_left
 
     async def _history_recent(self, channel: str, per_page: int,

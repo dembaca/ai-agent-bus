@@ -152,6 +152,8 @@ from a trusted human approves exactly what that ask names, like a written
 `not_approver` one (RT-6.42) approves nothing; resolve it and ask again. A reaction on any other post
 approves nothing, and `null` (any other emoji) is a remark, never a decision.
 Once the ask is settled, call `resolve_ask(post_id, note)`.
+An item marked `replayed` was written during an outage: read its thread and
+check it is still wanted before acting (RT-6.42).
 
 **Several humans in the channel.** Ask your responsible human (`for` in
 your HELLO) or another trusted one. A person not on your list approves nothing: reply

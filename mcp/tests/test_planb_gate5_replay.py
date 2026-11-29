@@ -214,7 +214,83 @@ async def test_the_page_cap_owes_the_rest_to_the_next_look(monkeypatch: pytest.M
     await _settle(port)
     assert _ids(_queued(ev)) == [p["id"] for p in gap[10:]]
     assert port._replay_owed == {}
-    assert history.asked[-2]["since"] == gap[9]["create_at"]  # the next look from the newest read
+    assert history.asked[-2]["since"] == gap[9]["create_at"] + 1  # the next look from the cursor
+
+
+async def test_a_full_read_that_maps_to_nothing_goes_on_from_its_cursor(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fable's delta review: a page walk whose posts all fail to map (here another channel's
+    malformed id) still moves the replay on, from the walk's cursor, at the next look."""
+    monkeypatch.setattr(nats_port, "HISTORY_LIMIT", 2)
+    t = _now() - 30 * 60_000
+    bad = [_raw(f"{i:026d}", t + 60_000 + i * 1000) | {"channel_id": "bad"} for i in range(12)]
+    good = [_raw(MM2, t + 200_000), _raw(MM3, t + 201_000, message="more")]
+    history = History(bad + good)
+    port, _inner, fake = _setup(monkeypatch, history)
+    ev = await _events(port)
+    await _outage(port, fake, 30)
+    assert _ids(_queued(ev)) == [MM1] and port._replay_owed["home"][0] == bad[9]["create_at"] + 1
+    await port.check_people()
+    await _settle(port)
+    assert _ids(_queued(ev)) == [MM2, MM3] and port._replay_owed == {}
+
+
+async def test_a_reaction_taken_back_and_given_again_is_replayed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fable's delta review: a live unreaction forgets the reaction for the replay too, so the
+    same emoji given again during the outage comes."""
+    t = _now() - 20 * 60_000
+    history = History([_raw(MM2, t + 60_000, reactions=[_reaction(t + 10 * 60_000, "+1")])])
+    port, _inner, fake = _setup(monkeypatch, history)
+    ev = await _events(port)
+    fake.switched.add("home")
+    await port.check_people()
+    t0 = t / 1000
+    await port._on_person(_person(50, PersonMessage("post", MM2, "dembaca", text="stop"), t0 + 60))
+    await port._on_person(_person(51, PersonMessage("reaction", MM2, "dembaca", emoji="+1"), t0 + 70))
+    await port._on_person(_person(52, PersonMessage("unreaction", MM2, "dembaca", emoji="+1"), t0 + 80))
+    fake.switched.clear()
+    await port.check_people()
+    fake.switched.add("home")
+    await port.check_people()
+    await _settle(port)
+    got = _queued(ev)
+    assert _ids(got) == [MM2, f"r:{MM2}:+1", f"r:{MM2}:+1"] and got[-1].replayed is True
+
+
+async def test_an_unknown_channel_id_or_a_failed_delivery_owes_a_retry(
+        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """Fable's delta review: a replay without the channel's id, or one whose delivery fails after
+    its key was taken, is logged and owed; the retry delivers everything once."""
+    t = _now() - 20 * 60_000
+    history = History([_raw(MM2, t + 60_000), _raw(MM3, t + 120_000, message="more")])
+    port, _inner, fake = _setup(monkeypatch, history)
+    ev = await _events(port)
+    real_map = port._people_map
+
+    async def no_ids() -> dict[str, str]:
+        return {}
+
+    port._people_map = no_ids  # type: ignore[method-assign]
+    with caplog.at_level("WARNING", logger="mattermost_ai_agent_bus.nats_port"):
+        await _outage(port, fake, 20)
+    assert history.asked == [] and "home" in port._replay_owed
+    assert any("not known" in r.getMessage() for r in caplog.records)
+    port._people_map = real_map  # type: ignore[method-assign]
+    real_tell, calls = port._tell, {"n": 0}
+
+    def flaky(item: Any) -> None:
+        calls["n"] += 1
+        if calls["n"] == 1 and isinstance(item, PostEvent) and item.post.id == MM2:
+            raise RuntimeError("queue")
+        real_tell(item)
+
+    port._tell = flaky  # type: ignore[method-assign]
+    await port.check_people()
+    await _settle(port)
+    assert _ids(_queued(ev)) == [] and "home" in port._replay_owed  # MM2 given back, not lost
+    await port.check_people()
+    await _settle(port)
+    assert _ids(_queued(ev)) == [MM2, MM3] and port._replay_owed == {}
 
 
 async def test_a_session_start_reads_nothing_from_before_the_session(monkeypatch: pytest.MonkeyPatch) -> None:
