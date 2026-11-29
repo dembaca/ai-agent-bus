@@ -27,7 +27,8 @@ before 0.5.0 are described in the git history.
   marked `mandated`; a mandate for another home's crown mandates nothing until the bridge
   signs crown records. While a session configured over NATS has not read the switches (its
   bus not running or not synced yet, or the home's record gone stale) no mandate holds and
-  nothing is read. A plain Mattermost session changes nothing.
+  nothing is read, even with pieces 4 and 5 off: it fails closed until the switches are read,
+  then takes the old path if they are off. A plain Mattermost session changes nothing.
 - **Gate 9 of the cutover checklist: the audit test of zero Mattermost calls**
   (#244, ADR-014 "every piece alike"). `mcp/tests/test_planb_gate9_audit.py` builds
   the fully switched session of the cutover - a real nats-server whose presence
