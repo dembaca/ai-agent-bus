@@ -93,6 +93,10 @@ before 0.5.0 are described in the git history.
   it uses the agents' bots already there and reads accounts, but asks for no new bot,
   and those agents post as the bridge bot. Operators: create a dedicated service user
   with `system_admin`, enable Personal Access Tokens, and mount its token instead.
+  A marked bot the admin account owns is bound to the agent's owner only while the
+  bridge never minted it a token (a creation cut short before its bind), so a bot the
+  admin, as a person, owns is never taken over; and the bridge warns once when an
+  account record of the login service binds the admin account to a person.
 
 ### Docs
 

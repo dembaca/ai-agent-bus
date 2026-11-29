@@ -80,9 +80,11 @@ type Presence interface {
 
 // Owners is the login service's account records read the other way round
 // (inbound.Accounts): the one Mattermost account bound to a person's anchor,
-// "" when none or more than one is, or before the records are read.
+// "" when none or more than one is, or before the records are read; Anchor
+// is the anchor a record binds a Mattermost account to, "" when none does.
 type Owners interface {
 	Owner(anchor string) string
+	Anchor(userID string) string
 }
 
 // Bots finds or creates the agents' bots. It is safe for concurrent use; one
@@ -99,11 +101,12 @@ type Bots struct {
 	// NATS carries the bot record (record.go); nil publishes none
 	NATS Publisher
 
-	adminID  string
-	adminBot bool // the admin account is a bot: it creates no bots (Check)
-	mu       sync.Mutex
-	pub      sync.Mutex // one record is published at a time
-	by       map[string]*entry
+	adminID     string
+	adminBot    bool        // the admin account is a bot: it creates no bots (Check)
+	adminPerson atomic.Bool // logged once that an account record binds the admin account
+	mu          sync.Mutex
+	pub         sync.Mutex // one record is published at a time
+	by          map[string]*entry
 }
 
 type entry struct {
@@ -184,7 +187,22 @@ func (b *Bots) owner(name string) string {
 	if !ok || b.Owners == nil {
 		return ""
 	}
+	b.warnAdminPerson()
 	return b.Owners.Owner(ownerAnchor(info.Owner))
+}
+
+// warnAdminPerson logs once that an account record of the login service binds
+// the admin account to a person: it is meant to be a service user nobody logs
+// in with (RT-6.44 step 1). The records come after the start check, so it is
+// looked at with each owner read, a map lookup.
+func (b *Bots) warnAdminPerson() {
+	if b.adminID == "" || b.adminPerson.Load() || b.Owners.Anchor(b.adminID) == "" {
+		return
+	}
+	if b.adminPerson.CompareAndSwap(false, true) {
+		b.Log.Warn("agentbots: an account record of the login service binds the admin account to a person; "+
+			"CB_BRIDGE_MM_ADMIN_TOKEN_FILE is meant to be a service user's that nobody logs in with", "admin", b.adminID)
+	}
 }
 
 // NotInChannel is a read's refusal: the agent's bot is not a member of the
@@ -406,8 +424,18 @@ func (b *Bots) setUp(ctx context.Context, name, ownerID string) (core.Agent, err
 		return core.Agent{}, fmt.Errorf("%s is not the bridge's bot", user)
 	case bot.DeleteAt != 0 && bot.Description == mark:
 		return core.Agent{}, errAdminDisabled
-	case bot.OwnerID == b.adminID && b.adminID != "":
-		// created by the bridge, but its owner was never bound
+	case bot.OwnerID == b.adminID && b.adminID != "" && bot.OwnerID != owner.ID:
+		// created by the bridge, but its owner was never bound: a creation cut
+		// short before BindOwner, so the bridge never minted it a token. One
+		// with such a token was bound and in use, and the admin account owns
+		// it now by someone's hand: another owner's, as below
+		issued, err := b.Admin.Issued(ctx, *found)
+		if err != nil {
+			return core.Agent{}, fmt.Errorf("the bot's tokens: %w", err)
+		}
+		if issued {
+			return core.Agent{}, fmt.Errorf("%s has another owner than the agent's account record names", user)
+		}
 		if err := b.Admin.BindOwner(ctx, *found, *owner); err != nil {
 			return core.Agent{}, fmt.Errorf("bind the owner: %w", err)
 		}

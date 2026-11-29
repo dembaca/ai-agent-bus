@@ -239,6 +239,15 @@ type owners map[string]string
 
 func (o owners) Owner(anchor string) string { return o[anchor] }
 
+func (o owners) Anchor(userID string) string {
+	for anchor, uid := range o {
+		if uid == userID {
+			return anchor
+		}
+	}
+	return ""
+}
+
 // aliceRecord binds alice's anchor to her account; her username is alice.x
 // in Mattermost too, but nothing reads that.
 func aliceRecord() owners { return owners{"alice.x": "alice"} }
@@ -446,7 +455,8 @@ func TestTheStartChecks(t *testing.T) {
 		{"a bot admin starts", "system_user system_admin", "system_user", true, true, false},
 		{"the admin has no system_admin", "system_user", "system_user", false, false, false},
 		{"a bot admin without system_admin", "system_user", "system_user", true, false, false},
-		{"the admin is the posting bot", "system_user system_admin", "system_user", true, false, true},
+		{"a bot admin is the posting bot under another token", "system_user system_admin", "system_user", true, false, true},
+		{"a regular admin is the posting account under another token", "system_user system_admin", "system_user", false, false, true},
 		{"the posting bot has system_admin", "system_user system_admin", "system_user system_admin", false, false, false},
 		{"the posting bot may post everywhere", "system_user system_admin", "system_user system_post_all", false, true, false},
 		{"the posting bot has system_manager", "system_user system_admin", "system_user system_manager", false, false, false},
@@ -502,6 +512,70 @@ func TestABotAdminCreatesNoBotButUsesThoseThere(t *testing.T) {
 		t.Fatalf("creations asked for %d, made %d: a bot admin asked Mattermost", f.tried, f.created)
 	}
 }
+
+// RT-6.44: a marked bot the admin account owns is bound to the agent's owner
+// only while the bridge never minted it a token (a creation cut short before
+// its bind); one with such a token, now the admin account's by someone's
+// hand, is refused as another owner's and left as it is.
+func TestAnAdminOwnedBotIsBoundOnlyBeforeItsFirstToken(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name   string
+		issued bool
+	}{{"cut short before its bind", false}, {"owned by the admin with a bridge token", true}} {
+		f := newFake(t)
+		f.users["bot9"] = map[string]any{"id": "bot9", "username": "bb-agent-a", "is_bot": true, "roles": "system_user"}
+		f.bots["bot9"] = map[string]any{"user_id": "bot9", "username": "bb-agent-a",
+			"description": Marker + "agent-a", "owner_id": "admin"}
+		if tc.issued {
+			f.tokens["bot9"] = []map[string]any{{"id": "tid9", "token": "tok9", "description": TokenDescription, "is_active": false}}
+		}
+		got := newBots(t, f, aliceAgent()).Bot(ctx, "agent-a", "home") != nil
+		f.mu.Lock()
+		owner := f.bots["bot9"]["owner_id"]
+		f.mu.Unlock()
+		switch {
+		case tc.issued && (got || owner != "admin"):
+			t.Errorf("%s: used %v, owner %v", tc.name, got, owner)
+		case !tc.issued && (!got || owner != "alice"):
+			t.Errorf("%s: used %v, owner %v", tc.name, got, owner)
+		}
+	}
+}
+
+// RT-6.44: an account record that binds the admin account to a person is
+// logged once.
+func TestAnAdminWithAnAccountRecordIsLoggedOnce(t *testing.T) {
+	f := newFake(t)
+	var buf strings.Builder
+	adm, err := mattermost.New(mattermost.Config{URL: f.srv.URL, Token: "admin-token", Team: "team",
+		TokenDescription: TokenDescription}, quiet())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	log := slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return buf.Write(p)
+	}), nil))
+	b := &Bots{Admin: adm, Presence: aliceAgent(), Owners: owners{"alice.x": "alice", "ops.admin": "admin"},
+		Prefix: "bb-", URL: f.srv.URL, Log: log}
+	if err := b.Check(context.Background(), "post-token"); err != nil {
+		t.Fatal(err)
+	}
+	b.Bot(context.Background(), "agent-a", "home")
+	b.Bot(context.Background(), "agent-a", "other")
+	mu.Lock()
+	defer mu.Unlock()
+	if n := strings.Count(buf.String(), "binds the admin account to a person"); n != 1 {
+		t.Fatalf("logged %d times:\n%s", n, buf.String())
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (w writerFunc) Write(p []byte) (int, error) { return w(p) }
 
 // RT-6.44: the owner is the account the login service's record binds to the
 // presence owner's anchor, never whoever holds that anchor as a username.
