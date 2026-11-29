@@ -284,6 +284,19 @@ What changes for everyone:
 
 ### Added
 
+- **CI runs the suites as parallel jobs** (dembaca's ask of 2026-11-29, the wall-clock
+  analysis of that day's runs). `tests` is three parallel jobs — the plain MCP suite, the
+  real-nats-server tests (`MM_TEST_NATS=1`) and the hooks suite — and `harness` is two —
+  the rig's pytest with its probes, echo and fault check, and the real-server rig runs.
+  Every check stays, the same commands (`tests-nats` re-runs the plain tests too: the suite
+  has no marker for the real-server ones yet), and a PR's wall-clock ceases to be their
+  sum: measured on this PR's own run 9.6 min (checks) and 9.3 min (testrig), against about
+  13.5 min median before (the old `tests` was 13.7 min as one job, `harness` 13.7).
+  `--durations=20` in the CI pytest calls names the slowest tests in
+  the logs, and a superseded push to a pull request branch cancels its older run
+  (`concurrency`, PR events only: pushes to a branch tip and manual dispatches keep their
+  own group and are never cancelled). No required check names existed (no branch
+  protection, no rulesets), so the renamed jobs need no aggregators.
 - **The flip's tests against a real nats-server, and `coord-run --no-bot`** (#244, plan B
   piece 14c-2c, gate 16 of `docs/plan-b-piece-14.md`; tests only, no behaviour changes).
   `mcp/tests/test_planb_flip_nats.py` runs a session without a Mattermost bot whole, with
