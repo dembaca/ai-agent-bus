@@ -1,19 +1,21 @@
-"""The console's read-only NATS side: one connection per logged-in operator
-(RT-6.43 steps 1 to 4, the console decision's addition of 2026-11-25 to
-ADR-015, points 1 and 5 to 7). No static account any more.
+"""The console's NATS side: one connection per logged-in operator (RT-6.43
+steps 1 to 4, the console decision's addition of 2026-11-25 to ADR-015,
+points 1 and 5 to 7). No static account any more. It reads, and writes one
+thing only: the owner's "Seen" on their own theft notice (RT-6.34).
 
 At a login the server makes a key pair for that login, kept in memory
 only, and connects with the operator's Keycloak access token, bare, as the
 connect token; the key signs the server's nonce. The login service issues
 the person's credential and makes the login's consumers. The console never
 derives the person's name: it subscribes by the login alone —
-``deliver.person.<login>.presence`` and ``.stats``, ``<login>`` the login's
-whole public key in lower case — and learns its NATS name and anchor from
-the login's own record, which the service writes at each issue on
+``deliver.person.<login>.presence``, ``.stats`` and ``.notices``, ``<login>``
+the login's whole public key in lower case — and learns its NATS name and
+anchor from the login's own record, which the service writes at each issue on
 ``<presence>.person.<login>.v1`` (``{"v":1,"name","anchor","iat","exp"}``)
 and only this login's presence consumer delivers, with the rest. Its
-``exp`` is that credential's end. No inbox, no JetStream API, nothing
-published.
+``exp`` is that credential's end. No inbox, no JetStream API; the one
+publish is ``notice.confirm.<anchor>.<login>`` (``confirm``), the only
+subject the credential allows, with the anchor from that own record.
 
 Every ``RENEW_SEC`` (10 minutes) the reader refreshes the access token with
 the refresh token of the operator's ordinary Keycloak session and connects
@@ -50,7 +52,7 @@ from nats.aio.client import Client as NatsClient
 
 from mattermost_ai_agent_bus.natsbus import connect_reason, parse_ack
 
-from . import config, groups
+from . import config, groups, notices
 from .auth import Refused, Tokens
 from .fleet import Fleet
 from .stats_view import StatsBook
@@ -69,6 +71,7 @@ CREDENTIAL_SEC = 900.0     # a person's credential, when no record told its exp
 RECORD_LEEWAY_SEC = 60.0   # an own record's iat may lie this far ahead
 RECORD_SPAN_MAX_SEC = 1200.0   # exp at most 20 minutes after iat
 SEEN_MAX = 512             # deliveries remembered to drop a renewal's repeats
+CONFIRM_WAIT_SEC = 5.0     # "Seen": how long the route waits for the confirmed record
 
 
 class Ended(Exception):
@@ -235,6 +238,37 @@ class View:
         it came."""
         return self.fleet.notices(self.anchor())
 
+    async def confirm_notice(self, key: str, wait: float | None = None) -> str:
+        """The owner's "Seen" on one of their notices (RT-6.34): `unknown` when key is no
+        open notice of the operator's own anchor (another login's included: nothing is
+        sent), `unavailable` with no live connection, else the confirmation is published and
+        `confirmed` once the record came back confirmed on this login's own consumer, or
+        `sent` after `wait` seconds (CONFIRM_WAIT_SEC) without it (the login service
+        answers nothing)."""
+        wait = CONFIRM_WAIT_SEC if wait is None else wait
+        anchor = self.anchor()
+        if not self.fleet.notice_open(anchor, key):
+            return "unknown"
+        if self.reader is None or not await self.reader.confirm(key):
+            return "unavailable"
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + wait
+        wake = asyncio.Event()
+        self.wakes.add(wake)
+        try:
+            while self.fleet.notice_open(anchor, key):
+                left = deadline - loop.time()
+                if left <= 0:
+                    return "sent"
+                wake.clear()
+                try:
+                    await asyncio.wait_for(wake.wait(), left)
+                except asyncio.TimeoutError:
+                    pass
+            return "confirmed"
+        finally:
+            self.wakes.discard(wake)
+
     def agent_stats(self) -> list[dict[str, Any]]:
         """`/v1/agent-stats`: the per-agent rows of this session's STATS lines, only of
         the agents whose attestation names the operator's anchor as owner or trusted
@@ -277,6 +311,7 @@ class Conn(Protocol):
     def is_closed(self) -> bool: ...
 
     async def subscribe(self, subject: str, *args: Any, **kwargs: Any) -> Any: ...
+    async def publish(self, subject: str, payload: bytes = b"", *args: Any, **kwargs: Any) -> None: ...
     async def flush(self, *args: Any, **kwargs: Any) -> None: ...
     async def close(self) -> None: ...
 
@@ -302,6 +337,7 @@ class PersonReader:
         base = f"deliver.{PERSON}.{self.login}"
         self.deliver_presence = f"{base}.presence"
         self.deliver_stats = f"{base}.stats"
+        self.deliver_notices = f"{base}.notices"
         self.record_subject = f"{settings.presence_subject}.{PERSON}.{self.login}.v1"
         self.name: str | None = None            # from the login's own record
         self.anchor: str | None = None
@@ -314,6 +350,7 @@ class PersonReader:
         self._stopped = False
         self._presence = Dedupe()
         self._stats = Dedupe()
+        self._notices = Dedupe()
         self._started = time.time()
 
     # --- the seam: one connection with this login's key -------------------------
@@ -553,6 +590,32 @@ class PersonReader:
                 view.stats.on_delivery(msg.subject, msg.data, msg.reply,
                                        settings.stats_stream, consumer)
 
+        async def notice(msg: Any) -> None:
+            # the theft notices of the own anchor (RT-6.34), from the notices bucket
+            consumer = self._notices.take(msg.reply)
+            if consumer and view.fleet.on_notice(msg.subject, msg.data, msg.headers,
+                                                 msg.reply, consumer):
+                view.fire()
+
         await nc.subscribe(self.deliver_presence, cb=presence)
         await nc.subscribe(self.deliver_stats, cb=stats)
+        await nc.subscribe(self.deliver_notices, cb=notice)
         await nc.flush()
+
+    async def confirm(self, key: str) -> bool:
+        """Publish the owner's "Seen" on notice key (RT-6.34): ``{"v":1,"key":…}`` on
+        ``notice.confirm.<anchor>.<login>``, the anchor from the login's own record, never
+        from the browser; False with no live connection or no record yet."""
+        nc = self._nc
+        subject = notices.confirm_subject(self.anchor or "", self.login)
+        if (nc is None or nc.is_closed or subject is None
+                or not notices.KEY_RE.fullmatch(key)):
+            return False
+        try:
+            await nc.publish(subject, json.dumps({"v": 1, "key": key}).encode())
+            await nc.flush(timeout=2)
+        except Exception as exc:  # noqa: BLE001 - the connection went; the caller says so
+            log.warning("console: login %.10s…: the confirmation was not sent (%s)",
+                        self.login, connect_reason(exc))
+            return False
+        return True

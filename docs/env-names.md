@@ -696,6 +696,8 @@ list, so a name here is one the guard accepts in the code without a mapping.
 | `BUS_BRIDGE_SEEN` | a NATS bucket name, a constant |
 | `BUS_BRIDGE_RECORDS` | a NATS bucket name, a constant |
 | `BUS_DIRECTORY` | a NATS bucket name, a constant |
+| `BUS_NOTICES` | a NATS bucket name, a constant (the theft notices, RT-6.34) |
+| `KV_BUS_NOTICES` | that bucket's stream name, a constant |
 | `BRIDGE_KEYS` | the Python constant `_BRIDGE_KEYS` |
 | `BRIDGE_TTL_SEC` | a constant in `nats_port.py` |
 | `BRIDGE_USER_PUBLIC_NKEY` | a placeholder in `nats-server.example.conf` |

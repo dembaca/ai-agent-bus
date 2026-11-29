@@ -132,6 +132,9 @@ class Bridge:
                                          json.dumps(envelope).encode())
 
         self.sub = await self.rig.admin.subscribe("req.history.>", cb=answer)
+        # The port asks on another connection: until the PONG the server may not hold this
+        # subscription yet, and a request sent before it is lost (a 35 s wait in CI).
+        await self.rig.admin.flush()
         return self
 
     async def __aexit__(self, *exc: Any) -> None:

@@ -7,6 +7,83 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **A theft notice stays in the console until its owner confirms it** (#373,
+  RT-6.34, the ADR-015 addition of 2026-11-29; the owner's go on the design, ask
+  `n1:ai-agent-bus-dev:2198`; a blocker for the flip of plan B, #244). A copied
+  login key or session (the theft notice of #362) used to show in the console for
+  24 hours and then 24 hours as "expired, unconfirmed", dismissed per browser.
+  Now the login service keeps each notice in a key-value bucket of its own,
+  `BUS_NOTICES`, which only it writes (no session id, host key or network in it):
+  a copied notice stays "unconfirmed" until its owner presses **Seen** or 30 days
+  pass; a moved one is a report and lives a day without a confirmation; at most
+  64 per owner, open moved ones dropped before an open copied one, so a stream of
+  moves cannot push out the copy. In the console the notice shows on every page:
+  the Asks page lists it under its heading with **Seen**, every other page shows
+  a one-line banner that leads there, and the Asks number in the top bar counts
+  it. "Seen" is the console's one write to the bus: the console server
+  (`POST /v1/notices/confirm?id=`, the page's own Origin only, an open notice of
+  the operator's own anchor, else 404 and nothing sent) publishes
+  `{"v":1,"key":…}` on `notice.confirm.<anchor>.<login>`, the one subject the
+  person's credential now allows, at most 128 bytes (its payload limit: a larger
+  publish closes that login); the login service takes it on a NATS connection of
+  its own (`authd-notices`, as its JetStream user), checks the subject, the
+  owner's rate, the body and the record under that anchor alone, writes it
+  confirmed against the revision it read and answers nothing (a refusal is
+  counted and logged, one over the rate at most once a minute per owner). The
+  rate, the cap and that log hold per login service process. Each console login
+  reads its own anchor's records through a third consumer, so a notice seen in
+  one browser is gone in every browser of
+  that owner, on every console server and after a restart. The per-browser
+  dismiss and its `localStorage` are gone; the agents' terminal line and DM are
+  unchanged. No configured subject prefix may be `notice`. Notices still on
+  PRESENCE at the upgrade are not carried into the bucket: the console shows
+  only those noticed after it.
+  **New rights:** a person's credential publishes exactly
+  `notice.confirm.<anchor>.<login>` (an allow list in place of its `deny ">"`,
+  issued by the login service, no server setting); the login service's
+  JetStream user publishes `$JS.API.STREAM.CREATE.KV_BUS_NOTICES`,
+  `$JS.API.STREAM.INFO.KV_BUS_NOTICES`, `$JS.API.DIRECT.GET.KV_BUS_NOTICES.>`,
+  `$KV.BUS_NOTICES.>`, `$JS.API.CONSUMER.*.KV_BUS_NOTICES` and
+  `$JS.API.CONSUMER.*.KV_BUS_NOTICES.>`, and subscribes `notice.confirm.*.*`
+  beside `_INBOX.>` (`services/auth/nats-server.example.conf`).
+  **Before the release:** the NATS server grants the login service's JetStream
+  user these rights before the new login service starts. Without them the
+  service starts all the same and logs that the console's theft notices are off
+  (`theft notices for the console are off: <reason>; trying again`, at most
+  every five minutes); agents and people log in, the agents' notices on PRESENCE
+  go on, and the store comes up once the rights are granted (a server reload),
+  without a restart. A bucket whose age is not 30 days, or without discard new
+  or direct get, still stops the start. The login service and the console
+  server go on the same release: an older console server reads no notice from
+  the bucket, and an older login service keeps none. The login service now opens a third
+  connection, `authd-notices`, as its JetStream user, so a NATS server that
+  limits connections per user or account must allow one more; no new right is
+  needed.
+
+- **Gate 6 of the cutover checklist, PR 2c: another home's crown holder from the bridge's
+  signed crown record** (#244, RT-6.26 step 10, RT-6.38 step 11). With its command listener
+  on, the bridge signs a crown record per home it bridges (`GET /register/v1/crowns/<channel
+  id>`, `mm-agent-crown+jwt`, 120 s: the holder's NATS name and owner anchor, or nobody; 503
+  `not known yet` before it has read the claims), and its mandate record names the home
+  (`home_name`). Where records only hold, a mandate for another home's crown takes that
+  record's holder, read from `CB_RECORDS_URL` only and kept 30 s: only that name's posts over
+  NATS are mandated, after the session's own peer and owner check; no record, a refused or
+  stale one, a 503 or an empty holder mean no holder, and `bus_info` says which. The release
+  entry needs the line `Needs: bridge user with the crown consumer right of the example
+  config, wherever CB_BRIDGE_COMMANDS_LISTEN_ADDR is set.` (an Unreleased entry may not carry
+  a `Needs:` line).
+- **Gate 6 of the cutover checklist, PR 2b: the mandate from the signed record alone** (#244,
+  RT-6.26 step 10). In a home with plan B pieces 4 and 5 on, only the signed mandate record
+  counts: no pinned post is read (the `wait_for_events` row of the zero-Mattermost audit
+  loses its `pinned_posts` call), and without pinned signing keys there is no mandate. The
+  holder is the NATS name that holds the home's crown over NATS, so its posts over NATS are
+  marked `mandated`; a mandate for another home's crown mandates nothing until the bridge
+  signs crown records. While a session configured over NATS has not read the switches (its
+  bus not running or not synced yet, or the home's record gone stale) no mandate holds and
+  nothing is read, even with pieces 4 and 5 off: it fails closed until the switches are read,
+  then takes the old path if they are off. A plain Mattermost session changes nothing.
+  The test switch `CB_PLANB_TEST` stands in for the switch records only when it names both
+  pieces (#385).
 - **Gate 9 of the cutover checklist: the audit test of zero Mattermost calls**
   (#244, ADR-014 "every piece alike"). `mcp/tests/test_planb_gate9_audit.py` builds
   the fully switched session of the cutover - a real nats-server whose presence
@@ -104,7 +181,7 @@ before 0.5.0 are described in the git history.
   (`NatsPort.resolve`), as `get_channel` already did, instead of asking Mattermost: the
   home's id at the inbox's connect, and with it `wait_for_events`, `attach`, `get_file`,
   the hook API's pending, files and turn-end routes and the shell listener. Any other
-  name, or another team, is not found, without a Mattermost call. Inert with a bot, and
+  name, or a `team_name`, is not found, without a Mattermost call. Inert with a bot, and
   no session decides to run without one until plan B piece 14c-2c. The gate 9 audit's
   home-id rows are gone: those routes reach no Mattermost, the inbox's connect only the
   mandate's pinned posts.
@@ -187,6 +264,20 @@ before 0.5.0 are described in the git history.
   the session decides to run without a bot, with no Mattermost call (its post keeps no
   mark), instead of waiting up to 7 days on the console. Inert until piece 14c-2c flips
   the decision: with a bot nothing changes.
+- **The bridge's crown record: the lookup off the request's context, no races, 503 while
+  NATS is down** (#390, RT-6.38 step 11). A home's Mattermost channel id is looked up off
+  the request's context (5 s at most) and kept once resolved, so an aborted request no
+  longer leaves 30 s of 503 behind; concurrent first requests make one lookup and one log
+  line, and a success always ends the failure. While the bridge's NATS connection is down,
+  and after a reconnect until its claims reader is caught up again, its crown records
+  answer 503 `not known yet` instead of the last holder or nobody. The request scaffold
+  takes the bus's name rule (`[A-Za-z0-9][A-Za-z0-9_-]{0,127}`), so an agent with an
+  upper-case or long name gets its answers: its permission DMs come from the bridge bot,
+  and its header line, which needs a bot of its own such a name never has, is refused
+  with an answer that says so instead of "try again". The
+  claims' error without the `bridge_crown` right is logged at most once a minute, from
+  the first one, and a start without that right is tested against a real NATS server.
+
 - **The console's login no longer lowers the approver flag at every renewal** (#244,
   RT-6.42 step 3). The console's Keycloak client writes group claims as full paths
   (`/BGL_AGENT_APPROVERS`), `CB_AUTH_APPROVER_GROUP` names the short name, and the
