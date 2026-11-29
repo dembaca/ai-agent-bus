@@ -166,6 +166,14 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **The console's login no longer lowers the approver flag at every renewal** (#244,
+  RT-6.42 step 3). The console's Keycloak client writes group claims as full paths
+  (`/BGL_AGENT_APPROVERS`), `CB_AUTH_APPROVER_GROUP` names the short name, and the
+  login service compared them exactly: every console renewal wrote the person's account
+  record with `approver: false`, and their answers in Mattermost arrived `not_approver`.
+  Now a top-level group matches with or without its leading `/` on either side; a
+  subgroup's path `/parent/X` matches only itself, and nothing else loosens (no case
+  folding, no trimming, no prefix match). The operator groups still compare exactly.
 - The bridge no longer drops replies and reactions on a NATS post whose copy is a
   Mattermost reply (lab: `create_post.root_id: Invalid RootId`, `save_reaction.invalid`).
   A reply to such a copy joins the copy's thread, since Mattermost refuses a reply as a
