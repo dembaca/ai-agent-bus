@@ -416,34 +416,21 @@ def kill_host_processes(state_dir: Path) -> None:
 # RT-6.18 step 15), so the tests that drive corral's preStart through it, and the turn-end
 # banner from the host's release.env, cannot pass. They go with the hooks, the installer and
 # the release check in the next step (the shell); until then they are skipped, by name.
-HOST_SIDE_GONE = {
-    "test_attestation.py": {"test_corral_hands_it_to_the_host_process_which_checks_it_and_writes_nothing"},
-    "test_host_hardening.py": {"test_hooks_run_no_command_from_the_workdir"},
-    "test_keyless_session.py": "*",
-    "test_planb_piece14_hooks.py": {
-        "test_until_14c_every_channel_listed_registers_in_prestart_as_before",
-        "test_every_channel_listed_starts_the_host_without_a_bot",
-        "test_a_channel_not_listed_registers_in_prestart_as_before",
-        "test_a_deferred_session_takes_its_trusted_humans_as_configured",
-        "test_a_failed_unregister_leaves_the_token_for_the_sweep"},
-    "test_release_check.py": {"test_the_turn_end_banner_names_a_newer_release_once",
-                              "test_an_older_newest_names_the_check_and_no_install"},
-    "test_session_lifecycle.py": {
-        "test_project_channel_registers_and_contributes_no_secret", "test_register_always_without_project_channel",
-        "test_trusted_humans_come_from_the_host_list_only", "test_a_home_over_nats_keeps_the_hooks_lookup_and_ids",
-        "test_no_list_no_trusted_human", "test_registration_says_whom_the_agent_answers_to",
-        "test_an_unbound_bot_is_warned_about", "test_autonomous_agent", "test_channel_push_reaches_the_sandbox",
-        "test_stats_channel_reaches_the_sandbox", "test_agent_note_names_humans_without_mentioning_them",
-        "test_agent_note_names_guest_channels_with_a_tilde", "test_the_registrar_prefix_reaches_the_sandbox"},
-}
+
+# The installer and the release check are 14d step 4b's: their tests drive
+# `adapters/corral/`, which step 4a removes, so they are skipped until 4b deletes
+# them with the installer (RT-6.28 to RT-6.32 leave the spec there).
+STEP_4B_GONE = frozenset({
+    "test_host_install.py", "test_host_install_release.py", "test_host_hardening.py",
+    "test_release_check.py", "test_release_signers.py", "test_keyless_session.py",
+})
 
 
 def pytest_collection_modifyitems(config, items):
     import pytest
 
-    skip = pytest.mark.skip(reason="the host process is gone (plan B piece 14d step 3); "
-                                   "these go with corral's hooks in the next step")
+    skip = pytest.mark.skip(reason="drives the corral hooks plan B piece 14d step 4a removed; "
+                                   "the installer, the release check and these tests go in step 4b")
     for item in items:
-        names = HOST_SIDE_GONE.get(item.path.name)
-        if names == "*" or (names and item.originalname in names):
+        if item.path.name in STEP_4B_GONE:
             item.add_marker(skip)
