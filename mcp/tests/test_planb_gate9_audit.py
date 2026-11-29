@@ -924,15 +924,15 @@ async def _(a: Audit) -> None:
 
 @row("hook_files")
 async def _(a: Audit) -> None:
-    """The route serves without a token (#342); the upload's channel check still resolves
-    the watched channels over Mattermost (gate 6's home-name site)."""
+    """The route serves without a token (#342), and since gate 6's PR 2a (#371) the upload's
+    channel check takes the home's id from the channel record, so the upload goes through."""
     r = await a.call(
         "POST",
         "/v1/files",
         query={"name": "note.txt", "channel": HOME},
         raw=b"the audit",
     )
-    assert r.status_code == 502
+    assert r.status_code == 200 and r.json()["file_id"] == FILE_ID, r.text
 
 
 @row("hook_turn_end")
@@ -1050,51 +1050,16 @@ async def _(a: Audit) -> None:
 # the gate or piece that removes them. A landing gate fails exactly its rows (the attempts
 # differ), a new site fails its row at once, and the positive checks run in every row.
 # #342 took the users/me reads, the BYE (over NATS, ownpost.bye) and the hook API's serving
-# off the list, #350 (gate 7) the STATS reads, gate 6 PR 2b the mandate's pinned posts (records
-# only: the signed record alone, RT-6.26 step 10); the home's channel-id resolution remains.
-_HOME_ID = (
-    "gate 6: the home's own channel id still resolves over Mattermost - "
-    "watched_channel_ids' get_channel_id of the home (homes.py:27)"
-)
-
+# off the list, #350 (gate 7) the STATS reads, gate 6's PR 2a (#371) the home's channel-id
+# resolution and gate 6 PR 2b the mandate's pinned posts (records only: the signed record
+# alone, RT-6.26 step 10); a file id no seen post named remains.
 KNOWN: dict[str, tuple[str, tuple[str, ...]]] = {
     # tools
-    "attach": (_HOME_ID, ("get_channel_id",)),
-    "get_file": (_HOME_ID, ("get_channel_id",)),
     "get_file_unknown_id": (
         "gate 3: a file id no seen post named still takes today's "
         "Mattermost path (files.py:102-105 -> the adapter's file_info; "
         "without a bot the error escapes the tool's refusal handling)",
         ("file_info",),
-    ),
-    "wait_for_events": (
-        "gate 6: the inbox's connect still reaches Mattermost for the home's channel "
-        "id (homes.py:27); the mandate's pinned posts are gone (gate 6 PR 2b: records "
-        "only, RT-6.26 step 10), the gate-5 backfill reads too (#342: the unread rows "
-        "come from NATS)",
-        ("get_channel_id",),
-    ),
-    # the hook API (served without a token since #342)
-    "hook_pending": (
-        "gate 6: the route serves, and the unread counts still resolve the watched "
-        "channels over Mattermost (homes.py:27)",
-        ("get_channel_id",),
-    ),
-    "hook_files": (
-        "gate 6: the route serves, and the upload's channel check still resolves "
-        "the watched channels over Mattermost (homes.py:27)",
-        ("get_channel_id",),
-    ),
-    "hook_turn_end": (
-        "gate 6: the route serves, and the turn's posts still resolve the watched "
-        "channels over Mattermost (homes.py:27)",
-        ("get_channel_id",),
-    ),
-    # the shell clients
-    "shell_listen": (
-        "gate 6: the listen window's pending count resolves the watched channels "
-        "over Mattermost through the served route (homes.py:27)",
-        ("get_channel_id",),
     ),
 }
 
