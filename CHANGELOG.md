@@ -98,6 +98,20 @@ before 0.5.0 are described in the git history.
 
 ### Changed
 
+- **Plan B piece 14c-2c, the flip: a fully switched session registers no bot** (#244,
+  RT-6.18 step 13, RT-6.10 step 8, RT-6.6 step 13, RT-6.38 step 10). The constants that
+  kept every session registering for the crown, `nobot.CROWN_NEEDS_BOT` with its reason
+  and `CB_CROWN_NEEDS_BOT` in `bin/mm-agent-lib.sh`, are deleted in one commit, with
+  `nobot.decide`'s early return. A session whose home, guest channels, lobby and stats
+  channel all run over NATS with every plan B piece on now runs without a Mattermost
+  bot: its identity and crown are its NATS name, under corral the start hook defers it
+  to the host process's decision. With any channel or piece off: registers as before.
+  The owner's yes is the cutover decision of 2026-11-28 (ask `7htqausiwbbxmjiqmte97f7oic`).
+  On the cutover day: a new NATS name at every start, the state carried by the tie; no
+  bot name in the sandbox; the login approval at this machine only. `get_me`'s text says
+  it answers the NATS name without a bot. The corral adapter doc names the `CB_NATS_*`
+  and `CB_LOGIN_*` settings the sandbox needs.
+
 - **A resumed session states its model, task and branch again; the console shows version
   and context** (#352, RT-6.37 step 6). The MCP server keeps what the last `announce`
   stated in the session's `last-<key>.env` and states it in its presence from its next

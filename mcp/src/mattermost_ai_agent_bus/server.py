@@ -1886,9 +1886,9 @@ async def _foreign_coordinator(client: ChatPort, me: str) -> str:
 
 @tool()
 async def get_me(raw: bool = False) -> str:
-    """Return the current bot user: id and username (raw=true: users/me as is)."""
-    # Without a Mattermost bot (plan B piece 14c-2a): the NATS name and the name it is mentioned
-    # by (identity.self_me); raw needs the bot. The text the model reads is unchanged until 14c-2c.
+    """Return this session's id and username, without a bot its NATS name (raw=true: users/me)."""
+    # Without a Mattermost bot (plan B piece 14c-2a, switched on by 14c-2c): the NATS name and the
+    # name it is mentioned by (identity.self_me); raw needs the bot.
     client = _get_client()
     me = await (client.get_me() if raw else identity.self_me(client))
     return _out("get_me", me.json() if raw else {"id": me.id, "username": me.username})
