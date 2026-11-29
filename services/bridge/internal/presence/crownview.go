@@ -17,10 +17,18 @@ const CrownWindow = 90 * time.Second
 // lookup must not cost a Mattermost call per request.
 const ResolveRetry = 30 * time.Second
 
+// ResolveTimeout bounds one channel id lookup. It runs off the request's
+// context: a client that aborts its request must not leave a failure behind.
+const ResolveTimeout = 5 * time.Second
+
 // ErrClaimsUnread: the bridge cannot say who holds the crown yet (neither one
 // nor none): the crown claims or the memberships were not read to their end
 // since the start, or the snapshot has no server time.
 var ErrClaimsUnread = errors.New("the crown claims are not read yet")
+
+// ErrNATSDown: the bridge's NATS connection is not connected, so its view of
+// the claims and the presences may be stale (neither one nor none).
+var ErrNATSDown = errors.New("the bridge's NATS connection is down")
 
 // ErrHomeUnresolved: a home's channel id could not be resolved, so whether the
 // channel is that home is not known yet.
@@ -37,60 +45,88 @@ type Crown struct {
 // CrownView is the crown of each home the bridge bridges over NATS (RT-6.38
 // step 2), for the signed crown record (RT-6.26): computed at each call from
 // the claims, the presences and the memberships the bridge reads on NATS,
-// never from Mattermost. Only the homes' channel ids come from ChannelID (the
-// bridge resolves each once; a failed lookup is asked again after
-// ResolveRetry and logged once until it succeeds).
+// never from Mattermost. Only the homes' channel ids come from ChannelID: the
+// bridge resolves each once and keeps it; one lookup at a time per home, off
+// the request's context, and a failed one is asked again only after
+// ResolveRetry and logged once until it succeeds (RT-6.38 step 11).
 type CrownView struct {
 	Homes     []string
 	Claims    *Claims
 	Presence  *Snapshot
 	ChannelID func(ctx context.Context, home string) (string, error)
+	// Connected says whether the bridge's NATS connection is up. While it is
+	// down, and while it is nil (no connection wired), every home's record is
+	// not known (503): the view fails closed.
+	Connected func() bool
 	Log       *slog.Logger // nil: slog.Default()
 	// Clock is the local clock for ResolveRetry; nil is time.Now.
 	Clock func() time.Time
 
 	mu     sync.Mutex
-	failed map[string]time.Time // home -> when its lookup last failed
+	ids    map[string]string    // home -> its resolved channel id
+	tried  map[string]time.Time // home -> when its lookup began (in flight) or last failed
+	logged map[string]bool      // home -> its failure was logged since the last success
 }
 
-func (v *CrownView) resolve(ctx context.Context, home string) (string, bool) {
-	now := time.Now
+func (v *CrownView) now() time.Time {
 	if v.Clock != nil {
-		now = v.Clock
+		return v.Clock()
 	}
+	return time.Now()
+}
+
+// resolve is home's channel id, false while it is not known. The retry window
+// is reserved before the call, so concurrent requests make one Mattermost call
+// and one log line; they answer 503 meanwhile.
+func (v *CrownView) resolve(ctx context.Context, home string) (string, bool) {
 	v.mu.Lock()
-	at, had := v.failed[home]
+	if id, ok := v.ids[home]; ok {
+		v.mu.Unlock()
+		return id, true
+	}
+	if at, ok := v.tried[home]; ok && v.now().Sub(at) < ResolveRetry {
+		v.mu.Unlock()
+		return "", false
+	}
+	if v.tried == nil {
+		v.tried, v.ids, v.logged = map[string]time.Time{}, map[string]string{}, map[string]bool{}
+	}
+	v.tried[home] = v.now()
 	v.mu.Unlock()
-	if had && now().Sub(at) < ResolveRetry {
-		return "", false
-	}
-	id, err := v.ChannelID(ctx, home)
+
+	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ResolveTimeout)
+	id, err := v.ChannelID(lctx, home)
+	cancel()
+
 	v.mu.Lock()
-	defer v.mu.Unlock()
-	if err != nil {
-		if v.failed == nil {
-			v.failed = map[string]time.Time{}
-		}
-		if !had {
-			log := v.Log
-			if log == nil {
-				log = slog.Default()
-			}
-			log.Error("crown records: the home's channel id cannot be resolved; its record answers 503 until it is",
-				"home", home, "error", err)
-		}
-		v.failed[home] = now()
-		return "", false
+	if err == nil {
+		v.ids[home] = id
+		delete(v.tried, home)
+		delete(v.logged, home)
+		v.mu.Unlock()
+		return id, true
 	}
-	if had {
-		delete(v.failed, home)
+	// any error is a failure with its retry window: the lookup's context is
+	// detached, so the caller's cancel never reaches it
+	v.tried[home] = v.now()
+	first := !v.logged[home]
+	v.logged[home] = true
+	v.mu.Unlock()
+	if first {
+		log := v.Log
+		if log == nil {
+			log = slog.Default()
+		}
+		log.Error("crown records: the home's channel id cannot be resolved; its record answers 503 until it is",
+			"home", home, "error", err)
 	}
-	return id, true
+	return "", false
 }
 
 // Of is the crown of the home whose Mattermost channel id is channelID; ok
 // false when it is no home of the bridge. ErrClaimsUnread before the claims
-// and the memberships were read; ErrHomeUnresolved when no home matches and
+// and the memberships were read; ErrNATSDown while the NATS connection is
+// down or not wired; ErrHomeUnresolved when no home matches and
 // a home's id is not resolved.
 func (v *CrownView) Of(ctx context.Context, channelID string) (Crown, bool, error) {
 	unresolved := false
@@ -102,6 +138,9 @@ func (v *CrownView) Of(ctx context.Context, channelID string) (Crown, bool, erro
 		}
 		if id != channelID {
 			continue
+		}
+		if v.Connected == nil || !v.Connected() {
+			return Crown{}, false, ErrNATSDown
 		}
 		if v.Claims == nil || !v.Claims.Read() || v.Presence == nil ||
 			!v.Presence.MembersRead() || v.Presence.ServerNow().IsZero() {

@@ -11,8 +11,8 @@ import (
 )
 
 // errNotYet is a record the bridge cannot say yet (503): the crown claims or
-// the memberships are not read to their end since the start, or a home's
-// channel id is not resolved.
+// the memberships are not read to their end since the start, the bridge's
+// NATS connection is down, or a home's channel id is not resolved.
 var errNotYet = errors.New("not known yet")
 
 // CrownSource is the bridge's view of the crowns of the homes it bridges over
@@ -28,7 +28,7 @@ func (s *Server) SetCrowns(c CrownSource) { s.crowns = c }
 // handleCrown publishes who holds a bridged home's crown by the claims as a
 // signed record, signed fresh for each request from the current view: 404
 // for a channel the bridge does not bridge over NATS, 503 before the claims
-// were read.
+// were read and while NATS is down.
 func (s *Server) handleCrown(w http.ResponseWriter, r *http.Request) {
 	s.record(w, r, s.crownRate, func(id string) (string, error) { return s.CrownRecord(r.Context(), id) },
 		core.ErrNoCrown, "no crown record", "sign crown record")
@@ -44,7 +44,8 @@ func (s *Server) CrownRecord(ctx context.Context, id string) (string, error) {
 	}
 	c, ok, err := s.crowns.Of(ctx, id)
 	switch {
-	case errors.Is(err, presence.ErrClaimsUnread), errors.Is(err, presence.ErrHomeUnresolved):
+	case errors.Is(err, presence.ErrClaimsUnread), errors.Is(err, presence.ErrNATSDown),
+		errors.Is(err, presence.ErrHomeUnresolved):
 		return "", errNotYet
 	case err != nil:
 		return "", err

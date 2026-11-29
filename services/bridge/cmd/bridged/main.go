@@ -104,6 +104,7 @@ func run(log *slog.Logger) error {
 	// the agents' own bots.
 	// The crown claims (crowns.go): one view for piece 9 and the crown records.
 	claims := &presence.Claims{}
+	unreadOnDisconnect(nc, claims)
 	p9 := newPiece9(cfg, log, client, bots, snapshot, planb, claims)
 	// The request scaffold (ADR-014 phase 5): requests on <req>.<kind>.<agent>
 	// get this phase's "not built" answer on deliver.<agent>.req.<request id>
@@ -329,8 +330,8 @@ func run(log *slog.Logger) error {
 		for _, home := range cfg.Homes {
 			ids[home] = channelOnce(cfg.MMTeam, home, client)
 		}
-		cmds.SetCrowns(&presence.CrownView{Homes: cfg.Homes, Claims: claims, Presence: snapshot, Log: log,
-			ChannelID: func(ctx context.Context, home string) (string, error) { return ids[home](ctx) }})
+		cmds.SetCrowns(crownView(cfg.Homes, claims, snapshot, nc, log,
+			func(ctx context.Context, home string) (string, error) { return ids[home](ctx) }))
 		cmds.Reads(mux)
 		log.Info("bridge: slash commands on", "addr", cfg.CommandsListen, "kid", att.Kid(),
 			"mode", len(cfg.ModeCommandTokens) > 0, "mandate", len(cfg.MandateCommandTokens) > 0,
