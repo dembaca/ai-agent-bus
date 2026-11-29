@@ -139,6 +139,96 @@ def test_a_reader_neither_asked_nor_trusted_gets_the_title_only() -> None:
     assert "card" not in {r["id"]: r for r in f.asks("dembaca")}[mm(2)]
 
 
+# --- asks over NATS (plan B piece 6, #380): listed by their NATS post id, the same rule ----
+
+NATS_A, NATS_B = "n1:dev:2105", "n1:ops:7"
+
+
+def _both_fleet(id_a: str, id_b: str) -> Fleet:
+    """_card_fleet's two asks under the given ids: A's in its home dev, B's in its home ops."""
+    rec_a = encode_ask_record([OpenAsk(id_a, "approval", "dembaca", "Merge?", int(NOW) - 60,
+                                       answered=True, **CARD)], int(NOW), home="dev")
+    rec_b = encode_ask_record([OpenAsk(id_b, "question", "eve", "Which way?", int(NOW) - 30,
+                                       context="eve's context", answers=("A", "B", "C"))],
+                              int(NOW), home="ops")
+    return fleet_with((A, "dev", rec_a, NOW), (B, "ops", rec_b, NOW))
+
+
+def test_an_ask_over_nats_is_listed_by_its_nats_id_under_the_mattermost_asks_rule() -> None:
+    """RT-6.43 step 6, #380: an ask over NATS is a row like a Mattermost ask, keyed by its
+    NATS post id (`id` and `thread_id`); for every reader — the asked owner, a trusted
+    person, a stranger, an asked human the agent does not name, no anchor yet — the row is
+    exactly the one the same ask over Mattermost gives, the card included or left out alike."""
+    def without_ids(rows: list[dict]) -> list[dict]:
+        return [{k: v for k, v in r.items() if k not in ("id", "thread_id")} for r in rows]
+
+    for reader in ("dembaca", "carol~x", "mallory", "eve", None):
+        over_nats = _both_fleet(NATS_A, NATS_B).asks(reader)
+        assert {r["id"] for r in over_nats} == {NATS_A, NATS_B}, reader
+        assert all(r["thread_id"] == r["id"] for r in over_nats)
+        assert without_ids(over_nats) == without_ids(_both_fleet(mm(1), mm(2)).asks(reader)), reader
+
+
+def test_an_own_agents_nats_ask_is_shown_another_owners_card_is_not() -> None:
+    """#201, #283, the owner's decision of 2026-11-28 (ADR-015), for an ask over NATS: the
+    operator's own agent's ask is "for me" with its card; another owner's agent's ask keeps
+    its card from the operator (title only, as a Mattermost ask's), and a stranger reads no
+    card at all. The rows carry nothing of the record's `more`."""
+    f = _both_fleet(NATS_A, NATS_B)
+    mine = {r["id"]: r for r in f.asks("dembaca")}
+    assert mine[NATS_A]["for_me"] is True and mine[NATS_A]["card"]["decision"] == "Merge PR 118 into main"
+    assert mine[NATS_B]["may_answer"] is False and "card" not in mine[NATS_B]
+    assert "eve's context" not in json.dumps(list(mine.values()))
+    stranger = f.asks("mallory")
+    assert [r["need"] for r in stranger] == ["Merge?", "Which way?"]
+    assert not any("card" in r for r in stranger)
+    out = json.dumps(stranger)
+    assert not any(w in out for w in SECRET_WORDS + ("eve's context",)) and '"more"' not in out
+
+
+@pytest.mark.parametrize("bad", [
+    {"context": "a\x07b"},              # a control character
+    {"where": "two\nlines"},            # a line break where one line is allowed
+    {"decision": "d" * 401},            # past its bound
+    {"answers": ["go"]},                # fewer than two answers
+    {"answers": ["go", "no-go"], "chosen": "maybe"},  # chosen none of them
+    {"context": 5},                     # off its type
+    {"title": "t" * 201},               # a title past its bound
+    {"mm": "n1:ops:5"},                 # a NATS post of another channel than the record's
+    {"mm": "n1:@dm:5"},                 # a direct message is no ask
+])
+def test_a_nats_ask_with_a_malformed_card_or_id_drops_its_record_without_a_crash(bad, caplog) -> None:
+    """RT-6.43 step 6, #380: the strict decoder drops a record whose NATS ask breaks a rule,
+    whole, with a warning that carries none of it and the counter up; the other agents'
+    asks stay, and nothing raises."""
+    good = encode_ask_record([OpenAsk(NATS_B, "approval", "carol~x", "Fine?", int(NOW) - 10)],
+                             int(NOW), home="ops")
+    f = fleet_with((B, "ops", good, NOW))
+    dropped: list[int] = []
+    f.count = lambda: dropped.append(1)
+    obj = json.loads(encode_ask_record([OpenAsk(NATS_A, "approval", "dembaca", "Merge?",
+                                                int(NOW) - 60)], int(NOW), home="dev"))
+    obj["asks"][0].update(bad)
+    with caplog.at_level(logging.WARNING):
+        assert not f.on_delivery(f"presence.ask.dev.{A}", json.dumps(obj).encode(),
+                                 ack("PRESENCE", "console", 50, NOW), "PRESENCE", "console")
+    assert dropped == [1]
+    assert [r["id"] for r in f.asks("dembaca")] == [NATS_B]
+    assert "Merge?" not in caplog.text and "a\x07b" not in caplog.text
+
+
+def test_a_nats_asks_text_stays_plain_text() -> None:
+    """Input from the stream is data (#380): a NATS ask's title and card that look like markup
+    are handed on as the text they are, control and direction characters stripped; the web
+    shows them as text (Asks.test.tsx)."""
+    rec = encode_ask_record([OpenAsk(NATS_A, "approval", "dembaca", "<img src=x onerror=alert(1)>‮",
+                                     int(NOW) - 60, context="<script>alert(1)</script>")],
+                            int(NOW), home="dev")
+    (row,) = fleet_with((A, "dev", rec, NOW)).asks("dembaca")
+    assert row["need"] == "<img src=x onerror=alert(1)>"
+    assert row["card"]["context"] == "<script>alert(1)</script>"
+
+
 def test_the_card_reaches_no_other_read() -> None:
     """The card is on /v1/asks alone: the cards and the groups with the glance
     carry no card part for anyone, even for the asked human (the event stream sends cards,
