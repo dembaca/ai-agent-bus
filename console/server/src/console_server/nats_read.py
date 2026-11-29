@@ -48,7 +48,7 @@ from urllib.parse import urlsplit
 import nkeys  # type: ignore[import-untyped]
 from nats.aio.client import Client as NatsClient
 
-from mattermost_ai_agent_bus.natsbus import connect_reason, parse_ack
+from mattermost_ai_agent_bus.natsbus import NO_OWNER, connect_reason, parse_ack
 
 from . import config, goals, groups
 from .auth import Refused, Tokens
@@ -277,11 +277,15 @@ class View:
             allowed = groups.scope_agents(s, own, trusted)
             scope_homes[s] = (None if allowed is None
                               else {h for a in allowed if (h := self.fleet.home_of(a))})
-        owners = {c["name"]: c["for"] for c in self.fleet.cards(anchor)}
+        owners = {}
+        for agent in self.fleet.agents():
+            token, owner = self.fleet.owner_of(agent)
+            if token != NO_OWNER:
+                owners[agent] = (token, owner)
         return goals.answer(self.goal_book, visible=set(self.fleet.channels()),
                             scope_homes=scope_homes, by=by, scope=scope, anchor=anchor,
                             owners=owners, name=self.fleet.shown_name,
-                            now=self.fleet.server_now)
+                            now=self.fleet.server_now, reading=self.bus()["state"])
 
     def bus(self) -> dict[str, Any]:
         """What the browser sees of this session's reading (``/v1/me``)."""

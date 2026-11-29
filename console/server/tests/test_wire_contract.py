@@ -318,6 +318,7 @@ def goals_of(fleet) -> dict:
         "goals.dev.v1", json.dumps(record).encode(),
         f"$JS.ACK.GOALS.{consumer}.1.1.1.{int(1763980680 * 1e9)}.0", consumer)
     v.anchor = lambda: "dembaca"  # type: ignore[method-assign]
+    v.bus = lambda: {"state": "reading"}  # type: ignore[method-assign]
     return v.goals("home", "mine")
 
 

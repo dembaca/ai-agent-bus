@@ -99,7 +99,8 @@
 .goal-trend { display: flex; align-items: flex-end; gap: 3px; height: 44px; margin-top: 6px; }
 .goal-trend__bar { flex: 1; background: var(--idle-bg); border-radius: 1px; min-width: 2px; max-width: 24px; }
 .goal-trend__bar--last { background: var(--done); }
-.goal-trend__bar--na { background: none; border-bottom: 1px dashed var(--muted); }
+/* n/a: a full-height dashed outline, never a short bar that reads as 0 % */
+.goal-trend__bar--na { background: none; border: 1px dashed var(--line); box-sizing: border-box; }
 
 .goal-finished { display: flex; flex-direction: column; gap: 14px; }
 .goal-finished__head {

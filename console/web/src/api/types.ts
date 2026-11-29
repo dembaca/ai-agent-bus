@@ -458,8 +458,10 @@ export interface Goal {
   id: string
   home: string
   repo: string | null
-  /** The owner of the agent that wrote the record, as attested; null when unknown. */
+  /** The attested owner of the agent that wrote the newest record: its name, null when unknown. */
   owner: string | null
+  /** That owner's anchor (subject form): what the Owner grouping keys by. */
+  ownerKey: string | null
   title: string
   state: GoalState
   start: string | null

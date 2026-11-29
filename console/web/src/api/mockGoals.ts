@@ -8,7 +8,7 @@ import type { Goal, GoalBy, GoalGroup, GoalPoint, GoalStep, GoalsAnswer, Scope, 
 const minute = 60_000
 const hour = 60 * minute
 
-type Raw = Omit<Goal, "key" | "estimate" | "trend" | "writtenAt" | "stale" | "pace"> & {
+type Raw = Omit<Goal, "key" | "ownerKey" | "estimate" | "trend" | "writtenAt" | "stale" | "pace"> & {
   estimate: { percent: number; end: string | null; agoMin: number } | null
   trend: [number, number | null, string | null][]   // hours ago, percent, end
   writtenAgoMin: number
@@ -96,6 +96,7 @@ function goalOf(r: Raw, at: number): Goal {
   return {
     ...rest,
     key: `${r.home}/${r.id}`,
+    ownerKey: r.owner,
     estimate: estimate === null ? null : {
       percent: estimate.percent, end: estimate.end, by: r.writtenBy, byName: r.writtenByName, at: estAt as number,
     },
@@ -109,7 +110,7 @@ function goalOf(r: Raw, at: number): Goal {
 function keyOf(g: Goal, by: GoalBy): [string, string] {
   if (by === "home") return [g.home, g.home]
   if (by === "repo") return [g.repo ?? "", g.repo ?? "no repo"]
-  if (by === "owner") return [g.owner ?? "", g.owner ?? "no owner"]
+  if (by === "owner") return [g.ownerKey ?? "", g.owner ?? "no owner"]
   return ["all", "All goals"]
 }
 

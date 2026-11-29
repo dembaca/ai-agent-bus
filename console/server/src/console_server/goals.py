@@ -1,21 +1,26 @@
 """The Progress page's goals (#326, RT-6.43 step 13): the goal records of the homes the
 operator may see, as the coordinators estimate them, with their history for the trend.
 
-A home's goal record lies on ``<goals>.<home>.v1`` in the stream ``GOALS`` (the bridge is
+A home's goal record lies on ``goals.<home>.v1`` in the stream ``GOALS`` (the bridge is
 its only writer, the record of #364): ``{"v":1,"home","by","at","goals":[…]}``, each goal
 ``{"id","title","repo"?,"state","start"?,"estimate"?,"steps":[…]}``. The newest record of
 a home is its state, the older ones are the trend. The records reach a session only through
 that login's own goals consumer, on ``deliver.person.<login>.goals``; the console reads them
-with a strict decoder (a record outside the bridge's bounds is dropped whole) and computes
-no number of its own: percent and end are the coordinator's estimate, and a goal without
-one says n/a, never 0.
+with a strict decoder (a record outside the bridge's bounds is dropped whole). Percent and
+end are the coordinator's estimate, never the console's: a goal without one says n/a, never
+0. The only numbers the console makes are counts of what the records state — the steps
+that wait on the operator, and the pace, the steps stated as done over the last day.
 
-Who sees a goal: the homes this login's presence consumer delivers, the same channels the
-login service grants the person (members of the home, public homes and the channels of
-agents that trust the person; ``Fleet.channels``). A record of any other home is not shown,
-whatever a consumer delivered. The scopes are the agents list's (``groups.scope_agents``):
-"mine" the homes of the operator's own agents, "trusting" those of the agents that name the
-operator as owner or trusted, "everyone" every home in view.
+Who sees a goal: the homes this login's presence consumer delivers a membership of in the
+last 24 h, the same channels the login service grants the person for presence (members of
+the home, public homes and the homes and guest channels of agents that trust the person;
+``Fleet.channels``). A record of any other home is not shown, whatever a consumer delivered.
+The scopes are the agents list's (``groups.scope_agents``): "mine" the homes of the
+operator's own agents, "trusting" those of the agents that name the operator as owner or
+trusted, "everyone" every home in view.
+
+The stream (``GOALS``) and the subject prefix (``goals``) are fixed for now, the login
+service's and the bridge's defaults.
 """
 from __future__ import annotations
 
@@ -25,6 +30,7 @@ import re
 import unicodedata
 from collections import deque
 from collections.abc import Callable, Collection, Mapping
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 from urllib.parse import urlsplit
@@ -34,13 +40,14 @@ from mattermost_ai_agent_bus.natsbus import NO_OWNER, owner_token, parse_ack
 log = logging.getLogger("console.goals")
 
 GOALS_STREAM = "GOALS"
+GOALS_PREFIX = "goals"
 BY = ("home", "repo", "owner", "none")
 GOAL_STATES = ("proposed", "active", "done", "dropped")
 STEP_STATES = ("open", "in-progress", "in-check", "waits-human", "done")
 FINISHED = ("done", "dropped")
 STALE_SEC = 2 * 3600.0      # an estimate older than two hours shows as stale
 PACE_SEC = 24 * 3600.0      # the pace counts the steps done over the last day
-HISTORY_MAX = 200           # records kept per home (one an hour: over a week)
+HISTORY_MAX = 200           # updates kept per home (one an hour: over a week)
 TREND_MAX = 48              # points of a goal's trend
 HOMES_MAX = 500
 
@@ -58,6 +65,7 @@ WEIGHT_MAX = 10
 _ID_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}/[A-Za-z0-9._-]{1,99}")
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_TIME_RE = re.compile(r"\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d{1,9})?([Zz]|[+-]\d{2}:\d{2})")
 _HOME_RE = re.compile(r"[^.*>\s]{1,64}")   # one subject token
 _BIDI = set(range(0x202A, 0x202F)) | set(range(0x2066, 0x206A))
 
@@ -94,15 +102,31 @@ def _printable(s: str) -> bool:
     return not any(unicodedata.category(c) == "Cc" or ord(c) in _BIDI for c in s)
 
 
-def _text(value: Any, where: str, most: int = TEXT_MAX, empty: bool = False) -> str:
-    if not isinstance(value, str) or (not value and not empty) or len(value) > most \
+def _str(obj: dict[str, Any], key: str, where: str) -> str:
+    """An optional string: absent is "", present must be a string (as Go's decoder)."""
+    if key not in obj:
+        return ""
+    if not isinstance(obj[key], str):
+        raise Refused(f"{where}: {key} is no string")
+    return obj[key]
+
+
+def _text(value: Any, where: str) -> str:
+    """A title or a name: one printable line, not blank, at most 200 characters."""
+    if not isinstance(value, str) or not value.strip() or len(value) > TEXT_MAX \
             or not _printable(value):
-        raise Refused(f"{where} is no text of at most {most} printable characters")
+        raise Refused(f"{where} is no line of 1 to {TEXT_MAX} printable characters")
     return value
 
 
-def _day(value: Any, where: str) -> str:
-    if not isinstance(value, str) or not _DATE_RE.fullmatch(value):
+def _who(value: str, where: str) -> str:
+    if len(value.encode()) > WHO_MAX or not _printable(value):
+        raise Refused(f"{where} is no name of at most {WHO_MAX} printable bytes")
+    return value
+
+
+def _day(value: str, where: str) -> str:
+    if not _DATE_RE.fullmatch(value):
         raise Refused(f"{where} is no YYYY-MM-DD date")
     try:
         date.fromisoformat(value)
@@ -111,32 +135,42 @@ def _day(value: Any, where: str) -> str:
     return value
 
 
-def _time(value: Any, where: str) -> float:
+def _time(value: str, where: str) -> float:
     """An RFC 3339 time, as seconds since the epoch."""
-    if not isinstance(value, str) or "T" not in value.upper():
+    if not _TIME_RE.fullmatch(value):
         raise Refused(f"{where} is no RFC 3339 time")
     try:
-        at = datetime.fromisoformat(value.replace("z", "Z"))
+        return datetime.fromisoformat(value.upper()).timestamp()
     except ValueError as exc:
         raise Refused(f"{where} is no RFC 3339 time") from exc
-    if at.tzinfo is None:
-        raise Refused(f"{where} names no offset")
-    return at.timestamp()
 
 
 def _int(value: Any, low: int, high: int, where: str) -> int:
-    if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
+    if type(value) is not int or not low <= value <= high:
         raise Refused(f"{where} is no whole number from {low} to {high}")
     return value
 
 
 def _link(value: Any) -> str:
-    if not isinstance(value, str) or len(value.encode()) > LINK_MAX or not _printable(value):
-        raise Refused("a link is no text of at most 300 bytes")
-    parts = urlsplit(value)
-    if parts.scheme != "https" or not parts.hostname or "@" in parts.netloc:
+    if not isinstance(value, str) or len(value.encode()) > LINK_MAX or not _printable(value) \
+            or any(c.isspace() for c in value):
+        raise Refused("a link is no text of at most 300 bytes without spaces")
+    try:
+        parts = urlsplit(value)
+        host = parts.hostname
+    except ValueError as exc:
+        raise Refused("a link is no URL") from exc
+    if parts.scheme != "https" or not host or "@" in parts.netloc:
         raise Refused("a link is no https URL with a host")
     return value
+
+
+def _list(obj: dict[str, Any], key: str, most: int, where: str) -> list[Any]:
+    if obj.get(key) is None:      # absent or null: none (Go's nil slice)
+        return []
+    if not isinstance(obj[key], list) or len(obj[key]) > most:
+        raise Refused(f"{where}: {key} is a list of at most {most}")
+    return obj[key]
 
 
 def decode_record(data: bytes) -> dict[str, Any]:
@@ -145,17 +179,19 @@ def decode_record(data: bytes) -> dict[str, Any]:
     if len(data) > RECORD_MAX:
         raise Refused("the record is over 32 KiB")
     try:
-        raw = json.loads(data, object_pairs_hook=_no_dupes)
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raw = json.loads(data.decode("utf-8"), object_pairs_hook=_no_dupes)
+    except Refused:
+        raise
+    except (ValueError, RecursionError) as exc:   # not UTF-8, no JSON, too deep, too long a number
         raise Refused("the record is no JSON") from exc
     rec = _keys(raw, _RECORD_KEYS, _RECORD_KEYS, "the record")
-    if rec["v"] != 1 or isinstance(rec["v"], bool):
+    if type(rec["v"]) is not int or rec["v"] != 1:
         raise Refused("the record is not format v1")
     home = rec["home"]
     if not isinstance(home, str) or not _HOME_RE.fullmatch(home):
         raise Refused("the home is no channel name")
-    by = _text(rec["by"], "the record's by", WHO_MAX)
-    at = _time(rec["at"], "the record's at")
+    by = _who(_str(rec, "by", "the record"), "the record's by")
+    at = _time(_str(rec, "at", "the record"), "the record's at")
     goals = rec["goals"]
     if not isinstance(goals, list) or not 1 <= len(goals) <= GOALS_MAX:
         raise Refused(f"the record carries 1 to {GOALS_MAX} goals")
@@ -166,60 +202,80 @@ def decode_record(data: bytes) -> dict[str, Any]:
         if not isinstance(g["id"], str) or not _ID_RE.fullmatch(g["id"]) or g["id"] in ids:
             raise Refused(f"{where}: no id, or one given twice")
         ids.add(g["id"])
-        repo = g.get("repo", "")
-        if repo and (not isinstance(repo, str) or len(repo) > REPO_MAX or not _REPO_RE.fullmatch(repo)):
+        repo = _str(g, "repo", where)
+        if repo and (len(repo) > REPO_MAX or not _REPO_RE.fullmatch(repo)):
             raise Refused(f"{where}: the repo is no owner/name")
         if g["state"] not in GOAL_STATES:
             raise Refused(f"{where}: an unknown state")
+        start = _str(g, "start", where)
         est = None
         if g.get("estimate") is not None:
             e = _keys(g["estimate"], _ESTIMATE_KEYS, {"percent"}, f"{where}'s estimate")
+            end, e_by, e_at = (_str(e, k, f"{where}'s estimate") for k in ("end", "by", "at"))
             est = {"percent": _int(e["percent"], 0, 100, "the percent"),
-                   "end": _day(e["end"], "the end") if e.get("end") else None,
+                   "end": _day(end, "the end") if end else None,
                    # unset, the record's by and at are the estimate's (RT-6.43 step 13)
-                   "by": _text(e["by"], "the estimate's by", WHO_MAX) if e.get("by") else by,
-                   "at": _time(e["at"], "the estimate's at") if e.get("at") else at}
-        steps = g.get("steps") or []
-        if not isinstance(steps, list) or len(steps) > STEPS_MAX:
-            raise Refused(f"{where}: at most {STEPS_MAX} steps")
+                   "by": _who(e_by, "the estimate's by") if e_by else by,
+                   "at": _time(e_at, "the estimate's at") if e_at else at}
         out_steps = []
-        for s in steps:
+        for s in _list(g, "steps", STEPS_MAX, where):
             s = _keys(s, _STEP_KEYS, {"name", "state"}, f"{where}'s step")
             if s["state"] not in STEP_STATES:
                 raise Refused(f"{where}: a step's state is unknown")
-            links = s.get("links") or []
-            if not isinstance(links, list) or len(links) > LINKS_MAX:
-                raise Refused(f"{where}: a step has at most {LINKS_MAX} links")
             weight = _int(s["weight"], 0, WEIGHT_MAX, "a weight") if "weight" in s else 0
+            who = _who(_str(s, "who", f"{where}'s step"), "who")
             out_steps.append({
                 "name": _text(s["name"], "a step's name"),
                 "state": s["state"],
                 "weight": weight or 1,
-                "who": _text(s["who"], "who", WHO_MAX) if s.get("who") else None,
-                "links": [_link(k) for k in links],
+                "who": who or None,
+                "links": [_link(k) for k in _list(s, "links", LINKS_MAX, f"{where}'s step")],
             })
         out.append({
             "id": g["id"],
             "title": _text(g["title"], f"{where}'s title"),
             "repo": repo or None,
             "state": g["state"],
-            "start": _day(g["start"], f"{where}'s start") if g.get("start") else None,
+            "start": _day(start, f"{where}'s start") if start else None,
             "estimate": est,
             "steps": out_steps,
         })
     return {"home": home, "by": by, "at": at, "goals": out}
 
 
+@dataclass
+class _Point:
+    """One update of a home, reduced to what the trend and the pace read: per goal id its
+    percent, end and the names of its steps stated as done."""
+    seq: int
+    at: float
+    goals: dict[str, tuple[int | None, str | None, frozenset[str]]]
+
+
+def _point(seq: int, rec: dict[str, Any]) -> _Point:
+    return _Point(seq, rec["at"], {
+        g["id"]: (g["estimate"]["percent"] if g["estimate"] else None,
+                  g["estimate"]["end"] if g["estimate"] else None,
+                  frozenset(s["name"] for s in g["steps"] if s["state"] == "done"))
+        for g in rec["goals"]})
+
+
+@dataclass
+class _Home:
+    newest: tuple[int, dict[str, Any]]     # the full record of the newest update
+    points: deque[_Point] = field(default_factory=lambda: deque(maxlen=HISTORY_MAX))
+
+
 class GoalBook:
-    """One session's goal records, by home, oldest first: the newest is the home's state."""
+    """One session's goal records by home: the newest in full (the home's state), every
+    update reduced to a point of the trend, oldest first."""
 
     def __init__(self, stream: str = GOALS_STREAM,
                  count: Callable[[], None] | None = None) -> None:
         self.stream = stream
         self.count = count
-        self._homes: dict[str, deque[tuple[int, dict[str, Any]]]] = {}
+        self._homes: dict[str, _Home] = {}
         self._seqs: set[int] = set()
-        self.records = 0     # records taken
         self.refused = 0     # records the strict decoder dropped
 
     def on_delivery(self, subject: str, data: bytes, reply: str | None, consumer: str) -> bool:
@@ -229,7 +285,7 @@ class GoalBook:
             return False
         t = subject.split(".")
         try:
-            if len(t) != 3 or t[2] != "v1":
+            if len(t) != 3 or t[0] != GOALS_PREFIX or t[2] != "v1":
                 raise Refused("not a goal record's subject")
             rec = decode_record(data)
             if rec["home"] != t[1]:
@@ -240,64 +296,75 @@ class GoalBook:
                 self.count()
             log.warning("console: a goal record dropped: %s", exc)
             return False
-        if t[1] not in self._homes and len(self._homes) >= HOMES_MAX:
-            return False
-        rows = self._homes.setdefault(t[1], deque(maxlen=HISTORY_MAX))
-        if len(rows) == rows.maxlen:
-            self._seqs.discard(rows[0][0])
-        rows.append((ack.stream_seq, rec))
-        if len(rows) > 1 and rows[-2][0] > ack.stream_seq:   # out of order: put it in place
-            ordered = sorted(rows, key=lambda r: r[0])
-            rows.clear()
-            rows.extend(ordered)
-        self._seqs.add(ack.stream_seq)
-        self.records += 1
+        seq = ack.stream_seq
+        home = self._homes.get(t[1])
+        if home is None:
+            if len(self._homes) >= HOMES_MAX:
+                return False
+            home = self._homes[t[1]] = _Home((seq, rec))
+        elif seq > home.newest[0]:
+            home.newest = (seq, rec)
+        points = home.points
+        if len(points) == points.maxlen:
+            if seq < points[0].seq:
+                return False          # older than everything kept
+            self._seqs.discard(points.popleft().seq)
+        points.append(_point(seq, rec))
+        if len(points) > 1 and points[-2].seq > seq:   # out of order: put it in place
+            ordered = sorted(points, key=lambda p: p.seq)
+            points.clear()
+            points.extend(ordered)
+        self._seqs.add(seq)
         return True
 
     def homes(self) -> list[str]:
         return sorted(self._homes)
 
-    def history(self, home: str) -> list[dict[str, Any]]:
-        return [rec for _seq, rec in self._homes.get(home, ())]
+    def newest(self, home: str) -> dict[str, Any]:
+        return self._homes[home].newest[1]
+
+    def points(self, home: str) -> list[_Point]:
+        return list(self._homes[home].points) if home in self._homes else []
+
+    def updates(self, home: str) -> int:
+        return len(self._homes[home].points) if home in self._homes else 0
 
 
 def _ms(sec: float) -> int:
     return int(sec * 1000)
 
 
-def _pace(goal_id: str, history: list[dict[str, Any]], now: float) -> dict[str, Any] | None:
-    """How many steps turned done since the newest record a day old (else the oldest one):
+def _pace(goal_id: str, points: list[_Point], now: float) -> dict[str, Any] | None:
+    """How many steps turned done since the newest update a day old (else the oldest one):
     a count of the stated step states, no estimate of the console's."""
-    rows = [(r["at"], g) for r in history for g in r["goals"] if g["id"] == goal_id]
+    rows = [(p.at, p.goals[goal_id][2]) for p in points if goal_id in p.goals]
     if len(rows) < 2:
         return None
     base_at, base = rows[0]
-    for at, g in rows:
+    for at, done in rows[:-1]:
         if at <= now - PACE_SEC:
-            base_at, base = at, g
-    if base is rows[-1][1]:
-        return None
-    was = {s["name"] for s in base["steps"] if s["state"] == "done"}
-    done = sum(1 for s in rows[-1][1]["steps"] if s["state"] == "done" and s["name"] not in was)
-    return {"steps": done, "since": _ms(base_at)}
+            base_at, base = at, done
+    return {"steps": len(rows[-1][1] - base), "since": _ms(base_at)}
 
 
-def _goal(home: str, rec: dict[str, Any], g: dict[str, Any], history: list[dict[str, Any]],
-          now: float, anchor: str | None, owners: Mapping[str, str],
+def _goal(home: str, rec: dict[str, Any], g: dict[str, Any], points: list[_Point],
+          now: float, anchor: str | None, owners: Mapping[str, tuple[str, str]],
           name: Callable[[str], str]) -> dict[str, Any]:
     est = g["estimate"]
     seen_at = est["at"] if est else rec["at"]
     waits = [s for s in g["steps"] if s["state"] == "waits-human"]
-    trend = [{"at": _ms(r["at"]),
-              "percent": x["estimate"]["percent"] if x["estimate"] else None,
-              "end": x["estimate"]["end"] if x["estimate"] else None}
-             for r in history for x in r["goals"] if x["id"] == g["id"]][-TREND_MAX:]
+    trend = [{"at": _ms(p.at), "percent": p.goals[g["id"]][0], "end": p.goals[g["id"]][1]}
+             for p in points if g["id"] in p.goals][-TREND_MAX:]
+    owner_key, owner_name = owners.get(rec["by"], ("", ""))
     return {
         "key": f"{home}/{g['id']}",
         "id": g["id"],
         "home": home,
         "repo": g["repo"],
-        "owner": owners.get(rec["by"]) or None,
+        # the attested owner of the agent that wrote the newest record: its anchor groups,
+        # the name labels
+        "owner": owner_name or None,
+        "ownerKey": owner_key or None,
         "title": g["title"],
         "state": g["state"],
         "start": g["start"],
@@ -309,12 +376,12 @@ def _goal(home: str, rec: dict[str, Any], g: dict[str, Any], history: list[dict[
         "writtenByName": name(rec["by"]),
         "writtenAt": _ms(rec["at"]),
         "stale": now - seen_at > STALE_SEC,
-        # a step that waits on a human named as the operator's anchor; n/a without it
+        # a step that waits on a human whose who is the operator's anchor; n/a without it
         "waitsOnYou": (sum(1 for s in waits if s["who"] and owner_token(s["who"]) == anchor)
                        if anchor and anchor != NO_OWNER else None),
         "steps": g["steps"],
         "trend": trend,
-        "pace": _pace(g["id"], history, now),
+        "pace": _pace(g["id"], points, now),
     }
 
 
@@ -324,7 +391,7 @@ def _key(goal: dict[str, Any], by: str) -> tuple[str, str]:
     if by == "repo":
         return goal["repo"] or "", goal["repo"] or "no repo"
     if by == "owner":
-        return goal["owner"] or "", goal["owner"] or "no owner"
+        return goal["ownerKey"] or "", goal["owner"] or "no owner"
     return "all", "All goals"
 
 
@@ -333,23 +400,26 @@ _STATE_ORDER = {"active": 0, "proposed": 1}
 
 def answer(book: GoalBook, *, visible: Collection[str],
            scope_homes: Mapping[str, Collection[str] | None], by: str, scope: str,
-           anchor: str | None, owners: Mapping[str, str], name: Callable[[str], str],
-           now: float) -> dict[str, Any]:
+           anchor: str | None, owners: Mapping[str, tuple[str, str]],
+           name: Callable[[str], str], now: float, reading: str = "reading") -> dict[str, Any]:
     """`/v1/goals`: the goals of the homes in view, grouped by `by` over the homes of
     `scope` (each scope's homes, None for every home in view), the finished ones apart.
     `visible`: the homes this login may see (Fleet.channels); a record of any other is left
-    out. The browser groups and computes nothing."""
+    out. `owners`: agent -> (owner's anchor token, owner's name). `reading`: the state of
+    the session's reader (View.bus). The browser groups and computes nothing."""
     if by not in BY:
         raise ValueError(f"by is one of {', '.join(BY)}")
     if scope not in scope_homes:
         raise ValueError(f"scope is one of {', '.join(scope_homes)}")
     shown: list[dict[str, Any]] = []
+    records = 0
     for home in book.homes():
         if home not in visible:
             continue
-        history = book.history(home)
-        rec = history[-1]
-        shown.extend(_goal(home, rec, g, history, now, anchor, owners, name) for g in rec["goals"])
+        records += book.updates(home)
+        points = book.points(home)
+        rec = book.newest(home)
+        shown.extend(_goal(home, rec, g, points, now, anchor, owners, name) for g in rec["goals"])
 
     def within(s: str) -> list[dict[str, Any]]:
         homes = scope_homes[s]
@@ -372,8 +442,13 @@ def answer(book: GoalBook, *, visible: Collection[str],
     groups.sort(key=lambda gr: (not any(g["waitsOnYou"] for g in gr["goals"]), gr["label"].lower()))
     finished.sort(key=lambda g: -g["writtenAt"])
     reason = None
-    if book.records == 0:
-        reason = ("no goal record has reached this login: the login service makes no goals"
-                  " consumer for a person yet, or no home in view keeps one")
+    if reading != "reading":
+        reason = f"the console is not reading the bus for this login ({reading})"
+    elif records == 0 and book.refused:
+        reason = (f"{book.refused} goal records arrived and all were refused: not within the"
+                  " rules of the record")
+    elif records == 0:
+        reason = ("no goal record of a home in view has arrived: the login service makes no"
+                  " goals consumer for a person yet, or no home in view keeps one")
     return {"by": by, "scope": scope, "counts": counts, "groups": groups, "finished": finished,
-            "reading": {"records": book.records, "refused": book.refused, "reason": reason}}
+            "reading": {"records": records, "refused": book.refused, "reason": reason}}

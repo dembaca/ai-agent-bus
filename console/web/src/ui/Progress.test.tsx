@@ -8,7 +8,7 @@ import { mockApi } from "../api/mock"
 import type { Goal } from "../api/types"
 import { DEFAULT_PREFS } from "../prefs"
 import {
-  GoalCard, Progress, byText, currentStep, endNote, endText, goalFolded, linkText, waitsText, whereOf,
+  GoalCard, Progress, byText, currentStep, endNote, endText, goalFolded, linkText, startText, waitsText, whereOf,
 } from "./Progress"
 
 const AT = Date.parse("2026-11-29T12:00:00Z")
@@ -90,6 +90,22 @@ describe("Progress (#326)", () => {
     const moved = endNote([{ at: AT, percent: 5, end: "2026-12-01" }, { at: AT + 1, percent: null, end: null },
       { at: AT + 2, percent: 9, end: "2026-12-03" }])
     expect(moved).toMatch(/^Estimated end moved once: /)
+  })
+
+  it("draws n/a in the trend unlike 0 %, says no 'so far' before the start, links https only", () => {
+    const plan = byId("plan-b")
+    const odd: Goal = { ...plan, start: "2027-01-10",
+      trend: [{ at: AT - 2, percent: null, end: null }, { at: AT - 1, percent: 0, end: null }, { at: AT, percent: 5, end: null }],
+      steps: [{ name: "s", state: "open", weight: 1, who: null, links: ["javascript:alert(1)", "https://example.org/x"] }] }
+    const html = renderToStaticMarkup(<GoalCard goal={odd} by="home" now={AT} folded={false} onFold={() => {}} />)
+    expect(html).toContain('goal-trend__bar goal-trend__bar--na" title="')
+    expect(html).toMatch(/--na"[^>]*style="height:100%"/)
+    expect(html).toMatch(/: 0 %" style="height:4%"/)
+    expect(startText(odd, AT)).toMatch(/^starts /)
+    expect(startText(plan, AT)).toMatch(/so far$/)
+    expect(html).not.toContain('href="javascript')
+    expect(html).toContain("<span>javascript:alert(1)</span>")
+    expect(html).toContain('href="https://example.org/x"')
   })
 
   it("names GitHub links by kind and number, others by host and path", () => {

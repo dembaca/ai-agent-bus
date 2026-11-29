@@ -151,9 +151,15 @@ step 13) answers the Progress page: the goal records (the bridge's, one per home
 this login's presence consumer delivers (`Fleet.channels`), over the homes of the
 list's scopes (`groups.scope_agents`). Per goal the record's own estimate with who
 estimated it and when (null: n/a, never 0), `stale` past two hours, the steps that
-wait on the operator, the steps, the trend of the last 48 updates and the pace (steps
-stated done in the last day); done and dropped goals apart. The console computes no
-percent. **The login service makes no goals consumer for a person yet**: until it
+wait on the operator (a step in `waits-human` whose `who` is the bare login name of
+the operator's anchor), the steps, the trend of the last 48 updates and the pace (steps
+stated done in the last day); the owner is the attested owner of the agent that wrote
+the newest record, the Owner grouping keyed by its anchor; done and dropped goals apart.
+The console computes no percent; its only numbers are counts of stated steps. A home
+counts while this login's presence consumer delivered a membership of it in the last
+24 h (the owner's decision of 2026-11-29, the Agents page's rule). The stream `GOALS`
+and the subject prefix `goals` are fixed for now (no setting like
+`CB_CONSOLE_STATS_STREAM` yet). **The login service makes no goals consumer for a person yet**: until it
 does the answer is empty and `reading.reason` says why. An unknown `by` or
 `scope` is a 400.
 

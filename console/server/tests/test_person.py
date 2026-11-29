@@ -148,6 +148,16 @@ async def test_the_reader_subscribes_by_the_login_and_learns_its_name() -> None:
         assert (r.name, r.anchor) == ("person-ann~k", "ann~k")
         assert r.credential_exp == json.loads(good.data)["exp"]
         assert r.state == "reading"
+        # #326: a goal record on the goals subject reaches the session's book; another
+        # consumer's delivery there is dropped (the first consumer seen is pinned)
+        goals_cb = dialer.conns[0].subs[r.deliver_goals]
+        body = json.dumps({"v": 1, "home": "dev", "by": "agent-a", "at": "2026-11-28T23:00:00Z",
+                           "goals": [{"id": "g", "title": "A goal", "state": "active"}]}).encode()
+        gack = f"$JS.ACK.GOALS.{{}}.1.1.1.{int(time.time() * 1e9)}.0"
+        await goals_cb(SimpleNamespace(subject="goals.dev.v1", data=body, reply=gack.format("own_goals")))
+        await goals_cb(SimpleNamespace(subject="goals.ops.v1", data=body.replace(b'"dev"', b'"ops"'),
+                                       reply=gack.format("other")))
+        assert view.goal_book.homes() == ["dev"]
         assert view.bus() == {"state": "reading", "name": "person-ann~k",
                               "anchor": "ann~k", "until": r.credential_exp}
         assert view.fleet.cards() == []      # the record is no agent

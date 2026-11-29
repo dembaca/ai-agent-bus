@@ -48,6 +48,7 @@ export function byText(goal: Goal, now: number): string {
 export function startText(goal: Goal, now: number): string {
   if (!goal.start) return "no start given"
   const at = Date.parse(`${goal.start}T00:00:00Z`)
+  if (at > now) return `starts ${day(goal.start)}`
   return `started ${day(goal.start)} · ${since(at, now)} so far`
 }
 
@@ -290,9 +291,9 @@ export function GoalCard({ goal, by, now, folded, onFold, initialStep }: {
                   </div>
                   {cur.links.length > 0 && (
                     <div className="goal__links">
-                      {cur.links.map((l) => (
-                        <a key={l} href={l} target="_blank" rel="noopener noreferrer">{linkText(l)}</a>
-                      ))}
+                      {cur.links.map((l) => l.startsWith("https://")
+                        ? <a key={l} href={l} target="_blank" rel="noopener noreferrer">{linkText(l)}</a>
+                        : <span key={l}>{l}</span>)}
                     </div>
                   )}
                 </>
@@ -306,7 +307,7 @@ export function GoalCard({ goal, by, now, folded, onFold, initialStep }: {
                     className={"goal-trend__bar" + (p.percent === null ? " goal-trend__bar--na"
                       : i === goal.trend.length - 1 ? " goal-trend__bar--last" : "")}
                     title={`${stamp(p.at)}: ${p.percent === null ? "n/a" : `${p.percent} %`}`}
-                    style={{ height: `${p.percent === null ? 4 : Math.max(4, p.percent)}%` }} />
+                    style={{ height: `${p.percent === null ? 100 : Math.max(4, p.percent)}%` }} />
                 ))}
               </div>
               <div className="goal__note">{endNote(goal.trend)}</div>

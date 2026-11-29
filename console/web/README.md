@@ -107,7 +107,8 @@ image.
     step shows its name, state, who and links; a small trend of the percent
     over the updates and one line on how the end moved. A click on the head
     folds the card. Percent and end are the record's own estimate, n/a
-    without one, never 0: the page computes no number. Done and dropped goals
+    without one, never 0: the page computes no percent; the server's only
+    numbers are counts of the stated steps (those waiting on you, the pace). Done and dropped goals
     sit in a folded list at the bottom.
   - **Asks** with *for you* / *may answer*, and **Stats** (formerly Reports) —
     one time range at the top right (24 h, 7, 30, 90 days, 12 months) for
