@@ -228,6 +228,8 @@ func (v *CrownView) Of(ctx context.Context, channelID string) (Crown, bool, erro
 		// see; one whose record names another owner than its presence subject
 		// does not stand at all, so it is left out. The check runs over every
 		// qualified claimant, also those a cut list leaves out.
+		// A plan B record older than PlanBStale reads as piece 4 off, so records then
+		// turn on only by an attestation seen, as on the MCP side.
 		records := v.Attest.Seen() || v.Switches.On(RecordsPiece, home)
 		owner := map[string]string{}
 		if records {

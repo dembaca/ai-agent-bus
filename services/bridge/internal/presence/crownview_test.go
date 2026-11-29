@@ -641,6 +641,13 @@ func TestAClaimantWithAnotherRecordOwnerIsLeftOut(t *testing.T) {
 	if err != nil || !ok || !reflect.DeepEqual(got.Candidates, want) {
 		t.Fatalf("crown %+v %v %v, want %+v", got, ok, err, want)
 	}
+	// A presence that names no owner ("-") beside a fresh record: left out too.
+	a.Observed("agent-a", attested("anchor-a", t0.Add(time.Hour)), 3)
+	v := recordsView(a, caughtSwitches())
+	v.Presence.Observed("agent-a", "-", "", Online, t0)
+	if got, _, err := v.Of(context.Background(), idHome); err != nil || !reflect.DeepEqual(got.Candidates, want) {
+		t.Fatalf("no owner in the presence: %+v %v, want %+v", got, err, want)
+	}
 }
 
 // RT-6.38 step 11, #400: the record check runs over every qualified claimant,

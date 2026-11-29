@@ -104,12 +104,12 @@ func run(log *slog.Logger) error {
 	// the agents' own bots.
 	// The crown claims (crowns.go): one view for piece 9 and the crown records.
 	claims := &presence.Claims{}
-	unreadOnDisconnect(nc, claims)
 	p9 := newPiece9(cfg, log, client, bots, snapshot, planb, claims)
 	// The login service's attestations of the agents, read through the bridge's
 	// own consumer: piece 10 reads whose request it is and whom it may reach,
 	// and the crown records whether each claimant has a fresh record (#400).
 	attests := &presence.Attestations{Now: snapshot.ServerNow}
+	unreadOnDisconnect(nc, claims, attests)
 	if cfg.ReqPrefix != "" || cfg.CommandsListen != "" {
 		ar := &presence.AttestReader{Log: log, Deliver: cfg.Deliver + ".attest", Stream: "PRESENCE", Into: attests}
 		wg.Add(1)

@@ -61,11 +61,15 @@ func crownView(homes []string, claims *presence.Claims, snapshot *presence.Snaps
 		Switches: planb, Log: log, Connected: nc.IsConnected, ChannelID: channelID}
 }
 
-// unreadOnDisconnect marks the claims unread whenever nc drops (RT-6.38 step
-// 11): after a reconnect they count again only from the reader's next
-// caught-up point (an idle heartbeat with nothing lost, or a new consumer's
-// replay), never as they stood before the outage. Piece 9 and the crown
-// records both read them, so both say "not read yet" meanwhile.
-func unreadOnDisconnect(nc *nats.Conn, claims *presence.Claims) {
-	nc.SetDisconnectErrHandler(func(*nats.Conn, error) { claims.Unread() })
+// unreadOnDisconnect marks the claims and the attestations unread whenever nc
+// drops (RT-6.38 step 11, #400): after a reconnect they count again only from
+// their reader's next caught-up point (an idle heartbeat with nothing lost, or
+// a new consumer's replay), never as they stood before the outage. Piece 9 and
+// the crown records both read the claims, so both say "not read yet"
+// meanwhile; the crown records wait for the attestations too.
+func unreadOnDisconnect(nc *nats.Conn, claims *presence.Claims, attests *presence.Attestations) {
+	nc.SetDisconnectErrHandler(func(*nats.Conn, error) {
+		claims.Unread()
+		attests.Unread()
+	})
 }

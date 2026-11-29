@@ -165,8 +165,19 @@ func (s *Attestations) CaughtUp() {
 	s.mu.Unlock()
 }
 
-// Read says whether the reader's first replay was read to its end: before it,
-// Seen may still turn true for the records the stream already holds.
+// Unread marks the attestations unread, as Claims.Unread after a dropped
+// connection: the crown records answer 503 until the reader's next caught-up
+// point (an idle heartbeat with nothing lost, or a new consumer's replay), so a
+// record first written during the outage is seen before the crown is named.
+func (s *Attestations) Unread() {
+	s.mu.Lock()
+	s.read = false
+	s.mu.Unlock()
+}
+
+// Read says whether the reader's replay was read to its end, and not marked
+// unread since: before it, Seen may still turn true for the records the stream
+// already holds.
 func (s *Attestations) Read() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

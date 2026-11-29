@@ -45,6 +45,11 @@ type AttestReader struct {
 	Deliver string // deliver.bridge.attest: the stem of the delivery subject
 	Stream  string // "PRESENCE"
 	Into    *Attestations
+	// Backoff is the first wait after a failure (1 s), doubled up to a minute;
+	// Clock (nil: time.Now) times the error log, at most one a minute (#400: a
+	// bridge whose user lacks the bridge_attest right runs the reader too).
+	Backoff time.Duration
+	Clock   func() time.Time
 	Ready   chan struct{} // closed once the first consumer is made (tests wait on it)
 	// CaughtUp is closed once the first replay is read (tests wait on it).
 	CaughtUp chan struct{}
@@ -66,19 +71,36 @@ func (r *AttestReader) beats() (heartbeat, inactive time.Duration) {
 
 // Run makes consumers and reads them until ctx ends.
 func (r *AttestReader) Run(ctx context.Context, nc *nats.Conn) error {
+	first := r.Backoff
+	if first == 0 {
+		first = time.Second
+	}
+	now := r.Clock
+	if now == nil {
+		now = time.Now
+	}
+	backoff := first
+	var logged time.Time // the last error line, zero for none since the last read
 	for ctx.Err() == nil {
 		err := r.consume(ctx, nc)
 		if err == nil || ctx.Err() != nil {
+			backoff, logged = first, time.Time{}
 			continue
 		}
-		wait := time.Second
+		wait := backoff
+		backoff = min(2*backoff, claimsRetryMax)
 		if errors.Is(err, errAttestStale) {
 			heartbeat, inactive := r.beats()
 			wait = inactive + heartbeat
 			r.Log.Warn("attestations: the consumer of an earlier start is still there; waiting for it to go",
 				"wait", wait.String(), "error", err)
+		} else if t := now(); logged.IsZero() || t.Sub(logged) >= claimsRetryMax {
+			logged = t
+			r.Log.Error("attestations: the records cannot be read; no permission DM is sent, "+
+				"the crown records answer 503; trying again (logged at most once a minute)",
+				"wait", wait.String(), "error", err)
 		} else {
-			r.Log.Error("attestations: the records cannot be read; trying again", "error", err)
+			r.Log.Debug("attestations: the records still cannot be read", "wait", wait.String(), "error", err)
 		}
 		select {
 		case <-ctx.Done():

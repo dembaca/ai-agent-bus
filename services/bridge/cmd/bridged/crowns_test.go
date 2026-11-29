@@ -55,7 +55,8 @@ func TestTheCrownViewFollowsTheNATSConnection(t *testing.T) {
 	}
 	t.Cleanup(nc.Close)
 	claims := &presence.Claims{}
-	unreadOnDisconnect(nc, claims)
+	attests := recordsRead()
+	unreadOnDisconnect(nc, claims, attests)
 	claims.Begin()
 	claims.Observed("home", "agent-a", 1, time.Now().Add(-time.Minute))
 	claims.Seed(time.Now())
@@ -65,7 +66,7 @@ func TestTheCrownViewFollowsTheNATSConnection(t *testing.T) {
 	snap.Observed("agent-a", "anchor~a", "", presence.Online, time.Now())
 	snap.ObservedMember("home", "agent-a", time.Now().Add(-time.Hour), 1)
 	snap.MarkMembersRead()
-	v := crownView([]string{"home"}, claims, snap, recordsRead(), switchesRead(), nc, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	v := crownView([]string{"home"}, claims, snap, attests, switchesRead(), nc, slog.New(slog.NewTextHandler(io.Discard, nil)),
 		func(context.Context, string) (string, error) { return crownHomeID, nil })
 	ctx := context.Background()
 	if c, ok, err := v.Of(ctx, crownHomeID); err != nil || !ok || c.Holder() != "agent-a" {
@@ -84,7 +85,11 @@ func TestTheCrownViewFollowsTheNATSConnection(t *testing.T) {
 	if _, ok, err := v.Of(ctx, crownHomeID); ok || !errors.Is(err, presence.ErrClaimsUnread) {
 		t.Fatalf("reconnected, before the reader caught up: %v %v", ok, err)
 	}
-	claims.Commit() // the reader's next caught-up point
+	claims.Commit() // the claims reader's next caught-up point
+	if _, ok, err := v.Of(ctx, crownHomeID); ok || !errors.Is(err, presence.ErrClaimsUnread) {
+		t.Fatalf("reconnected, before the attestations caught up (#400): %v %v", ok, err)
+	}
+	attests.CaughtUp() // the attestation reader's
 	if c, ok, err := v.Of(ctx, crownHomeID); err != nil || !ok || c.Holder() != "agent-a" {
 		t.Fatalf("caught up: %+v %v %v", c, ok, err)
 	}
