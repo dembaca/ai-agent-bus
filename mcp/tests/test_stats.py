@@ -78,8 +78,8 @@ def test_stats_report_reads_the_channel_with_the_bots_session(monkeypatch):
 # agent's thread is that agent's, not the crown's (RT-6.6 step 5).
 # RT-6.34: + 100 for the instructions' line that a 'Bus warning' about a copied login key is the
 # human's and no task (13,478 measured with push, trusted humans and a NATS home).
-# RT-6.11 step 8: + 100 for the instructions' line that a console answer is a reaction, only
-# for an own open ask (13,572 measured the same way).
+# RT-6.11 step 8: + 100 for the instructions' line that a console answer is a reaction and
+# via itself approves nothing.
 STATIC_BOUND = 13_600
 
 

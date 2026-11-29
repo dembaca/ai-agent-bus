@@ -288,7 +288,7 @@ class BusLike(Protocol):
 
     def asks_changed(self) -> None: ...
 
-    def published_card(self, ask: str) -> str: ...
+    def card_cut(self, ask: str) -> bool: ...
 
     async def publish_stats(self, body: bytes) -> None: ...
 
@@ -338,6 +338,8 @@ def is_nats_user(user_id: str) -> bool:
 
 
 CONSOLE = "console"  # `via` of an answer from the operator console (RT-6.11 step 8)
+NOT_OWN_ASK = "no open ask of this session"  # every session of the home hears an answer: DEBUG
+ANSWER_LOG_SEC = 60.0  # a dropped console answer's warning: once per reason and home this often
 # The answer a console choice is: go and no as 👍 and 👎, the alternatives as the keycaps by
 # position, under the names Mattermost gives them (a2a.answer_reaction; asks.answer_of reads them).
 _CONSOLE_YES_NO = {"go": Answer.YES, "no": Answer.NO}
@@ -607,6 +609,7 @@ class NatsPort:
         # People over NATS (RT-6.42)
         self._keys = _Keys()
         self._person_names: dict[str, str] = {}  # person id -> the name the bridge last showed
+        self._answer_logged: dict[tuple[str, str], float] = {}  # (reason, home) -> monotonic, RT-6.11 step 8
         self._mm_post_channel: OrderedDict[str, str] = OrderedDict()  # Mattermost post id -> channel name
         # Plan B piece 6: people's replies in the thread of a NATS post (an ask's), by Mattermost id
         self._person_replies: OrderedDict[str, Post] = OrderedDict()
@@ -2514,14 +2517,23 @@ class NatsPort:
     async def _on_console_answer(self, ev: natsbus.AnswerEvent) -> None:
         """A person's answer from the operator console (RT-6.11 step 8): the reaction a chat
         answer would be, never more. It counts only for an open ask of this session
-        (_own_open_ask) whose card hash it carries (natsbus.ask_card_sha256, of the ask as the
-        session has it or as its last record carried it) and with a choice among the ask's
-        answers (console_emoji); the author is the subject's anchor. Then it goes the reaction's
+        (_own_open_ask) in its home, whose whole wording the record carried (not `cut`), whose card
+        hash it carries (natsbus.ask_card_sha256 of the session's own ask) and with a choice
+        among the ask's answers (console_emoji); the author is the subject's anchor. Then it goes the reaction's
         way, `via: console`: trust, approver and expiry are judged as for a chat reaction
-        (server._event_items), and a second identical answer is a second 👍 (the inbox's keys).
-        Anything else is dropped, logged with the reason and the home alone."""
+        (server._event_items), and a second answer with the same reaction name is a second 👍
+        (the inbox's keys). Anything else is dropped, logged with the reason and the home alone,
+        once a minute; another session's ask only at DEBUG."""
         why = await self._console_answer(ev)
-        if why:
+        if not why:
+            return
+        if why == NOT_OWN_ASK:
+            # Every session of the home hears the answer; only the asking one takes it.
+            log.debug("nats: a console answer in ~%s: %s", ev.where, why)
+            return
+        now, key = time.monotonic(), (why, ev.where)
+        if now - self._answer_logged.get(key, -ANSWER_LOG_SEC) >= ANSWER_LOG_SEC:
+            self._answer_logged[key] = now  # one line per reason and home a minute: no flood
             log.warning("nats: dropped a console answer in ~%s: %s", ev.where, why)
 
     async def _console_answer(self, ev: natsbus.AnswerEvent) -> str:
@@ -2535,12 +2547,20 @@ class NatsPort:
         except Exception as exc:  # noqa: BLE001 — unknown: no answer
             return f"the open asks were not read ({type(exc).__name__})"
         if ask is None:
-            return "no open ask of this session"
+            return NOT_OWN_ASK
+        if ch != self._s.home:
+            return "the ask is not in this session's home"  # the record lists the home's asks alone
+        try:
+            shown, card = natsbus.clean_ask(ask), natsbus.ask_card_sha256(ask)
+        except (UnicodeError, ValueError) as exc:  # a lone surrogate: no card the console could hash
+            return f"the card cannot be hashed ({type(exc).__name__})"
         bus = self._live()
-        cards = [natsbus.ask_card_sha256(ask), bus.published_card(ask.mm) if bus is not None else ""]
-        if not any(c and hmac.compare_digest(got.card, c) for c in cards):
+        if shown.cut or (bus is not None and bus.card_cut(ask.mm)):
+            # The console showed less than the ask's wording: the person answers in the chat.
+            return "the card was cut"
+        if not hmac.compare_digest(got.card, card):
             return "the card does not match the ask's"
-        emoji = console_emoji(got.choice, len(natsbus.clean_ask(ask).answers))
+        emoji = console_emoji(got.choice, len(shown.answers))
         if emoji is None:
             return "the choice is none of the ask's answers"
         uid, ms, target = person_id(ev.anchor), int(ev.time * 1000), post_id(ch, got.ask)

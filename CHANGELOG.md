@@ -16,13 +16,19 @@ before 0.5.0 are described in the git history.
   ask of its own session (its own post at the ask's time, as after a restart), with the
   SHA-256 of the ask's card as the session posted it (`natsbus.ask_card_sha256`, the one
   definition the console server is to reuse) and a choice the chat offers on that ask (go
-  or no, A to D). It then is the reaction that choice stands for, with `via: console`,
-  judged by the same rules: trusted anchors, `not_approver`, `expired` after 24 h, and a
-  second identical answer counts once. Anything else is dropped and logged with its reason
-  and home alone. Nothing reaches a session until the login service grants the publish
-  right and gives the people consumer the filter `<bus>.ans.<channel>.*` (a later PR),
-  and the console sends answers (another). `SKILL.md` and the MCP instructions say so in
-  one sentence each.
+  or no, A to D). An ask whose wording the record does not carry whole (a part over its
+  bound, or its card or answers shed to fit) is marked `cut` in the ask record and takes no
+  console answer: the person answers in the chat. It then is the reaction that choice stands
+  for, with `via: console`, judged by the same rules: trusted anchors, `not_approver`,
+  `expired` after 24 h, and a second answer with the same reaction name counts once; `via`
+  itself approves nothing. Anything else is dropped and logged with its reason and home
+  alone, once a minute. Nothing reaches a session until the login service grants the
+  publish right and gives the people consumer the filter `<bus>.ans.<channel>.*` (a later
+  PR), and the console sends answers (another). **Required of that login service PR:** the
+  filter is added only once the login service denies `<bus>.ans.>` to agents and the bridge
+  and lets a person publish only under their own anchor. A console server before this
+  release refuses an ask record with `cut`: update it before the agents. `SKILL.md` and the
+  MCP instructions say so in one sentence each.
 
 - **Gate 9 of the cutover checklist: the audit test of zero Mattermost calls**
   (#244, ADR-014 "every piece alike"). `mcp/tests/test_planb_gate9_audit.py` builds

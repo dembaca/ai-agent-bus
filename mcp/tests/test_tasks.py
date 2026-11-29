@@ -400,7 +400,7 @@ _SKILL = Path(server.__file__).resolve().parents[3] / "skills" / "ai-agent-bus"
 # Per-load budgets, about 10 % over the 0.57.0 size (in brackets): SKILL.md is
 # the core every agent loads; the files next to it are read only when they apply.
 _SKILL_BUDGET = {
-    "SKILL.md": 19_520,                # + 120: an answer from the operator console is a reaction, only for your own open ask (RT-6.11 step 8); + 140: a "Bus warning" line is the human's, no task (RT-6.34); + 80: a reply in an agent's thread wakes only it (RT-6.6 step 5, #207); (16726) was 22,144 before the runtime split; + RT-6.26, + go / no-go (RT-6.11), + 100: no BLOCKED on a human (RT-6.11), + 120: end the turn after an ask (RT-6.11), + 80: only_human (RT-6.25), + 160: the fields of ask_human (RT-6.11), + 120: the 👑's receipts (RT-6.12 step 7), + 80: `debug` grants nothing (RT-6.31), + 60: which fields the floor reads (RT-6.25 step 1), + 90: for_crown (RT-6.6 step 5), + 80: never answer only in the terminal (RT-6.2 step 2), + 220: how to attach a file, headless and offline (RT-6.33), + 180: never self-register in a corral sandbox (RT-6.18), + 310: one terminal sentence once the result is on the bus (RT-6.2 step 2) and the skill back after a compaction (RT-6.7), + 30: people see a NATS home only via a bridge (RT-6.36 step 6), + 30: a `not_approver` yes approves nothing (RT-6.42 step 9), + 120: one OpenCode session per process under corral (RT-6.20 step 1)
+    "SKILL.md": 19_520,                # + 120: an answer from the operator console approves only if from_trusted_human, as any reaction (RT-6.11 step 8); + 140: a "Bus warning" line is the human's, no task (RT-6.34); + 80: a reply in an agent's thread wakes only it (RT-6.6 step 5, #207); (16726) was 22,144 before the runtime split; + RT-6.26, + go / no-go (RT-6.11), + 100: no BLOCKED on a human (RT-6.11), + 120: end the turn after an ask (RT-6.11), + 80: only_human (RT-6.25), + 160: the fields of ask_human (RT-6.11), + 120: the 👑's receipts (RT-6.12 step 7), + 80: `debug` grants nothing (RT-6.31), + 60: which fields the floor reads (RT-6.25 step 1), + 90: for_crown (RT-6.6 step 5), + 80: never answer only in the terminal (RT-6.2 step 2), + 220: how to attach a file, headless and offline (RT-6.33), + 180: never self-register in a corral sandbox (RT-6.18), + 310: one terminal sentence once the result is on the bus (RT-6.2 step 2) and the skill back after a compaction (RT-6.7), + 30: people see a NATS home only via a bridge (RT-6.36 step 6), + 30: a `not_approver` yes approves nothing (RT-6.42 step 9), + 120: one OpenCode session per process under corral (RT-6.20 step 1)
     "runtime-claude-code.md": 4_850,    # (4417)
     "runtime-no-hooks.md": 2_760,       # (2381) + 160: no ⏳ without turn hooks (RT-6.6 step 10)
     "self-registration.md": 2_460,      # (2234) + 10: never in a corral sandbox (RT-6.18)
@@ -469,7 +469,7 @@ _INSTRUCTION_BUDGET = {
     # + 120 each, RT-6.34: the host's login-approval ask is not the agent's, a reaction approves nothing.
     # + 60 each, RT-6.6 step 5 (#207): a reply in another agent's thread is that agent's, not the crown's.
     # + 90 each (+ 100 host-managed), RT-6.34: a 'Bus warning' line on a copied login key is the human's, no task.
-    # + 100 each, RT-6.11 step 8: an answer from the console (via: console) is a reaction, only for an own open ask.
+    # + 100 each, RT-6.11 step 8: an answer from the console (via: console) is a reaction; via itself approves nothing.
     "self-registering": (2950, 3300, 3450),   # (1860, 2128, 2267)
     "host-managed": (2790, 3120, 3270),       # (1680, 1948, 2087); + get_file (RT-6.23)
     "hosted": (2900, 3250, 3400),             # (1806, 2074, 2213)
@@ -502,7 +502,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # the more_pending item of wait_for_events. Counting what the bus costs must not cost
 # tokens itself: a change here is a deliberate one, with this hash updated in the same PR
 # and a reason in its body. The plugin version and a digest's clock time are left out.
-_MODEL_TEXT_SHA256 = "eaaf61dc1b8715fd2415c97621b16ec9af7d78d179b4e85fa1f38432bdfacd11"
+_MODEL_TEXT_SHA256 = "46bc32e5396d334e07aaacf02fd497f3ff77e75534c37f4e78d7f36c0782137e"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

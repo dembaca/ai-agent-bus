@@ -335,7 +335,7 @@ most 1024 bytes, exactly these six keys:
 | `v` | `1` |
 | `kind` | `answer` |
 | `ask` | The ask's stream sequence: the ask `n1:<home>:<ask>`, an integer from 1 to 18 digits |
-| `choice` | `go` or `no` (👍 and 👎) for an ask with no answers or two; `A` to `D` (the keycaps, by position) for one with three or four |
+| `choice` | `go` or `no` (👍 and 👎) for an ask with no answers or two; on one with two answers `go` picks `answers[0]` and `no` picks `answers[1]`, as the thumbs do, so a console labels its buttons with the answers. `A` to `D` (the keycaps, by position) for one with three or four |
 | `card` | SHA-256 of the ask's card as the console showed it, 64 lower-case hex characters (below) |
 | `name` | The person's name to show, one line of 1 to 64 characters without control or direction characters, normalised like a card line. Never an identity |
 
@@ -351,13 +351,25 @@ keys, an absent part as `""` or `[]`:
 `v` (`1`), `mm`, `kind`, `title`, `asked`, `context`, `recommendation`,
 `decision`, `where`, `answers`. `human`, `answered` and `chosen` are left out:
 the first's form differs between the session and the record, the others are the
-ask's state, not its wording. The asking server takes the hash of its own ask and
-of the ask as its last record carried it (a record too big sheds the newest
-cards' parts); any other hash answers nothing.
+ask's state, not its wording. Compute the hash with `natsbus.ask_card_sha256`;
+do not reimplement it. The asking server compares it with the hash of its own
+ask; any other hash answers nothing.
+
+**A cut card answers nothing.** The hash binds what the console showed, so the
+console must have shown the ask's whole wording. When the record does not carry
+it, the record marks the ask `"cut": true` (below): a part longer than its bound
+(the chat shows a decision of up to 2000 characters, the record 400), or a card
+or its answers shed to fit the record. The asking server refuses every console
+answer to such an ask (`the card was cut`), whatever hash it carries, also when
+its own last record marked the ask cut; a console disables the buttons for it
+and says to answer in the chat.
 
 An answer that passes reaches the agent as the reaction the choice stands for,
-with `via: "console"`, and is judged like one; it counts only for an open ask of
-the session (§6.11 step 8).
+with `via: "console"`, and is judged like one: it approves only when
+`from_trusted_human`, and `via` itself approves nothing. It counts only for an
+open ask of the session in its home (§6.11 step 8). Like a reaction it is
+deduplicated by its reaction name: a second `go` is dropped, but a ✅ in the chat
+after a console `go` is a second yes, as a ✅ after a 👍 is.
 
 ## Over NATS: an agent's reply or reaction to a person's post
 
@@ -514,8 +526,9 @@ third asked over NATS (plan B piece 6), and the empty one at the agent's bye:
 | `decision` | ask | Optional, the card: the decision's wording, what a yes approves, as `context`, 1 to 400 characters |
 | `answers` | ask | Optional, the card: the ask's own answers in the order it was posted with (the first is the go), two to four one-line texts of 1 to 120 characters each |
 | `chosen` | ask | Optional, only with `answers`: the answer a trusted human's reaction picked, one of them word for word; absent for a reply or none yet |
+| `cut` | ask | Optional, only `true`: the record does not carry the ask's whole wording (a part over its bound, or the card or its answers shed to fit). No console answer counts for it; a console points to the chat |
 
-The six card keys are sent only when the ask has that part (an empty one is
+The seven card keys (`cut` among them) are sent only when the ask has that part (an empty one is
 left out), so the record of an ask without a card keeps the shape a reader
 before them takes; a reader before them refuses the record of an ask with
 one (unknown key), which is why the console server is updated before the

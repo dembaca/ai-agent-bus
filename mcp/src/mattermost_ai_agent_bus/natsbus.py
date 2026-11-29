@@ -755,7 +755,7 @@ _ASK_RECORD_KEYS = frozenset({"v", "asks", "more", "iat", "exp"})
 _ASK_KEYS = frozenset({"mm", "kind", "human", "title", "asked", "answered"})
 # Optional, sent only when the ask has them (a reader before this change refuses a record
 # with an unknown key, so an ask without a card keeps the old shape).
-_ASK_CARD_KEYS = frozenset({"context", "recommendation", "decision", "where", "answers", "chosen"})
+_ASK_CARD_KEYS = frozenset({"context", "recommendation", "decision", "where", "answers", "chosen", "cut"})
 
 
 @dataclass(frozen=True)
@@ -768,7 +768,9 @@ class OpenAsk:
     or () for none: `context`, `recommendation` and `decision` (the wording a yes approves)
     as plain text with line breaks, `where` one line, `answers` the ask's own answers in the
     order it was posted with (two to four), `chosen` the one a trusted human's reaction
-    picked ("" for a reply or none yet)."""
+    picked ("" for a reply or none yet). `cut`: the record does not carry the ask's whole
+    wording (a part over its bound, or shed to fit): no console answer counts for it
+    (RT-6.11 step 8), the console points to the chat instead."""
 
     mm: str
     kind: str
@@ -782,6 +784,7 @@ class OpenAsk:
     where: str = ""
     answers: tuple[str, ...] = ()
     chosen: str = ""
+    cut: bool = False
 
 
 @dataclass(frozen=True)
@@ -804,6 +807,8 @@ def _ask_obj(a: OpenAsk) -> dict[str, Any]:
         obj["answers"] = list(a.answers)
         if a.chosen:
             obj["chosen"] = a.chosen
+    if a.cut:
+        obj["cut"] = True
     return obj
 
 
@@ -823,18 +828,36 @@ def _shed_card(kept: list[OpenAsk]) -> bool:
     for i in reversed(range(len(kept))):
         a = kept[i]
         if a.context or a.recommendation or a.decision or a.where:
-            kept[i] = replace(a, context="", recommendation="", decision="", where="")
+            kept[i] = replace(a, context="", recommendation="", decision="", where="", cut=True)
             return True
     for i in reversed(range(len(kept))):
         if kept[i].answers:
-            kept[i] = replace(kept[i], answers=(), chosen="")
+            kept[i] = replace(kept[i], answers=(), chosen="", cut=True)
             return True
     return False
 
 
+_UNBOUNDED = 10**9  # a bound no text reaches: normalised, never cut
+
+
+def card_cut(a: OpenAsk) -> bool:
+    """Whether the record's bounds cut the ask's wording (RT-6.11 step 8): a title, context,
+    recommendation, decision, where or answer longer than its bound, normalised the same way
+    (spaces collapsed, ends trimmed: that changes no word), or answers the record cannot carry
+    at all. A console showing such an ask showed less than the chat."""
+    texts = ((a.title, ASK_TITLE_MAX, card_text), (a.context, ASK_CONTEXT_MAX, card_block),
+             (a.recommendation, ASK_RECOMMENDATION_MAX, card_block),
+             (a.decision, ASK_DECISION_MAX, card_block), (a.where, ASK_WHERE_MAX, card_text),
+             *((x, ASK_ANSWER_MAX, card_text) for x in a.answers))
+    if any(norm(v, _UNBOUNDED) != norm(v, limit) for v, limit, norm in texts):
+        return True
+    return bool(a.answers) and not _clean_answers(a.answers, a.chosen)[0]
+
+
 def clean_ask(a: OpenAsk) -> OpenAsk:
     """One ask as the record carries it: every part cut to its bounds and normalised (the
-    encoder's, and the card hash's, so both read the same card)."""
+    encoder's, and the card hash's, so both read the same card), `cut` set when that cut
+    its wording (card_cut)."""
     answers, chosen = _clean_answers(a.answers, a.chosen)
     return OpenAsk(
         mm=a.mm, kind=a.kind if a.kind in ASK_KINDS else "approval",
@@ -844,7 +867,8 @@ def clean_ask(a: OpenAsk) -> OpenAsk:
         context=card_block(a.context, ASK_CONTEXT_MAX) or "",
         recommendation=card_block(a.recommendation, ASK_RECOMMENDATION_MAX) or "",
         decision=card_block(a.decision, ASK_DECISION_MAX) or "",
-        where=card_text(a.where, ASK_WHERE_MAX) or "", answers=answers, chosen=chosen)
+        where=card_text(a.where, ASK_WHERE_MAX) or "", answers=answers, chosen=chosen,
+        cut=bool(a.cut) or card_cut(a))
 
 
 def ask_card_bytes(a: OpenAsk) -> bytes:
@@ -854,8 +878,9 @@ def ask_card_bytes(a: OpenAsk) -> bytes:
     absent part as "" or []: `v` (1), `mm`, `kind`, `title`, `asked`, `context`,
     `recommendation`, `decision`, `where`, `answers`. Left out: `human` (its form differs
     between the session and the record), `answered` and `chosen` (the ask's state, not its
-    wording). The console server hashes the ask it decoded from the record, the asking
-    session its own ask and the one it last published, with this one function."""
+    wording), `cut` too (no answer counts for a cut ask). The console server hashes the ask it
+    decoded from the record, the asking session its own ask, with this one function. A lone
+    surrogate cannot reach the bytes: the card's normalising takes it out as a control character."""
     c = clean_ask(a)
     obj = {"v": 1, "mm": c.mm, "kind": c.kind, "title": c.title, "asked": c.asked,
            "context": c.context, "recommendation": c.recommendation, "decision": c.decision,
@@ -869,18 +894,12 @@ def ask_card_sha256(a: OpenAsk) -> str:
     return hashlib.sha256(ask_card_bytes(a)).hexdigest()
 
 
-def published_cards(body: bytes) -> dict[str, str]:
-    """Each ask's card hash as an ask record the encoder made carries it (its parts may have
-    been shed to fit, encode_ask_record): ask id -> ask_card_sha256. {} for anything else."""
+def record_cuts(body: bytes) -> frozenset[str]:
+    """The ids of the asks an ask record the encoder made marks `cut`; none for anything else."""
     try:
-        raw = json.loads(body)["asks"]
-        return {a["mm"]: ask_card_sha256(OpenAsk(
-            mm=a["mm"], kind=a["kind"], human=a["human"], title=a["title"], asked=a["asked"],
-            context=a.get("context", ""), recommendation=a.get("recommendation", ""),
-            decision=a.get("decision", ""), where=a.get("where", ""),
-            answers=tuple(a.get("answers", ())))) for a in raw}
+        return frozenset(a["mm"] for a in json.loads(body)["asks"] if a.get("cut") is True)
     except (ValueError, KeyError, TypeError):
-        return {}
+        return frozenset()
 
 
 def ask_id_ok(value: object, home: str | None = None) -> bool:
@@ -938,7 +957,7 @@ def decode_ask_record(data: bytes, *, home: str | None = None) -> AskRecord:
     a `human` that is neither NO_OWNER nor an anchor in subject form, or a malformed or
     repeated `mm` (a Mattermost id, or a NATS post id of `home`, the record's subject's
     home, ask_id_ok; without a `home` it fails closed and takes no NATS id), a card part off its type or bound or with a control or direction character
-    (the line break only in the texts), a `chosen` that is none of the two to four `answers`,
+    (the line break only in the texts), a `chosen` that is none of the two to four `answers`, a `cut` that is not `true`,
     or an `exp` not after `iat` or more than ASK_VALID_SEC after it raises
     MessageError (dropped whole; the text carries none of it)."""
     if len(data) > ASK_RECORD_MAX:
@@ -981,10 +1000,12 @@ def decode_ask_record(data: bytes, *, home: str | None = None) -> AskRecord:
         chosen = a.get("chosen", "")
         if "chosen" in a and (not isinstance(chosen, str) or chosen not in answers):
             raise MessageError("ask chosen")
+        if "cut" in a and a["cut"] is not True:
+            raise MessageError("ask cut")
         out.append(OpenAsk(mm=mm, kind=kind, human=human, title=title,
                            asked=_nonneg(a["asked"], "asked"), answered=answered,
                            context=context, recommendation=recommendation, decision=decision,
-                           where=where, answers=tuple(answers), chosen=chosen))
+                           where=where, answers=tuple(answers), chosen=chosen, cut="cut" in a))
     return AskRecord(asks=tuple(out), more=_nonneg(obj["more"], "more"), iat=iat, exp=exp)
 
 
@@ -1814,7 +1835,7 @@ class NatsBus:
         self._ask_sent: tuple[OpenAsk, ...] | None = None  # the asks of the last record published
         self._ask_sent_at = 0.0  # monotonic
         self._ask_failed: tuple[tuple[OpenAsk, ...], float] | None = None  # (asks, retry after)
-        self._ask_cards: dict[str, str] = {}  # ask id -> card hash, as the last record carried it
+        self._ask_cut: frozenset[str] = frozenset()  # the asks the last record published marks cut
         self._loop: asyncio.AbstractEventLoop | None = None  # the bus's loop, for asks_changed
         self._synced = False
         self._presence_read = False  # True once the stored presence stream was read (a new session says so in its hello)
@@ -2524,13 +2545,14 @@ class NatsBus:
             raise
         self._ask_failed = None
         self._ask_sent, self._ask_sent_at = asks, now
-        self._ask_cards = published_cards(body)
+        self._ask_cut = record_cuts(body)
         return True
 
-    def published_card(self, ask: str) -> str:
-        """The card hash of the ask as the last ask record this bus published carried it, ""
-        for none (RT-6.11 step 8): what a console showed when the record had to shed a part."""
-        return self._ask_cards.get(ask, "")
+    def card_cut(self, ask: str) -> bool:
+        """Whether the last ask record this bus published marked the ask `cut` (its card shed
+        to fit, or a part over its bound): a console showed less than its wording, and no
+        console answer counts for it (RT-6.11 step 8)."""
+        return ask in self._ask_cut
 
     async def publish_stats(self, body: bytes) -> None:
         """One STATS part on `<stats>.<name>` (RT-6.43 step 7), the body stats.nats_body made;

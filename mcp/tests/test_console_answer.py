@@ -8,6 +8,7 @@ session, with its card's hash and one of its answers, judged by the same trust, 
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import time
@@ -36,7 +37,7 @@ from mattermost_ai_agent_bus.natsbus import (
     decode_ask_record,
     decode_console_answer,
     encode_ask_record,
-    published_cards,
+    record_cuts,
 )
 from mattermost_ai_agent_bus.websocket_inbox import WebSocketInbox
 
@@ -121,18 +122,39 @@ def test_the_card_hash_binds_the_wording_not_the_state() -> None:
     assert ask_card_sha256(_open(human="-", answered=True, chosen="go")) == base
 
 
-def test_a_shed_card_is_hashed_as_it_was_published() -> None:
-    """A record too big for every card sheds the newest ask's texts (encode_ask_record): the
-    hash of what it carried is the one a console shows, published_cards gives it."""
-    big = "word " * 170
+def test_a_card_the_record_cuts_is_marked_cut() -> None:
+    """H1 of the review of #285: a part over its bound, or a card shed to fit the record, is
+    marked `cut` in the record (the console then points to the chat); normalising spaces is no
+    cut. The decoder reads the flag back and takes nothing but `true`."""
+    assert not natsbus.card_cut(_open(context="The review   is done.\r\n\n\n\nTwo checks run.", title=" t "))
+    for kw in ({"decision": "x" * 401}, {"context": "y" * 901}, {"recommendation": "z" * 901},
+               {"where": "w" * 201}, {"title": "t" * 201}, {"answers": ("go", "a" * 121)}, {"answers": ("go",)}):
+        assert natsbus.card_cut(_open(**kw)) and natsbus.clean_ask(_open(**kw)).cut, kw
+    (shown,) = decode_ask_record(encode_ask_record([_open(decision="x" * 401)], 1764061800)).asks
+    assert shown.cut and len(shown.decision) == 400
+    big = "w\u00e9rd " * 170  # escaped in the record: about six bytes a character
     older = _open(context=big, recommendation=big, decision=big[:399], asked=1)
     newer = _open(mm="3hq9t1c6pzbuxk8e7wj2r5dn4a", context=big, recommendation=big, decision=big[:399], asked=2)
     body = encode_ask_record([older, newer], 1764061800)
-    shown = {a.mm: ask_card_sha256(a) for a in decode_ask_record(body).asks}
-    assert published_cards(body) == shown
-    assert shown[newer.mm] != ask_card_sha256(newer)  # its texts were shed
-    assert shown[older.mm] == ask_card_sha256(older)
-    assert published_cards(b"not json") == {}
+    got = {a.mm: a for a in decode_ask_record(body).asks}
+    assert got[newer.mm].cut and not got[newer.mm].decision  # its texts were shed
+    assert record_cuts(body) == {a.mm for a in got.values() if a.cut} and newer.mm in record_cuts(body)
+    assert record_cuts(b"not json") == frozenset()
+    (plain,) = decode_ask_record(encode_ask_record([_open()], 1764061800)).asks
+    assert not plain.cut and '"cut"' not in encode_ask_record([_open()], 1764061800).decode()
+    for bad in (False, 1, "true", None):
+        rec = json.loads(encode_ask_record([_open()], 1764061800))
+        rec["asks"][0]["cut"] = bad
+        with pytest.raises(MessageError):
+            decode_ask_record(json.dumps(rec).encode())
+
+
+def test_a_lone_surrogate_is_out_of_the_card_and_its_hash() -> None:
+    """L3: a lone surrogate (no UTF-8 form) is a control character to the card's normalising:
+    the record and the hash both leave it out, so the console's hash and the session's agree."""
+    mine = _open(decision="merge \ud800 it")
+    (shown,) = decode_ask_record(encode_ask_record([mine], 1764061800)).asks
+    assert shown.decision == "merge it" and ask_card_sha256(mine) == ask_card_sha256(shown)
 
 
 def test_the_choices_are_the_chats_own_marks() -> None:
@@ -201,7 +223,7 @@ def _att() -> Attestation:
 
 class World:
     def __init__(self, monkeypatch: pytest.MonkeyPatch, *, answers: list[str] | None = None,
-                 asked: float | None = None, approver: bool = True) -> None:
+                 asked: float | None = None, approver: bool = True, card: dict[str, str] | None = None) -> None:
         inner = FakeBus(FakeRegistrar(), trusted={HUMAN: "dembaca"}, names={HUMAN: "dembaca"})
         inner.registrar.session = inner.registrar.info
         inner.work_channel_name = "home"
@@ -215,23 +237,26 @@ class World:
         monkeypatch.setattr(stats, "bot_id", lambda: BOT)
         self.port.ask_source = server._open_asks  # the server's own wiring (server.wire_nats)
         asks.add(BOT, ASK_ID, "dembaca", ASK_ID, title="Merge PR 118?", answers=answers,
-                 at=time.time() if asked is None else asked, card=CARD)
+                 at=time.time() if asked is None else asked, card=CARD if card is None else card)
         client = compose.Remembered(self.port)  # type: ignore[arg-type]
         monkeypatch.setattr(server, "_get_client", lambda: client)
         self.inbox = WebSocketInbox(client=client, watched_channel_ids={WORK},  # type: ignore[arg-type]
                                     source=NatsEvents(self.port))
         self._seq = 500
 
-    def card(self) -> str:
-        (ask,) = self.port._asks()
-        return ask_card_sha256(ask)
+    def card(self, ask: str = ASK_ID) -> str:
+        """The hash a console computes from the record the session publishes (natsbus's own
+        functions, end to end: encode with the home, decode with the home, hash)."""
+        body = encode_ask_record(self.port._asks(), int(time.time()), home="home")
+        (shown,) = [a for a in decode_ask_record(body, home="home").asks if a.mm == ask]
+        return ask_card_sha256(shown)
 
     async def answer(self, choice: str = "go", *, anchor: str = "dembaca", ask: int = SEQ,
-                     card: str | None = None, at: float | None = None) -> None:
+                     card: str | None = None, at: float | None = None, where: str = "home") -> None:
         self._seq += 1
         await self.port._on_console_answer(AnswerEvent(
-            "home", anchor, self._seq, time.time() if at is None else at,
-            ConsoleAnswer(ask, choice, self.card() if card is None else card, "Dem Baca")))
+            where, anchor, self._seq, time.time() if at is None else at,
+            ConsoleAnswer(ask, choice, self.card(f"n1:{where}:{ask}") if card is None else card, "Dem Baca")))
 
     async def items(self, timeout: float = 1.0) -> list[tuple[Any, dict[str, Any]]]:
         events = await self.inbox.take(timeout_sec=timeout, max_events=10)
@@ -316,8 +341,8 @@ async def test_an_untrusted_anchor_is_no_trusted_human(monkeypatch: pytest.Monke
 async def test_these_answers_approve_nothing_and_are_dropped(
         monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, case: str) -> None:
     """RT-6.11 step 8: dropped before they reach the agent, logged with the reason and the home
-    alone (never the card, the name or the choice)."""
-    caplog.set_level(logging.INFO)
+    alone (never the card, the name or the choice), another session's ask only at DEBUG."""
+    caplog.set_level(logging.DEBUG)
     w = World(monkeypatch)
     q = NatsEvents(w.port)
     await q.open()
@@ -348,30 +373,127 @@ async def test_these_answers_approve_nothing_and_are_dropped(
         assert qq is not None
         told = [qq.get_nowait() for _ in range(qq.qsize())]
         assert not [e for e in told if isinstance(e, ReactionEvent)]
-        assert "nats: dropped a console answer in ~" in caplog.text
+        assert "console answer in ~" in caplog.text
         assert card not in caplog.text and "Dem Baca" not in caplog.text
     finally:
         await q.close()
 
 
-async def test_the_card_of_the_last_published_record_counts_too(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A record that had to shed the ask's texts showed the console the shorter card: its hash,
-    as the bus kept it from its last publish (NatsBus.published_card), counts as well."""
-    w = World(monkeypatch)
-    shed = ask_card_sha256(OpenAsk(mm=ASK_ID, kind="approval", human="dembaca", title="Merge PR 118?",
-                                   asked=int(w.port._asks()[0].asked)))
-    w.fake.cards[ASK_ID] = shed
+@pytest.mark.parametrize("case", ["decision over its bound", "shed by the record", "answers shed, then no"])
+async def test_a_cut_card_takes_no_console_answer(
+        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, case: str) -> None:
+    """H1 of the review of #285: the hash binds what the console showed; a console that showed
+    less than the ask's wording (a part over its bound, a card or its answers shed to fit) can
+    approve nothing, whatever hash it sends: the person answers in the chat."""
+    caplog.set_level(logging.INFO)
+    if case == "decision over its bound":
+        w = World(monkeypatch, card=CARD | {"decision": "Merge PR 118 into main " + "x" * 380 + " and also delete prod"})
+        cards = [w.card()]  # the console's hash of the cut card
+    else:
+        w = World(monkeypatch, answers=["go", "no-go"] if case.startswith("answers") else None)
+        w.fake.cuts.add(ASK_ID)  # the last record shed this ask's card
+        (ask,) = w.port._asks()
+        cards = [w.card(), ask_card_sha256(dataclasses.replace(ask, context="", recommendation="", decision="",
+                                                               where="", answers=()))]
     try:
         await w.inbox.ensure_connected()
-        await w.answer("go", card=shed)
+        for c in cards:
+            await w.answer("no" if case.endswith("no") else "go", card=c)
+        assert await w.items(timeout=0.3) == []
+        assert "the card was cut" in caplog.text
+        assert caplog.text.count("dropped a console answer") == 1  # once per reason and home a minute
+    finally:
+        await w.inbox.close()
+
+
+async def test_no_on_a_two_answer_ask_chooses_the_second_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """As 👎 does: a console labels its buttons with the answers, go the first, no the second."""
+    w = World(monkeypatch, answers=["merge now", "wait for CI"])
+    try:
+        await w.inbox.ensure_connected()
+        await w.answer("no")
         ((e, item),) = await w.items()
-        assert server._ask_answer(e, item) and item["via"] == "console"
+        assert item["answer"] == "no" and item["chosen"] == "wait for CI" and item["via"] == "console"
+    finally:
+        await w.inbox.close()
+
+
+async def test_a_lone_surrogate_in_the_ask_drops_the_answer_as_handled(
+        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """L3: no card a console could hash; dropped with a reason, the callback does not fail (so
+    the delivery is handled, not replayed)."""
+    w = World(monkeypatch)
+
+    def unhashable(a: OpenAsk) -> str:
+        "\ud800".encode()
+        return ""
+    monkeypatch.setattr(natsbus, "ask_card_sha256", unhashable)
+    await w.answer("go", card="a" * 64)
+    assert "the card cannot be hashed (UnicodeEncodeError)" in caplog.text
+
+
+async def test_an_own_ask_outside_the_home_takes_no_console_answer(
+        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The record lists the home's asks alone: an own open ask in a guest channel is never
+    answered from the console, even with its own card's hash."""
+    w = World(monkeypatch)
+    asks.add(BOT, "n1:guest:5", "dembaca", "n1:guest:5", title="in the guest channel")
+
+    async def people() -> dict[str, str]:
+        return {"home": WORK, "guest": "g" * 26}
+    monkeypatch.setattr(w.port, "_people_map", people)
+    (ask,) = [a for a in w.port._asks() if a.mm == "n1:guest:5"]
+    q = NatsEvents(w.port)
+    await q.open()
+    try:
+        await w.answer("go", ask=5, where="guest", card=ask_card_sha256(ask))
+        qq = q._queue
+        assert qq is not None and qq.empty()
+        assert "the ask is not in this session's home" in caplog.text
+    finally:
+        await q.close()
+
+
+async def test_an_answer_replayed_after_resolve_answers_neither_ask(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An answer to an ask that resolve_ask ended, sent again after a new ask in the same thread,
+    approves neither: the old ask is no longer open, and its card is not the new one's."""
+    w = World(monkeypatch)
+    try:
+        await w.inbox.ensure_connected()
+        old = w.card()
+        await w.answer("go", card=old)
+        assert len(await w.items()) == 1
+        asks.resolve(BOT, ASK_ID)
+        asks.add(BOT, "n1:home:80", "dembaca", ASK_ID, title="Merge PR 118?", card=CARD)
+        await w.answer("go", card=old)  # the replay
+        await w.answer("go", ask=80, card=old)  # the old card on the new ask
+        assert await w.items(timeout=0.3) == []
+        await w.answer("go", ask=80)
+        ((e, item),) = await w.items()
+        assert item["ask"] == "n1:home:80" and server._ask_answer(e, item)
+    finally:
+        await w.inbox.close()
+
+
+async def test_end_to_end_an_ask_over_nats_through_the_record_is_answered(monkeypatch: pytest.MonkeyPatch) -> None:
+    """M1 of the review of #285: an `n1:` ask goes through encode_ask_record (home) and
+    decode_ask_record (home), as the console reads it; the console's ask_card_sha256 of the
+    decoded ask approves through _console_answer."""
+    w = World(monkeypatch, answers=["go", "no-go"])
+    body = encode_ask_record(w.port._asks(), int(time.time()), home="home")
+    (shown,) = decode_ask_record(body, home="home").asks
+    assert shown.mm == ASK_ID and shown.decision == CARD["decision"] and not shown.cut
+    try:
+        await w.inbox.ensure_connected()
+        await w.answer("go", card=ask_card_sha256(shown))
+        ((e, item),) = await w.items()
+        assert server._ask_answer(e, item) and item["via"] == "console" and item["chosen"] == "go"
     finally:
         await w.inbox.close()
 
 
 async def test_a_second_identical_answer_is_a_second_thumbs_up(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Deduplicated as a reaction: the same person's second go, and a go after the same person's 👍
+    """Deduplicated as a reaction, by its name: the same person's second go, and a go after the same person's 👍
     from the chat (the bridge's, on the ask's copy), reach the agent once."""
     monkeypatch.setenv(planb.TEST_ENV, "6")  # asks over NATS: the bridge's 👍 names the NATS ask by `ref`
     w = World(monkeypatch)
