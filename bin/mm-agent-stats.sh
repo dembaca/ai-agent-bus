@@ -63,7 +63,21 @@ lines="[]"
 # Over NATS (plan B piece 13, RT-6.43 step 7) the shell holds no token: with none, ask this
 # session's MCP server, which reads the channel named by CB_MM_STATS_CHANNEL (a channel
 # argument does not apply). Without a server, or with the piece off, the old path below.
-if [[ -z "${CB_MM_BOT_TOKEN:-}" && "${CHANNEL_GIVEN:-0}" == 0 ]] && mm_bus GET /v1/stats-lines; then
+bus_ok=0
+if [[ -z "${CB_MM_BOT_TOKEN:-}" ]]; then
+  if [[ "${CHANNEL_GIVEN:-0}" == 0 ]]; then
+    mm_bus GET /v1/stats-lines && bus_ok=1
+  else
+    mm_bus GET "/v1/stats-lines?limit=1" || true  # only to learn a 410: a channel argument reads Mattermost
+  fi
+  # A session without a bot (410): the report is on the console's stats page; no Mattermost
+  # fallback (RT-6.43 step 7).
+  if [[ "${CB_BUS_STATUS:-}" == 410 ]]; then
+    jq -r '.error // "the report is on the console stats page"' <<<"$CB_BUS_BODY" >&2
+    exit 1
+  fi
+fi
+if (( bus_ok )); then
   lines="$(jq -c '.lines // []' <<<"$CB_BUS_BODY")"
 else
   CID="$(mm_work_channel_id "$CHANNEL")" || exit 1
