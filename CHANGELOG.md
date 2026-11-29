@@ -66,13 +66,18 @@ before 0.5.0 are described in the git history.
   `$JS.API.CONSUMER.*.KV_BUS_NOTICES.>`, and subscribes `notice.confirm.*.*`
   beside `_INBOX.>` (`services/auth/nats-server.example.conf`).
   **Before the release:** the NATS server grants the login service's JetStream
-  user these rights before the new login service starts. Without them the
-  service starts all the same and logs that the console's theft notices are off
+  user these rights before the new login service starts. Without them, the
+  subscribe right on `notice.confirm.*.*` alone included (a subscription the
+  server refuses keeps the store off, #398), the service starts all the same
+  and logs that the console's theft notices are off
   (`theft notices for the console are off: <reason>; trying again`, at most
   every five minutes); agents and people log in, the agents' notices on PRESENCE
   go on, and the store comes up once the rights are granted (a server reload),
   without a restart. A bucket whose age is not 30 days, or without discard new
-  or direct get, still stops the start. The login service and the console
+  or direct get, still stops the start when the first try finds it; one found
+  only by a later try (JetStream gave the first no answer within five seconds)
+  keeps the console's notices off and is logged as an error, at once and then
+  at most every five minutes (#398). The login service and the console
   server go on the same release: an older console server reads no notice from
   the bucket, and an older login service keeps none. The login service now opens a third
   connection, `authd-notices`, as its JetStream user, so a NATS server that

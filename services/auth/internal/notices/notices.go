@@ -448,9 +448,13 @@ func (s *Store) Confirm(ctx context.Context, tok, login, key string, now time.Ti
 // Serve takes the confirmations on notice.confirm.*.* in the service's queue
 // group until ctx ends. It answers none. nc should be a connection of its own
 // (the app's authd-notices), so a flood of confirmations queues there and not
-// beside every login's consumers.
+// beside every login's consumers. A subscription the server refuses (the
+// JetStream user without that subscribe right) is an error, as a failed Open
+// is: no "Seen" would ever be taken.
 func (s *Store) Serve(ctx context.Context, nc *nats.Conn) error {
-	sub, err := nc.QueueSubscribe(ConfirmPrefix+".*.*", queue, func(m *nats.Msg) { s.take(ctx, m) })
+	subject := ConfirmPrefix + ".*.*"
+	before := nc.LastError()
+	sub, err := nc.QueueSubscribe(subject, queue, func(m *nats.Msg) { s.take(ctx, m) })
 	if err != nil {
 		return fmt.Errorf("notices: confirmations: %w", err)
 	}
@@ -458,11 +462,28 @@ func (s *Store) Serve(ctx context.Context, nc *nats.Conn) error {
 		_ = sub.Unsubscribe()
 		return fmt.Errorf("notices: confirmations: %w", err)
 	}
+	if err := refused(before, nc.LastError(), subject); err != nil {
+		_ = sub.Unsubscribe()
+		return fmt.Errorf("notices: confirmations: the server refused the subscription to %s, as when the JetStream user lacks that subscribe right: %w", subject, err)
+	}
 	go func() {
 		<-ctx.Done()
 		_ = sub.Unsubscribe()
 	}()
 	return nil
+}
+
+// refused is after when the server refused a subscription to subject since
+// before was the connection's last error. The subscribe call does not fail on
+// it: the server's refusal comes before its answer to the flush that follows,
+// and the client keeps it as the connection's last error, a new value each
+// time, so an older refusal of the same subject is told apart from it.
+func refused(before, after error, subject string) error {
+	if !errors.Is(after, nats.ErrPermissionViolation) ||
+		!strings.Contains(after.Error(), fmt.Sprintf("Subscription to %q", subject)) || errors.Is(before, after) {
+		return nil
+	}
+	return after
 }
 
 // take checks one confirmation: the subject (exactly the prefix, an anchor
