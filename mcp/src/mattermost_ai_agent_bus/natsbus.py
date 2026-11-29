@@ -152,6 +152,9 @@ def owner_of_token(token: str) -> str:
 
 _PUBLISH_DENIED_RE = re.compile(r'permissions violation for publish to "([^"]*)"', re.IGNORECASE)
 _KINDS = ("post", "reaction", "unreaction")
+# Plan B piece 8 (RT-6.33 step 5, #411): a post names at most this many Mattermost files, the
+# same bound as attach.POST_MAX; the bridge attaches them to its copy of the post.
+MAX_FILES = 10
 _STATUSES = ("online", "away", "bye")
 
 
@@ -237,6 +240,10 @@ class Message:
     # never beside `root` or `ref`; absent from the body otherwise.
     mm_root: str | None = None  # post: the Mattermost id of the post it replies to
     mm_ref: str | None = None  # reaction: the Mattermost id of the post it reacts to
+    # Plan B piece 8 (RT-6.33 step 5, #411): the Mattermost files the agent's bridge bot uploaded
+    # for this post, 1 to MAX_FILES distinct ids; the bridge attaches them to its copy when the
+    # sender asks for it (the file request's `copy` op). Absent from the body without files.
+    files: tuple[str, ...] = ()
 
 
 _MM_POST = re.compile(r"[a-z0-9]{26}")  # a Mattermost post id
@@ -279,6 +286,17 @@ def _check(m: Message, props_prefix: str = a2a.DEFAULT_PREFIX) -> None:
         raise MessageError("mm_root is a Mattermost post id, on a post without root")
     if m.mm_ref is not None and (m.kind == "post" or m.ref is not None or not _mm_post(m.mm_ref)):
         raise MessageError("mm_ref is a Mattermost post id, on a reaction without ref")
+    if not isinstance(m.files, tuple):
+        raise MessageError("files is not a list")
+    if m.files:
+        if m.kind != "post":
+            raise MessageError("only a post carries files")
+        if len(m.files) > MAX_FILES:
+            raise MessageError(f"a post carries at most {MAX_FILES} files")
+        if not all(_mm_post(i) for i in m.files):
+            raise MessageError("files holds Mattermost file ids")
+        if len(set(m.files)) != len(m.files):
+            raise MessageError("files names a file twice")
     if m.kind == "post":
         if m.ref is not None or m.emoji is not None:
             raise MessageError("a post has no ref or emoji")
@@ -311,6 +329,8 @@ def encode(m: Message, props_prefix: str = a2a.DEFAULT_PREFIX) -> bytes:
         obj["mm_root"] = m.mm_root
     if m.mm_ref is not None:
         obj["mm_ref"] = m.mm_ref
+    if m.files:  # plan B piece 8 only: a post without files has the body it had
+        obj["files"] = list(m.files)
     body = _dumps(obj, ensure_ascii=False).encode()
     if len(body) > MAX_BODY:
         raise MessageError(f"message is {len(body)} bytes, more than {MAX_BODY}")
@@ -360,14 +380,20 @@ def _obj(data: bytes) -> dict[str, Any]:
 
 def decode(data: bytes, props_prefix: str = a2a.DEFAULT_PREFIX) -> Message:
     """Strict: anything that is not a well-formed v1 message raises MessageError.
-    Unknown keys (a forged `sender`, say) are ignored, never read."""
+    Unknown keys (a forged `sender`, say) are ignored, never read. `files` (plan B piece 8)
+    is a list of at most MAX_FILES distinct file ids on a post (an empty one names none, as the
+    bridge reads it); a malformed one raises."""
     obj = _obj(data)
     props = obj.get("props", {})
     if not isinstance(props, dict):
         raise MessageError("props is not an object")
+    raw_files = obj.get("files")
+    if raw_files is not None and not isinstance(raw_files, list):
+        raise MessageError("files is not a list of file ids")
     m = Message(kind=obj.get("kind"), text=obj.get("text", ""), root=obj.get("root"),  # type: ignore[arg-type]
                 ref=obj.get("ref"), emoji=obj.get("emoji"), props=props,
-                mm_root=obj.get("mm_root"), mm_ref=obj.get("mm_ref"))
+                mm_root=obj.get("mm_root"), mm_ref=obj.get("mm_ref"),
+                files=tuple(raw_files or ()))
     _check(m, props_prefix)
     return m
 
@@ -2222,8 +2248,9 @@ class NatsBus:
         return ch
 
     async def post(self, channel: str, text: str, root: int | None = None,
-                   props: dict[str, Prop] | None = None) -> None:
-        body = encode(Message("post", text, root=root, props=props or {}), self._s.props_prefix)
+                   props: dict[str, Prop] | None = None, files: Iterable[str] = ()) -> None:
+        body = encode(Message("post", text, root=root, props=props or {}, files=tuple(files)),
+                      self._s.props_prefix)
         await self._publish(f"{self._s.bus}.ch.{self._asked(channel)}.{self.name}", body)
 
     async def react(self, channel: str, ref: int, emoji: str) -> None:
@@ -2235,11 +2262,12 @@ class NatsBus:
         await self._publish(f"{self._s.bus}.ch.{self._asked(channel)}.{self.name}", body)
 
     async def post_mm(self, channel: str, text: str, mm_root: str,
-                      props: dict[str, Prop] | None = None) -> None:
+                      props: dict[str, Prop] | None = None, files: Iterable[str] = ()) -> None:
         """Plan B piece 7 (RT-6.42 step 13): a reply in the thread of the Mattermost post
         `mm_root` (a person's), which the bridge posts there once it checked the post is in
-        `channel`."""
-        body = encode(Message("post", text, props=props or {}, mm_root=mm_root), self._s.props_prefix)
+        `channel`; with `files` (piece 8) the bridge attaches them on the copy request."""
+        body = encode(Message("post", text, props=props or {}, mm_root=mm_root, files=tuple(files)),
+                      self._s.props_prefix)
         await self._publish(f"{self._s.bus}.ch.{self._asked(channel)}.{self.name}", body)
 
     async def react_mm(self, channel: str, mm_ref: str, emoji: str, remove: bool = False) -> None:

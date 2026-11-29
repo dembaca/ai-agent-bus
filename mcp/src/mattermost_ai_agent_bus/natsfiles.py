@@ -119,6 +119,42 @@ async def upload(bus: NatsBus, channel: str, name: str, data: bytes) -> FileInfo
                     extension=out_name.rpartition(".")[2].lower(), size=size)
 
 
+# The copy op (#411): the bridge waits up to 20 s for its copy of the post and the attach;
+# the request waits a little longer, so the bridge's own answer ("pending") comes first.
+COPY_SEC = 25.0
+PENDING_NOTE = "the copy follows; do not post again"
+
+
+async def copy(bus: NatsBus, channel: str, seq: int, ids: list[str]) -> dict[str, Any]:
+    """Ask the bridge to attach the files of the agent's own post `seq` in `channel` (the
+    ``copy`` op, RT-6.33 step 5): the bridge posts its copy with the agent's bridge bot, the
+    one that uploaded the files, for Mattermost attaches a file only to a post by its
+    uploader. Returns what the tool result shows: the copy's Mattermost ``post_id``, the
+    ``attached`` ids, the ``refused`` ones with the bridge's reason (every id the answer does
+    not name is refused here, never dropped unsaid), or ``copy_pending`` with
+    ``PENDING_NOTE``. Raises ``RequestError`` when the bridge is away or answers an error."""
+    answer = await request(bus, "file", {"op": "copy", "channel": channel, "seq": seq},
+                           timeout=COPY_SEC)
+    if not isinstance(answer, Mapping):
+        raise RequestError("the bridge's copy answer is not an object")
+    if answer.get("pending") is True:
+        return {"copy_pending": True, "copy_note": PENDING_NOTE}
+    want = set(ids)
+    attached = [str(i) for i in answer.get("attached") or [] if str(i) in want] \
+        if isinstance(answer.get("attached"), list) else []
+    refused: list[dict[str, str]] = []
+    raw = answer.get("refused")
+    for r in raw if isinstance(raw, list) else []:
+        if isinstance(r, Mapping) and str(r.get("id") or "") in want and str(r["id"]) not in attached:
+            refused.append({"id": str(r["id"]), "why": str(r.get("why") or "refused by the bridge")[:200]})
+    named = set(attached) | {r["id"] for r in refused}
+    refused += [{"id": i, "why": "the bridge's answer does not name it"} for i in ids if i not in named]
+    out: dict[str, Any] = {"mm_post_id": str(answer.get("post_id") or ""), "files_attached": attached}
+    if refused:
+        out["files_refused"] = refused
+    return out
+
+
 def _part_data(part: Any) -> bytes:
     """One answer part's bytes: base64, empty when it carries none."""
     if not isinstance(part, Mapping):

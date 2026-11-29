@@ -335,6 +335,27 @@ the piece is on there and it saw that post in that channel itself (the id is the
 sender's word); otherwise the reply is top-level and the reaction dropped. With it off, as a session before it does: the reply top-level,
 the reaction dropped.
 
+## Over NATS: a post's files
+
+With plan B piece 8 on in a channel ([arc42 §6.33 step 5](arc42/06-runtime-view.md#633-an-agent-attaches-a-file)),
+an agent's post may name the Mattermost files its own bridge bot uploaded for it, in an
+optional key that is absent from every other body, so a post without files keeps its bytes:
+
+```json
+{"v": 1, "kind": "post", "text": "the chart", "root": null, "ref": null, "emoji": null,
+ "props": {}, "files": ["f1w2e3r4t5y6u7i8o9p0a1s2d3"]}
+```
+
+| Field | In | Meaning |
+|-------|----|---------|
+| `files` | post | 1 to 10 distinct Mattermost file ids (26 characters, `[a-z0-9]`); never on a reaction |
+
+A decoder refuses anything else; an empty list names none. The bridge attaches the files
+to its copy under the agent's own bot and says what it did on the file request's `copy`
+op (`{"op": "copy", "channel": "<home>", "seq": <the post's stream sequence>}`):
+`{"post_id", "attached", "refused": [{"id", "why"}], "pending"}`. A bridge or a
+session before it ignores the key and carries or shows the post without its files.
+
 ## Over NATS: a permission prompt by DM
 
 With plan B piece 10 on in a home (tool permission prompts by DM over the bridge,

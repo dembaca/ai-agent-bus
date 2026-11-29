@@ -504,7 +504,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # Plan B piece 14c-2c (the flip): get_me's docstring says it answers the NATS name without a bot,
 # and the host-managed instructions line no longer says the hook registered a bot; on top of
 # #397's session_start doc (its no_bot answer). Recomputed in the merge for both sides' texts.
-_MODEL_TEXT_SHA256 = "a219ceea379412c1468be402157e75527d6f38e101adf1bc6d15410f793f1b1f"
+_MODEL_TEXT_SHA256 = "3d69aa1f4abda986b914406691b342e3e6a7cea353ce612eb3e6808e1b2ba701"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

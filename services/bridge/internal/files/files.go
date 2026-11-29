@@ -30,6 +30,10 @@
 // the channel in its payload beside the file's id; the file's post must be
 // of that same channel, or the answer is the membership's own words.
 //
+// The copy op (copy.go, #411) answers what became of the copy of the agent's
+// own post with files: the mirror posts it with the agent's own bot, which
+// uploaded them, since Mattermost attaches a file only to its uploader's post.
+//
 // The put op re-implements the file rules of the MCP side's attach.check —
 // the sender checked them already, but the bridge answers for itself: a
 // clean base name of at most 100 characters with the extension kept, the
@@ -186,6 +190,12 @@ type Handler struct {
 	// tests, which run them short; zero keeps each constant.
 	RequestTimeout time.Duration
 	UploadTimeout  time.Duration
+	// The copy op (copy.go): the mirror's copies, the homes' positions and
+	// the homes this bridge mirrors; CopyWait overrides copyWait in tests.
+	Copies    CopyTable
+	Positions Positions
+	Homes     []string
+	CopyWait  time.Duration
 
 	mu    sync.Mutex
 	open  map[string]*transfer // the open uploads, by agent
@@ -235,8 +245,10 @@ func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request)
 		return h.put(ctx, agent, p)
 	case "get":
 		return h.get(ctx, agent, p)
+	case "copy":
+		return h.copyOf(ctx, agent, p)
 	}
-	return nil, fmt.Errorf("the file request's op %q is neither put nor get", p.Op)
+	return nil, fmt.Errorf("the file request's op %q is not put, get or copy", p.Op)
 }
 
 // put is the upload: the checks of part 1 before any part is kept, then the
@@ -680,8 +692,8 @@ func (h *Handler) log() *slog.Logger {
 	return slog.Default()
 }
 
-// payload is the request's body: the put's fields beside the get's, one of
-// the two per request.
+// payload is the request's body: the put's fields beside the get's and the
+// copy's, one op per request.
 type payload struct {
 	Op      string `json:"op"`
 	Name    string `json:"name"`
@@ -692,6 +704,7 @@ type payload struct {
 	Last    bool   `json:"last"`
 	Data    string `json:"data"`
 	ID      string `json:"id"`
+	Seq     int64  `json:"seq"` // copy: the agent's post on the BUS stream
 }
 
 // decode reads the payload strictly, as the history read does: one object,
@@ -711,9 +724,9 @@ func decode(raw json.RawMessage) (payload, error) {
 		return p, errors.New("the file request's payload: data after the object")
 	}
 	switch p.Op {
-	case "put", "get":
+	case "put", "get", "copy":
 	default:
-		return p, fmt.Errorf("the file request's op %q is neither put nor get", p.Op)
+		return p, fmt.Errorf("the file request's op %q is not put, get or copy", p.Op)
 	}
 	if !channelRE.MatchString(p.Channel) {
 		return p, fmt.Errorf("channel %q is no channel token", p.Channel)
@@ -725,6 +738,12 @@ func decode(raw json.RawMessage) (payload, error) {
 		if !sumRE.MatchString(p.SHA256) {
 			return p, errors.New("the upload names no sha256 of the whole file")
 		}
+	}
+	if p.Op == "copy" && p.Seq < 1 {
+		return p, errors.New("the copy names no sequence of the agent's post")
+	}
+	if p.Op != "copy" && p.Seq != 0 {
+		return p, errors.New("a sequence goes with the copy op only")
 	}
 	if p.Op == "get" && !fileIDRE.MatchString(p.ID) {
 		return p, fmt.Errorf("the file id %q is no file id", p.ID)

@@ -555,3 +555,211 @@ async def test_with_piece_8_on_and_the_bus_down_files_raise_instead_of_mattermos
     with pytest.raises(NatsPortError, match="bus is not connected"):
         await port.fetch_file(FILE_ID)
     assert inner.uploads == []  # no Mattermost upload for the NATS channel
+
+
+# --- a post with files (#411, RT-6.33 step 5): over NATS, the bridge attaches them ---------------
+# The bridge uploads with the agent's own bridge bot, and Mattermost attaches a file only to a
+# post by its uploader: with piece 8 on a post with files never takes the Mattermost route
+# (`inner.post`, the registrar bot's), with a bot or without one. It goes over NATS naming the
+# files, and the file request's `copy` op asks the bridge to post its copy and attach them.
+
+from mattermost_ai_agent_bus import a2a, natsbus, server  # noqa: E402
+from mattermost_ai_agent_bus.nats_port import NatsPortError, parse_post_id  # noqa: E402
+from mattermost_ai_agent_bus.natsbus import Message, MessageError, decode, encode  # noqa: E402
+from test_planb_piece7 import PERSON_POST, _sent, _world  # noqa: E402
+
+GID = "g" * 26  # a second file
+
+
+def _copied(*ids: str, post_id: str = "c" * 26) -> dict[str, Any]:
+    return {"post_id": post_id, "attached": list(ids), "refused": [], "pending": False}
+
+
+def _world8(monkeypatch: pytest.MonkeyPatch, on: str = "7,8") -> tuple[Any, Any, Any]:
+    port, inner, fake = _world(monkeypatch, on=on)
+    attach._pending.clear()
+    return port, inner, fake
+
+
+def _upload(fid: str = FILE_ID) -> None:
+    """An upload of this session waiting for a post, as attach.upload leaves it."""
+    import time as _time
+    attach._pending[fid] = attach.Upload(fid, "notes.txt", WORK, 5, _time.time())
+
+
+async def test_with_piece_8_on_a_post_with_files_goes_over_nats_never_mattermost(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    port, inner, fake = _world8(monkeypatch)
+    script = Script(_copied(FILE_ID))
+    monkeypatch.setattr(natsfiles, "request", script)
+    post = await port.post("the log", file_ids=[FILE_ID])
+    assert inner.mm_calls == []  # no inner.post: the registrar bot did not upload the file
+    sent = _sent(fake, "post")
+    assert len(sent) == 1 and sent[0][5] == (FILE_ID,) and sent[0][3] is None
+    got = parse_post_id(post.id)
+    assert got is not None and got[0] == "home"
+    assert script.asked == [("file", {"op": "copy", "channel": "home", "seq": got[1]})]
+    assert natsfiles.COPY_SEC > 20 and script.timeouts == [natsfiles.COPY_SEC]
+    assert post.raw["file_copy"] == {"mm_post_id": "c" * 26, "files_attached": [FILE_ID]}
+    assert [f.id for f in post.files] == [FILE_ID]
+
+
+async def test_without_the_bridge_s_piece_8_signal_nothing_is_sent(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    port, inner, fake = _world8(monkeypatch)
+    fake.pieces = frozenset({7})  # the bridge says nothing of files
+    script = Script()
+    monkeypatch.setattr(natsfiles, "request", script)
+    with pytest.raises(NatsPortError, match="piece 8.*no fresh signal.*nothing sent"):
+        await port.post("the log", file_ids=[FILE_ID])
+    assert fake.sent == [] and inner.mm_calls == [] and script.asked == []
+
+
+async def test_a_refusal_gives_the_ids_back_to_the_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """As attach.give_back on any refusal: the ids stay usable for the next post."""
+    port, inner, fake = _world8(monkeypatch)
+    fake.pieces = frozenset({7})
+    _upload()
+    with pytest.raises(NatsPortError):
+        await server.post_message("the log", files=[FILE_ID])
+    assert FILE_ID in attach._pending and fake.sent == [] and inner.mm_calls == []
+
+
+async def test_a_reply_with_files_under_a_nats_post_goes_over_nats(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    port, inner, fake = _world8(monkeypatch)
+    root = await port.post("`TASK` · the root")
+    script = Script(_copied(FILE_ID))
+    monkeypatch.setattr(natsfiles, "request", script)
+    seq = parse_post_id(root.id)[1]  # type: ignore[index]
+    reply = await port.post("the log", root_id=root.id, file_ids=[FILE_ID])
+    assert reply.root_id == root.id and inner.mm_calls == []
+    assert _sent(fake, "post")[-1][3] == seq and _sent(fake, "post")[-1][5] == (FILE_ID,)
+    assert script.asked[0][1]["seq"] == parse_post_id(reply.id)[1]  # type: ignore[index]
+
+
+async def test_a_reply_with_files_to_a_person_s_post_takes_the_people_reply_route(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    port, inner, fake = _world8(monkeypatch)
+    script = Script(_copied(FILE_ID, GID))
+    monkeypatch.setattr(natsfiles, "request", script)
+    reply = await port.post("the log", root_id=PERSON_POST, file_ids=[FILE_ID, GID])
+    assert inner.mm_calls == [] and _sent(fake, "post") == []
+    sent = _sent(fake, "post_mm")
+    assert len(sent) == 1 and sent[0][3] == PERSON_POST and sent[0][5] == (FILE_ID, GID)
+    assert reply.root_id == PERSON_POST
+    assert reply.raw["file_copy"]["files_attached"] == [FILE_ID, GID]
+
+
+async def test_a_reply_with_files_to_a_person_s_post_needs_piece_7(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    port, inner, fake = _world8(monkeypatch, on="8")
+    monkeypatch.setattr(natsfiles, "request", Script())
+    with pytest.raises(NatsPortError, match="piece 7.*nothing sent"):
+        await port.post("the log", root_id=PERSON_POST, file_ids=[FILE_ID])
+    assert fake.sent == [] and inner.mm_calls == []
+
+
+async def test_an_ask_with_files_is_refused_over_nats(monkeypatch: pytest.MonkeyPatch) -> None:
+    port, inner, fake = _world8(monkeypatch, on="6,7,8")
+    with pytest.raises(NatsPortError, match="ask carries no files"):
+        await port.post("\U0001F64B @dembaca", props=a2a.props(kind=a2a.ASK), file_ids=[FILE_ID])
+    assert fake.sent == [] and inner.mm_calls == []
+
+
+async def test_with_piece_8_off_a_post_with_files_keeps_today_s_path(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    port, inner, fake = _world8(monkeypatch, on="7")
+    monkeypatch.setattr(natsfiles, "request", Script())
+    await port.post("the log", file_ids=[FILE_ID])
+    await port.post("the log", root_id=PERSON_POST, file_ids=[FILE_ID])
+    assert inner.mm_calls == ["post", "post"] and fake.sent == []
+
+
+async def test_the_copy_result_reaches_the_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Attached, refused (with the bridge's reason, and an id the answer leaves out), pending
+    and an error: the tool result shows each, nothing is dropped unsaid."""
+    port, inner, fake = _world8(monkeypatch)
+    hid = "k" * 26
+    script = Script({"post_id": "c" * 26, "attached": [FILE_ID],
+                     "refused": [{"id": GID, "why": "not uploaded by your bridge bot"}], "pending": False},
+                    {"post_id": "", "attached": [], "refused": [], "pending": True},
+                    RequestError("the bridge did not answer a file request within 25 s"))
+    monkeypatch.setattr(natsfiles, "request", script)
+    for fid in (FILE_ID, GID, hid):
+        _upload(fid)
+    out = json.loads(await server.post_message("the log", files=[FILE_ID, GID, hid]))
+    assert out["mm_post_id"] == "c" * 26 and out["files_attached"] == [FILE_ID]
+    assert out["files_refused"] == [{"id": GID, "why": "not uploaded by your bridge bot"},
+                                    {"id": hid, "why": "the bridge's answer does not name it"}]
+    assert parse_post_id(out["id"]) is not None and inner.mm_calls == []
+    _upload(FILE_ID)
+    out = json.loads(await server.post_message("the next", files=[FILE_ID]))
+    assert out["copy_pending"] is True and out["copy_note"] == "the copy follows; do not post again"
+    _upload(FILE_ID)
+    out = json.loads(await server.reply_in_thread(root_id=PERSON_POST, message="more", files=[FILE_ID]))
+    assert "did not answer" in out["copy_error"] and "do not post again" in out["copy_note"]
+    assert FILE_ID not in attach._pending  # the post is on the bus: its ids are spent
+
+
+async def test_a_post_with_files_names_its_files_and_their_channel(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """A reader (another agent's post) records the ids' channel: get_file takes the bridge."""
+    port, inner, fake = _world8(monkeypatch)
+    from mattermost_ai_agent_bus.natsbus import Event
+
+    await port._on_event(Event("home", "b" * 25, 50, 1_800_000_000.0,
+                               Message("post", "see", files=(FILE_ID,))))
+    post = port._posts["home"][50]
+    assert [f.id for f in post.files] == [FILE_ID] and files.channel_of(FILE_ID) == WORK
+
+
+# --- the wire: `files` on a post, and what an older reader does with it ---------------------------
+
+
+def test_files_on_the_wire_round_trip_and_stay_away_without_them() -> None:
+    body = encode(Message("post", "hi", files=(FILE_ID, GID)))
+    assert json.loads(body)["files"] == [FILE_ID, GID]
+    assert decode(body).files == (FILE_ID, GID)
+    plain = encode(Message("post", "hi", root=4))
+    assert plain == b'{"v":1,"kind":"post","text":"hi","root":4,"ref":null,"emoji":null,"props":{}}'
+    assert decode(encode(Message("post", "hi", mm_root=PERSON_POST, files=(FILE_ID,)))).files == (FILE_ID,)
+
+
+def test_files_on_the_wire_are_checked() -> None:
+    ids = tuple(chr(ord("a") + i) * 26 for i in range(natsbus.MAX_FILES + 1))
+    assert natsbus.MAX_FILES == attach.POST_MAX == 10
+    encode(Message("post", "ten", files=ids[:10]))
+    for bad in (Message("post", "x", files=ids),  # eleven
+                Message("post", "x", files=(FILE_ID, FILE_ID)),  # twice
+                Message("post", "x", files=("not-an-id",)),
+                Message("reaction", ref=4, emoji="eyes", files=(FILE_ID,))):
+        with pytest.raises(MessageError):
+            encode(bad)
+    base = {"v": 1, "kind": "post", "text": "x", "root": None, "ref": None, "emoji": None, "props": {}}
+    assert decode(json.dumps(base | {"files": []}).encode()).files == ()  # none, as the bridge reads it
+    for files_value in ("f" * 26, [1], list(ids), [FILE_ID, FILE_ID], {"a": FILE_ID}):
+        with pytest.raises(MessageError):
+            decode(json.dumps(base | {"files": files_value}).encode())
+
+
+def test_an_unknown_key_is_read_as_before() -> None:
+    """Mixed versions: decode reads only the keys it knows (natsbus.decode, `obj.get`), so a
+    0.105.0 server reads a post with `files` as the same post without them, and this one reads
+    a key of a later version the same way: the message is kept, the key ignored."""
+    base = {"v": 1, "kind": "post", "text": "x", "root": None, "ref": None, "emoji": None, "props": {}}
+    m = decode(json.dumps(base | {"x_later": [1, 2], "pending": True}).encode())
+    assert m == Message("post", "x")
+    assert decode(json.dumps(base | {"files": [FILE_ID]}).encode()) == Message("post", "x", files=(FILE_ID,))
+
+
+async def test_copy_reads_the_bridge_s_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    script = Script({"post_id": "c" * 26, "attached": [FILE_ID, "x" * 26],
+                     "refused": [{"id": GID}], "pending": False})
+    monkeypatch.setattr(natsfiles, "request", script)
+    out = await natsfiles.copy(DummyBus(), "home", 7, [FILE_ID, GID])  # type: ignore[arg-type]
+    assert out == {"mm_post_id": "c" * 26, "files_attached": [FILE_ID],  # not one it never named
+                   "files_refused": [{"id": GID, "why": "refused by the bridge"}]}
+    monkeypatch.setattr(natsfiles, "request", Script(RequestError("not your post")))
+    with pytest.raises(RequestError, match="not your post"):
+        await natsfiles.copy(DummyBus(), "home", 7, [FILE_ID])  # type: ignore[arg-type]
