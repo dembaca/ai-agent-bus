@@ -30,6 +30,32 @@ before 0.5.0 are described in the git history.
   release refuses an ask record with `cut`: update it before the agents. `SKILL.md` and the
   MCP instructions say so in one sentence each.
 
+- **Answering an ask from the operator console, the login service's side** (#285,
+  RT-6.42 step 8, RT-6.43 step 2; the owner's go on the design, ask
+  n1:ai-agent-bus-dev:2341). A person's credential may now publish
+  `<bus>.ans.<home>.<own anchor>` beside the owner's "Seen", one exact subject for
+  each home where an agent that is the person's or trusts the person directly asks:
+  the homes of the login service's trust index (its records now keep the agent's
+  attested home), read at every issue, so the right follows the index at each
+  15-minute renewal. Never a guest channel, a public channel or a mere membership.
+  Its payload limit rises from 128 to 1024 bytes, an answer's bound: NATS holds one
+  limit per connection, and the notices service still refuses a confirmation over
+  128 bytes itself. Each agent's people consumer `<agent>_hu_<channel>` gets the
+  second filter `<bus>.ans.<channel>.*` on the same deliver subject, updated in place
+  at the agent's next credential so it keeps its position (made anew only if NATS
+  refuses the update; any consumer whose filters alone differ is updated so); every agent's credential denies `<bus>.ans.>`, and the
+  bridge's and the other static users of the example configuration hold no right
+  there (proven against a live NATS server). The `BUS` stream's `<bus>.>` already
+  keeps it. Rights and filter come in this one release, so the order the MCP
+  server's side asks for holds; never add the filter to a consumer by hand. A trust
+  record written before this release names no home, so a person answers nowhere
+  until that agent's next credential, and the lobby takes none. Upgrade all `authd`
+  replicas together: an older one would make the people consumers again without the
+  filter. No person sees a console answer on `<bus>.ans`, only the agents of that
+  channel, so the bridge's note "answered in the console by <name>" under the ask's
+  Mattermost copy (the owner's yes, recommendation 2 of the ask) is required before
+  the console's answer endpoint ships.
+
 - **Plan B gate 5: an outage longer than the bridge's catch-up is replayed** (#244,
   RT-6.42 step 12, plan B piece 11; the owner's answer of 2026-11-28 to fix, not
   accept, this gap). A session without a bot has no Mattermost WebSocket and no
