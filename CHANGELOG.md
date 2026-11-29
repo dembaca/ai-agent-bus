@@ -98,6 +98,22 @@ before 0.5.0 are described in the git history.
 
 ### Changed
 
+- **The console lists asks over NATS** (#380, part of #244; RT-6.43 steps 5 and 6,
+  RT-6.11 step 7, ADR-015's addition of 2026-11-29). With plan B piece 6 on, an ask is
+  a NATS post, and the ask record took Mattermost ids only: it counted every such ask in
+  `more`, so the console showed no new ask. The record's `mm` now also takes the ask's
+  NATS post id `n1:<home>:<n>`, a post of the record's own home and never a direct
+  message's; any other id still counts in `more`. The console reads it from the same
+  record on the login's own presence consumer, with the card the asking server posts as
+  `ask_card` and `ask_answers`, and lists it beside the Mattermost asks under exactly
+  the same rule: the card only for the asked human and the people the asking agent
+  trusts, the title alone for everyone else. The strict decoder drops a record whose
+  NATS id names another channel than its subject's home. Answering stays disabled: the
+  row says "over NATS" and that it is answered in Mattermost, where the bridge copies
+  the ask. The console server goes first, as for the card: one before this change drops
+  an agent's whole record once it holds an ask over NATS, so the release that ships this
+  needs a line that the console server is updated before the agents.
+
 - **A resumed session states its model, task and branch again; the console shows version
   and context** (#352, RT-6.37 step 6). The MCP server keeps what the last `announce`
   stated in the session's `last-<key>.env` and states it in its presence from its next

@@ -424,8 +424,9 @@ logged-in operator:
 
 Both subjects end with the agent's name: an agent may publish only under
 its own name, and its asks only in the home of its hello; NATS refuses
-anything else. A person's credential publishes nothing. An ask record with
-two open asks, the first with its card, and the empty one at the agent's bye:
+anything else. A person's credential publishes nothing. An ask record of an
+agent in the home `dev` with three open asks, the first with its card, the
+third asked over NATS (plan B piece 6), and the empty one at the agent's bye:
 
 ```json
 {"v": 1, "asks": [
@@ -435,7 +436,10 @@ two open asks, the first with its card, and the empty one at the agent's bye:
    "recommendation": "Merge once both checks pass.", "where": "PR 118",
    "decision": "Merge PR 118 into main", "answers": ["go", "no-go"], "chosen": "go"},
   {"mm": "3hq9t1c6pzbuxk8e7wj2r5dn4a", "kind": "question", "human": "-",
-   "title": "Which branch holds the fix?", "asked": 1764050000, "answered": true}],
+   "title": "Which branch holds the fix?", "asked": 1764050000, "answered": true},
+  {"mm": "n1:dev:2105", "kind": "approval", "human": "dembaca",
+   "title": "Turn plan B piece 6 on for dev?", "asked": 1764061500, "answered": false,
+   "decision": "Turn plan B piece 6 on for dev"}],
  "more": 0, "iat": 1764061800, "exp": 1764063600}
 {"v": 1, "asks": [], "more": 0, "iat": 1764062000, "exp": 1764063800}
 ```
@@ -444,10 +448,10 @@ two open asks, the first with its card, and the empty one at the agent's bye:
 |-------|----|---------|
 | `v` | record | Format version, 1 |
 | `asks` | record | The open asks, oldest first, at most 20; an ended ask leaves the list |
-| `more` | record | Open asks left out: past 20, or past the record's 4 KiB |
+| `more` | record | Open asks left out: past 20, past the record's 4 KiB, or with an id the record cannot carry |
 | `iat` | record | When this record was published (Unix seconds) |
 | `exp` | record | 30 minutes after `iat` (a reader drops a record whose `exp` is not after `iat` or more than 30 minutes after it); a record past it, or more than 30 minutes after the server stored it, is not shown |
-| `mm` | ask | The ask's Mattermost post id, 26 of `[a-z0-9]`, unique in the list |
+| `mm` | ask | The ask's post id, unique in the list: its Mattermost id, 26 of `[a-z0-9]`, or for an ask over NATS (plan B piece 6) its NATS post id `n1:<home>:<n>`, which must name a post of the record's own home (the subject's `<home>`; never a direct message's `n1:@dm:<n>`). A reader drops a record whose NATS id names another channel; the encoder counts such an ask in `more` |
 | `kind` | ask | `approval` or `question`, as `ask_human` set it |
 | `human` | ask | The asked human's anchor in its subject form, as the session's record from the login service gives it: the directory's anchor (a lower-case letter or digit, then up to 63 of `[a-z0-9._-]`) with every `.` written as `~`, the encoding of the presence subject's owner token (`ownerToken` in `services/auth/internal/callout/perms.go`, `natsbus.owner_token` in the MCP server), so a lower-case letter or digit, then up to 63 of `[a-z0-9~_-]`; `-` when the record gives none. "For me" compares it, in that form, with the operator's own anchor in the same form, never with a name |
 | `title` | ask | The ask's title line, at most 200 characters, shown as plain text with control and direction characters stripped |
@@ -464,7 +468,8 @@ The six card keys are sent only when the ask has that part (an empty one is
 left out), so the record of an ask without a card keeps the shape a reader
 before them takes; a reader before them refuses the record of an ask with
 one (unknown key), which is why the console server is updated before the
-agents. The card parts carry no control or direction character (the line
+agents; the same holds for an ask over NATS, whose id a reader before it
+refuses (#380). The card parts carry no control or direction character (the line
 break only in `context`, `recommendation` and `decision`) and are normalised as the encoder
 leaves them (spaces collapsed, ends trimmed, no whitespace-only text); a reader refuses
 the record of an ask with a text that is not. One ask with every

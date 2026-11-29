@@ -167,7 +167,8 @@ export interface TheftNotice {
 }
 
 export interface Ask {
-  /** The ask's Mattermost post id. */
+  /** The ask's post id: its Mattermost id, or for an ask over NATS (plan B
+   * piece 6, #380) its NATS post id `n1:<home>:<n>`. An opaque key either way. */
   id: string
   /** The agent that asked, long and short. */
   by: string

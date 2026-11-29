@@ -3,7 +3,7 @@ import type { AgentCard, Ask, ConsoleApi, Operator } from "../api/types"
 import { askerName } from "./agents"
 import { AgentLabel } from "./AgentList"
 import { loadThread } from "./threadPosts"
-import { ANSWER_DISABLED } from "./ThreadDrawer"
+import { answerDisabled, overNats } from "./ThreadDrawer"
 import { since } from "../clock"
 import { repliesByOthers, unread, type Reads } from "../reads"
 import { SpeechBubbleIcon } from "./icons"
@@ -69,8 +69,9 @@ export function answeredText(ask: Ask): string {
  * row unfolds it: the need's decision, the answer box and "Chat with agent". Asks
  * older than 24 h are expired; those of an agent without fresh presence "agent
  * gone" (RT-6.43 step 6). Everything that writes is disabled (ADR-015, addition of
- * 2026-11-28): the answer buttons say "answer in the chat for now". The need is
- * plain text, never markup. */
+ * 2026-11-28): the answer buttons say "answer in the chat for now", and for an ask
+ * over NATS (#380, marked "over NATS" in its meta line) "answer in Mattermost, where
+ * the bridge copies the ask". The need is plain text, never markup. */
 export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThread }: {
   api: ConsoleApi
   asks: Ask[]
@@ -134,6 +135,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
                     <span className="asks__meta small muted">
                       <AgentLabel name={askerName(ask, cards)} /> · {ask.home} · asked{" "}
                       {ask.human ?? "no listed human"} · {ask.kind}
+                      {overNats(ask) && <> · <span title="asked over NATS; answer it on its copy in Mattermost">over NATS</span></>}
                     </span>
                   </span>
                   <span className="asks__age num muted">{since(ask.at)}</span>
@@ -206,10 +208,10 @@ export function Unfolded({ ask, fresh, onThread }: {
             )}
             {!ask.forMe && ask.human &&
               <p className="muted small">Meant for {ask.human}; you may answer because the asking agent trusts you.</p>}
-            {!expired && list.length > 0 && <AnswerButtons answers={list} />}
+            {!expired && list.length > 0 && <AnswerButtons answers={list} why={answerDisabled(ask)} />}
             <p className="muted small asks__why">
               {expired ? "Expired: older than 24 hours, an answer approves nothing."
-                : `Disabled: ${ANSWER_DISABLED}.`}
+                : `Disabled: ${answerDisabled(ask)}.`}
             </p>
           </div>
         )}
@@ -226,18 +228,18 @@ export function Unfolded({ ask, fresh, onThread }: {
 
 /** Exactly two answers stand side by side, without letters; more stand below each
  * other with a key cap A to D and the full text. Always disabled. */
-function AnswerButtons({ answers }: { answers: string[] }) {
+function AnswerButtons({ answers, why }: { answers: string[]; why: string }) {
   if (answers.length === 2) {
     return (
       <div className="asks__answers asks__answers--side">
-        {answers.map((a) => <button key={a} type="button" disabled title={ANSWER_DISABLED}>{a}</button>)}
+        {answers.map((a) => <button key={a} type="button" disabled title={why}>{a}</button>)}
       </div>
     )
   }
   return (
     <div className="asks__answers asks__answers--stack">
       {answers.map((a, i) => (
-        <button key={a} type="button" disabled title={ANSWER_DISABLED}>
+        <button key={a} type="button" disabled title={why}>
           <kbd className="asks__key">{KEYS[i]}</kbd><span>{a}</span>
         </button>
       ))}

@@ -29,6 +29,7 @@ let shapes: {
   page: ThreadPage, events: FixtureEvShape,
   ask: Omit<WireAsk, "end" | "kind"> & { end: string; kind: string }
   askForMe: Omit<WireAsk, "end" | "kind"> & { end: string; kind: string }
+  askOverNats: Omit<WireAsk, "end" | "kind"> & { end: string; kind: string }
   report: ReportShape
   activity: ReportShape
   activity24h: ReportShape
@@ -60,6 +61,8 @@ if (!import.meta.env.PROD) {
   const events = fixture.events satisfies FixtureEvShape
   const ask = fixture.ask satisfies Omit<WireAsk, "end" | "kind"> & { end: string; kind: string }
   const askForMe = fixture.askForMe satisfies Omit<WireAsk, "end" | "kind"> & { end: string; kind: string }
+  // an ask over NATS (plan B piece 6, #380): the same row, keyed by its NATS post id
+  const askOverNats = fixture.askOverNats satisfies Omit<WireAsk, "end" | "kind"> & { end: string; kind: string }
   const me = fixture.me satisfies WireMe
   const report: ReportShape = fixture.report satisfies ReportShape
   const agentStats: AgentStatsRow[] = fixture.agentStats satisfies AgentStatsRow[]
@@ -137,6 +140,12 @@ if (!import.meta.env.PROD) {
       || askForMe.card.answers.length < 2 || askForMe.card.decision === "") {
     throw new Error("wire fixture: the ask rows do not split title only and card")
   }
+  if (!/^n1:[a-z0-9][a-z0-9_-]{0,63}:[1-9][0-9]{0,17}$/.test(askOverNats.id)
+      || askOverNats.thread_id !== askOverNats.id || askOverNats.card === undefined
+      || !["approval", "question"].includes(askOverNats.kind)
+      || !["open", "answered", "expired"].includes(askOverNats.end)) {
+    throw new Error("wire fixture: the ask over NATS is not keyed by its NATS post id")
+  }
   const notice = fixture.notice satisfies NoticeShape
   if (!["session", "host_key"].includes(notice.kind) || !["copied", "moved"].includes(notice.verdict)
       || !["live", "expired"].includes(notice.end) || notice.exp <= notice.at) {
@@ -152,7 +161,7 @@ if (!import.meta.env.PROD) {
       }
     }
   }
-  shapes = { card, page, events, ask, askForMe, report, activity, activity24h, activityNoHours, asksBefore, agentStats, groups, notice, graph }
+  shapes = { card, page, events, ask, askForMe, askOverNats, report, activity, activity24h, activityNoHours, asksBefore, agentStats, groups, notice, graph }
 }
 
 export const wire_shapes = shapes

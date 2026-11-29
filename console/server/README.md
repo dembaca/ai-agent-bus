@@ -159,7 +159,9 @@ session keeps its own fleet and its own reports.
 
 The fleet decodes an ask record strictly (`natsbus.decode_ask_record`: a
 record that breaks a rule is dropped whole with a warning that carries
-none of it) and `/v1/asks` lists the asks of every record whose `exp` is
+none of it; an ask over NATS, plan B piece 6, by its NATS post id
+`n1:<home>:<n>`, which must name a post of the home the record's subject
+names, #380) and `/v1/asks` lists the asks of every record whose `exp` is
 ahead of the floored clock, `expired` after 24 h (a hint), `agent_gone`
 when its presence is not fresh. "For me" and "may answer" compare the
 operator's anchor from the login's own record with the asked human's
@@ -171,7 +173,8 @@ only when it is "for me" or "may answer" for the logged-in operator, so
 only for the asked human and the people the asking agent trusts; every
 other reader gets the title alone and no `card` key (ADR-015, the owner's
 decision of 2026-11-28; `Fleet.asks`). No other endpoint and no event
-carries the card. Read-only: no answer, no thread text. `/v1/stats?range=24h|7d|30d|90d|12m` (7 days
+carries the card. An ask over NATS is a row like a Mattermost ask, its `id`
+and `thread_id` its NATS post id, under the same rule (#380). Read-only: no answer, no thread text. `/v1/stats?range=24h|7d|30d|90d|12m` (7 days
 without it, another value a 400, #284) answers the reports, each over the
 range (the activity card, `activity`: the agents' own posts by bus word in
 four groups, one bar per hour (24 h, from `stats.hours_of`, with `hours`: `lines` of `of` the lines that carried hours), day, week or month; 24 h with no line carrying hours says "no hourly data yet" and why (`unavailable`, `reason`);

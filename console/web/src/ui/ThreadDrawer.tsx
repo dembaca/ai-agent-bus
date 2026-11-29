@@ -7,6 +7,22 @@ import { since } from "../clock"
 
 export const ANSWER_DISABLED = "answer in the chat for now"
 
+/** An ask over NATS (plan B piece 6, #380) is named by its NATS post id
+ * `n1:<home>:<n>` (the shape of `ids.NATS_POST` in the MCP server). People
+ * answer it on the bridge's copy in Mattermost (RT-6.11 step 7), which the
+ * console cannot write to, so its disabled answer says where. */
+const NATS_ASK_ID = /^n1:[a-z0-9][a-z0-9_-]{0,63}:[1-9][0-9]{0,17}$/
+export const ANSWER_IN_MATTERMOST = "answer in Mattermost, where the bridge copies the ask"
+
+export function overNats(ask: Pick<Ask, "id">): boolean {
+  return NATS_ASK_ID.test(ask.id)
+}
+
+/** Why the answer is disabled, and where to answer instead. */
+export function answerDisabled(ask: Pick<Ask, "id">): string {
+  return overNats(ask) ? ANSWER_IN_MATTERMOST : ANSWER_DISABLED
+}
+
 /** The thread of an ask as a drawer from the right (#285): its posts, read
  * only. The reply field is disabled and says why: no write path to the bus is
  * built before the human security review (ADR-015, RT-6.43). Opening it marks
@@ -53,14 +69,14 @@ export function ThreadDrawer({ api, ask, operator = null, onClose, onRead, onFai
         </ol>
       </section>
       <form className="threadd__reply" onSubmit={(e) => { e.preventDefault() }}>
-        <textarea disabled rows={3} aria-label="Reply" placeholder={ANSWER_DISABLED} />
+        <textarea disabled rows={3} aria-label="Reply" placeholder={answerDisabled(ask)} />
         <div className="threadd__reply-row">
           <span className="muted">
             Later, what is written here reaches the agent as a remark of yours and approves nothing.
             To restrict an approval, say so here: the agent asks again with the restriction in its words.
-            Disabled: {ANSWER_DISABLED}.
+            Disabled: {answerDisabled(ask)}.
           </span>
-          <button type="submit" disabled title={ANSWER_DISABLED}>Send</button>
+          <button type="submit" disabled title={answerDisabled(ask)}>Send</button>
         </div>
       </form>
     </div>
