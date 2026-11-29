@@ -22,8 +22,8 @@ before 0.5.0 are described in the git history.
   stderr and in `bus_info`'s warning, with the fix (remove the `mm-bus` entries under
   `preStart` and `postEnd` in `~/.config/corral/config.yml`), serves as without corral
   and drops the inherited token unused; `--host` exits 1 with the same advice. A session
-  without a bot now says its BYE over NATS after SIGTERM, SIGHUP or a parent gone too, as
-  the host process did (bounded, 1.5 s). The MCP
+  without a bot now publishes its last STATS part and says its BYE over NATS after SIGTERM,
+  SIGHUP or a parent gone too, as the host process did (bounded, 2 s). The MCP
   instructions no longer speak of a host-held token or a host that kept the bus off
   (the model-text hash changes for that). corral's hooks, the installer, the release
   check and their tests go in the next step; nothing on a host is deleted.

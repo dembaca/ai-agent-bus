@@ -197,10 +197,10 @@ def bye_sync(client: ChatPort, uid: str) -> str:
     return "BYE posted"
 
 
-async def bye(client: ChatPort, uid: str) -> str:
+async def bye(client: ChatPort, uid: str, timeout: float = BYE_TIMEOUT_SEC) -> str:
     """bye_sync for a session without a Mattermost bot (plan B piece 14c-2b, RT-6.2): the same
     BYE, posted over NATS while the event loop still runs at the shutdown (its HELLO thread is
-    in a NATS home), before the bus says bye in the presence. Bounded, fail-open."""
+    in a NATS home), before the bus says bye in the presence. Bounded by `timeout`, fail-open."""
     last = read(uid)
     if not (uid and last.get("HELLO") and last.get("CHANNEL")):
         return "no announcement"
@@ -213,7 +213,7 @@ async def bye(client: ChatPort, uid: str) -> str:
         stats.record("post", chars=len(text), w="BYE" if "BYE" in stats.POST_WORDS else "other")  # RT-6.9
         post = await asyncio.wait_for(client.post(
             text, channel_id=last["CHANNEL"],
-            root_id=last["HELLO"], props=a2a.props(BYE)), BYE_TIMEOUT_SEC)
+            root_id=last["HELLO"], props=a2a.props(BYE)), timeout)
         record(uid, last["CHANNEL"], post)
     except Exception as exc:  # noqa: BLE001 — the shutdown: fail open
         return f"BYE not posted: {type(exc).__name__}"

@@ -272,14 +272,14 @@ async def _nats_start() -> None:
         log.warning("NATS bus not started: %s", type(exc).__name__)
 
 
-async def _final_stats_on_nats() -> None:
+async def _final_stats_on_nats(timeout: float = 5.0) -> None:
     """RT-6.43 step 7: the session's last STATS part on NATS too, while the bus still runs; the
     exit handler posts the same object to the chat (stats.final). Nothing for a bot kept for
     `--continue`, which posts no last part either. Never raises."""
     if stats.nats_publish is None or _client is None or _exit_handled or _client.keeps_bot_on_exit:
         return
     try:
-        stats.final_nats = await asyncio.wait_for(stats.publish_nats(stats.final(VERSION, _fixed())), 5)
+        stats.final_nats = await asyncio.wait_for(stats.publish_nats(stats.final(VERSION, _fixed())), timeout)
     except Exception as exc:  # noqa: BLE001 — never block the end
         log.info("overhead stats: the last part not on NATS: %s", type(exc).__name__)
 
@@ -287,11 +287,15 @@ async def _final_stats_on_nats() -> None:
 # The event loop the server runs in (set by _lifespan), and whether the BYE over NATS was tried.
 _loop: asyncio.AbstractEventLoop | None = None
 _nats_bye_tried = False
-# How long the exit work after a signal waits for the BYE over NATS and the presence's bye.
-NATS_BYE_SEC = 1.5
+# How long the exit work after a signal waits for the last STATS part, the BYE over NATS and the
+# presence's bye, all three (the exit's deadline is EXIT_DEADLINE_SEC, 2.5 s); and the BYE's share,
+# shorter than ownpost.BYE_TIMEOUT_SEC so that the bus's stop still fits.
+NATS_BYE_SEC = 2.0
+NATS_BYE_POST_SEC = 1.0
+NATS_STATS_SEC = 0.4
 
 
-async def _bye_on_nats() -> None:
+async def _bye_on_nats(timeout: float = ownpost.BYE_TIMEOUT_SEC) -> None:
     """RT-6.2, plan B piece 14c-2b: a session without a Mattermost bot posts its BYE over NATS
     while the bus still runs (the exit handler's bye_sync needs the token); the bus's stop then
     says bye in the presence, which the bridge shows as offline (piece 9). Once per process,
@@ -301,7 +305,7 @@ async def _bye_on_nats() -> None:
         return
     _nats_bye_tried = True
     try:
-        log.info("BYE: %s", await ownpost.bye(_client, identity.key_now(_client)))
+        log.info("BYE: %s", await ownpost.bye(_client, identity.key_now(_client), timeout))
     except Exception as exc:  # noqa: BLE001 — never block the end
         log.info("BYE skipped: %s", type(exc).__name__)
 
@@ -3716,10 +3720,11 @@ stats.set_source(lambda: (VERSION, _fixed()))
 
 def _nats_bye_sync(timeout: float = NATS_BYE_SEC) -> None:
     """The exit work of a signal or a parent gone, outside the event loop's thread: a session
-    without a bot posts its BYE over NATS and stops its bus (the presence's bye) on the loop
-    that still runs, bounded by `timeout` (RT-6.2, RT-6.10 error handling; the host process
-    did this on SIGTERM before plan B piece 14d). Nothing when the lifespan's end did it or
-    the loop is gone; never raises."""
+    without a bot publishes its last STATS part, posts its BYE over NATS and stops its bus (the
+    presence's bye) on the loop that still runs, in that order, all within `timeout`; what does
+    not fit is skipped (RT-6.2, RT-6.43 step 7, RT-6.10 error handling; the host process did
+    this on SIGTERM before plan B piece 14d). Nothing when the lifespan's end did it or the
+    loop is gone; never raises."""
     loop = _loop
     if (loop is None or loop.is_closed() or not loop.is_running() or _nats_bye_tried
             or _client is None or not identity.bot_less(_client)):
@@ -3731,7 +3736,8 @@ def _nats_bye_sync(timeout: float = NATS_BYE_SEC) -> None:
         pass
 
     async def go() -> None:
-        await _bye_on_nats()
+        await _final_stats_on_nats(NATS_STATS_SEC)
+        await _bye_on_nats(NATS_BYE_POST_SEC)
         await compose.stop_nats(_client)
 
     try:

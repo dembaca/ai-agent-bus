@@ -413,11 +413,25 @@ async def test_a_signal_without_a_bot_says_bye_over_nats(bl: BotLess, monkeypatc
     hello = await bl.port.post("HELLO · here", channel_id=HOME_ID)
     ownpost.record(NAME_ME, HOME_ID, hello)
     stopped: list[object] = []
+    byes: list[str] = []
+    stats_parts: list[float] = []
+    real_bye = ownpost.bye
 
     async def stop(client: object) -> None:
         stopped.append(client)
 
+    async def bye(client: Any, uid: str, timeout: float = ownpost.BYE_TIMEOUT_SEC) -> str:
+        out = await real_bye(client, uid, timeout)
+        if out == "BYE posted":
+            byes.append(uid)
+        return out
+
+    async def last_part(timeout: float = 5.0) -> None:
+        stats_parts.append(timeout)
+
     monkeypatch.setattr(server.compose, "stop_nats", stop)
+    monkeypatch.setattr(ownpost, "bye", bye)
+    monkeypatch.setattr(server, "_final_stats_on_nats", last_part)
     for name, value in (("_client", bl.port), ("_exit_handled", False), ("_nats_bye_tried", False),
                         ("_loop", asyncio.get_running_loop()), ("_hook_api", None), ("_confirmed", None)):
         monkeypatch.setattr(server, name, value)
@@ -426,10 +440,12 @@ async def test_a_signal_without_a_bot_says_bye_over_nats(bl: BotLess, monkeypatc
     monkeypatch.setattr(bl.inner, "shutdown_sync", lambda: "no session", raising=False)
     await asyncio.wait_for(asyncio.to_thread(server._cleanup_on_exit), server.NATS_BYE_SEC + 2)
     assert "BYE" in ownpost.read(NAME_ME)["MSG"] and stopped == [bl.port]
+    assert byes == [NAME_ME] and stats_parts == [server.NATS_STATS_SEC]  # the last part first
+    assert server.NATS_BYE_POST_SEC < ownpost.BYE_TIMEOUT_SEC  # the stop fits after the post
     assert server._nats_bye_tried and bl.calls == []
     monkeypatch.setattr(server, "_exit_handled", False)
     await server._bye_on_nats()  # the lifespan's end after it: no second BYE
-    assert stopped == [bl.port]
+    assert byes == [NAME_ME]
 
 
 # --- against a real nats-server (MM_TEST_NATS=1) ----------------------------------------------
