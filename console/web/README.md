@@ -14,7 +14,11 @@ image.
   without a backend. It is development only: the production bundle carries
   neither the mock nor its sample data.
 - **Read-only, answering disabled** (ADR-015 stage 1, addition of 2026-11-28,
-  #285): nothing posts. The Asks view lists the asks, a click unfolds a row
+  #285): nothing posts but the owner's "Seen" on their own theft notice
+  (RT-6.34, the addition of 2026-11-29, #373): a copied notice stays on the
+  Asks page as "unconfirmed" until then or 30 days, a moved one for its day;
+  "Seen" (`POST /v1/notices/confirm`) takes it off in every browser of that
+  owner, and nothing about it is kept in the browser. The Asks view lists the asks, a click unfolds a row
   (the answer box, "Chat with agent"), the thread opens as a drawer with its
   posts. The answer buttons and the drawer's reply field are visibly disabled
   ("answer in the chat for now"); no write endpoint, publish right or answer

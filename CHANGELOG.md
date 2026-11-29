@@ -7,6 +7,41 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **A theft notice stays in the console until its owner confirms it** (#373,
+  RT-6.34, the ADR-015 addition of 2026-11-29; the owner's go on the design, ask
+  `n1:ai-agent-bus-dev:2198`; a blocker for the flip of plan B, #244). A copied
+  login key or session (the theft notice of #362) used to show in the console for
+  24 hours and then 24 hours as "expired, unconfirmed", dismissed per browser.
+  Now the login service keeps each notice in a key-value bucket of its own,
+  `BUS_NOTICES`, which only it writes (no session id, host key or network in it):
+  a copied notice stays "unconfirmed" until its owner presses **Seen** or 30 days
+  pass; a moved one is a report and lives a day without a confirmation; at most
+  64 per owner. "Seen" is the console's one write to the bus: the console server
+  (`POST /v1/notices/confirm?id=`, the page's own Origin only, an open notice of
+  the operator's own anchor, else 404 and nothing sent) publishes
+  `{"v":1,"key":…}` on `notice.confirm.<anchor>.<login>`, the one subject the
+  person's credential now allows; the login service checks the subject, the
+  owner's rate, the body and the record under that anchor alone, writes it
+  confirmed against the revision it read and answers nothing (a refusal is
+  logged and counted). Each console login reads its own anchor's records through
+  a third consumer, so a notice seen in one browser is gone in every browser of
+  that owner, on every console server and after a restart. The per-browser
+  dismiss and its `localStorage` are gone; the agents' terminal line and DM are
+  unchanged. No configured subject prefix may be `notice`.
+  **New rights:** a person's credential publishes exactly
+  `notice.confirm.<anchor>.<login>` (an allow list in place of its `deny ">"`,
+  issued by the login service, no server setting); the login service's
+  JetStream user publishes `$JS.API.STREAM.CREATE.KV_BUS_NOTICES`,
+  `$JS.API.STREAM.INFO.KV_BUS_NOTICES`, `$JS.API.DIRECT.GET.KV_BUS_NOTICES.>`,
+  `$KV.BUS_NOTICES.>`, `$JS.API.CONSUMER.*.KV_BUS_NOTICES` and
+  `$JS.API.CONSUMER.*.KV_BUS_NOTICES.>`, and subscribes `notice.confirm.*.*`
+  beside `_INBOX.>` (`services/auth/nats-server.example.conf`).
+  **Before the release:** the NATS server grants the login service's JetStream
+  user these rights before the new login service starts (without them it stops
+  at the start on the bucket), and the login service and the console server go
+  on the same release: an older console server reads no notice from the bucket,
+  and an older login service keeps none.
+
 - **Gate 9 of the cutover checklist: the audit test of zero Mattermost calls**
   (#244, ADR-014 "every piece alike"). `mcp/tests/test_planb_gate9_audit.py` builds
   the fully switched session of the cutover - a real nats-server whose presence
