@@ -99,7 +99,8 @@ attention and tokens.
   `state`: open, in-progress, in-check, waits-human, done; `weight`, `who`,
   `links`) and your `estimate` (`percent`, `end`, `by`, `at`). Draft from
   `tasks`, the `ASSIGNMENTS` table and, with a repo, its open issues and pulls;
-  put it to the owner as an ask while it is `proposed`. Write when the ask goes
+  put it to the owner as an ask while it is `proposed` — it stays `proposed` until
+  the owner's yes, never `active` before. Write when the ask goes
   out, when the owner answers, when a step changes and at the hourly check
   while the record is older than an hour; never without the crown. Step states
   and the estimate are yours; adding or dropping steps is a scope change; done

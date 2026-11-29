@@ -287,8 +287,10 @@ func TestTheStatsPrefixMustDiffer(t *testing.T) {
 
 // The GOALS prefix must differ from the other three (RT-6.46).
 func TestTheGoalsPrefixMustDiffer(t *testing.T) {
-	for _, goals := range []string{"bus", "presence", "stats", DeliverPrefix, "a.b"} {
-		if _, err := New(nil, Config{Bus: "bus", Presence: "presence", Stats: "stats", Goals: goals}); err == nil {
+	for _, goals := range []string{"bus", "presence", "stats", DeliverPrefix, "a.b", "req"} {
+		// "req" is the request prefix the bridge answers on; a goals subject there
+		// would be no record (RT-6.46).
+		if _, err := New(nil, Config{Bus: "bus", Presence: "presence", Stats: "stats", Goals: goals, Req: "req"}); err == nil {
 			t.Errorf("goals prefix %q accepted", goals)
 		}
 	}

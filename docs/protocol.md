@@ -415,10 +415,13 @@ bridge (`internal/goal`, the only writer) and the MCP server (`goal` tool,
 <req>.goal.<name>              the request that stores one: the bridge's, not an agent's, publish
 ```
 
-No agent publishes on the goals prefix: the agent asks the bridge, which stores
+No agent publishes on the goals prefix: the agent asks the bridge, which publishes
 the record only when its crown claims name the sender the home's crown holder,
-and answers `{"v":1,"stored":true}` or the reason. The stored record is the
-payload with the sender as `by` and the server's time as `at`:
+and answers `{"v":1,"published":true}` or the reason. The stored record is the
+payload with the sender as `by` and the server's time as `at` (and each estimate's
+`by`/`at` written the same way). "Published" is no proof that JetStream kept it —
+the streams answer no publish (`no_ack`) — so the writing session confirms on its
+own goals consumer and reports "stored" only then:
 
 ```json
 {"v": 1, "home": "team-a", "by": "agenta", "at": "2026-11-28T23:00:00Z",

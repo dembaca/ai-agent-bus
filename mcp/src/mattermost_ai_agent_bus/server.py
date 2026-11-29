@@ -2759,6 +2759,13 @@ async def goal(action: str = "read", home: str = "", goals: list[dict[str, Any]]
         return _out("goal", {"home": name, "record": rec})
     if not goals or not all(isinstance(g, dict) for g in goals):
         return _refused("goal", "write needs goals: a non-empty list of goal objects")
+    # Checked here for a clear answer; the bridge stays the authority (RT-6.46 step 2).
+    try:
+        uid = await identity.self_key(client)
+    except Exception:  # noqa: BLE001 — no key, no crown, no write
+        return _refused("goal", "not the crown holder of ~" + name + " by the claims")
+    if not lease.crown_held(uid):
+        return _refused("goal", "only the crown holder of ~" + name + " may write its goal record")
     try:
         out = await client.goal_write(name, goals)  # type: ignore[attr-defined]
     except Exception as exc:  # noqa: BLE001 — refused by the bridge, no answer, or no bus

@@ -17,7 +17,14 @@ before 0.5.0 are described in the git history.
   has a publish right on the goals prefix. The home's agents read the current record
   through a consumer of their own (last per subject, so a new session carries it over);
   the console's Progress page, its read on the same stream and the visit of the owner's
-  design come after.
+  design come after. **Rights to grant before this starts:** the login service's JetStream
+  user needs `$JS.API.STREAM.CREATE.GOALS`, `$JS.API.STREAM.INFO.GOALS`,
+  `$JS.API.CONSUMER.*.GOALS` and `$JS.API.CONSUMER.*.GOALS.>` (otherwise its start stops
+  with an error that names them); the bridge's user needs `goals.<HOME>.v1` for every home
+  it serves, and the bridge now reads the crown claims (`bridge_crown`) at every start,
+  whatever piece 9's switches say, so a bridge whose user lacks that right refuses goal
+  records and writes no header line until it is granted. The prefixes:
+  `CB_AUTH_GOALS_PREFIX` and `CB_BRIDGE_GOALS_PREFIX`, both default `goals`.
 
 - **Gate 9 of the cutover checklist: the audit test of zero Mattermost calls**
   (#244, ADR-014 "every piece alike"). `mcp/tests/test_planb_gate9_audit.py` builds

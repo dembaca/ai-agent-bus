@@ -55,6 +55,7 @@ type Config struct {
 	Presence string // subject prefix of presence and crown claims
 	Stats    string // subject prefix of the STATS lines (RT-6.43); "": DefaultStatsPrefix
 	Goals    string // subject prefix of the goal records (RT-6.46); "": DefaultGoalsPrefix
+	Req      string // the request subjects' prefix (RT-6.46 checks the goals prefix against it); "": req
 	// Sizes of the streams in bytes; 0 takes the defaults.
 	BusMaxBytes, PresenceMaxBytes, StatsMaxBytes, GoalsMaxBytes int64
 	// InactiveThreshold: JetStream removes a push consumer nobody listens
@@ -116,6 +117,9 @@ func New(nc *nats.Conn, cfg Config) (*Manager, error) {
 	if cfg.Goals == "" {
 		cfg.Goals = DefaultGoalsPrefix
 	}
+	if cfg.Req == "" {
+		cfg.Req = DefaultReqPrefix
+	}
 	for what, v := range map[string]string{"bus prefix": cfg.Bus, "presence prefix": cfg.Presence, "stats prefix": cfg.Stats, "goals prefix": cfg.Goals} {
 		if !prefixRE.MatchString(v) || v == DeliverPrefix {
 			return nil, fmt.Errorf("consumers: %s %q: letters, digits, - and _, not %q", what, v, DeliverPrefix)
@@ -129,6 +133,9 @@ func New(nc *nats.Conn, cfg Config) (*Manager, error) {
 	}
 	if cfg.Goals == cfg.Bus || cfg.Goals == cfg.Presence || cfg.Goals == cfg.Stats {
 		return nil, errors.New("consumers: the goals prefix must differ from the bus, the presence and the stats prefix")
+	}
+	if cfg.Goals == cfg.Req {
+		return nil, errors.New("consumers: the goals prefix must differ from the request prefix: the bridge answers requests there")
 	}
 	if cfg.InactiveThreshold <= 0 {
 		cfg.InactiveThreshold = DefaultInactiveThreshold
@@ -484,8 +491,13 @@ func (m *Manager) Reconcile(ctx context.Context, agent, owner, anchor string, ch
 		}
 	}
 	sort.Strings(both)
+	// A new session of the same name (the hello's "@presence") recreates the
+	// consumers that start over: the presence one and the goals one, both last
+	// per subject. Captured here, since the presence consumer's start is used up
+	// before the others are made (RT-6.35, RT-6.46 step 4).
+	fresh := starts[SincePresence] > 0
 	presence := want[len(want)-1]
-	if err := m.ensureConsumer(ctx, presence, agent, owner, both, starts, stamp); err != nil {
+	if err := m.ensureConsumer(ctx, presence, agent, owner, both, starts, stamp, fresh); err != nil {
 		return err
 	}
 	delete(starts, SincePresence) // read afresh once per login, not again at the final update
@@ -515,7 +527,7 @@ func (m *Manager) Reconcile(ctx context.Context, agent, owner, anchor string, ch
 	jobs = nil
 	for _, w := range want[:len(want)-1] {
 		jobs = append(jobs, func() error {
-			return m.ensureConsumer(ctx, w, agent, owner, chans, starts, stamp)
+			return m.ensureConsumer(ctx, w, agent, owner, chans, starts, stamp, fresh)
 		})
 	}
 	if err := parallel(jobs); err != nil {
@@ -526,7 +538,7 @@ func (m *Manager) Reconcile(ctx context.Context, agent, owner, anchor string, ch
 			return err
 		}
 	}
-	return m.ensureConsumer(ctx, presence, agent, owner, chans, starts, stamp)
+	return m.ensureConsumer(ctx, presence, agent, owner, chans, starts, stamp, fresh)
 }
 
 type named struct{ stream, name string }
@@ -615,7 +627,8 @@ func (m *Manager) info(ctx context.Context, stream, name string) (*consumerInfo,
 	return &ci, nil
 }
 
-func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent, owner string, chans []string, starts map[string]uint64, stamp string) error {
+func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent, owner string, chans []string, starts map[string]uint64,
+	stamp string, freshSession bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -626,7 +639,9 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent, owner strin
 	}
 	seq, restart := starts[key]
 	restart = restart && key != ""
-	fresh := w.presence && starts[SincePresence] > 0
+	// A new session of the same name starts over both: the presence replay and the
+	// home's goal record, which is kept last per subject too (RT-6.46 step 4).
+	fresh := (w.presence || w.goals) && freshSession
 	ci, err := m.info(ctx, w.stream, w.name)
 	if err != nil {
 		return err

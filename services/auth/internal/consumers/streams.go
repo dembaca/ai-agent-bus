@@ -36,6 +36,10 @@ const DefaultStatsPrefix = "stats"
 // (CB_AUTH_GOALS_PREFIX).
 const DefaultGoalsPrefix = "goals"
 
+// DefaultReqPrefix is the request subjects' prefix when none is set
+// (CB_AUTH_REQ_PREFIX, as the bridge's CB_BRIDGE_REQ_PREFIX defaults to it).
+const DefaultReqPrefix = "req"
+
 // Limits and defaults of the streams.
 const (
 	// MaxHistory is how far back a channel's messages are kept, and the

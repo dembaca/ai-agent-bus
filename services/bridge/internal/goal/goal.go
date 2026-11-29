@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -107,6 +108,8 @@ type Goal struct {
 
 // Estimate is the coordinator's estimate, never a measurement: the percent,
 // the estimated end and which agent said so when. A goal without one is n/a.
+// The bridge writes By and At itself (the sender and the server's time), so the
+// stored record names who estimated, whatever the body said.
 type Estimate struct {
 	Percent int    `json:"percent"`
 	End     string `json:"end,omitempty"`
@@ -124,10 +127,14 @@ type Step struct {
 	Links  []string `json:"links,omitempty"`
 }
 
-// Result is the answer's result: the record is stored on the home's subject.
+// Result is the answer's result: the record is published on the home's subject.
+// It is no proof that JetStream stored it — the streams are no_ack (ADR-014 point
+// 16), so a permission violation or a missing stream is silent here — and the
+// caller that needs proof reads its own record back through its goals consumer
+// (RT-6.46 step 2).
 type Result struct {
-	V      int  `json:"v"`
-	Stored bool `json:"stored"`
+	V         int  `json:"v"`
+	Published bool `json:"published"`
 }
 
 // Publisher stores a record on the goals subject of its home.
@@ -137,8 +144,10 @@ type Publisher interface {
 
 // NATS publishes on the bridge's connection in the tenant account, the one the
 // server's configuration lets publish <goals>.<home>.v1 (nats-server.example.conf)
-// and nothing else of the stream. The flush is what makes "stored" true: a
-// refused publish is an error here, never a silent success.
+// and nothing else of the stream. The flush proves only that the server took the
+// bytes: no_ack streams answer no publish, so a missing right or a missing stream
+// shows here as nothing, not as an error. The caller's proof is its own goals
+// consumer delivering the record back (RT-6.46 step 2).
 type NATS struct {
 	NC *nats.Conn
 }
@@ -184,7 +193,7 @@ func (w *Writer) Piece(ctx context.Context, agent string, req requests.Request) 
 		return nil, errors.New(`a goal request's payload is {"v":1,"home":<home>,"goals":[…]}`)
 	}
 	if !slices.Contains(w.Homes, p.Home) {
-		return nil, fmt.Errorf("the bridge serves no home %q", p.Home)
+		return nil, fmt.Errorf("the bridge serves no home %.64q", p.Home)
 	}
 	if w.Claims == nil || !w.Claims.Read() {
 		return nil, errors.New("the crown claims are not read yet; try again")
@@ -194,12 +203,20 @@ func (w *Writer) Piece(ctx context.Context, agent string, req requests.Request) 
 		window = Window
 	}
 	if holder := w.Claims.Holder(p.Home, w.Presence, window, w.Member); holder != agent {
-		return nil, fmt.Errorf("not the crown holder of ~%s by the claims (RT-6.38)", p.Home)
+		return nil, fmt.Errorf("not the crown holder of ~%.64s by the claims (RT-6.38)", p.Home)
 	}
 	if err := check(p); err != nil {
 		return nil, err
 	}
-	rec := Record{V: 1, Home: p.Home, By: agent, At: w.Claims.Now().UTC().Format(time.RFC3339), Goals: p.Goals}
+	// The estimate's author and time are the bridge's too: the holder's word is the
+	// goal, never an attribution it wrote itself (RT-6.46 step 5).
+	at := w.Claims.Now().UTC().Format(time.RFC3339)
+	for i := range p.Goals {
+		if e := p.Goals[i].Estimate; e != nil {
+			e.By, e.At = agent, at
+		}
+	}
+	rec := Record{V: 1, Home: p.Home, By: agent, At: at, Goals: p.Goals}
 	body, err := json.Marshal(rec)
 	if err != nil {
 		return nil, err
@@ -211,9 +228,9 @@ func (w *Writer) Piece(ctx context.Context, agent string, req requests.Request) 
 		return nil, errors.New("no goal record is stored: the bridge has no NATS connection")
 	}
 	if err := w.Publisher.Publish(ctx, w.subject(p.Home), body); err != nil {
-		return nil, fmt.Errorf("the record was not stored: %w", err)
+		return nil, fmt.Errorf("the record was not published: %w", err)
 	}
-	out, err := json.Marshal(Result{V: 1, Stored: true})
+	out, err := json.Marshal(Result{V: 1, Published: true})
 	if err != nil {
 		return nil, err
 	}
@@ -299,7 +316,7 @@ func step(s Step) error {
 		return fmt.Errorf("the state is one of %s", strings.Join(stepStates, ", "))
 	}
 	if s.Weight < 0 || s.Weight > 10 {
-		return errors.New("the weight is 0 to 10")
+		return errors.New("the weight is 1 to 10; leave it out for 1")
 	}
 	if len(s.Who) > maxWho || !printable(s.Who) {
 		return fmt.Errorf("who is at most %d printable characters", maxWho)
@@ -308,19 +325,21 @@ func step(s Step) error {
 		return fmt.Errorf("at most %d links", MaxLinks)
 	}
 	for _, l := range s.Links {
-		if !strings.HasPrefix(l, "https://") || len(l) > maxLink || !printable(l) {
-			return fmt.Errorf("a link is an https URL of at most %d characters", maxLink)
+		u, err := url.Parse(l)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || len(l) > maxLink || !printable(l) {
+			return fmt.Errorf("a link is an https URL with a host and no userinfo, at most %d bytes", maxLink)
 		}
 	}
 	return nil
 }
 
-// text checks a title or a name: present, not only space, one line and short.
+// text checks a title or a name: present, not only space, one line and short
+// (in runes, as a reader counts them).
 func text(s string) error {
 	if strings.TrimSpace(s) == "" {
 		return errors.New("is empty")
 	}
-	if len(s) > maxText {
+	if utf8.RuneCountInString(s) > maxText {
 		return fmt.Errorf("is over %d characters", maxText)
 	}
 	if !utf8.ValidString(s) || strings.ContainsAny(s, "\r\n\t") || !printable(s) {
@@ -329,13 +348,15 @@ func text(s string) error {
 	return nil
 }
 
-// printable is utf8 text without control characters.
+// printable is utf8 text without C0 or C1 control characters and without the
+// bidirectional overrides and isolates, which would let a title draw a line the
+// reader does not read (RT-6.46 step 6).
 func printable(s string) bool {
 	if !utf8.ValidString(s) {
 		return false
 	}
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) || (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) {
 			return false
 		}
 	}

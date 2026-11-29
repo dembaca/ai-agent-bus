@@ -85,6 +85,13 @@ class _Port:
 
 @pytest.fixture
 def port(monkeypatch):
+    # The crown check reads the session's own key and its crown lease; a real one
+    # needs a bot (or a NATS name) and a lease file, neither of which this test has.
+    async def key(_client):
+        return "k" * 26
+    monkeypatch.setattr(server.identity, "self_key", key)
+    monkeypatch.setattr(server.lease, "crown_held", lambda uid: True)
+
     def use(p):
         monkeypatch.setattr(server, "_get_client", lambda: p)
         return p
@@ -108,6 +115,16 @@ async def test_write_goes_through_the_bridge(port):
     goals = [{"id": "plan-b", "title": "Plan B", "state": "active"}]
     out = json.loads(await server.goal(action="write", goals=goals))
     assert out["stored"] is True and p.written == ("home", goals)
+
+
+@pytest.mark.asyncio
+async def test_a_write_needs_the_crown(port, monkeypatch):
+    """The tool refuses before it asks the bridge when this session holds no crown of that
+    home; the bridge stays the authority for the rest (RT-6.46 step 2)."""
+    p = port(_Port())
+    monkeypatch.setattr(server.lease, "crown_held", lambda uid: False)
+    out = json.loads(await server.goal(action="write", goals=[{"id": "x", "title": "x", "state": "active"}]))
+    assert "only the crown holder" in out["refused"] and p.written is None
 
 
 @pytest.mark.asyncio

@@ -82,7 +82,7 @@ func TestAValidRecordIsStoredUnderTheHomesSubject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(reps) != 1 || string(reps[0].Result) != `{"v":1,"stored":true}` {
+	if len(reps) != 1 || string(reps[0].Result) != `{"v":1,"published":true}` {
 		t.Fatalf("answer %v", reps)
 	}
 	if e.pub.subject != "goals.home.v1" || e.pub.calls != 1 {
@@ -186,16 +186,31 @@ func TestRefusals(t *testing.T) {
 		{name: "no publisher", payload: payload(validGoals()), change: func(e *env) { e.w.Publisher = nil }, text: "no NATS"},
 		{name: "the publish fails", payload: payload(validGoals()), change: func(e *env) {
 			e.pub.err = errors.New("no right")
-		}, text: "not stored"},
-		{name: "a record over 32 KiB", payload: payload(edit(func(g map[string]any) {
-			g["title"] = strings.Repeat("t", 200)
+		}, text: "not published"},
+		{name: "a record over 32 KiB", payload: func() any {
+			goals := make([]map[string]any, 8)
 			steps := make([]map[string]any, MaxSteps)
 			for i := range steps {
-				steps[i] = map[string]any{"name": strings.Repeat("ü", 200), "state": "open",
-					"links": []string{"https://" + strings.Repeat("x", 290)}}
+				steps[i] = map[string]any{"name": strings.Repeat("ü", 200), "state": "open"}
 			}
-			g["steps"] = steps
-		})), text: "over"},
+			for i := range goals {
+				goals[i] = map[string]any{"id": "g" + string(rune('a'+i)), "title": "t", "state": "active", "steps": steps}
+			}
+			return payload(goals)
+		}(), text: "over"},
+		{name: "a link with a user name", payload: payload(edit(func(g map[string]any) {
+			g["steps"] = []map[string]any{{"name": "s", "state": "open",
+				"links": []string{"https://user@example.com/x"}}}
+		})), text: "userinfo"},
+		{name: "a link without a host", payload: payload(edit(func(g map[string]any) {
+			g["steps"] = []map[string]any{{"name": "s", "state": "open", "links": []string{"https:///x"}}}
+		})), text: "host"},
+		{name: "a title with a bidi override", payload: payload(edit(func(g map[string]any) {
+			g["title"] = "abc\u202Edef"
+		})), text: "printable"},
+		{name: "a step name with a C1 control", payload: payload(edit(func(g map[string]any) {
+			g["steps"] = []map[string]any{{"name": "a\u009bb", "state": "open"}}
+		})), text: "printable"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newEnv(t)
@@ -214,7 +229,7 @@ func TestRefusals(t *testing.T) {
 				t.Errorf("error %q does not name %q", err, c.text)
 			}
 			// A failed publish is the one case that reached the publisher.
-			if e.pub.calls != 0 && c.text != "not stored" {
+			if e.pub.calls != 0 && c.text != "not published" {
 				t.Errorf("stored anyway: %q", e.pub.subject)
 			}
 		})
@@ -228,5 +243,40 @@ func TestAStoredRecordIsNoPayload(t *testing.T) {
 	stored := Record{V: 1, Home: "home", By: "agent-a", At: now.Format(time.RFC3339), Goals: nil}
 	if _, err := e.w.Piece(context.Background(), "agent-a", req(t, stored)); err == nil {
 		t.Fatal("a stored record was accepted as a payload")
+	}
+}
+
+// The estimate names its author: the bridge writes by and at, never the body
+// (RT-6.46 step 5), so a record cannot credit an estimate to another agent.
+func TestTheEstimateIsAttributedToTheSender(t *testing.T) {
+	e := newEnv(t)
+	goals := validGoals()
+	goals[0]["estimate"] = map[string]any{"percent": 50, "by": "agent-b", "at": "2020-01-01T00:00:00Z"}
+	if _, err := e.w.Piece(context.Background(), "agent-a", req(t, payload(goals))); err != nil {
+		t.Fatal(err)
+	}
+	var rec Record
+	if err := json.Unmarshal(e.pub.body, &rec); err != nil {
+		t.Fatal(err)
+	}
+	if est := rec.Goals[0].Estimate; est == nil || est.By != "agent-a" || est.At != now.Format(time.RFC3339) {
+		t.Fatalf("estimate %+v", est)
+	}
+}
+
+// A title is counted in runes, as a reader counts it, and a weight left out is
+// 1: 0 is the zero value of an omitted field, 1 to 10 the stated ones.
+func TestRunesAndWeights(t *testing.T) {
+	e := newEnv(t)
+	goals := validGoals()
+	goals[0]["title"] = strings.Repeat("ü", 200)
+	goals[0]["steps"] = []map[string]any{{"name": "s", "state": "open", "weight": 1},
+		{"name": "t", "state": "open"}}
+	if _, err := e.w.Piece(context.Background(), "agent-a", req(t, payload(goals))); err != nil {
+		t.Fatalf("200 runes refused: %v", err)
+	}
+	goals[0]["title"] = strings.Repeat("ü", 201)
+	if _, err := e.w.Piece(context.Background(), "agent-a", req(t, payload(goals))); err == nil {
+		t.Fatal("201 runes accepted")
 	}
 }

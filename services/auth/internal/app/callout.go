@@ -358,7 +358,8 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	}
 	defer jsnc.Close()
 	mgr, err := consumers.New(jsnc, consumers.Config{Bus: s.Callout.Subjects.Prefix, Presence: s.Callout.Subjects.Presence,
-		Stats: s.Callout.Subjects.Stats, Goals: s.Callout.Subjects.Goals, Log: log})
+		Stats: s.Callout.Subjects.Stats, Goals: s.Callout.Subjects.Goals, Req: s.Callout.Subjects.Req,
+		Log: log})
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrConfig, err)
 	}

@@ -3760,14 +3760,34 @@ class NatsPort:
             return None
         return bus.goal_record(home)
 
-    async def goal_write(self, home: str, goals: list[dict[str, Any]]) -> dict[str, Any]:
-        """Store `goals` as `home`'s goal record (RT-6.46): a request to the bridge,
-        `<req>.goal.<agent>`, which stores it only when the claims name this agent the home's
-        crown holder. Raises RequestError when it refused or did not answer."""
+    async def goal_write(self, home: str, goals: list[dict[str, Any]], *,
+                         confirm_sec: float = 3.0) -> dict[str, Any]:
+        """Store `goals` as `home`'s goal record (RT-6.46) and confirm it: a request to the
+        bridge, `<req>.goal.<agent>`, which publishes it only when the claims name this agent
+        the home's crown holder, and then this session's own goals consumer must deliver the
+        record back — the streams answer no publish (no_ack), so the request alone proves
+        nothing. Raises RequestError when it refused, did not answer, or did not arrive."""
         from . import requests  # only a NATS home asks the bridge from here
 
-        return await requests.request(self._require(), "goal",  # type: ignore[arg-type]
+        bus = self._require()
+        out = await requests.request(bus, "goal",  # type: ignore[arg-type]
                                       {"v": 1, "home": home, "goals": goals})
+        if not out.get("published"):
+            raise requests.RequestError("the bridge did not answer that it published the record")
+        want = json.dumps(goals, sort_keys=True)
+        deadline = time.monotonic() + max(0.1, confirm_sec)
+        while True:
+            rec = bus.goal_record(home)
+            if rec is not None and rec.get("by") == bus.name \
+                    and json.dumps(rec.get("goals"), sort_keys=True) == want:
+                return {"v": 1, "stored": True, "confirmed": True}
+            if time.monotonic() >= deadline:
+                raise requests.RequestError(
+                    f"the bridge answered published, but the record did not arrive on this "
+                    f"session's goals consumer within {confirm_sec:g} s: the bridge's "
+                    f"goals.<home>.v1 right, the GOALS stream or this session's goals "
+                    f"consumer is missing, so nothing is stored for readers yet")
+            await asyncio.sleep(0.1)
 
     async def header_line(self, home: str, line: str) -> bool:
         """The bus line of `home`'s header (RT-6.6 step 7) as a request to the bridge,

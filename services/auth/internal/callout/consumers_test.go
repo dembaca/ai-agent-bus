@@ -1144,3 +1144,52 @@ func TestAFreshHostReadsPresenceAgainARenewalDoesNot(t *testing.T) {
 		return subjects["presence.bob.agent-other"] && subjects["presence.member.home.agent-other"]
 	})
 }
+
+// The home's goal record comes back the same way (RT-6.46 step 4): a renewal of
+// a running session keeps the goals consumer's position, a new session of the
+// same name recreates it and reads the record it carries over.
+func TestAFreshHostReadsTheGoalRecordAgainARenewalDoesNot(t *testing.T) {
+	c := newConsumerLab(t, nil)
+	host := newHost()
+	a, err := c.login("alice", host, Hello{Home: "home"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := c.listen(a, "deliver."+a.name+".goals")
+	body := []byte(`{"v":1,"home":"home","by":"bob","at":"2026-11-29T00:00:00Z","goals":[{"id":"g","title":"t","state":"active"}]}`)
+	if err := c.nc.Publish("goals.home.v1", body); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the goal record delivered", func() bool { return len(take(in, 200*time.Millisecond)) > 0 })
+	before := c.info("GOALS", a.name+"_goals")
+	if before == nil || before.Config.DeliverPolicy != nats.DeliverLastPerSubjectPolicy {
+		t.Fatalf("goals consumer: %+v", before)
+	}
+	if _, err := c.login("alice", host, Hello{Home: "home"}); err != nil { // a renewal
+		t.Fatal(err)
+	}
+	after := c.info("GOALS", a.name+"_goals")
+	if after == nil || !after.Created.Equal(before.Created) || after.Delivered.Stream != before.Delivered.Stream {
+		t.Fatalf("a renewal moved the goals consumer: %+v -> %+v", before, after)
+	}
+	if got := take(in, 300*time.Millisecond); len(got) != 0 {
+		t.Fatalf("a renewal replayed %d records", len(got))
+	}
+	if _, err := c.login("alice", host, Hello{Home: "home", Since: map[string]uint64{"@presence": 1}}); err != nil {
+		t.Fatal(err)
+	}
+	fresh := c.info("GOALS", a.name+"_goals")
+	if fresh == nil || !fresh.Created.After(before.Created) {
+		t.Fatalf("a fresh session did not recreate the goals consumer: %+v", fresh)
+	}
+	if fresh.Config.DeliverPolicy != nats.DeliverLastPerSubjectPolicy {
+		t.Errorf("recreated goals consumer: policy %v", fresh.Config.DeliverPolicy)
+	}
+	got := map[string]bool{}
+	waitFor(t, "the goal record replayed", func() bool {
+		for _, g := range take(in, 200*time.Millisecond) {
+			got[g.Subject] = true
+		}
+		return got["goals.home.v1"]
+	})
+}
