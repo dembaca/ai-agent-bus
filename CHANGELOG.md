@@ -5,25 +5,29 @@ before 0.5.0 are described in the git history.
 
 ## 0.106.0
 
-Needs: every channel on nats with every piece on, bridge and login service at 0.105.0 or newer, new names set.
-Needs: login service jetstream user with the notices bucket and confirm subscribe rights, as in the example config.
-Needs: login service and console server on the same release, or the console shows no theft notice.
+Needs: every channel on nats with every piece on, bridge and login service on this release, new names set.
+Needs: login service and console server on this release, with the notices rights of the example config.
 Needs: bridge user with the crown consumer right of the example config, wherever its commands listener is set.
-Needs: one more nats connection for the login service, where a server limits connections per user or account.
-Needs: corral hosts without the bus entries under prestart and postend, the nats and login settings granted.
+Needs: corral hosts without the bus entries under prestart and postend, every bus setting granted.
 
 The cutover release of plan B (#244, ADR-014 phase 5, `docs/plan-b-piece-14.md`
 section 4). In a home with every plan B piece on, a session holds no Mattermost bot
 (the flip, piece 14c-2c), and the host side goes (piece 14d): corral's `preStart` and
 `postEnd` entries, the host process and the signed host copy; the MCP server holds the
-NATS login wherever it runs, in the sandbox too. The old `MM_*` setting names of
-0.103.0 stop working: a session that sets only an old name refuses to start (#169, the
+NATS login wherever it runs, in the sandbox too. The old `MM_*` setting names that
+0.103.0 renamed stop working (the registrar's names keep `MM_`): a session that sets only an old name refuses to start (#169, the
 owner's decision of 2026-11-28; [docs/env-names.md](docs/env-names.md#the-reading-rule)).
 The `Needs:` lines name no `CB_*` name, since a host before 0.103.0 drops such a line
 ([docs/env-names.md](docs/env-names.md#the-needs-rule)); the names are here:
 `CB_BRIDGE_COMMANDS_LISTEN_ADDR` for the bridge's commands listener, and for the corral
-hosts the grants `CB_NATS_URL`, `CB_NATS_HOMES`, `CB_NATS_CA_FILE`, `CB_LOGIN_ISSUER` and
-`CB_LOGIN_CLIENT_ID`.
+hosts every bus setting as a grant, since the MCP server in the sandbox now reads them
+itself where the host process did: `CB_NATS_URL`, `CB_NATS_HOMES`, `CB_NATS_CA_FILE` (the
+file readable in the sandbox), `CB_LOGIN_ISSUER`, `CB_LOGIN_CLIENT_ID`,
+`CB_MM_PROJECT_CHANNEL`, `CB_MM_CHANNEL`, `CB_TRUSTED_HUMANS`, `CB_RECORDS_URL`,
+`CB_MM_BRIDGE_BOT` and `MM_REGISTRAR_KEYS`, with network from the sandbox to NATS, the
+login service and the bridge. The bridge and the login service run this release: the
+crown record (#389, #393), the bridge's admin user (#368), the notices bucket (#386) and
+the approver fix (#375) are in their images of this release only.
 
 Rollout, in this order (the lab first, the cutover checklist's steps c and d):
 
@@ -50,14 +54,18 @@ Rollout, in this order (the lab first, the cutover checklist's steps c and d):
 4. **The lab switched on and tested** (the cutover checklist's steps c and d): the
    directory import, every plan B piece on in every home's directory record (`authd
    dir planb`), and the smoke test for Claude Code, OpenCode and pi, under corral too.
-5. **The hosts.** The `CB_*` names set and the old `MM_*` names removed;
+5. **The registrar's release record frozen** at 0.105.0, before the tag, so no old host
+   copy's self-update (`--auto`, RT-6.32) installs 0.106.0; then the integration branch
+   merged into main and the tag signed (the cutover checklist's step e).
+6. **The hosts.** The `CB_*` names set and the renamed `MM_*` names removed (the
+   registrar's keep theirs, `MM_REGISTRAR_KEYS` among them);
    `CB_RECORDS_URL` names the bridge. A host that already set it reads the ask mode,
    mandate and debug records and another home's crown record from the bridge alone,
    never the registrar's (#358, #389), so the bridge's signing key is in
    `MM_REGISTRAR_KEYS` (0.104.0) and its slash-command records are current. Under
-   corral the owner removes the bus's `preStart` and `postEnd` entries, grants the five
-   settings above and installs the plugin through the marketplace in the sandbox.
-6. **All agents within an hour.** The registrar keeps running one day as the way
+   corral the owner removes the bus's `preStart` and `postEnd` entries, grants every bus
+   setting above and installs the plugin through the marketplace in the sandbox.
+7. **All agents within an hour.** The registrar keeps running one day as the way
    back: the plugin version before, with the signed host copy installed again
    (`mm-agent-host-install.sh --release`, RT-6.29) and corral's hooks.
 
@@ -79,10 +87,11 @@ What changes for everyone:
 - **No bot in a fully switched home** (the flip, piece 14c-2c, #383, #396): a session
   in a home with every plan B piece on registers no Mattermost bot.
 - **The host side is gone** (piece 14d, #365): corral's `preStart` and `postEnd`
-  entries, the host process and the signed host copy; `mm-agent-host-install.sh
-  --host` exits 1.
-- **The old `MM_*` setting names stop working** (#169): a name of 0.103.0 alone
-  refuses the start.
+  entries, the host process and the signed host copy. The MCP server's entry point
+  refuses `--host` (exit 1) and names in one line the old corral hook settings it finds,
+  without using them (`sandbox.guard_old_host`, RT-6.18 step 15).
+- **The old `MM_*` setting names stop working** (#169): a name that 0.103.0 renamed,
+  set alone, refuses the start; the registrar's names keep `MM_`.
 - **The shell's stats report and `GET /v1/stats-lines` are removed** (piece 14d
   step 4, #387; under Removed).
 
