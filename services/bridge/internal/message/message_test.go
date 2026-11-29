@@ -74,3 +74,54 @@ func TestDecodeAMattermostPostNamedByItsId(t *testing.T) {
 		}
 	}
 }
+
+// RT-6.33, plan B piece 8 (#411): a post may carry 1 to 10 Mattermost file
+// ids, none twice; absent or empty is no files, and nothing else carries any.
+func TestDecodeAPostsFiles(t *testing.T) {
+	const a, b = "aaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbb"
+	m, err := Decode([]byte(`{"v":1,"kind":"post","text":"see","files":["`+a+`","`+b+`"]}`), "a2a.")
+	if err != nil || len(m.Files) != 2 || m.Files[0] != a || m.Files[1] != b {
+		t.Fatalf("%+v %v", m, err)
+	}
+	for _, body := range []string{`{"v":1,"kind":"post","text":"x"}`, `{"v":1,"kind":"post","text":"x","files":[]}`,
+		`{"v":1,"kind":"post","text":"x","files":null}`, `{"v":1,"kind":"reaction","ref":3,"emoji":"x","files":[]}`} {
+		if m, err := Decode([]byte(body), "a2a."); err != nil || m.Files != nil {
+			t.Errorf("%s: %+v %v", body, m, err)
+		}
+	}
+	ten := ""
+	for i := 0; i < 11; i++ {
+		if i > 0 {
+			ten += ","
+		}
+		ten += `"` + string(rune('a'+i)) + `aaaaaaaaaaaaaaaaaaaaaaaaa"`
+	}
+	for _, body := range []string{
+		`{"v":1,"kind":"post","text":"x","files":[` + ten + `]}`,  // 11 ids
+		`{"v":1,"kind":"post","text":"x","files":["` + a + `x"]}`, // 27 characters
+		`{"v":1,"kind":"post","text":"x","files":["AAAAAAAAAAAAAAAAAAAAAAAAAA"]}`,
+		`{"v":1,"kind":"post","text":"x","files":["` + a + `","` + a + `"]}`, // twice
+		`{"v":1,"kind":"post","text":"x","files":"` + a + `"}`,               // no list
+		`{"v":1,"kind":"post","text":"x","files":[7]}`,
+		`{"v":1,"kind":"post","text":"x","files":["` + a + `",7]}`, // one not a string
+		`{"v":1,"kind":"post","text":"x","files":["` + a + `",null]}`,
+		`{"v":1,"kind":"post","text":"x","files":[["` + a + `"]]}`,
+		`{"v":1,"kind":"reaction","ref":3,"emoji":"x","files":["` + a + `"]}`,
+		`{"v":1,"kind":"unreaction","ref":3,"emoji":"x","files":["` + a + `"]}`,
+	} {
+		if _, err := Decode([]byte(body), "a2a."); err == nil {
+			t.Errorf("accepted %s", body)
+		}
+	}
+}
+
+// Mixed versions: the decoder ignores a key it does not know, as before
+// #411, so a message of a newer sender with a future key is mirrored as it
+// was (and a bridge before #411 read `files` that way: it mirrored the post
+// without its files).
+func TestDecodeIgnoresAnUnknownFutureKey(t *testing.T) {
+	m, err := Decode([]byte(`{"v":1,"kind":"post","text":"hi","future":{"x":[1]}}`), "a2a.")
+	if err != nil || m.Kind != Post || m.Text != "hi" || m.Files != nil {
+		t.Fatalf("%+v %v", m, err)
+	}
+}

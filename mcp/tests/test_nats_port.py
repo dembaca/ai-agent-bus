@@ -163,9 +163,10 @@ class FakeNats:
             await self.port._on_event(Event(channel, self.name, self.seq, time.time(), message))
 
     async def post(self, channel: str, text: str, root: int | None = None,
-                   props: dict[str, natsbus.Prop] | None = None) -> None:
-        self.sent.append(("post", channel, text, root, props))
-        await self._come_back(channel, Message("post", text, root=root, props=props or {}))
+                   props: dict[str, natsbus.Prop] | None = None, files: Any = ()) -> None:
+        self.sent.append(("post", channel, text, root, props) + ((tuple(files),) if files else ()))
+        await self._come_back(channel, Message("post", text, root=root, props=props or {},
+                                               files=tuple(files)))
 
     async def react(self, channel: str, ref: int, emoji: str) -> None:
         self.sent.append(("react", channel, ref, emoji))
@@ -176,10 +177,11 @@ class FakeNats:
         await self._come_back(channel, Message("unreaction", ref=ref, emoji=emoji))
 
     async def post_mm(self, channel: str, text: str, mm_root: str,
-                      props: dict[str, natsbus.Prop] | None = None) -> None:
+                      props: dict[str, natsbus.Prop] | None = None, files: Any = ()) -> None:
         """Plan B piece 7: a reply naming a Mattermost post (RT-6.42 step 13)."""
-        self.sent.append(("post_mm", channel, text, mm_root, props))
-        await self._come_back(channel, Message("post", text, props=props or {}, mm_root=mm_root))
+        self.sent.append(("post_mm", channel, text, mm_root, props) + ((tuple(files),) if files else ()))
+        await self._come_back(channel, Message("post", text, props=props or {}, mm_root=mm_root,
+                                               files=tuple(files)))
 
     async def react_mm(self, channel: str, mm_ref: str, emoji: str, remove: bool = False) -> None:
         self.sent.append(("unreact_mm" if remove else "react_mm", channel, mm_ref, emoji))
