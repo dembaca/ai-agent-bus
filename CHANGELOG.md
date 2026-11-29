@@ -87,12 +87,16 @@ before 0.5.0 are described in the git history.
 - **Gate 6 of the cutover checklist, PR 2c: another home's crown holder from the bridge's
   signed crown record** (#244, RT-6.26 step 10, RT-6.38 step 11). With its command listener
   on, the bridge signs a crown record per home it bridges (`GET /register/v1/crowns/<channel
-  id>`, `mm-agent-crown+jwt`, 120 s: the holder's NATS name and owner anchor, or nobody; 503
-  `not known yet` before it has read the claims), and its mandate record names the home
-  (`home_name`). Where records only hold, a mandate for another home's crown takes that
-  record's holder, read from `CB_RECORDS_URL` only and kept 30 s: only that name's posts over
-  NATS are mandated, after the session's own peer and owner check; no record, a refused or
-  stale one, a 503 or an empty holder mean no holder, and `bus_info` says which. The release
+  id>`, `mm-agent-crown2+jwt`, 120 s: the candidates in the crown's order, at most 16 with
+  `truncated` beyond, each with its NATS name, owner anchor and claim time, an empty list for
+  nobody; 503 `not known yet` before it has read the claims), and its mandate record names the
+  home (`home_name`). Where records only hold, a mandate for another home's crown takes the
+  holder that home's own standing rule elects over the record's candidates, applied with the
+  session's own trust (#390 point 6, the owner's decision of 2026-11-29), read from
+  `CB_RECORDS_URL` only and kept 30 s: only that name's posts over NATS are mandated, after
+  the session's own peer and owner check; no record, a refused or stale one, a 503, an empty
+  list, a foreign owner circle among the candidates or a cut list the rule would need in full
+  mean no holder, and `bus_info` says which. The release
   entry needs the line `Needs: bridge user with the crown consumer right of the example
   config, wherever CB_BRIDGE_COMMANDS_LISTEN_ADDR is set.` (an Unreleased entry may not carry
   a `Needs:` line).

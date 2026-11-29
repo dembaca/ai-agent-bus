@@ -68,7 +68,7 @@ func TestTheCrownViewFollowsTheNATSConnection(t *testing.T) {
 	v := crownView([]string{"home"}, claims, snap, nc, slog.New(slog.NewTextHandler(io.Discard, nil)),
 		func(context.Context, string) (string, error) { return crownHomeID, nil })
 	ctx := context.Background()
-	if c, ok, err := v.Of(ctx, crownHomeID); err != nil || !ok || c.Holder != "agent-a" {
+	if c, ok, err := v.Of(ctx, crownHomeID); err != nil || !ok || c.Holder() != "agent-a" {
 		t.Fatalf("connected: %+v %v %v", c, ok, err)
 	}
 
@@ -85,7 +85,7 @@ func TestTheCrownViewFollowsTheNATSConnection(t *testing.T) {
 		t.Fatalf("reconnected, before the reader caught up: %v %v", ok, err)
 	}
 	claims.Commit() // the reader's next caught-up point
-	if c, ok, err := v.Of(ctx, crownHomeID); err != nil || !ok || c.Holder != "agent-a" {
+	if c, ok, err := v.Of(ctx, crownHomeID); err != nil || !ok || c.Holder() != "agent-a" {
 		t.Fatalf("caught up: %+v %v %v", c, ok, err)
 	}
 }

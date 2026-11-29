@@ -8,6 +8,12 @@ import (
 	"time"
 )
 
+// MaxCandidates caps the candidates a crown record lists (RT-6.38 step 11). It
+// equals core.MaxCrownCandidates (a test pins it) and the MCP server's
+// attest.CROWN_MAX_CANDIDATES. A longer list is cut, never paged: a reader
+// that would need what was cut names no holder (fails closed).
+const MaxCandidates = 16
+
 // CrownWindow is how young a holder's presence must be: the MCP server's
 // PRESENCE_FRESH_SEC (RT-6.38 step 2).
 const CrownWindow = 90 * time.Second
@@ -34,15 +40,35 @@ var ErrNATSDown = errors.New("the bridge's NATS connection is down")
 // channel is that home is not known yet.
 var ErrHomeUnresolved = errors.New("a home's channel id is not resolved yet")
 
-// Crown is one home's crown as the bridge's view has it.
-type Crown struct {
-	Home   string    // the home's channel name, lower case
-	Holder string    // the holder's NATS name, "" for none
-	Owner  string    // the holder's owner anchor from its presence subject, decoded
-	Since  time.Time // the holder's claim time (its latest claim), zero for none
+// Candidate is one qualified claimant of a home's crown.
+type Candidate struct {
+	Name  string    // its NATS name
+	Owner string    // its owner anchor from its presence subject, decoded; "" for none or one that is no anchor
+	Since time.Time // its claim time (its latest claim)
 }
 
-// CrownView is the crown of each home the bridge bridges over NATS (RT-6.38
+// Crown is one home's crown as the bridge's view has it: the candidates in the
+// RT-6.38 order, at most MaxCandidates, Truncated when more qualified. The
+// bridge does not pick the holder: the home's standing rule (lease.standing)
+// depends on the reading session's trust, so each session applies that rule to
+// the whole list itself (the owner's decision of 2026-11-29). No candidate:
+// nobody.
+type Crown struct {
+	Home       string // the home's channel name, lower case
+	Candidates []Candidate
+	Truncated  bool
+}
+
+// Holder is the first candidate's name, "" for none: the holder by the claims
+// alone, before any owner rule.
+func (c Crown) Holder() string {
+	if len(c.Candidates) == 0 {
+		return ""
+	}
+	return c.Candidates[0].Name
+}
+
+// CrownView is the crown candidates of each home the bridge bridges over NATS (RT-6.38
 // step 2), for the signed crown record (RT-6.26): computed at each call from
 // the claims, the presences and the memberships the bridge reads on NATS,
 // never from Mattermost. Only the homes' channel ids come from ChannelID: the
@@ -147,12 +173,19 @@ func (v *CrownView) Of(ctx context.Context, channelID string) (Crown, bool, erro
 			return Crown{}, false, ErrClaimsUnread
 		}
 		member := func(channel, name string) bool { return v.Presence.MemberWithin(channel, name, ClaimKeep) }
-		holder, since := v.Claims.HolderClaim(home, v.Presence, CrownWindow, member)
-		c := Crown{Home: home, Holder: holder, Since: since}
-		if holder != "" {
-			if info, ok := v.Presence.Get(holder); ok {
-				c.Owner = OwnerAnchor(info.Owner)
+		q := v.Claims.Qualified(home, v.Presence, CrownWindow, member)
+		c := Crown{Home: home}
+		if len(q) > MaxCandidates {
+			q, c.Truncated = q[:MaxCandidates], true
+		}
+		for _, k := range q {
+			cand := Candidate{Name: k.Name, Since: k.At}
+			// An owner that is no anchor by the login service's rule is none: a
+			// reader refuses a record with one, which would hide every candidate.
+			if info, ok := v.Presence.Get(k.Name); ok && attestAnchorRE.MatchString(OwnerAnchor(info.Owner)) {
+				cand.Owner = OwnerAnchor(info.Owner)
 			}
+			c.Candidates = append(c.Candidates, cand)
 		}
 		return c, true, nil
 	}

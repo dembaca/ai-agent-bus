@@ -22,6 +22,10 @@ const ClaimKeep = 24 * time.Hour
 // answered: its permission DMs go out under the bridge bot, but a name that is
 // no Mattermost username never has a bot of its own, so its header line is
 // refused for good (header.Writer.Possible).
+//
+// It must stay equal to the MCP server's natsbus.AGENT_RE and attest._NATS_NAME,
+// which parse the crown record's candidate names (the fixture
+// mcp/tests/testdata/bridge-crown.jws carries the widest name).
 var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
 // ClaimSubject splits presence.crown.<channel>.<name>, a crown claim
@@ -196,8 +200,30 @@ func (c *Claims) Holder(channel string, p PresenceOf, window time.Duration,
 // latest claim (zero for none); not since when it holds the crown.
 func (c *Claims) HolderClaim(channel string, p PresenceOf, window time.Duration,
 	member func(channel, name string) bool) (string, time.Time) {
+	if q := c.Qualified(channel, p, window, member); len(q) > 0 {
+		return q[0].Name, q[0].At
+	}
+	return "", time.Time{}
+}
+
+// Claimant is a crown claimant that qualifies: its NATS name and its claim
+// time, the server's time of its latest claim.
+type Claimant struct {
+	Name string
+	At   time.Time
+}
+
+// Qualified is every claimant of channel that Holder considers, in its order:
+// a claim younger than ClaimKeep, a fresh presence (younger than window, not
+// offline, not bye) and, with member set, a member of channel; ordered by
+// (claim time, stream sequence, name). nil before the claims were read. The
+// crown record signs this list (RT-6.38 step 11); a reading session applies the
+// home's own standing rule (lease.standing) to it with its own trust, which
+// looks at every candidate, not only the first that stands.
+func (c *Claims) Qualified(channel string, p PresenceOf, window time.Duration,
+	member func(channel, name string) bool) []Claimant {
 	if !c.Read() {
-		return "", time.Time{}
+		return nil
 	}
 	now := c.Now()
 	c.mu.RLock()
@@ -224,6 +250,7 @@ func (c *Claims) HolderClaim(channel string, p PresenceOf, window time.Duration,
 		}
 		return strings.Compare(a.name, b.name)
 	})
+	var out []Claimant
 	for _, k := range cands {
 		info, ok := p.Get(k.name)
 		// As crown_candidates: a presence of window or older does not count.
@@ -234,7 +261,7 @@ func (c *Claims) HolderClaim(channel string, p PresenceOf, window time.Duration,
 		if member != nil && !member(channel, k.name) {
 			continue
 		}
-		return k.name, k.cl.at
+		out = append(out, Claimant{Name: k.name, At: k.cl.at})
 	}
-	return "", time.Time{}
+	return out
 }
