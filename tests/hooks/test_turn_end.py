@@ -9,7 +9,7 @@ import subprocess
 import time
 
 from conftest import CHANNEL, ME, PROJECT, ROOT, TEAM, VSEG, hook_api
-from mattermost_ai_agent_bus import login as login_mod
+from mattermost_ai_agent_bus import hookapi, login as login_mod
 
 STOP = "hooks/stop-inbox-check.sh"
 PROMPT = "hooks/turn-status.sh"
@@ -1021,3 +1021,31 @@ def test_the_early_exit_with_a_listener_shows_nothing_and_marks_nothing(mm, run,
         sleeper.kill()
     assert r.passed and r.stdout.strip() == ""
     assert waiting.shown_calls == 0
+
+
+# --- the release line in the turn-end banner ---------------------------------------
+
+def test_the_release_line_once_per_version(mm, run, monkeypatch):
+    """RT-6.2 step 8, RT-6.30 steps 4 and 5: the server's record line reaches the
+    banner with the human's marketplace, once per version, not again."""
+    mm.own_post("IDLE nothing to do")
+    monkeypatch.setattr(hookapi, "_release", lambda: {"release": {
+        "newest": "0.107.0", "source": "record",
+        "line": "release v0.107.0 is out (minor, Breaking; record signed)"}})
+    r = run(STOP)
+    assert "release v0.107.0 is out" in r.banner, r.banner
+    assert "a human installs it through the harness's marketplace" in r.banner
+    r = run(STOP)
+    assert "release v0.107.0 is out" not in r.banner, r.banner
+
+
+def test_an_older_newest_is_no_install_hint(mm, run, monkeypatch):
+    """RT-6.30 step 6: a record whose newest is older than this session is shown as
+    it came, without the marketplace line."""
+    mm.own_post("IDLE nothing to do")
+    monkeypatch.setattr(hookapi, "_release", lambda: {"release": {
+        "newest": "0.104.0", "older": True, "source": "record",
+        "line": "the release record names v0.104.0 as newest, older than this build"}})
+    r = run(STOP)
+    assert "names v0.104.0 as newest" in r.banner, r.banner
+    assert "marketplace" not in r.banner
