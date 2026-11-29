@@ -283,7 +283,8 @@ button, input, select { font: inherit; color: inherit; }
 }
 .chip--for-me { border-color: var(--ask-fill); color: var(--ask-text); background: var(--ask-bg); font-weight: 600; }
 .chip--may-answer { border-color: color-mix(in srgb, var(--ask-fill) 45%, transparent); color: var(--ask-text); }
-.chip--expired { border-color: var(--gone); color: var(--gone); }
+.chip--expired,
+.chip--danger { border-color: var(--gone); color: var(--gone); }
 .chip--open { border-color: var(--done); color: var(--done); }
 .chip--pr { color: var(--task); border-color: color-mix(in srgb, var(--task) 40%, transparent); }
 /* #199: a name another agent states too: shown, never as confirmed */

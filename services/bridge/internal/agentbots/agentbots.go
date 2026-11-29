@@ -166,6 +166,11 @@ func hasRole(roles, role string) bool { return slices.Contains(strings.Fields(ro
 // gets no bot of its own.
 var username = regexp.MustCompile(`^[a-z][a-z0-9._-]{2,63}$`)
 
+// CanHave says whether name can ever have a bot of its own: the bridge's
+// prefix and name make a Mattermost username. An agent name with upper-case
+// letters, or one too long, never does (the bus allows both).
+func (b *Bots) CanHave(name string) bool { return username.MatchString(b.Prefix + name) }
+
 func (b *Bots) entry(name string) *entry {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -234,6 +239,11 @@ func (b *Bots) Client(ctx context.Context, name, channel string) (*mm.Client, er
 // client is Bot and Client: join true joins the bot to channel and caches it;
 // false checks the membership and never joins.
 func (b *Bots) client(ctx context.Context, name, channel string, join bool) (*mm.Client, error) {
+	if !b.CanHave(name) {
+		// before any lookup: Mattermost finds usernames regardless of case, so
+		// "Agent-A" must never reach the bot of "agent-a"
+		return nil, fmt.Errorf("%q is no Mattermost username: no bot of its own", b.Prefix+name)
+	}
 	e := b.entry(name)
 	e.posted.Store(b.now().UnixNano())
 	e.mu.Lock()
