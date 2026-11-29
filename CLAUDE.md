@@ -43,7 +43,7 @@ entry: the features, harness matrix, Security Q&A and quick start in `site/`
 say what the version does. Fix what is off in that PR, before the owner is
 asked to sign.
 
-A version reaches hosts as a release tag (ADR-011, RT-6.29); every tag is signed,
+A version reaches hosts as a release tag (ADR-011); every tag is signed,
 since hosts that pin the release keys install nothing else. After the
 merge the owner, and only the owner, creates the annotated SSH-signed tag
 `v<version>` (the version in `.claude-plugin/plugin.json`) on the merge commit

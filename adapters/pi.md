@@ -122,7 +122,7 @@ extension's, e.g. for a setup the two variables cannot express:
 
 `corral run pi` runs the extension like any sandbox: the host session hooks, the relay
 and the host copy's read grant went with plan B piece 14d (step 3 for the host
-process, step 4a for the hooks, RT-6.28). The extension's server in the sandbox
+process, step 4a for the hooks). The extension's server in the sandbox
 registers the bot and keeps its token
 ([RT-6.10](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent)); the
 corral config needs no `paths.ro` entry for the bus.

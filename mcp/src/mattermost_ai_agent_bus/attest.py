@@ -72,15 +72,14 @@ DEBUG_TYP = "mm-agent-debug+jwt"
 CROWN_TYP = "mm-agent-crown2+jwt"
 CROWN_LIFE_SEC = 120
 CROWN_MAX_CANDIDATES = 16  # the bridge's presence.MaxCandidates and core.MaxCrownCandidates
-# The registrar's signed release record (RT-6.32, ADR-011 phase 3): the
+# The registrar's signed release record (RT-6.30, ADR-011 phase 3): the
 # release keys it offers and the version hosts update themselves to: a fixed
 # v<x.y.z>, or RELEASE_LATEST, the newest release tag the host's release check
 # knows that is not withdrawn (the owner's decision of 2026-11-13).
 RELEASE_TYP = "mm-agent-release+jwt"
 RELEASE_LATEST = "latest"
 RELEASE_SIGNERS_MAX = 16
-# One release key line, as mm_release_parse_keys in bin/mm-agent-lib.sh reads
-# it: an Ed25519 type, its base64, an optional comment.
+# One release key line: an Ed25519 type, its base64, an optional comment.
 RELEASE_KEY = re.compile(r"(ssh-ed25519|sk-ssh-ed25519@openssh\.com)[ \t]+([A-Za-z0-9+/]+={0,2})([ \t].*)?")
 # A record's version, x.y.z, each number at most six digits: the notice
 # compares versions as ints (release._key), and a signed record must not name a
@@ -564,7 +563,7 @@ def verify_debug(token: object, keys: Mapping[str, Ed25519PublicKey], *, channel
     return record, why
 
 
-# --- the release record (RT-6.32, ADR-011 phase 3) ------------------------------
+# --- the release record (RT-6.30, ADR-011 phase 3) ------------------------------
 
 @dataclass(frozen=True)
 class ReleaseRecord:
@@ -587,7 +586,7 @@ class ReleaseRecord:
 
 def release_key(line: object) -> str | None:
     """`<type> <base64>` of one release key line when it is one: the shape of
-    mm_release_parse_keys, and a base64 that decodes to an SSH key blob of
+    RELEASE_KEY, and a base64 that decodes to an SSH key blob of
     that type, re-encoded in standard base64 so one key has one spelling. None
     otherwise. `set_at_ms` of the record is the registrar's start time and keys
     nothing here."""
@@ -636,7 +635,7 @@ def _release_needs(value: object) -> tuple[str, ...] | None:
 def _release_record(payload: Mapping[str, Any], kid: str) -> ReleaseRecord | str:
     """The record's claims, typed; why not when one is missing or malformed:
     a non-empty list of distinct release keys, an optional `v<x.y.z>` or
-    `latest` (that lowercase word exactly, RT-6.32 step 2), and the optional
+    `latest` (that lowercase word exactly, RT-6.30 step 2), and the optional
     notice claims of plan B piece 14b (`needs`, `withdrawn`, `breaking`), each
     strict when present."""
     signers, version, set_at = payload.get("signers"), payload.get("version"), _int(payload.get("set_at_ms"))
@@ -667,7 +666,7 @@ def _release_record(payload: Mapping[str, Any], kid: str) -> ReleaseRecord | str
 
 def verify_release(token: object, keys: Mapping[str, Ed25519PublicKey],
                    now: float | None = None) -> tuple[ReleaseRecord | None, str]:
-    """The registrar's release record when it is sound (RT-6.32 step 2): a
+    """The registrar's release record when it is sound (RT-6.30 step 2): a
     pinned key signed it, EdDSA and the release type (any other record is
     refused here), not expired and issued not later than now with SKEW_SEC,
     and its claims in shape. Else (None, why). Never raises."""
