@@ -10,9 +10,11 @@ import (
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/registrar/core"
 )
 
-// errNotYet is a record the bridge cannot say yet (503): the crown claims or
-// the memberships are not read to their end since the start, the bridge's
-// NATS connection is down, or a home's channel id is not resolved.
+// errNotYet is a record the bridge cannot say yet (503): the crown claims, the
+// memberships, the attestations or the plan B records are not read to their end
+// since the start, a claimant's login record is missing or expired while the
+// home has records on (#400), the bridge's NATS connection is down, or a home's
+// channel id is not resolved.
 var errNotYet = errors.New("not known yet")
 
 // CrownSource is the bridge's view of the crowns of the homes it bridges over
@@ -45,7 +47,7 @@ func (s *Server) CrownRecord(ctx context.Context, id string) (string, error) {
 	c, ok, err := s.crowns.Of(ctx, id)
 	switch {
 	case errors.Is(err, presence.ErrClaimsUnread), errors.Is(err, presence.ErrNATSDown),
-		errors.Is(err, presence.ErrHomeUnresolved):
+		errors.Is(err, presence.ErrHomeUnresolved), errors.Is(err, presence.ErrRecordsMissing):
 		return "", errNotYet
 	case err != nil:
 		return "", err

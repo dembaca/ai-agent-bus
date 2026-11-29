@@ -181,6 +181,11 @@ func TestRT613TheBridgeReadsTheAttestationsAfterEveryRestart(t *testing.T) {
 		return at, func() { cancel(); <-done }
 	}
 	at, stop := start()
+	// #400: the crown records wait for the replay's end, and the login service
+	// writes records.
+	if !at.Read() || !at.Seen() {
+		t.Fatalf("after the replay: read %v, seen %v", at.Read(), at.Seen())
+	}
 	if a, ok := at.Get("coder"); !ok || a.Owner != "carol" {
 		t.Fatalf("coder: %+v %v", a, ok)
 	}
