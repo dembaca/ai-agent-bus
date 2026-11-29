@@ -751,7 +751,7 @@ class MattermostAdapter:
         has none, None when it cannot be read (then the description decides). Cached
         for the smaller of ATTESTATION_TTL_SEC and the record's own `exp`; an
         unreadable one for a tenth of that."""
-        if not attest.pinned():
+        if not attest.configured():
             return ""
         now = time.monotonic()
         hit = self._attestations.get(user_id)

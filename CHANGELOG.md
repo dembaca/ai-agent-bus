@@ -479,6 +479,28 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **No "signed release" from a file the sandbox can write** (RT-6.30 steps 4 and 5;
+  Fable's security read before the cutover release 0.106.0). The MCP server took
+  `signed release <tag>` from the `SOURCE` file in its own tree, which an agent in the
+  sandbox can write, and the roster showed a bare version as signed, while nothing on a
+  host checks a release's signature since 0.106.0. It now reports only what it can tell
+  from where it runs: `unsigned` for a host copy under `releases/`, else `plugin`; the
+  `SOURCE` file is not read. Its status segment is always `v<x.y.z> unsigned` or
+  `v<x.y.z> plugin`, and an older server's bare `v<x.y.z>` reads as `unsigned`.
+  `bus_info`'s `release.signature: checked` is now `release.record_signature`: it is the
+  bridge's release record's signature, never a release's.
+- **A broken `MM_REGISTRAR_KEYS` fails closed** (RT-6.24 step 4, RT-6.25 and RT-6.26
+  step 8; the same read). A setting whose entries were all no key counted as "no key
+  pinned": a trusted human's pinned post mandated and set the ask mode again, and nothing
+  showed it. Set but without a valid key, it is now pinned but not checkable: no ask mode
+  and no mandate from a post, no record verifies, the own attestation is `invalid`, and
+  other agents are judged by their profile, as for a pinned key that verifies nothing.
+  `bus_info` warns, naming the setting, never its value; with some valid entries the
+  valid ones stay and the warning names how many were left out.
+- **The login service's attestation over NATS needs `v: 1`** (the same read): already
+  refused by the strict decoder for every message, now pinned by tests for a missing,
+  boolean, string or float `v`.
+
 - **A session of a home over NATS is reached by every name it owns** (#402, RT-6.36 steps 7
   and 8, RT-6.37 step 6, RT-6.21, RT-6.14 step 10). A session has up to three names: its NATS
   name, the bridge's bot of it (`nats-<name>`) and its own Mattermost bot; each side read only
@@ -500,7 +522,7 @@ before 0.5.0 are described in the git history.
   not yet read (never a DM to a bot the bridge made); with
   plan B piece 2 off a linked bot's row is found by its NATS names too; `did you mean` never
   names the sender; a presence's unknown bot id is not asked again for 60 s.
-- **The lobby needs a membership like any channel** (RISK-39, RT-6.39 step 3, RT-6.35).
+- **The lobby needs a membership like any channel** (RISK-40, RT-6.39 step 3, RT-6.35).
   The login service gave the lobby (`CB_AUTH_LOBBY`) to every login that asked for it, by
   the hello's `lobby` flag or by its name, without a membership lookup: with sessions
   running without a bot, any user of the Keycloak realm could have an agent post in the

@@ -77,7 +77,7 @@ async def test_a_signed_record_gives_the_notice_and_the_banner(monkeypatch):
     assert out["this"]["version"] == "1.3.0"
     assert out["record"] == "read" and out["newest"] == "1.4.0"
     assert out["step"] == "minor" and out["breaking"] is False
-    assert out["signature"] == "checked" and out["checked_at"].endswith("Z")
+    assert out["record_signature"] == "checked" and "signature" not in out and out["checked_at"].endswith("Z")
     assert out["notice"] == "release v1.4.0 is out (minor; record signed)"
     assert "marketplace" in out["note"] and "self-update" not in out["note"]
     # The banner is for this server's own version, whatever the test runs on,
