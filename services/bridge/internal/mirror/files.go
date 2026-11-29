@@ -7,7 +7,7 @@ package mirror
 // that bot first — its uploader, its channel, not attached yet, not deleted —
 // and Mattermost's answer is compared with what was sent. An id that fails is
 // never silent: the copy carries a visible line naming how many and why, and
-// the copy result (Copies) names each one for the sender's copy request.
+// the copy result (Copies) names each one; the copy op only reports it.
 
 import (
 	"context"
@@ -185,10 +185,15 @@ func (m *Mirror) copyFiles(ctx context.Context, own Sink, sender, cid, text, roo
 		f, err := fs.FileFacts(ctx, id)
 		if err != nil {
 			if !fileGone(err) {
+				// A revoked token (401) drops the bot as a post's refusal
+				// does: the retry posts through the bridge bot, every file
+				// refused with no agent bot, and the home moves on.
+				m.failed(sender, err)
 				return "", nil, nil, err
 			}
 			// Mattermost lets only the uploader read a file not yet attached:
-			// 403 and 404 alike say it is none the agent's bot may attach.
+			// 403 and 404 alike say it is none the agent's bot may attach, and
+			// 400 an id it does not take.
 			refused = append(refused, RefusedFile{id, WhyUnknown})
 			continue
 		}
@@ -240,15 +245,15 @@ func (m *Mirror) copyFiles(ctx context.Context, own Sink, sender, cid, text, roo
 	return pid, attached, refused, nil
 }
 
-// fileGone is a file read's refusal that no retry changes: 403 or 404.
+// fileGone is a file read's refusal that no retry changes: 400, 403 or 404
+// (mm.Client's FileInfo answers a status error, never a Refused).
 func fileGone(err error) bool {
 	var st interface{ HTTPStatus() int }
-	if errors.As(err, &st) {
-		s := st.HTTPStatus()
-		return s == 403 || s == 404 || s == 400
+	if !errors.As(err, &st) {
+		return false
 	}
-	var r *Refused
-	return errors.As(err, &r)
+	s := st.HTTPStatus()
+	return s == 400 || s == 403 || s == 404
 }
 
 func refuseAll(files []string, why string) []RefusedFile {

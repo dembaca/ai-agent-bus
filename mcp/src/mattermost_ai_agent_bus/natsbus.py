@@ -241,8 +241,8 @@ class Message:
     mm_root: str | None = None  # post: the Mattermost id of the post it replies to
     mm_ref: str | None = None  # reaction: the Mattermost id of the post it reacts to
     # Plan B piece 8 (RT-6.33 step 5, #411): the Mattermost files the agent's bridge bot uploaded
-    # for this post, 1 to MAX_FILES distinct ids; the bridge attaches them to its copy when the
-    # sender asks for it (the file request's `copy` op). Absent from the body without files.
+    # for this post, 1 to MAX_FILES distinct ids; the bridge's mirror attaches them to its copy,
+    # and the file request's `copy` op only reports what it did. Absent from the body without files.
     files: tuple[str, ...] = ()
 
 
@@ -2265,7 +2265,8 @@ class NatsBus:
                       props: dict[str, Prop] | None = None, files: Iterable[str] = ()) -> None:
         """Plan B piece 7 (RT-6.42 step 13): a reply in the thread of the Mattermost post
         `mm_root` (a person's), which the bridge posts there once it checked the post is in
-        `channel`; with `files` (piece 8) the bridge attaches them on the copy request."""
+        `channel`; with `files` (piece 8) the bridge attaches them to that copy (the `copy` op
+        only reports it)."""
         body = encode(Message("post", text, props=props or {}, mm_root=mm_root, files=tuple(files)),
                       self._s.props_prefix)
         await self._publish(f"{self._s.bus}.ch.{self._asked(channel)}.{self.name}", body)

@@ -6,8 +6,14 @@ package files
 // its post answers truthfully. The mirror records each copy (mirror.Copies);
 // the op waits for the entry up to 20 s and then answers pending. Only the
 // agent's own message on a home this bridge mirrors is answered: another
-// agent's, a sequence the home's reader passed without one, or a channel the
-// bridge does not mirror all answer the same words.
+// agent's or a channel the bridge does not mirror answer the same words; a
+// sequence the home's reader passed without an entry (dropped, or recorded
+// before the bridge restarted) answers that its result is no longer kept.
+//
+// A wait holds one of the request scaffold's workers, so at most
+// copyWaitersPerAgent waits per agent and copyWaiters in all run at once: a
+// copy that would wait beyond them answers pending at once, and the other
+// requests of every agent keep their workers.
 
 import (
 	"context"
@@ -28,9 +34,22 @@ const copyWait = 20 * time.Second
 // tell a sequence the reader passed from one it has not reached.
 const positionPoll = 500 * time.Millisecond
 
-// errNotAgentMessage is the copy op's answer for anything but the agent's
-// own message, an unknown sequence included.
+// copyWaitersPerAgent and copyWaiters bound the copy ops that wait: one per
+// agent, two in all, of the scaffold's four workers.
+const (
+	copyWaitersPerAgent = 1
+	copyWaiters         = 2
+)
+
+// errNotAgentMessage is the copy op's answer for another agent's message and
+// a channel the bridge does not mirror.
 var errNotAgentMessage = errors.New("not a message of that agent")
+
+// errNotKept is the answer for a sequence the home's reader passed while the
+// table holds no entry for it: dropped after CopyKeep or CopyMax, or recorded
+// before the bridge restarted. Another agent's entry still answers
+// errNotAgentMessage, so it tells nothing of another agent's post.
+var errNotKept = errors.New("the copy's result is no longer kept")
 
 // CopyTable is the mirror's record of the copies (mirror.Copies).
 type CopyTable interface {
@@ -82,31 +101,81 @@ func (h *Handler) copyOf(ctx context.Context, agent string, p payload) ([]reques
 	seq := uint64(p.Seq)
 	ctx, cancel := context.WithTimeout(ctx, h.copyDeadline())
 	defer cancel()
+	done, changed, replies, err := h.settled(ctx, agent, p.Channel, seq)
+	if done {
+		return replies, err
+	}
+	if !h.takeWaiter(agent) {
+		h.log().Info("files: a copy answers pending at once, too many wait", "agent", agent, "channel", p.Channel)
+		return pending()
+	}
+	defer h.giveWaiter(agent)
 	tick := time.NewTicker(positionPoll)
 	defer tick.Stop()
 	for {
-		cp, ok, changed := h.Copies.Lookup(p.Channel, seq)
-		if ok {
-			return answerCopy(agent, cp)
-		}
-		pos, known, err := h.Positions.Position(ctx, p.Channel)
-		if err != nil && ctx.Err() == nil {
-			h.log().Info("files: the home's position not read", "channel", p.Channel, "error", err)
-		}
-		if err == nil && known && pos >= seq {
-			// The mirror records a copy before the position moves past it.
-			if cp, ok, _ := h.Copies.Lookup(p.Channel, seq); ok {
-				return answerCopy(agent, cp)
-			}
-			return nil, errNotAgentMessage
-		}
 		select {
 		case <-ctx.Done():
-			return reply(copyAnswer{Attached: []string{}, Refused: []mirror.RefusedFile{}, Pending: true})
+			return pending()
 		case <-changed:
 		case <-tick.C:
 		}
+		if done, changed, replies, err = h.settled(ctx, agent, p.Channel, seq); done {
+			return replies, err
+		}
 	}
+}
+
+// settled answers the copy op once its answer is known: the entry, or the
+// home's reader past the sequence without one; else it gives the channel the
+// next Record closes.
+func (h *Handler) settled(ctx context.Context, agent, home string, seq uint64) (bool, <-chan struct{}, []requests.Reply, error) {
+	cp, ok, changed := h.Copies.Lookup(home, seq)
+	if ok {
+		r, err := answerCopy(agent, cp)
+		return true, nil, r, err
+	}
+	pos, known, err := h.Positions.Position(ctx, home)
+	if err != nil && ctx.Err() == nil {
+		h.log().Info("files: the home's position not read", "channel", home, "error", err)
+	}
+	if err == nil && known && pos >= seq {
+		// The mirror records a copy before the position moves past it.
+		if cp, ok, _ := h.Copies.Lookup(home, seq); ok {
+			r, err := answerCopy(agent, cp)
+			return true, nil, r, err
+		}
+		return true, nil, nil, errNotKept
+	}
+	return false, changed, nil, nil
+}
+
+// takeWaiter takes one of the copy waits; false when the agent, or all
+// agents together, hold their most.
+func (h *Handler) takeWaiter(agent string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.waiting == nil {
+		h.waiting = map[string]int{}
+	}
+	if h.waiting[agent] >= copyWaitersPerAgent || h.waitingAll >= copyWaiters {
+		return false
+	}
+	h.waiting[agent]++
+	h.waitingAll++
+	return true
+}
+
+func (h *Handler) giveWaiter(agent string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.waitingAll--
+	if h.waiting[agent]--; h.waiting[agent] <= 0 {
+		delete(h.waiting, agent)
+	}
+}
+
+func pending() ([]requests.Reply, error) {
+	return reply(copyAnswer{Attached: []string{}, Refused: []mirror.RefusedFile{}, Pending: true})
 }
 
 func answerCopy(agent string, cp mirror.Copy) ([]requests.Reply, error) {

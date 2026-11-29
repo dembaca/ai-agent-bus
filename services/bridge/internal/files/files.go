@@ -200,6 +200,9 @@ type Handler struct {
 	mu    sync.Mutex
 	open  map[string]*transfer // the open uploads, by agent
 	users map[string]mm.User   // Mattermost accounts read, by user id
+	// the copy ops waiting (copy.go), by agent and in all
+	waiting    map[string]int
+	waitingAll int
 }
 
 // requestDeadline is the checks' and the kept parts' own short deadline.

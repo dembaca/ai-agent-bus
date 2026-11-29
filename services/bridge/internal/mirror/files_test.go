@@ -2,6 +2,7 @@ package mirror
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -52,11 +53,19 @@ func (b *fileBot) PatchMessage(_ context.Context, _, text string) error {
 	return nil
 }
 
-type fileBots struct{ own map[string]Sink }
+type fileBots struct {
+	own    map[string]Sink
+	forgot []string
+}
 
 func (f *fileBots) Bot(_ context.Context, name, _ string) Sink            { return f.own[name] }
 func (f *fileBots) Unreact(context.Context, string, string, string) error { return nil }
-func (f *fileBots) Forget(string)                                         {}
+
+// Forget drops the bot, as the real one does until it is minted again.
+func (f *fileBots) Forget(name string) {
+	f.forgot = append(f.forgot, name)
+	delete(f.own, name)
+}
 
 const (
 	fileA = "aaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -157,6 +166,89 @@ func TestWithoutAnOwnBotTheBridgeBotPostsTheTextWithoutFiles(t *testing.T) {
 	}
 	cp := copyOf(t, m, 7)
 	if cp.PostID != "mm1" || len(cp.Attached) != 0 || len(cp.Refused) != 2 || cp.Refused[1].Why != WhyNoBot {
+		t.Fatalf("%+v", cp)
+	}
+}
+
+// The bridge bot never sends a file id, even when its client could post
+// files: with no agent bots at all the copy is the text with the line.
+func TestTheBridgeBotNeverSendsFileIDs(t *testing.T) {
+	m, _, _ := newMirror(t)
+	bridge := &fileBot{me: "u-bridge", facts: map[string]FileFacts{
+		fileA: {UserID: "u-bridge", ChannelID: "chan"}}, drop: map[string]bool{}}
+	m.Sink, m.Copies = bridge, &Copies{}
+	msg := message.Msg{Kind: message.Post, Text: "see", Files: []string{fileA}}
+	if err := m.Handle(context.Background(), channel, "agent-a", 7, msg); err != nil {
+		t.Fatal(err)
+	}
+	if len(bridge.sent) != 0 || len(bridge.posts) != 1 ||
+		!strings.HasSuffix(bridge.posts[0].text, "files not attached: 1 ("+WhyNoBot+")") {
+		t.Fatalf("sent %v posts %+v", bridge.sent, bridge.posts)
+	}
+}
+
+// A revoked agent-bot token on the file read (401) drops the bot, so the
+// retry posts through the bridge bot with every file refused and the home
+// moves on instead of retrying for ever.
+func TestARevokedTokenOnTheFileReadPostsThroughTheBridgeBotOnTheRetry(t *testing.T) {
+	m, bridge, st, bot := filesMirror(t)
+	bots := &fileBots{own: map[string]Sink{"agent-a": &revokedFacts{bot}}}
+	m.Bots = bots
+	msg := message.Msg{Kind: message.Post, Text: "x", Files: []string{fileA}}
+	if err := m.Handle(context.Background(), channel, "agent-a", 10, msg); err == nil ||
+		len(bots.forgot) != 1 || len(bot.posts) != 0 || st.pos != 0 {
+		t.Fatalf("%v forgot %v posts %d pos %d", err, bots.forgot, len(bot.posts), st.pos)
+	}
+	if err := m.Handle(context.Background(), channel, "agent-a", 10, msg); err != nil {
+		t.Fatal(err)
+	}
+	if len(bridge.posts) != 1 || !strings.HasSuffix(bridge.posts[0].text, "files not attached: 1 ("+WhyNoBot+")") || st.pos != 10 {
+		t.Fatalf("%+v pos %d", bridge.posts, st.pos)
+	}
+	if cp := copyOf(t, m, 10); cp.PostID != "mm1" || len(cp.Refused) != 1 || cp.Refused[0].Why != WhyNoBot {
+		t.Fatalf("%+v", cp)
+	}
+}
+
+type revokedFacts struct{ *fileBot }
+
+func (f *revokedFacts) FileFacts(context.Context, string) (FileFacts, error) {
+	return FileFacts{}, statusErr(401)
+}
+
+// RT-6.36 step 4 with files: a root Mattermost refuses sends the reply
+// top-level naming its NATS root, still with its files.
+func TestARefusedRootWithFilesGoesTopLevelWithItsFiles(t *testing.T) {
+	m, _, st, bot := filesMirror(t)
+	st.posts[2] = Post{ID: "mmroot"}
+	bot.badRoot = "mmroot"
+	root := uint64(2)
+	msg := message.Msg{Kind: message.Post, Text: "reply", Root: &root, Files: []string{fileA}}
+	if err := m.Handle(context.Background(), channel, "agent-a", 3, msg); err != nil {
+		t.Fatal(err)
+	}
+	if len(bot.posts) != 1 || bot.posts[0].root != "" || bot.posts[0].props["a2a.nats_root"] != "n1:home:2" ||
+		len(bot.sent) != 1 || bot.sent[0][0] != fileA {
+		t.Fatalf("posts %+v sent %v", bot.posts, bot.sent)
+	}
+	if cp := copyOf(t, m, 3); len(cp.Attached) != 1 || len(cp.Refused) != 0 {
+		t.Fatalf("%+v", cp)
+	}
+}
+
+// A post Mattermost refuses for good is skipped by the reader; its copy
+// result names every file refused with the post.
+func TestARefusedPostWithFilesRecordsWhyRefused(t *testing.T) {
+	m, _, _, bot := filesMirror(t)
+	bot.err = &Refused{Status: 400, Err: errors.New("bad post")}
+	msg := message.Msg{Kind: message.Post, Text: "x", Files: []string{fileA, fileB}}
+	var refused *Refused
+	if err := m.Handle(context.Background(), channel, "agent-a", 4, msg); !errors.As(err, &refused) {
+		t.Fatalf("%v", err)
+	}
+	cp := copyOf(t, m, 4)
+	if cp.Sender != "agent-a" || cp.PostID != "" || len(cp.Refused) != 2 ||
+		cp.Refused[0].Why != WhyRefused || cp.Refused[1].Why != WhyRefused {
 		t.Fatalf("%+v", cp)
 	}
 }

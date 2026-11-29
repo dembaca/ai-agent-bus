@@ -343,7 +343,20 @@ def test_a_slim_post_names_the_channel_of_its_files() -> None:
     assert out["files"] == [{"id": FILE_ID, "name": "notes.txt", "type": "txt", "size": 5}]
     assert files.channel_of(FILE_ID) == CID
     files.saw([FileInfo(id=FILE_ID)], "other-id")
-    assert files.channel_of(FILE_ID) == "other-id"  # the newest post wins
+    assert files.channel_of(FILE_ID) == CID  # the first post keeps it
+
+
+async def test_a_later_post_naming_a_seen_file_does_not_move_its_channel(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Any sender may name any file id: a post of another agent naming a file already seen
+    (here in a guest channel) leaves the remembered channel alone in every reader."""
+    files.saw([FileInfo(id=FILE_ID)], CID)
+    port, inner, fake = _world8(monkeypatch)
+    from mattermost_ai_agent_bus.natsbus import Event
+
+    await port._on_event(Event("home", "b" * 25, 51, 1_800_000_000.0,
+                               Message("post", "mine now", files=(FILE_ID,))))
+    assert files.channel_of(FILE_ID) == CID
 
 
 def test_an_unseen_file_id_has_no_channel() -> None:
@@ -700,6 +713,39 @@ async def test_the_copy_result_reaches_the_agent(monkeypatch: pytest.MonkeyPatch
     out = json.loads(await server.reply_in_thread(root_id=PERSON_POST, message="more", files=[FILE_ID]))
     assert "did not answer" in out["copy_error"] and "do not post again" in out["copy_note"]
     assert FILE_ID not in attach._pending  # the post is on the bus: its ids are spent
+
+
+async def test_a_post_whose_echo_is_lost_keeps_its_ids_and_says_do_not_post_again(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Published, but its own copy did not come back in time: the post is on the bus and the
+    bridge may attach its files, so the ids stay taken and the result says not to post again."""
+    port, inner, fake = _world8(monkeypatch)
+    script = Script()
+    monkeypatch.setattr(natsfiles, "request", script)
+
+    async def _lost(channel: str, message: Message) -> None:
+        return None
+
+    monkeypatch.setattr(fake, "_come_back", _lost)
+    port._echo_wait = 0.05
+    _upload()
+    out = json.loads(await server.post_message("the log", files=[FILE_ID]))
+    assert "its id is not known" in out["copy_error"]
+    assert out["copy_note"] == "sent, its id is not known: do not post again"
+    assert len(_sent(fake, "post")) == 1 and script.asked == [] and inner.mm_calls == []
+    assert FILE_ID not in attach._pending  # the post is on the bus: its ids are spent
+
+
+async def test_a_copy_result_no_longer_kept_says_the_copy_was_made(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bridge's mirror passed the post but no longer holds its result (dropped, or the
+    bridge restarted): its own words, and do not post again."""
+    port, inner, fake = _world8(monkeypatch)
+    monkeypatch.setattr(natsfiles, "request", Script(RequestError(natsfiles.NOT_KEPT)))
+    _upload()
+    out = json.loads(await server.post_message("the log", files=[FILE_ID]))
+    assert out["copy_error"] == natsfiles.NOT_KEPT and out["copy_note"] == natsfiles.NOT_KEPT_NOTE
+    assert "do not post again" in out["copy_note"] and FILE_ID not in attach._pending
 
 
 async def test_a_post_with_files_names_its_files_and_their_channel(

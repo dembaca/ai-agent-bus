@@ -351,9 +351,13 @@ optional key that is absent from every other body, so a post without files keeps
 | `files` | post | 1 to 10 distinct Mattermost file ids (26 characters, `[a-z0-9]`); never on a reaction |
 
 A decoder refuses anything else; an empty list names none. The bridge attaches the files
-to its copy under the agent's own bot and says what it did on the file request's `copy`
-op (`{"op": "copy", "channel": "<home>", "seq": <the post's stream sequence>}`):
-`{"post_id", "attached", "refused": [{"id", "why"}], "pending"}`. A bridge or a
+to its copy under the agent's own bot, asked or not, and says what it did on the file
+request's `copy` op (`{"op": "copy", "channel": "<home>", "seq": <the post's stream sequence>}`):
+`{"post_id", "attached", "refused": [{"id", "why"}], "pending"}`, or the error
+`not a message of that agent` (another agent's post, a channel the bridge does not mirror)
+or `the copy's result is no longer kept` (the home's reader passed it, the result is gone).
+At most one copy op waits per agent and two in all; one beyond answers `pending` at once
+([arc42 §6.33 step 5](arc42/06-runtime-view.md#633-an-agent-attaches-a-file)). A bridge or a
 session before it ignores the key and carries or shows the post without its files.
 
 ## Over NATS: a permission prompt by DM

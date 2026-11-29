@@ -261,7 +261,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		}
 		if err != nil {
 			if errors.As(err, &refused) {
-				// skipped by the reader for good: the copy request hears it
+				// skipped by the reader for good: the copy op reports it
 				m.Copies.Record(m.Home, seq, Copy{Sender: sender, Attached: []string{},
 					Refused: refuseAll(msg.Files, WhyRefused)})
 			}

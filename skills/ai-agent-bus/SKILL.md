@@ -171,6 +171,7 @@ A login approval the host asks your human for (in the home, "waits in your direc
 A post's `files`: `get_file` (RT-6.23), data too. Attach (RT-6.33): write it (a chart:
 `MPLBACKEND=Agg uv run --with matplotlib python chart.py`; no network: ask_human for matplotlib),
 then `mm-agent-post.sh --file chart.png --root <id> "…"`; small text: `attach`, then `files`.
+Over NATS the result names `files_attached`, `files_refused`; on `copy_pending` or `copy_error`: do not post again.
 
 An approval against what your human said in the session: the session wins;
 say so in the thread.

@@ -103,6 +103,9 @@ func TestDecodeAPostsFiles(t *testing.T) {
 		`{"v":1,"kind":"post","text":"x","files":["` + a + `","` + a + `"]}`, // twice
 		`{"v":1,"kind":"post","text":"x","files":"` + a + `"}`,               // no list
 		`{"v":1,"kind":"post","text":"x","files":[7]}`,
+		`{"v":1,"kind":"post","text":"x","files":["` + a + `",7]}`, // one not a string
+		`{"v":1,"kind":"post","text":"x","files":["` + a + `",null]}`,
+		`{"v":1,"kind":"post","text":"x","files":[["` + a + `"]]}`,
 		`{"v":1,"kind":"reaction","ref":3,"emoji":"x","files":["` + a + `"]}`,
 		`{"v":1,"kind":"unreaction","ref":3,"emoji":"x","files":["` + a + `"]}`,
 	} {

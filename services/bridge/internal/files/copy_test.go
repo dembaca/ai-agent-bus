@@ -2,12 +2,18 @@ package files
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	natsserver "github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mirror"
+	"github.com/dembaca/ai-agent-bus/services/bridge/internal/requests"
 )
 
 // positions is the homes' reader positions, set by the test.
@@ -68,16 +74,14 @@ func TestTheCopyOfTheAgentsOwnPost(t *testing.T) {
 	}
 }
 
-// Another agent's message, a sequence the home's reader passed without a
-// copy, and a channel the bridge does not mirror answer alike.
+// Another agent's message and a channel the bridge does not mirror answer
+// alike.
 func TestTheCopyOfAnythingElseIsNotAMessageOfThatAgent(t *testing.T) {
 	r, c, pos := copyRig(t, Piece)
 	c.Record(channel, 4, mirror.Copy{Sender: "agent-bob", PostID: postID})
 	pos.set(channel, 6)
-	for _, seq := range []int{4, 5} {
-		if _, err := r.ask(t, copyReq(seq)); err == nil || err.Error() != "not a message of that agent" {
-			t.Errorf("seq %d: %v", seq, err)
-		}
+	if _, err := r.ask(t, copyReq(4)); err == nil || err.Error() != "not a message of that agent" {
+		t.Errorf("another agent's: %v", err)
 	}
 	r.h.Homes = []string{"other"}
 	c.Record(channel, 7, mirror.Copy{Sender: agent, PostID: postID})
@@ -117,5 +121,156 @@ func TestTheCopyChecksTheSwitchAndTheMembershipFirst(t *testing.T) {
 	c.Record(channel, 4, mirror.Copy{Sender: "agent-bob", PostID: postID})
 	if _, err := r.askAs(t, "agent-bob", copyReq(4)); err == nil || err.Error() != "not a channel of that agent" {
 		t.Fatalf("not a member: %v", err)
+	}
+}
+
+// A sequence the home's reader passed while the table holds no entry (dropped
+// after CopyKeep or CopyMax, or a bridge restarted since) says its result is
+// no longer kept, at once; another agent's entry still answers its own words.
+func TestASequencePassedWithoutAnEntryIsNoLongerKept(t *testing.T) {
+	r, _, pos := copyRig(t, Piece)
+	r.h.CopyWait = 5 * time.Second
+	pos.set(channel, 6)
+	start := time.Now()
+	if _, err := r.ask(t, copyReq(5)); err == nil || err.Error() != "the copy's result is no longer kept" ||
+		time.Since(start) > time.Second {
+		t.Fatalf("%v after %v", err, time.Since(start))
+	}
+}
+
+// Another agent's sequence the reader has not reached waits like the agent's
+// own, and its entry then answers the same words as any other agent's.
+func TestAnotherAgentsInFlightSequenceWaitsThenAnswersTheSameWords(t *testing.T) {
+	r, c, _ := copyRig(t, Piece)
+	r.h.CopyWait = 5 * time.Second
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		c.Record(channel, 9, mirror.Copy{Sender: "agent-bob", PostID: postID})
+	}()
+	start := time.Now()
+	_, err := r.ask(t, copyReq(9))
+	if err == nil || err.Error() != "not a message of that agent" || time.Since(start) < 50*time.Millisecond {
+		t.Fatalf("%v after %v", err, time.Since(start))
+	}
+}
+
+// One copy waits per agent and two in all: beyond them a copy answers pending
+// at once, so copies never hold more of the scaffold's workers.
+func TestTheCopyWaitsAreBounded(t *testing.T) {
+	r, _, _ := copyRig(t, Piece)
+	for _, who := range []string{"agent-bob", "agent-carol"} {
+		r.snap.ObservedMember(channel, who, r.now, 1)
+	}
+	r.h.CopyWait = 400 * time.Millisecond
+	r.h.Now = func() time.Time { return r.now }
+	type result struct {
+		who     string
+		pending bool
+		took    time.Duration
+	}
+	ask := func(who string, seq int, out chan<- result) {
+		start := time.Now()
+		replies, err := r.h.Piece(context.Background(), who,
+			requests.Request{V: 1, Request: goodID, Kind: "file", Payload: json.RawMessage(copyReq(seq))})
+		pending := err == nil && len(replies) == 1 && strings.Contains(string(replies[0].Result), `"pending":true`)
+		out <- result{who, pending, time.Since(start)}
+	}
+	out := make(chan result, 8)
+	for i := range 5 {
+		go ask(agent, 50+i, out)
+	}
+	time.Sleep(50 * time.Millisecond)
+	go ask("agent-bob", 60, out)
+	time.Sleep(50 * time.Millisecond)
+	go ask("agent-carol", 61, out)
+	quick, slow := map[string]int{}, map[string]int{}
+	for range 7 {
+		res := <-out
+		if !res.pending {
+			t.Fatalf("%+v", res)
+		}
+		if res.took < 300*time.Millisecond {
+			quick[res.who]++
+		} else {
+			slow[res.who]++
+		}
+	}
+	if slow[agent] != 1 || quick[agent] != 4 || slow["agent-bob"] != 1 || quick["agent-carol"] != 1 {
+		t.Fatalf("waited %v, at once %v", slow, quick)
+	}
+	// The waits are given back.
+	if r.h.waitingAll != 0 || len(r.h.waiting) != 0 {
+		t.Fatalf("%d %v", r.h.waitingAll, r.h.waiting)
+	}
+}
+
+// RT-6.33, #411: five copies of sequences the reader has not reached, sent by
+// one agent at once, leave the scaffold's workers to the other requests: a
+// history request of that agent is answered while they wait.
+func TestFiveWaitingCopiesOfOneAgentDoNotStarveTheOtherRequests(t *testing.T) {
+	r, _, _ := copyRig(t, Piece)
+	r.h.CopyWait = 3 * time.Second
+	srv, err := natsserver.NewServer(&natsserver.Options{Host: "127.0.0.1", Port: -1, NoLog: true, NoSigs: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.Start()
+	if !srv.ReadyForConnections(5 * time.Second) {
+		t.Fatal("nats-server not ready")
+	}
+	t.Cleanup(srv.Shutdown)
+	nc, err := nats.Connect(srv.ClientURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	answers := make(chan *nats.Msg, 16)
+	sub, err := nc.ChanSubscribe("deliver.*.req.>", answers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sub.Unsubscribe() }()
+	rq := &requests.Handler{Log: quiet, Prefix: "req", Rate: 1000, Handlers: map[string]requests.Piece{
+		"file": r.h.Piece,
+		"history": func(context.Context, string, requests.Request) ([]requests.Reply, error) {
+			return []requests.Reply{{Result: json.RawMessage(`{}`)}}, nil
+		}}}
+	before := srv.NumSubscriptions()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- rq.Run(ctx, nc) }()
+	t.Cleanup(func() { cancel(); <-done })
+	for deadline := time.Now().Add(2 * time.Second); srv.NumSubscriptions() <= before; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the handler did not subscribe")
+		}
+	}
+	send := func(kind, id, payload string) {
+		body := `{"v":1,"request":"` + id + `","kind":"` + kind + `","payload":` + payload + `}`
+		if err := nc.Publish("req."+kind+"."+agent, []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+		if err := nc.Flush(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 5 {
+		send("file", "copy00000000000"+strconv.Itoa(i), copyReq(50+i))
+	}
+	time.Sleep(100 * time.Millisecond)
+	start := time.Now()
+	send("history", "hist000000000000", `{"anchor":"x"}`)
+	for {
+		select {
+		case m := <-answers:
+			if strings.HasSuffix(m.Subject, ".hist000000000000") {
+				if strings.Contains(string(m.Data), `"error"`) || time.Since(start) > time.Second {
+					t.Fatalf("%s after %v", m.Data, time.Since(start))
+				}
+				return
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("the history request was not answered while the copies wait")
+		}
 	}
 }

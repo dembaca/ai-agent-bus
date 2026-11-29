@@ -195,6 +195,11 @@ class NatsPortError(Exception):
     or a seed."""
 
 
+class _EchoLost(NatsPortError):
+    """The post was published, but its own copy (its echo) did not come back in time: it is
+    on the bus, its id is not known."""
+
+
 class _HistoryError(Exception):
     """The bridge's history answer does not hold together: the read stays empty."""
 
@@ -1842,11 +1847,14 @@ class NatsPort:
                           props: dict[str, Any] | None, file_ids: list[str]) -> Post:
         """Plan B piece 8 (RT-6.33 step 5, #411): a post with files in the NATS channel `name`,
         top-level, under a NATS post, or (piece 7's route) under a person's Mattermost post. It
-        goes out over NATS naming the files, and once its own copy is back the file request's
-        `copy` op asks the bridge to post it with the agent's bridge bot, which uploaded them,
-        and to attach them. Only to a bridge whose fresh signal names piece 8 for the channel;
-        else nothing is sent (the server gives the ids back). The answer is the NATS post, its
-        raw `file_copy` the bridge's answer for the tool result. No Mattermost call."""
+        goes out over NATS naming the files; the bridge's mirror posts its copy with the agent's
+        own bot, which uploaded them, and attaches them. Once the post's own copy is back the
+        file request's `copy` op asks the bridge what it did (it only reports). Only to a bridge
+        whose fresh signal names piece 8 for the channel; else nothing is sent (the server gives
+        the ids back). The answer is the NATS post, its raw `file_copy` the bridge's answer for
+        the tool result; a post sent whose echo did not come back is a Post without an id whose
+        `file_copy` says so (the ids stay taken: a second post would find them attached). No
+        Mattermost call."""
         bus = self._require()
         if FILES_PIECE not in bus.bridge_pieces(name):
             raise NatsPortError(
@@ -1873,8 +1881,14 @@ class NatsPort:
         elif root_id:
             root = self._id_in(root_id, name, "a reply's root")
         wire = wire_props(props, self._s.props_prefix)
-        post = await self._send(bus, name, message, wire, root=root, mm_root=mm_root,
-                                files=tuple(file_ids))
+        try:
+            post = await self._send(bus, name, message, wire, root=root, mm_root=mm_root,
+                                    files=tuple(file_ids))
+        except _EchoLost as exc:
+            # Published, its id not known: the bridge may well attach the files, so the ids stay
+            # taken; a second post would only find them "already attached".
+            return Post(message=message, root_id=root_id, raw=MappingProxyType({"file_copy": {
+                "copy_error": str(exc)[:200], "copy_note": "sent, its id is not known: do not post again"}}))
         got = parse_post_id(post.id)
         copy_bus: Any = bus
         try:
@@ -1884,8 +1898,9 @@ class NatsPort:
         except bridge_requests.RequestError as exc:
             # The post is on the bus: sending it again would post it twice.
             result = {"copy_error": str(exc)[:200],
-                      "copy_note": "the post is on the bus; whether the bridge attached its files "
-                                   "in Mattermost is not known: do not post again"}
+                      "copy_note": natsfiles.NOT_KEPT_NOTE if str(exc) == natsfiles.NOT_KEPT else
+                      "the post is on the bus; whether the bridge attached its files "
+                      "in Mattermost is not known: do not post again"}
         return dataclasses.replace(post, raw=MappingProxyType({**post.raw, "file_copy": result}))
 
     async def _reply_mm(self, name: str, message: str, root_id: str, kind: str | None,
@@ -1931,8 +1946,8 @@ class NatsPort:
             try:
                 return await asyncio.wait_for(echo, self._echo_wait)
             except TimeoutError:
-                raise NatsPortError("the post was sent over NATS, but its own copy did not come back: "
-                                    "its id is not known") from None
+                raise _EchoLost("the post was sent over NATS, but its own copy did not come back: "
+                                "its id is not known") from None
         finally:
             self._echoes.pop(nonce, None)
 

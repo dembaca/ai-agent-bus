@@ -123,13 +123,18 @@ async def upload(bus: NatsBus, channel: str, name: str, data: bytes) -> FileInfo
 # the request waits a little longer, so the bridge's own answer ("pending") comes first.
 COPY_SEC = 25.0
 PENDING_NOTE = "the copy follows; do not post again"
+# The bridge's answer for a post its mirror passed while it no longer holds the result (dropped
+# after 10 minutes or 4096 entries, or a bridge restarted since): the copy was made.
+NOT_KEPT = "the copy's result is no longer kept"
+NOT_KEPT_NOTE = "the post and its copy were made; what became of its files is no longer known: do not post again"
 
 
 async def copy(bus: NatsBus, channel: str, seq: int, ids: list[str]) -> dict[str, Any]:
-    """Ask the bridge to attach the files of the agent's own post `seq` in `channel` (the
-    ``copy`` op, RT-6.33 step 5): the bridge posts its copy with the agent's bridge bot, the
-    one that uploaded the files, for Mattermost attaches a file only to a post by its
-    uploader. Returns what the tool result shows: the copy's Mattermost ``post_id``, the
+    """Ask the bridge what became of the files of the agent's own post `seq` in `channel` (the
+    ``copy`` op, RT-6.33 step 5). The bridge's mirror posts its copy with the agent's own bot,
+    the one that uploaded the files (Mattermost attaches a file only to a post by its
+    uploader), whether or not this is asked; the op only reports. Returns what the tool result
+    shows: the copy's Mattermost ``post_id``, the
     ``attached`` ids, the ``refused`` ones with the bridge's reason (every id the answer does
     not name is refused here, never dropped unsaid), or ``copy_pending`` with
     ``PENDING_NOTE``. Raises ``RequestError`` when the bridge is away or answers an error."""
