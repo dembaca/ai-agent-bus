@@ -102,21 +102,23 @@ async def test_an_empty_holder_is_no_holder(hub):
     assert "mandated" not in item
 
 
-@pytest.mark.parametrize("token,why", [
-    (crown(typ=attest.MANDATE_TYP), "wrong typ"),
-    (crown(key=_key(b"\x02" * 32)), "bad signature"),
-    (crown(iat=int(time.time()) - 600), "expired"),
-    (crown(channel=WORK), "channel_id mismatch"),
-    ("not.a.jws", "malformed"),
-    (crown(holder="", owner="anchor-dembaca", since=0), "bad claims"),
-    (crown(holder="", owner="", since=5), "bad claims"),
-    (crown(holder="has space"), "bad claims"),
-    (crown(since=0), "bad claims"),  # a holder comes with its claim time
-    (crown(home="Hub"), "bad claims"),
-    (crown(life=3600), "bad claims"),
+# The tokens are made when the test runs, not at collection: a record lives 120 s, and on a
+# slow runner more than that may pass between collecting and running a case.
+@pytest.mark.parametrize("make,why", [
+    (lambda: crown(typ=attest.MANDATE_TYP), "wrong typ"),
+    (lambda: crown(key=_key(b"\x02" * 32)), "bad signature"),
+    (lambda: crown(iat=int(time.time()) - 600), "expired"),
+    (lambda: crown(channel=WORK), "channel_id mismatch"),
+    (lambda: "not.a.jws", "malformed"),
+    (lambda: crown(holder="", owner="anchor-dembaca", since=0), "bad claims"),
+    (lambda: crown(holder="", owner="", since=5), "bad claims"),
+    (lambda: crown(holder="has space"), "bad claims"),
+    (lambda: crown(since=0), "bad claims"),  # a holder comes with its claim time
+    (lambda: crown(home="Hub"), "bad claims"),
+    (lambda: crown(life=3600), "bad claims"),
 ])
-async def test_a_refused_crown_record_is_no_holder(hub, token, why):
-    hub.crown_records[HUB] = token
+async def test_a_refused_crown_record_is_no_holder(hub, make, why):
+    hub.crown_records[HUB] = make()
     m, _ = await mandate.current(hub, hub.t)
     assert await mandate.holder(hub, m, now=hub.t) == (
         "", mandate.CROWN_REFUSED.format(home="hub", why=why))
