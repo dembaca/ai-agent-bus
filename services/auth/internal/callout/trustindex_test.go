@@ -53,7 +53,7 @@ func TestAnIssueIndexesTheAttestedTrustAndTheGrantedChannels(t *testing.T) {
 	}
 	r := ix.got[0]
 	if r.Agent != a.name || r.Owner != "alice" || !slices.Equal(r.Trusted, []string{"sub-bob"}) ||
-		!slices.Equal(r.Channels, []string{"home"}) || r.Exp != att.Exp {
+		!slices.Equal(r.Channels, []string{"home"}) || r.Home != "home" || r.Exp != att.Exp {
 		t.Errorf("record %+v, attestation %+v", r, att)
 	}
 }
