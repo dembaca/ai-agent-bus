@@ -58,3 +58,31 @@ def test_the_bus_starts_a_turn_by_a_listener_that_ended_on_a_message(mm, run):
     run(PROMPT)
     run(PROMPT)                                         # no window at all
     assert [e["by"] for e in events(run) if e["k"] == "turn"] == ["bus", "bus", "human", "human"]
+
+
+def test_the_prompt_hook_names_the_transcript(mm, run):
+    """RT-6.9 step 1: where Claude Code books the tokens, for the summary."""
+    run(PROMPT, stdin=json.dumps({"prompt": "hi", "transcript_path": "/x/s.jsonl"}))
+    assert {"k": "transcript", "path": "/x/s.jsonl"}.items() <= events(run)[-1].items()
+
+
+def test_the_hooks_count_their_texts_by_kind_and_length_only(mm, run):
+    """RT-6.9 step 1: every text the Stop hook and the listener put into the context is an
+    `inject` event with its kind and length, numbers only, never the text. The length is
+    in Unicode code points, as the server and the plugins count it, also under the C
+    locale, where bash's ${#…} would count bytes (the drain reason holds an em dash)."""
+    run(PROMPT)
+    mm.unread_dm(1)
+    blocked = run(STOP, LC_ALL="C", LANG="C")             # drain round
+    reason = json.loads(blocked.stdout)["reason"]
+    assert any(ord(c) > 127 for c in reason)
+    run(LISTEN, "--until", str(int(time.time()) + 5), MM_LISTEN_POLL_SEC="1", LC_ALL="C", **IN_PROJECT)
+    injected = [e for e in events(run) if e["k"] == "inject"]
+    assert [e["name"] for e in injected] == ["drain", "other"]
+    assert injected[0]["chars"] == len(reason)
+    assert all(set(e) == {"k", "t", "name", "chars"} and isinstance(e["chars"], int) for e in injected)
+
+
+def test_off_counts_nothing(mm, run):
+    run(PROMPT, MM_STATS_CHANNEL="off")
+    assert events(run) == []

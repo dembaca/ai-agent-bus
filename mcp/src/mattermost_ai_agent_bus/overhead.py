@@ -67,8 +67,8 @@ METHOD = 1
 TASK, OVERHEAD, COORDINATION = 0, 1, 2
 # The bus words that are overhead. stats.OVERHEAD_WORDS is this set plus `other` (the
 # traffic counts of stage 1) and the console's stats page shows the same, so the
-# token split and the traffic map own posts alike (tests/hooks/test_stats.py holds the
-# script to stats.CATEGORY_OF).
+# token split and the traffic map own posts alike (mcp/tests/test_stats.py holds
+# stats.CATEGORY_OF to this set).
 OVERHEAD_WORDS = frozenset({"HELLO", "IDLE", "BYE"})
 _COORDINATING = frozenset({"ask_human", "resolve_ask", "coordinator", "get_file", "attach",
                            "get_thread", "list_recent"})
