@@ -50,6 +50,12 @@ type Noticer interface {
 	Notice(ctx context.Context, subject string, body []byte) error
 }
 
+// NoticeStore keeps the owner's notice for the operator console until the
+// owner confirms it (RT-6.34, notices.Store): anchor in its plain form.
+type NoticeStore interface {
+	Add(ctx context.Context, anchor, kind, verdict, agent string, at time.Time) (string, error)
+}
+
 // NATSNoticer publishes on the service's JetStream connection, off the JetStream
 // API: the PRESENCE stream takes it as an ordinary message on a subject only
 // this user may publish (nats-server.example.conf).
@@ -106,6 +112,20 @@ func (s *Service) noticeHook() Noticer {
 	return s.noticer
 }
 
+// SetNoticeStore sets where the console's notices are kept. nil (the
+// default) keeps none: the console then shows no notice.
+func (s *Service) SetNoticeStore(n NoticeStore) {
+	s.cmu.Lock()
+	defer s.cmu.Unlock()
+	s.store = n
+}
+
+func (s *Service) storeHook() NoticeStore {
+	s.cmu.RLock()
+	defer s.cmu.RUnlock()
+	return s.store
+}
+
 // noticeSubject is where the owner's notice is published (RT-6.34): the owner
 // as one subject token and the verdict, on the login service's presence prefix.
 // One subject per verdict, so a move never erases a waiting copy.
@@ -140,10 +160,11 @@ func (s *Service) watchTheft(nkey, sid, addr string) watch {
 
 // publishNotices tells the owner's servers what the guard saw, best effort: a
 // moved record is a report, a copied one is the copy — the session refused, the
-// host key to rotate.
+// host key to rotate. The same notice is kept for the console (NoticeStore):
+// a copied one until its owner confirms it, a moved one for a day (RT-6.34).
 func (s *Service) publishNotices(ctx context.Context, w watch, anchor, agent, nkey, sid string, now time.Time) {
-	n := s.noticeHook()
-	if n == nil {
+	n, st := s.noticeHook(), s.storeHook()
+	if n == nil && st == nil {
 		return
 	}
 	for _, one := range []struct {
@@ -163,19 +184,34 @@ func (s *Service) publishNotices(ctx context.Context, w watch, anchor, agent, nk
 		if !s.noticeDue(one.kind+"|"+one.id+"|"+verdict, now) {
 			continue
 		}
-		body, err := json.Marshal(Notice{V: 1, Kind: one.kind, Verdict: verdict, SID: one.id,
-			Network: w.network, Agent: agent, Iat: now.Unix(), Exp: now.Add(NoticeLifetime).Unix()})
-		if err != nil {
-			continue
+		told := false
+		if n != nil {
+			body, err := json.Marshal(Notice{V: 1, Kind: one.kind, Verdict: verdict, SID: one.id,
+				Network: w.network, Agent: agent, Iat: now.Unix(), Exp: now.Add(NoticeLifetime).Unix()})
+			if err == nil {
+				c, cancel := context.WithTimeout(ctx, 2*time.Second)
+				err = n.Notice(c, s.noticeSubject(anchor, verdict), body)
+				cancel()
+			}
+			if err != nil {
+				s.log.Warn("auth callout", "event", "notice not published", "kind", one.kind, "err", err)
+			} else {
+				told = true
+			}
 		}
-		c, cancel := context.WithTimeout(ctx, 2*time.Second)
-		err = n.Notice(c, s.noticeSubject(anchor, verdict), body)
-		cancel()
-		if err != nil {
-			s.log.Warn("auth callout", "event", "notice not published", "kind", one.kind, "err", err)
-			continue
+		if st != nil {
+			c, cancel := context.WithTimeout(ctx, 2*time.Second)
+			_, err := st.Add(c, anchor, one.kind, verdict, agent, now)
+			cancel()
+			if err != nil {
+				s.log.Warn("auth callout", "event", "notice not kept for the console", "kind", one.kind, "err", err)
+			} else {
+				told = true
+			}
 		}
-		s.noticePublished(one.kind+"|"+one.id+"|"+verdict, now)
+		if told {
+			s.noticePublished(one.kind+"|"+one.id+"|"+verdict, now)
+		}
 	}
 }
 

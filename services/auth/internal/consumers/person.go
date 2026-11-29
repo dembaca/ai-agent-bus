@@ -10,12 +10,15 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
+
+	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
 )
 
 // An operator's consumers (RT-6.43, the addition of 2026-11-25 to ADR-015,
 // points 5 and 6). A person's credential has no JetStream right at all: the
-// login service makes, per login, two push consumers that deliver onto
-// deliver.person.<login>.<what>, the only subjects that credential may
+// login service makes, per login, three push consumers that deliver onto
+// deliver.person.<login>.<what> (presence, stats and the theft notices of
+// the person's own anchor, RT-6.34), the only subjects that credential may
 // subscribe to, and none else. The deliver subject names no person: the
 // console never derives a name; it reads it from the login's own record
 // (PersonRecordSubject), which only this login's presence consumer delivers. They carry the person and the login in their
@@ -60,8 +63,14 @@ func PersonConsumerNames(person, login string) (presence, stats string) {
 	return person + "_" + login + "_presence", person + "_" + login + "_stats"
 }
 
+// PersonNoticesName is the login's third consumer, on the notices bucket
+// (RT-6.34). Service-side only, like the other two.
+func PersonNoticesName(person, login string) string {
+	return person + "_" + login + "_notices"
+}
+
 // PersonDeliver is the deliver subject of one of a login's consumers
-// ("presence" or "stats"): deliver.person.<login>.<what>.
+// ("presence", "stats" or "notices"): deliver.person.<login>.<what>.
 func PersonDeliver(login, what string) string {
 	return DeliverPrefix + "." + PersonDeliverToken + "." + login + "." + what
 }
@@ -75,17 +84,12 @@ func PersonRecordSubject(presence, login string) string {
 }
 
 // personFilters: the login's own record, every agent's presence and
-// attestation, the login service's theft notices about the person's own
-// anchor (RT-6.34, ADR-015: both verdicts, never another owner's, none for an
-// anchor that is no subject token such as "-"), and for each visible channel
-// its crown claims, memberships and ask records. `anchor` is the person's
-// anchor in its subject form ("." as "~"), as the credential's name holds it.
-func (m *Manager) personFilters(login, anchor string, channels []string) []string {
+// attestation, and for each visible channel its crown claims, memberships and
+// ask records. The theft notices come on a consumer of their own, from the
+// notices bucket (RT-6.34), not from PRESENCE.
+func (m *Manager) personFilters(login string, channels []string) []string {
 	p := m.cfg.Presence
 	f := []string{PersonRecordSubject(p, login), p + ".*.*", p + ".attest.*.v1"}
-	if anchor != "-" && ownerToken(strings.ReplaceAll(anchor, "~", ".")) == anchor {
-		f = append(f, p+".notice."+anchor+".copied.v1", p+".notice."+anchor+".moved.v1")
-	}
 	for _, ch := range channels {
 		f = append(f, p+".crown."+ch+".*", p+".member."+ch+".*", p+".ask."+ch+".*")
 	}
@@ -122,7 +126,7 @@ func (m *Manager) EnsurePerson(ctx context.Context, person, anchor, login string
 	meta := func() map[string]string {
 		return map[string]string{metaPerson: person, metaPersonLogin: login}
 	}
-	filters := m.personFilters(login, anchor, channels)
+	filters := m.personFilters(login, channels)
 	pres := &nats.ConsumerConfig{
 		Durable: presName, DeliverSubject: PersonDeliver(login, "presence"),
 		AckPolicy: nats.AckNonePolicy, DeliverPolicy: nats.DeliverLastPerSubjectPolicy,
@@ -132,6 +136,21 @@ func (m *Manager) EnsurePerson(ctx context.Context, person, anchor, login string
 	pres.Metadata[metaChannels] = strings.Join(channels, ",")
 	if err := m.ensurePersonConsumer(ctx, PresenceStream, pres, person); err != nil {
 		return err
+	}
+	// The theft notices of the person's own anchor (RT-6.34): every record of
+	// that anchor in the notices bucket, the last per key, then each change (a
+	// new notice, a confirmation, one dropped at the cap), never another
+	// owner's; none for an anchor that is no subject token, such as "-".
+	if plain := strings.ReplaceAll(anchor, "~", "."); anchor != "-" && ownerToken(plain) == anchor {
+		nt := &nats.ConsumerConfig{
+			Durable: PersonNoticesName(person, login), DeliverSubject: PersonDeliver(login, "notices"),
+			AckPolicy: nats.AckNonePolicy, DeliverPolicy: nats.DeliverLastPerSubjectPolicy,
+			FilterSubjects: []string{notices.Filter(plain)}, InactiveThreshold: PersonInactiveThreshold,
+			Metadata: meta(), MemoryStorage: true,
+		}
+		if err := m.ensurePersonConsumer(ctx, notices.Stream, nt, person); err != nil {
+			return err
+		}
 	}
 	start := m.cfg.Now().Add(-PersonStatsHistory)
 	stats := &nats.ConsumerConfig{

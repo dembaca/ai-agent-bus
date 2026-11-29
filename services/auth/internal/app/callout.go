@@ -27,6 +27,7 @@ import (
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/envname"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/mattermost"
+	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/theft"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
 )
@@ -395,6 +396,12 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	// The theft notices for the console (RT-6.34): their bucket, which only
+	// this service writes; a person's consumers read from it.
+	kept, err := notices.Open(startCtx, js, log)
+	if err != nil {
+		return err
+	}
 	// The directory answers membership once the import has run; until then
 	// Mattermost does, by username, as before (ADR-016, decision 2).
 	svc, err := callout.New(s.Callout, issuer, xkey, v, directory.Channels{Store: dir, Fallback: mm}, brake, log)
@@ -412,12 +419,19 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	svc.SetPlanB(dir, callout.NATSPlanB{NC: jsnc})
 	// A copied session or host key is noticed for the owner (#154 step 3).
 	svc.SetNoticer(callout.NATSNoticer{NC: jsnc})
+	svc.SetNoticeStore(kept)
 	if pv != nil {
 		svc.SetPersons(pv, directory.Persons{Store: dir, Log: log})
 		log.Info("the console's path on", "client", s.Callout.Console.ClientID, "operators", s.Callout.Console.OperatorGroup)
 	}
 	runCtx, stop := context.WithCancel(ctx)
 	defer stop()
+	// The owners' "Seen" on their notices (RT-6.34): taken on
+	// notice.confirm.*.*, checked against the record of the sender's own
+	// anchor, never answered.
+	if err := kept.Serve(runCtx, jsnc); err != nil {
+		return err
+	}
 	// The trust index's sweep runs beside the logins, never inside one; it
 	// stops with the service.
 	swept := make(chan struct{})

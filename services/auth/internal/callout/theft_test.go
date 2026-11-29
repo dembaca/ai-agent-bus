@@ -3,6 +3,9 @@ package callout
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"log/slog"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -121,6 +124,46 @@ func TestWithoutAWatcherNothingIsRefused(t *testing.T) {
 	s := &Service{}
 	if res := s.watchTheft("UAHOST", "sess-1", "203.0.113.7:1"); res.session == theft.Copied || res.host == theft.Copied {
 		t.Fatalf("no watcher: %+v", res)
+	}
+}
+
+type stubStore struct {
+	mu   sync.Mutex
+	adds []string // anchor|kind|verdict|agent
+	at   []time.Time
+}
+
+func (s *stubStore) Add(_ context.Context, anchor, kind, verdict, agent string, at time.Time) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.adds = append(s.adds, anchor+"|"+kind+"|"+verdict+"|"+agent)
+	s.at = append(s.at, at)
+	return "k3x9q2m4n5p6r7s8", nil
+}
+
+type failingNoticer struct{}
+
+func (failingNoticer) Notice(context.Context, string, []byte) error { return errors.New("no stream") }
+
+// RT-6.34, issue #373: each notice is kept for the console too, under the
+// owner's anchor in its plain form, both verdicts, with the same cooldown; a
+// failed publish on PRESENCE still keeps it.
+func TestANoticeIsKeptForTheConsole(t *testing.T) {
+	st := &stubStore{}
+	s := &Service{cfg: Config{}.WithDefaults(), log: slog.New(slog.DiscardHandler)}
+	s.SetWatcher(&stubWatch{host: theft.Moved, session: theft.Copied})
+	s.SetNoticer(failingNoticer{})
+	s.SetNoticeStore(st)
+	now := time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)
+	w := s.watchTheft("UAHOST", "sess-1", "203.0.113.7:51234")
+	s.publishNotices(context.Background(), w, "bob.example", "agent-abc", "UAHOST", "sess-1", now)
+	if want := []string{"bob.example|host_key|moved|agent-abc", "bob.example|session|copied|agent-abc"}; !slices.Equal(st.adds, want) {
+		t.Fatalf("kept %v, want %v", st.adds, want)
+	}
+	// a retry within the cooldown keeps nothing new
+	s.publishNotices(context.Background(), w, "bob.example", "agent-abc", "UAHOST", "sess-1", now.Add(time.Minute))
+	if len(st.adds) != 2 {
+		t.Fatalf("a retry kept %v", st.adds)
 	}
 }
 
