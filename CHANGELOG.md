@@ -108,9 +108,9 @@ before 0.5.0 are described in the git history.
   the session's own peer and owner check; no record, a refused or stale one, a 503, an empty
   list, a foreign owner circle among the candidates or a cut list the rule would need in full
   mean no holder, and `bus_info` says which. The release
-  entry needs the line `Needs: bridge user with the crown consumer right of the example
-  config, wherever CB_BRIDGE_COMMANDS_LISTEN_ADDR is set.` (an Unreleased entry may not carry
-  a `Needs:` line).
+  entry needs the line `Needs: bridge user with crown and attest consumer rights, wherever
+  CB_BRIDGE_COMMANDS_LISTEN_ADDR is set.` (the example config's `bridge_crown` and, since #400,
+  `bridge_attest`; an Unreleased entry may not carry a `Needs:` line).
 - **Gate 6 of the cutover checklist, PR 2b: the mandate from the signed record alone** (#244,
   RT-6.26 step 10). In a home with plan B pieces 4 and 5 on, only the signed mandate record
   counts: no pinned post is read (the `wait_for_events` row of the zero-Mattermost audit
@@ -317,6 +317,19 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **The bridge's crown record without login records: not known instead of the first claimant**
+  (#400, RT-6.38 steps 1 and 11). Since #397 the sessions of a home over NATS see no crown
+  holder while a claimant's login record is missing or expired, but the bridge's signed crown
+  record still listed the claimants with their owners from the presence subjects, so in an
+  outage of the login service the record named a holder the sessions did not see. Now the
+  bridge reads the login records whenever its command listener is on, and once records are
+  on (one seen since its start, or plan B piece 4 on in the home) the record answers 503
+  `not known yet` while a qualifying claimant's record is missing or expired, leaves out a
+  claimant whose record names another owner, and takes each owner from the record. Before the
+  records' first replay is read it answers 503 too. A record is expired at its `exp`, as on
+  the MCP side (the permission DMs read it so too). The bridge's NATS user needs the
+  `bridge_attest` consumer right of the example config wherever `CB_BRIDGE_COMMANDS_LISTEN_ADDR`
+  is set; without it the crown records stay 503.
 - **A session without a bot: an unknown channel name is a `400`, the old login ask is
   resolved** (plan B piece 14c-2c's first PR, #244, RT-6.17, RT-6.34). The hook API
   answers a channel name that is none of the session's channels over NATS (`/v1/files`,
@@ -335,7 +348,7 @@ before 0.5.0 are described in the git history.
   record is not usable or a claimant's is missing, expired or undecodable: a warning once
   per change, and `take` says whose record is missing. Once the records arrive the claim
   order decides again. A claimant whose fresh record names another anchor still does not
-  stand. The bridge's crown record does not follow this rule yet (#400).
+  stand. The bridge's crown record follows the same rule since #400.
 - **No Mattermost call when the inbox hands over an event without a bot** (#397): the
   unread clear (`view_channel`) is skipped; the zero-Mattermost audit has a row for it.
 - **The `session_start` tool doc names its `no_bot` answer** of a session fully switched to
