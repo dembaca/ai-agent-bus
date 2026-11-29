@@ -56,6 +56,8 @@ type Snapshot struct {
 	members map[string]map[string]member // channel -> name -> membership
 	seen    time.Time                    // the newest observation, for a readiness check
 	seenAt  time.Time                    // the local time seen was last advanced
+	// membersRead: the memberships' replay was read to its end once.
+	membersRead bool
 	// Clock is the local clock; nil is time.Now (tests set it).
 	Clock func() time.Time
 }
@@ -167,6 +169,31 @@ func (s *Snapshot) MemberWithin(channel, name string, keep time.Duration) bool {
 	defer s.mu.RUnlock()
 	m, ok := s.members[channel][name]
 	return ok && now.Sub(m.at) <= keep
+}
+
+// OwnerAnchor is a presence subject's owner token as the person's anchor: the
+// login service writes "." as "~", and "-" names none (RT-6.37 step 1).
+func OwnerAnchor(token string) string {
+	if token == "" || token == "-" {
+		return ""
+	}
+	return strings.ReplaceAll(token, "~", ".")
+}
+
+// MarkMembersRead says the memberships' replay was read to its end once since
+// the start (MembersReader); before it a membership not yet replayed reads as
+// none.
+func (s *Snapshot) MarkMembersRead() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.membersRead = true
+}
+
+// MembersRead says MarkMembersRead was called.
+func (s *Snapshot) MembersRead() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.membersRead
 }
 
 // Get reads one name's presence.

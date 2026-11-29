@@ -329,7 +329,7 @@ func run(log *slog.Logger) error {
 		for _, home := range cfg.Homes {
 			ids[home] = channelOnce(cfg.MMTeam, home, client)
 		}
-		cmds.SetCrowns(&presence.CrownView{Homes: cfg.Homes, Claims: claims, Presence: snapshot,
+		cmds.SetCrowns(&presence.CrownView{Homes: cfg.Homes, Claims: claims, Presence: snapshot, Log: log,
 			ChannelID: func(ctx context.Context, home string) (string, error) { return ids[home](ctx) }})
 		cmds.Reads(mux)
 		log.Info("bridge: slash commands on", "addr", cfg.CommandsListen, "kid", att.Kid(),

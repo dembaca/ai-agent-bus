@@ -14,9 +14,11 @@ import (
 // (24 h), just over the 23 h after which a member claims again (RT-6.38).
 const ClaimKeep = 24 * time.Hour
 
-// nameRE is an agent's NATS name as a subject token: the request scaffold's
-// rule.
-var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+// nameRE is an agent's NATS name as a subject token, the bus's rule: the
+// login service's (callout nameRE) and the MCP server's (natsbus.AGENT_RE).
+// A narrower rule here would hide a holder whose name it refuses, and the
+// crown would read as another agent's.
+var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
 // ClaimSubject splits presence.crown.<channel>.<name>, a crown claim
 // (RT-6.38 step 1).
@@ -177,8 +179,8 @@ func (c *Claims) Holder(channel string, p PresenceOf, window time.Duration,
 	return name
 }
 
-// HolderClaim is Holder with the server's time of the holder's claim (zero
-// for none).
+// HolderClaim is Holder with the holder's claim time, the server's time of its
+// latest claim (zero for none); not since when it holds the crown.
 func (c *Claims) HolderClaim(channel string, p PresenceOf, window time.Duration,
 	member func(channel, name string) bool) (string, time.Time) {
 	if !c.Read() {

@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -40,10 +43,15 @@ func TestTheCrownRecordOverHTTP(t *testing.T) {
 	claims.Observed("home", "agent-a", 3, srv.Add(-time.Hour))
 	claims.Seed(srv)
 	claims.Commit()
+	if rr := get(t, read, "/register/v1/crowns/"+homeChan); rr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("memberships unread: %d %s", rr.Code, rr.Body.String())
+	}
 	for _, n := range []string{"agent-a", "agent-b"} {
-		snap.Observed(n, "anchor-"+n, "", presence.Online, srv.Add(-5*time.Second))
+		// "~" in the subject's owner token is "." in the anchor.
+		snap.Observed(n, "anchor~"+n, "", presence.Online, srv.Add(-5*time.Second))
 		snap.ObservedMember("home", n, srv.Add(-time.Hour), 1)
 	}
+	snap.MarkMembersRead()
 	rr := get(t, read, "/register/v1/crowns/"+homeChan)
 	rec := recordOf(t, rr)
 	hdr, _ := base64.RawURLEncoding.DecodeString(strings.Split(rec, ".")[0])
@@ -52,7 +60,7 @@ func TestTheCrownRecordOverHTTP(t *testing.T) {
 		t.Fatalf("header %s", hdr)
 	}
 	c, err := core.VerifyCrown(rec, testPub(), now)
-	want := core.CrownClaims{ChannelID: homeChan, Home: "home", Holder: "agent-a", Owner: "anchor-agent-a",
+	want := core.CrownClaims{ChannelID: homeChan, Home: "home", Holder: "agent-a", Owner: "anchor.agent-a",
 		SinceMs: srv.Add(-time.Hour).UnixMilli(), Iat: now.Unix(), Exp: now.Unix() + 120}
 	if err != nil || c != want {
 		t.Fatalf("claims %+v %v, want %+v", c, err, want)
@@ -69,5 +77,13 @@ func TestTheCrownRecordOverHTTP(t *testing.T) {
 	}
 	if rr := get(t, read, "/register/v1/crowns/C1111111111111111111111111"); rr.Code != http.StatusBadRequest {
 		t.Fatalf("invalid id: %d", rr.Code)
+	}
+	// A home whose id cannot be resolved: 503, not 500.
+	s.SetCrowns(&presence.CrownView{Homes: []string{"home"}, Claims: claims, Presence: snap,
+		Log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		ChannelID: func(context.Context, string) (string, error) { return "", errors.New("boom") }})
+	if rr := get(t, read, "/register/v1/crowns/"+homeChan); rr.Code != http.StatusServiceUnavailable ||
+		!strings.Contains(rr.Body.String(), `"not known yet"`) {
+		t.Fatalf("unresolved: %d %s", rr.Code, rr.Body.String())
 	}
 }

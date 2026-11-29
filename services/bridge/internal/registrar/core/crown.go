@@ -24,7 +24,7 @@ type CrownClaims struct {
 	Home      string `json:"home"`       // the home's channel name, lower case
 	Holder    string `json:"holder"`     // the holder's NATS name, "" when nobody holds it
 	Owner     string `json:"owner"`      // the holder's owner anchor from its presence, "" when nobody
-	SinceMs   int64  `json:"since_ms"`   // when the holder's claim was made, unix ms; 0 when nobody
+	SinceMs   int64  `json:"since_ms"`   // the holder's claim time (its latest claim), unix ms; 0 when nobody
 	Iat       int64  `json:"iat"`
 	Exp       int64  `json:"exp"`
 }

@@ -123,6 +123,7 @@ func (r *MembersReader) consume(ctx context.Context, nc *nats.Conn) error {
 	silence := time.NewTimer(3 * heartbeat)
 	defer silence.Stop()
 	caught := func() {
+		r.Into.MarkMembersRead()
 		if r.CaughtUp != nil {
 			select {
 			case <-r.CaughtUp:
