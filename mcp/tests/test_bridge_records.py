@@ -1,4 +1,4 @@
-"""The bridge's own mode, mandate and debug records (issue #151 step 3): the
+"""The bridge's own mode, mandate, debug and crown records (issue #151 step 3): the
 bytes its Go test signs with a fixed seed and clock must pass the MCP checker
 against the bridge key a host pins.
 
@@ -9,7 +9,7 @@ the exact strings against these files, and this test verifies them here.
 import base64
 from pathlib import Path
 
-from mattermost_ai_agent_bus import attest
+from mattermost_ai_agent_bus import attest, natsbus
 
 # The Go test's fixed seed is bytes(range(32)); this is its Ed25519 public key and
 # kid, the value a host puts into MM_REGISTRAR_KEYS.
@@ -21,6 +21,8 @@ SET_AT_MS = NOW * 1000
 CHANNEL = "c0000000000000000000000000"
 HOME = "c1111111111111111111111111"
 SET_BY = "dembaca"
+WIDE_NAME = "Z" + "y_-" * 42 + "x"  # the Go test's wideName
+WIDE_OWNER = "9" + ".a_-" * 15 + "zzz"  # its wideOwner token, "~" decoded
 SET_BY_ID = "u0000000000000000000000000"  # the Go test's fixed human, a Mattermost id
 
 
@@ -79,3 +81,24 @@ def test_the_bridge_debug_record_passes_the_checker():
                                now=NOW + 30 * 60 + attest.SKEW_SEC) == (None, "ended")
     assert attest.verify_mode(token, _keys(), channel_id=CHANNEL, now=NOW)[0] is None
     assert attest.verify_mandate(token, _keys(), channel_id=CHANNEL, now=NOW)[0] is None
+
+
+def test_the_bridge_crown_record_passes_the_checker():
+    """RT-6.38 step 11: the ordered candidates, a foreign owner's agent with the earliest claim
+    first and the peer after it, each with its decoded owner anchor, then the widest NATS name
+    (128) and owner anchor (64) the two sides' rules allow (they must stay equal); 120 s."""
+    token = _fixture("bridge-crown.jws")
+    rec, why = attest.verify_crown(token, _keys(), channel_id=HOME, now=NOW)
+    assert why == "" and rec is not None
+    assert (rec.home, rec.truncated) == ("home", False)
+    assert rec.candidates == (
+        attest.CrownCandidate(name="agent-x", owner="carol", since_ms=SET_AT_MS - 2 * 3600_000),
+        attest.CrownCandidate(name="agent-a", owner="andreas.dembach", since_ms=SET_AT_MS - 3600_000),
+        attest.CrownCandidate(name=WIDE_NAME, owner=WIDE_OWNER, since_ms=SET_AT_MS - 60_000))
+    assert len(WIDE_NAME) == 128 and len(WIDE_OWNER) == 64
+    assert natsbus.AGENT_RE.fullmatch(WIDE_NAME) and natsbus.OWNER_RE.fullmatch(WIDE_OWNER)
+    # One more character is past both rules.
+    assert not attest._NATS_NAME.fullmatch(WIDE_NAME + "x") and not attest._ANCHOR.fullmatch(WIDE_OWNER + "x")
+    assert (rec.iat, rec.exp, rec.kid) == (NOW, NOW + 120, KID)
+    assert attest.verify_crown(token, _keys(), channel_id=CHANNEL, now=NOW) == (None, "channel_id mismatch")
+    assert attest.verify_mandate(token, _keys(), channel_id=HOME, now=NOW)[0] is None

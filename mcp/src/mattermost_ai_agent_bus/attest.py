@@ -31,6 +31,7 @@ import base64
 import binascii
 import functools
 import hashlib
+import itertools
 import json
 import logging
 import os
@@ -64,10 +65,13 @@ MANDATE_TYP = "mm-agent-mandate+jwt"
 MANDATE_NOTE_MAX = 200
 # The registrar's signed debug setting of a home (RT-6.31, ADR-010 phase 2).
 DEBUG_TYP = "mm-agent-debug+jwt"
-# The bridge's crown record of a bridged home (RT-6.26 step 10, RT-6.38; plan B gate 6 PR 2c):
-# who holds its crown over NATS, signed by the same key as the home's other records, 120 s.
-CROWN_TYP = "mm-agent-crown+jwt"
+# The bridge's crown record of a bridged home (RT-6.26 step 10, RT-6.38 step 11; plan B gate 6
+# PR 2c): the ordered candidates for its crown over NATS, signed by the same key as the home's
+# other records, 120 s. Versioned: the first form, mm-agent-crown+jwt, named one holder and is
+# refused as a wrong typ (#390 point 6).
+CROWN_TYP = "mm-agent-crown2+jwt"
 CROWN_LIFE_SEC = 120
+CROWN_MAX_CANDIDATES = 16  # the bridge's presence.MaxCandidates and core.MaxCrownCandidates
 # The registrar's signed release record (RT-6.32, ADR-011 phase 3): the
 # release keys it offers and the version hosts update themselves to: a fixed
 # v<x.y.z>, or RELEASE_LATEST, the newest release tag the host's release check
@@ -95,6 +99,9 @@ _SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
 _HANDLE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _ID = re.compile(r"[a-z0-9]{26}")  # a Mattermost id
 _HOME_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")  # a home's name, lower case (natsbus.CHANNEL_RE)
+# The crown record's candidates (#390 point 6) pass these two: they must stay equal to the
+# bridge's presence nameRE and attestAnchorRE (services/bridge/internal/presence), or a record
+# with a name or owner one side allows is refused whole; bridge-crown.jws carries the widest.
 _NATS_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")  # an agent's NATS name (natsbus.AGENT_RE)
 _ANCHOR = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")  # an owner anchor (natsbus.OWNER_RE)
 
@@ -417,42 +424,66 @@ def verify_mandate(token: object, keys: Mapping[str, Ed25519PublicKey], *, chann
 # --- the crown of a bridged home (RT-6.26 step 10, RT-6.38; plan B gate 6 PR 2c) -----
 
 @dataclass(frozen=True)
+class CrownCandidate:
+    """One candidate of a crown record: its NATS name, its owner anchor ('' when the bridge
+    found none provable: never a peer) and its latest claim time (when it claimed, not since
+    when it holds)."""
+
+    name: str
+    owner: str
+    since_ms: int
+
+
+@dataclass(frozen=True)
 class CrownRecord:
-    """A verified crown record: the bridge's word on who holds the crown of the
-    home `channel_id` (`home`, its name, lower case) over NATS: `holder` (its NATS
-    name) with its owner anchor `owner` ('' when none is provable) and its latest claim time
-    `since_ms` (when it claimed, not since when it holds; unused here), or nobody ('', '', 0)."""
+    """A verified crown record: the bridge's word on who may hold the crown of the home
+    `channel_id` (`home`, its name, lower case) over NATS: the qualified claimants in the
+    RT-6.38 order (claim time, stream sequence, name), at most CROWN_MAX_CANDIDATES,
+    `truncated` when more qualified; none: nobody. The bridge applies no owner rule: the
+    reader applies the home's own (lease.standing) with its own trust (mandate._record_holder)."""
 
     channel_id: str
     home: str
-    holder: str
-    owner: str
-    since_ms: int
+    candidates: tuple[CrownCandidate, ...]
+    truncated: bool
     iat: int
     exp: int
     kid: str
 
 
+def _crown_candidate(value: object) -> CrownCandidate | None:
+    if not isinstance(value, dict) or set(value) != {"name", "owner", "since_ms"}:
+        return None
+    name, owner, since = value["name"], value["owner"], _int(value["since_ms"])
+    if not (isinstance(name, str) and _NATS_NAME.fullmatch(name) and isinstance(owner, str)
+            and (not owner or _ANCHOR.fullmatch(owner)) and since is not None and since > 0):
+        return None
+    return CrownCandidate(name=name, owner=owner, since_ms=since)
+
+
 def _crown_record(payload: Mapping[str, Any], kid: str) -> CrownRecord | str:
-    """The record's claims, typed; why not when one is missing or malformed. Nobody
-    holds it only as an empty holder with an empty owner and since_ms 0. A holder comes
-    with its claim time (since_ms > 0) and its owner anchor, '' when the bridge found no
-    provable owner (such a holder is never a peer). A record that claims to live longer
-    than CROWN_LIFE_SEC is refused too."""
+    """The record's claims, typed; why not when one is missing or malformed: `candidates` a
+    list of at most CROWN_MAX_CANDIDATES objects of exactly `name` (a NATS name), `owner` (an
+    anchor or '') and `since_ms` (> 0), no name twice, ordered by since_ms (non-decreasing);
+    `truncated` a bool. A record that claims to live longer than CROWN_LIFE_SEC is refused
+    too."""
     channel_id, home = payload.get("channel_id"), payload.get("home")
-    holder, owner, since = payload.get("holder"), payload.get("owner"), _int(payload.get("since_ms"))
+    raw, truncated = payload.get("candidates"), payload.get("truncated")
     if not (isinstance(channel_id, str) and _ID.fullmatch(channel_id)
             and isinstance(home, str) and _HOME_NAME.fullmatch(home)
-            and isinstance(holder, str) and isinstance(owner, str) and since is not None
+            and isinstance(raw, list) and len(raw) <= CROWN_MAX_CANDIDATES
+            and isinstance(truncated, bool)
             and payload["exp"] - payload["iat"] <= CROWN_LIFE_SEC):
         return "bad claims"
-    if holder:
-        if not (_NATS_NAME.fullmatch(holder) and (not owner or _ANCHOR.fullmatch(owner)) and since > 0):
-            return "bad claims"
-    elif owner or since != 0:
+    candidates = tuple(_crown_candidate(c) for c in raw)
+    if any(c is None for c in candidates):
         return "bad claims"
-    return CrownRecord(channel_id=channel_id, home=home, holder=holder, owner=owner,
-                       since_ms=since, iat=payload["iat"], exp=payload["exp"], kid=kid)
+    got = [c for c in candidates if c is not None]
+    if (len({c.name for c in got}) != len(got)
+            or any(a.since_ms > b.since_ms for a, b in itertools.pairwise(got))):
+        return "bad claims"
+    return CrownRecord(channel_id=channel_id, home=home, candidates=tuple(got),
+                       truncated=truncated, iat=payload["iat"], exp=payload["exp"], kid=kid)
 
 
 def verify_crown(token: object, keys: Mapping[str, Ed25519PublicKey], *, channel_id: str,

@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +19,7 @@ import (
 
 // The crown record over HTTP (RT-6.26, RT-6.38): GET
 // /register/v1/crowns/<channel id>, no Authorization, the mandate record's
-// body and headers; signed with the records key, typ mm-agent-crown+jwt,
+// body and headers; signed with the records key, typ mm-agent-crown2+jwt (the ordered candidates),
 // exp = iat + 120 s; 404 for a channel the bridge does not bridge over NATS,
 // 503 before the claims were read.
 func TestTheCrownRecordOverHTTP(t *testing.T) {
@@ -57,19 +58,21 @@ func TestTheCrownRecordOverHTTP(t *testing.T) {
 	rec := recordOf(t, rr)
 	hdr, _ := base64.RawURLEncoding.DecodeString(strings.Split(rec, ".")[0])
 	var h map[string]string
-	if err := json.Unmarshal(hdr, &h); err != nil || h["typ"] != "mm-agent-crown+jwt" || h["alg"] != "EdDSA" || h["kid"] == "" {
+	if err := json.Unmarshal(hdr, &h); err != nil || h["typ"] != "mm-agent-crown2+jwt" || h["alg"] != "EdDSA" || h["kid"] == "" {
 		t.Fatalf("header %s", hdr)
 	}
 	c, err := core.VerifyCrown(rec, testPub(), now)
-	want := core.CrownClaims{ChannelID: homeChan, Home: "home", Holder: "agent-a", Owner: "anchor.agent-a",
-		SinceMs: srv.Add(-time.Hour).UnixMilli(), Iat: now.Unix(), Exp: now.Unix() + 120}
-	if err != nil || c != want {
+	want := core.CrownClaims{ChannelID: homeChan, Home: "home", Candidates: []core.CrownCandidate{
+		{Name: "agent-a", Owner: "anchor.agent-a", SinceMs: srv.Add(-time.Hour).UnixMilli()},
+		{Name: "agent-b", Owner: "anchor.agent-b", SinceMs: srv.Add(-time.Minute).UnixMilli()},
+	}, Iat: now.Unix(), Exp: now.Unix() + 120}
+	if err != nil || !reflect.DeepEqual(c, want) {
 		t.Fatalf("claims %+v %v, want %+v", c, err, want)
 	}
 	// Nobody fresh: the record says nobody holds it.
 	srv = srv.Add(2 * time.Minute)
 	c, err = core.VerifyCrown(recordOf(t, get(t, read, "/register/v1/crowns/"+homeChan)), testPub(), now)
-	if err != nil || c.Holder != "" || c.Owner != "" || c.SinceMs != 0 || c.Home != "home" {
+	if err != nil || c.Candidates == nil || len(c.Candidates) != 0 || c.Truncated || c.Home != "home" {
 		t.Fatalf("free crown: %+v %v", c, err)
 	}
 	if rr := get(t, read, "/register/v1/crowns/"+modeChan); rr.Code != http.StatusNotFound ||
