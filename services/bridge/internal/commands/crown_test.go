@@ -34,6 +34,7 @@ func TestTheCrownRecordOverHTTP(t *testing.T) {
 	snap := presence.New()
 	snap.Clock = func() time.Time { return srv }
 	s.SetCrowns(&presence.CrownView{Homes: []string{"home"}, Claims: claims, Presence: snap,
+		Connected: func() bool { return true },
 		ChannelID: func(context.Context, string) (string, error) { return homeChan, nil }})
 	if rr := get(t, read, "/register/v1/crowns/"+homeChan); rr.Code != http.StatusServiceUnavailable {
 		t.Fatalf("claims unread: %d %s", rr.Code, rr.Body.String())
@@ -78,8 +79,18 @@ func TestTheCrownRecordOverHTTP(t *testing.T) {
 	if rr := get(t, read, "/register/v1/crowns/C1111111111111111111111111"); rr.Code != http.StatusBadRequest {
 		t.Fatalf("invalid id: %d", rr.Code)
 	}
+	// The bridge's NATS connection down (RT-6.38 step 11): 503, not the last
+	// holder nor nobody.
+	s.SetCrowns(&presence.CrownView{Homes: []string{"home"}, Claims: claims, Presence: snap,
+		Connected: func() bool { return false },
+		ChannelID: func(context.Context, string) (string, error) { return homeChan, nil }})
+	if rr := get(t, read, "/register/v1/crowns/"+homeChan); rr.Code != http.StatusServiceUnavailable ||
+		!strings.Contains(rr.Body.String(), `"not known yet"`) {
+		t.Fatalf("NATS down: %d %s", rr.Code, rr.Body.String())
+	}
 	// A home whose id cannot be resolved: 503, not 500.
 	s.SetCrowns(&presence.CrownView{Homes: []string{"home"}, Claims: claims, Presence: snap,
+		Connected: func() bool { return true },
 		Log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
 		ChannelID: func(context.Context, string) (string, error) { return "", errors.New("boom") }})
 	if rr := get(t, read, "/register/v1/crowns/"+homeChan); rr.Code != http.StatusServiceUnavailable ||
