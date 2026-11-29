@@ -19,7 +19,7 @@ code does today and point here where a decision will change them.
 | ADR-008 | Context and limits of the agents in the chat: the status line's numbers reach the server, the bot's status, the roster and one fyi line per threshold; a blocked agent is marked, answered for and not reachable | Proposed (2026-11-04); phase 1 built (0.71.6): the tap, A and C; phase 3 partly built (0.76.0): the context threshold; the window thresholds and the blocked state, B and the other runtimes open | – |
 | ADR-009 | Push for plugin runtimes: a long-poll wake endpoint, OpenCode without a listen window, a pi adapter | Decided, built (proposed 2026-11-04): phase 1 (0.71.8: the long poll of `GET /v1/wake`), phase 2 (0.71.10: the OpenCode plugin without a listen window) and phase 3 (0.79.0: the pi extension, RT-6.27) | – |
 | ADR-010 | MCP debug: a trusted human switches, per home, which categories of its own MCP server's decisions show (`/agent-debug`, additive, an hour by default, a signed record); the agent's own post carries them as a grey `debug` attachment, the agent gets them in its channel tag and `wait_for_events`; never in a guest channel or the lobby, in a DM only what the other side may see | Decided, built: phase 1 in the registrar (0.8.0), phase 2 on the bus (0.85.0, 2026-11-12, RT-6.31) | – |
-| ADR-011 | Updates from a signed release only: the host copy is installed from a release tag signed by a pinned release key into a directory per version, switched in one step and rolled back the same way; the bus tells which release is available and what it needs, a human approves every update, a breaking one never runs by itself | Accepted, phase 1a built (0.81.0): `releases/`, `current` and `previous` as symlinks switched in one rename, `--rollback`, `--downgrade`, the release recorded per session, a hook dispatcher corral approves once (RT-6.28); phase 1b built (0.82.0): `--release v<x.y.z>` installs an annotated tag with its name, tree version and tag object checked, and its SSH signature when the host pins the keys in `CB_RELEASE_SIGNERS` (opt-in; the owner's key and an offline backup) (RT-6.29); phase 2 built (0.83.0): the release check on the host (the installer's `--check`, the MCP server once a day (hourly while the newest found is older than the running host copy) as a bounded child, a plugin's server through the host copy's script), the notice in `bus_info`, the start hook and the turn-end banner, the version in the roster, the `Needs:`/`Withdrawn:` lines with a doc-check (RT-6.30); 0.84.0, decisions (4) and (5) of 2026-11-12: keys pinned once per host in `release-signers` beside `releases/`, `--replace-signers`, `--forget-signers`, a withdrawn version refused unless `--withdrawn-ok` (RT-6.29, RT-6.30); phase 3 built (0.86.0: the registrar distributes the release keys once and names the version, and corral's host copy updates itself to it between sessions, RT-6.32), `latest` built (0.87.0) | – |
+| ADR-011 | Updates from a signed release only: the host copy is installed from a release tag signed by a pinned release key into a directory per version, switched in one step and rolled back the same way; the bus tells which release is available and what it needs, a human approves every update, a breaking one never runs by itself | Accepted, phase 1a built (0.81.0): `releases/`, `current` and `previous` as symlinks switched in one rename, `--rollback`, `--downgrade`, the release recorded per session, a hook dispatcher corral approves once; phase 1b built (0.82.0): `--release v<x.y.z>` installs an annotated tag with its name, tree version and tag object checked, and its SSH signature when the host pins the keys in `CB_RELEASE_SIGNERS` (opt-in; the owner's key and an offline backup); phase 2 built (0.83.0): the release check on the host (the installer's `--check`, the MCP server once a day (hourly while the newest found is older than the running host copy) as a bounded child, a plugin's server through the host copy's script), the notice in `bus_info`, the start hook and the turn-end banner, the version in the roster, the `Needs:`/`Withdrawn:` lines with a doc-check (RT-6.30); 0.84.0, decisions (4) and (5) of 2026-11-12: keys pinned once per host in `release-signers` beside `releases/`, `--replace-signers`, `--forget-signers`, a withdrawn version refused unless `--withdrawn-ok` (ADR-011); phase 3 built (0.86.0: the registrar distributes the release keys once and names the version, and corral's host copy updated itself to it between sessions (gone with plan B piece 14d), `latest` built (0.87.0) | – |
 | ADR-012 | Files an agent attaches: the server never opens a path the agent names; the bytes come from inside the sandbox (the shell's `POST /v1/files`, or a small text in the `attach` tool), checked by their bytes, uploaded for a post that takes only this server's fresh uploads | Decided 2026-11-14, built (0.90.0, RT-6.33) | — |
 | ADR-013 | The channel banner shows what waits: the home's 👑 server writes it on a change only, at most once a minute; a stall in red, asks waiting on a human in amber, else the crown and the agents by status; display only, never input; a human's banner is left alone and told to its human; without the licence or the permission everything stays as today; later the 👑 prefix only on asks and routings | Withdrawn (2026-11-16): depends on the Mattermost edition and a permission setting; the header carries the rare facts instead | — |
 
@@ -2092,7 +2092,7 @@ on: the end, and `status` and `bus_info` show it.
 
 ## ADR-011: Updates from a signed release only
 
-**Status:** Accepted, phase 1a built (0.81.0, RT-6.28): the layout, the switch and the rollback of the host copy; phase 1b built (0.82.0, RT-6.29): `--release v<x.y.z>`, the tag verified against pinned keys when the host sets them (opt-in, decision (3) below); phase 2 built (0.83.0, RT-6.30): the release check and the notice, as point 3 and the open questions' recommendations (*Phase 2 as built* below); decisions (4) and (5) of 2026-11-12 built (0.84.0, RT-6.29, RT-6.30): the pinned keys as a host property, a withdrawn version refused; phase 3 built (0.86.0, RT-6.32, the owner's decisions of 2026-11-13 below): the registrar distributes the release keys once and names the version, and corral's host copy updates itself to it between sessions, bounded by five guard rails, while the code's signature stays the owner's. `latest` built (0.87.0, the decision of 2026-11-13 below): the record may name the newest release tag that is not withdrawn instead of a version. Planned to end with phase 5 of the NATS decision as plan B (ADR-014, the amendment of 2026-11-26, #151, proposed, not built): once every home runs every piece, the signed host copy, its installer, its release check and its self-update go with the end of registration, and the release notice follows the release record the bridge serves; until then this decision holds as built, except that plan B piece 14b (built 2026-11-28, behind `CB_RECORDS_URL` set, every switch off): the notice then reads the bridge's signed record, verified fail-closed against the pinned keys, and the host's check does not run; unset keeps the check (RT-6.30). Proposed 2026-11-09. Asked for by a trusted human on
+**Status:** Accepted, phase 1a built (0.81.0): the layout, the switch and the rollback of the host copy; phase 1b built (0.82.0): `--release v<x.y.z>`, the tag verified against pinned keys when the host sets them (opt-in, decision (3) below); phase 2 built (0.83.0, RT-6.30): the release check and the notice, as point 3 and the open questions' recommendations (*Phase 2 as built* below); decisions (4) and (5) of 2026-11-12 built (0.84.0): the pinned keys as a host property, a withdrawn version refused; phase 3 built (0.86.0, the owner's decisions of 2026-11-13 below): the registrar distributes the release keys once and names the version, and corral's host copy updates itself to it between sessions, bounded by five guard rails, while the code's signature stays the owner's. `latest` built (0.87.0, the decision of 2026-11-13 below): the record may name the newest release tag that is not withdrawn instead of a version. Planned to end with phase 5 of the NATS decision as plan B (ADR-014, the amendment of 2026-11-26, #151, proposed, not built): once every home runs every piece, the signed host copy, its installer, its release check and its self-update go with the end of registration, and the release notice follows the release record the bridge serves; until then this decision holds as built, except that plan B piece 14b (built 2026-11-28, behind `CB_RECORDS_URL` set, every switch off): the notice then reads the bridge's signed record, verified fail-closed against the pinned keys, and the host's check does not run; unset keeps the check (RT-6.30). Proposed 2026-11-09. Asked for by a trusted human on
 2026-11-09 ("probably not quite simple with plugin incl. MCP server and
 sandbox hooks"). Options, a recommendation and open questions; command words,
 file names and variables below are proposals. Builds on Section 7.1 (the
@@ -2107,7 +2107,7 @@ signature is a git SSH signature on the annotated version tag `v<x.y.z>`
 (`git tag -s` with `gpg.format=ssh`). Only the owner signs, after the merge,
 on the merge commit (CLAUDE.md, "Releasing"); agents never sign. The keys are
 the owner's SSH Ed25519 key and an offline backup key; each host pins both
-public keys in `CB_RELEASE_SIGNERS`. As built (RT-6.29): the installer writes
+public keys in `CB_RELEASE_SIGNERS`. As built: the installer wrote
 them into an allowed-signers file of its own under one fixed principal,
 `mm-release`, with `namespaces="git"`; the tag is fetched into `src.git`
 without `+`, so git refuses a tag that moved; git runs with `LC_ALL=C`, no
@@ -2153,7 +2153,7 @@ going unchecked. Keys in the variable other than the pinned ones, a rotation
 (old plus new) included, are refused unless `--replace-signers`, which
 replaces the file and says so (no silent replace, after review);
 `--forget-signers` removes it after the same checks. Both outputs name where
-the keys came from (RT-6.29 step 1, RT-6.30 step 1).
+the keys came from.
 
 *Decision (5) of 2026-11-12 (dembaca): a withdrawn version is refused.*
 `--release v<x.y.z>` refuses a version that the host's release check (RT-6.30)
@@ -2168,7 +2168,7 @@ this; a missing or unreadable file refuses nothing, and a missing one is said
 `--rollback` to a withdrawn version, by the version in the target's tree (a
 `-dev` or `-legacy` build too), is refused the same way: a rollback target can
 be withdrawn too, and in an emergency `--withdrawn-ok` is one word away
-(RT-6.29 step 2).
+.
 
 *The owner's decisions for phase 3 (dembaca, 2026-11-13): the registrar
 distributes keys and names a version.* The registrar's operator is trusted.
@@ -2223,7 +2223,7 @@ the latency: a new tag reaches a `latest` host at the end of its first
 session after the daily release check (RT-6.30 step 5) has listed it, so up
 to about a day; when timing matters, a fixed pin is the fast path. Hosts
 before 0.87.0 refuse a record that names `latest`; the operator names a fixed
-0.87.0 or newer until every host runs one (RT-6.32 steps 4 and 8).
+0.87.0 or newer until every host runs one.
 
 **Context:** One release has several parts, installed in different places
 and restarted by different things:
@@ -2311,7 +2311,7 @@ releases), which starts the release's hook and, at the end, the recorded
 release's. A switch therefore does not make corral ask: the guard of a switch
 is the human running the installer from what they reviewed (in phase 1b: a
 signed tag), not corral's prompt. corral asks once when the dispatcher itself
-changes, which the installer does not do while a session runs (RT-6.28).
+changes, which the installer did not do while a session ran.
 
 *3 · Notice: only what a signature covers.* A small helper of the host copy
 (`mm-agent-release-check.sh`), run by the installer's `--check`, and at most
@@ -2342,7 +2342,7 @@ is on or off, not per kind of release (open question). Pull, not push: a
 trusted human's `/agent-update` that installs on every host of a home is not
 part of this decision (alternative (c)). *Since phase 3 (2026-11-13):* corral's
 host copy also updates itself between sessions to the version the registrar's
-operator names, within the five guard rails above (RT-6.32); the operator
+operator names, within the five guard rails above; the operator
 setting that version is the approval, a host's `--hold` its veto. A breaking
 release is named there only on purpose: its `Needs:` lines reach every agent's
 notice first (RT-6.30), and the operator names it when they hold.
@@ -2393,7 +2393,7 @@ for `CB_RELEASE_SIGNERS`; and it may later publish which release a team has
 approved (open question), never below a host's current version and never
 instead of the code's own signature. *Changed by phase 3 (2026-11-13), only so
 far:* the registrar still signs no release. Its key signs one record for its
-installation that offers the release keys and names a version (RT-6.32); a
+installation that offers the release keys and names a version; a
 host takes the keys from it once, when it has none, and never replaces them on
 its word; what it installs is still a tag the owner's release key signed. A
 leaked attestation key can therefore pin keys on a host that has none yet
@@ -2448,14 +2448,14 @@ every harness, corral or not.
 the non-corral configs pointed at the host copy. 2, the release check and the
 notice (`bus_info`, the banner, the roster's version column), and the
 `Needs:` line as a release rule in CLAUDE.md with a doc-check. 3 (built,
-0.86.0, RT-6.32; replaces the first draft's "a record per team naming the
+0.86.0; replaces the first draft's "a record per team naming the
 release"): one release record per registrar installation, which offers the
 keys and names the version corral's host copies update themselves to between
 sessions (*Phase 3 as built* below). Phase 1 is split: **1a** (built,
-0.81.0, RT-6.28) is the layout, the switch and the rollback without a
+0.81.0) is the layout, the switch and the rollback without a
 signature: an install from a clone lands in `releases/<version>-dev.<12 hex of
 the commit>/` with `SOURCE=unsigned`, and a host copy from before the layout
-becomes `releases/<version>-legacy/`; **1b** (built, 0.82.0, RT-6.29) adds
+becomes `releases/<version>-legacy/`; **1b** (built, 0.82.0) adds
 the signed tag and `--release`, which installs into `releases/<version>/` with
 `SOURCE=signed`, or `SOURCE=release` `VERIFIED=no` on a host without pinned keys; a host installs it once the owner's first signed tag exists
 and its keys are pinned. The non-corral configs pointed at the host copy
@@ -2486,7 +2486,7 @@ when the text is too long (the HELLO card's `version` stands in), with `unchecke
 for a release without a checked signature, `unsigned` for a host copy from a clone,
 and `plugin` for a tree without a `SOURCE` (the plugin, a checkout).
 
-*Phase 3 as built (0.86.0, RT-6.32).* Who reads the record: never the MCP
+*Phase 3 as built (0.86.0).* Who reads the record: never the MCP
 server (it parses nothing from the network, as in phase 2), but the host
 copy's own Python (`mattermost_ai_agent_bus.selfupdate`, the same
 `attest._verify_jws` as every registrar record), started by bash with a clean
@@ -2519,7 +2519,7 @@ a running host process keeps its tree. `mcp/tests/`: the notice shows version,
 kind, `Breaking` and `Needs:` from a verified tag only, never from one that does
 not verify; a `Needs:` line outside its grammar is dropped; `unsigned` shows
 after `--from`; a failed check changes nothing; the roster shows versions. New
-scenarios in Section 6, RT-6.28, RT-6.29, RT-6.30 and RT-6.32, and Section 7.1
+scenarios in Section 6, RT-6.30, and Section 7.1
 rewritten for the release path.
 
 **Risks created:** a leaked release key installs code on every host that
@@ -2548,7 +2548,7 @@ most that long.
 
 - **Withdrawing a release:** (answered and built: phase 2 reads the line and
   the notice honours it; `--release` refuses a withdrawn version since 0.84.0,
-  decision (5), RT-6.29 step 2) a signature never expires. Recommendation: a
+  decision (5)) a signature never expires. Recommendation: a
   `Withdrawn: v<version>` line in a newer release's CHANGELOG entry, read from
   its verified tree, which `--release` and the notice honour.
 - **The plugin side:** whether Claude Code's marketplace can follow release
@@ -2560,7 +2560,7 @@ most that long.
   update, installing nothing. Recommendation: after phase 2, if the pull
   notice is not enough.
 - **The registrar's approved release:** (decided 2026-11-13 and built in
-  phase 3, RT-6.32) not a record per team but one per registrar installation,
+  phase 3) not a record per team but one per registrar installation,
   set by its operator, offering the keys once and naming the version hosts
   update themselves to; a team or host holds back with `--hold`.
 - **Self-update without corral:** (open, phase 3) harnesses without corral
@@ -3076,7 +3076,7 @@ custom statuses and WebSocket. That costs in four places:
   description or the registrar's signed claim (the owner attestation,
   RT-6.24), checked against keys each host pins. The registrar also signs
   the ask mode record (RT-6.25), the mandate record (RT-6.26), the debug
-  record (RT-6.31) and the release record for the self-update (RT-6.32), and
+  record (RT-6.31) and the release record (RT-6.30), and
   serves the `/agent-*` slash commands.
 - **A token per agent.** Under corral the token stays on the host (the
   keyless host session, RT-6.18), but every session still holds one
@@ -3359,7 +3359,7 @@ separately.
     | The `/agent-*` slash commands | central adapter | the enrollment token command falls away |
     | Welcome DM of a new bot (RT-6.1) | central adapter, which makes the accounts | |
     | Bot sweep and kept bots (RT-6.18 steps 9 and 10) | central adapter | the bot outlives a session there, not on the host |
-    | Release record for the self-update (RT-6.32) | login service or a small service of its own | the installer reads it between sessions without NATS: an endpoint the host reaches unauthenticated, as today, the record signed; the release signature stays the owner's (ADR-011) |
+    | Release record (RT-6.30) | login service or a small service of its own | the installer reads it between sessions without NATS: an endpoint the host reaches unauthenticated, as today, the record signed; the release signature stays the owner's (ADR-011) |
     | Release-key distribution (ADR-011 phase 3) | the release record's successor | keys offered once, as today |
     | Host-side state | read watermark: the durable consumer; open asks, reminders and the stall state: stay host state of the MCP server | |
     | A registrar-made bot that is no session bot, on the owner's list | moved to the central adapter's accounts before the registrar stops | with the owner's approval |
@@ -3372,7 +3372,7 @@ separately.
     succeeds `MM_REGISTRAR_KEYS`: the public keys of the successor and of the
     central adapter, with an old and a new key side by side for a rotation.
     Before the registrar stops, every host pins them once, as the release
-    keys are pinned (RT-6.29); a host without them behaves as one without
+    keys are pinned (ADR-011); a host without them behaves as one without
     registrar keys does today.
 
     Bots not made by the registrar (another project's in the same lab)
@@ -3826,8 +3826,8 @@ Scenarios that implement the built parts: the host's login (RT-6.34), the
 consumers (RT-6.35), a home over NATS (RT-6.36), owner and presence
 (RT-6.37), the crown (RT-6.38) and the attestation (RT-6.41). Still to
 change once their part is built: the keyless host session (RT-6.18) and the
-scenarios of the signed records (RT-6.24, RT-6.25, RT-6.26, RT-6.31,
-RT-6.32).
+scenarios of the signed records (RT-6.24, RT-6.25, RT-6.26, RT-6.30,
+RT-6.31).
 
 **Tests:** existing in `mcp/tests/`: `test_natsbus.py`, `test_nats_port.py`,
 `test_crown_nats.py`, `test_attest_nats.py`, `test_nats_pilot_findings.py`,
@@ -4983,9 +4983,9 @@ which each piece reads for itself.
         `90-mm-session-stop.sh`) and their dispatcher
         (`adapters/corral/mm-hook-dispatch.sh`), the relay and the host
         process of the keyless session (RT-6.18), the signed host copy
-        with its installer (`bin/mm-agent-host-install.sh`, RT-6.28,
-        RT-6.29), its release check (`bin/mm-agent-release-check.sh`,
-        RT-6.30) and its self-update between sessions (RT-6.32), and the
+        with its installer (`bin/mm-agent-host-install.sh`), its release
+        check (`bin/mm-agent-release-check.sh`) and its self-update between
+        sessions, all gone with step 4b, and the
         block on self-registration in the sandbox (RT-6.10 step 1).
         Superseded in its timing on 2026-11-28 (the amendment above): the
         host side goes in the cutover release, and the block on
@@ -5023,7 +5023,7 @@ which each piece reads for itself.
         any piece switched off registers again at its next start. Way
         back once the host side is gone: the plugin version before, the
         signed host copy installed again on each host
-        (`mm-agent-host-install.sh --release`, RT-6.29) with corral's
+        (`mm-agent-host-install.sh --release`) with corral's
         hooks, and the registrar on again (the two weeks of the
         shutdown, phase 6); the state it keyed by the bot id is still
         there. Superseded on 2026-11-28 (the amendment above): the

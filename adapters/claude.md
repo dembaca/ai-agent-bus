@@ -42,7 +42,7 @@ Needs `jq`, `curl`, `bash` and `uv` on the host.
 
 The plugin's MCP server registers the bot, under [corral](corral.md) too: corral's
 host hooks, which registered it on the host so `MM_REG_SECRET` never entered the
-sandbox, went with plan B piece 14d's step 4a (RT-6.28). The agent calls the MCP
+sandbox, went with plan B piece 14d's step 4a. The agent calls the MCP
 tool `session_start` (and `session_end` when done; the bot outlives the process for
 `claude --resume <id>` (or `--continue`), [arc42 §6.10](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent)).
 The server is required: the shell scripts in `bin/` are its clients and hold no token
