@@ -259,6 +259,37 @@ export interface GroupsAnswer {
   glance: { mine: GroupNumbers; flock: GroupNumbers; asks: GlanceAsks }
 }
 
+/** The graph beside the agents list (#353, `GET /v1/graph?scope=…`): the agents of
+ * the list's scope, their owners and their channels; the server leaves out every
+ * person and channel without an agent of the scope. */
+export type GraphNode = {
+  /** `agent:<name>`, `channel:<name>` or `person:<opaque>`: a person's id is a
+   * keyed hash, never the owner's anchor; an edge's id is `<kind>:<from>-><to>`. */
+  id: string
+  kind: "person" | "channel" | "agent"
+  label: string
+  /** For an agent: it holds a crown. */
+  crown?: boolean
+  state?: AgentState
+  /** For a person: the logged-in operator's own node (ADR-015 point 7),
+   * marked from the login's own record's anchor — never from the browser. */
+  you?: boolean
+}
+
+export interface GraphEdge {
+  id: string
+  from: string
+  to: string
+  /** `trusts`: the agent's owner, as attested; `coordinates`: its home
+   * channel; `guest`: a channel it only visits (RT-6.16). */
+  kind: "trusts" | "coordinates" | "guest"
+}
+
+export interface GraphData {
+  nodes: GraphNode[]
+  edges: GraphEdge[]
+}
+
 /** A report field: counts and seconds only, no names, no text
  * (ADR-015 point 8). A field a line does not have shows as "n/a",
  * never as 0 — so a missing value is null. */
@@ -384,6 +415,8 @@ export interface ConsoleApi {
   asks(): Promise<Ask[]>
   /** `GET /v1/groups`: the groups of the list and the panel's numbers (#283). */
   groups(by: GroupBy, scope: Scope): Promise<GroupsAnswer>
+  /** `GET /v1/graph`: the graph beside the list, over the same scope (#353). */
+  graph(scope: Scope): Promise<GraphData>
   stats(range: RangeKey): Promise<Report[]>
   agentStats(): Promise<AgentStatsRow[]>
   thread(rootId: string, next?: string | null): Promise<ThreadPage>

@@ -1,0 +1,44 @@
+/* The graph strip at the right edge of the Agents page (#353): folded, a
+   narrow unlabeled strip with one icon; unfolded, a card 400 to 460 px wide
+   that the detail drawer covers when it opens. */
+.graph-strip {
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: clamp(400px, 32vw, 460px);
+  min-width: 0;
+}
+.graph-strip--folded {
+  width: 22px;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  align-items: center;
+}
+.graph-strip__head { display: flex; align-items: center; justify-content: space-between; }
+.graph-strip__head h2 { margin: 0; font-size: 13px; }
+.graph-strip__hint { margin: 0; font-size: 12px; }
+.graph-strip__toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.graph-strip--folded .graph-strip__toggle { width: 22px; height: 30px; opacity: .55; }
+.graph-strip__toggle:hover,
+.graph-strip--folded .graph-strip__toggle:focus-visible { background: var(--surface-2); color: var(--ink); opacity: 1; }
+
+/* a narrow window stacks the page: the strip goes under the list, full width */
+@media (max-width: 899px) {
+  .graph-strip { width: auto; }
+  .graph-strip--folded { width: auto; align-items: flex-end; }
+}

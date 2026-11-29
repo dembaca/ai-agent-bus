@@ -24,7 +24,7 @@ code does today and point here where a decision will change them.
 | ADR-013 | The channel banner shows what waits: the home's 👑 server writes it on a change only, at most once a minute; a stall in red, asks waiting on a human in amber, else the crown and the agents by status; display only, never input; a human's banner is left alone and told to its human; without the licence or the permission everything stays as today; later the 👑 prefix only on asks and routings | Withdrawn (2026-11-16): depends on the Mattermost edition and a permission setting; the header carries the rare facts instead | — |
 
 | ADR-014 | Agent-to-agent traffic over NATS JetStream; Mattermost stays the humans' chat behind one central adapter per tenant; agents log in through Keycloak (device flow) and a login service issues 15-minute NATS credentials bound to the host's own key; a clean-room build from Cotal's protocol description with a message format of the bus's own (no wire compatibility with Cotal); tools, hook API and bus logic unchanged behind the ports; parallel operation switched per home channel, the registrar shut down last; the sender NATS-native (last subject token, agents read only through push consumers the login service makes, no signed envelope) | Accepted (2026-11-22) by the owner, with the review's recommendations; three later points open (below), none of them blocks the first NATS code. Phase 2 built; phase 3 built in part in 0.97.0: the login service with the host's Keycloak login, consumers, a home over NATS, owner, presence and crown over NATS (RT-6.34 to RT-6.38), the attestation after 0.97.0 (RT-6.41); phase 1 built in part: the fault-run rig `testrig/` runs against the bus over NATS (first finding: a hard-stopped coordinator's crown passes after 89 to 120 s, target 30 s); not built: the central adapter, the pod path, role addressing, files over NATS, signed human-origin events, shutting the registrar down; agent DMs over NATS built 2026-11-27 behind plan B's switch (#244 piece 3), and every check of a trusted human and of an agent's owner from the login service's records (#244 piece 4), and asks to humans and their answers over NATS (#244 piece 6). Amendment 2026-11-26: phase 5 as plan B (no Mattermost token in any agent), pieces in order, proposed; its switch per channel, a flag in the channel directory, decided by the owner | — |
-| ADR-015 | Operator web console: a web application for the people who look after the agents, with the agents by state, who trusts and who coordinates whom, the bus's statistics as charts, and the open asks answered beside their thread; no chat. It stands alone on the bus on NATS, with Keycloak as its only login and no dependency on Mattermost (decided by the owner on 2026-11-23). Recommended: on NATS as the logged-in operator, with a credential of that person's own from the login service, so NATS says who answered and the asking agent's server still decides whether it approves | Proposed (2026-11-23), not accepted; eight points open for the owner, three decided on 2026-11-23 (ADR-016). Stage 1's read-only pilot is built (2026-11-24): the browser app (#89) and its server (#94) — the login of point 4 and the API of point 10 with its SSE — one read-only NATS account, the pilot's documented deviation, since replaced: the console reads as each logged-in operator with a credential of that person's own from the login service (the addition of 2026-11-25, points 1 to 7, RT-6.43), and the static account is gone. The fleet's "now" carries a monotonic floor: a delivery-silent console ages presence out and drops the crown, a jump of the host's wall clock changes nothing, and only a genuinely newer server stamp re-anchors it (#108). Of the addition of 2026-11-25, the asks and `STATS` on NATS are built too (points 8 to 15, the MCP server's and the console's part, and the login service's stream and rights for them): each MCP server publishes its ask record and its `STATS` parts, the console receives them through each login's own consumers, decodes them strictly and shows the asks read-only and the two reports. #158 adds the metrics page: `GET /metrics` in the Prometheus text format behind the operator's login — the console's own observations aggregated, counted process-wide at the event (requests by bounded route buckets, streams, the readers' connection states, connects, renewals, decoder refusals) and the agent numbers of that session's own reading, served only while it is live, in bounded labels (no agent, owner or home; only the newest versions keep their own label), so a scrape starts nothing and needs no new right; the session cookie is never a scrape credential; the unattended variant the owner approved: a Bearer scrape token gates a listener of the page's own (CB_CONSOLE_METRICS_LISTEN_ADDR, loopback by default), served from a service reading of one fleet and stats book — consumers the login service makes, an account subscribe-only on the two deliver subjects, aggregates only. #201's first piece adds the per-agent numbers the design canvas shows: `GET /v1/agent-stats`, one row per own or trusted agent (its attestation names the logged-in operator as owner or trusted; the owner's decision of 2026-11-27 amending point 15) whose parts the 7-day window holds — the token sums of the last 24 hours and of the window (`all`, the split by token type, the input's bus overhead and coordination over the same parts; n/a without `tok` or for an empty object, never 0, the reports' rule) and the posts, wakes and tool calls of 24 hours, from the same session's own reading as the reports; the aggregate reports (`/v1/stats`, the metrics page) stay visible to every operator for all agents. Permission prompts in the console (the addition of 2026-11-28): decided, not built, read only and for the session's responsible human alone (the agent's owner), on a record of their own in a stream of its own in memory; built after plan B (#244) | — |
+| ADR-015 | Operator web console: a web application for the people who look after the agents, with the agents by state, who trusts and who coordinates whom, the bus's statistics as charts, and the open asks answered beside their thread; no chat. It stands alone on the bus on NATS, with Keycloak as its only login and no dependency on Mattermost (decided by the owner on 2026-11-23). Recommended: on NATS as the logged-in operator, with a credential of that person's own from the login service, so NATS says who answered and the asking agent's server still decides whether it approves | Proposed (2026-11-23), not accepted; eight points open for the owner, three decided on 2026-11-23 (ADR-016). Stage 1's read-only pilot is built (2026-11-24): the browser app (#89) and its server (#94) — the login of point 4 and the API of point 10 with its SSE — one read-only NATS account, the pilot's documented deviation, since replaced: the console reads as each logged-in operator with a credential of that person's own from the login service (the addition of 2026-11-25, points 1 to 7, RT-6.43), and the static account is gone. The fleet's "now" carries a monotonic floor: a delivery-silent console ages presence out and drops the crown, a jump of the host's wall clock changes nothing, and only a genuinely newer server stamp re-anchors it (#108). Of the addition of 2026-11-25, the asks and `STATS` on NATS are built too (points 8 to 15, the MCP server's and the console's part, and the login service's stream and rights for them): each MCP server publishes its ask record and its `STATS` parts, the console receives them through each login's own consumers, decodes them strictly and shows the asks read-only and the two reports. #158 adds the metrics page: `GET /metrics` in the Prometheus text format behind the operator's login — the console's own observations aggregated, counted process-wide at the event (requests by bounded route buckets, streams, the readers' connection states, connects, renewals, decoder refusals) and the agent numbers of that session's own reading, served only while it is live, in bounded labels (no agent, owner or home; only the newest versions keep their own label), so a scrape starts nothing and needs no new right; the session cookie is never a scrape credential; the unattended variant the owner approved: a Bearer scrape token gates a listener of the page's own (CB_CONSOLE_METRICS_LISTEN_ADDR, loopback by default), served from a service reading of one fleet and stats book — consumers the login service makes, an account subscribe-only on the two deliver subjects, aggregates only. #201's first piece adds the per-agent numbers the design canvas shows: `GET /v1/agent-stats`, one row per own or trusted agent (its attestation names the logged-in operator as owner or trusted; the owner's decision of 2026-11-27 amending point 15) whose parts the 7-day window holds — the token sums of the last 24 hours and of the window (`all`, the split by token type, the input's bus overhead and coordination over the same parts; n/a without `tok` or for an empty object, never 0, the reports' rule) and the posts, wakes and tool calls of 24 hours, from the same session's own reading as the reports; the aggregate reports (`/v1/stats`, the metrics page) stay visible to every operator for all agents. An agent's version and context on its card come from the presence's `release` and `usage` fields, and a resumed session's model, task and branch from the record its MCP server keeps (#352, RT-6.37 step 6). Permission prompts in the console (the addition of 2026-11-28): decided, not built, read only and for the session's responsible human alone (the agent's owner), on a record of their own in a stream of its own in memory; built after plan B (#244) | — |
 | ADR-016 | The bus without a chat as its source: Keycloak is the root of identity, keyed by `sub`, with chat accounts bound to it per product; a channel directory on NATS that only the login service writes (name, public or not, members, a binding per chat) replaces Mattermost membership behind `callout.Channels`; one bridge per chat product vouches for its humans, and later a Keycloak login on NATS itself; the login service attests trust lists; agents need no chat. Decided by the owner on 2026-11-23: the directory, Mattermost membership behind a replaceable interface until then, and for the console reading only, a Python server and what an operator sees | Accepted (2026-11-23) by the owner, its nine open points decided by the owner the same day; it changes ADR-014 points 6, 10, 11 and 16. Built in part: the channel directory (RT-6.39) and "in doubt, foreign" (RT-6.16) in 0.97.0; after 0.97.0 the admin API with the import from Mattermost (RT-6.40) and the attested trust lists (RT-6.41). Not built: the bridges, `checkChat` as a binding, agents without a chat, the host's agent name from an anchor that is not the username. Addition 2026-11-24: all Mattermost functions in one service, the bridge in `services/bridge`, the registrar's move as an open step; built step by step, the pilot with one bridge bot | — |
 | ADR-017 | The token split attributes tokens by content, not by cause: a request's tokens go to task work, bus overhead or multi-agent coordination by what its context and output hold, never all to the bus because the bus started the turn | Decided 2026-11-26 with the issue on the token split (#139, its proposed defaults); built for Claude Code (the overhead measurement, RT-6.9 step 2, method 1) | #139 |
 
@@ -4878,10 +4878,10 @@ which each piece reads for itself.
         The `testrig` run and the lab check follow when the switch lands.
   13. **STATS and the shell clients on the NATS side.**
       - Moves: the STATS of the stats channel (`CB_MM_STATS_CHANNEL`) go
-        on NATS alone (RT-6.43), and `stats_report` and
-        `bin/mm-agent-stats.sh` read them there. `mm-agent-status`,
-        `-unread`, `-stats` and `-channels` ask the MCP server's NATS side
-        instead of Mattermost.
+        on NATS alone (RT-6.43). No agent reads them there: the console's
+        stats page replaces `stats_report` and `bin/mm-agent-stats.sh`
+        (decided below). `mm-agent-status`, `-unread`, `-stats` and
+        `-channels` ask the MCP server's NATS side instead of Mattermost.
       - Switch: STATS and shell clients over NATS. Way back: STATS posted
         to the stats channel again, which still holds the old ones; the
         shell clients read Mattermost with the registrar's bot again;
@@ -4891,12 +4891,21 @@ which each piece reads for itself.
         `GET /v1/stats-lines`. Reading STATS on NATS is not built: an
         agent's credential holds no consumer on `STATS`, and giving it one
         lets every agent read every agent's lines (RISK-22), so the report
-        still reads the stats channel; the owner decides on the right.
+        still reads the stats channel. The owner decided (2026-11-28,
+        #244): no reader for agents; the console's stats page (`/v1/stats`,
+        `/v1/agent-stats`) replaces the shell report. In a session without
+        a bot (#350, inert until the flip) `stats_report` and
+        `GET /v1/stats-lines` (410) read nothing and point to the console,
+        the shell script prints that and exits, and no part is posted to
+        the chat: the day parts and the last part go on NATS alone
+        (RT-6.43 step 7).
         `mm-agent-channels.sh` was not moved: it runs in the host's hooks
         before a server exists.
-      - Test: `stats_report` from NATS alone; the shell clients against
-        the MCP server with no Mattermost read. Lab: a day's STATS read
-        back, and the shell clients in the test home.
+      - Test: the shell clients against the MCP server with no
+        Mattermost read; a session without a bot makes no chat call for
+        `stats_report`, `GET /v1/stats-lines` or a part. Lab: a day's STATS
+        on the console's stats page, and the shell clients in the test
+        home.
   14. **Registration ends, all or nothing** (#151 step 5).
       - **Amended 2026-11-28: a cutover.** Decided by the owner on
         2026-11-28 16:46 (ask `7htqausiwbbxmjiqmte97f7oic`): the piece is
@@ -5281,6 +5290,9 @@ The console is the operators' view of the bus itself.
    and never the only way: it opens the same ask, and the thread stays one
    click away. The former Overview page, the bus map and the Graph view are
    gone (#283); their numbers live in the panel of the agents list (point 6).
+   The graph came back the same day as a strip beside the agents list, not
+   as a view of the menu (#353, the addition "the graph as a strip on the
+   Agents page" below).
 
    ```mermaid
    stateDiagram-v2
@@ -5495,8 +5507,12 @@ The console is the operators' view of the bus itself.
      tune with real numbers: groups up to about eight homes, beyond that a
      filter by home.
 
-7. **Graph (withdrawn by #283).** *The Graph view is gone with the new start
-   page and `GET /v1/graph` is removed from the console server; the text of
+7. **Graph (withdrawn by #283, partly back by #353).** *The Graph view is gone
+   with the new start page (#283). The owner partly reversed that on
+   2026-11-28 (14:34, a note on the Agents artboard of the design canvas):
+   the graph is back as a strip at the right edge of the Agents page, with
+   `GET /v1/graph` over the agents list's scope; what holds now is the
+   addition "the graph as a strip on the Agents page" below. The text of
    this point stays as the decision's history.* Nodes: people (the owners and trusted humans the roster
    names), channels (homes), agents. An agent node is an agent's name on
    NATS, which the login service derives from its owner's anchor (equal to
@@ -5611,7 +5627,7 @@ The console is the operators' view of the bus itself.
     | `GET /v1/me` | the logged-in operator: username, display name, groups | the browser session; the server's own login (point 4) |
     | `GET /v1/asks` | open asks, `for_me` and `may_answer` marked | the ask rows of `coordinator("tasks")` |
     | `GET /v1/groups?by=…&scope=…` | the agents list's groups with their counts and the panel's numbers (#283) | point 6; the scopes as the per-agent rows below |
-    | ~~`GET /v1/graph`~~ | withdrawn by #283: the endpoint is removed | point 7 (withdrawn) |
+    | `GET /v1/graph?scope=…` | the people, channels and agents of the list's scope, for the graph strip (#353; removed by #283, back in part) | point 6's scopes; point 7 in part |
     | `GET /v1/stats` | the reports, filtered | `stats_report` |
     | `GET /v1/threads/<post id>` | one thread from the server's memory, paged, when the detail opens | the bus's thread of that post |
     | `POST /v1/asks/<post id>/answer` | the operator's reaction or reply, published on NATS under that person's name; refused for a post that is no open ask | RT-6.11 step 3 |
@@ -5690,7 +5706,9 @@ The console is the operators' view of the bus itself.
       Charts and the graph's layout from open-source libraries rather than
       drawn by hand. The graph is React Flow (`@xyflow/react`, MIT; the
       owner's pick after a comparison of eight, #145), laid out by dagre
-      in fixed columns (you, asks, agents, channels): small, synchronous
+      in fixed columns (you, asks, agents, channels; dropped with the view
+      by #283, back for the graph strip of #353 in three columns, people,
+      agents, channels, and loaded only when the strip unfolds): small, synchronous
       and deterministic, which suits tens of nodes laid out again only
       when the set of nodes or edges changes; elkjs is a large
       asynchronous dependency for no gain at this size, and a force
@@ -6259,6 +6277,9 @@ asking agent. Without the operator's anchor nothing is "mine" and no ask is
 operator as owner; "Trusting me" those plus the others' agents that name the
 operator as trusted; "Everyone" all the operator may see. `GET /v1/graph` and with it
 point 7 (the graph) are withdrawn: the endpoint is removed from the server.
+*Partly reversed the same day (#353): the graph is back as a strip beside the
+list, with `GET /v1/graph` over the list's scope (the addition "the graph as a
+strip on the Agents page" below).*
 Still open, the owner's decision: who sees which homes (today every logged-in
 person sees every card with task and branch) and the cost in money beside
 tokens (no agent reports it); the console builds without both.
@@ -6503,6 +6524,42 @@ this gives up: the record is the coordinator's word (RISK-22); the bridge's chec
 the claims' and does not yet apply the owner and standing rule the sessions use
 (RT-6.44 step 9's decided limit), so a foreign owner's first claim can write a
 home's record as it can write its header line.
+
+**Addition, 2026-11-28: the graph as a strip on the Agents page** (issue
+#353; the owner's note of 14:34 on the Agents artboard of the design canvas,
+which partly reverses the removal of the graph by #283). The graph is no view
+of the menu again; it is a narrow strip without a label at the right edge of
+the Agents page, one icon button on it (named for screen readers "Unfold the
+graph"), folded at the start. A click unfolds the graph from the right, 400
+to 460 px wide: the people, channels and agents of the list beside it, with
+the list's scope (Mine, Trusting me, Everyone) and its search. A click on an
+agent opens the same detail drawer as the list, which lies over the graph.
+The drawing libraries (React Flow and dagre, point 14) are a chunk of their
+own, imported the first time the strip unfolds, never at the page's load;
+whether the strip is open is remembered per person in the browser, like the
+panel "At a glance". **The server filters by the scope**:
+`GET /v1/graph?scope=mine|trusting|everyone` ("mine" without it, another
+value a 400) takes the scope by the same rule as `GET /v1/groups` (one
+function for both, from the login's own record's anchor) and answers only
+the agents of that scope, the people who own them and the channels they are
+members of; edges go from each agent to its owner (`trusts`), its home
+(`coordinates`) and each guest channel (`guest`), and the operator's own
+person node is marked `you` (point 7). A person or channel without an agent
+of the scope is left out, so the graph names no more of another owner's
+agents than the list does (RT-6.43 step 12). Unlike point 7, a person's node
+id is opaque, a keyed hash of the anchor whose key lives only in the server
+process, and labelled with the name the cards show: the graph hands out no
+owner's anchor the list does not. Every id carries its kind (`agent:`,
+`channel:`, `person:`), so a channel named like an agent is no other node.
+The browser draws only the three edge kinds it knows, and reads the graph
+again when the list's scope fills, as it does once the login's own record
+brings the operator's anchor. The browser applies the list's
+search and drops the people and channels left without an agent. Not back
+from point 7: asks as nodes, edges to the trusted humans and between agents
+(coordinates, tasks, mandates) and the cut at depth two. What this gives up:
+in "Everyone" the graph shows every owner's agents with their owners and
+channels, as the list does; who sees which homes is still the owner's open
+decision (the addition "Agents is the start page" above).
 
 ## ADR-016: The bus without a chat as its source
 

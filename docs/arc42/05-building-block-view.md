@@ -96,7 +96,7 @@ where they came from (`trusted_source`), `human_id`, `humans_among`, `bot_descri
 `direct_channel_with_bot`, which refuses a person, and `dm_partner`, the other
 account of a DM by the chat's own rule); membership, status and
 presence (`member_channels`, `view_channel`, `channel_users`, `is_member`, `presences`, `set_presence`,
-`set_custom_status`, `clear_custom_status`); a home's signed records (`ask_mode_record`, `mandate_record`, `debug_record`); posting (`post`, `post_sync`,
+`set_custom_status`, `clear_custom_status`); a home's signed records (`ask_mode_record`, `mandate_record`, `debug_record`; from the bridge's address with `CB_RECORDS_URL` set, plan B gate 6, else the registrar's, never with a token); posting (`post`, `post_sync`,
 `post_by_name_sync`, `upload_file`); reading (`thread`, `channel_posts`, newest first as stored,
 `list_recent`, oldest first with links read, `posts_after`, `with_links`, which
 reads the links of a post from `channel_posts` or `posts_after` as the bus reads
