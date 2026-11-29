@@ -1077,8 +1077,7 @@ async def session_start(
     When this session already has a bot (taken over after `claude --continue`),
     returns that one with reused=true instead of registering another. Bots of
     sessions that ended over CB_SESSION_KEEP_SEC (24 h) ago are unregistered
-    first (reaped_stale_bots). Inside a corral sandbox it decides as anywhere (no bot when
-    every channel and piece runs over NATS) and refuses only the registration (RT-6.18).
+    first (reaped_stale_bots). In a corral sandbox no registration (RT-6.18).
     """
     marker = corral_sandbox()
     for _ in range(110):  # the workspace first: its kept bot (RT-6.10 step 7)
