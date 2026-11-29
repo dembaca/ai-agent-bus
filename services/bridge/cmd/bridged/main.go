@@ -251,7 +251,7 @@ func run(log *slog.Logger) error {
 		MM: client, NATS: inbound.Confirmed{NC: nc}, Store: kv, Seen: seen, Anchors: accounts, Events: ws.Events(), Up: ws.Up}
 	// In a home with plan B piece 4 on, a person's post binds by the proof of
 	// the account's binding, which only a system admin's token can compare
-	// (auth_service, auth_data; RT-6.42 step 3, #266): the admin bot's. Without
+	// (auth_service, auth_data; RT-6.42 step 3, #266): the admin account's. Without
 	// it, every person of such a home goes out under "-" (one warning when the
 	// bridge first meets one); with piece 4 off, the record alone binds. The
 	// signal names pieces 6 and 7 while each is on (RT-6.11 step 7, RT-6.42 step 13).
