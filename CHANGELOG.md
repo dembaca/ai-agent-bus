@@ -8,7 +8,6 @@ before 0.5.0 are described in the git history.
 Needs: every channel on nats with every piece on, bridge and login service on this release, new names set.
 Needs: login service and console server on this release before the agents, with the notices rights of the example config.
 Needs: bridge user with the crown and attest consumer rights of the example config, wherever its commands listener is set.
-Needs: login service jetstream user with the goals stream rights before its start, bridge user with its goals subject.
 Needs: bridge on this release before the files switch goes on in a home, or file posts are refused.
 Needs: corral hosts without the bus entries under prestart and postend, every bus setting granted.
 
@@ -61,12 +60,6 @@ Rollout, in this order (the lab first, the cutover checklist's steps c and d):
    the bridge user has the consumer create rights on `bridge_crown` (in the example
    config since #279) and `bridge_attest` (#400) wherever `CB_BRIDGE_COMMANDS_LISTEN_ADDR` is set, since its
    signed crown records read through it (#389; `services/auth/nats-server.example.conf`).
-   For the goal record (#364) the login service's JetStream user gets
-   `$JS.API.STREAM.CREATE.GOALS`, `$JS.API.STREAM.INFO.GOALS`, `$JS.API.CONSUMER.*.GOALS`
-   and `$JS.API.CONSUMER.*.GOALS.>` before it starts (without them its start stops with
-   an error that names them), and the bridge user `goals.<HOME>.v1` for every home it
-   serves; the bridge now reads the crown claims through `bridge_crown` at every start,
-   so its user holds that right also where no commands listener is set.
    A server that limits connections per user or account allows the login service one
    more: it now opens a third connection, `authd-notices` (#386). Then a reload.
 2. **The login service and the console server together, before any agent**, their
