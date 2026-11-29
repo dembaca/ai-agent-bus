@@ -443,6 +443,15 @@ class Console:
             view = self._view(self._session_token(headers))
             return httpd.Response.json(view.graph(query.get("scope", "mine")),
                                        headers=API_HEADERS)
+        if path == "/v1/goals":
+            if self._operator(headers) is None:
+                return _unauthorized()
+            # #326, RT-6.43 step 13: the goal records of the homes this login may see, as
+            # its own goals consumer delivers them; read-only, nothing computed here
+            view = self._view(self._session_token(headers))
+            return httpd.Response.json(
+                view.goals(query.get("by", "home"), query.get("scope", "mine")),
+                headers=API_HEADERS)
         if path == "/metrics":
             # #158: who may scrape — the operator that is logged in, the same
             # right /v1/* needs; no anonymous scrape, no token of its own and no

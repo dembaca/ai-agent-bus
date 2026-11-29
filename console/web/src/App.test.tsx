@@ -12,7 +12,9 @@ describe("the shell", () => {
     expect(html).toContain('aria-label="Views"')
     expect(html).toMatch(/aria-current="page"><span class="topbar__label"><span>Agents<\/span>/)
     expect(html.indexOf(">Agents<")).toBeLessThan(html.indexOf(">Asks<"))
-    expect(html.indexOf(">Asks<")).toBeLessThan(html.indexOf(">Stats<"))
+    // #326: Progress between Asks and Stats
+    expect(html.indexOf(">Asks<")).toBeLessThan(html.indexOf(">Progress<"))
+    expect(html.indexOf(">Progress<")).toBeLessThan(html.indexOf(">Stats<"))
     // the Overview and the Graph are no views of the menu, the brand leads to Agents
     const menu = html.slice(html.indexOf('aria-label="Views"'), html.indexOf("</nav>"))
     for (const gone of ["Overview", "Graph", "Reports", "Bus map"]) expect(menu).not.toContain(gone)

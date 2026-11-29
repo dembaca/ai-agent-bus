@@ -7,6 +7,21 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **The console's Progress page** (#326, RT-6.43 step 13, ADR-015 point 10). A fourth
+  view between Asks and Stats shows the goals of the homes the operator may see, as
+  their coordinators estimate them: one card per goal with the chips "n steps wait on
+  you" and "stale" (older than two hours), the estimated end, the percent bar, who
+  estimated it and when, the start, the time so far and the pace, the steps as boxes in
+  their state's colour as wide as their weight, a click on a step for its name, state,
+  who and links, and a small trend with one line on how the end moved; Group by Home,
+  Repo, Owner or None and the agents list's scope; a card folds on a click on its head,
+  remembered per person; done and dropped goals in a folded list at the bottom.
+  `GET /v1/goals` reads the goal records (the bridge's, stream `GOALS`, the record of
+  #364) through the login's own goals consumer, decodes them strictly, shows only homes
+  this login's presence consumer delivers and computes no percent: without an estimate
+  it says n/a, never 0. The login service makes no goals consumer for a person yet, so
+  until it does the page is empty and says why.
+
 - **Gate 9 of the cutover checklist: the audit test of zero Mattermost calls**
   (#244, ADR-014 "every piece alike"). `mcp/tests/test_planb_gate9_audit.py` builds
   the fully switched session of the cutover - a real nats-server whose presence

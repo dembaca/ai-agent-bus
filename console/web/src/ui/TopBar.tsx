@@ -4,20 +4,21 @@ import { toggleLabel, type Theme } from "../theme"
 import { Logo, MoonIcon, SunIcon } from "./icons"
 import "./TopBar.css"
 
-export type View = "agents" | "asks" | "stats"
+export type View = "agents" | "asks" | "progress" | "stats"
 
 export const VIEW_LABEL: Record<View, string> = {
   agents: "Agents",
   asks: "Asks",
+  progress: "Progress",
   stats: "Stats",
 }
 
-// #283: three views, the agents list is the start page
-const NAV: readonly View[] = ["agents", "asks", "stats"]
+// #283: the agents list is the start page; #326: Progress between Asks and Stats
+const NAV: readonly View[] = ["agents", "asks", "progress", "stats"]
 
 /** The top bar (the agreed design, 2026-11-25; #283): the Choirbus logo and
- * wordmark, which leads to the agents list, the three views Agents (the start page),
- * Asks and Stats, with the number of open asks
+ * wordmark, which leads to the agents list, the four views Agents (the start page),
+ * Asks, Progress (#326) and Stats, with the number of open asks
  * beside Asks (orange when one is the operator's), the flock stream's state
  * (one state for the whole console), the theme toggle, and the logged-in
  * operator with the logout. The console is read-only. */

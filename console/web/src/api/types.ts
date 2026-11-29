@@ -418,6 +418,79 @@ export interface AgentStatsRow {
   tools24h: number | null
 }
 
+/** How the Progress page groups its goals (#326): as the agents list, without status. */
+export type GoalBy = "home" | "repo" | "owner" | "none"
+
+/** A goal's state, as its record states it (the goal record of #364). */
+export type GoalState = "proposed" | "active" | "done" | "dropped"
+
+/** A step's five states, named neutrally (#326). */
+export type StepState = "open" | "in-progress" | "in-check" | "waits-human" | "done"
+export const STEP_STATES: readonly StepState[] = ["done", "in-check", "in-progress", "waits-human", "open"]
+
+/** One step of a goal: its name, state, weight (1 to 10, how wide it is drawn), who works on
+ * it (null when the record names nobody) and its links (https only). A step is no ticket. */
+export interface GoalStep {
+  name: string
+  state: StepState
+  weight: number
+  who: string | null
+  links: string[]
+}
+
+/** The coordinator's estimate, never a measurement: who estimated it and when (ms). */
+export interface GoalEstimate {
+  percent: number
+  /** The estimated end, `YYYY-MM-DD`; null when the record names none. */
+  end: string | null
+  by: string
+  byName: string
+  at: number
+}
+
+/** One update of a goal, from the record's history: null where that update had no estimate. */
+export interface GoalPoint { at: number; percent: number | null; end: string | null }
+
+/** One goal of a home (`GET /v1/goals`, #326, RT-6.43 step 13), as its newest record states it. */
+export interface Goal {
+  /** `<home>/<id>`: unique over the homes. */
+  key: string
+  id: string
+  home: string
+  repo: string | null
+  /** The owner of the agent that wrote the record, as attested; null when unknown. */
+  owner: string | null
+  title: string
+  state: GoalState
+  start: string | null
+  /** null: no estimate, shown as n/a — never 0. */
+  estimate: GoalEstimate | null
+  writtenBy: string
+  writtenByName: string
+  writtenAt: number
+  /** The estimate (else the record) is older than two hours. */
+  stale: boolean
+  /** Steps waiting on a human named as the operator; null without the operator's anchor. */
+  waitsOnYou: number | null
+  steps: GoalStep[]
+  trend: GoalPoint[]
+  /** Steps the records state as done since `since` (a day back, else the oldest record). */
+  pace: { steps: number; since: number } | null
+}
+
+export interface GoalGroup { key: string; label: string; goals: Goal[] }
+
+/** `GET /v1/goals?by=&scope=`: the goals of the homes in view, grouped by the server; the done
+ * and dropped ones apart. `reading.reason` says why there is nothing (no goals consumer yet). */
+export interface GoalsAnswer {
+  by: GoalBy
+  scope: Scope
+  counts: Record<Scope, number>
+  groups: GoalGroup[]
+  finished: Goal[]
+  reading: { records: number; refused: number; reason: string | null }
+}
+
 /** The whole API the app needs (ADR-015 point 10). */
 export interface ConsoleApi {
   /** `GET /v1/me`: the logged-in operator. */
@@ -435,6 +508,8 @@ export interface ConsoleApi {
   groups(by: GroupBy, scope: Scope): Promise<GroupsAnswer>
   /** `GET /v1/graph`: the graph beside the list, over the same scope (#353). */
   graph(scope: Scope): Promise<GraphData>
+  /** `GET /v1/goals`: the Progress page's goals, as the coordinators estimate them (#326). */
+  goals(by: GoalBy, scope: Scope): Promise<GoalsAnswer>
   stats(range: RangeKey): Promise<Report[]>
   agentStats(): Promise<AgentStatsRow[]>
   thread(rootId: string, next?: string | null): Promise<ThreadPage>

@@ -10,9 +10,10 @@
 import type {
   Activity, ActivityBar,
   AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
-  Group, GroupBy, GroupNumbers,
+  GoalBy, GoalsAnswer, Group, GroupBy, GroupNumbers,
   GroupsAnswer, Operator, Post, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
 } from "./types"
+import { mockGoals } from "./mockGoals"
 
 const now = () => Date.now()
 const minute = 60_000
@@ -599,6 +600,9 @@ export function mockApi(): ConsoleApi {
     },
     async graph(scope: Scope): Promise<GraphData> {
       return mockGraph(cardsNow, scope)
+    },
+    async goals(by: GoalBy, scope: Scope): Promise<GoalsAnswer> {
+      return mockGoals(by, scope)
     },
     async stats(range: RangeKey): Promise<Report[]> {
       return stats(range)

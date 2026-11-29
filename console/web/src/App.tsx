@@ -15,14 +15,15 @@ import { loadReads, saveReads, type Reads } from "./reads"
 import { Glance } from "./ui/Glance"
 import { GraphStrip, graphPatch, listedMark } from "./ui/GraphStrip"
 import { Stats } from "./ui/Stats"
+import { Progress } from "./ui/Progress"
 import { isOpen, statsByAgent } from "./ui/agents"
 import { agentOf, asPlace, loadedPlace, neighbour, pushPlace, replacePlace, type Place } from "./nav"
 import { DEFAULT_PREFS, loadPrefs, savePrefs, type Prefs } from "./prefs"
 import { useTheme } from "./theme"
 
 /** The whole console (the agreed design, 2026-11-25; #283): a top bar with the
- * three views Agents (the start page, with the graph strip at its right edge,
- * #353), Asks and Stats, one live flock, the asks,
+ * four views Agents (the start page, with the graph strip at its right edge,
+ * #353), Asks, Progress (#326) and Stats, one live flock, the asks,
  * the chosen view, an agent's or an ask's detail as a drawer from the right
  * (not modal, the open agent in the address), and the footer
  * with the console's build (#182). Read-only (ADR-015 stage 1): nothing here
@@ -373,6 +374,7 @@ export function App({ api }: { api: ConsoleApi }) {
             {view === "asks" && <Notices notices={notices} />}
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}
               onThread={(row) => setThreadAsk(row.id)} />}
+            {view === "progress" && <Progress api={api} prefs={prefs} onPrefs={setPrefs} onFail={fail} />}
             {view === "stats" && <Stats api={api} onFail={fail} range={prefs.range} onRange={(range) => setPrefs({ range })} />}
           </div>
         </div>

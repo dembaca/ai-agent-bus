@@ -133,7 +133,8 @@ async def test_the_reader_subscribes_by_the_login_and_learns_its_name() -> None:
         login = r.public_key.lower()
         assert len(login) == 56
         assert set(dialer.conns[0].subs) == {
-            f"deliver.person.{login}.presence", f"deliver.person.{login}.stats"}
+            f"deliver.person.{login}.presence", f"deliver.person.{login}.stats",
+            f"deliver.person.{login}.goals"}  # #326: the goals consumer's, by the login alone too
         assert r.record_subject == f"presence.person.{login}.v1"
         assert r.name is None and view.bus()["name"] is None
         cb = dialer.conns[0].subs[r.deliver_presence]

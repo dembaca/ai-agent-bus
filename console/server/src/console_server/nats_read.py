@@ -50,7 +50,7 @@ from nats.aio.client import Client as NatsClient
 
 from mattermost_ai_agent_bus.natsbus import connect_reason, parse_ack
 
-from . import config, groups
+from . import config, goals, groups
 from .auth import Refused, Tokens
 from .fleet import Fleet
 from .stats_view import StatsBook
@@ -204,6 +204,8 @@ class View:
                            count=lambda: self.count("fleet_record_refused"))
         self.stats = StatsBook(stats_subject=stats_subject,
                                count=lambda: self.count("stats_line_refused"))
+        # the goal records of the homes in view (#326, RT-6.43 step 13)
+        self.goal_book = goals.GoalBook()
         self.wakes: set[asyncio.Event] = set()
         self.reader: PersonReader | None = None
         self.stats_lines = 0          # STATS deliveries read; the book keeps the valid ones
@@ -262,6 +264,25 @@ class View:
                                       self.fleet.own_or_trusted(anchor))
         return self.fleet.graph(anchor, allowed)
 
+    def goals(self, by: str, scope: str) -> dict[str, Any]:
+        """`/v1/goals` (#326, RT-6.43 step 13): the goal records of the homes this login may
+        see — the channels its presence consumer delivers (Fleet.channels), the login
+        service's rule for the person — over the homes of the agents list's scopes
+        (groups.scope_agents): "mine" the homes of the operator's own agents, "trusting"
+        those of the agents that name it, "everyone" every home in view."""
+        anchor = self.anchor()
+        own, trusted = self.fleet.own(anchor), self.fleet.own_or_trusted(anchor)
+        scope_homes: dict[str, set[str] | None] = {}
+        for s in groups.SCOPES:
+            allowed = groups.scope_agents(s, own, trusted)
+            scope_homes[s] = (None if allowed is None
+                              else {h for a in allowed if (h := self.fleet.home_of(a))})
+        owners = {c["name"]: c["for"] for c in self.fleet.cards(anchor)}
+        return goals.answer(self.goal_book, visible=set(self.fleet.channels()),
+                            scope_homes=scope_homes, by=by, scope=scope, anchor=anchor,
+                            owners=owners, name=self.fleet.shown_name,
+                            now=self.fleet.server_now)
+
     def bus(self) -> dict[str, Any]:
         """What the browser sees of this session's reading (``/v1/me``)."""
         r = self.reader
@@ -302,6 +323,9 @@ class PersonReader:
         base = f"deliver.{PERSON}.{self.login}"
         self.deliver_presence = f"{base}.presence"
         self.deliver_stats = f"{base}.stats"
+        # #326: the login's goals consumer, once the login service makes one; the
+        # person's subscribe right deliver.person.<login>.> covers it already
+        self.deliver_goals = f"{base}.goals"
         self.record_subject = f"{settings.presence_subject}.{PERSON}.{self.login}.v1"
         self.name: str | None = None            # from the login's own record
         self.anchor: str | None = None
@@ -314,6 +338,7 @@ class PersonReader:
         self._stopped = False
         self._presence = Dedupe()
         self._stats = Dedupe()
+        self._goals = Dedupe()
         self._started = time.time()
 
     # --- the seam: one connection with this login's key -------------------------
@@ -553,6 +578,13 @@ class PersonReader:
                 view.stats.on_delivery(msg.subject, msg.data, msg.reply,
                                        settings.stats_stream, consumer)
 
+        async def goal_records(msg: Any) -> None:
+            consumer = self._goals.take(msg.reply)
+            # decoded strictly; a record outside the bridge's bounds is dropped (#326)
+            if consumer:
+                view.goal_book.on_delivery(msg.subject, msg.data, msg.reply, consumer)
+
         await nc.subscribe(self.deliver_presence, cb=presence)
         await nc.subscribe(self.deliver_stats, cb=stats)
+        await nc.subscribe(self.deliver_goals, cb=goal_records)
         await nc.flush()

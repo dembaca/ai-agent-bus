@@ -299,6 +299,34 @@ def test_the_groups_the_fixture_states(fleet_scenario) -> None:
     assert got == FIXTURE["groups"]
 
 
+def goals_of(fleet) -> dict:
+    """`/v1/goals?by=home&scope=mine` for the card's own agent, as its home's goal record (the
+    record of #364, as the bridge stores it) reaches the login's goals consumer."""
+    from console_server.nats_read import View
+    v = View("presence")
+    v.fleet = fleet
+    record = {"v": 1, "home": "dev", "by": FIXTURE["card"]["name"], "at": "2025-11-24T10:38:00Z",
+              "goals": [{"id": "plan-b", "title": "Plan B in the lab", "repo": "dembaca/ai-agent-bus",
+                         "state": "active", "start": "2025-11-20",
+                         "estimate": {"percent": 64, "end": "2025-12-02"},
+                         "steps": [{"name": "gate 3", "state": "done"},
+                                   {"name": "gate 9", "state": "waits-human", "weight": 2,
+                                    "who": "dembaca",
+                                    "links": ["https://github.com/dembaca/ai-agent-bus/pull/329"]}]}]}
+    consumer = "person-dembaca_u" + "a" * 55 + "_goals"
+    assert v.goal_book.on_delivery(
+        "goals.dev.v1", json.dumps(record).encode(),
+        f"$JS.ACK.GOALS.{consumer}.1.1.1.{int(1763980680 * 1e9)}.0", consumer)
+    v.anchor = lambda: "dembaca"  # type: ignore[method-assign]
+    return v.goals("home", "mine")
+
+
+def test_the_goals_the_fixture_states(fleet_scenario) -> None:
+    """#326, RT-6.43 step 13: `/v1/goals` grouped and counted on the server, the record's own
+    estimate with who estimated it and when; the app's types take the keys as they are."""
+    assert goals_of(fleet_scenario) == FIXTURE["goals"]
+
+
 def test_the_graph_the_fixture_states(fleet_scenario) -> None:
     """#353: `/v1/graph?scope=mine` for the operator's own agent: its owner's node marked
     as the operator's from the anchor, its home and its guest channel, the keys the
