@@ -44,11 +44,6 @@ MM_COPY, MM_REPLY = "c" * 26, "r" * 26
 # What a fully switched session still reaches today, each with the gate that removes it
 # (test_planb_gate9_audit.KNOWN): the rows here may reach these and nothing else.
 OPEN = frozenset(m for _, methods in KNOWN.values() for m in methods)
-# Found here, listed by no gate: handing an event over clears Mattermost's unread display
-# of its channel (websocket_inbox.WebSocketInbox.view, cosmetic, its failure logged). Gate
-# 9's wait_for_events row hands over no event, so it does not reach this call. Issue #397:
-# this allowance goes when that is fixed.
-VIEW = "view_channel"
 
 
 async def _records(rig: Any, name: str) -> None:
@@ -75,7 +70,7 @@ def _session(rig: Any, monkeypatch: pytest.MonkeyPatch, who: str = "alice") -> A
     async def before(name: str) -> None:
         await _records(rig, name)
     return switched(rig, monkeypatch, who=who, owner=OWNERS[who], before_start=before,
-                    filters=("presence.attest.*.v1", "presence.account.mattermost.*.v1"))
+                    filters=("presence.account.mattermost.*.v1",))  # the attestations are in the specs since #399
 
 
 @pytest.fixture
@@ -273,7 +268,7 @@ async def test_an_ask_over_nats_is_answered_by_a_trusted_persons_reply_and_react
     replies = [i for i in items if i.get("kind") != "reaction"]
     assert replies and replies[0]["from_trusted_human"] and replies[0]["post"]["root_id"] == ask, replies
     assert replies[0]["post"]["message"] == "go"
-    _clean(flip, VIEW)
+    _clean(flip)
 
 
 async def test_an_answer_from_a_person_outside_the_trusted_list_approves_nothing(
@@ -314,7 +309,7 @@ async def test_an_answer_from_a_person_outside_the_trusted_list_approves_nothing
                                 "ref": got[1]})
     (ok,) = [i for i in items if i.get("kind") == "reaction"]
     assert ok["ask"] == ask and ok["answer"] == "yes" and ok["from_trusted_human"] and not ok.get("not_approver")
-    _clean(flip, VIEW)
+    _clean(flip)
 
 
 # --- the inbox --------------------------------------------------------------------------------------
@@ -336,7 +331,7 @@ async def test_the_inbox_gets_a_mention_and_a_dm_over_nats(flip: Any, rig: Any) 
     assert {"mention", "dm"} <= set(kinds), items
     assert "please look" in kinds["mention"]["post"]["message"] and "in private" in kinds["dm"]["post"]["message"]
     assert not kinds["mention"].get("foreign") and kinds["dm"]["post"]["author"] == bob.name
-    _clean(flip, VIEW)
+    _clean(flip)
 
 
 # --- RT-6.2 step 9: a restart takes the state over -------------------------------------------------
@@ -377,7 +372,7 @@ async def test_a_restart_without_a_bot_takes_the_read_mark_and_the_open_asks_to_
         read = session_file.state_dir() / f"read-{first}.env"
         await until(lambda: read.is_file(), what="the read mark")
         mark = read.read_text()
-        _clean(a, VIEW)
+        _clean(a)
     _restart()
     async with _session(rig, monkeypatch, who="alice2") as b:
         assert await identity.self_key(b.client) == second != first
