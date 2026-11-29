@@ -7,6 +7,24 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **Gate 9 of the cutover checklist: the audit test of zero Mattermost calls**
+  (#244, ADR-014 "every piece alike"). `mcp/tests/test_planb_gate9_audit.py` builds
+  the fully switched session of the cutover - a real nats-server whose presence
+  records carry every plan B piece for the home, the guest channel and the lobby,
+  the bridge's signal, and the real MattermostAdapter with its transport refused:
+  any method that would leave the process records the attempt and raises what the
+  token-less adapter raises, with wire guards on httpx and the WebSocket so paths
+  that bypass the adapter cannot pass unheard - and runs every MCP tool, every
+  hook API route and every token-free shell client of `bin/` against it (the shell
+  clients in their own processes against a recording chat server). Every row is
+  green, or asserts the exact calls it still reaches today, each naming the gate
+  or piece that removes them: a landing gate fails exactly its rows, a new site
+  fails its row at once, and the positive checks run in every row. Guard tests
+  keep the rows in step with the tools, routes and clients. On main 533edb94 the
+  open rows are gate 3's unseen file id and gate 6's pinned-post and home-id
+  resolutions; #342's served hook API and NATS BYE took the piece 14c-2b and gate 4
+  rows off, #350's pointer to the console's stats page the gate 7 rows.
+
 - **The console's graph as a strip on the Agents page** (#353, RT-6.43 step 12, ADR-015;
   the owner's design note of 2026-11-28, which partly reverses the graph's removal by
   #283). A narrow strip without a label at the page's right edge, one icon button, folded
