@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -240,7 +241,7 @@ async def test_without_a_bot_mattermost_calls_fail_with_the_reason() -> None:
 
 async def test_with_a_bot_the_old_error_is_unchanged() -> None:
     adapter = MattermostAdapter(base_url="https://mm.example")
-    with pytest.raises(RuntimeError, match=r"bot token required \(session_start or CB_MM_BOT_TOKEN\)"):
+    with pytest.raises(RuntimeError, match=r"bot token required \(outside a corral sandbox: session_start or CB_MM_BOT_TOKEN\)"):
         adapter._auth_headers()
 
 
@@ -325,7 +326,7 @@ async def test_in_a_corral_sandbox_session_start_never_registers(
 
 @pytest.mark.parametrize("off", [None, 9])
 async def test_in_a_corral_sandbox_the_server_decides_at_its_start(
-        mcp: Any, monkeypatch: pytest.MonkeyPatch, off: int | None) -> None:
+        mcp: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, off: int | None) -> None:
     """RT-6.18 step 13, plan B piece 14d: nobody calls session_start for a corral session, so the
     server's start (`_nats_start`) decides. With every channel and piece on the session holds no
     bot; with a piece off it holds none of that decision and registers nothing from inside. No
@@ -341,9 +342,39 @@ async def test_in_a_corral_sandbox_the_server_decides_at_its_start(
         return None
 
     monkeypatch.setattr(compose, "start_nats", started)
-    await server._nats_start()
+    with caplog.at_level(logging.INFO):
+        await server._nats_start()
     assert nobot.held() is (off is None)
     assert inner.registrar.calls == []
+    # with a piece off the start decided too, and found a bot needed (none registered from inside)
+    assert ("no-bot decision at the server's start: a bot is needed" in caplog.text) is (off is not None)
+
+
+async def test_outside_a_sandbox_the_server_decides_at_its_start_too(
+        mcp: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.18 step 13: a plain session (no corral) with every channel and piece on is decided at
+    the server's start as well; no registrar call, and session_start then keeps the decision."""
+    port, inner, _ = _port()
+    mcp(port)
+
+    async def started(_client: object) -> None:
+        return None
+
+    monkeypatch.setattr(compose, "start_nats", started)
+    await server._nats_start()
+    assert nobot.held() and inner.registrar.calls == []
+    out = json.loads(await server.session_start("x"))
+    assert out["registered"] is False and "no_bot" in out and inner.registrar.calls == []
+
+
+async def test_a_bot_registered_while_deciding_is_not_held(mcp: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The race of the two decide calls (the server's start and session_start): a bot that came
+    while one polled is never declared absent, so bus_info never says no_bot beside a bot."""
+    port, _, _ = _port()
+    mcp(port)
+    monkeypatch.setattr(nobot, "has_bot", lambda _client: True)
+    why = await nobot.decide(server._client)
+    assert why == "a Mattermost bot was registered meanwhile" and not nobot.held()
 
 
 async def test_session_start_registers_when_the_records_are_not_read(mcp: Any) -> None:

@@ -136,6 +136,13 @@ async def decide(client: Any, timeout: float | None = None) -> str:
         except Exception as exc:  # noqa: BLE001 — in doubt a bot, as before
             why = f"the decision failed ({type(exc).__name__})"
         if not why:
+            # Checked again right before hold, with no await between: while this call polled,
+            # session_start may have registered a bot or a second decide (the server's start and
+            # session_start both run one) may have held already.
+            if _held:
+                return ""
+            if has_bot(client):
+                return "a Mattermost bot was registered meanwhile"
             hold(client)
             return ""
         if why != port.NOT_READ or loop.time() >= end:

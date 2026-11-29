@@ -151,7 +151,7 @@ class AuditChat(MattermostAdapter):
                 self.attempts.append(name)
                 raise RuntimeError(
                     self.no_bot
-                    or "bot token required (session_start or CB_MM_BOT_TOKEN)"
+                    or "bot token required (outside a corral sandbox: session_start or CB_MM_BOT_TOKEN)"
                 )
         else:
 
@@ -159,7 +159,7 @@ class AuditChat(MattermostAdapter):
                 self.attempts.append(name)
                 raise RuntimeError(
                     self.no_bot
-                    or "bot token required (session_start or CB_MM_BOT_TOKEN)"
+                    or "bot token required (outside a corral sandbox: session_start or CB_MM_BOT_TOKEN)"
                 )
 
         fn.__name__ = name
