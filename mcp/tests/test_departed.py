@@ -378,13 +378,14 @@ async def test_not_here_takes_a_live_lease_and_no_membership():
 
 @pytest.mark.asyncio
 async def test_an_outgoing_task_names_who_is_not_reachable(bus):
-    got = await departed.unreachable(
+    got, unknown = await departed.unreachable(
         bus.client, "TASK for @agent-old, @agent-idle, @agent-w, @agent-far, @agent-nobody, @agent-me, @dembaca",
         "agent-me", PROJ)
     assert got[0].startswith("agent-old (gone since ") and "BYE" in got[0]
     assert got[1:] == ["agent-idle (idle, until its human resumes)",
-                       "agent-far (live in ~bgl-infra, not in this channel)",
-                       "agent-nobody (not in this channel, no agent of this bus by that name that I can see)"]
+                       "agent-far (live in ~bgl-infra, not in this channel)"]
+    # #402: a name no agent has is no unreachable agent, but an unknown name
+    assert unknown == ["agent-nobody (no agent of this bus by that name that I can see)"]
 
 
 @pytest.mark.asyncio
@@ -392,7 +393,7 @@ async def test_an_outgoing_task_names_a_silent_agent(bus):
     """RT-6.14 step 10, RT-6.6 step 1: a 💤 whose text says `silent` has a
     session that shows no sign of life (ADR-007 amendment step 1)."""
     bus.users[IDLE]["props"] = _status("zzz", 10, "silent · no sign since 14:05Z · ~proj")
-    got = await departed.unreachable(bus.client, "TASK for @agent-idle", "agent-me", PROJ)
+    got = (await departed.unreachable(bus.client, "TASK for @agent-idle", "agent-me", PROJ))[0]
     assert got == ["agent-idle (silent, its session shows no sign of life)"]
 
 
@@ -401,10 +402,10 @@ async def test_an_offline_agent_and_one_with_no_mention_or_only_reachable_ones(b
     async def offline(ids):
         return {i: ("offline" if i == WORKER else "online") for i in ids}
     monkeypatch.setattr(bus.client, "presences", offline)
-    assert await departed.unreachable(bus.client, "TASK @agent-w", "agent-me", PROJ) == ["agent-w (offline)"]
+    assert (await departed.unreachable(bus.client, "TASK @agent-w", "agent-me", PROJ))[0] == ["agent-w (offline)"]
     monkeypatch.undo()
-    assert await departed.unreachable(bus.client, "TASK for nobody", "agent-me", PROJ) == []
-    assert await departed.unreachable(bus.client, "TASK @agent-w", "agent-me", PROJ) == []
+    assert (await departed.unreachable(bus.client, "TASK for nobody", "agent-me", PROJ))[0] == []
+    assert (await departed.unreachable(bus.client, "TASK @agent-w", "agent-me", PROJ))[0] == []
 
 
 @pytest.mark.asyncio
@@ -413,7 +414,7 @@ async def test_unreadable_agents_give_no_warning(bus):
     async def broken(channel_id):
         raise RuntimeError("down")
     bus.client.channel_users = broken
-    assert await departed.unreachable(bus.client, "TASK @agent-old", "agent-me", PROJ) == []
+    assert (await departed.unreachable(bus.client, "TASK @agent-old", "agent-me", PROJ))[0] == []
 
 
 @pytest.fixture
@@ -476,9 +477,9 @@ async def test_a_channel_that_is_not_the_home_decides_by_its_own_roster(bus):
     async def member(channel_id, user_id):
         return channel_id != GUEST
     bus.client.is_member = member
-    got = await departed.unreachable(bus.client, "TASK @agent-w @agent-idle", "agent-me", GUEST)
+    got = (await departed.unreachable(bus.client, "TASK @agent-w @agent-idle", "agent-me", GUEST))[0]
     assert got == ["agent-idle (live in another channel, not in this channel)"]
-    assert await departed.unreachable(bus.client, "TASK @agent-w @agent-idle", "agent-me", PROJ) == [
+    assert (await departed.unreachable(bus.client, "TASK @agent-w @agent-idle", "agent-me", PROJ))[0] == [
         "agent-idle (idle, until its human resumes)"]
 
 
@@ -494,7 +495,7 @@ async def test_a_member_beyond_the_first_page_of_a_big_channel_is_reachable(bus)
     async def member(channel_id, user_id):
         return True
     bus.client.is_member = member
-    assert await departed.unreachable(bus.client, "TASK @agent-w", "agent-me", PROJ) == []
+    assert (await departed.unreachable(bus.client, "TASK @agent-w", "agent-me", PROJ))[0] == []
 
 
 class NatsStub:

@@ -491,6 +491,27 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **A session of a home over NATS is reached by every name it owns** (#402, RT-6.36 steps 7
+  and 8, RT-6.37 step 6, RT-6.21, RT-6.14 step 10). A session has up to three names: its NATS
+  name, the bridge's bot of it (`nats-<name>`) and its own Mattermost bot; each side read only
+  one. Now a mention of the NATS name or the bridge's bot wakes the session as a mention of its
+  bot does (`identity.own_names`); `post_message(to=)` takes the NATS name and the bridge's bot
+  as well as the own bot: over NATS where the recipient states DMs over NATS, else to its own
+  bot, never to the bridge's bot, which nobody reads (refused with `did you mean …`); the
+  roster's rows carry their `names`, so a TASK naming any of them is checked, and a name no
+  agent has gets `unknown_names` with a `did you mean` instead of a false `not_reachable`; with
+  plan B piece 2 on, the roster's username and `shown_as` are the agent's own bot where the one
+  test of a link proves it (read only by a session that holds a bot), else the bridge's record.
+  A name counts only for the session that owns it: the NATS name from the presence subject, the
+  bridge's bot from its record bound to the owner, the own bot by the one test of a link bound to
+  the owner; never a name a presence states of itself. A session without a bot makes no
+  Mattermost call for any of it: a mistyped NATS-form name in a TASK gets `unknown_names` from
+  the NATS side, and a DM that would stay on Mattermost is refused (`this session has no bot to
+  DM from`); `to=nats-<name>` before the bridge's signal is refused with `did you mean`, and
+  so is a bot any bridge bot record names, fresh or stale, also of an agent that is offline or
+  not yet read (never a DM to a bot the bridge made); with
+  plan B piece 2 off a linked bot's row is found by its NATS names too; `did you mean` never
+  names the sender; a presence's unknown bot id is not asked again for 60 s.
 - **`scripts/doc-check.py` refuses merge conflict markers**: a line starting with seven `<` or `>` and a space in any file of the tree fails it; the squash of #416 had carried three such blocks into `cutover/plan-b`, removed here.
 
 - **A post with files in a home over NATS keeps its files** (#411, RT-6.33 step 5, plan B

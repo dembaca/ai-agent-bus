@@ -56,6 +56,15 @@ def _shown(client: Any, name: str) -> str:
     return rec.username if rec is not None and rec.username else name
 
 
+def own_names(client: Any) -> frozenset[str]:
+    """The names besides self_name that are this session's own (#402, RT-6.36 step 8): its NATS
+    name, which its credential pins, and the bridge's bot of it while the bridge's record bound
+    to the name's owner is its link (_shown). A mention of either is a mention of this session
+    (unread.names_me). Never a name a presence states of itself. No Mattermost call."""
+    name = nats_name(client)
+    return frozenset({name, _shown(client, name)}) if name else frozenset()
+
+
 def key_now(client: Any) -> str:
     """self_key without a request, for the synchronous comparisons: the bot id as far as it is
     known (client.bot_id, as before), else the NATS name of a session without a bot, else ''."""
