@@ -547,8 +547,9 @@ Every block carries two texts: the instruction for the agent (`reason`) and a on
 | 8 | A console answer to an ask that is not an open ask of this session (another session's, resolved, unknown, or a number another post took after a stream reset), with another card hash, or with a choice the ask does not offer | Dropped before it reaches the agent, logged with the reason and the home only; it approves nothing |
 | 8 | A console answer by an anchor that is none of the session's trusted anchors, without the approver's record, or more than 24 h after the ask | Delivered as the reaction would be: `from_trusted_human: false`, `not_approver` or `expired`; it approves nothing |
 | 8 | The same person's same answer twice, or after the same 👍 in the chat | Delivered once, as a second reaction with the same name is |
-| 8 | The ask's wording is cut in the record (a part over its bound, or its card or answers shed to fit), or the ask is not in the session's home | Dropped (`the card was cut`), whatever hash it carries; the record marks the ask `cut` and the console points to the chat |
-| 8 | Many dropped answers | One warning per reason and home a minute; an answer to another session's ask only at DEBUG, since every session of the home hears it |
+| 8 | The ask's wording is cut in the record (a part over its bound, or its card or answers shed to fit) | Dropped (`the card was cut`), whatever hash it carries; the record marks the ask `cut` and the console points to the chat |
+| 8 | The ask is an open ask of the session, but not in its home (a guest channel) | Dropped (`the ask is not in this session's home`), even with its own card's hash: the record lists the home's asks alone |
+| 8 | Many dropped answers, or malformed ones on the people consumer | One warning per reason and home a minute (`natsbus.DropLog`, also for a person's message with an unexpected subject or no anchor); an answer to another session's ask only at DEBUG, since every session of the home hears it |
 
 ---
 

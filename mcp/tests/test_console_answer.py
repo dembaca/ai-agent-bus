@@ -212,6 +212,10 @@ async def test_the_answer_comes_on_the_people_consumer_with_the_author_from_the_
     assert [e.stream_seq for e in people] == [19]
     assert "Secret Name" not in caplog.text and "c" * 64 not in caplog.text and "dembaca" not in caplog.text
     assert "dropped a malformed console answer on home" in caplog.text
+    # every session of the home hears these: one line per reason and home a minute (DropLog)
+    assert caplog.text.count("the sender is no anchor") == 1
+    assert caplog.text.count("with an unexpected subject") == 1
+    assert caplog.text.count("dropped a malformed console answer") == 2  # unknown keys, too big
 
 
 # --- matching (nats_port) and the event (server) -------------------------------------------------

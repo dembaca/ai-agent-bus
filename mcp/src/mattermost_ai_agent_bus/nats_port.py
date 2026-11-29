@@ -339,7 +339,6 @@ def is_nats_user(user_id: str) -> bool:
 
 CONSOLE = "console"  # `via` of an answer from the operator console (RT-6.11 step 8)
 NOT_OWN_ASK = "no open ask of this session"  # every session of the home hears an answer: DEBUG
-ANSWER_LOG_SEC = 60.0  # a dropped console answer's warning: once per reason and home this often
 # The answer a console choice is: go and no as 👍 and 👎, the alternatives as the keycaps by
 # position, under the names Mattermost gives them (a2a.answer_reaction; asks.answer_of reads them).
 _CONSOLE_YES_NO = {"go": Answer.YES, "no": Answer.NO}
@@ -609,7 +608,7 @@ class NatsPort:
         # People over NATS (RT-6.42)
         self._keys = _Keys()
         self._person_names: dict[str, str] = {}  # person id -> the name the bridge last showed
-        self._answer_logged: dict[tuple[str, str], float] = {}  # (reason, home) -> monotonic, RT-6.11 step 8
+        self._answer_drops = natsbus.DropLog(log)  # once a minute per reason and home (RT-6.11 step 8)
         self._mm_post_channel: OrderedDict[str, str] = OrderedDict()  # Mattermost post id -> channel name
         # Plan B piece 6: people's replies in the thread of a NATS post (an ask's), by Mattermost id
         self._person_replies: OrderedDict[str, Post] = OrderedDict()
@@ -2531,10 +2530,7 @@ class NatsPort:
             # Every session of the home hears the answer; only the asking one takes it.
             log.debug("nats: a console answer in ~%s: %s", ev.where, why)
             return
-        now, key = time.monotonic(), (why, ev.where)
-        if now - self._answer_logged.get(key, -ANSWER_LOG_SEC) >= ANSWER_LOG_SEC:
-            self._answer_logged[key] = now  # one line per reason and home a minute: no flood
-            log.warning("nats: dropped a console answer in ~%s: %s", ev.where, why)
+        self._answer_drops.warn(why, ev.where, "nats: dropped a console answer in ~%s: %s", ev.where, why)
 
     async def _console_answer(self, ev: natsbus.AnswerEvent) -> str:
         """_on_console_answer's checks and its reaction; the reason it was dropped, "" when told."""

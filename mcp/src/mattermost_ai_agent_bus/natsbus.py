@@ -1140,6 +1140,31 @@ _ANSWER_KEYS = {"v", "kind", "ask", "choice", "card", "name"}
 _CARD_HASH_RE = re.compile(r"[0-9a-f]{64}")
 
 
+DROP_LOG_SEC = 60.0  # a dropped message's warning: once per reason and home this often
+
+
+class DropLog:
+    """A warning for a dropped message at most once per reason and home every DROP_LOG_SEC (the
+    monotonic clock): every session of a home hears the same message, so a flood of them writes
+    one line a minute, not one per message and session (RT-6.11 step 8). The reason is fixed
+    text, never the message's content."""
+
+    def __init__(self, logger: logging.Logger, every: float = DROP_LOG_SEC) -> None:
+        self._log, self._every = logger, every
+        self._at: dict[tuple[str, str], float] = {}
+
+    def warn(self, reason: str, home: str, fmt: str, *args: object) -> bool:
+        """Log `fmt % args` unless (reason, home) was logged within the interval; True when logged."""
+        now, key = time.monotonic(), (reason, home)
+        if now - self._at.get(key, -self._every) < self._every:
+            return False
+        if len(self._at) >= 256:  # bounded: reasons are few, homes a handful
+            self._at.clear()
+        self._at[key] = now
+        self._log.warning(fmt, *args)
+        return True
+
+
 @dataclass(frozen=True)
 class ConsoleAnswer:
     """A person's answer from the console (format v1). The person is not part of it: it is
@@ -1751,6 +1776,7 @@ class NatsBus:
         self.on_person_dm: PersonCallback | None = None
         # A person's answer from the console on the people consumer (RT-6.11 step 8).
         self.on_answer: AnswerCallback | None = None
+        self._drops = DropLog(log)  # people's and console answers' drops: once a minute per reason and home
         self._heartbeat_sec = heartbeat_sec
         self._gap_sec = gap_reconnect_sec
         self._connect_timeout = connect_timeout
@@ -2979,12 +3005,14 @@ class NatsBus:
         tokens = subject.split(".")
         answer = len(tokens) == 4 and tokens[:3] == [self._s.bus, "ans", channel]
         if not answer and (len(tokens) != 4 or tokens[:3] != [self._s.bus, "hu", channel]):
-            log.warning("nats bus: dropped a person's message on %s with an unexpected subject", channel)
+            self._drops.warn("subject", channel,
+                             "nats bus: dropped a person's message on %s with an unexpected subject", channel)
             return
         # A console answer comes under the person's own credential: an anchor, never UNBOUND.
         anchor = tokens[3] if tokens[3] == UNBOUND and not answer else owner_of_token(tokens[3])
         if not anchor:
-            log.warning("nats bus: dropped a person's message on %s: the sender is no anchor", channel)
+            self._drops.warn("anchor", channel, "nats bus: dropped a person's message on %s: the sender is no anchor",
+                             channel)
             return
         if gap:
             # The consumer starts with new messages and keeps its position (no `since`):
@@ -3033,8 +3061,9 @@ class NatsBus:
         try:
             got = decode_console_answer(data)
         except MessageError as exc:
-            log.warning("nats bus: dropped a malformed console answer on %s (seq %d): %s",
-                        channel, ack.stream_seq, exc)
+            self._drops.warn(f"answer: {exc}", channel,
+                             "nats bus: dropped a malformed console answer on %s (seq %d): %s",
+                             channel, ack.stream_seq, exc)
             self._handed(key, ack.stream_seq, at)  # never readable: no replay on every reconnect
             return
         callback = self.on_answer
