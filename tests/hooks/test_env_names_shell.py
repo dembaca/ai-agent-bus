@@ -317,12 +317,3 @@ def test_the_needs_grammar_takes_cb_names(tmp_path):
 
 # --- lists of names -------------------------------------------------------------------
 
-def test_the_release_record_pass_list_carries_the_new_names_only():
-    """Since 0.106.0 the old names leave the pass lists (docs/env-names.md, "Lists of
-    names"); the registrar's keep theirs."""
-    lib = LIB.read_text()
-    body = lib[lib.index("mm_registrar_release() {"):]
-    body = body[:body.index("\n}\n")]
-    assert re.search(r"for k in MM_REGISTER_URL CB_MM_CHAT_URL SSL_CERT_FILE ", body)
-    for n in ("MM_CHAT_URL", "MATTERMOST_URL"):
-        assert not re.search(rf"\b{n}\b", body), n

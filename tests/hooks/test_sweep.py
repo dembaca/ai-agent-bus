@@ -519,7 +519,7 @@ def test_the_sweep_runs_no_command_from_the_workdir(tmp_path):
     (state / "gone.env").write_text("MM_REG_BOT_NAME=gone\nMM_BOT_USERNAME=agent-gone\n"
                                     "MM_BOT_TOKEN=bot-token-for-tests\nMM_SESSION_PID=999999\n")
     env = {"PATH": path, "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
-           "MM_CHAT_URL": "http://127.0.0.1:1"}
+           "CB_MM_CHAT_URL": "http://127.0.0.1:1"}
     p = _direct(SWEEP, ["--apply"], cwd=wd, env=env)
     assert p.returncode == 0, p.stderr
     assert not marker.exists(), marker.read_text()
@@ -566,7 +566,7 @@ def test_the_sweep_puts_no_credential_into_any_environment_or_argv(mm, run, tmp_
     (state / "gone.env").write_text("MM_REG_BOT_NAME=gone\nMM_BOT_USERNAME=agent-gone\n"
                                     "MM_BOT_TOKEN=bot-token-for-tests\nMM_SESSION_PID=999999\n")
     mm.agent("o" * 26, "agent-orphan", 1000)
-    r = run(SWEEP, "--apply", PATH=path, MM_BOT_TOKEN="operator-token", MM_REG_SECRET="op-secret")
+    r = run(SWEEP, "--apply", PATH=path, CB_MM_BOT_TOKEN="operator-token", MM_REG_SECRET="op-secret")
     assert "unregistered gone" in r.stderr, r.stderr
     dels = [p for m, p, _ in mm.writes if m == "DELETE"]
     assert "/register/v1/agents/gone" in dels and "/register/v1/agents/orphan" in dels
