@@ -131,15 +131,18 @@ func (s GoalsStarter) retry(ctx context.Context, done chan struct{}) {
 	}
 }
 
-// off is the one line that the goal records are off; an unsafe stream found
-// after the start is an error, since only an operator mends it.
+// off is the one line that the goal records are off. An unsafe stream found
+// after the start has its own line, an error, since only an operator mends it:
+// no retry does (the stream is looked at again all the same, so a mended one
+// is taken).
 func (s GoalsStarter) off(err error) {
-	level := slog.LevelWarn
 	if errors.Is(err, ErrUnsafeStream) {
-		level = slog.LevelError
+		s.Log.Error("the goal records are off: " + err.Error() +
+			"; an operator must mend or remove the " + GoalsStream + " stream")
+		return
 	}
-	s.Log.Log(context.Background(), level, "the goal records are off: "+err.Error()+
-		"; the agents' goals consumers need $JS.API.CONSUMER.*."+GoalsStream+" and $JS.API.CONSUMER.*."+GoalsStream+".>; trying again")
+	s.Log.Warn("the goal records are off: " + err.Error() +
+		"; the agents' goals consumers need $JS.API.CONSUMER.*." + GoalsStream + " and $JS.API.CONSUMER.*." + GoalsStream + ".>; trying again")
 }
 
 // goalsSoft runs one step on an agent's goals consumer within half the time

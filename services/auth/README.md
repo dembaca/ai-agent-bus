@@ -382,7 +382,12 @@ signed by the account key, valid 15 minutes from the check:
   starts all the same with the goal records off (`the goal records are off: …`,
   again at most every 5 minutes) and makes the stream once a reload grants them; a
   goals consumer that cannot be made fails no login, its line throttled alike; an
-  existing `GOALS` with unsafe settings stops the start (RT-6.46 steps 1 and 4).
+  existing `GOALS` with unsafe settings found at the first try stops the start, one
+  found by a later try keeps the goal records off and is logged as an error. A
+  credential may read `deliver.<agent>.goals` only when its login made or checked the
+  goals consumer for its home; otherwise the subject is denied, since a consumer the
+  service could not remove or update may carry another home's record (RT-6.46 steps
+  1 and 4).
   `CB_AUTH_SUBJECT_PREFIX`, `CB_AUTH_PRESENCE_PREFIX`, `CB_AUTH_STATS_PREFIX` and
   `CB_AUTH_GOALS_PREFIX` set the four prefixes.
   **The proof** is `internal/callout/native_sender_test.go`: an embedded

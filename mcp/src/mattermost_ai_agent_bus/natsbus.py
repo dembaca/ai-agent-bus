@@ -152,6 +152,17 @@ def owner_of_token(token: str) -> str:
     return owner if token != NO_OWNER and "." not in token and OWNER_RE.fullmatch(owner) else ""
 
 _PUBLISH_DENIED_RE = re.compile(r'permissions violation for publish to "([^"]*)"', re.IGNORECASE)
+_SUBSCRIBE_DENIED_RE = re.compile(r'permissions violation for subscription to "([^"]*)"', re.IGNORECASE)
+
+
+def goals_refused(text: str, name: str) -> bool:
+    """Whether a server error is the refused subscription on `deliver.<name>.goals`
+    alone: the login service denies it when that login did not make or check the
+    agent's goals consumer for its home (RT-6.46 step 4). The session then reads no
+    goal record; any other refused deliver subject still means a name mismatch."""
+    m = _SUBSCRIBE_DENIED_RE.search(text)
+    return m is not None and m.group(1) == f"{DELIVER}.{name}.goals"
+
 _KINDS = ("post", "reaction", "unreaction")
 _STATUSES = ("online", "away", "bye")
 
@@ -1925,6 +1936,13 @@ class NatsBus:
 
         async def error(exc: Exception) -> None:
             text = str(exc)
+            if goals_refused(text, self.name):
+                # RT-6.46 step 4: this login did not make or check the agent's goals
+                # consumer for its home, so the credential denies its subject. No goal
+                # record on this connection; not a name mismatch.
+                log.info("nats bus: no goal record on this connection (the login service "
+                         "denies deliver.<name>.goals until it has made the goals consumer)")
+                return
             if "permissions violation" in text.lower():
                 refused.append("permissions violation")
                 m = _PUBLISH_DENIED_RE.search(text)

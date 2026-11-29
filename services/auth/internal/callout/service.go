@@ -117,7 +117,10 @@ type Hello struct {
 // look whole. It also removes the consumers of channels no longer in the
 // credential.
 type Consumers interface {
-	Reconcile(ctx context.Context, agent, owner, anchor string, channels []string, home string, since map[string]uint64) error
+	// ReconcileGoals also says whether this login made or checked the agent's
+	// goals consumer for its home: only then may the credential read
+	// deliver.<agent>.goals (RT-6.46 step 4).
+	ReconcileGoals(ctx context.Context, agent, owner, anchor string, channels []string, home string, since map[string]uint64) (goals bool, err error)
 }
 
 // Reasons a connection is refused, besides those of the token check. The
@@ -462,17 +465,21 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 	if errs := vr.Errors(); len(errs) > 0 {
 		return "", who, fmt.Errorf("user JWT invalid: %w", errs[0])
 	}
+	goals := false
+	if c := s.consumerHook(); c != nil {
+		if goals, err = c.ReconcileGoals(ctx, agent, id.Owner, anchor, channels, home, hello.Since); err != nil {
+			return "", who, fmt.Errorf("consumers could not be made: %w", err)
+		}
+	}
+	if !goals { // a goals consumer this login did not make or check is not the agent's to read (RT-6.46 step 4)
+		denyGoals(&uc.Permissions, agent)
+	}
 	// Encode stamps uc.IssuedAt anew from its own clock read, which can lie a
 	// second after now; Expires stays now+Lifetime. What is attested and recorded
 	// therefore takes the check time now, so exp-iat is exactly Lifetime.
 	userJWT, err := uc.Encode(s.issuer)
 	if err != nil {
 		return "", who, err
-	}
-	if c := s.consumerHook(); c != nil {
-		if err := c.Reconcile(ctx, agent, id.Owner, anchor, channels, home, hello.Since); err != nil {
-			return "", who, fmt.Errorf("consumers could not be made: %w", err)
-		}
 	}
 	if at, tr := s.attestHooks(); at != nil {
 		att, err := s.attest(ctx, at, tr, agent, home, directory.Trusted{Anchor: anchor, Name: id.Owner},

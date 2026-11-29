@@ -71,6 +71,36 @@ func (l *lab) grantConfirm() { l.t.Helper(); l.grant("jsnosub", jsRights+", "+js
 // grantGoals gives jsnogoals the GOALS stream's four rights the same way.
 func (l *lab) grantGoals() { l.t.Helper(); l.grant("jsnogoals", jsBaseRights+", "+jsNoticeRights) }
 
+// jsGoalsStreamOnly are the GOALS stream's rights without those of its consumers.
+const jsGoalsStreamOnly = `"$JS.API.STREAM.CREATE.GOALS", "$JS.API.STREAM.INFO.GOALS"`
+
+// withdrawGoalConsumers takes the rights on the GOALS stream's consumers from
+// jsgoalslost by a reload: the stream stays, the goal records on, and no goals
+// consumer can be looked at, made, updated or removed (RT-6.46 step 4).
+func (l *lab) withdrawGoalConsumers() {
+	l.t.Helper()
+	l.rewrite(jsUserConf("jsgoalslost", jsRights+", "+jsNoticeRights, `"_INBOX.>"`),
+		jsUserConf("jsgoalslost", jsBaseRights+", "+jsGoalsStreamOnly+", "+jsNoticeRights, `"_INBOX.>"`))
+}
+
+// rewrite replaces old by new in the server's configuration and reloads it.
+func (l *lab) rewrite(old, new string) {
+	l.t.Helper()
+	raw, err := os.ReadFile(l.conf)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), old) {
+		l.t.Fatal("not in the lab's configuration: " + old)
+	}
+	if err := os.WriteFile(l.conf, []byte(strings.Replace(string(raw), old, new, 1)), 0o600); err != nil {
+		l.t.Fatal(err)
+	}
+	if err := l.srv.Reload(); err != nil {
+		l.t.Fatalf("reload: %v", err)
+	}
+}
+
 // grant gives user, which publishes on publish and subscribes on _INBOX.>
 // alone, all the theft notices' rights by a reload of the server's
 // configuration.
@@ -156,6 +186,9 @@ accounts {
     # The same with the GOALS stream's rights but without those of its
     # consumers: an agent's goals consumer cannot be made (RT-6.46).
     `+jsUserConf("jsnogoalcons", jsBaseRights+`, "$JS.API.STREAM.CREATE.GOALS", "$JS.API.STREAM.INFO.GOALS", `+jsNoticeRights, `"_INBOX.>"`)+`,
+    # The same with every right; withdrawGoalConsumers takes those on the GOALS
+    # stream's consumers away by a reload, as a rollback of the server would.
+    `+jsUserConf("jsgoalslost", jsRights+", "+jsNoticeRights, `"_INBOX.>"`)+`,
     # The same without the right to publish attestations: a refused publish
     # must refuse the login (RT-6.41).
     { user: jsnoatt, password: pwd, permissions: {
@@ -168,7 +201,7 @@ authorization {
   auth_callout {
     issuer: "`+issuerPub+`"
     account: AUTH
-    auth_users: [ "`+svcPub+`", other, admin, jsmin, jsold, jsnosub, jsnogoals, jsnogoalcons, jsnoatt ]
+    auth_users: [ "`+svcPub+`", other, admin, jsmin, jsold, jsnosub, jsnogoals, jsnogoalcons, jsgoalslost, jsnoatt ]
     xkey: "`+xkeyPub+`"
   }
 }

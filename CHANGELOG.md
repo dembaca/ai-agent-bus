@@ -22,7 +22,14 @@ before 0.5.0 are described in the git history.
   `$JS.API.CONSUMER.*.GOALS` and `$JS.API.CONSUMER.*.GOALS.>`; without them it starts all
   the same with the goal records off, logs one line that names them (again at most every
   5 minutes) and makes the stream once a reload of the NATS server grants them, no
-  restart; a goals consumer that cannot be made fails no login, its line throttled alike; the bridge's user needs `goals.<HOME>.v1` for every home
+  restart; a goals consumer that cannot be made fails no login, its line throttled alike,
+  and an agent's credential may read `deliver.<agent>.goals` only when its login made or
+  checked the goals consumer for its home, so a consumer the service could not remove or
+  update never hands an old home's record to a new login (a credential issued before
+  reads it at most until it expires, 15 minutes); the MCP server takes that refused
+  subscription as "no goal record", not as a name mismatch; an existing `GOALS` with
+  unsafe settings found at the first try stops the start, one found later keeps the goal
+  records off with an error line of its own; the bridge's user needs `goals.<HOME>.v1` for every home
   it serves, and the bridge now reads the crown claims (`bridge_crown`) at every start
   (its request prefix is set by default), whatever piece 9's switches say, so a bridge whose user lacks that right
   logs that once a minute from the start and refuses goal

@@ -1212,19 +1212,21 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
     if not binary or not Path(binary).exists():
         pytest.fail("nats-server 2.15.3 not found: set CB_NATS_SERVER=<path> or put it on PATH")
     # carol's credential is what an older login service granted: presence.<name> (RT-6.37)
-    logins = {"alice": FakeLogin(), "bob": FakeLogin(), "carol": FakeLogin()}
+    # dave's credential is one whose login did not make its goals consumer (RT-6.46 step 4)
+    logins = {"alice": FakeLogin(), "bob": FakeLogin(), "carol": FakeLogin(), "dave": FakeLogin()}
     names = {w: agent_name(w, lg.nkey().public_key) for w, lg in logins.items()}
     admin_pw = os.urandom(8).hex()
     users = [f'{{user: admin, password: "{admin_pw}"}}']
     for w, lg in logins.items():
         n = names[w]
         # exactly what callout/perms.go grants for the channel `home`
+        deny = f', deny: ["deliver.{n}.goals"]' if w == "dave" else ""
         users.append(
             f'{{nkey: "{lg.nkey().public_key}", permissions: {{publish: {{allow: ["bus.ch.home.{n}", '
             f'"presence.crown.home.{n}", "presence.member.home.{n}", "bus.dm.*.{n}", '
             f'"req.*.{n}", '
             f'"{f"presence.{n}" if w == "carol" else f"presence.{w}.{n}"}"]}}, '
-            f'subscribe: {{allow: ["deliver.{n}.>"]}}}}}}')
+            f'subscribe: {{allow: ["deliver.{n}.>"]{deny}}}}}}}')
     port = _free_port()
     ws_port = _free_port()
     conf = tmp_path / "nats.conf"
@@ -1572,6 +1574,29 @@ async def test_a_name_the_credential_does_not_carry_stops_the_bus(rig: Rig) -> N
     # The right name starts and announces itself.
     right, _ = await rig.agent("alice")
     await until(lambda: f"presence.alice.{right.name}" in seen)
+
+
+async def test_a_denied_goals_subject_is_no_name_mismatch(rig: Rig) -> None:
+    """RT-6.46 step 4: the login service denies `deliver.<name>.goals` when that login did
+    not make or check the agent's goals consumer for its home. The bus starts all the same,
+    reads no goal record and still gets its other deliver subjects."""
+    dave, events = await rig.agent("dave")
+    assert dave._connected and dave.fatal is None
+    assert dave.goal_record("home") is None
+    alice, _ = await rig.agent("alice")
+    await alice.post("home", "for dave")
+    await until(lambda: any(e.message.text == "for dave" for e in events), what="dave reads the channel")
+
+
+def test_only_the_goals_subject_counts_as_goals_refused() -> None:
+    """RT-6.46 step 4: only the refused subscription on the agent's own goals subject is
+    tolerated; another refused deliver subject is still a name mismatch."""
+    ok = 'nats: permissions violation for subscription to "deliver.agent-a.goals"'
+    assert natsbus.goals_refused(ok, "agent-a")
+    assert natsbus.goals_refused(ok.upper().replace("DELIVER.AGENT-A.GOALS", "deliver.agent-a.goals"), "agent-a")
+    assert not natsbus.goals_refused(ok, "agent-b")
+    assert not natsbus.goals_refused('nats: permissions violation for subscription to "deliver.agent-a.dm"', "agent-a")
+    assert not natsbus.goals_refused('nats: permissions violation for publish to "deliver.agent-a.goals"', "agent-a")
 
 
 async def test_a_refused_publish_is_not_a_success(rig: Rig, caplog: pytest.LogCaptureFixture) -> None:

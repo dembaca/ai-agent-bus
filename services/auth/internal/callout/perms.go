@@ -113,3 +113,15 @@ func (s Subjects) permissions(agent, owner, home string, channels []string) jwt.
 	p.Pub.Deny.Add(s.Prefix + "." + AnswerToken + ".>")
 	return p
 }
+
+// denyGoals denies the subscription on the agent's goals deliver subject
+// (RT-6.46 step 4) when its login did not make or check its goals consumer for
+// its current home: the GOALS rights lost, no answer, the goal records off, or
+// no home. A goals consumer that login could not remove or update may still
+// carry another home's record, and the agent's deliver.<agent>.> right would
+// otherwise read it. A deny wins over that allow, and a wildcard subscription
+// gets no message on the denied subject either. Every other deliver subject
+// stays as it is.
+func denyGoals(p *jwt.Permissions, agent string) {
+	p.Sub.Deny.Add(DeliverPrefix + "." + agent + ".goals")
+}
