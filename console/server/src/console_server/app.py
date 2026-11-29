@@ -432,6 +432,15 @@ class Console:
             return httpd.Response.json(
                 view.groups(query.get("by", "home"), query.get("scope", "mine")),
                 headers=API_HEADERS)
+        if path == "/v1/graph":
+            if self._operator(headers) is None:
+                return _unauthorized()
+            # #353: the graph beside the list, over the list's scope only; the
+            # operator's own person node is marked from the login's own record
+            # (RT-6.43 step 2), never from anything the browser sends
+            view = self._view(self._session_token(headers))
+            return httpd.Response.json(view.graph(query.get("scope", "mine")),
+                                       headers=API_HEADERS)
         if path == "/metrics":
             # #158: who may scrape — the operator that is logged in, the same
             # right /v1/* needs; no anonymous scrape, no token of its own and no

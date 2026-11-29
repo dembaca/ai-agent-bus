@@ -247,6 +247,15 @@ class View:
                              own=self.fleet.own(anchor),
                              own_or_trusted=self.fleet.own_or_trusted(anchor))
 
+    def graph(self, scope: str) -> dict[str, Any]:
+        """`/v1/graph` (#353): the graph beside the agents list, over the agents of the
+        same scope as `/v1/groups` (groups.scope_agents) and only their people and
+        channels; the operator's own node is marked from the login's own record."""
+        anchor = self.anchor()
+        allowed = groups.scope_agents(scope, self.fleet.own(anchor),
+                                      self.fleet.own_or_trusted(anchor))
+        return self.fleet.graph(anchor, allowed)
+
     def bus(self) -> dict[str, Any]:
         """What the browser sees of this session's reading (``/v1/me``)."""
         r = self.reader
