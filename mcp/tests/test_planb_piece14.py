@@ -323,6 +323,29 @@ async def test_in_a_corral_sandbox_session_start_never_registers(
     assert inner.registrar.calls == []
 
 
+@pytest.mark.parametrize("off", [None, 9])
+async def test_in_a_corral_sandbox_the_server_decides_at_its_start(
+        mcp: Any, monkeypatch: pytest.MonkeyPatch, off: int | None) -> None:
+    """RT-6.18 step 13, plan B piece 14d: nobody calls session_start for a corral session, so the
+    server's start (`_nats_start`) decides. With every channel and piece on the session holds no
+    bot; with a piece off it holds none of that decision and registers nothing from inside. No
+    registrar call either way."""
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")
+    bus = Bus()
+    if off is not None:
+        bus.pieces["guest"] = ALL - {off}
+    port, inner, _ = _port(bus)
+    mcp(port)
+
+    async def started(_client: object) -> None:
+        return None
+
+    monkeypatch.setattr(compose, "start_nats", started)
+    await server._nats_start()
+    assert nobot.held() is (off is None)
+    assert inner.registrar.calls == []
+
+
 async def test_session_start_registers_when_the_records_are_not_read(mcp: Any) -> None:
     port, inner, _ = _port(Bus(synced=False))
     mcp(port)

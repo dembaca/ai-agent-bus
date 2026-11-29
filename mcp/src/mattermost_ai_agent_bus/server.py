@@ -267,6 +267,13 @@ async def _nats_start() -> None:
         if port is not None:
             wire_nats(port)
         await compose.start_nats(client)
+        # Plan B piece 14d (RT-6.18 step 13): the server decides at its start, since nobody calls
+        # session_start for a corral session; session_start still decides when it comes first.
+        # decide never raises and fails safe: what it cannot read keeps the bot path.
+        if not nobot.held() and nobot.deferrable(client):
+            why = await nobot.decide(client)
+            if why:
+                log.info("no-bot decision at the server's start: a bot is needed (%s)", why)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 — the session never waits for or dies of NATS

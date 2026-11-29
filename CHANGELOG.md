@@ -13,7 +13,8 @@ before 0.5.0 are described in the git history.
   (`CB_BUS_MCP_ENDPOINT`), no login channel (`login_relay.py`, `login.start_relayed`),
   no registration by the host process and no keeping of a host-handed bot, and no
   self-update (`selfupdate.py`); `entry.py` runs the stdio server in the sandbox as
-  without corral, with its own NATS login. The release notice comes from the bridge's
+  without corral, with its own NATS login, and decides at its start whether the session
+  needs a bot (no `session_start` call needed: nobody makes one in a corral session). The release notice comes from the bridge's
   signed record alone (`CB_RECORDS_URL`): the server no longer reads the host check's
   `release.env` or starts the check, so without the setting there is none. A guard: a
   server that finds the old corral host hooks' settings (the relay's endpoint,

@@ -7,11 +7,11 @@ token. With any channel or piece off it registers as before. The answer comes fr
 service's records alone, as this session's NATS bus read them (`NatsPort.bot_needed`): never
 from the environment, CB_PLANB_TEST included.
 
-Who decides: the MCP server itself, when `session_start` is called (`decide` there), inside a
-corral sandbox too: there it holds no bot when all is on, and refuses the registration otherwise
-(sandbox.py, RT-6.18). Nobody calls `session_start` for a corral session by itself (the host
-process that decided there went with plan B piece 14d), so the flip (14c-2c) may decide at the
-server's start instead.
+Who decides: the MCP server itself, at its start once its NATS bus runs (`server._nats_start`),
+and when `session_start` is called first (`decide` there), inside a corral sandbox too: there it
+holds no bot when all is on, and refuses the registration otherwise (sandbox.py, RT-6.18). Nobody
+calls `session_start` for a corral session by itself (the host process that decided there went
+with plan B piece 14d), so the start's decision is the one such a session gets.
 
 Fail safe in one direction only: what cannot be decided - no NATS side, no login within
 DECIDE_SEC, the bus not synced, a stale or missing record, any error - registers as before.
