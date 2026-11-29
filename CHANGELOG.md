@@ -107,7 +107,11 @@ Rollout, in this order (the lab first, the cutover checklist's steps c and d):
 5. **The registrar's release record frozen** at 0.105.0, before the tag, so no old host
    copy's self-update (`--auto`, at a session's end) installs 0.106.0; then the integration branch
    merged into main and the tag signed (the cutover checklist's step e). A host still
-   on 0.105.0 announces v0.106.0 all the same, from its release check, with an install
+   on 0.105.0 takes its notice from one of two sources: with `CB_RECORDS_URL` set, from the
+   bridge's release record alone, starting no check of the tags, so it sees the version that
+   record names (v0.105.0 while it stays there) and installs nothing; without it, its release
+   check lists the tags at `CB_RELEASE_URL` (by default the GitHub repository) and
+   announces v0.106.0 all the same, with an install
    command (`mm-agent-host-install.sh --release v0.106.0`) that refuses, since 0.105.0's
    installer finds no corral hooks in the cutover tag: such a host takes step 6, not
    that command.
@@ -152,6 +156,26 @@ Mattermost. A person mentions `@nats-<name>` in its home; `@<name>` wakes a sess
 the homes and, in a DM, only the person's answer to the tool permission prompt it sent there
 (RT-6.13 step 7), so people answer an agent on its asks and in its home. Names the login
 service issues to sessions without a bot (#413) come after 0.106.0.
+
+**On the day: `bus_info`'s `release.signature` is now `release.record_signature`.** Its
+`checked` says that the bridge's release record verified: it is that record's signature,
+never a release's (`release.record_notice` writes `out["record_signature"] = "checked"`).
+No hook, console, statusline, OpenCode or pi plugin read the old key: a search of `hooks`,
+`bin`, `console`, `opencode`, `pi` and `mcp/src` for `"signature"`, `.signature` and
+`[.signature` finds nothing. A script of your own that read `release.signature` reads
+`release.record_signature`.
+
+**On the day: a host whose `MM_REGISTRAR_KEYS` is set but holds no valid key.** Until
+0.105.0 its sessions ran as if no key were pinned: a trusted human's pinned post mandated
+and set the ask mode, and nothing showed it. From 0.106.0 the setting counts as pinned but
+not checkable (`attest.configured`): no mandate and no ask mode from a post, no signed
+record verifies, the own attestation shows `invalid (no pinned key)`, and `bus_info`
+warns `MM_REGISTRAR_KEYS holds no valid key: no signed record (ask mode, mandate, debug,
+release, attestation) is verified; fix the setting`. Other agents are not made foreign by
+it: their attestation verifies against no key, so each one's owner is read from its profile
+as without an attestation (RT-6.24 step 5): its bot description's `for @`, checked against
+its native owner where that is readable. A setting with some valid entries keeps them and
+warns how many entries were left out. Fix the setting before the day.
 
 What changes for everyone:
 
