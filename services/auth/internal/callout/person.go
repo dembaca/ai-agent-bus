@@ -29,12 +29,16 @@ import (
 // whole public key, lower-cased, and publish only on
 // notice.confirm.<anchor>.<login>: the owner's "Seen" on their own theft
 // notice, which the login service checks and keeps (RT-6.34, notices.Store;
-// the owner's go of 2026-11-29, the console's only write before the human
-// review of RISK-12). No JetStream API, no inbox: what the person reads comes
-// from three push consumers the login service makes for that login
-// (consumers.EnsurePerson), so whoever takes over the console's server can
-// read what the person reads and mark that person's own notices seen, and do
-// nothing else (RISK-12). The console never derives the person's name: at each issue
+// the owner's go of 2026-11-29), and on <bus>.ans.<home>.<anchor>, an answer
+// to an ask, for each home where an agent that is the person's or trusts the
+// person directly asks (issue 285, the owner's go of 2026-11-29, ask
+// n1:ai-agent-bus-dev:2341; Persons.Answerable). The asking agent's MCP server
+// checks the answer (RT-6.42 step 14). No JetStream API, no inbox: what the
+// person reads comes from three push consumers the login service makes for
+// that login (consumers.EnsurePerson), so whoever takes over the console's
+// server can read what the person reads, mark that person's own notices seen
+// and answer, as that person, the asks of agents that trust them, and do
+// nothing else (RISK-12, RISK-14). The console never derives the person's name: at each issue
 // the service writes the login's own record (PersonRecord) on
 // consumers.PersonRecordSubject, which only that login's consumer delivers.
 
@@ -116,6 +120,10 @@ type Persons interface {
 	Anchor(ctx context.Context, sub string) (string, bool, error)
 	// Visible are the channels the person may see.
 	Visible(ctx context.Context, sub string) ([]string, error)
+	// Answerable are the homes where the person may answer an ask from the
+	// console: those of the agents that are theirs or trust them directly,
+	// by the trust index, never a channel the person may only read.
+	Answerable(ctx context.Context, sub string) ([]string, error)
 }
 
 // PersonConsumers makes a login's consumers (consumers.Manager). The
@@ -165,12 +173,38 @@ func (s *Service) personToken(connect string) (string, bool) {
 // lower-cased.
 func loginOf(key string) string { return strings.ToLower(key) }
 
+// AnswerToken is the second token of an answer's subject,
+// <bus>.ans.<home>.<anchor> (issue 285): a subject of its own beside the
+// bridge's people subject <bus>.hu, which stays the bridge's alone. The
+// sender is the last token, the person's anchor, as on <bus>.hu.
+const AnswerToken = "ans"
+
+// MaxAnswer is a person's payload limit: an answer is at most 1024 bytes
+// (the MCP server's decode_console_answer refuses more, RT-6.42 step 14),
+// and a confirmation at most notices.MaxRequest (128), which the notices
+// service checks itself. NATS holds one payload limit per connection, so it
+// is the larger of the two, the smallest that covers both.
+const MaxAnswer = 1024
+
+// AnswerSubject is the subject a person with the anchor token tok answers on
+// in home.
+func AnswerSubject(bus, home, tok string) string {
+	return bus + "." + AnswerToken + "." + home + "." + tok
+}
+
 // personPermissions: publish only the login's own confirmation subject
-// (RT-6.34; an allow list, so every other subject is refused, and no deny,
-// which would win over it), subscribe only on the login's deliver subjects.
-func personPermissions(tok, login string) jwt.Permissions {
+// (RT-6.34) and an answer under the person's own anchor in each of homes
+// (issue 285; channel tokens, no wildcard); an allow list, so every other
+// subject is refused, and no deny, which would win over it. Subscribe only on
+// the login's deliver subjects.
+func personPermissions(bus, tok, login string, homes []string) jwt.Permissions {
 	var p jwt.Permissions
 	p.Pub.Allow.Add(notices.ConfirmSubject(tok, login))
+	for _, h := range homes {
+		if checkToken(h) == nil {
+			p.Pub.Allow.Add(AnswerSubject(bus, h, tok))
+		}
+	}
 	p.Sub.Allow.Add(DeliverPrefix + "." + consumers.PersonDeliverToken + "." + login + ".>")
 	return p
 }
@@ -225,20 +259,30 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 		return "", who, fmt.Errorf("%w: channels: %v", token.ErrDirectory, err)
 	}
 	who = append(who, "channels", channels)
+	// Read at every issue, so the right follows the trust index at each
+	// renewal (15 minutes at most): a trust an agent's host dropped is gone
+	// with the person's next credential.
+	homes, err := h.dir.Answerable(ctx, id.Subject)
+	if err != nil {
+		return "", who, fmt.Errorf("%w: answerable homes: %v", token.ErrDirectory, err)
+	}
+	who = append(who, "answer_homes", homes)
 
 	uc := jwt.NewUserClaims(req.UserNkey)
 	uc.Name = person
 	uc.Audience = s.cfg.Account
 	uc.IssuedAt = now.Unix()
 	uc.Expires = now.Add(Lifetime).Unix()
-	uc.Permissions = personPermissions(tok, login)
+	uc.Permissions = personPermissions(s.cfg.Subjects.Prefix, tok, login, homes)
 	uc.Limits.Subs = maxPersonSubs
-	// Its one publish is a confirmation of at most notices.MaxRequest bytes, so
-	// that is its payload limit: the server closes a login that publishes more,
-	// and a captured console server floods the login service with small,
-	// rate-limited requests at most (RISK-12). NATS checks this limit on what
-	// the client publishes only, never on what is delivered to it.
-	uc.Limits.Payload = notices.MaxRequest
+	// It publishes a confirmation of at most notices.MaxRequest bytes or an
+	// answer of at most MaxAnswer, so MaxAnswer is its payload limit: the
+	// server closes a login that publishes more, and a captured console server
+	// floods the login service with small, rate-limited confirmations and the
+	// trusting agents with small answers at most (RISK-12, RISK-14). NATS
+	// checks this limit on what the client publishes only, never on what is
+	// delivered to it.
+	uc.Limits.Payload = MaxAnswer
 	uc.AllowedConnectionTypes.Add(jwt.ConnectionTypeStandard)
 	uc.Tags.Add("person")
 	vr := jwt.CreateValidationResults()

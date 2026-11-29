@@ -51,29 +51,50 @@ func (p Persons) Visible(ctx context.Context, sub string) ([]string, error) {
 			out = append(out, c.Name)
 		}
 	}
-	id, _, ok, err := p.Store.Identity(ctx, sub)
+	opened, err := p.trust(ctx, sub, p.Store.TrustOpened)
 	if err != nil {
 		return nil, err
 	}
-	if ok && id.Anchor != "" {
-		now := time.Now()
-		if p.Now != nil {
-			now = p.Now()
-		}
-		opened, unreadable, err := p.Store.TrustOpened(ctx, id.Anchor, now)
-		if err != nil {
-			return nil, err
-		}
-		if len(unreadable) > 0 {
-			log := p.Log
-			if log == nil {
-				log = slog.Default()
-			}
-			// The keys only, never a value: they open nothing.
-			log.Warn("trust records that cannot be read open nothing", "keys", unreadable)
-		}
-		out = append(out, opened...)
-	}
+	out = append(out, opened...)
 	slices.Sort(out)
 	return slices.Compact(out), nil
+}
+
+// Answerable lists, sorted, the homes where the identity `sub` may answer an
+// ask from the console (RT-6.43, issue 285): the homes of the agents that are
+// the person's or trust the person directly, by the trust index
+// (Store.TrustHomes). No public channel, no membership, no guest channel:
+// those the person may read, but no agent there asks them. Fails closed
+// like Visible.
+func (p Persons) Answerable(ctx context.Context, sub string) ([]string, error) {
+	if err := checkKey(sub); err != nil {
+		return nil, err
+	}
+	return p.trust(ctx, sub, p.Store.TrustHomes)
+}
+
+// trust reads one view of the trust index for the anchor of `sub`; none
+// without an anchor. Unreadable records are logged by their keys only.
+func (p Persons) trust(ctx context.Context, sub string, read func(context.Context, string, time.Time) ([]string, []string, error)) ([]string, error) {
+	id, _, ok, err := p.Store.Identity(ctx, sub)
+	if err != nil || !ok || id.Anchor == "" {
+		return nil, err
+	}
+	now := time.Now()
+	if p.Now != nil {
+		now = p.Now()
+	}
+	got, unreadable, err := read(ctx, id.Anchor, now)
+	if err != nil {
+		return nil, err
+	}
+	if len(unreadable) > 0 {
+		log := p.Log
+		if log == nil {
+			log = slog.Default()
+		}
+		// The keys only, never a value: they open nothing.
+		log.Warn("trust records that cannot be read open nothing", "keys", unreadable)
+	}
+	return got, nil
 }

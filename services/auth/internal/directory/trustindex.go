@@ -40,6 +40,11 @@ type AgentTrust struct {
 	// Channels are the channels granted in that credential: the home and
 	// the guest channels, never the lobby.
 	Channels []string `json:"channels"`
+	// Home is the credential's home as granted and attested (one of
+	// Channels), "" when the hello named none. Only the home takes answers to
+	// the agent's asks from the console (TrustHomes, RT-6.43): its asks live
+	// there alone. A record written before this field opens no home.
+	Home string `json:"home,omitempty"`
 	// Exp is the credential's expiry (Unix seconds): after it the record
 	// counts for nothing.
 	Exp int64 `json:"exp"`
@@ -74,6 +79,11 @@ func (s *Store) PutAgentTrust(ctx context.Context, r AgentTrust) error {
 		}
 	}
 	r.Channels = chs
+	// A home that is no channel token or not granted in this credential is
+	// left out: the record opens no home then, never another channel.
+	if r.Home != "" && !slices.Contains(chs, r.Home) {
+		r.Home = ""
+	}
 	if r.Trusted == nil {
 		r.Trusted = []string{}
 	}
@@ -113,6 +123,28 @@ func (s *Store) agentTrust(ctx context.Context, key string) (AgentTrust, uint64,
 // nothing: its key is in unreadable, never its content. A failed listing or
 // read of the bucket is an error: no partial answer.
 func (s *Store) TrustOpened(ctx context.Context, anchor string, now time.Time) (channels, unreadable []string, err error) {
+	return s.trustScan(ctx, anchor, now, func(r AgentTrust) []string { return r.Channels })
+}
+
+// TrustHomes lists the homes of the unexpired records that open to the person
+// with anchor: the homes where an agent that is the person's or trusts the
+// person directly may ask them, and so the only channels where the person's
+// answer from the console can count (RT-6.43, issue 285). Unlike TrustOpened
+// no guest channel, and unlike Persons.Visible no public channel and no
+// membership: a channel the person may only read takes no answer. Read like
+// TrustOpened, fail closed.
+func (s *Store) TrustHomes(ctx context.Context, anchor string, now time.Time) (homes, unreadable []string, err error) {
+	return s.trustScan(ctx, anchor, now, func(r AgentTrust) []string {
+		if r.Home == "" {
+			return nil
+		}
+		return []string{r.Home}
+	})
+}
+
+// trustScan collects pick of every unexpired record that opens to anchor,
+// sorted, each a channel token.
+func (s *Store) trustScan(ctx context.Context, anchor string, now time.Time, pick func(AgentTrust) []string) (out, unreadable []string, err error) {
 	if anchor == "" {
 		return nil, nil, nil
 	}
@@ -120,7 +152,6 @@ func (s *Store) TrustOpened(ctx context.Context, anchor string, now time.Time) (
 	if err != nil {
 		return nil, nil, err
 	}
-	var out []string
 	for _, k := range keys {
 		r, _, ok, err := s.agentTrust(ctx, k)
 		if errors.Is(err, errUnreadable) {
@@ -131,7 +162,7 @@ func (s *Store) TrustOpened(ctx context.Context, anchor string, now time.Time) (
 			return nil, nil, err
 		}
 		if ok && r.opens(anchor, now) {
-			for _, c := range r.Channels {
+			for _, c := range pick(r) {
 				if checkChannel(c) == nil {
 					out = append(out, c)
 				}

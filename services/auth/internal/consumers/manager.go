@@ -301,9 +301,15 @@ func (m *Manager) desired(agent, anchor string, channels []string) []spec {
 			deliver: DeliverPrefix + "." + agent + ".ch." + ch, filters: []string{m.cfg.Bus + ".ch." + ch + ".*"}},
 			// the channel's people, on a subject of their own (RT-6.42 step 8,
 			// ADR-016 step 2 point 16): the sender is the last token, the
-			// anchor; only the bridge may publish there
+			// anchor; only the bridge may publish there. Beside it the
+			// people's answers from the console (<bus>.ans, issue 285,
+			// RT-6.42 step 14), the sender the last token alike: only a
+			// person the trust index names for this home may publish there.
+			// Both come on the same deliver subject; the MCP server tells
+			// them apart by the subject.
 			spec{stream: BusStream, name: agent + "_hu_" + ch, hu: true,
-				deliver: DeliverPrefix + "." + agent + ".hu." + ch, filters: []string{m.cfg.Bus + ".hu." + ch + ".*"}})
+				deliver: DeliverPrefix + "." + agent + ".hu." + ch,
+				filters: []string{m.cfg.Bus + ".hu." + ch + ".*", m.cfg.Bus + ".ans." + ch + ".*"}})
 		filters = append(filters, m.cfg.Presence+".crown."+ch+".*", m.cfg.Presence+".member."+ch+".*",
 			m.cfg.Presence+".bridge."+ch+".v1", // whether the bridge carries the channel's people
 			m.cfg.Presence+".planb."+ch+".v1")  // the plan B pieces switched on there (RT-6.39 step 5)
