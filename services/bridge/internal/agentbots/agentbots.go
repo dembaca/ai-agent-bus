@@ -188,7 +188,7 @@ func (b *Bots) owner(name string) string {
 		return ""
 	}
 	b.warnAdminPerson()
-	return b.Owners.Owner(ownerAnchor(info.Owner))
+	return b.Owners.Owner(presence.OwnerAnchor(info.Owner))
 }
 
 // warnAdminPerson logs once that an account record of the login service binds
@@ -468,15 +468,6 @@ func (b *Bots) mint(ctx context.Context, a core.Agent) (string, error) {
 		return "", fmt.Errorf("mint: %w", err)
 	}
 	return tok, nil
-}
-
-// ownerAnchor is the presence subject's owner token as the person's anchor:
-// "." is written "~" there, and "-" names none (RT-6.37 step 1).
-func ownerAnchor(token string) string {
-	if token == "" || token == "-" {
-		return ""
-	}
-	return strings.ReplaceAll(token, "~", ".")
 }
 
 func (b *Bots) now() time.Time {

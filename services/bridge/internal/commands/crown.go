@@ -1,0 +1,63 @@
+package commands
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+
+	"github.com/dembaca/ai-agent-bus/services/bridge/internal/presence"
+	"github.com/dembaca/ai-agent-bus/services/bridge/internal/registrar/core"
+)
+
+// errNotYet is a record the bridge cannot say yet (503): the crown claims or
+// the memberships are not read to their end since the start, or a home's
+// channel id is not resolved.
+var errNotYet = errors.New("not known yet")
+
+// CrownSource is the bridge's view of the crowns of the homes it bridges over
+// NATS (presence.CrownView).
+type CrownSource interface {
+	Of(ctx context.Context, channelID string) (presence.Crown, bool, error)
+}
+
+// SetCrowns serves the crown records from c (RT-6.26, RT-6.38); before it, and
+// with nil, every channel is 404.
+func (s *Server) SetCrowns(c CrownSource) { s.crowns = c }
+
+// handleCrown publishes who holds a bridged home's crown by the claims as a
+// signed record, signed fresh for each request from the current view: 404
+// for a channel the bridge does not bridge over NATS, 503 before the claims
+// were read.
+func (s *Server) handleCrown(w http.ResponseWriter, r *http.Request) {
+	s.record(w, r, s.crownRate, func(id string) (string, error) { return s.CrownRecord(r.Context(), id) },
+		core.ErrNoCrown, "no crown record", "sign crown record")
+}
+
+// CrownRecord is the signed crown record of the home whose channel id is id.
+func (s *Server) CrownRecord(ctx context.Context, id string) (string, error) {
+	if !core.ValidChannelID(id) {
+		return "", fmt.Errorf("%w: invalid channel id", core.ErrBadRequest)
+	}
+	if s.crowns == nil || s.svc.Attestor == nil {
+		return "", core.ErrNoCrown
+	}
+	c, ok, err := s.crowns.Of(ctx, id)
+	switch {
+	case errors.Is(err, presence.ErrClaimsUnread), errors.Is(err, presence.ErrHomeUnresolved):
+		return "", errNotYet
+	case err != nil:
+		return "", err
+	case !ok:
+		return "", core.ErrNoCrown
+	}
+	claims := core.CrownClaims{ChannelID: id, Home: c.Home}
+	if c.Holder != "" {
+		claims.Holder, claims.Owner = c.Holder, c.Owner
+		if !c.Since.IsZero() {
+			claims.SinceMs = c.Since.UnixMilli()
+		}
+	}
+	now := s.svc.Now
+	return s.svc.Attestor.SignCrown(claims, now())
+}
