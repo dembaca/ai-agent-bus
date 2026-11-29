@@ -1676,25 +1676,34 @@ def _with_unmentioned(result: dict[str, Any], removed: list[str],
     return result
 
 
-async def _unreachable(client: ChatPort, message: str, post: Post) -> tuple[list[str], bool]:
+async def _unreachable(client: ChatPort, message: str, post: Post) -> tuple[list[str], bool, list[str]]:
     """Agents a TASK or DELEGATE names that the roster of the channel it went to
-    does not show as reachable (RT-6.14 step 10), and whether that channel is
-    not the home; the post is out already. Not for a DM; fails open."""
+    does not show as reachable (RT-6.14 step 10), whether that channel is not the
+    home, and the names no agent has that the server can see (with a `did you mean`,
+    #402); the post is out already. Not for a DM; fails open."""
     if a2a.word(message) not in ("TASK", "DELEGATE"):
-        return [], False
+        return [], False, []
     try:
-        me = await identity.self_name(client)
-        if not departed.mentioned(message, me) or await lease.is_direct(client, post.channel_id):
-            return [], False
-        return (await departed.unreachable(client, message, me, post.channel_id),
-                post.channel_id != await client.work_channel_id())
+        me, own = await identity.self_name(client), identity.own_names(client)
+        if not departed.mentioned(message, me, own) or await lease.is_direct(client, post.channel_id):
+            return [], False, []
+        bad, unknown = await departed.unreachable(client, message, me, post.channel_id, own)
+        return bad, post.channel_id != await client.work_channel_id(), unknown
     except Exception as exc:  # noqa: BLE001 — never block a post over this
         log.info("reachability check skipped: %s", exc)
-        return [], False
+        return [], False, []
 
 
-def _with_unreachable(result: dict[str, Any], found: tuple[list[str], bool], word: str) -> dict[str, Any]:
-    names, guest = found
+def _with_unreachable(result: dict[str, Any], found: tuple[list[str], bool, list[str]],
+                      word: str) -> dict[str, Any]:
+    names, guest, unknown = found
+    if unknown:
+        # #402: a name no agent has that this server can see is no unreachable agent
+        result["unknown_names"] = unknown
+        mine = (f"this {word} names no agent the roster knows by: {', '.join(unknown)}. An agent "
+                "of a home over NATS is reached by its own bot, its NATS name or the bridge's bot "
+                "of it; see coordinator(\"roster\")")
+        result["hint"] = "; ".join(h for h in (result.get("hint"), mine) if h)
     if names:
         result["not_reachable"] = names
         scope = ', scope="all"' if guest else ""
