@@ -2652,6 +2652,14 @@ class NatsBus:
             return None
         return got[2]
 
+    def recorded_bot(self, username: str) -> str:
+        """The agent whose bridge bot record names the bot `username`, fresh or stale (`exp`
+        is not read), '' for none. Only for refusing a DM to a bot the bridge made, which
+        reads no DMs, after the agent's presence went (#402): a stale record grants nothing."""
+        want = username.strip().lstrip("@").lower()
+        return next((a for a, (_, _t, r) in list(self._bot_records.items())
+                     if want and r.username is not None and r.username.lower() == want), "")
+
     def bot_records(self) -> dict[str, BotRecord]:
         """Every fresh bot record that names a bot, by agent name."""
         return {a: r for a in list(self._bot_records) if (r := self.bot_record(a)) is not None}
