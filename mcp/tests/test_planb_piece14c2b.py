@@ -3,8 +3,8 @@
 bot (nobot.held) and with its NATS name is served by the hook API - authenticated by the
 server's own key, as every session - and every route keys by the NATS name (identity.py); the
 status, the crown and the heartbeat run without a token where the status is mirrored (plan B
-piece 9, lease._beats). With a bot every answer is as before. Inert until piece 14c-2c flips
-nobot.CROWN_NEEDS_BOT: no session decides so yet.
+piece 9, lease._beats). With a bot every answer is as before. Switched on by plan B piece 14c-2c,
+the flip.
 
 Unit tests on the fake NATS bus of test_nats_port.py with every plan B piece on and every
 Mattermost call of the adapter failing the test; with MM_TEST_NATS=1 and CB_NATS_SERVER one test
@@ -452,12 +452,11 @@ async def test_a_signal_without_a_bot_says_bye_over_nats(bl: BotLess, monkeypatc
 
 async def test_real_nats_a_session_without_a_bot_has_a_hook_api(
         rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, serve: Any) -> None:  # noqa: F811
-    """RT-6.17 against a real nats-server: decided without a bot (nobot.CROWN_NEEDS_BOT off,
-    as piece 14c-2c will run it), the hook API answers /v1/me with the NATS name and takes the
+    """RT-6.17 against a real nats-server: decided without a bot (since the flip, plan B
+    piece 14c-2c), the hook API answers /v1/me with the NATS name and takes the
     presence; a wrong key is a 401."""
     monkeypatch.setenv("CB_NATS_HOMES", "home guest lobby")
     monkeypatch.delenv("CB_PLANB_TEST", raising=False)
-    monkeypatch.setattr(nobot, "CROWN_NEEDS_BOT", False)
     port, inner = await _real(rig, monkeypatch, tmp_path, {c: list(range(1, 14)) for c in ("home", "guest", "lobby")})
     try:
         assert await nobot.decide(port, timeout=10) == "" and nobot.held()

@@ -2,8 +2,8 @@
 alike"): in a fully switched session - every plan B piece on in every channel, no Mattermost
 bot - every MCP tool, every hook API route and every shell client makes zero Mattermost calls.
 
-The session of a row is the state after the flip (plan B piece 14c-2c: `nobot.CROWN_NEEDS_BOT`
-is False, so `nobot.hold` is a decision the session may take): a real nats-server
+The session of a row is the state after the flip (plan B piece 14c-2c, which deleted
+`nobot.CROWN_NEEDS_BOT`, so `nobot.hold` is a decision the session may take): a real nats-server
 (MM_TEST_NATS=1, CB_NATS_SERVER or on PATH, as the rig of test_natsbus.py) whose presence
 records carry every piece for the home, the guest channel and the lobby, and a chat side that
 is the real MattermostAdapter - any method that would leave the process records the attempt
@@ -66,7 +66,7 @@ from mattermost_ai_agent_bus import (
 from mattermost_ai_agent_bus.client import MattermostAdapter
 from mattermost_ai_agent_bus.model import FileInfo
 from mattermost_ai_agent_bus.nats_port import NatsPort
-from mattermost_ai_agent_bus.natsbus import NatsSettings
+from mattermost_ai_agent_bus.natsbus import Message, NatsSettings, encode
 
 HOME, GUEST, LOBBY = "home", "guest", "lobby"
 CHANNELS = (HOME, GUEST, LOBBY)
@@ -74,6 +74,7 @@ CHANNELS = (HOME, GUEST, LOBBY)
 PIECES = "1,2,3,4,5,6,7,8,9,10,11,12,13"
 HOME_ID, GUEST_ID, LOBBY_ID = "h" * 26, "g" * 26, "l" * 26
 FILE_ID, OTHER_FILE_ID = "f" * 26, "z" * 26
+OTHER_AGENT = "m" * 25  # another agent's NATS name, for the hand_over row
 STATS_CHANNEL = "agents-stats"
 CHAT = "https://chat.invalid"
 ROOT = Path(__file__).resolve().parents[2]  # the repo, for bin/'s shell clients
@@ -449,9 +450,6 @@ async def audit(rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> An
     ):
         monkeypatch.setattr(server, name, value)
     monkeypatch.setattr(stats, "_uid", "")
-    monkeypatch.setattr(
-        nobot, "CROWN_NEEDS_BOT", False
-    )  # the state after the flip (14c-2c)
     monkeypatch.setattr(stats, "final_nats", None)
     stats._unpublished.clear()
     server._hello.clear()
@@ -759,11 +757,20 @@ async def _(a: Audit) -> None:
 
 @row("get_file_unknown_id")
 async def _(a: Audit) -> None:
-    """Gate 3's case, on an id no seen post named and no row seeded (files._seen is reset
-    per row): today's Mattermost path, which without a bot does not even fail gracefully -
-    the adapter's nobot error escapes the tool's own refusal handling."""
-    with pytest.raises(RuntimeError, match="no Mattermost bot"):
-        await server.get_file(file_id=OTHER_FILE_ID)
+    """Gate 3's case (RT-6.23), on an id no seen post named and no row seeded (files._seen is
+    reset per row): a session without a bot refuses it, with no Mattermost call."""
+    out = await server.get_file(file_id=OTHER_FILE_ID)
+    refused = json.loads(out[0])["refused"]
+    assert refused == (f"file {OTHER_FILE_ID} was not named by a post this session saw; "
+                       "a session without a bot reads no Mattermost file")
+
+
+@row("attach_to_dm")
+async def _(a: Audit) -> None:
+    """Gate 3's DM case (RT-6.33 step 2): `attach(to=...)` without a bot is refused with the
+    hook API's reason for `?to=`, before any DM lookup: no Mattermost call."""
+    out = json.loads(await server.attach_text(name="note.txt", text="the audit", to="peer-bot"))
+    assert out["refused"] == f"to: {hookapi.NEEDS_BOT}"
 
 
 @row("list_recent")
@@ -785,6 +792,17 @@ async def _(a: Audit) -> None:
     assert mandate.records_only(client)
     assert await mandate.refresh(client)
     assert await mandate.current(client) == (None, mandate.NO_KEYS)
+
+
+@row("hand_over")
+async def _(a: Audit) -> None:
+    """Handing an event over (websocket_inbox._hand_over) cleared Mattermost's unread display
+    with view_channel even without a bot (#397); the wait_for_events row hands none over.
+    Another agent's post in the home, which has a channel id (a DM over NATS has none)."""
+    await a.bridge.admin.publish(f"bus.ch.{HOME}.{OTHER_AGENT}", encode(Message("post", "the audit's post")))
+    await a.bridge.admin.flush()
+    events = json.loads(await server.wait_for_events(timeout_sec=5))
+    assert any("the audit's post" in json.dumps(e) for e in events), events
 
 
 @row("stats_report")
@@ -1034,17 +1052,9 @@ async def _(a: Audit) -> None:
 # differ), a new site fails its row at once, and the positive checks run in every row.
 # #342 took the users/me reads, the BYE (over NATS, ownpost.bye) and the hook API's serving
 # off the list, #350 (gate 7) the STATS reads, gate 6's PR 2a (#371) the home's channel-id
-# resolution and gate 6 PR 2b the mandate's pinned posts (records only: the signed record
-# alone, RT-6.26 step 10); a file id no seen post named remains.
-KNOWN: dict[str, tuple[str, tuple[str, ...]]] = {
-    # tools
-    "get_file_unknown_id": (
-        "gate 3: a file id no seen post named still takes today's "
-        "Mattermost path (files.py:102-105 -> the adapter's file_info; "
-        "without a bot the error escapes the tool's refusal handling)",
-        ("file_info",),
-    ),
-}
+# resolution, gate 6 PR 2b the mandate's pinned posts (records only: the signed record
+# alone, RT-6.26 step 10) and #382 (gate 3) a file id no seen post named: no row is open.
+KNOWN: dict[str, tuple[str, tuple[str, ...]]] = {}
 
 
 def _params() -> list[Any]:
@@ -1086,8 +1096,9 @@ async def test_the_start_s_own_users_me_read(audit: Any) -> None:
 
 # --- the guards: every tool, route and shell client has a row ---------------------------------------
 
-# Rows that are sites, not one tool/route/client: the exit work and the unknown file id.
-SITES = frozenset({"exit", "get_file_unknown_id"})
+# Rows that are sites, not one tool/route/client: the exit work, the unknown file id, the
+# attach to a DM and the hand-over of an event.
+SITES = frozenset({"exit", "get_file_unknown_id", "attach_to_dm", "hand_over"})
 
 
 def _tool_rows() -> set[str]:

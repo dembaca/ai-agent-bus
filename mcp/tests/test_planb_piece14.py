@@ -62,9 +62,6 @@ def _clean(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.delenv("CB_MM_STATS_CHANNEL", raising=False)
     monkeypatch.delenv("MM_STATS_CHANNEL", raising=False)
     monkeypatch.delenv("CB_PLANB_TEST", raising=False)
-    # The decision logic as piece 14c will run it: until then the crown needs the bot
-    # (nobot.CROWN_NEEDS_BOT), test_until_14c_the_crown_keeps_a_fully_switched_session_registering.
-    monkeypatch.setattr(nobot, "CROWN_NEEDS_BOT", False)
     yield
     nobot.reset()
 
@@ -98,14 +95,10 @@ def test_every_channel_with_every_piece_on_needs_no_bot() -> None:
     assert port.bot_needed() == ""
 
 
-async def test_until_14c_the_crown_keeps_a_fully_switched_session_registering(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.18 step 13, RT-6.6 step 13, RT-6.38 step 10: until piece 14c the crown needs the bot's identity, so with every
-    channel and piece on the predicate still names a reason and the session registers."""
-    monkeypatch.setattr(nobot, "CROWN_NEEDS_BOT", True)
-    port, inner, _ = _port()
-    assert port.bot_needed() == nobot.CROWN_REASON == "the crown needs the bot's identity until piece 14c"
-    assert await nobot.decide(port, timeout=0) == nobot.CROWN_REASON and not nobot.held()
+def test_the_crown_no_longer_needs_the_bot() -> None:
+    """RT-6.6 step 13, RT-6.38 step 10, RT-6.18 step 13: the flip (plan B piece 14c-2c) deleted
+    the constant that kept every session registering for the crown, and its reason."""
+    assert not hasattr(nobot, "CROWN_NEEDS_BOT") and not hasattr(nobot, "CROWN_REASON")
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -225,22 +218,8 @@ async def test_decide_without_a_nats_side_registers() -> None:
     assert await nobot.decide(_inner(), 0) == "no channel runs over NATS"
 
 
-async def test_until_14c_decide_registers_at_once_without_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.10 step 8, RT-6.18 step 13: while nobot.CROWN_NEEDS_BOT is set, decide answers the
-    crown's reason at once: no NATS side looked up, no record read, no wait, nothing held."""
-    monkeypatch.setattr(nobot, "CROWN_NEEDS_BOT", True)
-    port, inner, _ = _port(Bus(synced=False))  # the replay never comes: a wait would last 60 s
-    touched: list[str] = []
-    monkeypatch.setattr(nobot, "_port", lambda client: touched.append("port"))
-    monkeypatch.setattr(port, "bot_needed", lambda: touched.append("read") or NatsPort.NOT_READ)
-    why = await asyncio.wait_for(nobot.decide(port, 60), timeout=5)  # the wait it rules out is 60 s
-    assert why == nobot.CROWN_REASON and not nobot.held()
-    assert touched == [] and inner.registrar.calls == []
-
-
-async def test_with_the_crown_off_decide_still_waits_for_the_records() -> None:
-    """The constant off (the module's fixture, as after piece 14c): the wait is unchanged."""
-    assert nobot.CROWN_NEEDS_BOT is False
+async def test_decide_waits_for_the_records_it_cannot_read_yet() -> None:
+    """RT-6.10 step 8: decide waits for the records up to its timeout, then registers."""
     port, _, _ = _port(Bus(synced=False))
     loop = asyncio.get_running_loop()
     start = loop.time()
@@ -305,8 +284,8 @@ async def test_in_a_corral_sandbox_session_start_decides_before_it_refuses(
         mcp: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.18, RT-6.10 step 8 (plan B piece 14d, review of #365): with the host process gone,
     session_start decides in a corral sandbox as anywhere. Every channel in CB_NATS_HOMES and
-    every piece on: held, no refusal and no registration. With nobot.CROWN_NEEDS_BOT on (until
-    the flip, 14c-2c) decide answers "register" at once, and the sandbox refusal is as before."""
+    every piece on: held, no refusal and no registration. With a piece off the sandbox refusal is
+    as before (test_in_a_corral_sandbox_session_start_never_registers)."""
     monkeypatch.setenv("CORRAL_SANDBOX", "1")
     port, inner, _ = _port()
     mcp(port)
@@ -314,14 +293,6 @@ async def test_in_a_corral_sandbox_session_start_decides_before_it_refuses(
     out = json.loads(await server.session_start("x"))
     assert out["registered"] is False and "no Mattermost bot" in out["no_bot"] and "refused" not in out
     assert nobot.held() and inner.registrar.calls == []
-    nobot.reset()
-    monkeypatch.setattr(nobot, "CROWN_NEEDS_BOT", True)
-    port, inner, _ = _port()
-    mcp(port)
-    monkeypatch.setenv("CORRAL_SANDBOX", "1")
-    out = json.loads(await server.session_start("x"))
-    assert out["registered"] is False and out["refused"].startswith("self-registration refused")
-    assert not nobot.held() and inner.registrar.calls == []
 
 
 async def test_session_start_registers_as_before_with_a_piece_off(mcp: Any) -> None:
@@ -333,6 +304,23 @@ async def test_session_start_registers_as_before_with_a_piece_off(mcp: Any) -> N
     assert out["user_id"] == inner.registrar.info.user_id
     assert inner.registrar.calls == ["session_start x", "finish_session_setup"]
     assert bus.linked == [(inner.registrar.info.user_id, inner.registrar.info.username)]
+
+
+@pytest.mark.parametrize("off", [None, 5])
+async def test_in_a_corral_sandbox_session_start_never_registers(
+        mcp: Any, monkeypatch: pytest.MonkeyPatch, off: int | None) -> None:
+    """RT-6.18 step 13 after the flip (plan B piece 14c-2c), inside a corral sandbox: with every
+    channel and piece on, or one off, session_start registers nothing from inside and calls no
+    registrar; the registration secret never reaches the sandbox."""
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")
+    bus = Bus()
+    if off is not None:
+        bus.pieces["guest"] = ALL - {off}
+    port, inner, _ = _port(bus)
+    mcp(port)
+    out = json.loads(await server.session_start("x"))
+    assert out["registered"] is False and ("refused" in out or "no_bot" in out), out
+    assert inner.registrar.calls == []
 
 
 async def test_session_start_registers_when_the_records_are_not_read(mcp: Any) -> None:
