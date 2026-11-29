@@ -13,6 +13,8 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+
+	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
 )
 
 // safe returns what the server keeps of the safe configuration of a stream.
@@ -428,36 +430,27 @@ func TestThePresenceConsumerDeliversTheBotRecords(t *testing.T) {
 	}
 }
 
-// RT-6.34, ADR-015: a person's console login reads the login service's theft
-// notices about its own anchor, both verdicts, and no other owner's; an
-// anchor that is no subject token ("-") reads none.
+// RT-6.34, the ADR-015 addition of 2026-11-29: a person's presence consumer
+// reads no theft notice any more; the notices come from the bucket, on a
+// consumer of their own whose filter names the person's own anchor alone.
 func TestAPersonReadsTheNoticesOfItsOwnAnchorOnly(t *testing.T) {
 	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence", Stats: "stats"}}
-	gets := func(anchor, s string) bool {
-		for _, f := range m.personFilters("login1", anchor, []string{"home"}) {
+	for _, f := range m.personFilters("login1", []string{"home"}) {
+		for _, s := range []string{"presence.notice.alice~example.copied.v1", "presence.notice.alice~example.moved.v1"} {
 			if match(f, s) {
-				return true
+				t.Errorf("the presence filter %q delivers %s", f, s)
 			}
 		}
-		return false
 	}
+	own := notices.Filter("alice.example")
 	for s, want := range map[string]bool{
-		"presence.notice.alice~example.copied.v1": true,
-		"presence.notice.alice~example.moved.v1":  true,
-		"presence.notice.bob.copied.v1":           false,
-		"presence.notice.bob.moved.v1":            false,
-		"presence.notice.alice~example.copied.v2": false,
-		"presence.notice.-.copied.v1":             false,
+		"$KV.BUS_NOTICES." + notices.AnchorKey("alice.example") + ".k3x9q2m4n5p6r7s8": true,
+		"$KV.BUS_NOTICES." + notices.AnchorKey("bob") + ".k3x9q2m4n5p6r7s8":           false,
+		"$KV.BUS_NOTICES." + notices.AnchorKey("alice") + ".k3x9q2m4n5p6r7s8":         false,
+		"$KV.BUS_DIRECTORY." + notices.AnchorKey("alice.example") + ".x":              false,
 	} {
-		if got := gets("alice~example", s); got != want {
+		if got := match(own, s); got != want {
 			t.Errorf("%s: delivered %v, want %v", s, got, want)
-		}
-	}
-	for _, bad := range []string{"-", "", "Alice", "a.b", "*", ">"} {
-		for _, f := range m.personFilters("login1", bad, nil) {
-			if strings.Contains(f, ".notice.") {
-				t.Errorf("anchor %q: a notice filter %q", bad, f)
-			}
 		}
 	}
 	// An agent's filter is unchanged: its owner's notices, as before.

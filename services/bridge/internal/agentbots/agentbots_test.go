@@ -399,6 +399,44 @@ func TestUnknownPresenceGivesTheFallback(t *testing.T) {
 	}
 }
 
+// RT-6.44, #390: the bus allows upper case in a name, Mattermost's usernames
+// do not and are found regardless of case. "Agent-A" never gets the bot of
+// "agent-a" (nor one of its own): no lookup, no creation, and agent-a keeps
+// its own bot.
+func TestAnUpperCaseNameNeverGetsTheLowerCaseBot(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	snap := aliceAgent()
+	snap.Observed("Agent-A", "alice~x", "", presence.Online, time.Now())
+	b := newBots(t, f, snap)
+	own := b.Bot(ctx, "agent-a", "home")
+	if own == nil {
+		t.Fatal("agent-a has no bot")
+	}
+	f.mu.Lock()
+	created := f.created
+	f.mu.Unlock()
+	for _, name := range []string{"Agent-A", "AGENT-A", "a" + strings.Repeat("b", 70)} {
+		if b.CanHave(name) {
+			t.Errorf("%s can have a bot", name)
+		}
+		if s := b.Bot(ctx, name, "home"); s != nil {
+			t.Fatalf("%s got a bot (the lower-case one: %v)", name, s == own)
+		}
+		if c, err := b.Client(ctx, name, "home"); c != nil || err == nil {
+			t.Fatalf("%s got a client", name)
+		}
+	}
+	if !b.CanHave("agent-a") {
+		t.Fatal("agent-a cannot have a bot")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.created != created {
+		t.Fatalf("created %d, want %d", f.created, created)
+	}
+}
+
 // RT-6.44: a failure falls back and is not tried again within the backoff;
 // Forget does the same after Mattermost failed a post.
 func TestAFailureBacksOffPerName(t *testing.T) {

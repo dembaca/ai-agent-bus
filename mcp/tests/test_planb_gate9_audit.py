@@ -56,6 +56,7 @@ from mattermost_ai_agent_bus import (
     hookapi,
     identity,
     lease,
+    mandate,
     mattermost_ws,
     nobot,
     ownpost,
@@ -786,6 +787,13 @@ async def _(a: Audit) -> None:
     assert isinstance(events, list)
     inbox = server._inbox
     assert inbox is not None and inbox.connected  # over NATS: no Mattermost WebSocket
+    # The mandate's read, forced here at a settled point, so the row never depends on whether
+    # the heartbeat's read (mandate.tick) ran yet: records only (RT-6.26 step 10), no keys
+    # pinned, so no pinned post is read and none holds.
+    client = server._get_client()
+    assert mandate.records_only(client)
+    assert await mandate.refresh(client)
+    assert await mandate.current(client) == (None, mandate.NO_KEYS)
 
 
 @row("stats_report")
@@ -1052,17 +1060,9 @@ async def _(a: Audit) -> None:
 # differ), a new site fails its row at once, and the positive checks run in every row.
 # #342 took the users/me reads, the BYE (over NATS, ownpost.bye) and the hook API's serving
 # off the list, #350 (gate 7) the STATS reads, gate 6's PR 2a (#371) the home's channel-id
-# resolution, #382 (gate 3) a file id no seen post named; the mandate's pinned posts remain.
-KNOWN: dict[str, tuple[str, tuple[str, ...]]] = {
-    # tools
-    "wait_for_events": (
-        "gate 6: the inbox's connect still reaches Mattermost only for the mandate's "
-        "pinned posts (mandate.py:247); the home's channel id comes from the channel "
-        "record (#371) and the gate-5 backfill reads are gone (#342: the unread rows "
-        "come from NATS)",
-        ("pinned_posts",),
-    ),
-}
+# resolution, gate 6 PR 2b the mandate's pinned posts (records only: the signed record
+# alone, RT-6.26 step 10) and #382 (gate 3) a file id no seen post named: no row is open.
+KNOWN: dict[str, tuple[str, tuple[str, ...]]] = {}
 
 
 def _params() -> list[Any]:

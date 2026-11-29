@@ -376,23 +376,61 @@ func TestABadRequestIDIsRefused(t *testing.T) {
 }
 
 // The agents are named as everywhere: the last subject token, and a valid
-// agent name.
+// agent name by the bus's rule.
 func TestABadAgentIsRefused(t *testing.T) {
 	srv, nc := start(t)
 	ch := watch(t, nc)
 	handler(t, srv, nc, "req")
 
 	for _, subject := range []string{
-		"req.history.Alice",                      // upper case
-		"req.history.-alice",                     // no name starts with '-'
-		"req.history." + strings.Repeat("a", 65), // 65 characters
-		"req.history.alice.extra",                // one token too many
-		"req.notakind.alice",                     // no scaffold kind
-		"bus.history.alice",                      // not the request prefix
+		"req.history.-alice",                      // no name starts with '-'
+		"req.history._alice",                      // nor with '_'
+		"req.history." + strings.Repeat("a", 129), // 129 characters
+		"req.history.alice.extra",                 // one token too many
+		"req.notakind.alice",                      // no scaffold kind
+		"bus.history.alice",                       // not the request prefix
 	} {
 		publish(t, nc, subject, body("history", goodID))
 	}
 	none(t, ch, 300*time.Millisecond)
+}
+
+// RT-6.38 step 11: the scaffold takes the bus's name rule, the login
+// service's, which grants <req>.*.<name> to every name it allows: an agent
+// with upper-case letters or a name of 128 characters (a crown holder among
+// them) gets its header and permission answers like any other.
+func TestTheScaffoldTakesTheBusNameRule(t *testing.T) {
+	srv, nc := start(t)
+	ch := watch(t, nc)
+	var got []string
+	var mu sync.Mutex
+	piece := func(_ context.Context, agent string, _ Request) ([]Reply, error) {
+		mu.Lock()
+		got = append(got, agent)
+		mu.Unlock()
+		return []Reply{{Result: json.RawMessage(`{"v":1}`)}}, nil
+	}
+	startHandler(t, srv, nc, &Handler{Log: quiet, Prefix: "req",
+		Handlers: map[string]Piece{"header": piece, "permission": piece}})
+	long := "A" + strings.Repeat("b", 127)
+	for _, c := range []struct{ kind, agent string }{
+		{"header", "Agent-A"}, {"permission", "Agent-A"}, {"header", long}, {"permission", long},
+	} {
+		publish(t, nc, "req."+c.kind+"."+c.agent, body(c.kind, goodID))
+		m := want(t, ch, time.Second)
+		if want := "deliver." + c.agent + ".req." + goodID; m.Subject != want {
+			t.Fatalf("answer on %s, want %s", m.Subject, want)
+		}
+		var a answer
+		if err := json.Unmarshal(m.Data, &a); err != nil || a.Kind != c.kind || a.Error != "" {
+			t.Fatalf("%s for %s: %s", c.kind, c.agent, m.Data)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 4 || got[0] != "Agent-A" || got[3] != long {
+		t.Fatalf("the pieces were asked for %v", got)
+	}
 }
 
 // An unreadable body is logged and left unanswered, never a panic.
