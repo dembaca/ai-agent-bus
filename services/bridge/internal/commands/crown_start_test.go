@@ -184,7 +184,7 @@ func TestTheBridgeStartsWithoutTheCrownConsumerRight(t *testing.T) {
 
 	recNow := testNow
 	s := newTestServer(t, nil, &recNow, []string{"mode-a"}, nil, nil)
-	s.SetCrowns(&presence.CrownView{Homes: []string{"home"}, Claims: claims, Presence: snap, Log: log,
+	s.SetCrowns(&presence.CrownView{Homes: []string{"home"}, Claims: claims, Presence: snap, Attest: noRecords(), Switches: caughtSwitches(), Log: log,
 		Connected: bridge.IsConnected,
 		ChannelID: func(context.Context, string) (string, error) { return homeChan, nil }})
 	cmd, read := s.Commands(), reads(s)

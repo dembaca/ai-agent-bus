@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from mattermost_ai_agent_bus import asks, hosted, natsbus, overhead, server, stats
+from mattermost_ai_agent_bus import asks, natsbus, overhead, server, stats
 from mattermost_ai_agent_bus.natsbus import (
     ASK_BODY_MAX, ASK_MAX, ASK_RECORD_MAX, ASK_RENEW_SEC, ASK_TITLE_MAX, ASK_VALID_SEC, Attestation, MessageError,
     OpenAsk, decode_ask_record, encode_ask_record,
@@ -315,24 +315,6 @@ def test_the_asks_file_gives_the_records_open_asks(monkeypatch) -> None:
     assert got == [OpenAsk(_id(2), "question", "carol", "Which branch?", rows[1][1], False)]
 
 
-def test_a_hosted_server_publishes_its_asks_and_stats(monkeypatch) -> None:
-    """RT-6.43 steps 5 and 7: a hosted (corral) session's NATS home carries the ask record
-    and the STATS parts too: loading the server wires the port as the server's own start does."""
-    from mattermost_ai_agent_bus.nats_port import NatsPort
-    from fakes import FakeBus, FakeRegistrar
-
-    port = NatsPort(FakeBus(FakeRegistrar()),  # type: ignore[arg-type]
-                    natsbus.NatsSettings(servers=("nats://127.0.0.1:4222",), home="home"), ("home",))
-    monkeypatch.setattr(server, "_client", None)
-    monkeypatch.setattr(server, "_hide_lifecycle_tools", lambda: None)
-    hosted._load_server(port)  # type: ignore[arg-type]
-    assert port.card_source is server._presence_card
-    assert port.ask_source is server._open_asks
-    assert asks.on_change == port.asks_changed
-    assert stats.nats_publish == port.publish_stats
-    port.asks_changed()  # no bus yet: nothing, no error
-
-
 # --- STATS on NATS (RT-6.43 steps 7 and 8) -------------------------------------------------
 
 LINE = {"v": "0.101.0", "sid": "3f9a1c2b7d4e", "part": 2, "rt": "claude-code", "kind": "session",
@@ -506,34 +488,6 @@ def test_the_protocols_examples_pass_the_real_decoders() -> None:
     line = json.loads(blocks[1])
     assert stats.decode_line(json.dumps(line).encode())["sid"] == "3f9a1c2b7d4e"
     assert stats.nats_body(line) is not None
-
-
-@pytest.mark.asyncio
-async def test_a_hosted_session_publishes_its_last_part_before_the_bus_stops(monkeypatch) -> None:
-    """RT-6.43 step 7: hosted.services ends with the last STATS part on NATS, then the bus."""
-    from mattermost_ai_agent_bus import attest, compose, lease, login, release
-    from fakes import FakeBus, FakeRegistrar
-
-    order: list[str] = []
-
-    async def idle(*_a: Any, **_k: Any) -> None:
-        return None
-
-    async def final() -> None:
-        order.append("final")
-
-    async def stop(_client: Any) -> None:
-        order.append("stop")
-    monkeypatch.setattr(lease, "heartbeat", idle)
-    monkeypatch.setattr(attest, "start", idle)
-    monkeypatch.setattr(release, "check_loop", idle)
-    monkeypatch.setattr(login, "start", lambda _get: None)
-    monkeypatch.setattr(compose, "start_nats", idle)
-    monkeypatch.setattr(compose, "stop_nats", stop)
-    monkeypatch.setattr(server, "_final_stats_on_nats", final)
-    async with hosted.services("k" * 32, FakeBus(FakeRegistrar())):  # type: ignore[arg-type]
-        pass
-    assert order == ["final", "stop"]
 
 
 def test_a_negative_wait_from_a_skewed_clock_counts_zero() -> None:

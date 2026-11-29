@@ -408,9 +408,6 @@ class MattermostAdapter:
     # Plan B piece 14a (nobot.py, RT-6.18 step 13): why this session holds no bot, kept for its
     # whole run; what still needs Mattermost fails with it, and nothing registers one later.
     no_bot: str = field(default="", repr=False, init=False)
-    # the host process is registering the bot (nobot.host_decide): no_bot holds the "registering" text
-    # for the routes, and session_start itself goes on
-    registering: bool = field(default=False, repr=False, init=False)
     _client: httpx.AsyncClient | None = field(default=None, repr=False, init=False)
     # (when read, the guest channel ids): the bot's memberships (RT-6.22).
     _guests: tuple[float, frozenset[str]] | None = field(default=None, repr=False, init=False)
@@ -542,7 +539,7 @@ class MattermostAdapter:
     def _auth_headers(self, bearer: str | None = None) -> dict[str, str]:
         tok = bearer if bearer is not None else self.token
         if not tok:
-            raise RuntimeError(self.no_bot or "bot token required (session_start or CB_MM_BOT_TOKEN)")
+            raise RuntimeError(self.no_bot or "bot token required (outside a corral sandbox: session_start or CB_MM_BOT_TOKEN)")
         return {"Authorization": f"Bearer {tok}"}
 
     async def _api(
@@ -577,7 +574,7 @@ class MattermostAdapter:
         """
         if marker := corral_sandbox():
             raise RuntimeError(sandbox_refusal(marker))
-        if self.no_bot and not self.registering:  # plan B piece 14a: decided at the start, kept (nobot.py)
+        if self.no_bot:  # plan B piece 14a: decided at the start, kept (nobot.py)
             raise RuntimeError(self.no_bot)
         if not self.reg_secret:
             raise RuntimeError("MM_REG_SECRET is required for session_start")
@@ -1118,26 +1115,6 @@ class MattermostAdapter:
         for key in ("CB_MM_BOT_USERNAME", "CB_MM_BOT_USER_ID", "CB_MM_BOT_TOKEN"):
             config.drop(key)
 
-    def keep_sync(self) -> str:
-        """Leave the bot to the host session hooks instead of unregistering it
-        (RT-6.18 step 9): corral's postEnd keeps it for `claude --continue`.
-        Only going offline: no BYE, no stats, no unregister; the token is
-        dropped from this process. Best effort, never raises."""
-        if not self.token:
-            return "no session"
-        uid = self.bot_id
-        try:
-            with httpx.Client(timeout=5.0) as http:
-                http.put(f"{self.base_url}/api/v4/users/{mm_id(uid, 'user')}/status",
-                         headers={"Authorization": f"Bearer {self.token}"},
-                         json={"user_id": uid, "status": "offline"})
-        except (httpx.HTTPError, InvalidId):
-            pass
-        finally:
-            self.session = None
-            self.token = None
-        return "kept the bot for claude --continue (offline)"
-
     def shutdown_sync(self) -> str:
         """Unregister the bot this process is responsible for, synchronously.
 
@@ -1444,7 +1421,7 @@ class MattermostAdapter:
 
     async def human_id(self, username: str) -> str | None:
         """A person's user id by username; None for a bot, an unknown or an
-        invalid name (the no-relay DM, RT-6.18)."""
+        invalid name."""
         try:
             name = mm_name(username.strip().lstrip("@").lower(), "user")
         except InvalidId:

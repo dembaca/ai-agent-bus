@@ -410,3 +410,27 @@ def kill_host_processes(state_dir: Path) -> None:
         if "mattermost_ai_agent_bus --host" in cmd:
             with contextlib.suppress(OSError):
                 os.kill(pid, signal.SIGKILL)
+
+
+# Plan B piece 14d, step 3: the MCP server has no host process any more (`--host` exits 1,
+# RT-6.18 step 15), so the tests that drive corral's preStart through it, and the turn-end
+# banner from the host's release.env, cannot pass. They go with the hooks, the installer and
+# the release check in the next step (the shell); until then they are skipped, by name.
+
+# The installer and the release check are 14d step 4b's: their tests drive
+# `adapters/corral/`, which step 4a removes, so they are skipped until 4b deletes
+# them with the installer (RT-6.28 to RT-6.32 leave the spec there).
+STEP_4B_GONE = frozenset({
+    "test_host_install.py", "test_host_install_release.py", "test_host_hardening.py",
+    "test_release_check.py", "test_release_signers.py", "test_keyless_session.py",
+})
+
+
+def pytest_collection_modifyitems(config, items):
+    import pytest
+
+    skip = pytest.mark.skip(reason="drives the corral hooks plan B piece 14d step 4a removed; "
+                                   "the installer, the release check and these tests go in step 4b")
+    for item in items:
+        if item.path.name in STEP_4B_GONE:
+            item.add_marker(skip)

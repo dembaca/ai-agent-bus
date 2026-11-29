@@ -129,21 +129,9 @@ def record(kind: str, /, **values: Any) -> None:
 
 
 def transcript(path: str) -> str | None:
-    """The transcript a hook noted, if this process may read it (RT-6.9).
-
-    The host process of a keyless session (RT-6.18) got the path from the
-    agent's side: it reads only a file whose real path lies under the host's
-    ~/.claude/projects/, else measures nothing. session_file.read_transcript
-    checks the opened file once more.
-    """
-    if not session_file.hosted():
-        return path
-    try:
-        real = os.path.realpath(path)
-        root = session_file.claude_projects()
-    except (OSError, ValueError):
-        return None
-    return real if real.startswith(root + os.sep) else None
+    """The transcript a hook noted (RT-6.9): read where it lies, through
+    session_file.read_transcript's checks."""
+    return path
 
 
 def _t(e: dict[str, Any]) -> int:

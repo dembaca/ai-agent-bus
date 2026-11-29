@@ -56,7 +56,53 @@ before 0.5.0 are described in the git history.
   names only in a later release. `skills/ai-agent-bus/SKILL.md` and the Claude Code and
   Cursor adapter docs now name `CB_AGENT_BUS_ROOT`.
 
+- **corral's host process goes: plan B piece 14d, the MCP server's part** (#244, built
+  on `cutover/plan-b` for the cutover release; RT-6.18 step 15, RT-6.30, RT-6.32,
+  RT-6.34). The MCP server has no host process (`--host`), no relay
+  (`CB_BUS_MCP_ENDPOINT`), no login channel (`login_relay.py`, `login.start_relayed`),
+  no registration by the host process and no keeping of a host-handed bot, and no
+  self-update (`selfupdate.py`); `entry.py` runs the stdio server in the sandbox as
+  without corral, with its own NATS login, and decides at its start whether the session
+  needs a bot (no `session_start` call needed: nobody makes one in a corral session). The release notice comes from the bridge's
+  signed record alone (`CB_RECORDS_URL`): the server no longer reads the host check's
+  `release.env` or starts the check, so without the setting there is none. A guard: a
+  server that finds the old corral host hooks' settings (the relay's endpoint,
+  `CB_BUS_UNAVAILABLE`, or a bot token inside a corral sandbox, from old hooks or handed in
+  by hand) says so in one line on
+  stderr and in `bus_info`'s warning, with the fix (remove the `mm-bus` entries under
+  `preStart` and `postEnd` in `~/.config/corral/config.yml`), serves as without corral
+  and drops the inherited token unused; `--host` exits 1 with the same advice. A session
+  without a bot now publishes its last STATS part and says its BYE over NATS after SIGTERM,
+  SIGHUP or a parent gone too, as the host process did (bounded, 2 s). The MCP
+  instructions no longer speak of a host-held token or a host that kept the bus off
+  (the model-text hash changes for that). corral's hooks, the installer, the release
+  check and their tests go in the next step; nothing on a host is deleted.
+
+- **corral's host hooks go: plan B piece 14d, step 4a** (#244, on `cutover/plan-b` for
+  the cutover release; RT-6.28 to RT-6.32). `adapters/corral/` is deleted — the start
+  hook that registered the bot on the host, the stop hook with its `--auto` self-update
+  and the `mm-hook-dispatch.sh` dispatcher — with the tests that drove them, and a
+  corral session now runs the plugin's MCP server in the sandbox as any other. Until
+  the installer's deletion (step 4b) `mm-agent-host-install.sh` refuses every source
+  (`missing adapters/corral/10-mm-session-start.sh`) and the installer's and release
+  check's tests are skipped, not removed. Remove the `preStart` / `postEnd` `exec:`
+  entries from `~/.config/corral/config.yml`: nothing deletes the hooks a host already
+  has (`current.hooks/*`, `releases/<version>/adapters/corral/`), so with the entries
+  left the old release's hooks keep registering a host bot every session, which this
+  server ignores. A session with any plan B piece off gets no bus any more.
+
 ### Added
+
+- **The flip's tests against a real nats-server, and `coord-run --no-bot`** (#244, plan B
+  piece 14c-2c, gate 16 of `docs/plan-b-piece-14.md`; tests only, no behaviour changes).
+  `mcp/tests/test_planb_flip_nats.py` runs a session without a Mattermost bot whole, with
+  the adapter refusing every call: the decision from the records (RT-6.18 step 13), its
+  login, one crown between two sessions without a bot and in a mixed home, the hand-over
+  at a hard stop within 90 s plus a beat (RT-6.38), an ask answered by a trusted person
+  over NATS (RT-6.11) and a restart that takes the read mark and open asks to its new name
+  (RT-6.2 step 9). The testrig's `coord-run --no-bot` and `--mixed` start sessions without
+  a token (a stand-in writes every piece, the channel records and the attestations) and
+  report `two_crowns` and `mattermost_calls`.
 
 - **Plan B gate 5: an outage longer than the bridge's catch-up is replayed** (#244,
   RT-6.42 step 12, plan B piece 11; the owner's answer of 2026-11-28 to fix, not
@@ -148,9 +194,9 @@ before 0.5.0 are described in the git history.
   the session's own peer and owner check; no record, a refused or stale one, a 503, an empty
   list, a foreign owner circle among the candidates or a cut list the rule would need in full
   mean no holder, and `bus_info` says which. The release
-  entry needs the line `Needs: bridge user with the crown consumer right of the example
-  config, wherever CB_BRIDGE_COMMANDS_LISTEN_ADDR is set.` (an Unreleased entry may not carry
-  a `Needs:` line).
+  entry needs the line `Needs: bridge user with crown and attest consumer rights, wherever
+  CB_BRIDGE_COMMANDS_LISTEN_ADDR is set.` (the example config's `bridge_crown` and, since #400,
+  `bridge_attest`; an Unreleased entry may not carry a `Needs:` line).
 - **Gate 6 of the cutover checklist, PR 2b: the mandate from the signed record alone** (#244,
   RT-6.26 step 10). In a home with plan B pieces 4 and 5 on, only the signed mandate record
   counts: no pinned post is read (the `wait_for_events` row of the zero-Mattermost audit
@@ -322,7 +368,7 @@ before 0.5.0 are described in the git history.
   hook API's check of the OpenCode session moved into `hookapi.py`, and the no-relay
   warning is read from `hosted.py` only in the host process. The cutover release
   deletes `hosted.py`; `hosted.main` still works and hands all but `--host` to the new
-  entry. The console script's name is unchanged.
+  entry (until #365 removes it, see Breaking). The console script's name is unchanged.
 
 - **The login approval at this machine only once a session holds no bot** (#198, RT-6.34,
   ADR-014 item 14; plan B piece 14c-3). With a bot, nothing changes: the approval still
@@ -357,6 +403,19 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **The bridge's crown record without login records: not known instead of the first claimant**
+  (#400, RT-6.38 steps 1 and 11). Since #397 the sessions of a home over NATS see no crown
+  holder while a claimant's login record is missing or expired, but the bridge's signed crown
+  record still listed the claimants with their owners from the presence subjects, so in an
+  outage of the login service the record named a holder the sessions did not see. Now the
+  bridge reads the login records whenever its command listener is on, and once records are
+  on (one seen since its start, or plan B piece 4 on in the home) the record answers 503
+  `not known yet` while a qualifying claimant's record is missing or expired, leaves out a
+  claimant whose record names another owner, and takes each owner from the record. Before the
+  records' first replay is read it answers 503 too. A record is expired at its `exp`, as on
+  the MCP side (the permission DMs read it so too). The bridge's NATS user needs the
+  `bridge_attest` consumer right of the example config wherever `CB_BRIDGE_COMMANDS_LISTEN_ADDR`
+  is set; without it the crown records stay 503.
 - **A session without a bot: an unknown channel name is a `400`, the old login ask is
   resolved** (plan B piece 14c-2c's first PR, #244, RT-6.17, RT-6.34). The hook API
   answers a channel name that is none of the session's channels over NATS (`/v1/files`,
@@ -375,7 +434,7 @@ before 0.5.0 are described in the git history.
   record is not usable or a claimant's is missing, expired or undecodable: a warning once
   per change, and `take` says whose record is missing. Once the records arrive the claim
   order decides again. A claimant whose fresh record names another anchor still does not
-  stand. The bridge's crown record does not follow this rule yet (#400).
+  stand. The bridge's crown record follows the same rule since #400.
 - **No Mattermost call when the inbox hands over an event without a bot** (#397): the
   unread clear (`view_channel`) is skipped; the zero-Mattermost audit has a row for it.
 - **The `session_start` tool doc names its `no_bot` answer** of a session fully switched to

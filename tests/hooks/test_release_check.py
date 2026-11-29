@@ -3,7 +3,8 @@
 bin/mm-agent-release-check.sh lists the newest v<x.y.z> tags, fetches them into
 src.git beside releases/ and checks them as `--release` does (RT-6.29); from the
 CHANGELOG of the newest that passes it writes release.env in the host state
-directory, which the server, the start hook and the installer's --check read.
+directory, which the start hook and the installer's --check read (the MCP server
+no longer does: its notice is the bridge's record alone, plan B piece 14d).
 Keys and repositories are made in the test's own directory.
 """
 
@@ -106,7 +107,6 @@ def test_check_reads_a_signed_release_and_its_entry(run, tmp_path, keys, origin)
     line = bash_notice(run, "90.0.1")
     assert line == ("this host's 90.0.1 is withdrawn (CHANGELOG of v90.1.0); release v90.1.0 is out "
                     "(minor, Breaking; needs: MM_PROPS_PREFIX alike on every server; signature checked)")
-    assert line == release.line("90.0.1", directory=run.state_dir)
     assert bash_notice(run, "90.1.0") == ""
 
 
@@ -230,21 +230,13 @@ def test_the_turn_end_banner_names_the_marketplace_for_the_record(mm, run, monke
     the banner promises the harness's marketplace and names no host installer;
     the server marks that line `source: "record"`."""
     now = int(time.time())
-    state = release.State(newest="99.1.0", verified=True, checked_at=now,
-                          origin="record", expires_at=now + 600)
+    state = release.State(newest="99.1.0", verified=True, checked_at=now, expires_at=now + 600)
     monkeypatch.setattr(release, "_record_cache", (time.monotonic(), state, ""))
     r = run(STOP, CB_RECORDS_URL="https://bridge.example/register/v1")
     assert r.passed and "release v99.1.0 is out (major; record signed)" in r.banner
     assert "a human installs it through the harness's marketplace" in r.banner
     assert "mm-agent-host-install.sh" not in r.banner and "installs it on the host" not in r.banner
     assert run(STOP, CB_RECORDS_URL="https://bridge.example/register/v1").banner == ""
-    # The same line from release.env still names the host's installer (a version
-    # not told yet: RELEASE_NOTIFIED remembers 99.1.0).
-    run.state_dir.mkdir(parents=True, exist_ok=True)
-    (run.state_dir / "release.env").write_text("NEWEST=99.2.0\nVERIFIED=yes\n")
-    monkeypatch.setattr(release, "_record_cache", None)
-    r = run(STOP)
-    assert "a human installs it on the host: mm-agent-host-install.sh --release v99.2.0" in r.banner
 
 
 def test_an_older_newest_names_the_check_and_no_install(mm, run):
@@ -257,7 +249,7 @@ def test_an_older_newest_names_the_check_and_no_install(mm, run):
     have = release.VERSION
     line = (f"the release check of 2025-11-12 12:20Z found v0.1.0 as newest, older than {have}: "
             "not run since, or the repository is frozen or rewound")
-    assert bash_notice(run, have) == line == release.line(have, directory=run.state_dir)
+    assert bash_notice(run, have) == line
     newer = subprocess.run(
         ["bash", "-c", f'source "{ROOT}/bin/mm-agent-lib.sh"; mm_release_newer "$1" "$2"', "_",
          have, str(run.state_dir)], capture_output=True, text=True)

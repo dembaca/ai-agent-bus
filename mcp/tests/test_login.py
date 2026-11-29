@@ -730,16 +730,6 @@ def _check_current():
     assert kinds == [login_notice.Shown, login_notice.DMNotifier]
 
 
-def _check_relayed():
-    """RT-6.18, #154: the host process of a keyless session has no login and no
-    store of its own; the relay in the sandbox holds it."""
-    from mattermost_ai_agent_bus import login_relay
-    lg = login.current()
-    assert isinstance(lg, login_relay.RelayedLogin)
-    assert not hasattr(lg, "_store")
-    assert isinstance(lg._notifier, login_notice.DMNotifier)   # the DM still goes from here
-
-
 async def test_a_bot_less_session_shows_the_approval_at_the_machine_only(monkeypatch, tmp_path):
     """RT-6.34, piece 14c-3: the DM and the ask stay while a bot is there (main's tests
     above); a session that decided to hold no bot has neither, the machine only."""
@@ -753,20 +743,6 @@ async def test_a_bot_less_session_shows_the_approval_at_the_machine_only(monkeyp
         current = login.current()
         assert isinstance(current, login.Login)
         assert isinstance(current._notifier, login_notice.Shown)
-    finally:
-        login.stop()
-        nobot.reset()
-
-
-async def test_a_bot_less_relayed_login_has_no_dm(monkeypatch, tmp_path):
-    from mattermost_ai_agent_bus import nobot
-    _login_env(monkeypatch, tmp_path)
-    nobot.reset()
-    nobot.hold(FakeChat())
-    try:
-        login.start_relayed(lambda: asyncio.sleep(0, None))
-        current = login.current()
-        assert current is not None and current._notifier is None
     finally:
         login.stop()
         nobot.reset()
@@ -815,27 +791,10 @@ async def _quiet_services(monkeypatch):
     monkeypatch.setattr(release, "check_loop", forever)
 
 
-async def test_hosted_services_start_the_login_without_waiting_and_stop_it(monkeypatch, tmp_path):
-    from mattermost_ai_agent_bus import hosted
-    _login_env(monkeypatch, tmp_path)
-    await _quiet_services(monkeypatch)
-    spy = _Spy(monkeypatch)
-    from mattermost_ai_agent_bus import login_relay
-    monkeypatch.setattr(login_relay.RelayedLogin, "run", login.Login.run)  # the spy's
-    async with hosted.services("k" * 64, object()):   # type: ignore[arg-type]
-        await asyncio.wait_for(spy.started.wait(), 2)  # the task runs, the session is already inside
-        _check_relayed()
-        assert spy.stopped == []
-    assert spy.stopped == [True] and login.current() is None
-    await asyncio.sleep(0)
-    assert spy.cancelled
-
-
 async def test_the_server_lifespan_starts_the_login_without_waiting_and_stops_it(monkeypatch, tmp_path):
     from mattermost_ai_agent_bus import attest, lease, release, server
     _login_env(monkeypatch, tmp_path)
     await _quiet_services(monkeypatch)
-    monkeypatch.setattr(server, "HOSTED", False)
 
     async def no_api():
         return None
@@ -853,13 +812,19 @@ async def test_the_server_lifespan_starts_the_login_without_waiting_and_stops_it
     assert spy.cancelled
 
 
-async def test_without_login_settings_neither_wiring_starts_anything(monkeypatch, tmp_path):
-    from mattermost_ai_agent_bus import hosted
-    monkeypatch.delenv("CB_LOGIN_ISSUER", raising=False)
-    monkeypatch.delenv("CB_LOGIN_CLIENT_ID", raising=False)
+async def test_without_login_settings_the_lifespan_starts_no_login(monkeypatch, tmp_path):
+    from mattermost_ai_agent_bus import lease, server
+    for name in ("CB_LOGIN_ISSUER", "MM_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID", "MM_LOGIN_CLIENT_ID"):
+        monkeypatch.delenv(name, raising=False)
     await _quiet_services(monkeypatch)
+
+    async def no_api():
+        return None
+
+    monkeypatch.setattr(server, "_start_hook_api", no_api)
+    monkeypatch.setattr(server, "_attest_start", lease.heartbeat)
     spy = _Spy(monkeypatch)
-    async with hosted.services("k" * 64, object()):   # type: ignore[arg-type]
+    async with server._lifespan(None):
         await asyncio.sleep(0)
         assert not spy.started.is_set() and login.current() is None
     assert spy.stopped == []

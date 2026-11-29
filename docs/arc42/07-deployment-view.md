@@ -77,9 +77,9 @@ Without the setting nothing is verified and the bus behaves as before 0.66.0.
 
 | Building Block (Section 5) | Deployed On | Instances | Notes |
 |--------------------|-------------|-----------|-------|
-| Host session hooks | Developer host (corral `preStart` / `postEnd`), only from the host copy: corral runs the dispatcher in `~/.local/share/mm-agent-bus/current.hooks/`, which starts the release `current` points at (RT-6.28) | 1 run each per session | Only block that sees `MM_REG_SECRET`; puts no credential into any process's environment or argv (Section 7.3) |
+| Host session hooks | Developer host (corral `preStart` / `postEnd`), only from the host copy: corral runs the dispatcher in `~/.local/share/mm-agent-bus/current.hooks/`, which starts the release `current` points at (RT-6.28) | 1 run each per session | Only block that saw `MM_REG_SECRET`; put no credential into any process's environment or argv (Section 7.3). **Gone with plan B piece 14d's step 4a** |
 | Shell CLI | Developer host (host copy) and corral sandbox (plugin) | Per call | Same scripts on both sides; session files under `~/.local/state/mm-agent-bus/`. In the sandbox, as in any agent's shell, it has no token: the listener, `mm-agent-post.sh`, `-poll.sh`, `-status.sh` and the status line ask the MCP server (RT-6.17) |
-| MCP server | Developer host (host copy, `--host`), started by `preStart`, stopped by `postEnd`; in the corral sandbox only its relay (the plugin's entry point, child of the agent runtime) | 1 host process per session | Long-lived; holds the WebSocket and the bot token; serves the relay and the hook API on `127.0.0.1`, two ephemeral ports, one per-session key; state in `~/.local/state/mm-agent-bus/hosted/<session>/` (RT-6.17, RT-6.18) |
+| MCP server | In the corral sandbox, the plugin's entry point as without corral (child of the agent runtime); the host process (`--host`) and its relay are gone (plan B piece 14d), and the old host hooks' settings earn one line (RT-6.18 step 15) | 1 per session | Long-lived; holds the NATS login in the sandbox's home (RT-6.34) and serves the hook API on `127.0.0.1` with a per-session key (RT-6.17) |
 | Turn hooks | corral sandbox, run by Claude Code | Per turn | Must finish within the hook timeout; ask the MCP server, hold no token |
 | OpenCode plugin | In the OpenCode 2.x process (Bun) that serves the location — its long-running service, or a private server with `--standalone` / `opencode serve`; in the corral sandbox under `corral run opencode`, loaded from the host copy's `opencode/` (since 0.93.0, adapters/opencode.md) — loaded from `.opencode/plugins/` or a `plugins` entry in `opencode.json` (Section 7.2, RT-6.20) | 1 per location (project directory) | Unloaded with the location (the service: after an hour without use) and loaded again; holds no token, writes no file, keeps its turn state in the plugin's storage, asks the MCP server's hook API |
 | pi extension | In the pi process of a session — in the corral sandbox under `corral run pi`, from the host copy's `pi/` (since 0.93.0) — loaded from `~/.pi/agent/extensions/`, a project's `.pi/extensions/`, an `extensions` path in pi's settings or `pi --extension` (Section 7.2, RT-6.27) | 1 per pi session | Replaced with the extension runtime (a reload, a session switch); holds no token, writes no file, keeps no turn state; asks the MCP server's hook API, one long poll per session |
@@ -92,9 +92,9 @@ Without the setting nothing is verified and the bus behaves as before 0.66.0.
 **Host copy.** corral approves a hook's `exec` file by its content, but not the
 scripts it sources and starts. The plugin directory lives in the sandbox's private
 home, the host's marketplace clone and plugin cache in `~/.claude`, and a checkout may
-be a session's workdir; all are writable from inside a sandbox. Host hooks that ran
+be a session's workdir; all are writable from inside a sandbox. Anything that ran
 from there would run agent-changeable code on the host with the registration secret.
-`bin/mm-agent-host-install.sh`, run on the host, copies `adapters/corral/` and `bin/`
+`bin/mm-agent-host-install.sh`, run on the host, copies `bin/`
 from a git clone the developer reviewed (the one it runs from, or `--from`) into a
 release directory of its own, `releases/<version>-dev.<commit>/` beside
 `~/.local/share/mm-agent-bus/current` (`CB_BUS_HOST_DIR`), which no sandbox can write. It
@@ -106,17 +106,10 @@ sessions get no bus, and the host process runs that code with the bot token. Onl
 complete release is switched to: `current` is a symlink, replaced in one rename, and
 the release before stays as `previous`; `--rollback` swaps the two, an older version
 installs only with `--downgrade`, a failed sync leaves `current` as it was, and a
-release goes once neither link nor a running session uses it. `preStart` records the
-release a session runs from, and `postEnd` ends the session with that release's stop
-hook (RT-6.28). corral's `exec` points at `current.hooks/mm-session-start.sh` and
-`mm-session-stop.sh`, a dispatcher (`adapters/corral/mm-hook-dispatch.sh`) that stays
-byte for byte the same across releases and starts the release's hook. corral approves
-a hook by the content of its configured path (not what it sources or starts), asks
-again only when that content changed, and skips a `postEnd` whose content changed
-during the session: a switch of `current` therefore asks nothing of corral, and the
-developer running the installer from a reviewed clone is the check of a switch. When
-the dispatcher itself changes, corral asks once; declined, it refuses the session and
-runs no hook. A host copy from before this layout (a directory `current`) moves to
+release goes once neither link nor a running session uses it. The corral hooks are gone with the fourth step of the host side's removal (plan B piece
+14d): nothing records a session's release, ends it with that release's stop hook or
+runs the `current.hooks/` dispatcher any more, and the installer, which installs
+them, refuses every source until the next step deletes it (RT-6.28). A host copy from before this layout (a directory `current`) moves to
 `releases/<version>-legacy` and becomes `previous`.
 
 **From a release tag** (ADR-011 phase 1b, RT-6.29). `--release v<x.y.z>` takes no
@@ -252,20 +245,19 @@ whose path happens to contain the name does not.
 
 The MCP server is required in every runtime (0.40.0); the shell-only agent mode, with a token in the agent's shell, is gone.
 
-| Aspect | corral + Claude Code (recommended) | Claude Code without corral | Cursor | OpenCode, Codex |
+| Aspect | corral + Claude Code | Claude Code without corral | Cursor | OpenCode, Codex |
 |--------|-------------------------------------|----------------------------|--------|-----------------|
-| Who registers | Host session hooks (`preStart`) | Agent via MCP `session_start` | Agent via MCP `session_start` | Agent via MCP `session_start` |
+| Who registers | The MCP server's `session_start`, as without corral (the host hooks are gone, RT-6.28) | Agent via MCP `session_start` | Agent via MCP `session_start` | Agent via MCP `session_start` |
 | Registration secret | Host only | The MCP server's environment: the plugin's server inherits Claude Code's, so it is in the agent's shell too unless the server command reads it itself ([adapters/claude.md](../../adapters/claude.md)) | The MCP server's environment. Recommended: the server command reads it itself (`sh -c 'MM_REG_SECRET="$(gopass show -o …)" exec uv run …'`, [adapters/cursor.md](../../adapters/cursor.md)). By reference (`${env:MM_REG_SECRET}`) it must be in Cursor's own environment, and so in the agent's shell too (on macOS Cursor takes the login shell's) | The MCP server's environment. Recommended: the server command reads it itself ([adapters/opencode.md](../../adapters/opencode.md)). By reference (`{env:MM_REG_SECRET}`, Codex's `env_vars`) it must be in the harness's own environment (OpenCode 2.x: the process that serves the location, its service unless `--standalone`), and so in the agent's shell too |
 | What `MM_REG_SECRET` holds (ADR-003) | The host's human's enrollment token (`/agent-token create`): a bound bot. Or the shared secret: an unbound bot, foreign to others and without owner split | The session human's enrollment token, or the shared secret, as on the left | The same | The same |
-| Bot token in agent environment | No: the MCP server runs on the host, the sandbox has its endpoints and key (RT-6.18) | No; the 0600 session file holds it (RT-6.10) | No; the session file holds it | No; the session file holds it |
-| MCP server runs | On the host, one process per session; a relay in the sandbox | In the session, one per session | One per workspace (window) | OpenCode 2.x: one per location (project directory), started by the OpenCode process that serves it, with its environment; Codex: one per instance |
-| Shell scripts find the server by (RT-6.17) | `CB_BUS_ENDPOINT` / `CB_BUS_KEY` | `CLAUDE_CODE_SESSION_ID` | `CURSOR_PROJECT_DIR` / `CB_WORKSPACE`, else walking up from `$PWD` to the nearest git top | Walking up from `$PWD` to the nearest git top |
+| Bot token in agent environment | No; the 0600 session file holds it, as without corral (RT-6.10) | No; the 0600 session file holds it (RT-6.10) | No; the session file holds it | No; the session file holds it |
+| MCP server runs | In the sandbox, one per session (the host process and its relay are gone, RT-6.18 step 15) | In the session, one per session | One per workspace (window) | OpenCode 2.x: one per location (project directory), started by the OpenCode process that serves it, with its environment; Codex: one per instance |
+| Shell scripts find the server by (RT-6.17) | `CLAUDE_CODE_SESSION_ID`, as without corral | `CLAUDE_CODE_SESSION_ID` | `CURSOR_PROJECT_DIR` / `CB_WORKSPACE`, else walking up from `$PWD` to the nearest git top | Walking up from `$PWD` to the nearest git top |
 | Automatic registration | Only with project channel, or `MM_REGISTER=always` | Agent registers only with project channel or when asked | Same | Same |
 | Turn hooks (presence, drain, listen) | Yes | Yes | No | OpenCode 2.x with its plugin: presence, drain, sign-off, listen window with wake-ups (RT-6.20); OpenCode 1.x, Codex: no |
 | Messages pushed into the session (RT-6.12) | When started as a channel | When started as a channel | No: `wait_for_events` | No: `wait_for_events`; OpenCode's plugin starts a turn that tells the agent to call it (RT-6.20) |
-| Teardown safety net | `postEnd` stops the host MCP server (its exit handler unregisters), then unregisters again; when Claude Code ended by itself it keeps the bot instead, offline, for `claude --continue` / `--resume <id>` in the same workdir, until `CB_SESSION_KEEP_SEC` (24 h) has passed (SIGUSR1, `keep_sync`, RT-6.18 step 9); the server's watchdog when corral dies | MCP exit handler (keeps the bot for `--continue`, reaped after 24 h); it runs when stdin closes, on SIGTERM/SIGHUP, or when the server's parent dies (RT-6.10) | MCP exit handler, the same | MCP exit handler, the same: a server orphaned by its harness (Codex) ends within seconds |
-| Homes over NATS (RT-6.34, RT-6.36) | `CB_NATS_HOMES`, `CB_NATS_URL` and `CB_LOGIN_ISSUER` / `CB_LOGIN_CLIENT_ID` in the host's environment; the host process logs in and keeps the keys | The same in the MCP server's environment; the server logs in | The same | The same (pi too) |
-| Reachability | Agent checks + `Stop` hook (drain, listen window with a background listener, no model calls) | Same | Agent checks before each new activity and before the turn ends; listen window with one-shot timers and backoff (each wake-up a turn) | Agent checks; OpenCode with its plugin also drain and sign-off at the end of a turn and wake-ups in the listen window, as long as OpenCode serves the location (RT-6.20) |
+| Teardown safety net | MCP exit handler, as without corral (the host server and its watchdog are gone, RT-6.28) | MCP exit handler (keeps the bot for `--continue`, reaped after 24 h); it runs when stdin closes, on SIGTERM/SIGHUP, or when the server's parent dies (RT-6.10) | MCP exit handler, the same | MCP exit handler, the same: a server orphaned by its harness (Codex) ends within seconds |
+| Homes over NATS (RT-6.34, RT-6.36) | `CB_NATS_HOMES`, `CB_NATS_URL` and `CB_LOGIN_ISSUER` / `CB_LOGIN_CLIENT_ID` in the sandbox's environment; the MCP server logs in and keeps the keys | The same in the MCP server's environment; the server logs in | The same | The same (pi too) |
 
 **pi** with its extension (RT-6.27, [adapters/pi.md](../../adapters/pi.md)) is like OpenCode with its plugin, with these differences: one MCP server per pi session, which pi starts with its own environment (the registration secret is then in the agent's shell too, unless a same-named server in pi's `mcp.json` fetches it with a `!command` for the server alone); under `corral run pi` the host session hooks register the bot and the server is the relay to the host process, as for Claude Code (the token stays on the host); the turn cycle runs on pi's events, and a wake-up while a human's run goes follows that run (`deliverAs: followUp`) instead of waiting for its end; the context use reaches the status (ADR-008), which OpenCode's plugin does not report.
 

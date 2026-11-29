@@ -215,11 +215,13 @@ def _given(environ: Mapping[str, str], name: str) -> str | None:
 
 
 def keyless_sandbox(environ: Mapping[str, str] | None = None) -> bool:
-    """The host hook started this session's MCP server and wrote the settings
-    here (CB_BUS_MCP_ENDPOINT, or MM_BUS_MCP_ENDPOINT from an older hook). A
-    hook of 0.103.0 to 0.105.0 writes each setting under both names, equal: no
-    "can go" warning for those. A hook before 0.103.0 writes the old names only:
-    they are refused like anywhere, and the reason says the host's hook wrote them."""
+    """An old corral host hook wrote the settings here (CB_BUS_MCP_ENDPOINT, or
+    MM_BUS_MCP_ENDPOINT from an older one): an old name there is the hook's
+    doing, no operator's. A hook of 0.103.0 to 0.105.0 writes each setting under
+    both names, equal: no "can go" warning for those. A hook before 0.103.0
+    writes the old names only: they are refused like anywhere, and the reason
+    says the hook wrote them (the guard names the hooks, sandbox.guard_old_host,
+    RT-6.18 step 15)."""
     env = os.environ if environ is None else environ
     return any(_given(env, n) is not None for n in ("CB_BUS_MCP_ENDPOINT", "MM_BUS_MCP_ENDPOINT"))
 

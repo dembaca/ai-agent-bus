@@ -62,12 +62,16 @@ name in the sandbox; the login approval at this machine only.
 coordinator's answers (bus post `n1:ai-agent-bus-dev:1363` and the reply after it):
 
 1. Before the cutover, with no behaviour change: the MCP entry point moves from
-   `hosted.main`, every harness's entry point today, to `server.py`.
+   `hosted.main`, every harness's entry point until then, to `entry.py` (#339, merged).
 2. The flip (14c-2c).
 3. The MCP server: the relay, `hosted.py`, `selfupdate.py`, the `release.env` part
    of `release.py`, and the `server.py` text. Plus a guard: with `CB_MM_BOT_TOKEN`,
    the relay's environment or `CB_BUS_UNAVAILABLE` set, the server says in one line
-   that old corral host hooks are active.
+   that old corral host hooks are active. **Built on `cutover/plan-b`**: also
+   `login_relay.py`, `login.start_relayed`, the host process's registration
+   (`nobot.host_decide`, `record_token`) and `keep_sync`; the guard is RT-6.18
+   step 15 (a token counts only inside a corral sandbox: outside one it is a bot
+   made by hand), fails soft and drops the inherited token.
 4. The shell: corral's hooks, the installer, the release check, the channel join,
    registration, and their tests.
 5. Docs, site, CHANGELOG and version.
@@ -170,7 +174,7 @@ Gates 16 to 21 are dropped (the cutover above); the checklist below the table ta
 | 13 | piece 5: the tombstone at a revocation, or the owner accepts the 7 h | #270 comment | lab |
 | 14 | piece 12: switching transport at a renewal, or the owner accepts that a flag takes effect at the next start | ADR-014 item 12 | lab |
 | 15 | the old bridge copies of #297: open asks with a reacted copy asked again after the bridge update | #298 comment | lab |
-| 16 | 14c merged (until then 14a's predicate always names a reason, the crown needs the bot's identity, and every session registers; the corral start hook defers none, `CB_CROWN_NEEDS_BOT` in `bin/mm-agent-lib.sh`, which 14c flips in the same commit as `nobot.CROWN_NEEDS_BOT`; 14c also deletes `nobot.decide`'s early return with its docstring sentence and test, and the sentences about it in RT-6.10 step 8 and RT-6.18 step 13); the acceptance: the phase 4 rows again with `testrig`; phase 5's criterion (ask, approval by reaction, mention, file, change of coordinator) with no agent holding a Mattermost token; the identity rows over the bridge (forged verdict, replayed approval and ask, an approval read from history with and without a fresh record) | ADR-014 "Acceptance" | dropped by the cutover (2026-11-28) |
+| 16 | 14c merged (until then 14a's predicate always names a reason, the crown needs the bot's identity, and every session registers; the corral start hook defers none, `CB_CROWN_NEEDS_BOT` in `bin/mm-agent-lib.sh`, which 14c flips in the same commit as `nobot.CROWN_NEEDS_BOT`; 14c also deletes `nobot.decide`'s early return with its docstring sentence and test, and the sentences about it in RT-6.10 step 8 and RT-6.18 step 13); the acceptance: the phase 4 rows again with `testrig`; phase 5's criterion (ask, approval by reaction, mention, file, change of coordinator) with no agent holding a Mattermost token; the identity rows over the bridge (forged verdict, replayed approval and ask, an approval read from history with and without a fresh record); **tests built** (the flip's third PR, CI only, against a real nats-server): `mcp/tests/test_planb_flip_nats.py` runs the gate 9 audit's fully switched session (the Mattermost adapter refusing every call) for no bot with every channel and piece on and the records deciding, the login without a token, two sessions without a bot electing one crown, a mixed home with one crown, the hand-over at a hard stop of the holder within 90 s plus a beat, an ask answered by a trusted person's reply and 👍 over NATS, a mention and a DM in the inbox, and a restart that takes the read mark and the open asks to its new name; `testrig/tests/test_coord_nobot.py` runs `coord-run --no-bot` and `--mixed` (whole server processes, the stand-in writing every piece, the channel records and the attestations) for the phase 4 coordinator row; the file row is gate 9's `attach` and `get_file` rows; no Mattermost call is allowed beyond the gates' own rows (the inbox's `view_channel` without a bot went with #397). Not covered: the identity rows over the bridge, since the rig's bridge stand-in answers requests but signs and verifies nothing (the signed records were gate 17's, dropped) | ADR-014 "Acceptance" | dropped by the cutover (2026-11-28) |
 | 17 | the signed records and release record from the bridge, keyed by the bound channel's Mattermost id from the directory | ADR-014 acceptance, #151 steps 3 and 4 | dropped by the cutover (2026-11-28) |
 | 18 | the console's check of the release signature (#192, open) | ADR-014 acceptance | dropped by the cutover (2026-11-28) |
 | 19 | the offline token's maximum lifetime and DPoP built, or the owner's word to go without (RISK-26) | ADR-014 acceptance | dropped by the cutover (2026-11-28) |

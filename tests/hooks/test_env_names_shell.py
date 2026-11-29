@@ -165,34 +165,6 @@ def test_a_keyless_sandbox_refuses_old_names_and_says_the_host_wrote_them(tmp_pa
     assert r.returncode == 2 and "CB_MM_TEAM, MM_TEAM are set to different values; set only CB_MM_TEAM" in r.stderr
 
 
-def test_the_session_start_hook_ends_in_no_bus_on_a_conflict(run):
-    """Two names of one setting that differ: the corral start hook gives the session
-    no bus (CB_BUS_UNAVAILABLE) and says why, naming both names and no value."""
-    r = run("adapters/corral/10-mm-session-start.sh", CORRAL_SESSION_ID="sess-conflict",
-            CB_MM_BOT_TOKEN=None, MM_REG_SECRET="test-secret", CB_MM_TEAM="team", CB_MM_CHANNEL="agents",
-            CB_MM_PROJECT_CHANNEL="proj-new-secret", MM_PROJECT_CHANNEL="proj-old-secret")
-    assert r.code == 0, r.stderr
-    env = json.loads(r.stdout)["env"]
-    why = "CB_MM_PROJECT_CHANNEL, MM_PROJECT_CHANNEL are set to different values; set only CB_MM_PROJECT_CHANNEL"
-    assert why in env["CB_BUS_UNAVAILABLE"] and env["MM_BUS_UNAVAILABLE"] == env["CB_BUS_UNAVAILABLE"]
-    assert "proj-new-secret" not in r.stdout and "proj-old-secret" not in r.stdout
-
-
-@pytest.mark.parametrize(("old", "new"), PROTECTIVE)
-def test_the_session_start_hook_refuses_the_session_on_an_old_name_alone(run, old, new):
-    """After the fallbacks go: an old name set without its new one gives the session no
-    bus, and the reason (CB_BUS_UNAVAILABLE, the note the agent reads) names both names
-    and no value; no bot is registered."""
-    r = run("adapters/corral/10-mm-session-start.sh", CORRAL_SESSION_ID="sess-old-name",
-            CB_MM_BOT_TOKEN=None, MM_REG_SECRET="test-secret", CB_MM_TEAM="team", CB_MM_CHANNEL="agents",
-            **{old: "old-value-secret"})
-    assert r.code == 0, r.stderr
-    out = json.loads(r.stdout)
-    why = f"{old} is no longer read since 0.106.0; set {new} instead"
-    assert why in out["env"]["CB_BUS_UNAVAILABLE"] and why in out["agentNotes"][0]
-    assert "CB_BUS_MCP_ENDPOINT" not in out["env"] and "old-value-secret" not in r.stdout
-
-
 # --- values the bus writes for itself -----------------------------------------------
 
 def test_the_internal_set_is_the_servers():
@@ -206,15 +178,21 @@ def test_the_internal_set_is_the_servers():
     assert shell == python
 
 
+# The old spellings of the CB_ keys the corral start hook (adapters/corral/10-mm-session-start.sh)
+# put into the sandbox's ENV_JSON. The hook is deleted (plan B piece 14d, #406), so its list
+# is pinned here as it was; a host that installed it keeps running it.
+HOOK_ENV_JSON_KEYS = {"CB_MM_CHAT_URL", "CB_MM_BOT_USERNAME", "CB_MM_BOT_USER_ID", "CB_MM_TEAM",
+                      "CB_MM_TEAM_ID", "CB_MM_CHANNEL", "CB_MM_CHANNEL_ID", "CB_AGENT_KIND",
+                      "CB_MM_STATS_CHANNEL", "CB_CHANNEL_PUSH", "CB_RESPONSIBLE_HUMAN", "CB_TRUSTED_HUMANS",
+                      "CB_MM_TRUSTED_HUMAN_USER_IDS", "CB_MM_PROJECT_CHANNEL", "CB_MM_PROJECT_CHANNEL_ID"}
+
+
 def test_the_hook_written_names_are_the_hooks():
-    """The old names whose refusal in a keyless sandbox says the host's hook wrote them:
+    """The old names whose refusal in a keyless sandbox says an old host hook wrote them:
     CB_ENV_HOOK_WRITTEN in the lib and config.HOOK_WRITTEN of the MCP server are the old
-    spellings of the CB_ keys the corral start hook puts into ENV_JSON, name for name."""
+    spellings of the CB_ keys the corral start hook put into ENV_JSON, name for name."""
     import ast
-    hook = (ROOT / "adapters" / "corral" / "10-mm-session-start.sh").read_text()
-    block = re.search(r"^ENV_JSON=\"\$\(jq -nc \\\n(.*?)'\)\"$", hook, re.M | re.S)
-    assert block, "the hook's ENV_JSON moved"
-    keys = set(re.findall(r"\b(CB_[A-Z0-9_]+):", block[1]))
+    keys = HOOK_ENV_JSON_KEYS
     renamed = _renamed()
     want = {old for k in keys for old in renamed[k]}
     src = (ROOT / "mcp" / "src" / "mattermost_ai_agent_bus" / "config.py").read_text()
@@ -347,67 +325,14 @@ def test_the_needs_grammar_takes_cb_names(tmp_path):
     assert r.stdout.split()[-3:] == ["ok", "ok", "no"]
 
 
-# --- lists of names: both spellings ---------------------------------------------------
+# --- lists of names -------------------------------------------------------------------
 
-def test_the_start_line_filter_and_deny_list_carry_both_spellings():
-    text = (ROOT / "adapters" / "corral" / "10-mm-session-start.sh").read_text()
-    assert '"^(CB|MM|MATTERMOST)_[A-Z0-9_]+$|' in text
-    deny = re.search(r"\| del\(([^)]*)\)", text)[1]
-    for new, old in (("CB_AGENT_SESSION_FILE", "MM_AGENT_SESSION_FILE"), ("CB_BUS_KEY", "MM_BUS_KEY"),
-                     ("CB_MM_BOT_TOKEN", "MM_BOT_TOKEN"), ("CB_BUS_KEPT_SID", "MM_BUS_KEPT_SID"),
-                     ("CB_BUS_MCP_ENDPOINT", "MM_BUS_MCP_ENDPOINT"), ("CB_BUS_ENDPOINT", "MM_BUS_ENDPOINT"),
-                     ("CB_BUS_UNAVAILABLE", "MM_BUS_UNAVAILABLE")):
-        assert f".{new}," in deny + "," and f".{old}," in deny + ",", new
-    assert ".MATTERMOST_TOKEN," in deny and ".MM_REG_SECRET," in deny
-    for line in ("unset CB_MM_BOT_TOKEN MM_BOT_TOKEN MATTERMOST_TOKEN",
-                 "unset CB_BUS_HOOK_DISPATCH MM_BUS_HOOK_DISPATCH"):
-        assert line in text
-    assert "unset CB_MM_BOT_TOKEN MM_BOT_TOKEN MATTERMOST_TOKEN" in \
-        (ROOT / "adapters" / "corral" / "90-mm-session-stop.sh").read_text()
-
-
-def test_the_pass_lists_carry_the_new_names_only():
+def test_the_release_record_pass_list_carries_the_new_names_only():
     """Since 0.106.0 the old names leave the pass lists (docs/env-names.md, "Lists of
     names"); the registrar's keep theirs."""
-    stop = (ROOT / "adapters" / "corral" / "90-mm-session-stop.sh").read_text()
-    body = stop[stop.index("self_update() {"):stop.index("trap 'self_update' EXIT")]
-    body = "\n".join(line for line in body.splitlines() if not line.lstrip().startswith("#"))
-    for n in ("CB_RELEASE_URL", "CB_RELEASE_SIGNERS", "CB_MM_CHAT_URL", "CB_BUS_HOST_DIR", "MM_REGISTRAR_KEYS",
-              "MM_REGISTER_URL"):
-        assert re.search(rf"\b{n}\b", body), n
-    for n in ("MM_RELEASE_URL", "MM_RELEASE_SIGNERS", "MM_CHAT_URL", "MATTERMOST_URL", "MM_BUS_HOST_DIR"):
-        assert not re.search(rf"\b{n}\b", body), n
     lib = LIB.read_text()
     body = lib[lib.index("mm_registrar_release() {"):]
     body = body[:body.index("\n}\n")]
     assert re.search(r"for k in MM_REGISTER_URL CB_MM_CHAT_URL SSL_CERT_FILE ", body)
-
-
-def test_env_json_hands_the_sandbox_each_value_under_both_names(tmp_path):
-    # The jq step of 10-mm-session-start.sh that adds the old names to ENV_JSON.
-    text = (ROOT / "adapters" / "corral" / "10-mm-session-start.sh").read_text()
-    step = re.search(r'\| \. \+ \(to_entries.*?\| from_entries\).*?MATTERMOST_URL.*?end\)', text, re.S)[0]
-    step = re.sub(r"^\s*#.*$", "", step, flags=re.M)
-    out = subprocess.run(["jq", "-c", "." + step], input=json.dumps(
-        {"CB_MM_CHAT_URL": "u", "CB_TRUSTED_HUMANS": "h", "MM_AGENT_PREFIX": "agent-"}),
-        capture_output=True, text=True, timeout=30)
-    # MATTERMOST_URL too: one an env grant passes in raw cannot disagree.
-    assert json.loads(out.stdout) == {"CB_MM_CHAT_URL": "u", "MM_CHAT_URL": "u", "MATTERMOST_URL": "u",
-                                      "CB_TRUSTED_HUMANS": "h", "MM_TRUSTED_HUMANS": "h",
-                                      "MM_AGENT_PREFIX": "agent-"}
-
-
-def test_the_host_process_gets_the_settings_under_their_new_names_only():
-    """The start line: the host process is of the hook's own version, so ENV_JSON's old
-    copies (for an older sandbox) stay out of it; the registrar's names stay in."""
-    text = (ROOT / "adapters" / "corral" / "10-mm-session-start.sh").read_text()
-    start = text.index("($base | with_entries(")
-    end = text.index(")))", start) + 4
-    expr = re.sub(r"\s+", " ", text[start + 1:end - 1])
-    base = {"CB_MM_CHAT_URL": "u", "MM_CHAT_URL": "u", "MATTERMOST_URL": "u", "CB_OWNER": "o", "MM_OWNER": "o",
-            "MM_AGENT_PREFIX": "agent-", "MM_REGISTER_URL": "r"}
-    out = subprocess.run(["jq", "-c", "--argjson", "base", json.dumps(base), "-n", expr],
-                         capture_output=True, text=True, timeout=30)
-    assert out.returncode == 0, out.stderr
-    assert json.loads(out.stdout) == {"CB_MM_CHAT_URL": "u", "CB_OWNER": "o", "MM_AGENT_PREFIX": "agent-",
-                                      "MM_REGISTER_URL": "r"}
+    for n in ("MM_CHAT_URL", "MATTERMOST_URL"):
+        assert not re.search(rf"\b{n}\b", body), n

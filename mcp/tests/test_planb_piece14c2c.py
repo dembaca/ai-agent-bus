@@ -2,7 +2,7 @@
 got wrong before the flip. An unknown channel name is a 400 at the hook API, not a 502, and the
 home's own name resolves over NATS (RT-6.17); the login ask an earlier session with a bot left
 open is resolved in the bus record when this session decides without one (RT-6.34). With a bot
-every answer is as before. Inert until piece 14c-2c flips nobot.CROWN_NEEDS_BOT.
+every answer is as before. Switched on by the flip (piece 14c-2c).
 
 Unit tests on the bot-less world of test_planb_piece14c2b.py: every Mattermost call of the
 adapter fails the test."""

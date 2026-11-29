@@ -94,8 +94,8 @@ def test_installs_hooks_and_libs_out_of_the_sandbox(run, tmp_path):
         assert os.access(dest / f, os.X_OK if f.endswith(".sh") else os.R_OK), f
     assert f"exec: {dest}.hooks/mm-session-start.sh" in r.stdout
     assert VERSION in r.stdout
-    # RT-6.18: the MCP server goes along, to run on the host; a checkout's caches do not.
-    assert (dest / "mcp" / "src" / "mattermost_ai_agent_bus" / "hosted.py").is_file()
+    # RT-6.28: the MCP server's tree goes along; a checkout's caches do not.
+    assert (dest / "mcp" / "src" / "mattermost_ai_agent_bus" / "entry.py").is_file()
     assert (dest / "mcp" / "uv.lock").is_file() and (dest / "skills" / "ai-agent-bus").is_dir()
     assert not list((dest / "mcp" / "src").rglob("__pycache__"))
     assert "MCP server environment ready" in r.stdout or "WARNING: no Python environment" in r.stdout
