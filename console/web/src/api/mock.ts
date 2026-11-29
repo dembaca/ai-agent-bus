@@ -9,7 +9,8 @@
 // relative to that name).
 import type {
   Activity, ActivityBar,
-  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, Group, GroupBy, GroupNumbers,
+  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
+  Group, GroupBy, GroupNumbers,
   GroupsAnswer, Operator, Post, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
 } from "./types"
 
@@ -401,6 +402,40 @@ function numbers(members: AgentCard[], open: Ask[], rows: AgentStatsRow[], mine:
   }
 }
 
+/** The graph beside the list (`GET /v1/graph`, #353), from the mock's own cards and
+ * with the list's scope, as the server builds it: the scope's agents, their owners
+ * and their channels, nobody else; ids carry their kind, a person's is opaque. */
+export function mockGraph(all: AgentCard[], scope: Scope): GraphData {
+  const own = (c: AgentCard) => c.for === "dembaca"
+  const seeable = (c: AgentCard) => own(c) || c.trusts.includes("dembaca")
+  const shown = all.filter(scope === "mine" ? own : scope === "trusting" ? seeable : () => true)
+  const nodes: GraphNode[] = []
+  const edges: GraphEdge[] = []
+  const people = new Map<string, string>()  // name -> opaque id
+  const channels = new Set<string>()
+  const edge = (kind: GraphEdge["kind"], from: string, to: string) =>
+    edges.push({ id: `${kind}:${from}->${to}`, from, to, kind })
+  for (const c of shown) {
+    if (c.for) {
+      if (!people.has(c.for)) people.set(c.for, `person:p${people.size + 1}`)
+      edge("trusts", `agent:${c.name}`, people.get(c.for)!)
+    }
+    for (const ch of [c.home, ...c.guests].filter(Boolean)) {
+      channels.add(ch)
+      edge(ch === c.home ? "coordinates" : "guest", `agent:${c.name}`, `channel:${ch}`)
+    }
+  }
+  for (const [p, id] of people) {
+    nodes.push({ id, kind: "person", label: p, ...(p === "dembaca" ? { you: true } : {}) })
+  }
+  for (const ch of [...channels].sort()) nodes.push({ id: `channel:${ch}`, kind: "channel", label: ch })
+  for (const c of shown) {
+    nodes.push({ id: `agent:${c.name}`, kind: "agent", label: c.displayName, state: c.state,
+                 ...(c.crown ? { crown: true } : {}) })
+  }
+  return { nodes, edges }
+}
+
 export function mockGroups(all: AgentCard[], asksNow: Ask[], rows: AgentStatsRow[],
                            by: GroupBy, scope: Scope): GroupsAnswer {
   const own = (c: AgentCard) => c.for === "dembaca"
@@ -551,9 +586,19 @@ export function mockApi(): ConsoleApi {
       const all = askEnd ? [liveAsk(askEnd), ...asks()] : asks()
       return all.map((a): Ask => ({ ...a, displayName: short(a.by) }))
     },
+    async notices(): Promise<TheftNotice[]> {
+      // One copied session key of the operator's, an hour old (RT-6.34): the login service's
+      // record lives 24 h.
+      const at = now() - 60 * minute
+      return [{ id: "0123456789abcdef", agent: LIVE_ASKER, kind: "session", verdict: "copied",
+                at, exp: at + 24 * 60 * minute, end: "live" }]
+    },
     async groups(by: GroupBy, scope: Scope): Promise<GroupsAnswer> {
       const open = await this.asks()
       return mockGroups(cardsNow, open, agentStats(), by, scope)
+    },
+    async graph(scope: Scope): Promise<GraphData> {
+      return mockGraph(cardsNow, scope)
     },
     async stats(range: RangeKey): Promise<Report[]> {
       return stats(range)

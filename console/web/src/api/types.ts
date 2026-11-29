@@ -150,6 +150,22 @@ export type FleetEvent =
  * else, ADR-015, the owner's decision of 2026-11-28). The wire sends `for_me`/
  * `may_answer`/`agent_gone` and the card as one `card` object; the app speaks
  * `forMe`/`mayAnswer`/`agentGone` and keeps the card's parts on the ask. */
+/** The login service's theft notice about the operator's own login key (RT-6.34, the ADR-015
+ * addition "the theft notice in the console"): `GET /v1/notices`, only those whose subject
+ * names the operator's own anchor. The agent the record names (null for none), what was used
+ * from two networks in turn (`session`: the Keycloak session, `host_key`: the machine's key)
+ * and how (`copied`: in turn, `moved`: once), its times in ms; `end` turns `expired` at `exp`:
+ * nobody confirmed it. Never the session id or the network. */
+export interface TheftNotice {
+  id: string
+  agent: string | null
+  kind: "session" | "host_key"
+  verdict: "copied" | "moved"
+  at: number
+  exp: number
+  end: "live" | "expired"
+}
+
 export interface Ask {
   /** The ask's Mattermost post id. */
   id: string
@@ -257,6 +273,37 @@ export interface GroupsAnswer {
   scope: Scope
   groups: Group[]
   glance: { mine: GroupNumbers; flock: GroupNumbers; asks: GlanceAsks }
+}
+
+/** The graph beside the agents list (#353, `GET /v1/graph?scope=…`): the agents of
+ * the list's scope, their owners and their channels; the server leaves out every
+ * person and channel without an agent of the scope. */
+export type GraphNode = {
+  /** `agent:<name>`, `channel:<name>` or `person:<opaque>`: a person's id is a
+   * keyed hash, never the owner's anchor; an edge's id is `<kind>:<from>-><to>`. */
+  id: string
+  kind: "person" | "channel" | "agent"
+  label: string
+  /** For an agent: it holds a crown. */
+  crown?: boolean
+  state?: AgentState
+  /** For a person: the logged-in operator's own node (ADR-015 point 7),
+   * marked from the login's own record's anchor — never from the browser. */
+  you?: boolean
+}
+
+export interface GraphEdge {
+  id: string
+  from: string
+  to: string
+  /** `trusts`: the agent's owner, as attested; `coordinates`: its home
+   * channel; `guest`: a channel it only visits (RT-6.16). */
+  kind: "trusts" | "coordinates" | "guest"
+}
+
+export interface GraphData {
+  nodes: GraphNode[]
+  edges: GraphEdge[]
 }
 
 /** A report field: counts and seconds only, no names, no text
@@ -382,8 +429,12 @@ export interface ConsoleApi {
   watchFleet(onEvent: (event: FleetEvent) => void,
              onState?: (state: ConnState) => void): () => void
   asks(): Promise<Ask[]>
+  /** `GET /v1/notices`: the theft notices about the operator's own login key (RT-6.34). */
+  notices(): Promise<TheftNotice[]>
   /** `GET /v1/groups`: the groups of the list and the panel's numbers (#283). */
   groups(by: GroupBy, scope: Scope): Promise<GroupsAnswer>
+  /** `GET /v1/graph`: the graph beside the list, over the same scope (#353). */
+  graph(scope: Scope): Promise<GraphData>
   stats(range: RangeKey): Promise<Report[]>
   agentStats(): Promise<AgentStatsRow[]>
   thread(rootId: string, next?: string | null): Promise<ThreadPage>

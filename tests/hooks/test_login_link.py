@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 LINK = "hooks/session-start-link.sh"
 
 
@@ -133,3 +135,82 @@ def test_the_settings_notes_are_shown_without_a_login(tmp_path):
     assert "did you mean CB_MM_PROJECT_CHANNEL?" in out["systemMessage"]
     assert "starts no NATS login" in out["systemMessage"]
     assert "/v1/login/shown" not in seen
+
+
+THEFT = ("Bus warning: Login of your agent agent-b: its Keycloak session was used from two networks in "
+         "turn, so the bus refuses it now.")
+
+
+def _stubbed(tmp_path, script: str, login: dict, me: dict | None = None):
+    """Run `script` against a stub hook API whose GET /v1/login answers `login`, /v1/me `me`
+    and every other GET {}; returns (output, the GET paths, the POSTs as (path, body))."""
+    import os
+    import subprocess
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    gets: list[str] = []
+    posts: list[tuple[str, str]] = []
+
+    class Stub(BaseHTTPRequestHandler):
+        def _answer(self, obj: dict) -> None:
+            body = json.dumps(obj).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self) -> None:  # noqa: N802 - http.server's name
+            gets.append(self.path)
+            self._answer(login if self.path.startswith("/v1/login") else
+                         (me or {}) if self.path == "/v1/me" else {})
+
+        def do_POST(self) -> None:  # noqa: N802
+            n = int(self.headers.get("Content-Length") or 0)
+            posts.append((self.path, self.rfile.read(n).decode()))
+            self._answer({})
+
+        def log_message(self, *_args: object) -> None:
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), Stub)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    root = Path(__file__).resolve().parents[2]
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
+           "MM_CHAT_URL": "http://127.0.0.1:9", "MM_BOT_TOKEN": "t", "MM_BOT_USER_ID": "u",
+           "MM_TEAM_ID": "t", "MM_CHANNEL_ID": "c",
+           "CB_BUS_ENDPOINT": f"http://127.0.0.1:{srv.server_port}", "CB_BUS_KEY": "k" * 32}
+    try:
+        p = subprocess.run(["bash", str(root / script)], input="{}", env=env,
+                           capture_output=True, text=True, timeout=60)
+    finally:
+        srv.shutdown()
+    return p, gets, posts
+
+
+def test_the_theft_warning_is_shown_at_every_session_start(tmp_path):
+    """RT-6.34: the session start asks for every live warning (start=1), shows it to the human
+    (systemMessage) and marks it shown with its keys, so the turn end of the process does not."""
+    p, gets, posts = _stubbed(tmp_path, LINK, {"theft": THEFT, "theft_keys": ["0123456789abcdef"]})
+    out = json.loads(p.stdout)
+    assert THEFT in out["systemMessage"]
+    assert gets == ["/v1/login?start=1"]
+    assert ("/v1/notice/shown", '{"keys":["0123456789abcdef"]}') in posts
+    assert all(path != "/v1/login/shown" for path, _ in posts)
+
+
+@pytest.mark.parametrize("me", [{"user_id": "u" * 26, "username": "bot"}, {}], ids=["bot", "no-bot"])
+def test_the_theft_warning_is_shown_at_a_turn_end(tmp_path, me):
+    """RT-6.34: the Stop hook appends the warning to the banner the human sees (never to the
+    reason the model reads) and marks it shown; also without a bus session (no bot, plan B),
+    where /v1/me fails and the turn has nothing else to check."""
+    p, gets, posts = _stubbed(tmp_path, "hooks/stop-inbox-check.sh",
+                              {"theft": THEFT, "theft_keys": ["0123456789abcdef"]}, me)
+    assert p.returncode == 0, p.stderr[:300]
+    assert p.stdout.strip(), (gets, posts, p.stderr[-500:])
+    out = json.loads(p.stdout.strip().splitlines()[-1])
+    assert THEFT in out["systemMessage"]
+    assert THEFT not in out.get("reason", "")
+    assert "/v1/login" in gets
+    assert ("/v1/notice/shown", '{"keys":["0123456789abcdef"]}') in posts

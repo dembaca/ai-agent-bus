@@ -12,7 +12,7 @@
 // itself run in development only: the production bundle carries neither.
 import {
   AGENT_STATES, HARNESS_LABEL, type AgentCard, type AgentStatsRow, type Post, type Report,
-  type GroupsAnswer, type ReportSegment, type ReportStack, type ThreadPage,
+  type GraphData, type GroupsAnswer, type ReportSegment, type ReportStack, type TheftNotice, type ThreadPage,
 } from "./types"
 import type { WireAsk, WireMe } from "./http"
 import fixture from "../../../fixtures/console-api.json"
@@ -36,7 +36,12 @@ let shapes: {
   asksBefore: ReportShape
   agentStats: AgentStatsRow[]
   groups: GroupsAnswer
+  notice: NoticeShape
+  graph: GraphData
 } | null = null
+
+// a theft notice (RT-6.34) as the JSON import widens it: the literal words guarded at load
+type NoticeShape = Omit<TheftNotice, "kind" | "verdict" | "end"> & { kind: string; verdict: string; end: string }
 
 type ReportFieldShape = Omit<Report["fields"][number], "unit"> & { unit: string }
 type ReportSegmentShape = Omit<ReportSegment, "category"> & { category: string }
@@ -61,6 +66,12 @@ if (!import.meta.env.PROD) {
   const groups = { ...fixture.groups,
     by: fixture.groups.by as GroupsAnswer["by"], scope: fixture.groups.scope as GroupsAnswer["scope"],
   } satisfies GroupsAnswer
+  // the node and edge kinds and the state are words the JSON widens: a cast, the check follows
+  const graph = fixture.graph as GraphData
+  if (!graph.nodes.every((n) => ["person", "channel", "agent"].includes(n.kind))
+      || !graph.edges.every((e) => ["trusts", "coordinates", "guest"].includes(e.kind))) {
+    throw new Error("wire fixture: an unknown graph node or edge kind")
+  }
   if (ask.kind !== "approval" && ask.kind !== "question") {
     throw new Error(`wire fixture: unknown ask kind ${ask.kind}`)
   }
@@ -126,6 +137,11 @@ if (!import.meta.env.PROD) {
       || askForMe.card.answers.length < 2 || askForMe.card.decision === "") {
     throw new Error("wire fixture: the ask rows do not split title only and card")
   }
+  const notice = fixture.notice satisfies NoticeShape
+  if (!["session", "host_key"].includes(notice.kind) || !["copied", "moved"].includes(notice.verdict)
+      || !["live", "expired"].includes(notice.end) || notice.exp <= notice.at) {
+    throw new Error("wire fixture: the theft notice's words or times are off")
+  }
   if (agentStats.length === 0) {
     throw new Error("wire fixture: no agent-stats row")
   }
@@ -136,7 +152,7 @@ if (!import.meta.env.PROD) {
       }
     }
   }
-  shapes = { card, page, events, ask, askForMe, report, activity, activity24h, activityNoHours, asksBefore, agentStats, groups }
+  shapes = { card, page, events, ask, askForMe, report, activity, activity24h, activityNoHours, asksBefore, agentStats, groups, notice, graph }
 }
 
 export const wire_shapes = shapes

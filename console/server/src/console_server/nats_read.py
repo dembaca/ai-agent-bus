@@ -229,6 +229,12 @@ class View:
         login name; n/a until that record came."""
         return self.fleet.asks(self.anchor())
 
+    def notices(self) -> list[dict[str, Any]]:
+        """`/v1/notices`: the login service's theft notices about the operator's own anchor
+        (RT-6.34, the ADR-015 addition), by the anchor of the login's own record; none before
+        it came."""
+        return self.fleet.notices(self.anchor())
+
     def agent_stats(self) -> list[dict[str, Any]]:
         """`/v1/agent-stats`: the per-agent rows of this session's STATS lines, only of
         the agents whose attestation names the operator's anchor as owner or trusted
@@ -246,6 +252,15 @@ class View:
                              self.agent_stats(), by=by, scope=scope,
                              own=self.fleet.own(anchor),
                              own_or_trusted=self.fleet.own_or_trusted(anchor))
+
+    def graph(self, scope: str) -> dict[str, Any]:
+        """`/v1/graph` (#353): the graph beside the agents list, over the agents of the
+        same scope as `/v1/groups` (groups.scope_agents) and only their people and
+        channels; the operator's own node is marked from the login's own record."""
+        anchor = self.anchor()
+        allowed = groups.scope_agents(scope, self.fleet.own(anchor),
+                                      self.fleet.own_or_trusted(anchor))
+        return self.fleet.graph(anchor, allowed)
 
     def bus(self) -> dict[str, Any]:
         """What the browser sees of this session's reading (``/v1/me``)."""

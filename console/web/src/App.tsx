@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type {
-  AgentCard, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, GroupsAnswer, Operator,
+  AgentCard, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, GroupsAnswer, Operator, TheftNotice,
 } from "./api/types"
 import { AGENT_STATES } from "./api/types"
 import { Unavailable } from "./api/http"
@@ -8,10 +8,12 @@ import { TopBar, type View } from "./ui/TopBar"
 import { Footer } from "./ui/Footer"
 import { AgentList } from "./ui/AgentList"
 import { Asks } from "./ui/Asks"
+import { Notices } from "./ui/Notices"
 import { Detail } from "./ui/Detail"
 import { ThreadDrawer } from "./ui/ThreadDrawer"
 import { loadReads, saveReads, type Reads } from "./reads"
 import { Glance } from "./ui/Glance"
+import { GraphStrip, graphPatch, listedMark } from "./ui/GraphStrip"
 import { Stats } from "./ui/Stats"
 import { isOpen, statsByAgent } from "./ui/agents"
 import { agentOf, asPlace, loadedPlace, neighbour, pushPlace, replacePlace, type Place } from "./nav"
@@ -19,7 +21,8 @@ import { DEFAULT_PREFS, loadPrefs, savePrefs, type Prefs } from "./prefs"
 import { useTheme } from "./theme"
 
 /** The whole console (the agreed design, 2026-11-25; #283): a top bar with the
- * three views Agents (the start page), Asks and Stats, one live flock, the asks,
+ * three views Agents (the start page, with the graph strip at its right edge,
+ * #353), Asks and Stats, one live flock, the asks,
  * the chosen view, an agent's or an ask's detail as a drawer from the right
  * (not modal, the open agent in the address), and the footer
  * with the console's build (#182). Read-only (ADR-015 stage 1): nothing here
@@ -40,6 +43,8 @@ const SYNC_GIVE_UP_MS = 120_000
 export function App({ api }: { api: ConsoleApi }) {
   const [cards, setCards] = useState<AgentCard[]>([])
   const [asks, setAsks] = useState<Ask[]>([])
+  // The theft notices about the operator's own login key (RT-6.34), read with the asks.
+  const [notices, setNotices] = useState<TheftNotice[]>([])
   /** The fleet stream's first snapshot came: the cards are the whole fleet. */
   const [fleetSeen, setFleetSeen] = useState(false)
   const [me, setMe] = useState<Operator | null>(null)
@@ -139,6 +144,16 @@ export function App({ api }: { api: ConsoleApi }) {
     const timer = setInterval(loadAsks, 30_000)
     return () => { clearInterval(timer) }
   }, [loadAsks])
+  const loadNotices = useCallback(async () => {
+    try {
+      setNotices(await api.notices())
+    } catch { /* none shown until the next read; an older server has no /v1/notices */ }
+  }, [api])
+  useEffect(() => {
+    void loadNotices()
+    const timer = setInterval(loadNotices, 30_000)
+    return () => { clearInterval(timer) }
+  }, [loadNotices])
   // The per-agent numbers (#201, `GET /v1/agent-stats`): rows of own or
   // trusted agents only, read every 30 s like the asks; null until the first
   // answer, so a cell says "not read yet" rather than "another owner's".
@@ -347,8 +362,15 @@ export function App({ api }: { api: ConsoleApi }) {
                     selected={agent?.name ?? null} panelFolded={panelFolded}
                     onOpenAgent={openAgent} onVisible={onVisible} />
                 </div>
+                {/* #353: the graph of the list's scope and search, folded at
+                    start; its libraries load when it unfolds */}
+                <GraphStrip open={prefs.graph === "open"} onToggle={(o) => setPrefs(graphPatch(o))}
+                  api={api} scope={prefs.scope} query={listQuery} listed={listedMark(answer)}
+                  cards={cards} fleetSeen={fleetSeen}
+                  selected={agent?.name ?? null} theme={theme} onOpenAgent={openAgent} onFail={fail} />
               </div>
             )}
+            {view === "asks" && <Notices notices={notices} />}
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}
               onThread={(row) => setThreadAsk(row.id)} />}
             {view === "stats" && <Stats api={api} onFail={fail} range={prefs.range} onRange={(range) => setPrefs({ range })} />}

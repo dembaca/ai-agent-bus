@@ -19,9 +19,9 @@ describe("what the console remembers per person (#283)", () => {
   afterEach(() => { vi.unstubAllGlobals() })
 
   it("keeps the panel, the grouping, the folded groups and the scope per person", () => {
-    savePrefs("dembaca", { panel: "folded", by: "owner", scope: "everyone", folded: { "owner:carol": false }, range: "7d" })
+    savePrefs("dembaca", { panel: "folded", by: "owner", scope: "everyone", folded: { "owner:carol": false }, range: "7d", graph: "folded" })
     expect(loadPrefs("dembaca")).toEqual({ panel: "folded", by: "owner", scope: "everyone",
-      folded: { "owner:carol": false }, range: "7d" })
+      folded: { "owner:carol": false }, range: "7d", graph: "folded" })
     expect(loadPrefs("carol")).toEqual(DEFAULT_PREFS)  // another person on the same browser
     expect(loadPrefs(null)).toEqual(DEFAULT_PREFS)     // not known yet
   })
@@ -35,6 +35,17 @@ describe("what the console remembers per person (#283)", () => {
     expect(loadPrefs("x").range).toBe("7d")
     window.localStorage.setItem("choirbus.console.x", JSON.stringify({ range: 7 }))
     expect(loadPrefs("x").range).toBe("7d")
+  })
+
+  it("remembers the graph strip per person, folded at start and for any other word (#353)", () => {
+    expect(DEFAULT_PREFS.graph).toBe("folded")
+    savePrefs("dembaca", { ...DEFAULT_PREFS, graph: "open" })
+    expect(loadPrefs("dembaca").graph).toBe("open")
+    expect(loadPrefs("carol").graph).toBe("folded")  // another person on the same browser
+    for (const word of ["wide", true, 1, null]) {
+      window.localStorage.setItem("choirbus.console.x", JSON.stringify({ graph: word }))
+      expect(loadPrefs("x").graph).toBe("folded")
+    }
   })
 
   it("drops what is no longer a known word, never trusts it", () => {

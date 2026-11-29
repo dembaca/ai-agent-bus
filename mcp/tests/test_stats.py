@@ -76,7 +76,9 @@ def test_stats_report_reads_the_channel_with_the_bots_session(monkeypatch):
 # the instructions (+6) and the tool docs (+15) are longer by their prefix.
 # #207: + 62 for the instructions' line that a trusted human's reply in an
 # agent's thread is that agent's, not the crown's (RT-6.6 step 5).
-STATIC_BOUND = 13_400
+# RT-6.34: + 100 for the instructions' line that a 'Bus warning' about a copied login key is the
+# human's and no task (13,478 measured with push, trusted humans and a NATS home).
+STATIC_BOUND = 13_500
 
 
 def static_text_in(env_overrides: dict[str, str]) -> int:
@@ -1484,3 +1486,63 @@ async def test_rt_6_43_piece_13_stats_lines_are_bounded_by_limit(monkeypatch):
         await hookapi.stats_lines(_NatsHome(), {"limit": "x"}, {})
     _piece_13(monkeypatch, on=False)
     assert (await hookapi.stats_lines(_NatsHome(), {}, {}))[0] == 404
+
+
+# --- plan B gate 7: a session without a Mattermost bot (RT-6.43 step 7, RT-6.9 step 3) ---
+
+def _bot_less_session(monkeypatch):
+    from mattermost_ai_agent_bus import identity
+    _piece_13(monkeypatch)
+    monkeypatch.setattr(identity, "bot_less", lambda client: True)
+
+
+def test_rt_6_43_bot_less_stats_report_points_to_the_console_and_reads_nothing(monkeypatch):
+    """RT-6.43 step 7: no reader on STATS for an agent; the tool answers one line, no chat call."""
+    _bot_less_session(monkeypatch)
+    monkeypatch.setattr(server, "_get_client", lambda: _NatsHome())
+    out = asyncio.run(server.stats_report())
+    assert "console's stats page" in out and "channel" not in json.loads(out)
+
+
+def test_rt_6_43_bot_less_stats_lines_answer_410_and_read_nothing(monkeypatch):
+    """RT-6.43 step 7: GET /v1/stats-lines in a bot-less session answers 410 and reads nothing
+    (the fake client raises on any chat read)."""
+    from mattermost_ai_agent_bus import hookapi
+    _bot_less_session(monkeypatch)
+    code, out = asyncio.run(hookapi.stats_lines(_NatsHome(), {}, {}))
+    assert code == 410 and "console's stats page" in out["error"]
+
+
+def test_rt_6_9_bot_less_last_part_is_never_posted_to_the_chat(monkeypatch):
+    """RT-6.9 step 2: without a bot the last part is not posted, whatever the NATS answer was."""
+    _bot_less_session(monkeypatch)
+    posted = []
+
+    class Poster(_NatsHome):
+        token = "bot"
+
+        def post_by_name_sync(self, name, msg, join=None):
+            posted.append(msg)
+            return True
+
+    for answer in (None, "kept", "published"):
+        monkeypatch.setattr(stats, "final_nats", answer)
+        stats.record("turn")
+        assert stats.post_sync(Poster(), stats.summary("0.104.0")) .startswith("bot-less: not posted to the chat")
+    assert posted == []
+    monkeypatch.setattr(stats, "final_nats", "kept")
+    stats.record("turn")
+    assert stats.post_sync(Poster(), stats.summary("0.104.0")).endswith("(last part on NATS: kept)")
+
+
+async def test_rt_6_9_bot_less_day_part_goes_on_nats_not_to_the_chat(monkeypatch):
+    """RT-6.9 step 2: a bot-less session's day part is published on NATS even with piece 13 off,
+    and nothing is joined or posted in the chat (the fake client raises on both)."""
+    sent = _piece_13(monkeypatch, on=False)
+    from mattermost_ai_agent_bus import identity
+    monkeypatch.setattr(identity, "bot_less", lambda client: True)
+    now = int(time.time())
+    _write_events({"k": "turn", "t": now - stats.PART_SEC - 5, "by": "human"})
+    monkeypatch.setattr(stats, "_source", lambda: ("0.104.0", None))
+    assert 0 < await stats.tick(_NatsHome(), UID) <= stats.PART_SEC
+    assert [p["v"] for p in sent] == ["0.104.0"]
