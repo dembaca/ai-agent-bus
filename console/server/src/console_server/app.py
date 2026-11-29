@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import auth, build, config, httpd, stats_view, telemetry
+from . import auth, build, config, httpd, notices, stats_view, telemetry
 from .metrics_service import MetricsService
 from .auth import Endpoints
 from .fleet import Fleet
@@ -49,6 +49,12 @@ STREAMS_PER_OPERATOR = 4            # every further stream answers 429
 SESSIONS_PER_OPERATOR = 4           # a fifth login closes the oldest (the
                                     # login service allows 8 per person)
 REACH_CACHE_SEC = 5.0               # /healthz asks NATS at most this often
+# What changes state, and so takes POST only: the logout, and the owner's "Seen"
+# on a theft notice (RT-6.34), the console's one write to the bus.
+POST_PATHS = ("/logout", "/v1/notices/confirm")
+CONFIRM_BURST = 5                   # "Seen" per session within the window
+CONFIRM_WINDOW_SEC = 5.0
+CONFIRM_SESSIONS_MAX = 1024         # sessions whose "Seen" times are kept
 STATIC_TYPES = {".html": "text/html; charset=utf-8",
                 ".js": "text/javascript; charset=utf-8",
                 ".css": "text/css; charset=utf-8",
@@ -98,6 +104,7 @@ class Console:
         self.endpoints: auth.Endpoints | None = None
         self._pending: dict[str, tuple[str, float, str]] = {}  # state→(verifier, until, flow)
         self._state_rate: deque[float] = deque()  # when states were made
+        self._confirm_rate: dict[str, deque[float]] = {}  # session → its "Seen" times (RT-6.34)
         self._http: httpd.Httpd | None = None
         self._discovery: asyncio.Task | None = None  # type: ignore[type-arg]
         self._streams: dict[str, int] = {}  # session token → open streams
@@ -263,6 +270,48 @@ class Console:
     def _session_token(self, headers: dict[str, str]) -> str | None:
         return self._cookie_value(headers, COOKIE)
 
+    async def _confirm_notice(self, query: dict[str, str],
+                              headers: dict[str, str]) -> httpd.Response:
+        """`POST /v1/notices/confirm?id=<key>`: the owner's "Seen" on one of their theft
+        notices (RT-6.34, the console's one write). The page's own fetch only: its Origin
+        must be the console's and Fetch Metadata same-origin (the cookie is SameSite=Lax as
+        well); a session; the id a notice key; at most CONFIRM_BURST in CONFIRM_WINDOW_SEC per
+        session. The key must be an open notice of the operator's own anchor in this
+        session's view, else 404 and nothing is sent; the anchor comes from the login's own
+        record, never from the request. 200 `confirmed` when the record came back confirmed,
+        202 `sent` when the login service has not written it yet."""
+        own = urlsplit(self.settings.public_url)
+        if headers.get("origin", "") != f"{own.scheme}://{own.netloc}" or \
+                headers.get("sec-fetch-site", "same-origin") != "same-origin":
+            return httpd.Response.text("cross-site confirmation", 403)
+        if self._operator(headers) is None:
+            return _unauthorized()
+        key = query.get("id", "")
+        if not notices.KEY_RE.fullmatch(key):
+            return httpd.Response.text("id: a notice's key", 400)
+        token = self._session_token(headers) or ""
+        if not self._confirm_allowed(token):
+            return httpd.Response.text("too many confirmations", 429)
+        state = await self._view(token).confirm_notice(key)
+        if state == "unknown":
+            return httpd.Response.json({"state": "unknown"}, status=404, headers=API_HEADERS)
+        if state == "unavailable":
+            return httpd.Response.json({"state": "unavailable"}, status=503, headers=API_HEADERS)
+        return httpd.Response.json({"state": state}, status=200 if state == "confirmed" else 202,
+                                   headers=API_HEADERS)
+
+    def _confirm_allowed(self, token: str) -> bool:
+        now = time.monotonic()
+        if token not in self._confirm_rate and len(self._confirm_rate) >= CONFIRM_SESSIONS_MAX:
+            self._confirm_rate.clear()
+        seen = self._confirm_rate.setdefault(token, deque())
+        while seen and now - seen[0] > CONFIRM_WINDOW_SEC:
+            seen.popleft()
+        if len(seen) >= CONFIRM_BURST:
+            return False
+        seen.append(now)
+        return True
+
     def _data_of(self, path: str) -> Path | None:
         """A file of the built app inside web_dir, or None. No traversal."""
         if not self.settings.web_dir:
@@ -368,13 +417,16 @@ class Console:
     async def _route(self, path: str, query: dict[str, str],
                      headers: dict[str, str]) -> httpd.Response | httpd.SSE:
         s = self.settings
-        if (headers.get(":method", "GET") == "POST") != (path == "/logout"):
-            # the logout alone changes state and takes POST only, so no
-            # cross-site link or <img> can end a session (RT-6.43 step 9)
+        if (headers.get(":method", "GET") == "POST") != (path in POST_PATHS):
+            # the logout and the owner's "Seen" alone change state and take POST
+            # only, so no cross-site link or <img> can end a session or confirm a
+            # notice (RT-6.43 step 9, RT-6.34)
             return httpd.Response(status=405, body=b"method not allowed",
                                   content_type="text/plain",
-                                  headers=(("Allow", "POST" if path == "/logout"
+                                  headers=(("Allow", "POST" if path in POST_PATHS
                                             else "GET"),))
+        if path == "/v1/notices/confirm":
+            return await self._confirm_notice(query, headers)
         if path == s.health_path:
             # readiness: the settings held at the start, and the NATS server
             # answers (a TLS handshake for tls://). There is no reader before
