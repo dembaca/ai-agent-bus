@@ -242,4 +242,69 @@ func TestACorruptTrustRecordOpensNothingAndIsSwept(t *testing.T) {
 	if got, err := p.Visible(ctx(t), "sub-ann"); err == nil {
 		t.Fatalf("listed %v without the bucket", got)
 	}
+	if got, err := p.Answerable(ctx(t), "sub-ann"); err == nil {
+		t.Fatalf("answerable %v without the bucket", got)
+	}
+}
+
+// The homes a person may answer in from the console (issue 285, RT-6.43):
+// only the home of an unexpired record that is the person's or trusts them
+// directly, never a guest channel, a public channel or a membership, and
+// never a home the credential did not grant.
+func TestOnlyATrustingAgentsHomeTakesThePersonsAnswers(t *testing.T) {
+	s, _ := open(t)
+	now := time.Unix(1_800_000_000, 0)
+	p := Persons{Store: s, Now: func() time.Time { return now }}
+	for sub, name := range map[string]string{"sub-ann": "ann.k", "sub-cat": "cat.k"} {
+		if _, err := s.Login(ctx(t), sub, name, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []Channel{{Name: "open", Owner: "sub-x", Public: true}, {Name: "mine", Owner: "sub-x", Members: []string{"sub-ann"}}} {
+		if _, err := s.PutChannel(ctx(t), c, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answerable := func(sub string) []string {
+		t.Helper()
+		got, err := p.Answerable(ctx(t), sub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := answerable("sub-ann"); len(got) != 0 {
+		t.Fatalf("before any record: %v", got)
+	}
+	exp := now.Add(15 * time.Minute).Unix()
+	for _, r := range []AgentTrust{
+		{Agent: "agent-bob1", Owner: "bob.k", Trusted: []string{"ann.k"}, Channels: []string{"bobhome", "guestx"}, Home: "bobhome", Exp: exp},
+		{Agent: "agent-ann1", Owner: "ann.k", Channels: []string{"annhome"}, Home: "annhome", Exp: exp},
+		// a home the credential did not grant is left out of the record
+		{Agent: "agent-bob2", Owner: "bob.k", Trusted: []string{"ann.k"}, Channels: []string{"bobtwo"}, Home: "elsewhere", Exp: exp},
+		// no home named: none opens
+		{Agent: "agent-bob3", Owner: "bob.k", Trusted: []string{"ann.k"}, Channels: []string{"bobthree"}, Exp: exp},
+		{Agent: "agent-dan1", Owner: "dan.k", Channels: []string{"danhome"}, Home: "danhome", Exp: exp},
+	} {
+		if err := s.PutAgentTrust(ctx(t), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := answerable("sub-ann"); !slices.Equal(got, []string{"annhome", "bobhome"}) {
+		t.Fatalf("ann answers in %v", got)
+	}
+	// what she may see is wider: public, membership, the guest channels
+	if got, _ := p.Visible(ctx(t), "sub-ann"); !slices.Equal(got, []string{"annhome", "bobhome", "bobthree", "bobtwo", "guestx", "mine", "open"}) {
+		t.Fatalf("ann sees %v", got)
+	}
+	if got := answerable("sub-cat"); len(got) != 0 {
+		t.Fatalf("cat answers in %v", got)
+	}
+	if got := answerable("sub-nobody"); len(got) != 0 {
+		t.Fatalf("an unbound sub answers in %v", got)
+	}
+	now = time.Unix(exp, 0)
+	if got := answerable("sub-ann"); len(got) != 0 {
+		t.Fatalf("after expiry: %v", got)
+	}
 }
