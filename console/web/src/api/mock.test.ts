@@ -59,6 +59,7 @@ describe("mockApi live updates", () => {
     expect(ids).toEqual(expect.arrayContaining([
       "8xqk3b1zwtrd5mfy6nqpe4hc1o", "3hq9t1c6pzbuxk8e7wj2r5dn4a",
       "p4n8c2vxk7mq1zr6d3wy5ehb9t", "z7k2m9q4w1x8c5v3b6n0rjtyhd",
+      "n1:ai-agent-bus-dev:2105",  // an ask over NATS (#380)
     ]))
   })
 })
