@@ -17,8 +17,9 @@ import (
 // not grant its JetStream user the bucket's rights (a rollout in the wrong
 // order) answers nothing, and JetStream may be briefly away. The logins go on,
 // the store is tried again in the background and taken once it opens, without
-// a restart. A bucket with unsafe settings still refuses the start: that is a
-// misconfiguration, not a wait.
+// a restart. A bucket with unsafe settings found at the first try still refuses
+// the start: that is a misconfiguration, not a wait. One found only by a later
+// try (the first got no answer) keeps the store off and is logged as an error.
 
 // ErrOff says the store is not open yet: nothing was written (it wraps
 // ErrNotKept, so the callout tries again at the next occasion).
@@ -80,13 +81,15 @@ type Starter struct {
 }
 
 // Start opens the store and serves its confirmations until ctx ends. A bucket
-// with unsafe settings (ErrUnsafeBucket) and the end of ctx are returned: the
-// start refuses. Any other failure — no rights, no answer within Try,
-// JetStream unavailable — returns an empty Keeper at once, logs that the
-// console's notices are off, and tries again in the background, the wait
-// doubling from a second up to Wait, until the store opens or ctx ends; that
-// line comes again at most every LogEvery, and once the store is up one line
-// says so.
+// with unsafe settings found at the first try (ErrUnsafeBucket) and the end of
+// ctx are returned: the start refuses. Any other failure — no rights, the
+// confirmations' subscription refused, no answer within Try, JetStream
+// unavailable — returns an empty Keeper at once, logs that the console's
+// notices are off, and tries again in the background, the wait doubling from a
+// second up to Wait, until the store opens or ctx ends; that line comes again
+// at most every LogEvery, and once the store is up one line says so. A bucket
+// with unsafe settings found only by a later try is never opened: its line, an
+// error, comes at once, then at most every LogEvery.
 func (s Starter) Start(ctx context.Context) (*Keeper, error) {
 	if s.Log == nil {
 		s.Log = slog.Default()
@@ -139,6 +142,7 @@ func (s Starter) try(ctx context.Context, k *Keeper) error {
 func (s Starter) retry(ctx context.Context, k *Keeper) {
 	defer close(k.done)
 	logged := time.Now()
+	told := false // the last line logged was of an unsafe bucket
 	wait := min(time.Second, s.Wait)
 	for {
 		t := time.NewTimer(wait)
@@ -157,8 +161,11 @@ func (s Starter) retry(ctx context.Context, k *Keeper) {
 			return
 		}
 		s.Log.Debug("theft notices for the console: tried again", "reason", err.Error())
-		if now := time.Now(); now.Sub(logged) >= s.LogEvery {
-			logged = now
+		// An unsafe bucket is told at once, not only after LogEvery: only an
+		// operator mends it.
+		unsafe := errors.Is(err, ErrUnsafeBucket)
+		if now := time.Now(); now.Sub(logged) >= s.LogEvery || unsafe && !told {
+			logged, told = now, unsafe
 			s.off(k, err)
 		}
 		wait = min(2*wait, s.Wait)

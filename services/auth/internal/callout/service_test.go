@@ -59,17 +59,26 @@ func jsUserConf(name, publish, subscribe string) string {
 
 // grantNotices gives jsold the theft notices' rights by a reload of the
 // server's configuration, as an operator who updates the server does.
-func (l *lab) grantNotices() {
+func (l *lab) grantNotices() { l.t.Helper(); l.grant("jsold", jsRights) }
+
+// grantConfirm gives jsnosub the subscribe right on notice.confirm.*.* the
+// same way.
+func (l *lab) grantConfirm() { l.t.Helper(); l.grant("jsnosub", jsRights+", "+jsNoticeRights) }
+
+// grant gives user, which publishes on publish and subscribes on _INBOX.>
+// alone, all the theft notices' rights by a reload of the server's
+// configuration.
+func (l *lab) grant(user, publish string) {
 	l.t.Helper()
 	raw, err := os.ReadFile(l.conf)
 	if err != nil {
 		l.t.Fatal(err)
 	}
-	old := jsUserConf("jsold", jsRights, `"_INBOX.>"`)
+	old := jsUserConf(user, publish, `"_INBOX.>"`)
 	if !strings.Contains(string(raw), old) {
-		l.t.Fatal("jsold is not in the lab's configuration")
+		l.t.Fatal(user + " is not in the lab's configuration")
 	}
-	text := strings.Replace(string(raw), old, jsUserConf("jsold", jsRights+", "+jsNoticeRights, jsNoticeSubscribe), 1)
+	text := strings.Replace(string(raw), old, jsUserConf(user, jsRights+", "+jsNoticeRights, jsNoticeSubscribe), 1)
 	if err := os.WriteFile(l.conf, []byte(text), 0o600); err != nil {
 		l.t.Fatal(err)
 	}
@@ -132,6 +141,9 @@ accounts {
     # The same before the theft notices' rights (a server not updated yet,
     # RT-6.35 step 6); grantNotices gives them by a reload.
     `+jsUserConf("jsold", jsRights, `"_INBOX.>"`)+`,
+    # The same with the bucket's rights but without the subscribe on the
+    # owners' "Seen" (RT-6.35 step 6); grantConfirm gives it by a reload.
+    `+jsUserConf("jsnosub", jsRights+", "+jsNoticeRights, `"_INBOX.>"`)+`,
     # The same without the right to publish attestations: a refused publish
     # must refuse the login (RT-6.41).
     { user: jsnoatt, password: pwd, permissions: {
@@ -144,7 +156,7 @@ authorization {
   auth_callout {
     issuer: "`+issuerPub+`"
     account: AUTH
-    auth_users: [ "`+svcPub+`", other, admin, jsmin, jsold, jsnoatt ]
+    auth_users: [ "`+svcPub+`", other, admin, jsmin, jsold, jsnosub, jsnoatt ]
     xkey: "`+xkeyPub+`"
   }
 }
