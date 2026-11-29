@@ -18,6 +18,8 @@ Records only (plan B gate 6 PR 2b, step 10): in a home with plan B pieces 4 and 
 the pinned posts are never read, and the holder is the NATS name that holds the home's own
 crown (lease.nats_state); a mandate for another home's crown has no holder until the bridge
 signs crown records (gate 6 PR 2c).
+While a switch source is attached but the switches are not known (switches is None) no
+mandate holds and nothing is read or kept as read; without a source the old path holds.
 
 Each server reads its home's pinned posts at its first look and then every
 REFRESH_SEC on the heartbeat (stall.watch), one read each, kept in memory;
@@ -187,17 +189,33 @@ OTHER_HOME = ("the crown of ~{home} is another home's: its holder is not known h
               "bridge signs crown records (plan B gate 6 PR 2c)")
 
 
-def records_only(client: ChatPort) -> bool:
-    """Step 10 (plan B gate 6 PR 2b): this session's home has plan B pieces 4 and 5 on, so only
-    the signed record mandates, no pinned post is read and the holder is a NATS name. The
-    session's home decides, also for a guest's read (as piece 4 does, nats_port._piece4).
-    A switch that cannot be read counts as off: the old path."""
+NOT_KNOWN = ("the plan B switches of this home are not known (not read yet, or their record "
+             "went stale): no mandate until they are")
+PIECES = (4, 5)
+
+
+def switches(client: ChatPort) -> bool | None:
+    """Step 10 (plan B gate 6 PR 2b): True when this session's home has plan B pieces 4 and 5
+    on (records only: only the signed record mandates, no pinned post is read and the holder is
+    a NATS name), False for the old path, None while they are not known. The session's home
+    decides, also for a guest's read (as piece 4 does, nats_port._piece4). Not known: a switch
+    source is attached (a NATS bus of this process reads the switches, planb.attached) and it
+    has not read the records yet (planb.known) or holds a record naming both pieces that went
+    stale (planb.undecided); or the home's name cannot be read while one is attached. Without a
+    source the switches are off for good (a session not over NATS): the old path, unchanged."""
     try:
         home = client.work_channel_name.strip().lstrip("~").lower()
-        return bool(home) and planb.on(4, home) and planb.on(5, home)
-    except Exception as exc:  # noqa: BLE001 — in doubt off: the old path
-        log.info("mandate: the plan B switches were not read (%s): the old path", type(exc).__name__)
-        return False
+        if home and planb.undecided(home, PIECES):
+            return None
+        return bool(home) and all(planb.on(p, home) for p in PIECES)
+    except Exception as exc:  # noqa: BLE001 — in doubt: not known with a source, else off
+        log.info("mandate: the plan B switches were not read (%s)", type(exc).__name__)
+        return None if planb.attached() else False
+
+
+def records_only(client: ChatPort) -> bool:
+    """Step 10: whether records only hold in this session's home (switches is True)."""
+    return switches(client) is True
 
 
 def signed() -> bool:
@@ -207,7 +225,7 @@ def signed() -> bool:
 
 
 async def _signed(client: ChatPort, home: str, old: _Read | None, now: float,
-                  own: str = "") -> _Read | None:
+                  own: str = "", only: bool = False) -> _Read | None:
     """Step 8: the registrar's record of the home, verified against the pinned
     keys. A record set by a trusted human of this session (by id: authority from
     trust, ADR-001) is the mandate; none set (404, also after `off`) means none;
@@ -246,7 +264,7 @@ async def _signed(client: ChatPort, home: str, old: _Read | None, now: float,
     if end is None:  # the record's shape allows a date that is none, `2026-13-01`
         _note(("until", home, record.until), "mandate record: until %r is no date", record.until)
         return _Read(None, f"mandate record: until {record.until!r} is no date", at=now)
-    if records_only(client):
+    if only:
         # Step 10: no channel read; this session's own home by its name, another by its id.
         name = (client.work_channel_name.strip().lstrip("~").lower()
                 if own and record.home == own else record.home)
@@ -269,6 +287,10 @@ async def refresh(client: ChatPort, now: float | None = None, channel: str = "")
     why none holds). Whether the read went through; never raises: a failed one
     keeps the last good result, which still ends at its expiry."""
     now = time.time() if now is None else now
+    only = switches(client)
+    if only is None:  # step 10: nothing is read and nothing kept as read until they are known
+        _note(("not-known",), "mandate: %s", NOT_KNOWN)
+        return False
     try:
         home = channel or await client.work_channel_id()
     except Exception as exc:  # noqa: BLE001 — no home: no mandate
@@ -278,8 +300,8 @@ async def refresh(client: ChatPort, now: float | None = None, channel: str = "")
     old = _reads.get(home)
     try:
         if signed():
-            got = await _signed(client, home, old, now, "" if channel else home)
-        elif records_only(client):  # step 10: no pinned post is read, none holds
+            got = await _signed(client, home, old, now, "" if channel else home, only)
+        elif only:  # step 10: no pinned post is read, none holds
             got = _Read(None, NO_KEYS, at=now)
         else:
             got = await _newest(client, home, await client.pinned_posts(home))
@@ -301,7 +323,15 @@ async def current(client: ChatPort, now: float | None = None,
                   channel: str = "") -> tuple[Mandate | None, str]:
     """The home's mandate now (`channel`: a guest channel's, step 9), read at
     the first look; else (None, why). An expired one counts as none, logged once."""
+    return await _current(client, now, channel, switches(client))
+
+
+async def _current(client: ChatPort, now: float | None, channel: str,
+                   only: bool | None) -> tuple[Mandate | None, str]:
+    """current with the switches read once by the caller (`only`, switches)."""
     now = time.time() if now is None else now
+    if only is None:  # step 10: none holds, and no Mattermost call is made, until they are known
+        return None, NOT_KNOWN
     try:
         home = channel or await client.work_channel_id()
     except Exception as exc:  # noqa: BLE001 — no home: no mandate
@@ -314,7 +344,7 @@ async def current(client: ChatPort, now: float | None = None,
     m = got.mandate
     if m is None:
         return None, got.why
-    if m.source == POST and records_only(client):
+    if m.source == POST and only:
         return None, NO_KEYS  # step 10: a post read before the switches came on counts nothing
     if now * 1000 >= m.until_ms:
         _note(("expired", m.post, str(m.until_ms)), "mandate %s by %s (post %s) expired at %s",
@@ -372,13 +402,19 @@ async def held(client: ChatPort, now: float | None = None) -> tuple[list[dict[st
     return out, unsure
 
 
-async def holder(client: ChatPort, m: Mandate) -> tuple[str, str]:
+async def holder(client: ChatPort, m: Mandate, only: bool | None = None) -> tuple[str, str]:
     """Step 4: the username of the live 👑 of ~<home> and '' or why there is
     none: lease.coordinator_of over that home; where it cannot be read, the
-    ambassador of ~<home> in this home's roster (its own status)."""
+    ambassador of ~<home> in this home's roster (its own status). `only`: the switches as
+    the caller read them (switches), so one judgement never mixes the two paths; read here
+    when not given."""
     if not m.home_id:
         return "", f"~{m.home} not found"
-    if records_only(client):
+    if only is None:
+        only = switches(client)
+        if only is None:
+            return "", NOT_KNOWN
+    if only:
         return await _nats_holder(client, m)
     try:
         name = await lease.coordinator_of(client, m.home_id)
@@ -419,18 +455,29 @@ async def _in_task(client: ChatPort, post: Post, home: str) -> bool:
 
 
 async def _judge(client: ChatPort, posts: Sequence[Post], now: float) -> dict[str, tuple[str, str]]:
-    m, _ = await current(client, now)
+    only = switches(client)  # read once: holder and the filter below take the same path
+    if only is None:
+        return {}
+    m, _ = await _current(client, now, "", only)
     if m is None:
         return {}
     home = await client.work_channel_id()
-    name, _ = await holder(client, m)
+    name, _ = await holder(client, m, only)
     if not name:
         return {}
-    if records_only(client):
-        # Step 10: the holder is a NATS name; only its posts over NATS count.
+    if only:
+        # Step 10: the holder is a NATS name; only its posts over NATS count. This session's own
+        # NATS posts carry its bot's id as author (nats_port._uid): while it holds the crown
+        # itself, that id is its name too, and only then.
+        ids = {name}
+        view = lease.nats_state().view
+        bot = getattr(client, "bot_id", "") or ""
+        if view is not None and view.mine and view.holder == name and _ID.fullmatch(bot):
+            ids.add(bot)
         return await _marks(client, m, name, home,
-                            [p for p in posts if NATS_POST.fullmatch(p.id) and p.user_id == name])
-    # Off records only, nothing over NATS is mandated (RT-6.36 step 5): a post whose author is no
+                            [p for p in posts if NATS_POST.fullmatch(p.id) and p.user_id in ids],
+                            peer=name)
+    # Off records only, nothing over NATS is mandated (RT-6.37 step 4): a post whose author is no
     # Mattermost account (a NATS sender's agent name) is never the holder's, whatever
     # its name, here explicitly rather than by the names not matching.
     posts = [p for p in posts if _ID.fullmatch(p.user_id) and not NATS_POST.fullmatch(p.id)]
@@ -440,11 +487,12 @@ async def _judge(client: ChatPort, posts: Sequence[Post], now: float) -> dict[st
 
 
 async def _marks(client: ChatPort, m: Mandate, name: str, home: str,
-                 mine: Sequence[Post]) -> dict[str, tuple[str, str]]:
-    """Step 4: of the holder's posts (`mine`, all by `name`), the ones the mandate covers."""
+                 mine: Sequence[Post], peer: str = "") -> dict[str, tuple[str, str]]:
+    """Step 4: of the holder's posts (`mine`, all by `name`), the ones the mandate covers;
+    `peer`: the id the holder is judged a peer by (default: the first post's author)."""
     if not mine:
         return {}
-    if not await _peer(client, mine[0].user_id):
+    if not await _peer(client, peer or mine[0].user_id):
         _note(("foreign", m.post, name), "mandate %s: its holder %s is no peer of this "
               "session: never mandated", m.role, name)
         return {}
@@ -494,7 +542,8 @@ async def task_marks(client: ChatPort, posts: Sequence[Post], untrusted: Collect
 async def info(client: ChatPort, now: float | None = None) -> dict[str, Any]:
     """bus_info's mandate (step 6): role, by, until, holder, post; holder
     null with why when nobody may use it; only why when none holds."""
-    m, why = await current(client, now)
+    only = switches(client)
+    m, why = await _current(client, now, "", only)
     if m is None:
         return {"why": why}
     out: dict[str, Any] = {"role": m.role, "by": m.by, "until": _iso(m.until_ms),
@@ -503,8 +552,8 @@ async def info(client: ChatPort, now: float | None = None) -> dict[str, Any]:
                            # plan B gate 6: the signed record was read from CB_RECORDS_URL
                            **({"from": "bridge"} if m.origin == "bridge" else {})}
     try:
-        name, why = await holder(client, m)
-        if name and records_only(client):  # step 10: the holder is a NATS name
+        name, why = await holder(client, m, only)
+        if name and only:  # step 10: the holder is a NATS name
             if await _peer(client, name):
                 out["holder"] = name
             else:

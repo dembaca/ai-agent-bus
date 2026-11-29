@@ -12,7 +12,7 @@ from mattermost_ai_agent_bus import attest, gate, lease, mandate, planb, server
 from mattermost_ai_agent_bus.client import post_of
 from mattermost_ai_agent_bus.model import ChannelUser
 
-from fakes import WORK
+from fakes import BOT, WORK
 from test_ask_mode_signed import _key, _x
 from test_mandate import HOLDER, HUB, MINE, MPOST, NOW, NOW_MS, _event, _Homes, _items, _post
 from test_mandate_signed import record
@@ -145,3 +145,177 @@ async def test_switches_off_the_old_path_holds(monkeypatch):
     assert [i.get("mandated") for i in items] == [MPOST, None]
     c.bots = {"agent-hub": ChannelUser(HOLDER, "agent-hub")}
     assert (await mandate.info(c, NOW))["holder"] == "agent-hub"
+
+
+# --- negative cases, the holder's own bot id, the switches not known (review of #379) -----
+
+ME_NAME = "agent-me-ccccccccccccccccccccccccc"   # this session's NATS name (the view's `me`)
+REC = f"registrar-{NOW_MS - 60_000}"
+
+
+def _view(monkeypatch, state: lease.NatsState) -> None:
+    monkeypatch.setattr(lease, "nats_state", lambda: state)
+
+
+@pytest.mark.parametrize("state", [lease.NatsState("unknown", None, "not synced"),
+                                   lease.NatsState("down", None, "no login"),
+                                   lease.NatsState("ok", lease.CrownView(me=ME_NAME, holder=""))])
+async def test_records_only_no_crown_view_or_no_holder_mandates_nothing(monkeypatch, records_only,
+                                                                          state):
+    """RT-6.26 step 10, error table: the crown over NATS not known (not synced, down) or held
+    by nobody: no holder, nothing mandated, bus_info says why."""
+    c = _chat(monkeypatch)
+    _view(monkeypatch, state)
+    [item] = await _items(_event(_nats_post(HOLDER_NAME), "mention"))
+    assert "mandated" not in item
+    info = await mandate.info(c, NOW)
+    assert info["holder"] is None and info["why"]
+
+
+async def test_records_only_the_holders_bot_id_on_a_nats_post_is_not_the_holder(monkeypatch,
+                                                                                 records_only):
+    """RT-6.26 step 10: another session holds the crown; an `n1:` post carrying a bot id (the
+    holder's or this session's own) is not the holder's, nor is a Mattermost-id post whose
+    author field is the holder's NATS name."""
+    c = _chat(monkeypatch)
+    c.bot_id = BOT  # the composed client's bot id (client.Client.bot_id)
+    by_bot = _nats_post(HOLDER, 7)
+    by_own_bot = _nats_post(c.bot_id, 8)
+    mm_by_name = _post(HOLDER_NAME, pid="q" * 26)
+    out = await mandate.judge(c, [by_bot, by_own_bot, mm_by_name], NOW)
+    assert out == {}
+
+
+async def test_records_only_the_holders_post_off_the_home_or_out_of_time_is_not_mandated(
+        monkeypatch, records_only):
+    """RT-6.26 steps 4 and 10: the holder's NATS post flagged guest or lobby is not judged; one
+    in another channel, or before the mandate was set, carries nothing."""
+    c = _chat(monkeypatch)
+    guest, lobby = _nats_post(HOLDER_NAME, 7), _nats_post(HOLDER_NAME, 8)
+    items = await _items(_event(guest, "mention", guest=True), _event(lobby, "mention", lobby=True))
+    assert [i.get("mandated") for i in items] == [None, None]
+    elsewhere = post_of({"id": "n1:proj-b:9", "user_id": HOLDER_NAME, "channel_id": "j" * 26,
+                         "root_id": "", "message": "TASK · x · @agent-me", "create_at": NOW_MS})
+    early = post_of({"id": "n1:agents:10", "user_id": HOLDER_NAME, "channel_id": WORK,
+                     "root_id": "", "message": "TASK · x · @agent-me",
+                     "create_at": NOW_MS - 120_000})
+    assert await mandate.judge(c, [elsewhere, early], NOW) == {}
+
+
+@pytest.mark.parametrize("bad", ["other key", "another channel"])
+async def test_records_only_a_record_that_does_not_verify_mandates_nothing(monkeypatch,
+                                                                            records_only, bad):
+    """RT-6.26 steps 8 and 10: a record signed by no pinned key, or for another channel, is no
+    mandate under records only either, and no pinned post stands in."""
+    c = _chat(monkeypatch)
+    if bad == "other key":
+        monkeypatch.setenv(attest.KEYS_ENV, _x(_key(seed=b"\x02" * 32)))
+    else:
+        c.mandate_records[WORK] = record(channel=HUB, home=WORK)
+    m, _ = await mandate.current(c, NOW)
+    assert m is None
+    [item] = await _items(_event(_nats_post(HOLDER_NAME), "mention"))
+    assert "mandated" not in item
+    assert c.pinned_reads == 0
+
+
+async def test_records_only_this_sessions_own_nats_post_by_its_bot_id(monkeypatch, records_only):
+    """RT-6.26 step 10: this session holds the crown itself; its own posts over NATS carry its
+    bot's id (nats_port._uid), which then counts as the holder's - on the rows (task_marks)."""
+    c = _chat(monkeypatch)
+    c.bot_id = BOT  # the composed client's bot id (client.Client.bot_id)
+    c._agents |= {ME_NAME}
+    c.descriptions |= {ME_NAME: MINE}
+    _view(monkeypatch, lease.NatsState("ok", lease.CrownView(me=ME_NAME, holder=ME_NAME)))
+    own = _nats_post(c.bot_id, 7)
+    assert c.bot_id and await mandate.task_marks(c, [own], now=NOW) == {own.id: REC}
+    # Not the holder: the same id counts nothing.
+    mandate._judged.clear()
+    _view(monkeypatch, lease.NatsState("ok", lease.CrownView(me=ME_NAME, holder=HOLDER_NAME)))
+    assert await mandate.task_marks(c, [own], now=NOW) == {}
+
+
+async def test_records_only_a_switch_read_that_raises(monkeypatch, records_only):
+    """RT-6.26 step 10: the home's name not readable: with no switch source attached the old
+    path (off), with one attached not known."""
+    c = _chat(monkeypatch)
+
+    class _Raises(type(c)):  # type: ignore[misc]
+        @property
+        def work_channel_name(self) -> str:
+            raise RuntimeError("no home yet")
+
+    c.__class__ = _Raises
+    monkeypatch.setattr(planb, "_source", None)
+    assert mandate.switches(c) is False and not mandate.records_only(c)
+    monkeypatch.setattr(planb, "_source", lambda _ch: frozenset({4, 5}))
+    monkeypatch.setattr(planb, "_known", lambda: True)
+    assert mandate.switches(c) is None and not mandate.records_only(c)
+
+
+class _Source:
+    """A switch source as a NatsBus attaches it: pieces, synced, the held record."""
+
+    def __init__(self) -> None:
+        self.synced = False
+        self.pieces: frozenset[int] = frozenset({4, 5})
+        self.record: frozenset[int] = frozenset({4, 5})
+
+    def attach(self, monkeypatch) -> None:
+        monkeypatch.setattr(planb, "_source", lambda _ch: self.pieces)
+        monkeypatch.setattr(planb, "_known", lambda: self.synced)
+        monkeypatch.setattr(planb, "_held", lambda _ch: self.record)
+
+
+@pytest.mark.parametrize("keys", [True, False])
+async def test_switches_not_known_give_no_mandate_and_no_mattermost_call(monkeypatch, keys):
+    """RT-6.26 step 10: a switch source is attached and has not read the records yet: no
+    mandate, no pinned_posts, no get_channel, no record fetched, nothing kept as read; once
+    they are known the next read reads afresh. A record gone stale that named both pieces is
+    not known either."""
+    monkeypatch.delenv(planb.TEST_ENV, raising=False)
+    c = _chat(monkeypatch, keys=keys)
+    channels: list[str] = []
+    real = c.get_channel
+
+    async def _get_channel(cid: str):
+        channels.append(cid)
+        return await real(cid)
+
+    monkeypatch.setattr(c, "get_channel", _get_channel)
+    src = _Source()
+    src.attach(monkeypatch)
+    assert mandate.switches(c) is None
+    assert await mandate.current(c, NOW) == (None, mandate.NOT_KNOWN)
+    assert not await mandate.refresh(c, NOW)
+    await mandate.tick(c, now=NOW)
+    assert (await mandate.info(c, NOW)) == {"why": mandate.NOT_KNOWN}
+    assert await mandate.judge(c, [_nats_post(HOLDER_NAME)], NOW) == {}
+    assert (c.pinned_reads, c.fetched_mandates, channels) == (0, [], [])
+    assert WORK not in mandate._fetched and WORK not in mandate._reads
+    src.synced = True  # known: records only, read afresh at once
+    mandate._judged.clear()
+    m, why = await mandate.current(c, NOW)
+    if keys:
+        assert why == "" and m is not None and m.post == REC
+        assert await mandate.judge(c, [_nats_post(HOLDER_NAME, 9)], NOW) == {"n1:agents:9": (REC, "dembaca")}
+    else:
+        assert (m, why) == (None, mandate.NO_KEYS)
+    assert c.pinned_reads == 0 and channels == []
+    src.pieces = frozenset()  # the record went stale: on reads off, the held record names both
+    assert mandate.switches(c) is None
+    assert await mandate.current(c, NOW) == (None, mandate.NOT_KNOWN)
+    src.record = frozenset()  # switched off for real: the old path
+    assert mandate.switches(c) is False
+
+
+async def test_no_switch_source_keeps_the_old_path(monkeypatch):
+    """No source attached (a session not over NATS): every switch is off for good, never not
+    known; the pinned post is read as before."""
+    monkeypatch.delenv(planb.TEST_ENV, raising=False)
+    monkeypatch.setattr(planb, "_source", None)
+    monkeypatch.setattr(planb, "_known", None)
+    c = _chat(monkeypatch, keys=False)
+    assert mandate.switches(c) is False
+    m, _ = await mandate.current(c, NOW)
+    assert m is not None and m.post == MPOST and c.pinned_reads == 1

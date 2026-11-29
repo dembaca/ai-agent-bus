@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 
 from . import config
 
@@ -31,22 +31,27 @@ TEST_ENV = "CB_PLANB_TEST"
 
 _source: Callable[[str], frozenset[int]] | None = None
 _known: Callable[[], bool] | None = None
+_held: Callable[[str], frozenset[int]] | None = None
 _warned: set[str] = set()
 
 
-def attach(source: Callable[[str], frozenset[int]], known: Callable[[], bool] | None = None) -> None:
-    """`known` says whether the source has read the records (none: `known` stays false)."""
-    global _source, _known
+def attach(source: Callable[[str], frozenset[int]], known: Callable[[], bool] | None = None,
+           held: Callable[[str], frozenset[int]] | None = None) -> None:
+    """`known` says whether the source has read the records (none: `known` stays false); `held`
+    gives the pieces of the record the source holds for a channel, stale or not (none: none)."""
+    global _source, _known, _held
     _source = source
     _known = known
+    _held = held
 
 
 def detach(source: Callable[[str], frozenset[int]]) -> None:
     """Clears the source only when it is the attached one (bound methods of one object match)."""
-    global _source, _known
+    global _source, _known, _held
     if _source is not None and _source == source:
         _source = None
         _known = None
+        _held = None
 
 
 def _warn_once(key: str, text: str, *args: object) -> None:
@@ -107,3 +112,31 @@ def known() -> bool:
     except Exception as exc:
         log.debug("plan B known failed: %s", exc)
         return False
+
+
+def attached() -> bool:
+    """True while a source is attached: a NATS bus of this process reads the switches. Without
+    one every piece is off for good (a session not over NATS), never merely not read yet."""
+    return _source is not None
+
+
+def undecided(channel: str, pieces: Collection[int]) -> bool:
+    """True when a source is attached but cannot say whether all of `pieces` are on for
+    `channel`: the records are not read yet (`known`), or the record the source holds names
+    them all while `on` reads one of them off, since that record went stale (a stale record is
+    not known off, as RT-6.13 step 7 has it for piece 10). False without a source."""
+    if _source is None:
+        return False
+    if not known():
+        return True
+    want = frozenset(pieces)
+    if all(on(p, channel) for p in want):
+        return False
+    fn = _held
+    if fn is None:
+        return False
+    try:
+        return want <= fn(channel)
+    except Exception as exc:
+        log.debug("plan B held failed for %s: %s", channel, exc)
+        return True

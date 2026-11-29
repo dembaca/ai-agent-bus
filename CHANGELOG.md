@@ -13,7 +13,9 @@ before 0.5.0 are described in the git history.
   loses its `pinned_posts` call), and without pinned signing keys there is no mandate. The
   holder is the NATS name that holds the home's crown over NATS, so its posts over NATS are
   marked `mandated`; a mandate for another home's crown mandates nothing until the bridge
-  signs crown records. With the switches off nothing changes.
+  signs crown records. While a NATS bus is attached but has not read the switches (before
+  its first sync, or the home's record gone stale) no mandate holds and nothing is read. A
+  session not over NATS changes nothing.
 - **Gate 9 of the cutover checklist: the audit test of zero Mattermost calls**
   (#244, ADR-014 "every piece alike"). `mcp/tests/test_planb_gate9_audit.py` builds
   the fully switched session of the cutover - a real nats-server whose presence
