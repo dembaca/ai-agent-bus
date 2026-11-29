@@ -53,6 +53,11 @@ before 0.5.0 are described in the git history.
 
 ### Changed
 
+- **The console's panel "At a glance" as the design draws it** (#283): no white card
+  of its own any more; its small upper-case label stands on the page's ground in line
+  with the "Agents" heading, the four tiles, "Needs you" and "Flock by status" are the
+  cards. Folded, the rail shows its three numbers in small boxes. Style only.
+
 - **The stats report on the console's stats page in a session without a bot: plan B gate 7**
   (#244, #350, RT-6.43 step 7, RT-6.9, ADR-014 item 13). The owner decided on 2026-11-28
   that agents get no reader on the NATS `STATS` stream; the console's stats page replaces
