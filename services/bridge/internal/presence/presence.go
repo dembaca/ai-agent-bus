@@ -154,6 +154,21 @@ func (s *Snapshot) MemberFresh(channel, name string) bool {
 	return ok && now.Sub(m.at) <= MemberKeep
 }
 
+// MemberWithin says name announced a membership of channel within keep of
+// the snapshot's server time. The crown record counts a membership as the MCP
+// server's crown view does (natsbus.is_member): while the stream keeps it,
+// ClaimKeep (RT-6.38 step 2).
+func (s *Snapshot) MemberWithin(channel, name string, keep time.Duration) bool {
+	now := s.ServerNow()
+	if now.IsZero() {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	m, ok := s.members[channel][name]
+	return ok && now.Sub(m.at) <= keep
+}
+
 // Get reads one name's presence.
 func (s *Snapshot) Get(name string) (Info, bool) {
 	s.mu.RLock()

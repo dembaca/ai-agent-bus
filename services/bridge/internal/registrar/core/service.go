@@ -32,6 +32,8 @@ var (
 	ErrNoAttestation = errors.New("no attestation")
 	// ErrNoRelease: the operator set no release signers.
 	ErrNoRelease = errors.New("no release set")
+	// ErrNoCrown: the channel is no home the bridge bridges over NATS.
+	ErrNoCrown = errors.New("no crown record")
 )
 
 var (
