@@ -193,9 +193,9 @@ async def attested(client: ChatPort, user_id: str) -> attest.Claim | None:
     """The agent's valid attestation from its account (RT-6.24 step 5), None
     without pinned keys, without one, or when it does not hold (the reason
     logged once per agent). Never fails."""
-    keys = attest.pinned()
-    if not keys:
+    if not attest.configured():  # set but broken: read, and verified against no key
         return None
+    keys = attest.pinned()
     try:
         token = await client.agent_attestation(user_id)
         if not token:
