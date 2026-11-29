@@ -281,7 +281,9 @@ class StatsBook:
         (``Fleet.own_or_trusted``, ADR-015 point 15): no other agent gets a row,
         and an agent without a known attestation none either. A field no part of
         the window carries is ``None`` ("n/a", never 0) — the reports' rule
-        (RT-6.43 step 8) — and so is a window without any ``tok`` at all. One row
+        (RT-6.43 step 8) — and so is a window without any ``tok`` at all. ``tok24hEq``
+        is the last day's tokens in input-token equivalents, as the stats page counts
+        them (n/a without the split). One row
         that cannot be computed has its numbers n/a; it never fails the others."""
         edge = self.server_now - WEEK_SEC
         day = self.server_now - DAY_SEC
@@ -341,6 +343,7 @@ def _row(agent: str, rows: list[tuple[float, dict[str, Any]]], day: float) -> di
     last_day = [line for at, line in rows if at >= day]
     return {"agent": agent,
             "tok24h": _tok(last_day),
+            "tok24hEq": _eq_total(last_day),
             "tok7d": _tok([line for _at, line in rows]),
             "posts24h": _count(last_day, "posts"),
             "wakes24h": _count(last_day, "wakes"),
@@ -349,8 +352,20 @@ def _row(agent: str, rows: list[tuple[float, dict[str, Any]]], day: float) -> di
 
 def _row_na(agent: str) -> dict[str, Any]:
     """The row of an agent whose numbers could not be computed: all n/a."""
-    return {"agent": agent, "tok24h": None, "tok7d": None,
+    return {"agent": agent, "tok24h": None, "tok24hEq": None, "tok7d": None,
             "posts24h": None, "wakes24h": None, "tools24h": None}
+
+
+def _eq_total(lines: list[dict[str, Any]]) -> int | float | None:
+    """The last day's tokens in input-token equivalents, as the stats page's "tokens by
+    category" sums them (``stats.split_summary``, its ``eq``, the weights of ``stats._eq``):
+    over the parts that carry the split. None when none does (a version without the split):
+    n/a, never 0. A part that breaks the arithmetic gives n/a, as ``_safe`` has it."""
+    split = _safe(stats.split_summary, lines)
+    try:
+        return sum(split["eq"].values()) if split else None
+    except (KeyError, TypeError, AttributeError):
+        return None
 
 
 def _safe(compute: Any, lines: list[Any]) -> Any:

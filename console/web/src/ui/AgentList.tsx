@@ -4,7 +4,7 @@ import { ChevronDown, ChevronRight } from "lucide-react"
 import { since } from "../clock"
 import { DEFAULT_PREFS, isFolded, type Prefs } from "../prefs"
 import {
-  NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, agentName, harnessLabel, stateClass, tokenCount,
+  NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, agentName, harnessLabel, stateClass, tokenCount, tokensToday,
 } from "./agents"
 import { CrownIcon, SearchIcon } from "./icons"
 import "./AgentList.css"
@@ -176,7 +176,8 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
       <p className="hint agents__note">
         Live from the agents' presence on the bus; a row changes in place. Task,
         model and branch are what each agent states about itself. {NO_LAST_POST}
-        {" "}A group's tokens of today add up the agents you may see numbers of;
+        {" "}Tokens of today are input-token equivalents, as on the stats page, the raw count
+        in the tooltip. A group's add up the agents you may see numbers of;
         the group says how many that are when some are left out. {NO_STATS_ROW} {STATS_ROWS_NOTE}
       </p>
     </>
@@ -209,7 +210,11 @@ function GroupBlock({ item, by, stats, waiting, selected, panelFolded, onFold, o
   onOpenAgent: (card: AgentCard) => void
 }) {
   const { group: g, cards, folded } = item
-  const tokenTitle = `Tokens of the last 24 hours of the agents you may see numbers of (own or trusted): ${g.tokensAgents} of ${g.total} agents`
+  const day = tokensToday(g.tokensEq, g.tokens)
+  const covered = g.tokensEq !== null ? g.tokensEqAgents : g.tokensAgents
+  const tokenTitle = `Tokens of the last 24 hours of the agents you may see numbers of (own or trusted), `
+    + `${g.tokensEq !== null ? "in input-token equivalents" : "raw, as no agent states the token split"}`
+    + `${g.tokens !== null && g.tokensEq !== null ? ` (raw: ${tokenCount(g.tokens)} tokens)` : ""}: ${covered} of ${g.total} agents`
   return (
     <div className="group">
       {by !== "none" ? (
@@ -224,9 +229,9 @@ function GroupBlock({ item, by, stats, waiting, selected, panelFolded, onFold, o
           {g.working > 0 && <span className="group__facts muted">{g.working} working</span>}
           {g.asksForYou > 0 && <span className="chip chip--for-me">{g.asksForYou} for you</span>}
           <span className="group__tokens muted" title={tokenTitle}>
-            {g.tokens === null ? EMPTY : `${tokenCount(g.tokens)} tokens today`}
-            {g.tokens !== null && g.tokensAgents < g.total && (
-              <span className="group__covers"> · {g.tokensAgents} of {g.total} agents</span>
+            {day === null ? EMPTY : `${day.text} tokens today`}
+            {day !== null && covered < g.total && (
+              <span className="group__covers"> · {covered} of {g.total} agents</span>
             )}
           </span>
         </button>
@@ -260,7 +265,7 @@ function AgentRow({ card, by, stats, waits, panelFolded, selected, onOpen }: {
   const name = agentName(card)
   const model = `${harnessLabel(card.harness)} · ${card.model || "model n/a"}`
   const row = stats?.get(card.name) ?? null
-  const today = row?.tok24h?.all ?? null
+  const today = tokensToday(row?.tok24hEq ?? null, row?.tok24h?.all ?? null)
   const repo = by === "repo" ? "" : card.project
   return (
     <li className={"agents__row" + (state === "offline" ? " agents__row--offline" : "")
@@ -281,8 +286,8 @@ function AgentRow({ card, by, stats, waits, panelFolded, selected, onOpen }: {
         {(card.ctx !== null || today !== null) && (
           <span className="agents__ctxline">
             {card.ctx !== null && <Context ctx={card.ctx} />}
-            {today !== null && <span className="muted" title={`${today} tokens in the last 24 hours`}>
-              {tokenCount(today)} today</span>}
+            {today !== null && <span className="muted" title={today.title}>
+              {today.text} today</span>}
           </span>
         )}
       </div>

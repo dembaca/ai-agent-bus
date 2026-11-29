@@ -464,15 +464,36 @@ def test_agent_rows_sums_each_window_per_agent() -> None:
                      (A, today, NOW - 600))
     assert book.agent_rows({A, B}) == [
         {"agent": B,
-         "tok24h": None, "tok7d": {"all": 5000, "in": None, "read": 5000, "w5m": None, "w1h": None,
+         "tok24h": None, "tok24hEq": None, "tok7d": {"all": 5000, "in": None, "read": 5000, "w5m": None, "w1h": None,
                                    "out": None, "ovh": 500, "coord": 400},
          "posts24h": None, "wakes24h": None, "tools24h": None},
-        {"agent": A,
+        {"agent": A, "tok24hEq": None,
          "tok24h": {"all": 840, "in": 100, "read": 700, "w5m": None, "w1h": None, "out": 40,
                     "ovh": 130, "coord": 70},
          "tok7d": {"all": 855, "in": 110, "read": 700, "w5m": None, "w1h": None, "out": 45,
                    "ovh": 132, "coord": 71},
          "posts24h": 4, "wakes24h": 3, "tools24h": 4}]
+
+
+def test_agent_rows_state_the_day_in_input_token_equivalents() -> None:
+    """RT-6.43 step 8: `tok24hEq` is what the stats page's split sums (stats.split_summary's
+    `eq`), only for an agent the operator may see (a row exists for no other), and None,
+    never 0, for parts without the split; the groups sum it over the agents that have it."""
+    from console_server import groups
+    split = LINE | {"sid": "666666666666", "tok": {"req": 2, "all": {"in": 100, "read": 700, "out": 40},
+                                                    "ovh": {"in": 30}, "coord": {"in": 20}, "m": 1}}
+    f = fleet_with()
+    book = book_with((A, split, NOW - 600), (B, split, NOW - 600), (C, LINE, NOW - 600))
+    rows = {r["agent"]: r for r in book.agent_rows(f.own_or_trusted("dembaca"))}
+    want = stats.split_summary([split])["eq"]
+    assert rows[A]["tok24hEq"] == sum(want.values()) == 100 + 70 + 200
+    assert B not in rows  # another owner's agent: no row, so no number
+    plain = {r["agent"]: r for r in book_with((A, LINE, NOW - 600)).agent_rows({A})}
+    assert plain[A]["tok24h"] is not None and plain[A]["tok24hEq"] is None
+    doc = groups.groups(f.cards("dembaca"), [], list(rows.values()), by="none", scope="everyone",
+                        own=f.own("dembaca"), own_or_trusted=f.own_or_trusted("dembaca"))
+    group = doc["groups"][0]
+    assert group["tokensEq"] == 370 and group["tokensEqAgents"] == 1
 
 
 def test_agent_rows_without_tok_is_na_never_zero() -> None:
@@ -482,7 +503,7 @@ def test_agent_rows_without_tok_is_na_never_zero() -> None:
     plain = LINE | {"sid": "dddddddddddd", "posts": [1, 20]}
     del plain["tok"]
     book = book_with((A, plain, NOW - 600), (A, LINE, NOW - 3 * 86400))
-    assert book.agent_rows({A}) == [{"agent": A, "tok24h": None,
+    assert book.agent_rows({A}) == [{"agent": A, "tok24h": None, "tok24hEq": None,
                                   "tok7d": {"all": 1100, "in": 1000, "read": None, "w5m": None,
                                             "w1h": None, "out": 100, "ovh": None, "coord": None},
                                   "posts24h": 1, "wakes24h": None, "tools24h": None}]
@@ -558,7 +579,7 @@ def test_one_agent_row_that_cannot_be_computed_is_n_a(monkeypatch) -> None:
                      ack("STATS", STATS_CONSUMER, 9, NOW - 300), "STATS", STATS_CONSUMER)
     rows = {r["agent"]: r for r in book.agent_rows({A, B})}
     assert rows[A]["tok24h"] is not None
-    assert rows[B] == {"agent": B, "tok24h": None, "tok7d": None,
+    assert rows[B] == {"agent": B, "tok24h": None, "tok24hEq": None, "tok7d": None,
                        "posts24h": None, "wakes24h": None, "tools24h": None}
 
 

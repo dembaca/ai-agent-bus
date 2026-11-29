@@ -147,16 +147,24 @@ describe("the agents list (#283)", () => {
 
   it("shows the group's tokens, and 'n of m agents' only when the sum leaves agents out", async () => {
     const whole = await list({ scope: "everyone", by: "home", patch: (a) => ({ ...a,
-      groups: a.groups.map((g) => ({ ...g, tokens: 92_100, tokensAgents: g.total })) }) })
-    expect(whole).toContain("92.1k tokens today")
+      groups: a.groups.map((g) => ({ ...g, tokens: 92_100, tokensAgents: g.total, tokensEq: null, tokensEqAgents: 0 })) }) })
+    expect(whole).toContain("92.1k tokens today")  // no equivalents stated: the raw sum, the tooltip says so
+    expect(whole).toContain("raw, as no agent states the token split")
     expect(whole).not.toContain("group__covers")
     const partial = await list({ scope: "everyone", by: "home", patch: (a) => ({ ...a,
-      groups: a.groups.map((g) => ({ ...g, tokens: 92_100, tokensAgents: g.total - 1 })) }) })
+      groups: a.groups.map((g) => ({ ...g, tokens: 92_100, tokensAgents: g.total - 1, tokensEq: null, tokensEqAgents: 0 })) }) })
     expect(partial).toContain("92.1k tokens today")
     expect(partial).toMatch(/ · \d+ of \d+ agents/)
     expect(partial).toContain("Tokens of the last 24 hours of the agents you may see numbers of")
+    const eq = await list({ scope: "everyone", by: "home", patch: (a) => ({ ...a,
+      groups: a.groups.map((g) => ({ ...g, tokens: 92_100, tokensAgents: g.total,
+        tokensEq: 14_700, tokensEqAgents: g.total - 1 })) }) })
+    expect(eq).toContain("14.7k tokens today")
+    expect(eq).not.toContain("92.1k tokens today")
+    expect(eq).toContain("in input-token equivalents (raw: 92.1k tokens)")
+    expect(eq).toMatch(/ · \d+ of \d+ agents/)  // covers the agents that state equivalents
     const none = await list({ scope: "everyone", by: "home", patch: (a) => ({ ...a,
-      groups: a.groups.map((g) => ({ ...g, tokens: null, tokensAgents: 0 })) }) })
+      groups: a.groups.map((g) => ({ ...g, tokens: null, tokensAgents: 0, tokensEq: null, tokensEqAgents: 0 })) }) })
     expect(none).not.toContain("tokens today")
   })
 
@@ -210,7 +218,8 @@ describe("the agents list (#283)", () => {
   it("shows the context bar, the tokens of today and the PR when present", async () => {
     const html = await list({ scope: "mine" })
     expect(html).toContain("ctx__track")
-    expect(html).toContain("92.1k today")
+    expect(html).toContain("14.7k today")
+    expect(html).toContain('title="14.7k input-token equivalents in the last 24 hours (raw: 92.1k tokens)"')
     expect(html).toContain('<span class="chip chip--pr">#84</span>')
   })
 
@@ -240,13 +249,15 @@ describe("the detail", () => {
       <Detail api={mockApi()} card={card} ask={null} asks={asks} stats={s} onClose={noop} onFail={noop} />)
     const own = cards.find((c) => c.name === "agent-mac-ai-agent-bb8f09")!
     const today = detail(own, stats)
-    for (const fact of ["<dt>tokens</dt><dd>92.1k</dd>", "<dt>cache read</dt><dd>90k</dd>",
+    for (const fact of ["<dt>tokens (raw)</dt><dd>92.1k</dd>",
+      '<dt>tokens (input-token equivalents)</dt><dd title="14.7k input-token equivalents in the last 24 hours (raw: 92.1k tokens)">14.7k</dd>', "<dt>cache read</dt><dd>90k</dd>",
       "<dt>cache write 5 m</dt><dd>n/a</dd>", "<dt>posts</dt><dd>12</dd>",
       "<dt>wakes</dt><dd>9</dd>", "<dt>tool calls</dt><dd>61</dd>"]) {
       expect(today).toContain(fact)
     }
     const quiet = detail(cards.find((c) => c.name === "agent-mac-ai-agent-164534")!, stats)
-    expect(quiet).toContain("<dt>tokens</dt><dd>n/a</dd>")
+    expect(quiet).toContain("<dt>tokens (raw)</dt><dd>n/a</dd>")
+    expect(quiet).toContain("<dt>tokens (input-token equivalents)</dt><dd>n/a</dd>")
     expect(quiet).toContain("<dt>posts</dt><dd>21</dd>")
     const other = cards.find((c) => !stats!.has(c.name))!
     expect(detail(other, stats)).toContain(`${NO_STATS_ROW} ${STATS_ROWS_NOTE}`)

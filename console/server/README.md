@@ -5,7 +5,7 @@ the NATS homes' presence, crown claims and memberships through the
 JetStream consumers the login service makes for each logged-in operator, serves the API of
 [ADR-015 point 10](../../docs/arc42/09-architecture-decisions.md) —
 `GET /v1/fleet` as server-sent events, `/v1/me`, `/v1/asks`, `/v1/groups`, `/v1/graph`,
-`/v1/stats`, `/v1/agent-stats` (own or trusted agents only), `/v1/threads/<id>`, and `GET /metrics` in the Prometheus text
+`/v1/stats`, `/v1/agent-stats` (own or trusted agents only; a row's `tok24h` is the raw tokens of the last 24 hours, `tok24hEq` the same in input-token equivalents, computed with the stats page's `stats.split_summary`, null without the split), `/v1/threads/<id>`, and `GET /metrics` in the Prometheus text
 format (#158, RT-6.43 step 10: behind the operator's login like the rest,
 the console's own observations and that session's agent numbers, labels
 bounded — no agent, owner or home) — and with it the built browser app.
@@ -130,7 +130,9 @@ trusted (so each scope widens the one before), "everyone" all. The panel's ask
 tiles are `glance.asks`: `forYou`, `mayAnswer` and `open`, counted over all open
 asks in view whoever owns the asking agent. The token sum covers only the
 agents the operator may see per-agent numbers of (own or trusted) that state a
-count and says how many (`tokensAgents` of `total`); null where none states a count; without the anchor nothing is mine and
+count and says how many (`tokensAgents` of `total`); null where none states a count. `tokensEq` and
+`tokensEqAgents` are the same in input-token equivalents, as the stats page counts them (null where no
+agent states the split, never 0); the console shows these, the raw sum in the tooltip; without the anchor nothing is mine and
 no ask is for you. An unknown `by` or `scope` is a 400.
 `/v1/graph?scope=mine|trusting|everyone` (#353, RT-6.43 step 12; "mine" without
 it) answers the graph strip beside the agents list: the agents of the scope, by

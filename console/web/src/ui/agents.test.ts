@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { AgentCard, AgentState, Ask } from "../api/types"
-import { agentName, askerName, openAsksFirst, tokenCount } from "./agents"
+import { agentName, askerName, openAsksFirst, tokenCount, tokensToday } from "./agents"
 
 describe("tokenCount (#201)", () => {
   it("shortens for a dense cell and says n/a for null, never 0", () => {
@@ -64,5 +64,20 @@ describe("the open asks on top", () => {
       ask("may", 4, { mayAnswer: true }), ask("expired", 2, { end: "expired" }),
     ])
     expect(rows.map((a) => a.id)).toEqual(["mine", "may", "old", "expired"])
+  })
+})
+
+describe("tokensToday: input-token equivalents, the raw count in the tooltip", () => {
+  it("shows the equivalents and names the raw count", () => {
+    expect(tokensToday(92_100, 140_300)).toEqual({ text: "92.1k",
+      title: "92.1k input-token equivalents in the last 24 hours (raw: 140k tokens)" })
+  })
+  it("shows the raw count and says so when no equivalents are stated, n/a when neither", () => {
+    const raw = tokensToday(null, 140_300)
+    expect(raw?.text).toBe("140k")
+    expect(raw?.title).toContain("raw tokens")
+    expect(raw?.title).toContain("no input-token equivalents")
+    expect(tokensToday(null, null)).toBeNull()
+    expect(tokensToday(0, 0)?.text).toBe("0")
   })
 })

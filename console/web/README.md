@@ -47,7 +47,9 @@ image.
   - **Agents** (point 6): the panel "At a glance" on the left and the list on
     the right. The list has one row per agent in three columns (left: name,
     coordinator mark, "waits on you", harness and model, the context bar and
-    the tokens of today; middle: the state and "last post …"; right: repo and
+    the tokens of today, in input-token equivalents as the stats page counts
+    them (the raw count in the tooltip; the raw count alone, said so in the
+    tooltip, for an agent whose version states no token split); middle: the state and "last post …"; right: repo and
     branch with the PR chip above the task), grouped by Home, Repo, Owner,
     Status or None, with a header per group (a small bar of its states, "n of m
     reachable", "k working", "n for you", the group's tokens of today with the
@@ -59,7 +61,8 @@ image.
     open ask fold into one row named by the grouping ("22 quiet homes", "22
     quiet repos", "22 quiet owners"). A search over home, agent and person shows
     its hits unfolded and leaves the remembered folds alone; clearing it brings
-    them back. A group's tokens say "· 6 of 7 agents" only when the sum leaves
+    them back. A group's tokens add up the equivalents of the agents that state
+    them. They say "· 6 of 7 agents" only when the sum leaves
     agents out. **The server counts** (`GET /v1/groups`, `src/api/types.ts`
     `GroupsAnswer`): the browser draws the rows from the stream's cards and
     counts nothing over them. The panel has four tiles (Reachable, Working
@@ -118,7 +121,8 @@ image.
     (`?agent=<name>`, an ask `&ask=<id>`, a view other than Agents
     `&view=asks`), so a link or reload opens the same drawer (`src/nav.ts`).
     It shows the full card, the task rows the agent holds, the session's age,
-    the time since its last post, a "Today" block, its HELLO thread and the
+    the time since its last post, a "Today" block (its tokens in input-token
+    equivalents with the raw count in the tooltip, and raw, then the split), its HELLO thread and the
     threads of its open asks.
 
 The app talks to the console server same-origin, as its login needs the

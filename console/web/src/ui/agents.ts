@@ -63,6 +63,20 @@ export function tokenCount(n: number | null): string {
   return k < 1000 ? `${k}k` : `${rounded(n / 1_000_000)}M`
 }
 
+/** The tokens of the last 24 hours as a row, a group and the drawer show them: the
+ * input-token equivalents (as the stats page counts), the raw count in the tooltip. Without
+ * equivalents (a version without the split) the raw count is shown and the tooltip says so;
+ * with neither, null (n/a, never 0). */
+export function tokensToday(eq: number | null, raw: number | null): { text: string; title: string } | null {
+  if (eq !== null) {
+    const rawNote = raw === null ? "" : ` (raw: ${tokenCount(raw)} tokens)`
+    return { text: tokenCount(eq), title: `${tokenCount(eq)} input-token equivalents in the last 24 hours${rawNote}` }
+  }
+  if (raw === null) return null
+  return { text: tokenCount(raw),
+    title: `${tokenCount(raw)} raw tokens in the last 24 hours (no input-token equivalents: a version without the token split)` }
+}
+
 /** One decimal below 100, none from 100 on. */
 function rounded(x: number): number {
   return x < 100 ? Math.round(x * 10) / 10 : Math.round(x)
