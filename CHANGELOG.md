@@ -7,6 +7,19 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **The console's graph as a strip on the Agents page** (#353, RT-6.43 step 12, ADR-015;
+  the owner's design note of 2026-11-28, which partly reverses the graph's removal by
+  #283). A narrow strip without a label at the page's right edge, one icon button, folded
+  at the start; a click unfolds the graph from the right, 400 to 460 px wide, with the
+  people, channels and agents of the list's scope (Mine, Trusting me, Everyone) and its
+  search, and a click on an agent opens the detail drawer over it. React Flow and dagre are
+  back, as a chunk of their own that loads only when the strip unfolds; whether it is open
+  is remembered per person in the browser. Not in the menu. The server's `GET /v1/graph`
+  is back too, now `?scope=mine|trusting|everyone`: only the agents of the scope, by the
+  same rule as `/v1/groups`, and only their owners and channels, so the graph names no
+  more of another owner's agents than the list does; ids carry their kind, and a person's
+  is an opaque keyed hash, never the owner's anchor. Without asks, trusted humans or
+  edges between agents, which the old view had.
 - **The signed records from the bridge: plan B gate 6, part 1** (#244, RT-6.25 step 8,
   RT-6.26 step 8, RT-6.31 step 2). With `CB_RECORDS_URL` set, the MCP server reads a
   home's ask mode, mandate and debug records from the bridge

@@ -5290,6 +5290,9 @@ The console is the operators' view of the bus itself.
    and never the only way: it opens the same ask, and the thread stays one
    click away. The former Overview page, the bus map and the Graph view are
    gone (#283); their numbers live in the panel of the agents list (point 6).
+   The graph came back the same day as a strip beside the agents list, not
+   as a view of the menu (#353, the addition "the graph as a strip on the
+   Agents page" below).
 
    ```mermaid
    stateDiagram-v2
@@ -5504,8 +5507,12 @@ The console is the operators' view of the bus itself.
      tune with real numbers: groups up to about eight homes, beyond that a
      filter by home.
 
-7. **Graph (withdrawn by #283).** *The Graph view is gone with the new start
-   page and `GET /v1/graph` is removed from the console server; the text of
+7. **Graph (withdrawn by #283, partly back by #353).** *The Graph view is gone
+   with the new start page (#283). The owner partly reversed that on
+   2026-11-28 (14:34, a note on the Agents artboard of the design canvas):
+   the graph is back as a strip at the right edge of the Agents page, with
+   `GET /v1/graph` over the agents list's scope; what holds now is the
+   addition "the graph as a strip on the Agents page" below. The text of
    this point stays as the decision's history.* Nodes: people (the owners and trusted humans the roster
    names), channels (homes), agents. An agent node is an agent's name on
    NATS, which the login service derives from its owner's anchor (equal to
@@ -5620,7 +5627,7 @@ The console is the operators' view of the bus itself.
     | `GET /v1/me` | the logged-in operator: username, display name, groups | the browser session; the server's own login (point 4) |
     | `GET /v1/asks` | open asks, `for_me` and `may_answer` marked | the ask rows of `coordinator("tasks")` |
     | `GET /v1/groups?by=…&scope=…` | the agents list's groups with their counts and the panel's numbers (#283) | point 6; the scopes as the per-agent rows below |
-    | ~~`GET /v1/graph`~~ | withdrawn by #283: the endpoint is removed | point 7 (withdrawn) |
+    | `GET /v1/graph?scope=…` | the people, channels and agents of the list's scope, for the graph strip (#353; removed by #283, back in part) | point 6's scopes; point 7 in part |
     | `GET /v1/stats` | the reports, filtered | `stats_report` |
     | `GET /v1/threads/<post id>` | one thread from the server's memory, paged, when the detail opens | the bus's thread of that post |
     | `POST /v1/asks/<post id>/answer` | the operator's reaction or reply, published on NATS under that person's name; refused for a post that is no open ask | RT-6.11 step 3 |
@@ -5699,7 +5706,9 @@ The console is the operators' view of the bus itself.
       Charts and the graph's layout from open-source libraries rather than
       drawn by hand. The graph is React Flow (`@xyflow/react`, MIT; the
       owner's pick after a comparison of eight, #145), laid out by dagre
-      in fixed columns (you, asks, agents, channels): small, synchronous
+      in fixed columns (you, asks, agents, channels; dropped with the view
+      by #283, back for the graph strip of #353 in three columns, people,
+      agents, channels, and loaded only when the strip unfolds): small, synchronous
       and deterministic, which suits tens of nodes laid out again only
       when the set of nodes or edges changes; elkjs is a large
       asynchronous dependency for no gain at this size, and a force
@@ -6268,6 +6277,9 @@ asking agent. Without the operator's anchor nothing is "mine" and no ask is
 operator as owner; "Trusting me" those plus the others' agents that name the
 operator as trusted; "Everyone" all the operator may see. `GET /v1/graph` and with it
 point 7 (the graph) are withdrawn: the endpoint is removed from the server.
+*Partly reversed the same day (#353): the graph is back as a strip beside the
+list, with `GET /v1/graph` over the list's scope (the addition "the graph as a
+strip on the Agents page" below).*
 Still open, the owner's decision: who sees which homes (today every logged-in
 person sees every card with task and branch) and the cost in money beside
 tokens (no agent reports it); the console builds without both.
@@ -6493,6 +6505,42 @@ server's new login gets each record's last message again; whether a prompt the
 relay did not send (no bridge for piece 10, the plan B switch not read) is
 shown with "answer in the terminal"; and the bounds of 8 prompts, 1,000
 characters and 4 MiB, to be measured at the build.
+
+**Addition, 2026-11-28: the graph as a strip on the Agents page** (issue
+#353; the owner's note of 14:34 on the Agents artboard of the design canvas,
+which partly reverses the removal of the graph by #283). The graph is no view
+of the menu again; it is a narrow strip without a label at the right edge of
+the Agents page, one icon button on it (named for screen readers "Unfold the
+graph"), folded at the start. A click unfolds the graph from the right, 400
+to 460 px wide: the people, channels and agents of the list beside it, with
+the list's scope (Mine, Trusting me, Everyone) and its search. A click on an
+agent opens the same detail drawer as the list, which lies over the graph.
+The drawing libraries (React Flow and dagre, point 14) are a chunk of their
+own, imported the first time the strip unfolds, never at the page's load;
+whether the strip is open is remembered per person in the browser, like the
+panel "At a glance". **The server filters by the scope**:
+`GET /v1/graph?scope=mine|trusting|everyone` ("mine" without it, another
+value a 400) takes the scope by the same rule as `GET /v1/groups` (one
+function for both, from the login's own record's anchor) and answers only
+the agents of that scope, the people who own them and the channels they are
+members of; edges go from each agent to its owner (`trusts`), its home
+(`coordinates`) and each guest channel (`guest`), and the operator's own
+person node is marked `you` (point 7). A person or channel without an agent
+of the scope is left out, so the graph names no more of another owner's
+agents than the list does (RT-6.43 step 12). Unlike point 7, a person's node
+id is opaque, a keyed hash of the anchor whose key lives only in the server
+process, and labelled with the name the cards show: the graph hands out no
+owner's anchor the list does not. Every id carries its kind (`agent:`,
+`channel:`, `person:`), so a channel named like an agent is no other node.
+The browser draws only the three edge kinds it knows, and reads the graph
+again when the list's scope fills, as it does once the login's own record
+brings the operator's anchor. The browser applies the list's
+search and drops the people and channels left without an agent. Not back
+from point 7: asks as nodes, edges to the trusted humans and between agents
+(coordinates, tasks, mandates) and the cut at depth two. What this gives up:
+in "Everyone" the graph shows every owner's agents with their owners and
+channels, as the list does; who sees which homes is still the owner's open
+decision (the addition "Agents is the start page" above).
 
 ## ADR-016: The bus without a chat as its source
 
