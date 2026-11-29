@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	natsserver "github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/presence"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/requests"
 )
@@ -278,5 +281,66 @@ func TestRunesAndWeights(t *testing.T) {
 	goals[0]["title"] = strings.Repeat("ü", 201)
 	if _, err := e.w.Piece(context.Background(), "agent-a", req(t, payload(goals))); err == nil {
 		t.Fatal("201 runes accepted")
+	}
+}
+
+// The real connection (RT-6.46 step 2): a publish with a granted subject is
+// stored and returns without hanging, and one the server refuses is an error —
+// the fake publisher hid both. The flush must not depend on the request
+// worker's context, which has no deadline.
+func TestNATSOnARealServer(t *testing.T) {
+	srv, err := natsserver.NewServer(&natsserver.Options{Host: "127.0.0.1", Port: -1, NoLog: true, NoSigs: true,
+		Users: []*natsserver.User{
+			{Username: "bridge", Password: "x", Permissions: &natsserver.Permissions{
+				Publish:   &natsserver.SubjectPermission{Allow: []string{"goals.home.v1"}},
+				Subscribe: &natsserver.SubjectPermission{Allow: []string{"goals.>"}}}},
+			{Username: "denied", Password: "x", Permissions: &natsserver.Permissions{
+				Publish:   &natsserver.SubjectPermission{Deny: []string{"goals.>"}},
+				Subscribe: &natsserver.SubjectPermission{Allow: []string{"goals.>"}}}},
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.Start()
+	if !srv.ReadyForConnections(5 * time.Second) {
+		t.Fatal("nats-server not ready")
+	}
+	t.Cleanup(srv.Shutdown)
+
+	granted, err := nats.Connect(srv.ClientURL(), nats.UserInfo("bridge", "x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(granted.Close)
+	got := make(chan string, 1)
+	if _, err := granted.Subscribe("goals.home.v1", func(m *nats.Msg) { got <- string(m.Data) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := granted.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if err := (NATS{NC: granted}).Publish(context.Background(), "goals.home.v1", []byte(`{"v":1}`)); err != nil {
+		t.Fatalf("a granted publish: %v", err)
+	}
+	select {
+	case body := <-got:
+		if body != `{"v":1}` {
+			t.Fatalf("body %q", body)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the record never arrived")
+	}
+
+	refused, err := nats.Connect(srv.ClientURL(), nats.UserInfo("denied", "x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(refused.Close)
+	err = (NATS{NC: refused}).Publish(context.Background(), "goals.home.v1", []byte(`{"v":1}`))
+	if err == nil || !strings.Contains(err.Error(), "goals.home.v1") {
+		t.Fatalf("a refused publish: %v", err)
+	}
+	if err := (NATS{}).Publish(context.Background(), "goals.home.v1", nil); err == nil {
+		t.Fatal("no connection accepted")
 	}
 }

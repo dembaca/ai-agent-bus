@@ -145,11 +145,32 @@ type Publisher interface {
 // NATS publishes on the bridge's connection in the tenant account, the one the
 // server's configuration lets publish <goals>.<home>.v1 (nats-server.example.conf)
 // and nothing else of the stream. The flush proves only that the server took the
-// bytes: no_ack streams answer no publish, so a missing right or a missing stream
-// shows here as nothing, not as an error. The caller's proof is its own goals
-// consumer delivering the record back (RT-6.46 step 2).
+// bytes: no_ack streams answer no publish, so a missing stream shows here as
+// nothing. A refused publish does show: the server's answer is asynchronous, and
+// LastError carries it after the flush (RT-6.46 step 2). The caller's proof is
+// its own goals consumer delivering the record back.
 type NATS struct {
 	NC *nats.Conn
+}
+
+// flushTimeout bounds the flush: the request worker's context has no deadline
+// (requests.go), and nats.go refuses a flush without one after the publish
+// already went out — which would answer every real write with an error.
+const flushTimeout = 2 * time.Second
+
+var violationRE = regexp.MustCompile(`Permissions Violation for (Publish|Subscription) to "([^"]+)"`)
+
+// refusedPublish names a server refusal of this publish, else nil: an
+// asynchronous violation of another subject is not this record's.
+func refusedPublish(err error, subject string) error {
+	if err == nil || !errors.Is(err, nats.ErrPermissionViolation) {
+		return nil
+	}
+	m := violationRE.FindStringSubmatch(err.Error())
+	if len(m) < 3 || !strings.EqualFold(m[1], "publish") || m[2] != subject {
+		return nil
+	}
+	return fmt.Errorf("the server refuses the publish on %s: %w", subject, err)
 }
 
 // Publish implements Publisher.
@@ -160,7 +181,14 @@ func (n NATS) Publish(ctx context.Context, subject string, body []byte) error {
 	if err := n.NC.Publish(subject, body); err != nil {
 		return err
 	}
-	return n.NC.FlushWithContext(ctx)
+	flush, cancel := context.WithTimeout(ctx, flushTimeout)
+	defer cancel()
+	if err := n.NC.FlushWithContext(flush); err != nil {
+		return err
+	}
+	// LastError returns and clears the last asynchronous error: an unrelated
+	// one is dropped, the one this publish got is what matters here.
+	return refusedPublish(n.NC.LastError(), subject)
 }
 
 // Writer answers one home's goal request: the home is served, the claims name
