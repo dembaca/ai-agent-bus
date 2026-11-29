@@ -1281,8 +1281,8 @@ async def bus_info() -> str:
         "permission_relay": RELAY,
         **({"update": {"installed": newer, "how": _restart_how()}}
            if (newer := _newer_installed()) else {}),
-        # RT-6.30: this version and its source, the newest release the bridge's
-        # record names (CB_RECORDS_URL) or the host's check passed.
+        # RT-6.30: this version and its source, and the newest release the
+        # bridge's signed record names (CB_RECORDS_URL).
         "release": release.info(VERSION),
         **({"warning": "; ".join(warnings)} if warnings else {}),
     })

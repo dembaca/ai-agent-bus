@@ -241,8 +241,9 @@ Equal names there pass without a warning.
 These settings weaken a protection when an old name is ignored; they are the
 reason for the rule and its tests name each of them:
 
-- `MM_RELEASE_SIGNERS`: without it, and without a pinned signers file, an
-  update installs without a signature check.
+- `MM_RELEASE_SIGNERS`: up to 0.105.0, without it and without a pinned signers
+  file an update installed without a signature check; since 0.106.0 nothing
+  reads it (the installer went), but its old name still refuses.
 - `MM_TRUSTED_HUMANS`, `MM_TRUSTED_HUMAN_USER_IDS`, `MM_OWNER`,
   `MM_OWNER_USER_ID`, `MM_RESPONSIBLE_HUMAN`: who may approve; without them
   other rules decide who is trusted.
@@ -426,8 +427,8 @@ each component's pull request renames its own reads.
 | `MM_TRUSTED_HUMANS` | `CB_TRUSTED_HUMANS` | no | `attest.py`, `client.py`, `compose.py`, `login.py`, `natsbus.py`, `owners.py`, `permission.py`, `profile.py`, `server.py`; `bin/mm-agent-lib.sh`, `services/auth/internal/callout/service.go`, `services/auth/internal/directory/directory.go` | human names; the NATS side reads them too |
 | `MM_TYPING_SEC` | `CB_MM_TYPING_SEC` | yes | `server.py` | Mattermost's typing indicator |
 | `MM_WORKSPACE` | `CB_WORKSPACE` | no | `hookapi.py`, `session_file.py`; `bin/mm-agent-lib.sh` | |
-| `MM_RELEASE_SIGNERS` | `CB_RELEASE_SIGNERS` | no | `release.py`; `bin/mm-agent-lib.sh` | also in the hooks table |
-| `MM_RELEASE_URL` | `CB_RELEASE_URL` | no | `release.py`; `bin/mm-agent-lib.sh` | also in the hooks table |
+| `MM_RELEASE_SIGNERS` | `CB_RELEASE_SIGNERS` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `bin/mm-agent-lib.sh`) | also in the hooks table |
+| `MM_RELEASE_URL` | `CB_RELEASE_URL` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `bin/mm-agent-lib.sh`) | also in the hooks table |
 | `CB_RECORDS_URL` | `CB_RECORDS_URL` | no | `release.py` | new with plan B piece 14b (#244): no old spelling; the bridge's address for the signed records, where the release notice reads `GET …/register/v1/release` and checks the bridge's signature; unset: off, the host's release check as before. Since plan B gate 6 also where the ask mode, mandate and debug records are read (`…/register/v1/{modes,mandates,debug}/<channel id>`, RT-6.25 step 8, RT-6.26 step 8, RT-6.31 step 2; unset: the registrar's as before; set but refused: none read). The attestations stay the registrar's |
 | `CB_PLANB_TEST` | `CB_PLANB_TEST` | no | `planb.py` | new with #244: no old spelling; plan B pieces switched on for tests, read only while pytest runs a test |
 
@@ -465,8 +466,8 @@ piece 14d step 4a).
 | `MM_BUS_MAX_TIME` | `CB_BUS_MAX_TIME` | no | `bin/mm-agent-lib.sh`, `bin/mm-agent-poll.sh`, `bin/mm-agent-post.sh`, `bin/mm-agent-statusline.sh`, `hooks/stop-inbox-check.sh` | |
 | `MM_BUS_UPLOAD` | `CB_BUS_UPLOAD` | no | `bin/mm-agent-lib.sh`, `bin/mm-agent-post.sh` | internal; set by `bin/mm-agent-post.sh` |
 | `MM_LISTEN_POLL_SEC` | `CB_LISTEN_POLL_SEC` | no | `bin/mm-agent-listen.sh` | |
-| `MM_RELEASE_SIGNERS` | `CB_RELEASE_SIGNERS` | no | `release.py`; `bin/mm-agent-lib.sh` | |
-| `MM_RELEASE_URL` | `CB_RELEASE_URL` | no | `release.py`; `bin/mm-agent-lib.sh` | |
+| `MM_RELEASE_SIGNERS` | `CB_RELEASE_SIGNERS` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `bin/mm-agent-lib.sh`) | |
+| `MM_RELEASE_URL` | `CB_RELEASE_URL` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `bin/mm-agent-lib.sh`) | |
 | `MM_TEAM_ID` | `CB_MM_TEAM_ID` | yes | `bin/mm-agent-lib.sh`, `bin/mm-agent-sweep.sh`, `bin/mm-agent-unread.sh` | |
 
 #### Keys in the session files (18)

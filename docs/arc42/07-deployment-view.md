@@ -64,11 +64,10 @@ sandbox's environment) still go under both names in 0.106.0, and are read under 
 
 **Registrar keys (RT-6.24).** `MM_REGISTRAR_KEYS` pins the registrar's public
 keys: base64url raw Ed25519 keys, comma-separated, each one's kid derived from it.
-It is a setting like `CB_TRUSTED_HUMANS`: in a corral session in the host's
-environment (the host process gets it in its start line, RT-6.18), elsewhere in
-the MCP server's environment. the registrar's `GET /register/v1/keys` answers with the
-registrar lists at `…/register/v1/keys`, with the kids checked; the operator
-compares the values with the registrar's operator out of band and sets the variable
+It is a setting like `CB_TRUSTED_HUMANS`, in the MCP server's environment (under
+corral granted into the sandbox, RT-6.18). The registrar lists its keys at
+`GET …/register/v1/keys`; the operator reads them by hand, checks each kid against
+its key, compares the values with the registrar's operator out of band and sets the variable
 by hand. The bus never reads that endpoint at runtime. To rotate, pin the old and
 the new key together until no attestation of the old one is younger than its `exp`.
 Without the setting nothing is verified and the bus behaves as before 0.66.0.

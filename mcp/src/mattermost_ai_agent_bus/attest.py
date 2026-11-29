@@ -12,8 +12,8 @@ caller's claim) and ``iat`` / ``exp`` in unix seconds. The ``kid`` is the first
 16 characters of base64url(sha256(raw public key)).
 
 The keys are pinned in ``MM_REGISTRAR_KEYS`` (base64url raw public keys,
-comma-separated), never fetched at runtime: the keys helper that printed them
-shows the registrar's for the operator to compare out of band. Without a
+comma-separated), never fetched at runtime: the operator reads the registrar's
+at ``…/register/v1/keys`` by hand and compares them out of band. Without a
 pinned key nothing here changes what the bus does.
 
 ``verify`` is strict: whatever is malformed gives no claim and a reason,
@@ -72,10 +72,10 @@ DEBUG_TYP = "mm-agent-debug+jwt"
 CROWN_TYP = "mm-agent-crown2+jwt"
 CROWN_LIFE_SEC = 120
 CROWN_MAX_CANDIDATES = 16  # the bridge's presence.MaxCandidates and core.MaxCrownCandidates
-# The registrar's signed release record (RT-6.30, ADR-011 phase 3): the
-# release keys it offers and the version hosts update themselves to: a fixed
-# v<x.y.z>, or RELEASE_LATEST, the newest release tag the host's release check
-# knows that is not withdrawn (the owner's decision of 2026-11-13).
+# The signed release record (RT-6.30, ADR-011 phase 3), the bridge's since
+# plan B: the release keys it offers and the version it names, a fixed
+# v<x.y.z> or RELEASE_LATEST. Since 0.106.0 it feeds the release notice only;
+# nothing updates itself from it.
 RELEASE_TYP = "mm-agent-release+jwt"
 RELEASE_LATEST = "latest"
 RELEASE_SIGNERS_MAX = 16

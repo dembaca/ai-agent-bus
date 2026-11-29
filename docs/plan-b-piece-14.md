@@ -245,7 +245,10 @@ memory only, so a restarted session takes whatever the bridge serves.
 - **(h) Then the shutdown (phase 6):** the registrar off, and the registration code
   removed from the MCP server in the shutdown release (what stays until the shutdown,
   the cutover above); the registration secret goes two weeks after it (sections 1
-  and 2).
+  and 2). Once the registrar is off, its key leaves `MM_REGISTRAR_KEYS` on every
+  host: every pinned key verifies every record type, so a retired key would still
+  sign valid owner claims, mandates and crown records. The bridge's key, pinned
+  before (0.104.0), stays.
 
 With all switches off, the releases before the cutover change nothing for anyone: the
 decision (14a) skips registration only when every switch is on, and until the flip

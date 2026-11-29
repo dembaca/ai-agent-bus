@@ -104,7 +104,11 @@ Rollout, in this order (the lab first, the cutover checklist's steps c and d):
    dir planb`), and the smoke test for Claude Code, OpenCode and pi, under corral too.
 5. **The registrar's release record frozen** at 0.105.0, before the tag, so no old host
    copy's self-update (`--auto`, at a session's end) installs 0.106.0; then the integration branch
-   merged into main and the tag signed (the cutover checklist's step e).
+   merged into main and the tag signed (the cutover checklist's step e). A host still
+   on 0.105.0 announces v0.106.0 all the same, from its release check, with an install
+   command (`mm-agent-host-install.sh --release v0.106.0`) that refuses, since 0.105.0's
+   installer finds no corral hooks in the cutover tag: such a host takes step 6, not
+   that command.
 6. **The hosts.** The `CB_*` names set and the renamed `MM_*` names removed (the
    registrar's keep theirs, `MM_REGISTRAR_KEYS` among them), until the check for old
    names above prints nothing;
@@ -122,7 +126,11 @@ Rollout, in this order (the lab first, the cutover checklist's steps c and d):
 7. **All agents within an hour.** The registrar keeps running one day as the way
    back: the plugin version before, with the signed host copy installed again
    by 0.105.0's own installer (`mm-agent-host-install.sh --release v0.105.0`, run from a
-   0.105.0 checkout or the host copy) and corral's hooks.
+   0.105.0 checkout or the host copy) and corral's hooks. Once the registrar is off,
+   the owner removes its key from `MM_REGISTRAR_KEYS` on every host: every pinned key
+   verifies every record type, so a retired key would still sign valid owner claims,
+   mandates and crown records. The bridge's key, pinned since 0.104.0 (its `Needs:`
+   line), stays.
 
 What changes for everyone:
 
