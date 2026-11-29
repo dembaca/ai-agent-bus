@@ -39,12 +39,16 @@ class FakeConn:
 
     def __init__(self, lost: Any) -> None:
         self.subs: dict[str, Any] = {}
+        self.published: list[tuple[str, bytes]] = []
         self.is_closed = False
         self._lost = lost
         self.close_gate: asyncio.Event | None = None
 
     async def subscribe(self, subject: str, cb: Any = None) -> None:
         self.subs[subject] = cb
+
+    async def publish(self, subject: str, payload: bytes = b"", *a: Any, **k: Any) -> None:
+        self.published.append((subject, payload))
 
     async def flush(self, *a: Any, **k: Any) -> None:
         return None
@@ -133,7 +137,8 @@ async def test_the_reader_subscribes_by_the_login_and_learns_its_name() -> None:
         login = r.public_key.lower()
         assert len(login) == 56
         assert set(dialer.conns[0].subs) == {
-            f"deliver.person.{login}.presence", f"deliver.person.{login}.stats"}
+            f"deliver.person.{login}.presence", f"deliver.person.{login}.stats",
+            f"deliver.person.{login}.notices"}
         assert r.record_subject == f"presence.person.{login}.v1"
         assert r.name is None and view.bus()["name"] is None
         cb = dialer.conns[0].subs[r.deliver_presence]
@@ -186,6 +191,36 @@ async def test_the_reader_subscribes_by_the_login_and_learns_its_name() -> None:
         await r.aclose()
     assert not r.holds_secrets            # key wiped, tokens dropped
     assert dialer.conns[0].is_closed
+
+
+async def test_seen_publishes_only_the_own_confirmation_subject() -> None:
+    """RT-6.34: the owner's "Seen" is the reader's one publish, on
+    notice.confirm.<anchor>.<login> with the anchor of the login's own record; nothing
+    before that record, nothing for a key that is no open notice of that anchor."""
+    from console_server import notices
+    dialer = Dialer()
+    r, view = reader_with(dialer, renew=None)
+    r.start()
+    try:
+        await until(lambda: r.state.startswith("waiting: for the login"))
+        conn = dialer.conns[0]
+        key = "k3x9q2m4n5p6r7s8"
+        assert not await r.confirm(key)           # no own record yet: no anchor
+        await conn.subs[r.deliver_presence](record(r, 1))
+        nt = conn.subs[r.deliver_notices]
+        now = int(time.time())
+        body = json.dumps({"v": 1, "key": key, "kind": "session", "verdict": "copied",
+                           "iat": now, "exp": now + 86400, "state": "open"}).encode()
+        owner = notices.anchor_key("ann~k")
+        await nt(SimpleNamespace(subject=f"$KV.{notices.BUCKET}.{owner}.{key}", data=body, headers=None,
+                                 reply=ack("svc-notices", 1).replace("PRESENCE", notices.STREAM)))
+        assert [n["id"] for n in view.notices()] == [key]
+        assert await view.confirm_notice("zzzzzzzzzzzzzzzz", wait=0.01) == "unknown"
+        assert conn.published == []
+        assert await view.confirm_notice(key, wait=0.01) == "sent"
+        assert conn.published == [(f"notice.confirm.ann~k.{r.login}", json.dumps({"v": 1, "key": key}).encode())]
+    finally:
+        await r.aclose()
 
 
 async def test_no_record_in_time_is_shown() -> None:

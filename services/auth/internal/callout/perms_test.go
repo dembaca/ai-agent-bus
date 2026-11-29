@@ -20,7 +20,8 @@ func TestAConfiguredPresencePrefixIsWhatTheCredentialGets(t *testing.T) {
 			t.Errorf("publish right on the default presence prefix: %s", got)
 		}
 	}
-	if len(p.Pub.Allow) != 8 || len(p.Sub.Allow) != 1 || !p.Sub.Allow.Contains("deliver.agent-x.>") || len(p.Pub.Deny)+len(p.Sub.Deny) != 0 {
+	if len(p.Pub.Allow) != 8 || len(p.Sub.Allow) != 1 || !p.Sub.Allow.Contains("deliver.agent-x.>") || len(p.Sub.Deny) != 0 ||
+		len(p.Pub.Deny) != 1 || !p.Pub.Deny.Contains("bus.ans.>") { // the console's answers (issue 285)
 		t.Errorf("pub %v, sub %v", p.Pub, p.Sub)
 	}
 }
@@ -283,6 +284,25 @@ func TestTheRequestPrefixIsChecked(t *testing.T) {
 		c := ok
 		edit(&c)
 		if err := c.check(); err == nil || !strings.Contains(err.Error(), "request prefix") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// RT-6.34: no prefix may be the root of the owners' confirmations
+// (notice.confirm.<anchor>.<login>): an agent's right on its prefix would then
+// be a right to confirm an owner's theft notice.
+func TestNoPrefixIsTheConfirmationRoot(t *testing.T) {
+	ok := Config{Account: "BUS"}.WithDefaults()
+	for name, edit := range map[string]func(*Config){
+		"subject":  func(c *Config) { c.Subjects.Prefix = "notice" },
+		"presence": func(c *Config) { c.Subjects.Presence = "notice" },
+		"stats":    func(c *Config) { c.Subjects.Stats = "notice" },
+		"request":  func(c *Config) { c.Subjects.Req = "notice" },
+	} {
+		c := ok
+		edit(&c)
+		if err := c.check(); err == nil || !strings.Contains(err.Error(), "confirmations") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

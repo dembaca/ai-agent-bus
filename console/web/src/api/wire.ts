@@ -11,7 +11,7 @@
 // shape and the literal words are guarded at load. The guards and the fixture
 // itself run in development only: the production bundle carries neither.
 import {
-  AGENT_STATES, HARNESS_LABEL, type AgentCard, type AgentStatsRow, type Post, type Report,
+  AGENT_STATES, HARNESS_LABEL, isNatsPostId, type AgentCard, type AgentStatsRow, type Post, type Report,
   type GraphData, type GroupsAnswer, type ReportSegment, type ReportStack, type TheftNotice, type ThreadPage,
 } from "./types"
 import type { WireAsk, WireMe } from "./http"
@@ -29,6 +29,7 @@ let shapes: {
   page: ThreadPage, events: FixtureEvShape,
   ask: Omit<WireAsk, "end" | "kind"> & { end: string; kind: string }
   askForMe: Omit<WireAsk, "end" | "kind"> & { end: string; kind: string }
+  askOverNats: Omit<WireAsk, "end" | "kind"> & { end: string; kind: string }
   report: ReportShape
   activity: ReportShape
   activity24h: ReportShape
@@ -41,7 +42,7 @@ let shapes: {
 } | null = null
 
 // a theft notice (RT-6.34) as the JSON import widens it: the literal words guarded at load
-type NoticeShape = Omit<TheftNotice, "kind" | "verdict" | "end"> & { kind: string; verdict: string; end: string }
+type NoticeShape = Omit<TheftNotice, "kind" | "verdict" | "state"> & { kind: string; verdict: string; state: string }
 
 type ReportFieldShape = Omit<Report["fields"][number], "unit"> & { unit: string }
 type ReportSegmentShape = Omit<ReportSegment, "category"> & { category: string }
@@ -60,6 +61,8 @@ if (!import.meta.env.PROD) {
   const events = fixture.events satisfies FixtureEvShape
   const ask = fixture.ask satisfies Omit<WireAsk, "end" | "kind"> & { end: string; kind: string }
   const askForMe = fixture.askForMe satisfies Omit<WireAsk, "end" | "kind"> & { end: string; kind: string }
+  // an ask over NATS (plan B piece 6, #380): the same row, keyed by its NATS post id
+  const askOverNats = fixture.askOverNats satisfies Omit<WireAsk, "end" | "kind"> & { end: string; kind: string }
   const me = fixture.me satisfies WireMe
   const report: ReportShape = fixture.report satisfies ReportShape
   const agentStats: AgentStatsRow[] = fixture.agentStats satisfies AgentStatsRow[]
@@ -137,9 +140,15 @@ if (!import.meta.env.PROD) {
       || askForMe.card.answers.length < 2 || askForMe.card.decision === "") {
     throw new Error("wire fixture: the ask rows do not split title only and card")
   }
+  if (!isNatsPostId(askOverNats.id)
+      || askOverNats.thread_id !== askOverNats.id || askOverNats.card === undefined
+      || !["approval", "question"].includes(askOverNats.kind)
+      || !["open", "answered", "expired"].includes(askOverNats.end)) {
+    throw new Error("wire fixture: the ask over NATS is not keyed by its NATS post id")
+  }
   const notice = fixture.notice satisfies NoticeShape
   if (!["session", "host_key"].includes(notice.kind) || !["copied", "moved"].includes(notice.verdict)
-      || !["live", "expired"].includes(notice.end) || notice.exp <= notice.at) {
+      || notice.state !== "unconfirmed" || !/^[a-z0-9]{16}$/.test(notice.id) || notice.exp <= notice.at) {
     throw new Error("wire fixture: the theft notice's words or times are off")
   }
   if (agentStats.length === 0) {
@@ -152,7 +161,7 @@ if (!import.meta.env.PROD) {
       }
     }
   }
-  shapes = { card, page, events, ask, askForMe, report, activity, activity24h, activityNoHours, asksBefore, agentStats, groups, notice, graph }
+  shapes = { card, page, events, ask, askForMe, askOverNats, report, activity, activity24h, activityNoHours, asksBefore, agentStats, groups, notice, graph }
 }
 
 export const wire_shapes = shapes

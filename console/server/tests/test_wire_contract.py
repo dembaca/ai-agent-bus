@@ -189,6 +189,28 @@ def test_the_ask_row_the_fixture_states(fleet_scenario) -> None:
     assert fleet_scenario.asks("dembaca") == [mine]
 
 
+def test_the_ask_over_nats_row_the_fixture_states(fleet_scenario) -> None:
+    """RT-6.43 step 6, #380: an ask over NATS (plan B piece 6) is the same row, its `id` and
+    `thread_id` its NATS post id, built from the record the MCP server publishes with its
+    home and read back by the fleet with the subject's home."""
+    from mattermost_ai_agent_bus.natsbus import OpenAsk, encode_ask_record
+
+    nats, mine = FIXTURE["askOverNats"], FIXTURE["askForMe"]
+    assert set(nats) == set(mine) and set(nats["card"]) == set(mine["card"])
+    card = nats["card"]
+    record = encode_ask_record([OpenAsk(
+        mm=nats["id"], kind=nats["kind"], human="dembaca", title=nats["need"],
+        asked=nats["at"] // 1000, answered=nats["end"] == "answered", context=card["context"],
+        answers=tuple(card["answers"]), chosen=card["chosen"])], 1763980800, home=nats["home"])
+    assert fleet_scenario.on_delivery(f"presence.ask.{nats['home']}.{nats['by']}", record,
+                                      ack(5, 5, 1763980800.0), "PRESENCE", "console")
+    assert fleet_scenario.asks("dembaca") == [nats]
+    # the same rule as a Mattermost ask: no card before the anchor, or for a stranger
+    assert fleet_scenario.asks() == [{k: v for k, v in nats.items() if k != "card"}
+                                     | {"for_me": None, "may_answer": None}]
+    assert all("card" not in r for r in fleet_scenario.asks("someone-else"))
+
+
 def test_the_report_the_fixture_states() -> None:
     """RT-6.43 step 8: a report as `/v1/stats` sends it, from the protocol's example line as
     an MCP server publishes it (`stats.nats_body`) on `<stats>.<name>`."""
@@ -332,14 +354,18 @@ def test_the_no_row_sentence_is_quoted_word_for_word() -> None:
 
 
 def test_the_theft_notice_row_the_fixture_states() -> None:
-    """RT-6.34, the ADR-015 addition: one row of /v1/notices, from the record the login service
-    publishes (`theft.go`'s shape, read by `natsbus.decode_notice`), for the operator's own anchor."""
+    """RT-6.34, the ADR-015 addition of 2026-11-29: one row of /v1/notices, from the record
+    the login service keeps in the notices bucket (`notices.Record`'s shape, read by
+    `notices.decode_record`), for the operator's own anchor."""
+    from console_server import notices
     from console_server.fleet import Fleet
     f = Fleet(presence_subject="presence")
     want = FIXTURE["notice"]
-    rec = {"v": 1, "kind": want["kind"], "verdict": want["verdict"],
-           "sid": "a1b2c3d4-0000-4000-8000-000000000000", "network": "203.0.113.0/24",
-           "agent": want["agent"], "iat": want["at"] // 1000, "exp": want["exp"] // 1000}
-    assert f.on_delivery(f"presence.notice.{owner_token('dembaca')}.{want['verdict']}.v1",
-                         json.dumps(rec).encode(), ack(1, 1, want["at"] / 1000 + 10), "PRESENCE", "console")
+    rec = {"v": 1, "key": want["id"], "kind": want["kind"], "verdict": want["verdict"],
+           "agent": want["agent"], "iat": want["at"] // 1000, "exp": want["exp"] // 1000,
+           "state": "open"}
+    owner = notices.anchor_key(owner_token("dembaca"))
+    ack_ = f"$JS.ACK.{notices.STREAM}.console.1.1.1.{int((want['at'] / 1000 + 10) * 1e9)}.0"
+    assert f.on_notice(f"$KV.{notices.BUCKET}.{owner}.{want['id']}", json.dumps(rec).encode(), None,
+                       ack_, "console")
     assert f.notices(owner_token("dembaca")) == [want]

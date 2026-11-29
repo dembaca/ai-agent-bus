@@ -122,6 +122,33 @@
       "chosen": null
     }
   },
+  "askOverNats": {
+    "id": "n1:dev:2105",
+    "by": "oudzj4bhpl62iahctur5s5sf4",
+    "display_name": "agent-himalia-nats-pilo-772844",
+    "home": "dev",
+    "kind": "question",
+    "human": "dembaca",
+    "need": "an example ask over NATS",
+    "at": 1763980850000,
+    "end": "answered",
+    "for_me": true,
+    "may_answer": true,
+    "agent_gone": false,
+    "thread_id": "n1:dev:2105",
+    "card": {
+      "context": "Plan B piece 6 sends the ask over NATS; the bridge copies it into Mattermost.",
+      "recommendation": "",
+      "where": "",
+      "decision": "",
+      "answers": [
+        "Today",
+        "Tomorrow",
+        "Next week"
+      ],
+      "chosen": "Tomorrow"
+    }
+  },
   "me": {
     "username": "dembaca",
     "display_name": "dembaca",
@@ -884,13 +911,13 @@
     }
   },
   "notice": {
-    "id": "928bf5912e6c72f0",
+    "id": "k3x9q2m4n5p6r7s8",
     "agent": "oudzj4bhpl62iahctur5s5sf4",
     "kind": "session",
     "verdict": "copied",
     "at": 1763980800000,
-    "exp": 1764067200000,
-    "end": "live"
+    "exp": 1766572800000,
+    "state": "unconfirmed"
   },
   "graph": {
     "nodes": [

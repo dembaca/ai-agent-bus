@@ -21,8 +21,8 @@ import (
 // Mattermost, and the crown holder's header line is written with its own bot.
 // Only with the agents' own bots (CB_BRIDGE_MM_ADMIN_TOKEN_FILE): the bridge
 // never shows an agent's status or writes its header under the bridge bot.
-// The crown claims it judges by are read in main (bridge_crown, RT-6.38 step
-// 1), since the goal record needs them with every piece 9 switch off.
+// The crown claims come through the bridge's own consumer, bridge_crown, made
+// at every start (crowns.go), which the crown records read too.
 type piece9 struct {
 	homes    []string
 	switches *presence.Switches
@@ -31,7 +31,6 @@ type piece9 struct {
 	mirror   *status.Mirror
 	writer   *header.Writer
 	log      *slog.Logger
-	deliver  string
 }
 
 // newPiece9 is nil without the agents' own bots.
@@ -41,7 +40,7 @@ func newPiece9(cfg config.Config, log *slog.Logger, client *mm.Client, bots *age
 		return nil
 	}
 	p := &piece9{homes: cfg.Homes, switches: switches, claims: claims,
-		shown: &presence.ShownStore{}, log: log, deliver: cfg.Deliver + ".crown"}
+		shown: &presence.ShownStore{}, log: log}
 	own := ownBots{bots}
 	p.mirror = &status.Mirror{Homes: cfg.Homes, Presence: snapshot, Shown: p.shown, Claims: p.claims,
 		Switches: switches, Bots: statusBots{own}, Log: log}
@@ -50,7 +49,7 @@ func newPiece9(cfg config.Config, log *slog.Logger, client *mm.Client, bots *age
 		ids[home] = channelOnce(cfg.MMTeam, home, client)
 	}
 	p.writer = &header.Writer{Homes: cfg.Homes, Claims: p.claims, Presence: snapshot, Switches: switches,
-		Bots: headerBots{own}, ChannelID: func(ctx context.Context, home string) (string, error) {
+		Bots: headerBots{own}, Possible: bots.CanHave, ChannelID: func(ctx context.Context, home string) (string, error) {
 			id, ok := ids[home]
 			if !ok {
 				return "", fmt.Errorf("the bridge serves no home %q", home)
@@ -79,8 +78,22 @@ func (p *piece9) shownStore() *presence.ShownStore {
 	return p.shown
 }
 
-// run keeps the agents' bots' statuses until ctx ends; the crown claims it
-// judges by are read in main.
+// on says whether a home the bridge serves has piece 9 on; never without the
+// agents' own bots.
+func (p *piece9) on() bool {
+	if p == nil {
+		return false
+	}
+	for _, home := range p.homes {
+		if p.switches.On(status.Piece, home) {
+			return true
+		}
+	}
+	return false
+}
+
+// run keeps the bots' statuses until ctx ends; the claims they show come
+// through crownClaims.
 func (p *piece9) run(ctx context.Context, wg *sync.WaitGroup) {
 	if p == nil {
 		return

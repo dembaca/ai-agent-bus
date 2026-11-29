@@ -28,7 +28,7 @@ from .config import env as env
 from .homes import guest_ids as guest_ids, lobby_ids as lobby_ids
 from .homes import watched_channel_ids as watched_channel_ids
 from .ids import _ID, _NAME, InvalidId as InvalidId, mm_id as mm_id, mm_name as mm_name
-from .model import (Channel, ChannelUser, FileInfo, Me, NoAttestationEndpoint, NoDebugEndpoint, NoMandateEndpoint,
+from .model import (Channel, ChannelUser, CrownNotKnown, FileInfo, Me, NoAttestationEndpoint, NoDebugEndpoint, NoMandateEndpoint,
                     NotAllowed, NotFound,
                     Post,
                     Reaction, Refused, Thread, UnreadChannel)
@@ -840,6 +840,27 @@ class MattermostAdapter:
         return await self._registrar_record(self.mandates_url(channel_id),
                                             name="mandate", none_error=NO_MANDATE_ERROR,
                                             signer=release.records_signer())
+
+    def crowns_url(self, channel_id: str) -> str:
+        """Where the bridge publishes a bridged home's crown record (RT-6.26 step
+        10): `…/crowns/<id>` below _records_root."""
+        return f"{self._records_root()}/crowns/{mm_id(channel_id, 'channel')}"
+
+    async def crown_record(self, channel_id: str) -> str | None:
+        """The bridge's signed crown record of a home (RT-6.26 step 10, RT-6.38):
+        `GET …/crowns/<id>`, read like ask_mode_record (no Authorization, 5 s, at
+        most MODE_RECORD_MAX bytes), None on a 404 (`no crown record`: not bridged); a
+        503 (`not known yet`) raises CrownNotKnown. Only the bridge signs it: without
+        CB_RECORDS_URL it raises and nothing is read (never the registrar)."""
+        if not release.records_configured():
+            raise ValueError(f"{release.RECORDS_ENV} is not set: only the bridge signs crown records")
+        try:
+            return await self._registrar_record(self.crowns_url(channel_id), name="crown record",
+                                                signer=release.records_signer())
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 503:  # the bridge has not read the crown claims yet
+                raise CrownNotKnown("the bridge does not know the crown yet") from exc
+            raise
 
     def debug_url(self, channel_id: str) -> str:
         """Where a home's debug setting is published (RT-6.31 step 2), found

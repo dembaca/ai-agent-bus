@@ -246,7 +246,7 @@ func TestReactionsMapToTheMirroredPost(t *testing.T) {
 
 // fakeBots gives the names in own their own bot; everyone else posts with
 // the bridge bot. A name in down has its bot in the backoff: no poster, and
-// its removals go to the admin bot (removed).
+// its removals go to the admin account (removed).
 type fakeBots struct {
 	own     map[string]*fakeSink
 	down    map[string]bool

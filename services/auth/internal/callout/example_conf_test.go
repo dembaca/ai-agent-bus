@@ -25,6 +25,7 @@ import (
 
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/consumers"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
+	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/testrealm"
 )
 
@@ -417,7 +418,12 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 				// plan B's switches per channel (RT-6.39 step 5)
 				"presence.planb.*.v1",
 				// each agent's channel record (RT-6.39 step 6)
-				"presence.directory.*.v1")
+				"presence.directory.*.v1",
+				// the theft notices for the console (RT-6.34): their bucket and
+				// each console login's consumer on it
+				"$JS.API.STREAM.CREATE."+notices.Stream, "$JS.API.STREAM.INFO."+notices.Stream,
+				"$JS.API.DIRECT.GET."+notices.Stream+".>", "$KV."+notices.Bucket+".>",
+				"$JS.API.CONSUMER.*."+notices.Stream, "$JS.API.CONSUMER.*."+notices.Stream+".>")
 			p := u.Permissions
 			if p == nil || p.Publish == nil || p.Subscribe == nil {
 				t.Fatalf("the JetStream user has no permissions: %+v", p)
@@ -425,7 +431,8 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 			if !slices.Equal(p.Publish.Allow, pub) || len(p.Publish.Deny) != 0 {
 				t.Errorf("publish %v (deny %v), want %v", p.Publish.Allow, p.Publish.Deny, pub)
 			}
-			if !slices.Equal(p.Subscribe.Allow, []string{"_INBOX.>"}) || len(p.Subscribe.Deny) != 0 {
+			// the replies, and the owners' confirmations (RT-6.34)
+			if !slices.Equal(p.Subscribe.Allow, []string{"_INBOX.>", notices.ConfirmPrefix + ".*.*"}) || len(p.Subscribe.Deny) != 0 {
 				t.Errorf("subscribe %v (deny %v)", p.Subscribe.Allow, p.Subscribe.Deny)
 			}
 		default:
@@ -506,6 +513,32 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 			t.Fatalf("anchor %q, %v", id, err)
 		}
 	}
+	// The theft notices for the console (RT-6.34): the same user makes their
+	// bucket, finds it again, keeps notices (the cap's listing included), makes
+	// a console login's consumers and takes the owners' confirmations.
+	var kept *notices.Store
+	for range 2 {
+		if kept, err = notices.Open(ctx5(t), js, slogTo(logs)); err != nil {
+			t.Fatalf("notices: %v", err)
+		}
+	}
+	for range 2 {
+		if _, err := kept.Add(ctx5(t), "alice", "session", "copied", "", time.Now()); err != nil {
+			t.Fatalf("a notice kept: %v", err)
+		}
+	}
+	if err := mgr.EnsurePerson(ctx5(t), "person-alice", "alice", loginToken(newHost()), []string{"home"}, 8); err != nil {
+		t.Fatalf("a console login's consumers: %v", err)
+	}
+	served, stopServe := context.WithCancel(context.Background())
+	defer stopServe()
+	if err := kept.Serve(served, nc); err != nil {
+		t.Fatalf("the confirmations: %v", err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if err := nc.LastError(); err != nil {
+		t.Fatalf("the JetStream user: %v", err)
+	}
 
 	// The callout with the example's rights for its user (#172): the login
 	// service gets the request and answers it, and an agent logs in.
@@ -557,6 +590,43 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Error("an agent may write the bridge's records")
+	}
+	// The console's answers (issue 285, RT-6.42 step 14): only a person's
+	// credential may publish <bus>.ans.<home>.<anchor>; no agent, not the
+	// bridge, not the JetStream user and not the metrics user, whatever the
+	// last token.
+	refusesAnswers := func(who string, nc *nats.Conn, denied chan error) {
+		t.Helper()
+		for _, subject := range []string{"bus.ans.home.alice", "bus.ans.home.bridge", "bus.ans.dm.alice.bob"} {
+			if err := nc.Publish(subject, []byte(`{"v":1}`)); err != nil {
+				t.Fatal(err)
+			}
+			_ = nc.Flush()
+			select {
+			case err := <-denied:
+				if want := `Permissions Violation for Publish to "` + subject + `"`; !strings.Contains(err.Error(), want) {
+					t.Errorf("%s publish %s: %v, want a permissions violation", who, subject, err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Errorf("%s may publish %s", who, subject)
+			}
+		}
+	}
+	refusesAnswers("an agent", agentNC, agentDenied)
+	for _, u := range []struct {
+		who string
+		key nkeys.KeyPair
+	}{{"the bridge", k.bridgeUser}, {"the JetStream user", k.jsUser}, {"the metrics user", k.metricsUser}} {
+		pub, _ := u.key.PublicKey()
+		denied := make(chan error, 4)
+		unc, err := nats.Connect(srv.ClientURL(), nats.RootCAs(certFile), nats.TLSHandshakeFirst(),
+			nats.Nkey(pub, u.key.Sign), nats.MaxReconnects(0),
+			nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) { denied <- err }))
+		if err != nil {
+			t.Fatalf("%s cannot connect: %v", u.who, err)
+		}
+		refusesAnswers(u.who, unc, denied)
+		unc.Close()
 	}
 	agentNC.Close()
 	if !strings.Contains(logs.String(), `"event":"issued"`) {

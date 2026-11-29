@@ -53,8 +53,9 @@ type Config struct {
 	// group mapper on the client. Empty: DefaultApproverClaim.
 	ApproverClaim string
 	// ApproverGroup is the group whose members may approve actions, as the
-	// group mapper writes it (with or without the leading "/"). Empty: nobody
-	// is an approver.
+	// group mapper writes it. A top-level group matches with or without its
+	// leading "/" on either side (sameApproverGroup); a subgroup's full path
+	// matches only itself. Empty: nobody is an approver.
 	ApproverGroup string
 	// LDAPIDClaim is the claim that carries the LDAP entry's id of the
 	// identity (RT-6.42 step 3): Keycloak's LDAP federation keeps it as the

@@ -22,6 +22,7 @@ import (
 //	stats line        <stats>.<sender>                       (a part of its STATS line, stream STATS; RT-6.43)
 //	goal record       <goals>.<home>.v1                       (its home's, stream GOALS, read only; RT-6.46)
 //	request           <req>.<kind>.<agent>                    (history, file or header; never kept; ADR-014 phase 5)
+//	console answer    <prefix>.ans.<home>.<anchor>            (a person's answer to an ask, issue 285: no agent may publish it)
 //	reading           deliver.<agent>.<...>, only from push consumers the login
 //	                  service creates (ack none, no flow control, subscribed by
 //	                  their literal deliver subject)
@@ -89,7 +90,11 @@ func checkToken(s string) error {
 // claim the crown of a channel it only visits and block that home (RT-6.38); its one ask
 // record, in that home alone, its STATS line (RT-6.43) and its requests, which the
 // bridge answers on deliver (ADR-014 phase 5); subscribe only to its own
-// deliver subjects. Nothing else.
+// deliver subjects. Nothing else. The console's answers (<prefix>.ans.>, issue
+// 285) are denied outright besides: no allow above can match them (every
+// prefix is one plain token, and the post and DM rights have "ch" and "dm" as
+// their second token), and the deny keeps it so whatever right is added
+// later, since a deny wins over every allow.
 func (s Subjects) permissions(agent, owner, home string, channels []string) jwt.Permissions {
 	var p jwt.Permissions
 	for _, ch := range channels {
@@ -105,5 +110,6 @@ func (s Subjects) permissions(agent, owner, home string, channels []string) jwt.
 	p.Pub.Allow.Add(s.Stats + "." + agent)
 	p.Pub.Allow.Add(s.Req + ".*." + agent)
 	p.Sub.Allow.Add(DeliverPrefix + "." + agent + ".>")
+	p.Pub.Deny.Add(s.Prefix + "." + AnswerToken + ".>")
 	return p
 }

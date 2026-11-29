@@ -151,11 +151,13 @@ export type FleetEvent =
  * `may_answer`/`agent_gone` and the card as one `card` object; the app speaks
  * `forMe`/`mayAnswer`/`agentGone` and keeps the card's parts on the ask. */
 /** The login service's theft notice about the operator's own login key (RT-6.34, the ADR-015
- * addition "the theft notice in the console"): `GET /v1/notices`, only those whose subject
- * names the operator's own anchor. The agent the record names (null for none), what was used
- * from two networks in turn (`session`: the Keycloak session, `host_key`: the machine's key)
- * and how (`copied`: in turn, `moved`: once), its times in ms; `end` turns `expired` at `exp`:
- * nobody confirmed it. Never the session id or the network. */
+ * addition of 2026-11-29 "a theft notice stays until its owner confirms it"): `GET /v1/notices`,
+ * the open records of the operator's own anchor. `id` is the notice's key, what "Seen" sends;
+ * the agent the record names (null for none), what was used from two networks
+ * (`session`: the Keycloak session, `host_key`: the machine's key) and how (`copied`: in turn,
+ * `moved`: once), its times in ms. A copied one stays until its owner says "Seen" in any
+ * browser, or `exp` (30 days); a moved one is a report and goes at `exp` (a day). `state` is
+ * `unconfirmed`: a confirmed one is not listed. Never the session id or the network. */
 export interface TheftNotice {
   id: string
   agent: string | null
@@ -163,11 +165,16 @@ export interface TheftNotice {
   verdict: "copied" | "moved"
   at: number
   exp: number
-  end: "live" | "expired"
+  state: "unconfirmed"
 }
 
+/** `POST /v1/notices/confirm?id=`: `confirmed` once the record came back confirmed, `sent`
+ * when the login service has not written it yet; both take the notice off the list. */
+export type NoticeSeen = "confirmed" | "sent"
+
 export interface Ask {
-  /** The ask's Mattermost post id. */
+  /** The ask's post id: its Mattermost id, or for an ask over NATS (plan B
+   * piece 6, #380) its NATS post id `n1:<home>:<n>`. An opaque key either way. */
   id: string
   /** The agent that asked, long and short. */
   by: string
@@ -431,6 +438,9 @@ export interface ConsoleApi {
   asks(): Promise<Ask[]>
   /** `GET /v1/notices`: the theft notices about the operator's own login key (RT-6.34). */
   notices(): Promise<TheftNotice[]>
+  /** `POST /v1/notices/confirm?id=`: the owner's "Seen" on one of them (RT-6.34), the
+   * console's one write; it is gone in every browser of that owner. */
+  confirmNotice(id: string): Promise<NoticeSeen>
   /** `GET /v1/groups`: the groups of the list and the panel's numbers (#283). */
   groups(by: GroupBy, scope: Scope): Promise<GroupsAnswer>
   /** `GET /v1/graph`: the graph beside the list, over the same scope (#353). */
@@ -438,4 +448,13 @@ export interface ConsoleApi {
   stats(range: RangeKey): Promise<Report[]>
   agentStats(): Promise<AgentStatsRow[]>
   thread(rootId: string, next?: string | null): Promise<ThreadPage>
+}
+
+/** A NATS post id, `n1:<channel>:<n>` (the shape of `ids.NATS_POST` in the MCP
+ * server, never a direct message's `n1:@dm:<n>`): an ask over NATS (plan B
+ * piece 6, #380) is keyed by it. Held here once for the wire guard and the UI. */
+export const NATS_POST_ID = /^n1:[a-z0-9][a-z0-9_-]{0,63}:[1-9][0-9]{0,17}$/
+
+export function isNatsPostId(id: string): boolean {
+  return NATS_POST_ID.test(id)
 }

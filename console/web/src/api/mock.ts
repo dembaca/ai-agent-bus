@@ -11,7 +11,7 @@ import type {
   Activity, ActivityBar,
   AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
   Group, GroupBy, GroupNumbers,
-  GroupsAnswer, Operator, Post, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
+  GroupsAnswer, NoticeSeen, Operator, Post, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
 } from "./types"
 
 const now = () => Date.now()
@@ -145,6 +145,17 @@ const asks = (): AskWire[] => [
     at: now() - 26 * 60 * minute, end: "expired", forMe: true, mayAnswer: true, agentGone: false,
     threadId: "z7k2m9q4w1x8c5v3b6n0rjtyhd", answers: [], chosen: null,
   },
+  {
+    // an ask over NATS (plan B piece 6, #380): its id is the NATS post id
+    id: "n1:ai-agent-bus-dev:2105", by: "agent-mac-ai-agent-6d2afc", home: "ai-agent-bus-dev",
+    kind: "approval", human: "dembaca",
+    need: "Turn plan B piece 6 on for ai-agent-bus-dev too?",
+    at: now() - 6 * minute, end: "open", forMe: true, mayAnswer: true, agentGone: false,
+    threadId: "n1:ai-agent-bus-dev:2105",
+    context: "The ask goes over NATS; the bridge copies it into Mattermost, where people answer it.",
+    recommendation: "Yes, the bridge carries piece 6 for this home.", where: "ai-agent-bus-dev",
+    decision: "Turn plan B piece 6 on for ai-agent-bus-dev", answers: ["go", "no-go"], chosen: null,
+  },
 ]
 
 /** The short name a list shows (`display_name` on the wire); the mock
@@ -222,6 +233,13 @@ const threads: Record<string, Post[]> = {
       id: "z7k2m9q4w1x8c5v3b6n0rjtyhd", rootId: null, author: "agent-mac-ai-agent-b7ccf7",
       at: now() - 26 * 60 * minute,
       message: "🙋 **Pull the login service image digest into the lab answer?**\n\nThe digest decides what the callout container runs.",
+    },
+  ],
+  "n1:ai-agent-bus-dev:2105": [
+    {
+      id: "n1:ai-agent-bus-dev:2105", rootId: null, author: "agent-mac-ai-agent-6d2afc",
+      at: now() - 6 * minute,
+      message: "🙋 **Turn plan B piece 6 on for ai-agent-bus-dev too?**\n\nAsked over NATS; the bridge's copy in Mattermost takes the answer.",
     },
   ],
 }
@@ -525,6 +543,7 @@ const liveAsk = (end: Ask["end"]): AskWire => ({
 export function mockApi(): ConsoleApi {
   let cardsNow: AgentCard[] = withTasks(cards())
   let askEnd: Ask["end"] | null = null
+  const seenNotices = new Set<string>()
   return {
     me(): Promise<Operator> {
       // The mock's stand-in operator; the server answers from its session.
@@ -587,11 +606,16 @@ export function mockApi(): ConsoleApi {
       return all.map((a): Ask => ({ ...a, displayName: short(a.by) }))
     },
     async notices(): Promise<TheftNotice[]> {
-      // One copied session key of the operator's, an hour old (RT-6.34): the login service's
-      // record lives 24 h.
+      // One copied session key of the operator's, an hour old (RT-6.34): it stays until "Seen"
+      // or 30 days; "Seen" takes it off for this mock's life.
       const at = now() - 60 * minute
-      return [{ id: "0123456789abcdef", agent: LIVE_ASKER, kind: "session", verdict: "copied",
-                at, exp: at + 24 * 60 * minute, end: "live" }]
+      return seenNotices.has("k3x9q2m4n5p6r7s8") ? [] : [{
+        id: "k3x9q2m4n5p6r7s8", agent: LIVE_ASKER, kind: "session", verdict: "copied",
+        at, exp: at + 30 * 24 * 60 * minute, state: "unconfirmed" }]
+    },
+    async confirmNotice(id: string): Promise<NoticeSeen> {
+      seenNotices.add(id)
+      return "confirmed"
     },
     async groups(by: GroupBy, scope: Scope): Promise<GroupsAnswer> {
       const open = await this.asks()

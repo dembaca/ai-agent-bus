@@ -24,6 +24,7 @@ import (
 
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/consumers"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
+	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/testrealm"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
 )
@@ -32,9 +33,10 @@ import (
 // tenant account's admin connection (the one holder of JetStream API rights).
 type cl struct {
 	*lab
-	nc  *nats.Conn
-	js  nats.JetStreamContext
-	mgr *consumers.Manager
+	nc   *nats.Conn
+	js   nats.JetStreamContext
+	mgr  *consumers.Manager
+	kept *notices.Store // the theft notices' bucket (personLab, RT-6.34)
 }
 
 func newConsumerLab(t *testing.T, edit func(*consumers.Config)) *cl {
@@ -283,8 +285,9 @@ func TestALoginMakesTheConsumers(t *testing.T) {
 		{"BUS", "_ch_secret", "ch.secret", []string{"bus.ch.secret.*"}},
 		// the DM lane, with a person's direct message to this agent on it (plan B piece 10)
 		{"BUS", "_dm", "dm", []string{"bus.dm." + bob.name + ".*", "bus.hu.dm." + bob.name + ".*"}},
-		{"BUS", "_hu_home", "hu.home", []string{"bus.hu.home.*"}},
-		{"BUS", "_hu_secret", "hu.secret", []string{"bus.hu.secret.*"}},
+		// the channel's people and their answers from the console (issue 285)
+		{"BUS", "_hu_home", "hu.home", []string{"bus.hu.home.*", "bus.ans.home.*"}},
+		{"BUS", "_hu_secret", "hu.secret", []string{"bus.hu.secret.*", "bus.ans.secret.*"}},
 		{"PRESENCE", "_presence", "presence", []string{"presence.*.*", "presence.attest.*.v1", "presence.account.mattermost.*.v1", "presence.bot.*.v1", "presence.notice.bob.copied.v1", "presence.notice.bob.moved.v1", "presence.crown.home.*", "presence.member.home.*", "presence.bridge.home.v1", "presence.planb.home.v1", "presence.crown.secret.*", "presence.member.secret.*", "presence.bridge.secret.v1", "presence.planb.secret.v1", "presence.directory." + bob.name + ".v1"}},
 	} {
 		ci := c.info(w.stream, bob.name+w.name)

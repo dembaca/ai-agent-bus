@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -101,6 +102,14 @@ type Manager struct {
 	log   *slog.Logger
 	lmu   sync.Mutex
 	locks map[string]*agentLock // only agents somebody holds or waits for
+
+	// The persons' notices consumers (RT-6.34): not tried while the bucket is
+	// not open (SetNoticesOpen), a failure logged at most every
+	// notices.OffLogEvery with the number unlogged since.
+	noNotices atomic.Bool
+	nmu       sync.Mutex
+	nlogged   time.Time
+	nquiet    int64
 }
 
 type agentLock struct {
@@ -309,9 +318,16 @@ func (m *Manager) desired(agent, anchor, home string, channels []string) []spec 
 			deliver: DeliverPrefix + "." + agent + ".ch." + ch, filters: []string{m.cfg.Bus + ".ch." + ch + ".*"}},
 			// the channel's people, on a subject of their own (RT-6.42 step 8,
 			// ADR-016 step 2 point 16): the sender is the last token, the
-			// anchor; only the bridge may publish there
+			// anchor; only the bridge may publish there. Beside it the
+			// people's answers from the console (<bus>.ans, issue 285; the
+			// asking scenario RT-6.11, the MCP side in PR #392), the sender
+			// the last token alike: only a
+			// person the trust index names for this home may publish there.
+			// Both come on the same deliver subject; the MCP server tells
+			// them apart by the subject.
 			spec{stream: BusStream, name: agent + "_hu_" + ch, hu: true,
-				deliver: DeliverPrefix + "." + agent + ".hu." + ch, filters: []string{m.cfg.Bus + ".hu." + ch + ".*"}})
+				deliver: DeliverPrefix + "." + agent + ".hu." + ch,
+				filters: []string{m.cfg.Bus + ".hu." + ch + ".*", m.cfg.Bus + ".ans." + ch + ".*"}})
 		filters = append(filters, m.cfg.Presence+".crown."+ch+".*", m.cfg.Presence+".member."+ch+".*",
 			m.cfg.Presence+".bridge."+ch+".v1", // whether the bridge carries the channel's people
 			m.cfg.Presence+".planb."+ch+".v1")  // the plan B pieces switched on there (RT-6.39 step 5)
@@ -392,6 +408,13 @@ func same(have, want nats.ConsumerConfig) bool {
 		have.Metadata[metaAgent] == want.Metadata[metaAgent] && have.Metadata[metaOwner] == want.Metadata[metaOwner] &&
 		have.Metadata[metaChannels] == want.Metadata[metaChannels] &&
 		(want.DeliverPolicy != nats.DeliverLastPerSubjectPolicy || have.DeliverPolicy == want.DeliverPolicy)
+}
+
+// onlyFilters says whether an existing consumer would be the one wanted but
+// for its filters.
+func onlyFilters(have, want nats.ConsumerConfig) bool {
+	have.FilterSubject, have.FilterSubjects = want.FilterSubject, want.FilterSubjects
+	return same(have, want)
 }
 
 // lock takes the agent's lock and returns the unlock. The entry of an agent
@@ -662,8 +685,25 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent, owner strin
 				}
 				return nil
 			}
-		} else if !restart && !fresh && same(ci.Config, *cfg) {
-			return nil
+		} else if !restart && !fresh {
+			if same(ci.Config, *cfg) {
+				return nil
+			}
+			// Only the filters differ (a release that adds one, such as the
+			// people consumer's <bus>.ans filter, issue 285): updated in
+			// place, so it keeps its position and loses nothing published
+			// meanwhile. Anything NATS cannot update falls back to a new
+			// consumer below.
+			if onlyFilters(ci.Config, *cfg) {
+				upd := ci.Config
+				upd.FilterSubject, upd.FilterSubjects = cfg.FilterSubject, cfg.FilterSubjects
+				_, err := m.js.UpdateConsumer(w.stream, &upd, nats.Context(ctx))
+				if err == nil {
+					m.log.Info("consumers", "event", "filters updated", "agent", agent, "consumer", w.name)
+					return nil
+				}
+				m.log.Warn("consumers", "event", "filter update refused, made anew", "agent", agent, "consumer", w.name, "reason", err.Error())
+			}
 		}
 		if err := m.delete(ctx, w.stream, w.name); err != nil {
 			return err
