@@ -39,6 +39,7 @@ type fakeMM struct {
 	reactions   map[string]bool
 	removedBy   []string
 	listed      int      // bot listings (the sweep)
+	tried       int      // bot creations asked for, refused ones too
 	toggled     []string // "disable <id>", "enable <id>"
 	failDisable string   // a bot id whose disable and enable fail
 	failPatch   string   // a bot id whose description cannot be changed
@@ -48,7 +49,7 @@ func newFake(t *testing.T) *fakeMM {
 	f := &fakeMM{users: map[string]map[string]any{}, bots: map[string]map[string]any{},
 		tokens: map[string][]map[string]any{}, byToken: map[string]string{}, members: map[string][]string{},
 		reactions: map[string]bool{}}
-	f.users["admin"] = map[string]any{"id": "admin", "username": "bus-admin", "is_bot": true, "roles": "system_user system_admin"}
+	f.users["admin"] = map[string]any{"id": "admin", "username": "bus-admin", "is_bot": false, "roles": "system_user system_admin"}
 	f.users["poster"] = map[string]any{"id": "poster", "username": "bridge", "is_bot": true, "roles": "system_user"}
 	f.users["alice"] = map[string]any{"id": "alice", "username": "alice.x", "roles": "system_user"}
 	f.users["bob"] = map[string]any{"id": "bob", "username": "bob", "roles": "system_user"}
@@ -105,6 +106,12 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(http.StatusNotFound)
 	case key == "POST bots":
+		f.tried++
+		if f.users[caller]["is_bot"] == true { // Mattermost's createBot refuses a bot's session (#366)
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"id":"api.context.permissions.app_error"}`))
+			return
+		}
 		f.seq++
 		id := fmt.Sprintf("bot%d", f.seq)
 		f.created++
@@ -424,36 +431,75 @@ func TestOneCreationPerNameAtATime(t *testing.T) {
 	}
 }
 
-// RT-6.44: the start refuses an admin account that is no bot with
-// system_admin, and a posting bot with system_admin.
+// RT-6.44: the start refuses an admin account without system_admin, one that
+// is the posting bot, and a posting bot with system_admin; a bot admin with
+// system_admin starts (it creates no bots: the next test).
 func TestTheStartChecks(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		admin, poser string // roles
 		adminBot     bool
 		ok           bool
+		same         bool // the posting token is the admin account's
 	}{
-		{"as configured", "system_user system_admin", "system_user", true, true},
-		{"the admin is no bot", "system_user system_admin", "system_user", false, false},
-		{"the admin has no system_admin", "system_user", "system_user", true, false},
-		{"the posting bot has system_admin", "system_user system_admin", "system_user system_admin", true, false},
-		{"the posting bot may post everywhere", "system_user system_admin", "system_user system_post_all", true, true},
-		{"the posting bot has system_manager", "system_user system_admin", "system_user system_manager", true, false},
-		{"the posting bot has system_user_manager", "system_user system_admin", "system_user system_user_manager", true, false},
-		{"the posting bot has system_read_only_admin", "system_user system_admin", "system_user system_read_only_admin", true, false},
-		{"the posting bot has a custom role", "system_user system_admin", "system_user custom_role", true, false},
+		{"as configured: a regular user", "system_user system_admin", "system_user", false, true, false},
+		{"a bot admin starts", "system_user system_admin", "system_user", true, true, false},
+		{"the admin has no system_admin", "system_user", "system_user", false, false, false},
+		{"a bot admin without system_admin", "system_user", "system_user", true, false, false},
+		{"the admin is the posting bot", "system_user system_admin", "system_user", true, false, true},
+		{"the posting bot has system_admin", "system_user system_admin", "system_user system_admin", false, false, false},
+		{"the posting bot may post everywhere", "system_user system_admin", "system_user system_post_all", false, true, false},
+		{"the posting bot has system_manager", "system_user system_admin", "system_user system_manager", false, false, false},
+		{"the posting bot has system_user_manager", "system_user system_admin", "system_user system_user_manager", false, false, false},
+		{"the posting bot has system_read_only_admin", "system_user system_admin", "system_user system_read_only_admin", false, false, false},
+		{"the posting bot has a custom role", "system_user system_admin", "system_user custom_role", false, false, false},
 	} {
 		f := newFake(t)
 		f.users["admin"]["roles"], f.users["admin"]["is_bot"] = tc.admin, tc.adminBot
 		f.users["poster"]["roles"] = tc.poser
+		if tc.same {
+			f.byToken["post-token"] = "admin"
+		}
 		adm, err := mattermost.New(mattermost.Config{URL: f.srv.URL, Token: "admin-token", Team: "team"}, quiet())
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = (&Bots{Admin: adm}).Check(context.Background(), "post-token")
+		err = (&Bots{Admin: adm, Log: quiet()}).Check(context.Background(), "post-token")
 		if (err == nil) != tc.ok {
 			t.Errorf("%s: %v", tc.name, err)
 		}
+	}
+}
+
+// RT-6.44, issue #366: Mattermost lets no bot create bots, so a bot admin
+// never asks for one: a new agent posts as the bridge bot, while a bot made
+// before (with a regular user's admin token) is found, minted and posted with.
+func TestABotAdminCreatesNoBotButUsesThoseThere(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	snap := aliceAgent()
+	snap.Observed("agent-b", "alice~x", "", presence.Online, time.Now())
+	if newBotsOf(t, f, snap, aliceRecord()).Bot(ctx, "agent-a", "home") == nil {
+		t.Fatal("a regular user's admin token made no bot")
+	}
+	f.mu.Lock()
+	f.users["admin"]["is_bot"] = true
+	f.mu.Unlock()
+	b := newBotsOf(t, f, snap, aliceRecord())
+	if b.Bot(ctx, "agent-a", "home") == nil {
+		t.Fatal("a bot admin did not use the bot already there")
+	}
+	if b.Bot(ctx, "agent-b", "home") != nil {
+		t.Fatal("a bot admin gave a new agent a bot")
+	}
+	b.Now = func() time.Time { return time.Now().Add(DefaultBackoff) }
+	if _, err := b.Client(ctx, "agent-b", "home"); !errors.Is(err, errBotAdmin) {
+		t.Fatalf("the refusal is %v", err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.tried != 1 || f.created != 1 {
+		t.Fatalf("creations asked for %d, made %d: a bot admin asked Mattermost", f.tried, f.created)
 	}
 }
 
@@ -541,7 +587,7 @@ func TestEveryPageOfEarlierTokensIsRevoked(t *testing.T) {
 
 // RT-6.44: the removal of a bot's reaction goes through its own client while
 // it has one; within the backoff, and after a restart without an owner, the
-// admin bot removes it as the bot. One gone already is no error.
+// admin account removes it as the bot. One gone already is no error.
 func TestABotsReactionIsRemovedWhateverStateTheBotIsIn(t *testing.T) {
 	f := newFake(t)
 	ctx := context.Background()

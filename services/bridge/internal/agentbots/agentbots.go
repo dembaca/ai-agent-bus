@@ -1,9 +1,10 @@
 // Package agentbots gives each NATS agent a Mattermost bot of its own, so the
 // bridge posts that agent's copies under it (RT-6.44, issue #151 step 1).
 //
-// The bots are made by an admin bot (system_admin) whose token only this
-// package uses, through the registrar's Mattermost adapter; the bot that
-// posts everything else stays without admin rights. A bot is named the
+// The bots are made by an admin account (a regular user with system_admin:
+// Mattermost lets no bot create bots) whose token only this package uses,
+// through the registrar's Mattermost adapter, and which never posts; the bot
+// that posts everything else stays without admin rights. A bot is named the
 // bridge's prefix plus the agent's NATS name, owned by the Mattermost account
 // that the login service's account record binds to the agent's presence
 // owner, and marked as the bridge's in its description. Its token is minted
@@ -49,6 +50,12 @@ const SweptSuffix = " (swept)"
 // the sweep's.
 var errAdminDisabled = errors.New("the bot is disabled by an admin")
 
+// errBotAdmin refuses a creation before it is tried: Mattermost refuses
+// POST /api/v4/bots to a session whose user is a bot, whatever its roles
+// (issue #366).
+var errBotAdmin = errors.New("agent bots cannot be created with a bot admin: " +
+	"CB_BRIDGE_MM_ADMIN_TOKEN_FILE must hold a regular user's token with system_admin")
+
 // TokenDescription marks the access tokens the bridge mints, so a restart
 // revokes its own earlier tokens and no other.
 const TokenDescription = "bus bridge (RT-6.44)"
@@ -92,10 +99,11 @@ type Bots struct {
 	// NATS carries the bot record (record.go); nil publishes none
 	NATS Publisher
 
-	adminID string
-	mu      sync.Mutex
-	pub     sync.Mutex // one record is published at a time
-	by      map[string]*entry
+	adminID  string
+	adminBot bool // the admin account is a bot: it creates no bots (Check)
+	mu       sync.Mutex
+	pub      sync.Mutex // one record is published at a time
+	by       map[string]*entry
 }
 
 type entry struct {
@@ -112,16 +120,19 @@ type entry struct {
 	posted atomic.Int64
 }
 
-// Check is the start check (RT-6.44): the admin token is a bot's with
-// system_admin, the posting token's account holds no role beyond
-// postingRoles.
+// Check is the start check (RT-6.44): the admin token's account holds
+// system_admin and is another account than the posting bot, whose account
+// holds no role beyond postingRoles. The admin is meant to be a regular user:
+// Mattermost lets no bot create bots, so a bot admin starts with a warning and
+// creates none (errBotAdmin); it still finds, binds, mints and joins the bots
+// already there, removes their reactions and reads accounts.
 func (b *Bots) Check(ctx context.Context, postingToken string) error {
 	admin, err := b.Admin.Account(ctx, b.Admin.Cfg.Token)
 	if err != nil {
 		return fmt.Errorf("CB_BRIDGE_MM_ADMIN_TOKEN_FILE: the admin account: %w", err)
 	}
-	if !admin.IsBot || !hasRole(admin.Roles, "system_admin") {
-		return errors.New("CB_BRIDGE_MM_ADMIN_TOKEN_FILE: the admin account must be a bot with the system_admin role")
+	if !hasRole(admin.Roles, "system_admin") {
+		return errors.New("CB_BRIDGE_MM_ADMIN_TOKEN_FILE: the admin account must hold the system_admin role")
 	}
 	poster, err := b.Admin.Account(ctx, postingToken)
 	if err != nil {
@@ -134,9 +145,15 @@ func (b *Bots) Check(ctx context.Context, postingToken string) error {
 		}
 	}
 	if admin.ID == poster.ID {
-		return errors.New("CB_BRIDGE_MM_ADMIN_TOKEN_FILE: the admin bot must be another account than the bridge bot")
+		return errors.New("CB_BRIDGE_MM_ADMIN_TOKEN_FILE: the admin account must be another account than the bridge bot")
 	}
-	b.adminID = admin.ID
+	b.adminID, b.adminBot = admin.ID, admin.IsBot
+	if admin.IsBot {
+		b.Log.Warn("agentbots: the admin account is a bot, and agent bots cannot be created with a bot admin "+
+			"(Mattermost lets no bot create bots): only the bots already there are used, every other agent posts "+
+			"as the bridge bot; give CB_BRIDGE_MM_ADMIN_TOKEN_FILE a regular user's token with system_admin",
+			"admin", admin.Username)
+	}
 	return nil
 }
 
@@ -284,7 +301,7 @@ func (b *Bots) Unreact(ctx context.Context, name, post, emoji string) error {
 		if mirror.Revoked(err) {
 			e.client, e.joined, e.failed = nil, map[string]bool{}, b.now()
 		}
-		b.Log.Info("agentbots: the admin bot removes the bot's reaction", "agent", name, "error", err)
+		b.Log.Info("agentbots: the admin account removes the bot's reaction", "agent", name, "error", err)
 	}
 	id := e.agent.ID
 	if id == "" {
@@ -361,6 +378,9 @@ func (b *Bots) setUp(ctx context.Context, name, ownerID string) (core.Agent, err
 		return core.Agent{}, err
 	}
 	if found == nil {
+		if b.adminBot {
+			return core.Agent{}, errBotAdmin
+		}
 		a, err := b.Admin.CreateAgent(ctx, user, name, Marker+name)
 		if err != nil {
 			return core.Agent{}, fmt.Errorf("create: %w", err)
