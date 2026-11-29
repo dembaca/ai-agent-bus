@@ -760,11 +760,20 @@ async def _(a: Audit) -> None:
 
 @row("get_file_unknown_id")
 async def _(a: Audit) -> None:
-    """Gate 3's case, on an id no seen post named and no row seeded (files._seen is reset
-    per row): today's Mattermost path, which without a bot does not even fail gracefully -
-    the adapter's nobot error escapes the tool's own refusal handling."""
-    with pytest.raises(RuntimeError, match="no Mattermost bot"):
-        await server.get_file(file_id=OTHER_FILE_ID)
+    """Gate 3's case (RT-6.23), on an id no seen post named and no row seeded (files._seen is
+    reset per row): a session without a bot refuses it, with no Mattermost call."""
+    out = await server.get_file(file_id=OTHER_FILE_ID)
+    refused = json.loads(out[0])["refused"]
+    assert refused == (f"file {OTHER_FILE_ID} was not named by a post this session saw; "
+                       "a session without a bot reads no Mattermost file")
+
+
+@row("attach_to_dm")
+async def _(a: Audit) -> None:
+    """Gate 3's DM case (RT-6.33 step 2): `attach(to=...)` without a bot is refused with the
+    hook API's reason for `?to=`, before any DM lookup: no Mattermost call."""
+    out = json.loads(await server.attach_text(name="note.txt", text="the audit", to="peer-bot"))
+    assert out["refused"] == f"to: {hookapi.NEEDS_BOT}"
 
 
 @row("list_recent")
@@ -1063,17 +1072,9 @@ async def _(a: Audit) -> None:
 # differ), a new site fails its row at once, and the positive checks run in every row.
 # #342 took the users/me reads, the BYE (over NATS, ownpost.bye) and the hook API's serving
 # off the list, #350 (gate 7) the STATS reads, gate 6's PR 2a (#371) the home's channel-id
-# resolution and gate 6 PR 2b the mandate's pinned posts (records only: the signed record
-# alone, RT-6.26 step 10); a file id no seen post named remains.
-KNOWN: dict[str, tuple[str, tuple[str, ...]]] = {
-    # tools
-    "get_file_unknown_id": (
-        "gate 3: a file id no seen post named still takes today's "
-        "Mattermost path (files.py:102-105 -> the adapter's file_info; "
-        "without a bot the error escapes the tool's refusal handling)",
-        ("file_info",),
-    ),
-}
+# resolution, gate 6 PR 2b the mandate's pinned posts (records only: the signed record
+# alone, RT-6.26 step 10) and #382 (gate 3) a file id no seen post named: no row is open.
+KNOWN: dict[str, tuple[str, tuple[str, ...]]] = {}
 
 
 def _params() -> list[Any]:
@@ -1115,9 +1116,9 @@ async def test_the_start_s_own_users_me_read(audit: Any) -> None:
 
 # --- the guards: every tool, route and shell client has a row ---------------------------------------
 
-# Rows that are sites, not one tool/route/client: the exit work, the unknown file id and the
-# hand-over of an event.
-SITES = frozenset({"exit", "get_file_unknown_id", "hand_over"})
+# Rows that are sites, not one tool/route/client: the exit work, the unknown file id, the
+# attach to a DM and the hand-over of an event.
+SITES = frozenset({"exit", "get_file_unknown_id", "attach_to_dm", "hand_over"})
 
 
 def _tool_rows() -> set[str]:
