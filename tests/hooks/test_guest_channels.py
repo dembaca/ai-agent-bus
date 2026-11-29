@@ -20,7 +20,7 @@ def _lib(value: str) -> list[str]:
         ["bash", "-c", 'source "$1"; mm_project_channels; mm_home_channel', "_",
          str(ROOT / "bin" / "mm-agent-lib.sh")],
         env={"PATH": os.environ["PATH"], "LC_ALL": "C", "LANG": "C",
-             "MM_PROJECT_CHANNEL": value, "MM_CHANNEL": "agents"},
+             "CB_MM_PROJECT_CHANNEL": value, "CB_MM_CHANNEL": "agents"},
         capture_output=True, text=True, timeout=30)
     assert p.returncode == 0, p.stderr
     return p.stdout.split("\n")
@@ -34,7 +34,7 @@ def test_the_list_names_the_home_first():
 
 def test_the_status_names_the_first_entry(mm, run):
     """RT-6.6 step 1: the home in the status is the list's first entry."""
-    assert run(STATUS, "working", "x", fd_token=True, MM_PROJECT_CHANNEL="team-a,guest-b",
+    assert run(STATUS, "working", "x", fd_token=True, CB_MM_PROJECT_CHANNEL="team-a,guest-b",
                LC_ALL="C", LANG="C").code == 0
     assert mm.custom_status()["text"].endswith(" · ~team-a")
 
@@ -47,9 +47,9 @@ def test_the_lobby_counts_only_what_wakes_there(mm, run):
     mm.channels.append({"id": CHANNEL, "type": "O", "total_msg_count": 1})
     mm.posts.insert(0, {"id": "o1", "user_id": "z" * 26, "root_id": "", "type": "",
                         "create_at": int(time.time() * 1000) + 2000, "message": "lunch anyone"})
-    assert run(STOP, MM_LISTEN_SEC="0", MM_PROJECT_CHANNEL_ID=PROJECT).passed
+    assert run(STOP, CB_LISTEN_SEC="0", CB_MM_PROJECT_CHANNEL_ID=PROJECT).passed
     mm.posts[0]["message"] = "@channel deploy at 5"
-    r = run(STOP, MM_LISTEN_SEC="0", MM_PROJECT_CHANNEL_ID=PROJECT)
+    r = run(STOP, CB_LISTEN_SEC="0", CB_MM_PROJECT_CHANNEL_ID=PROJECT)
     assert r.blocked and "1 unread message(s)" in r.reason
 
 
@@ -62,7 +62,7 @@ def test_the_shell_posts_in_a_guest_channel_by_name(mm, run):
     that does not exist is refused, exit 1, and nothing is posted or joined."""
     mm.members.append({"channel_id": GUEST, "msg_count": 0, "mention_count": 0, "last_viewed_at": 0})
     mm.channels.append({"id": GUEST, "type": "O", "total_msg_count": 0})
-    env = {"MM_PROJECT_CHANNEL": "proj-x", "MM_PROJECT_CHANNEL_ID": PROJECT}
+    env = {"CB_MM_PROJECT_CHANNEL": "proj-x", "CB_MM_PROJECT_CHANNEL_ID": PROJECT}
     r = run(POST, "--channel", "guest-x", "PROGRESS · on it", **env)
     assert r.code == 0, r.stderr
     body = [b for m, p, b in mm.writes if (m, p) == ("POST", "/api/v4/posts")][-1]

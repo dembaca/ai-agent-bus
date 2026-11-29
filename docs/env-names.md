@@ -10,32 +10,50 @@ The owner decided this on 2026-11-26 ([#169](https://github.com/dembaca/ai-agent
 CI is a name the code reads that the page does not list, and a mapping whose old
 name no code mentions (the registrar's kept names excepted).
 
-**Status.** This page is the mapping and the rules. The renames come in one
-pull request per component and ship together as release 0.103.0. A component
-reads the `CB_` names, with the old names as a fallback, once it has a line
-below; until then it reads the old names, and the old names in the
-[README configuration table](../README.md#configuration), the
-[arc42 docs](arc42) and the adapter docs stay right for it.
+**Status.** This page is the mapping and the rules. The renames came in one
+pull request per component and shipped together as release 0.103.0: from then
+on each component read the `CB_` names, with the old names as a fallback. The
+release 0.106.0 (the removal release) takes the fallbacks out of every
+component at once, in one pull request for #169: an old name is no longer read,
+and set without its new name it refuses the start
+([After the fallbacks go](#after-the-fallbacks-go-refuse-never-ignore)). Where
+the [README configuration table](../README.md#configuration), the
+[arc42 docs](arc42) and the adapter docs still name an old name, it is a name
+that is refused.
 
-- Built: the login service and `authd` ([#175](https://github.com/dembaca/ai-agent-bus/pull/175)),
+The renames, in 0.103.0:
+
+- the login service and `authd` ([#175](https://github.com/dembaca/ai-agent-bus/pull/175)),
   in `services/auth`, package `internal/envname`; the names of
-  [their table](#the-login-service-and-authd-44).
-- Built: the MCP server (`mcp/src/mattermost_ai_agent_bus/config.py`), the hooks,
+  [their table](#the-login-service-and-authd-48);
+- the MCP server (`mcp/src/mattermost_ai_agent_bus/config.py`), the hooks,
   the shell scripts (`bin/mm-agent-lib.sh`), the host installer and the `Needs:`
-  grammar ([#180](https://github.com/dembaca/ai-agent-bus/pull/180)).
-- Built: the central bridge ([#176](https://github.com/dembaca/ai-agent-bus/pull/176)),
-  in `services/bridge`, `internal/config/env.go` (the removal release's
-  refusal is the constant `oldNamesRemoved` there); the names of
-  [its table](#the-bridge-19).
-- Built: the OpenCode and pi plugins ([#181](https://github.com/dembaca/ai-agent-bus/pull/181)),
-  `envFirst`/`fileFirst` in both files; they read the new names with the old ones
-  as a fallback and hand the server they start both spellings of
-  `CB_WORKSPACE` and `CB_CHANNEL_PUSH`. A conflict there is reported once and the
-  plugin behaves as without a bus, so the turn hooks stop; the server it started
-  is not reached, and a server of its own refuses the start.
-- Built: the console ([#188](https://github.com/dembaca/ai-agent-bus/pull/188)),
-  `given()` in `console/server/src/console_server/config.py`; the names of
+  grammar ([#180](https://github.com/dembaca/ai-agent-bus/pull/180));
+- the central bridge ([#176](https://github.com/dembaca/ai-agent-bus/pull/176)),
+  in `services/bridge`, `internal/config/env.go`; the names of
+  [its table](#the-bridge-33);
+- the OpenCode and pi plugins ([#181](https://github.com/dembaca/ai-agent-bus/pull/181)),
+  `envFirst`/`fileFirst` in both files;
+- the console ([#188](https://github.com/dembaca/ai-agent-bus/pull/188)),
+  `console/server/src/console_server/config.py`; the names of
   [its table](#the-console-20).
+
+The removal, in 0.106.0, by component (what each one shows:
+[After the fallbacks go](#after-the-fallbacks-go-refuse-never-ignore)):
+
+- the MCP server: `lookup` and `check` in `config.py`, the refusal
+  `EnvRefused` (a subclass of `EnvConflict`) with its text from `refusal()`
+  and the release in `REMOVED_IN`;
+- the shell scripts and hooks: `mm_env` in `bin/mm-agent-lib.sh`, whose
+  `CB_ENV_NAMES` now also lists the settings only the MCP server reads, so the
+  session-start hooks find an old one of those too;
+- the login service and `authd`: `internal/envname`;
+- the bridge: `internal/config/env.go` (`Env.Get`; the constant
+  `oldNamesRemoved` that held the refusal in waiting is gone);
+- the console: `_old_names()` in `console/server/src/console_server/config.py`
+  (the old names are the keys of `RENAMED`), and `console/web/vite.config.ts`
+  for `VITE_CONSOLE_API`;
+- the OpenCode and pi plugins: `envFirst` and `EnvRefused` in both files.
 
 ## The rules
 
@@ -57,41 +75,56 @@ below; until then it reads the old names, and the old names in the
 
 ### The reading rule
 
-Each component reads its variables like this from 0.103.0 on:
+Each component reads its variables like this:
 
-1. It reads the new name first.
-2. If the new name is unset, it reads the old name. If the old name is set,
-   it logs one deprecation warning per process. The warning names the new
-   name.
-3. If both names are set to different values, the component refuses to
-   start and names both (never a secret's value).
-4. The fallbacks go in 0.106.0, the cutover release (the owner's decision of
-   2026-11-28, which moved them from 0.105.0; 0.104.0 and 0.105.0 still read the
-   old names), called *the removal release* below. What happens to an old name from then on says
+1. It reads the new name, and only the new name.
+2. An old name set without its new name refuses the start and names both
+   (never a value), since 0.106.0; see
    [After the fallbacks go](#after-the-fallbacks-go-refuse-never-ignore).
+   From 0.103.0 to 0.105.0 the old name was read instead, with one
+   deprecation warning per process that named the new name.
+3. If both names are set to different values, the component refuses to
+   start and names both (never a secret's value). Both set to the same
+   value pass, with one warning per process that the old name can go.
+4. The fallbacks went in 0.106.0, the cutover release (the owner's decision of
+   2026-11-28, which moved them from 0.105.0; 0.104.0 and 0.105.0 still read the
+   old names), called *the removal release* below.
 
-A shell script that cannot log a warning (a hook that must stay quiet) writes
-it to its log file instead. Two cases log no warning, since no person set the
-old name there: a value the bus writes for itself (marked *internal* below),
-and every name inside a keyless sandbox, that is with `CB_BUS_MCP_ENDPOINT`
-or `MM_BUS_MCP_ENDPOINT` set: an old host session hook wrote the settings
-there, an older one under the old names only (the server names those hooks
-in one line, RT-6.18 step 15). Rule 3 holds in both.
+A shell script that cannot log a warning (a hook that must stay quiet,
+`CB_ENV_QUIET=1`) writes it to `env-names.log` in its state directory
+instead; a refusal goes into `CB_ENV_ERR`, and the hook decides what to show
+(see below). Two cases differ, since no person set the old name there:
+
+- A value the bus writes for itself (marked *internal* below) is still read
+  under its old name alone, without a word, and never refused: an older
+  writer of the bus may hand it over that way
+  ([Values the bus writes for itself](#values-the-bus-writes-for-itself)).
+- Inside a keyless sandbox, that is with `CB_BUS_MCP_ENDPOINT` or
+  `MM_BUS_MCP_ENDPOINT` set, an old corral host session hook wrote the
+  settings (the server names those hooks in one line, RT-6.18 step 15). A
+  hook of 0.103.0 to 0.105.0 writes both names, equal: no warning. A hook
+  before 0.103.0 wrote the old names only: they are refused as anywhere, and
+  for a name the hook writes the refusal says where it came from.
+
+Rule 3 holds in both: names that differ refuse.
 
 What counts as set:
 
 - **Empty counts as set.** A name that is in the environment with an empty
-  value is set: an empty new name never falls back to the old name, and an
-  empty value next to a non-empty one is a disagreement (rule 3). Two
+  value is set: an empty new name is set, an empty old name alone is
+  refused, and an empty value next to a non-empty one is a disagreement
+  (rule 3). Two
   settings give "empty" a meaning of its own, so anything else would turn
   them around: `MM_STATS_CHANNEL=""` switches the statistics off (`stats.py`,
   function `channel`).
 - **An unexpanded placeholder: unset in the MCP server and the hooks, a
   refusal in the Go services and the console.** A value that is exactly
-  `${NAME}` is a plugin manifest's placeholder that was not expanded. The MCP server and
-  the hooks start from a manifest, so there it counts as unset, as `env()` in
-  `mcp/src/mattermost_ai_agent_bus/config.py` does today; every fallback
-  reader there uses that one helper, or its twin in the hooks. A service
+  `${NAME}` is a plugin manifest's placeholder that was not expanded. The MCP server,
+  the hooks and the OpenCode and pi plugins start from a manifest, so there it counts
+  as unset, as `env()` in `mcp/src/mattermost_ai_agent_bus/config.py` does; every
+  reader there uses that one helper, or its twin in the hooks and the plugins. An
+  old name next to a placeholder in its new name is therefore an old name alone,
+  and refused. A service
   without a plugin manifest — the Go services under `services/` and the
   console — therefore has only a deployment mistake there: read as unset, it
   would silently drop the setting, a pinned CA file for one, and the system
@@ -103,7 +136,9 @@ What counts as set:
   (`CB_MM_CHAT_URL`, `MM_CHAT_URL`, `MATTERMOST_URL` and `CB_MM_BOT_TOKEN`,
   `MM_BOT_TOKEN`, `MATTERMOST_TOKEN`). Every one of the three that is set
   must have the same value, or the component refuses to start and names the
-  names that differ. The new name wins only when they agree.
+  names that differ. Since 0.106.0 only the new name is read: an old one set
+  without it refuses, and the refusal names the first old name that is set
+  (`MM_CHAT_URL` before `MATTERMOST_URL`).
 
 ### Unknown names are warned about
 
@@ -125,11 +160,67 @@ An old name that is simply no longer read fails open: an operator who did
 not migrate loses the setting without a word, and for some settings that
 switches a protection off. So from the removal release on, and for at least
 one release after it, a component that finds an old name set **without** its
-new name refuses to start and names both. A hook refuses the session in the
-same way: the session-start hook does not start the bus for that session and
-says why in its reason text, so the agent and its human see it. With both
-names set, rule 3 of the reading rule still holds: different values refuse,
-equal values pass with a warning that the old name can go.
+new name (empty counts as set) refuses to start and names both, never a
+value:
+
+    <OLD> is no longer read since 0.106.0; set <NEW> instead
+
+With both names set, rule 3 of the reading rule still holds: different
+values refuse, equal values pass with one warning per process that the old
+name can go. The names of
+[Goes with the registrar](#goes-with-the-registrar-10) are not touched.
+
+Where each component shows it (built in 0.106.0):
+
+- **The MCP server** does not start: the message goes to stderr, prefixed
+  `ai-agent-bus:`, and `config.check()` puts every refused setting into one
+  message, separated by `;`.
+- **The shell scripts** (`mm_env` in `bin/mm-agent-lib.sh`) put the text into
+  `CB_ENV_ERR` and return 2; a script that sources the library without
+  `CB_ENV_DEFER=1` writes `refused: <reason>` and exits 2.
+- **The plugin's SessionStart hook** (`hooks/session-start-link.sh`), in a corral
+  sandbox as anywhere,
+  shows, as `systemMessage` and as `additionalContext`:
+  `The AI agent bus is off in this session: <reason>. Its MCP server refuses to start until the setting is fixed; tell your human.`
+  The other hooks stay silent: the session has no bus.
+- **The login service and `authd`** refuse the start, also with the callout
+  off, with exit code 2 and the message in their JSON log; `authd`'s
+  directory commands exit 2 with the message on stderr before any request.
+  Several old names set alone give one line each; an old name equal to its new
+  one, one warning.
+- **The bridge** stops at its start (`bridge: stopped`, exit code 1, the
+  message in its JSON log).
+- **The console server** refuses its start (`ConfigError`); a placeholder in a
+  new name refuses as before. Its build refuses `VITE_CONSOLE_API` set alone
+  or to a value other than `VITE_CB_CONSOLE_API`, and warns when the two are
+  equal; the app reads `VITE_CB_CONSOLE_API` only.
+- **The OpenCode and pi plugins**: `MM_AGENT_BUS_ROOT` set alone starts no
+  server and gives no bus, and the reason is printed once. In an OpenCode
+  user's `environment` for the server, `MM_WORKSPACE` or `MM_CHANNEL_PUSH`
+  set alone or to a value other than its new name is reported once and no
+  server is added.
+
+Two exceptions, both values the bus wrote and no person set:
+
+- **Internal values** (marked *internal* in the tables, `config.INTERNAL` and
+  `CB_ENV_INTERNAL`) are still read under their old name alone, quietly and
+  never refused; names that differ still refuse. Among them are
+  `MM_BUS_ENDPOINT` and `MM_BUS_KEY`, which the plugins read, and
+  `MM_BUS_MCP_ENDPOINT`, which an old corral host hook sets.
+- **Files the bus wrote** are read as before: either spelling, the last line
+  winning (`config.value`, `mm_kv`, `mm_load_env_file`); see
+  [Values the bus writes for itself](#values-the-bus-writes-for-itself).
+
+Nothing deletes the corral hooks a host installed (`adapters/corral.md`), so on
+a host whose hooks predate 0.103.0 they still write the old names alone into
+the sandbox: that session gets no bus, and the refusal names both. For a
+setting those hooks wrote there (the chat, bot, team, channel, kind, push,
+stats channel and human settings: `config.HOOK_WRITTEN`, `CB_ENV_HOOK_WRITTEN`
+in the shell; the hooks are deleted, so the set is pinned as it was and a test
+holds both to one list) in a keyless sandbox, the refusal ends with
+`(an old corral host hook wrote it here, from a release before 0.103.0: remove the mm-bus entries under preStart and postEnd in ~/.config/corral/config.yml)`;
+any other old name there (one an env grant passes in) gets the plain refusal.
+Equal names there pass without a warning.
 
 These settings weaken a protection when an old name is ignored; they are the
 reason for the rule and its tests name each of them:
@@ -163,29 +254,32 @@ Some code does not read one name but keeps a list of them: what may pass to
 a child process, what must never pass, what is unset or removed after use.
 A list that knows only one spelling either lets the other one through (a
 deny or unset list) or drops it (an allow or pass list). So in 0.103.0
-**every such list carries both the old and the new name**, and a pattern
+**every such list carried both the old and the new name**, and a pattern
 that matches `MM_` names also matches `CB_` names. In the removal release
-the old names leave the allow and pass lists, but stay in the deny and
-unset lists for as long as the refusal above lasts: a deny entry too many
-costs nothing.
+the old names leave the pass lists (the `mm_registrar_release` pass list), but
+stay in the deny and unset lists for as long as the refusal above lasts: a
+deny entry too many costs nothing. The old-to-new maps themselves
+(`config.RENAMED` in the MCP server, `CB_ENV_NAMES` in the shell, `RENAMED`
+in the console, the tables in `internal/envname` and in the bridge's
+`internal/config`) stay as the lists of the refused names.
 
 A list that is only read through the reading rule (`config.env` in the MCP
-server) is the exception: the reading rule finds the old name, so the list
-names the new name only. Those are `TRUSTED_VARS`, `SANDBOX_MARKERS` and
-`WORKSPACE_VARS` below.
+server) names the new name only: the reading rule finds, and refuses, the
+old name. Those are `TRUSTED_VARS`, `SANDBOX_MARKERS` and `WORKSPACE_VARS`
+below.
 
-The lists today, by the symbol or line that holds them:
+The lists, by the symbol or line that holds them:
 
 | List | Where | What it does |
 |---|---|---|
-| `mm_registrar_release` pass list | `bin/mm-agent-lib.sh`, function `mm_registrar_release` | `MM_REGISTRAR_KEYS`, `MM_REGISTER_URL`, `CB_MM_CHAT_URL`, `MM_CHAT_URL` for the release record check |
-| `CB_ENV_NAMES` | `bin/mm-agent-lib.sh` | every setting the scripts and hooks read, each new name with its old ones; a test holds it to `RENAMED` in `config.py` |
-| `mm_load_env_file` | `bin/mm-agent-lib.sh` | the session file keys a script takes into its environment |
+| `mm_registrar_release` pass list | `bin/mm-agent-lib.sh`, function `mm_registrar_release` | `MM_REGISTRAR_KEYS`, `MM_REGISTER_URL`, `CB_MM_CHAT_URL` for the release record check (new names only since 0.106.0) |
+| `CB_ENV_NAMES` | `bin/mm-agent-lib.sh` | every setting the scripts and hooks read, each new name with its old ones, and since 0.106.0 also the settings only the MCP server reads, so the shell refuses their old names too; a test holds it to `RENAMED` in `config.py` |
+| `mm_load_env_file` | `bin/mm-agent-lib.sh` | the session file keys a script takes into its environment: either spelling read, exported under the new name only since 0.106.0 (`mm_env_set` unsets the old ones) |
 | `TRUSTED_VARS` | `mcp/src/mattermost_ai_agent_bus/owners.py` | the trust settings; read through the reading rule, new names only |
 | `SANDBOX_MARKERS` | `mcp/src/mattermost_ai_agent_bus/sandbox.py` | the names that say "inside a sandbox"; read through the reading rule, new names only |
 | `WORKSPACE_VARS` | `mcp/src/mattermost_ai_agent_bus/session_file.py` | where the workspace comes from; read through the reading rule, new names only |
 | the test rig's filter | `testrig/src/bus_testrig/bus.py`, function `_clean_env` | drops every inherited `CB_`, `MM_` and `MATTERMOST_` name |
-| the plugins' server environment | `opencode/plugin/mattermost-agent-bus.ts`, function `addMcp`; `pi/mattermost-agent-bus.ts`, function `mcpConfig` | what the plugins hand the MCP server they start: both spellings of `CB_WORKSPACE` and `CB_CHANNEL_PUSH` |
+| the plugins' server environment | `opencode/plugin/mattermost-agent-bus.ts`, function `addMcp`; `pi/mattermost-agent-bus.ts`, function `mcpConfig` | what the plugins hand the MCP server they start: `CB_WORKSPACE` and `CB_CHANNEL_PUSH`, new names only since 0.106.0 |
 
 The registrar's names (`MM_REG_SECRET`, `MM_REG_SECRET_GOPASS`,
 `MM_REG_BOT_NAME` and the others of
@@ -196,10 +290,11 @@ their entries in these lists stay as they are and get no new spelling.
 
 Values the bus sets for its own children or writes into its own files
 (marked *internal* in the tables, and the keys in
-[the session files](#keys-in-the-session-files-9)) are written under **both**
-names in 0.103.0, so a reader of the old version still finds them, and every
-reader accepts either name. In the environment the new name comes first
-(the reading rule). In a file the bus wrote, the last line of either
+[the session files](#keys-in-the-session-files-18)) are written under **both**
+names from 0.103.0 on, so a reader of the old version still finds them, and every
+reader accepts either name. In the environment the new name is read, and an
+internal value under its old name alone is still taken, quietly (the reading
+rule's exception). In a file the bus wrote, the last line of either
 spelling wins and keys that differ never refuse: a downgraded writer
 appends its old key after the new one, and the later line is the true one
 (`config.value` in the MCP server, `mm_kv` and `mm_load_env_file` in
@@ -213,20 +308,27 @@ session file lives up to a day. This holds for:
   (`MM_BUS_ENDPOINT`, `MM_BUS_KEY`, `MM_BUS_PID`, `MM_BOT_USER_ID`,
   `MM_BUS_CLIENT`): an old `bin/mm-agent-sweep.sh:271` must still find
   `MM_BUS_PID`, the OpenCode and pi plugins take `CB_BUS_ENDPOINT`/`CB_BUS_KEY`
-  or their old spellings from them, the last line of either winning;
-- the start line the session-start hook hands the host process, and
-  `ENV_JSON`, the sandbox's environment;
-- the variables set for children (`MM_BUS_ENDPOINT`, `MM_BUS_KEY`,
-  `MM_BUS_MCP_ENDPOINT`, `MM_BUS_UNAVAILABLE`, `MM_BUS_KEPT_SID`,
-  `MM_BUS_DEADLINE`, `MM_BUS_UPLOAD`, `MM_REL_GIT_DIR`, `MM_REL_TMP`), and
-  the server entry the OpenCode plugin writes into OpenCode's configuration
-  (its `environment`, which carries `CB_WORKSPACE` and `MM_WORKSPACE`).
+  or their old spellings from them, the last line of either winning.
 
 Writing both names doubles every secret that travels this way, so the
-[lists of names](#lists-of-names) must hold both before the writers do. In
-the removal release the writers write the new name only; the readers of
-these internal values still accept the old one in that release, since a
-value the bus wrote itself is no setting a person could lose.
+[lists of names](#lists-of-names) had to hold both before the writers did.
+
+**In the removal release the writers above still write both names**: an
+older sweep or kept session file may meet one of
+0.106.0 during an update. They go to the new name only in a later release.
+What the bus hands a process of its own version is new names only since
+0.106.0, since such a reader no longer reads the old ones:
+
+- the variables set for children (`config.put` in the MCP server,
+  `mm_env_set` and `mm_emit_session_exports` in `bin/mm-agent-lib.sh`; they
+  unset the old names, so none inherited is left to disagree; the export
+  lines start with an `unset` of the old names);
+- the server entry the OpenCode and pi plugins write (OpenCode's
+  `environment`: `CB_WORKSPACE` and `CB_CHANNEL_PUSH`).
+
+The readers of the internal values still accept the old name alone in that
+release, since a value the bus wrote itself is no setting a person could
+lose.
 
 ### Collision check
 
@@ -407,7 +509,7 @@ name with `MM_` for `CB_`):
 - kept: `BUS_KEY` (a shell local in the session-start hook, the bus's key passed
   from fd; it reaches the server as `CB_BUS_KEY`);
 - new with the rename, the reading rule's own state in `bin/mm-agent-lib.sh`:
-  `CB_ENV_DEFER`, `CB_ENV_ERR`, `CB_ENV_INTERNAL`, `CB_ENV_NAMES`,
+  `CB_ENV_DEFER`, `CB_ENV_ERR`, `CB_ENV_HOOK_WRITTEN`, `CB_ENV_INTERNAL`, `CB_ENV_NAMES`,
   `CB_ENV_QUIET`, `CB_ENV_WARNED`;
 - not renamed, they go with the registrar: `MM_UNREG_HTTP`,
   `MM_UNREG_TOKEN_HTTP`, `MM_UNREG_WHY` (unregistering a bot) and
@@ -552,7 +654,7 @@ have no `MM` in their names; the rename gives them one, as the rule says:
 | `CONSOLE_STATS_SUBJECT` | `CB_CONSOLE_STATS_SUBJECT` | no | same | |
 | `CONSOLE_TOKEN_ALGS` | `CB_CONSOLE_TOKEN_ALGS` | no | same | |
 | `CONSOLE_WEB_DIR` | `CB_CONSOLE_WEB_DIR` | no | same, `app.py`; `console/server/Dockerfile` | |
-| `VITE_CONSOLE_API` | `VITE_CB_CONSOLE_API` | no | `console/web/src/main.tsx`, `console/web/src/api/http.ts`, `console/web/vite.config.ts`; `console/server/Dockerfile` | build time only; Vite passes only `VITE_` names to the page, so `VITE_` stays in front; the new name first, else the old one (no warning: a build has no process to warn in); two differing values refuse the build |
+| `VITE_CONSOLE_API` | `VITE_CB_CONSOLE_API` | no | `console/web/src/main.tsx`, `console/web/src/api/http.ts`, `console/web/vite.config.ts`; `console/server/Dockerfile` | build time only; Vite passes only `VITE_` names to the page, so `VITE_` stays in front; since 0.106.0 the app reads the new name only, and `vite.config.ts` refuses the build when the old name is set alone or to a different value, and warns when both are equal (0.103.0 to 0.105.0: the new name first, else the old one) |
 ### The OpenCode plugin (6)
 
 Read in `opencode/plugin/mattermost-agent-bus.ts`, or handed by it to the MCP
@@ -560,12 +662,12 @@ server it starts.
 
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
-| `MM_AGENT_BUS_ROOT` | `CB_AGENT_BUS_ROOT` | no | `opencode/plugin/mattermost-agent-bus.ts` | the bus checkout; also in the Claude Code and Cursor adapter docs |
-| `MM_BUS_ENDPOINT` | `CB_BUS_ENDPOINT` | no | same | internal |
-| `MM_BUS_KEY` | `CB_BUS_KEY` | no | same | internal |
-| `MM_BUS_MCP_ENDPOINT` | `CB_BUS_MCP_ENDPOINT` | no | same | internal |
-| `MM_CHANNEL_PUSH` | `CB_CHANNEL_PUSH` | no | same | handed to the server |
-| `MM_WORKSPACE` | `CB_WORKSPACE` | no | same | handed to the server |
+| `MM_AGENT_BUS_ROOT` | `CB_AGENT_BUS_ROOT` | no | `opencode/plugin/mattermost-agent-bus.ts` | the bus checkout; also in the Claude Code and Cursor adapter docs and in `skills/ai-agent-bus/SKILL.md` (under its new name since 0.106.0); set alone since 0.106.0: no server, no bus, the reason printed once |
+| `MM_BUS_ENDPOINT` | `CB_BUS_ENDPOINT` | no | same | internal: the old name alone still read |
+| `MM_BUS_KEY` | `CB_BUS_KEY` | no | same | internal: the old name alone still read |
+| `MM_BUS_MCP_ENDPOINT` | `CB_BUS_MCP_ENDPOINT` | no | same | internal: the old name alone still read |
+| `MM_CHANNEL_PUSH` | `CB_CHANNEL_PUSH` | no | same | handed to the server, under the new name only since 0.106.0; in a user's `environment` the old name alone or differing: reported, no server |
+| `MM_WORKSPACE` | `CB_WORKSPACE` | no | same | handed to the server, under the new name only since 0.106.0; in a user's `environment` the old name alone or differing: reported, no server |
 
 ### The pi extension (6)
 
@@ -574,12 +676,12 @@ starts.
 
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
-| `MM_AGENT_BUS_ROOT` | `CB_AGENT_BUS_ROOT` | no | `pi/mattermost-agent-bus.ts` | |
-| `MM_BUS_ENDPOINT` | `CB_BUS_ENDPOINT` | no | same | internal |
-| `MM_BUS_KEY` | `CB_BUS_KEY` | no | same | internal |
-| `MM_BUS_MCP_ENDPOINT` | `CB_BUS_MCP_ENDPOINT` | no | same | internal |
-| `MM_CHANNEL_PUSH` | `CB_CHANNEL_PUSH` | no | same | handed to the server |
-| `MM_WORKSPACE` | `CB_WORKSPACE` | no | same | handed to the server |
+| `MM_AGENT_BUS_ROOT` | `CB_AGENT_BUS_ROOT` | no | `pi/mattermost-agent-bus.ts` | set alone since 0.106.0: no server, no bus, the reason printed once |
+| `MM_BUS_ENDPOINT` | `CB_BUS_ENDPOINT` | no | same | internal: the old name alone still read |
+| `MM_BUS_KEY` | `CB_BUS_KEY` | no | same | internal: the old name alone still read |
+| `MM_BUS_MCP_ENDPOINT` | `CB_BUS_MCP_ENDPOINT` | no | same | internal: the old name alone still read |
+| `MM_CHANNEL_PUSH` | `CB_CHANNEL_PUSH` | no | same | handed to the server, under the new name only since 0.106.0 |
+| `MM_WORKSPACE` | `CB_WORKSPACE` | no | same | handed to the server, under the new name only since 0.106.0 |
 
 ### Tests and CI (6)
 

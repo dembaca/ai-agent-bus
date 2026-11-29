@@ -52,12 +52,12 @@ def _handler(user=None, bot=None):
 async def test_session_start_warns_about_a_short_profile(monkeypatch):
     """Step 1: the registration carries the whole list; the bot reads its profile
     back from its user object and the result says what is missing."""
-    monkeypatch.delenv("MM_RESPONSIBLE_HUMAN", raising=False)
-    monkeypatch.setenv("MM_TRUSTED_HUMANS", ",".join(NAMES))
+    monkeypatch.delenv("CB_RESPONSIBLE_HUMAN", raising=False)
+    monkeypatch.setenv("CB_TRUSTED_HUMANS", ",".join(NAMES))
     c = _client(_handler(user={"bot_description": _desc(*NAMES[:10])}))
     await c.session_start("proj")
     assert "lacks 2 of 12" in c.profile_warning and "user10, user11" in c.profile_warning
-    monkeypatch.setenv("MM_TRUSTED_HUMANS", "user0,user1")
+    monkeypatch.setenv("CB_TRUSTED_HUMANS", "user0,user1")
     await c.session_end("proj")
     await c.session_start("proj")
     assert c.profile_warning == ""
@@ -65,7 +65,7 @@ async def test_session_start_warns_about_a_short_profile(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_the_bots_endpoint_is_the_second_try(monkeypatch):
-    monkeypatch.setenv("MM_TRUSTED_HUMANS", "user0,user1")
+    monkeypatch.setenv("CB_TRUSTED_HUMANS", "user0,user1")
     c = _client(_handler(user={"id": "uid90000000000000000000000"}, bot={"description": _desc("user0")}))
     await c.session_start("proj")
     assert "lacks 1 of 2" in c.profile_warning and "user1" in c.profile_warning
@@ -73,7 +73,7 @@ async def test_the_bots_endpoint_is_the_second_try(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_an_unreadable_profile_gives_no_warning(monkeypatch, caplog):
-    monkeypatch.setenv("MM_TRUSTED_HUMANS", ",".join(NAMES))
+    monkeypatch.setenv("CB_TRUSTED_HUMANS", ",".join(NAMES))
     c = _client(_handler())
     with caplog.at_level("INFO"):
         await c.session_start("proj")
@@ -110,7 +110,7 @@ def test_a_cut_list_with_no_name_written():
 async def test_session_start_warns_about_an_unbound_bot(monkeypatch):
     """RT-6.16 step 1: registered with the shared secret, the bot is unbound;
     the result says so, trusted names or not."""
-    monkeypatch.delenv("MM_TRUSTED_HUMANS", raising=False)
+    monkeypatch.delenv("CB_TRUSTED_HUMANS", raising=False)
     c = _client(_handler(user={"bot_description": BARE}))
     await c.session_start("proj")
     assert "@agent-x is unbound" in c.profile_warning and "enrollment token" in c.profile_warning
@@ -183,9 +183,9 @@ async def test_session_start_warns_when_the_own_bot_has_another_owner(monkeypatc
     """RT-6.16 step 1, ADR-003: the own bot's owner (agent_owner: native owner,
     else `for @`) differs from MM_RESPONSIBLE_HUMAN: a warning in the result
     and the log, nothing else."""
-    monkeypatch.delenv("MM_TRUSTED_HUMANS", raising=False)
-    monkeypatch.delenv("MM_OWNER", raising=False)
-    monkeypatch.setenv("MM_RESPONSIBLE_HUMAN", responsible)
+    monkeypatch.delenv("CB_TRUSTED_HUMANS", raising=False)
+    monkeypatch.delenv("CB_OWNER", raising=False)
+    monkeypatch.setenv("CB_RESPONSIBLE_HUMAN", responsible)
     c = _client(_handler(user={"bot_description": "for @alice · via agent-registrar"}))
     with caplog.at_level("WARNING"):
         await c.session_start("proj")

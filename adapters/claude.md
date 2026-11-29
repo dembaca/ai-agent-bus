@@ -20,7 +20,7 @@ no absolute paths, no symlinks:
 mkdir -p ~/.claude/skills
 ln -sfn /path/to/ai-agent-bus/skills/ai-agent-bus \
   ~/.claude/skills/ai-agent-bus
-export MM_AGENT_BUS_ROOT="/path/to/ai-agent-bus"
+export CB_AGENT_BUS_ROOT="/path/to/ai-agent-bus"
 ```
 
 Link the whole skill directory, not only `SKILL.md`: the skill points to files next
@@ -60,9 +60,10 @@ export CB_MM_PROJECT_CHANNEL=proj-foo  # optional, must already exist
 
 The bus's own variables carry the `CB_` prefix since 0.103.0; the registrar's
 (`MM_REG_SECRET`, `MM_REGISTER_URL`, `MM_REGISTRAR_KEYS`, …) keep theirs. An old name
-([docs/env-names.md](../docs/env-names.md) maps them) still works in 0.103.0 with a
-deprecation warning; old and new name set to different values refuse the start; the
-release that removes the fallbacks refuses an old name set alone.
+([docs/env-names.md](../docs/env-names.md) maps them) is no longer read since 0.106.0:
+set without its new name it refuses the MCP server's start, and the plugin's
+SessionStart hook says the bus is off in this session and why
+([details](../docs/env-names.md#after-the-fallbacks-go-refuse-never-ignore)).
 
 A secret in Claude Code's environment is in the agent's shell as well (as before
 0.40.0). To keep it in the MCP server alone, add the server by hand instead of the

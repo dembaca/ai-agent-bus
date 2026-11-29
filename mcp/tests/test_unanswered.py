@@ -134,7 +134,7 @@ def test_due_until_the_caller_reminds():
 
 @pytest.fixture
 def client(monkeypatch):
-    monkeypatch.setenv("MM_BOT_USER_ID", UID)
+    monkeypatch.setenv("CB_MM_BOT_USER_ID", UID)
     c = MattermostAdapter(base_url="https://mm.example", token="tok", project_channel_name="proj")
     posts = iter(range(1, 99))
 

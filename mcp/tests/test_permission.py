@@ -106,10 +106,10 @@ def test_a_preview_cut_inside_its_structure_shows_no_content():
 
 def test_relay_only_with_someone_to_answer(monkeypatch):
     """RT-6.13 step 1: on by default — off only without a trusted human."""
-    for v in ("MM_TRUSTED_HUMAN_USER_IDS", "MM_TRUSTED_HUMANS", "MM_OWNER_USER_ID", "MM_OWNER"):
+    for v in ("CB_MM_TRUSTED_HUMAN_USER_IDS", "CB_TRUSTED_HUMANS", "CB_MM_OWNER_USER_ID", "CB_OWNER"):
         monkeypatch.delenv(v, raising=False)
     assert not permission.relayed()
-    monkeypatch.setenv("MM_TRUSTED_HUMANS", "dembaca")
+    monkeypatch.setenv("CB_TRUSTED_HUMANS", "dembaca")
     assert permission.relayed()
 
 
@@ -193,7 +193,7 @@ class _Conn:
 
 @pytest.fixture
 def relay(monkeypatch):
-    monkeypatch.delenv("MM_RESPONSIBLE_HUMAN", raising=False)
+    monkeypatch.delenv("CB_RESPONSIBLE_HUMAN", raising=False)
     c = _Client()
     monkeypatch.setattr(server, "_get_client", lambda: c)
     monkeypatch.setattr(server, "_relay", permission.Relay())
@@ -231,7 +231,7 @@ async def test_no_trusted_responsible_human_keeps_the_terminal(relay, monkeypatc
     """RT-6.13 error handling: only a trusted human's verdict counts, so a
     responsible human who is not trusted gets nothing."""
     c, _ = relay
-    monkeypatch.setenv("MM_RESPONSIBLE_HUMAN", "someone-else")
+    monkeypatch.setenv("CB_RESPONSIBLE_HUMAN", "someone-else")
     await server._permission_request(REQUEST)
     assert c.posted == [] and server._relay.pending == {}
 
@@ -417,7 +417,7 @@ SECRET_REQUEST = REQUEST | {
 
 @pytest.fixture
 def logged(relay, monkeypatch):
-    monkeypatch.setenv("MM_BOT_USER_ID", BOT)
+    monkeypatch.setenv("CB_MM_BOT_USER_ID", BOT)
     return relay
 
 
@@ -443,9 +443,9 @@ async def test_each_step_of_the_relay_writes_one_line(logged, monkeypatch):
     assert await hookapi.presence(c, {}, {"state": "idle"}) == (200, {"ok": True})
     assert await server._push_intercept(_item("no fghij"))  # closed: not open any more
 
-    monkeypatch.setenv("MM_RESPONSIBLE_HUMAN", "someone-else")
+    monkeypatch.setenv("CB_RESPONSIBLE_HUMAN", "someone-else")
     await server._permission_request(REQUEST | {"request_id": "klmno"})
-    monkeypatch.delenv("MM_RESPONSIBLE_HUMAN")
+    monkeypatch.delenv("CB_RESPONSIBLE_HUMAN")
 
     async def failing(*args, **kwargs):
         raise ConnectionError("bus down")
@@ -532,7 +532,7 @@ async def test_a_log_that_cannot_be_written_does_not_break_the_relay(logged, mon
 
 def test_no_bot_no_log(monkeypatch):
     """RT-6.13 step 6: without a bot id there is no file to name."""
-    monkeypatch.delenv("MM_BOT_USER_ID", raising=False)
+    monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
     monkeypatch.setattr("mattermost_ai_agent_bus.stats._uid", "")
     assert permission.log_path() is None
     permission.note("request received", "abcde", "Bash")  # nothing to write, nothing raised

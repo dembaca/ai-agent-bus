@@ -136,8 +136,8 @@ def test_poll_prints_new_posts_oldest_first(mm, run):
     assert {"user_id", "root_id", "create_at", "intent", "fyi", "gated"} <= set(lines[0])
     # The server names the channel it reads: the work channel when none is given.
     assert "polling channel=agents since_ms=1000" in r.stderr
-    assert "polling channel=proj-x " in run(POLL, "--once", MM_PROJECT_CHANNEL="proj-x").stderr
-    r = run(POLL, "--once", "--channel", "proj-x", MM_PROJECT_CHANNEL="proj-x")
+    assert "polling channel=proj-x " in run(POLL, "--once", CB_MM_PROJECT_CHANNEL="proj-x").stderr
+    r = run(POLL, "--once", "--channel", "proj-x", CB_MM_PROJECT_CHANNEL="proj-x")
     assert r.code == 0 and "polling channel=proj-x " in r.stderr
     r = run(POLL, "--once", "--channel", "o" * 26)  # a DM, say: not a channel the bus watches
     assert r.code == 1 and "HTTP 403" in r.stderr
@@ -169,7 +169,7 @@ def test_no_token_in_any_shell_clients_env_or_argv(mm, run, tmp_path):
         assert run(script, *args, PATH=path, bus="file").code == 0
     seen = log.read_text()
     assert "/v1/post" in seen and "/v1/posts" in seen and "/v1/presence" in seen
-    assert "bot-token-for-tests" not in seen and "MM_BOT_TOKEN" not in seen
+    assert "bot-token-for-tests" not in seen and "CB_MM_BOT_TOKEN" not in seen
     assert "Bearer" not in "\n".join(x for x in seen.splitlines() if x.startswith("ARGV"))
 
 
@@ -180,8 +180,8 @@ def server(mm, state: Path, cwd: Path, **env):
     """A session's MCP server (its hook API, with the endpoint file) started
     with this environment and working directory; yields the HookAPI."""
     run_env = {"PATH": os.environ["PATH"], "HOME": str(state.parent), "XDG_STATE_HOME": str(state),
-               "MM_CHAT_URL": mm.url, "MM_BOT_TOKEN": "bot-token-for-tests",
-               "MM_TEAM_ID": TEAM, "MM_CHANNEL_ID": CHANNEL, **env}
+               "CB_MM_CHAT_URL": mm.url, "CB_MM_BOT_TOKEN": "bot-token-for-tests",
+               "CB_MM_TEAM_ID": TEAM, "CB_MM_CHANNEL_ID": CHANNEL, **env}
     saved, here = dict(os.environ), os.getcwd()
     os.environ.clear()
     os.environ.update(run_env)
@@ -251,7 +251,7 @@ def test_cursor_names_the_workspace(mm, ws):
     ${workspaceFolder}; hooks name it in CURSOR_PROJECT_DIR, the shell runs
     in it."""
     state = ws / "state"
-    with server(mm, state, ws / "plugin" / "mcp", MM_WORKSPACE=str(ws / "one")) as a:
+    with server(mm, state, ws / "plugin" / "mcp", CB_WORKSPACE=str(ws / "one")) as a:
         assert found(state, ws / "plugin", CURSOR_PROJECT_DIR=str(ws / "one")) == a.endpoint
         assert found(state, ws / "one" / "src") == a.endpoint
         assert found(state, ws / "one", CURSOR_PROJECT_DIR=str(ws / "two")) == ""
@@ -277,7 +277,7 @@ def test_two_workspaces_never_cross(mm, ws):
     """RT-6.17 step 2: each shell reaches its own workspace's server only."""
     state = ws / "state"
     with server(mm, state, ws / "one") as a, server(mm, state, ws / "plugin",
-                                                   MM_WORKSPACE=str(ws / "two")) as b:
+                                                   CB_WORKSPACE=str(ws / "two")) as b:
         assert a.endpoint != b.endpoint
         assert found(state, ws / "one" / "src") == a.endpoint
         assert found(state, ws / "two") == b.endpoint
@@ -342,7 +342,7 @@ def test_a_symlinked_workspace(mm, ws):
     of the workspace each one is given."""
     state, link = ws / "state", ws / "link"
     link.symlink_to(ws / "one", target_is_directory=True)
-    with server(mm, state, ws / "plugin" / "mcp", MM_WORKSPACE=str(link)) as a:
+    with server(mm, state, ws / "plugin" / "mcp", CB_WORKSPACE=str(link)) as a:
         assert found(state, ws / "plugin", CURSOR_PROJECT_DIR=str(link)) == a.endpoint
         assert found(state, ws / "plugin", CURSOR_PROJECT_DIR=str(ws / "one")) == a.endpoint
         assert found(state, link / "src" / "deep") == a.endpoint
