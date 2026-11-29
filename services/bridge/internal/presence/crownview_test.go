@@ -18,9 +18,12 @@ const (
 
 func crownView(c *Claims, snap *Snapshot) *CrownView {
 	ids := map[string]string{"home": idHome, "empty": idOther}
-	return &CrownView{Homes: []string{"home", "empty"}, Claims: c, Presence: snap,
+	return &CrownView{Homes: []string{"home", "empty"}, Claims: c, Presence: snap, Connected: up,
 		ChannelID: func(_ context.Context, home string) (string, error) { return ids[home], nil }}
 }
+
+// up is a NATS connection that is connected.
+func up() bool { return true }
 
 // readClaims is a replay of claims (channel "home") read to its end at t0.
 func readClaims(claims map[string]time.Duration) *Claims {
@@ -181,7 +184,7 @@ func TestTheCrownViewOnAFailedLookup(t *testing.T) {
 	now := t0
 	calls := 0
 	fail := true
-	v := &CrownView{Homes: []string{"home", "empty"}, Claims: readClaims(nil), Presence: New(),
+	v := &CrownView{Homes: []string{"home", "empty"}, Claims: readClaims(nil), Presence: New(), Connected: up,
 		Log: slog.New(slog.NewTextHandler(&buf, nil)), Clock: func() time.Time { return now },
 		ChannelID: func(_ context.Context, home string) (string, error) {
 			if home == "home" {
@@ -224,7 +227,7 @@ func TestTheCrownViewOnAFailedLookup(t *testing.T) {
 // memberships are read, with lookup as its channel id lookup.
 func readyView(buf *bytes.Buffer, now *time.Time,
 	lookup func(ctx context.Context, home string) (string, error)) *CrownView {
-	v := &CrownView{Homes: []string{"home", "empty"}, Claims: readClaims(nil), Presence: New(),
+	v := &CrownView{Homes: []string{"home", "empty"}, Claims: readClaims(nil), Presence: New(), Connected: up,
 		Log: slog.New(slog.NewTextHandler(buf, nil)), Clock: func() time.Time { return *now },
 		ChannelID: lookup}
 	v.Presence.Clock = func() time.Time { return t0 }
@@ -236,8 +239,8 @@ func readyView(buf *bytes.Buffer, now *time.Time,
 // RT-6.38 step 11: the channel id lookup runs off the request's context. A
 // client that aborts its request before the home's first lookup leaves no
 // failure behind: the lookup still answers, nothing is logged, and the home
-// is resolved for the next request too. A lookup that ends cancelled is no
-// failure either: nothing waits 30 s.
+// is resolved for the next request too. Any error of the lookup itself, a
+// context error among them, is a failure with its retry window.
 func TestACancelledRequestLeavesNoLookupFailure(t *testing.T) {
 	var buf bytes.Buffer
 	now := t0
@@ -278,14 +281,20 @@ func TestACancelledRequestLeavesNoLookupFailure(t *testing.T) {
 		}
 		return idHome, nil
 	})
-	if _, ok, err := v.Of(context.Background(), idHome); ok || !errors.Is(err, ErrHomeUnresolved) {
-		t.Fatalf("cancelled lookup: %v %v", ok, err)
+	for i := 0; i < 2; i++ {
+		if _, ok, err := v.Of(context.Background(), idHome); ok || !errors.Is(err, ErrHomeUnresolved) {
+			t.Fatalf("cancelled lookup: %v %v", ok, err)
+		}
 	}
+	if calls != 1 || strings.Count(buf.String(), "cannot be resolved") != 1 {
+		t.Fatalf("within the window: calls %d, log %q", calls, buf.String())
+	}
+	now = now.Add(ResolveRetry)
 	if got, ok, err := v.Of(context.Background(), idHome); err != nil || !ok || got.Home != "home" {
-		t.Fatalf("asked again at once: %+v %v %v", got, ok, err)
+		t.Fatalf("after the window: %+v %v %v", got, ok, err)
 	}
-	if calls != 2 || buf.Len() != 0 {
-		t.Fatalf("calls %d, log %q", calls, buf.String())
+	if calls != 2 {
+		t.Fatalf("calls %d", calls)
 	}
 }
 
@@ -374,15 +383,19 @@ func TestTheCrownViewIsNotKnownWhileNATSIsDown(t *testing.T) {
 		}
 		return idOther, nil
 	})
-	up := false
-	v.Connected = func() bool { return up }
+	v.Connected = nil // not wired: fails closed
+	if _, ok, err := v.Of(context.Background(), idHome); ok || !errors.Is(err, ErrNATSDown) {
+		t.Fatalf("no connection wired: %v %v", ok, err)
+	}
+	connected := false
+	v.Connected = func() bool { return connected }
 	if _, ok, err := v.Of(context.Background(), idHome); ok || !errors.Is(err, ErrNATSDown) {
 		t.Fatalf("down: %v %v", ok, err)
 	}
 	if _, ok, err := v.Of(context.Background(), "c3333333333333333333333333"); ok || err != nil {
 		t.Fatalf("no home while down: %v %v", ok, err)
 	}
-	up = true
+	connected = true
 	if got, ok, err := v.Of(context.Background(), idHome); err != nil || !ok || got != (Crown{Home: "home"}) {
 		t.Fatalf("up: %+v %v %v", got, ok, err)
 	}

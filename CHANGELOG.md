@@ -203,10 +203,13 @@ before 0.5.0 are described in the git history.
   NATS is down** (#390, RT-6.38 step 11). A home's Mattermost channel id is looked up off
   the request's context (5 s at most) and kept once resolved, so an aborted request no
   longer leaves 30 s of 503 behind; concurrent first requests make one lookup and one log
-  line, and a success always ends the failure. While the bridge's NATS connection is down
-  its crown records answer 503 `not known yet` instead of the last holder or nobody. The
-  request scaffold takes the bus's name rule (`[A-Za-z0-9][A-Za-z0-9_-]{0,127}`), so a
-  holder with an upper-case or long name sends its header line and permission DMs. The
+  line, and a success always ends the failure. While the bridge's NATS connection is down,
+  and after a reconnect until its claims reader is caught up again, its crown records
+  answer 503 `not known yet` instead of the last holder or nobody. The request scaffold
+  takes the bus's name rule (`[A-Za-z0-9][A-Za-z0-9_-]{0,127}`), so an agent with an
+  upper-case or long name gets its answers: its permission DMs come from the bridge bot,
+  and its header line, which needs a bot of its own such a name never has, is refused
+  with an answer that says so instead of "try again". The
   claims' error without the `bridge_crown` right is logged at most once a minute, from
   the first one, and a start without that right is tested against a real NATS server.
 

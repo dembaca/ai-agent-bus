@@ -18,8 +18,10 @@ const ClaimKeep = 24 * time.Hour
 // login service's (callout nameRE) and the MCP server's (natsbus.AGENT_RE).
 // A narrower rule here would hide a holder whose name it refuses, and the
 // crown would read as another agent's. The request scaffold
-// (requests.agentRE) takes the same rule, so such a holder also sends its
-// header line and its permission DMs.
+// (requests.agentRE) takes the same rule, so such a holder's requests are
+// answered: its permission DMs go out under the bridge bot, but a name that is
+// no Mattermost username never has a bot of its own, so its header line is
+// refused for good (header.Writer.Possible).
 var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
 // ClaimSubject splits presence.crown.<channel>.<name>, a crown claim
@@ -86,6 +88,15 @@ func (c *Claims) Commit() {
 		c.by, c.staging = c.staging, nil
 	}
 	c.read = true
+}
+
+// Unread marks the claims as not read until the next Commit: the bridge's
+// NATS connection dropped, so what they hold may be stale (RT-6.38 step 11).
+// What they hold stays for the next Commit.
+func (c *Claims) Unread() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.read = false
 }
 
 // Read says whether the claims were read once to the end: before that no

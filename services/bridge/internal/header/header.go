@@ -99,6 +99,9 @@ type Writer struct {
 	// membership (the claims alone), until the bridge reads memberships.
 	Member func(channel, name string) bool
 	Window time.Duration // presence freshness; 90 s when 0
+	// Possible says whether an agent name can ever have a bot of its own
+	// (agentbots.Bots.CanHave); nil counts every name as possible.
+	Possible func(agent string) bool
 }
 
 // Payload is a header request's payload: the home and the line.
@@ -143,6 +146,10 @@ func (w *Writer) Piece(ctx context.Context, agent string, req requests.Request) 
 	cid, err := w.ChannelID(ctx, p.Channel)
 	if err != nil {
 		return nil, fmt.Errorf("the home's channel: %w", err)
+	}
+	if w.Possible != nil && !w.Possible(agent) {
+		return nil, errors.New("the agent's name is no Mattermost username, so it never has a bot of its own; " +
+			"the header stays the session's")
 	}
 	bot := w.Bots.Bot(ctx, agent, p.Channel)
 	if bot == nil {

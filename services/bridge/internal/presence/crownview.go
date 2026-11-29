@@ -54,8 +54,9 @@ type CrownView struct {
 	Claims    *Claims
 	Presence  *Snapshot
 	ChannelID func(ctx context.Context, home string) (string, error)
-	// Connected says whether the bridge's NATS connection is up; nil counts
-	// as up. While it is down every home's record is not known (503).
+	// Connected says whether the bridge's NATS connection is up. While it is
+	// down, and while it is nil (no connection wired), every home's record is
+	// not known (503): the view fails closed.
 	Connected func() bool
 	Log       *slog.Logger // nil: slog.Default()
 	// Clock is the local clock for ResolveRetry; nil is time.Now.
@@ -98,21 +99,20 @@ func (v *CrownView) resolve(ctx context.Context, home string) (string, bool) {
 	cancel()
 
 	v.mu.Lock()
-	defer v.mu.Unlock()
-	switch {
-	case err == nil:
+	if err == nil {
 		v.ids[home] = id
 		delete(v.tried, home)
 		delete(v.logged, home)
+		v.mu.Unlock()
 		return id, true
-	case errors.Is(err, context.Canceled):
-		// not Mattermost's answer: nothing is recorded, the next request asks
-		delete(v.tried, home)
-		return "", false
 	}
+	// any error is a failure with its retry window: the lookup's context is
+	// detached, so the caller's cancel never reaches it
 	v.tried[home] = v.now()
-	if !v.logged[home] {
-		v.logged[home] = true
+	first := !v.logged[home]
+	v.logged[home] = true
+	v.mu.Unlock()
+	if first {
 		log := v.Log
 		if log == nil {
 			log = slog.Default()
@@ -126,7 +126,7 @@ func (v *CrownView) resolve(ctx context.Context, home string) (string, bool) {
 // Of is the crown of the home whose Mattermost channel id is channelID; ok
 // false when it is no home of the bridge. ErrClaimsUnread before the claims
 // and the memberships were read; ErrNATSDown while the NATS connection is
-// down; ErrHomeUnresolved when no home matches and
+// down or not wired; ErrHomeUnresolved when no home matches and
 // a home's id is not resolved.
 func (v *CrownView) Of(ctx context.Context, channelID string) (Crown, bool, error) {
 	unresolved := false
@@ -139,7 +139,7 @@ func (v *CrownView) Of(ctx context.Context, channelID string) (Crown, bool, erro
 		if id != channelID {
 			continue
 		}
-		if v.Connected != nil && !v.Connected() {
+		if v.Connected == nil || !v.Connected() {
 			return Crown{}, false, ErrNATSDown
 		}
 		if v.Claims == nil || !v.Claims.Read() || v.Presence == nil ||
