@@ -347,6 +347,17 @@ async def test_a_failed_read_holds_only_a_few_refresh_periods(chat, caplog):
     assert (await mandate.current(chat, NOW + limit + 20))[0] is not None
 
 
+async def test_a_stale_record_names_where_it_was_read(chat, monkeypatch):
+    """RT-6.26 step 8, plan B gate 6: the stale text names the service the kept
+    record was read from, not the one CB_RECORDS_URL names now."""
+    assert (await mandate.current(chat, NOW))[0] is not None  # read from the registrar
+    monkeypatch.setenv("CB_RECORDS_URL", "https://bridge.example")
+    chat.mandate_records[WORK] = RuntimeError("502 Bad Gateway")
+    limit = mandate.STALE_PERIODS * mandate.REFRESH_SEC
+    m, why = await mandate.current(chat, NOW + limit + 5)
+    assert m is None and why.startswith("the registrar's record was not read for")
+
+
 async def test_the_swallowed_post_is_logged_without_the_crown(chat, caplog):
     with caplog.at_level("INFO"):
         assert await mandate.observe(chat, _pinned_post(), BOT) is True

@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, attest, gate, lease, owners, stats
+from . import a2a, attest, gate, lease, owners, release, stats
 from .ids import _ID, NATS_POST
 from .model import Mark, NoMandateEndpoint, Post
 
@@ -79,6 +79,7 @@ class Mandate:
     until_ms: int  # when it ends
     source: str = POST  # POST (a pinned post) or SIGNED (the registrar's record)
     note: str = ""
+    origin: str = ""  # "bridge" when the signed record was read from CB_RECORDS_URL (gate 6)
 
     @property
     def role(self) -> str:
@@ -186,21 +187,23 @@ async def _signed(client: ChatPort, home: str, old: _Read | None, now: float) ->
     trust, ADR-001) is the mandate; none set (404, also after `off`) means none;
     one set by someone else, none. None keeps the last good read: a failed fetch,
     a record that does not verify, one older than the kept."""
+    origin = "bridge" if release.records_configured() else ""  # where this read goes (gate 6)
     try:
         token = await client.mandate_record(home)
     except NoMandateEndpoint:
-        _note(("endpoint", home), "mandate: the registrar has no mandate endpoint (a 404 "
-              "without `no mandate set`: older than 0.6.0?): the last record holds for a while")
+        _note(("endpoint", home), "mandate: %s has no mandate endpoint (a 404 without `no mandate "
+              "set`: older than 0.6.0?): the last record holds for a while", release.records_signer())
         return None
     except Exception as exc:  # noqa: BLE001 — the last good read holds, for a while
-        log.info("mandate: the registrar's record not read: %s", exc)
+        log.info("mandate: %s's record not read: %s", release.records_signer(), exc)
         return None
     if token is None:
         return _Read(None, "none set with /agent-mandate (the registrar's keys are pinned: "
                            "a pinned post mandates nothing)", at=now)
     record, why = attest.verify_mandate(token, attest.pinned(), channel_id=home)
     if record is None:
-        _note(("refused", home, why), "mandate: the registrar's record for %s refused: %s", home, why)
+        _note(("refused", home, why), "mandate: %s's record for %s refused: %s", release.records_signer(), home,
+              why)
         return None
     trusted = await client.trusted_humans()
     if not trusted:
@@ -226,7 +229,7 @@ async def _signed(client: ChatPort, home: str, old: _Read | None, now: float) ->
     return _Read(Mandate(post=f"registrar-{record.set_at_ms}", home=name,
                          home_id=record.home, by=record.set_by, by_id=record.set_by_id,
                          at_ms=record.set_at_ms, until_ms=end, source=SIGNED,
-                         note=record.note), "", at=now)
+                         note=record.note, origin=origin), "", at=now)
 
 
 async def refresh(client: ChatPort, now: float | None = None, channel: str = "") -> bool:
@@ -281,9 +284,11 @@ async def current(client: ChatPort, now: float | None = None,
               m.role, m.by, m.post, _iso(m.until_ms))
         return None, f"mandate post {m.post} expired at {_iso(m.until_ms)}"
     if m.source == SIGNED and now - got.at > STALE_PERIODS * REFRESH_SEC:
-        _note(("stale", m.post, str(got.at)), "mandate %s by %s: the registrar's record was not "
-              "read for %d min: none holds until it is", m.role, m.by, int((now - got.at) // 60))
-        return None, (f"the registrar's record was not read for "
+        # Named by where the kept record was read (gate 6), not by the setting now.
+        signer = "the bridge" if m.origin == "bridge" else "the registrar"
+        _note(("stale", m.post, str(got.at)), "mandate %s by %s: %s's record was not "
+              "read for %d min: none holds until it is", m.role, m.by, signer, int((now - got.at) // 60))
+        return None, (f"{signer}'s record was not read for "
                       f"{int((now - got.at) // 60)} min: none holds until it is")
     return m, ""
 
@@ -433,7 +438,9 @@ async def info(client: ChatPort, now: float | None = None) -> dict[str, Any]:
         return {"why": why}
     out: dict[str, Any] = {"role": m.role, "by": m.by, "until": _iso(m.until_ms),
                            "holder": None, "post": m.post, "source": m.source,
-                           **({"note": m.note} if m.note else {})}
+                           **({"note": m.note} if m.note else {}),
+                           # plan B gate 6: the signed record was read from CB_RECORDS_URL
+                           **({"from": "bridge"} if m.origin == "bridge" else {})}
     try:
         name, why = await holder(client, m)
         if name:
@@ -458,7 +465,7 @@ async def holds(client: ChatPort, uid: str, now: float | None = None) -> list[st
 
 
 _HINT = ("With the registrar's keys pinned, a mandate is set with `/agent-mandate {command}` "
-         "(`off` removes it), signed by the registrar, so this post mandates nothing.")
+         "(`off` removes it), signed by {signer}, so this post mandates nothing.")
 
 
 async def observe(client: ChatPort, post: Post, uid: str) -> bool:
@@ -487,7 +494,7 @@ async def observe(client: ChatPort, post: Post, uid: str) -> bool:
             if not any(p.kind == a2a.MANDATE for p in posts):
                 command = f"set ~{name}" + (f" until {until}" if until else "")
                 here = await lease.crown_here(client, uid, post.channel_id)
-                text = lease.with_crown(_HINT.format(command=command), uid, here=here)
+                text = lease.with_crown(_HINT.format(command=command, signer=release.records_signer()), uid, here=here)
                 stats.record("post", chars=len(text), w="other")  # RT-6.9: the server's own post
                 await client.post(text, root_id=post.id, props=a2a.props(kind=a2a.MANDATE))
         return True
