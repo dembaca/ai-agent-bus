@@ -24,6 +24,7 @@ import (
 
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/consumers"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
+	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/testrealm"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
 )
@@ -32,9 +33,10 @@ import (
 // tenant account's admin connection (the one holder of JetStream API rights).
 type cl struct {
 	*lab
-	nc  *nats.Conn
-	js  nats.JetStreamContext
-	mgr *consumers.Manager
+	nc   *nats.Conn
+	js   nats.JetStreamContext
+	mgr  *consumers.Manager
+	kept *notices.Store // the theft notices' bucket (personLab, RT-6.34)
 }
 
 func newConsumerLab(t *testing.T, edit func(*consumers.Config)) *cl {

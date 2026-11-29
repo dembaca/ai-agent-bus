@@ -104,8 +104,22 @@ func run(log *slog.Logger) error {
 	// the agents' own bots.
 	// The crown claims (crowns.go): one view for piece 9 and the crown records.
 	claims := &presence.Claims{}
-	unreadOnDisconnect(nc, claims)
 	p9 := newPiece9(cfg, log, client, bots, snapshot, planb, claims)
+	// The login service's attestations of the agents, read through the bridge's
+	// own consumer: piece 10 reads whose request it is and whom it may reach,
+	// and the crown records whether each claimant has a fresh record (#400).
+	attests := &presence.Attestations{Now: snapshot.ServerNow}
+	unreadOnDisconnect(nc, claims, attests)
+	if cfg.ReqPrefix != "" || cfg.CommandsListen != "" {
+		ar := &presence.AttestReader{Log: log, Deliver: cfg.Deliver + ".attest", Stream: "PRESENCE", Into: attests}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := ar.Run(ctx, nc); err != nil && ctx.Err() == nil {
+				log.Error("bridge: the attestations stopped", "error", err)
+			}
+		}()
+	}
 	// The request scaffold (ADR-014 phase 5): requests on <req>.<kind>.<agent>
 	// get this phase's "not built" answer on deliver.<agent>.req.<request id>
 	// until a piece is wired in; piece 5 answers the history read and piece 8
@@ -122,16 +136,7 @@ func run(log *slog.Logger) error {
 		// <bus>.hu.dm.<agent>.<anchor token>. A proof of the binding in a home with
 		// piece 4 on needs the admin token (without it, no prompt is sent there).
 		// Whose request it is and whom it may reach come from the login service's
-		// attestations of the agents, read through the bridge's own consumer.
-		attests := &presence.Attestations{Now: snapshot.ServerNow}
-		ar := &presence.AttestReader{Log: log, Deliver: cfg.Deliver + ".attest", Stream: "PRESENCE", Into: attests}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := ar.Run(ctx, nc); err != nil && ctx.Err() == nil {
-				log.Error("bridge: the attestations stopped", "error", err)
-			}
-		}()
+		// attestations of the agents (attests).
 		perm := &permission.Handler{Log: log, Homes: cfg.Homes, Switches: planb, Accounts: accounts,
 			Bridge: client, Publisher: inbound.Confirmed{NC: nc}, BusPrefix: cfg.BusPrefix,
 			Presence: snapshot, Attest: attests}
@@ -330,7 +335,7 @@ func run(log *slog.Logger) error {
 		for _, home := range cfg.Homes {
 			ids[home] = channelOnce(cfg.MMTeam, home, client)
 		}
-		cmds.SetCrowns(crownView(cfg.Homes, claims, snapshot, nc, log,
+		cmds.SetCrowns(crownView(cfg.Homes, claims, snapshot, attests, planb, nc, log,
 			func(ctx context.Context, home string) (string, error) { return ids[home](ctx) }))
 		cmds.Reads(mux)
 		log.Info("bridge: slash commands on", "addr", cfg.CommandsListen, "kid", att.Kid(),

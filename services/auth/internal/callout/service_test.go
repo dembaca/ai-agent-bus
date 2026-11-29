@@ -33,6 +33,58 @@ type lab struct {
 	logs     *syncBuffer
 	brake    string
 	svc      *Service
+	srv      *server.Server
+	conf     string // the server's configuration file, for a reload
+}
+
+// The login service's own JetStream user in the lab: the minimal rights that
+// services/auth/README.md and RT-6.35 document, those of the theft notices
+// for the console (RT-6.34) apart, so a user can lack them (RT-6.35 step 6).
+const (
+	jsRights = `"$JS.API.STREAM.CREATE.BUS", "$JS.API.STREAM.INFO.BUS", "$JS.API.CONSUMER.*.BUS", "$JS.API.CONSUMER.*.BUS.>",
+        "$JS.API.STREAM.CREATE.PRESENCE", "$JS.API.STREAM.INFO.PRESENCE", "$JS.API.CONSUMER.*.PRESENCE", "$JS.API.CONSUMER.*.PRESENCE.>", "$JS.API.STREAM.CREATE.STATS", "$JS.API.STREAM.INFO.STATS", "$JS.API.STREAM.UPDATE.STATS", "stats.import.*", "$JS.API.CONSUMER.*.STATS", "$JS.API.CONSUMER.*.STATS.>", "presence.person.*.v1", "$JS.API.STREAM.MSG.GET.PRESENCE", "presence.attest.*.v1", "presence.notice.*.*.v1", "presence.account.mattermost.*.v1", "presence.account.mattermost.*.auth.v1", "presence.planb.*.v1",
+        "$JS.API.INFO", "$JS.API.STREAM.CREATE.KV_BUS_DIRECTORY", "$JS.API.STREAM.INFO.KV_BUS_DIRECTORY", "$JS.API.DIRECT.GET.KV_BUS_DIRECTORY.>", "$KV.BUS_DIRECTORY.>",
+        "$JS.API.CONSUMER.CREATE.KV_BUS_DIRECTORY.>", "$JS.API.CONSUMER.DELETE.KV_BUS_DIRECTORY.*"`
+	jsNoticeRights = `"$JS.API.STREAM.CREATE.KV_BUS_NOTICES", "$JS.API.STREAM.INFO.KV_BUS_NOTICES", "$JS.API.DIRECT.GET.KV_BUS_NOTICES.>",
+        "$KV.BUS_NOTICES.>", "$JS.API.CONSUMER.*.KV_BUS_NOTICES", "$JS.API.CONSUMER.*.KV_BUS_NOTICES.>"`
+	jsNoticeSubscribe = `"_INBOX.>", "notice.confirm.*.*"`
+)
+
+// jsUserConf is one user of the lab's BUS account with these rights.
+func jsUserConf(name, publish, subscribe string) string {
+	return `{ user: ` + name + `, password: pwd, permissions: {
+      publish: [ ` + publish + ` ]
+      subscribe: [ ` + subscribe + ` ] } }`
+}
+
+// grantNotices gives jsold the theft notices' rights by a reload of the
+// server's configuration, as an operator who updates the server does.
+func (l *lab) grantNotices() { l.t.Helper(); l.grant("jsold", jsRights) }
+
+// grantConfirm gives jsnosub the subscribe right on notice.confirm.*.* the
+// same way.
+func (l *lab) grantConfirm() { l.t.Helper(); l.grant("jsnosub", jsRights+", "+jsNoticeRights) }
+
+// grant gives user, which publishes on publish and subscribes on _INBOX.>
+// alone, all the theft notices' rights by a reload of the server's
+// configuration.
+func (l *lab) grant(user, publish string) {
+	l.t.Helper()
+	raw, err := os.ReadFile(l.conf)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	old := jsUserConf(user, publish, `"_INBOX.>"`)
+	if !strings.Contains(string(raw), old) {
+		l.t.Fatal(user + " is not in the lab's configuration")
+	}
+	text := strings.Replace(string(raw), old, jsUserConf(user, jsRights+", "+jsNoticeRights, jsNoticeSubscribe), 1)
+	if err := os.WriteFile(l.conf, []byte(text), 0o600); err != nil {
+		l.t.Fatal(err)
+	}
+	if err := l.srv.Reload(); err != nil {
+		l.t.Fatalf("reload: %v", err)
+	}
 }
 
 type syncBuffer struct {
@@ -85,12 +137,13 @@ accounts {
   BUS { jetstream: enabled, users: [ { user: admin, password: pwd },
     # The login service's own JetStream user with the minimal rights that
     # services/auth/README.md and RT-6.35 document.
-    { user: jsmin, password: pwd, permissions: {
-      publish: [ "$JS.API.STREAM.CREATE.BUS", "$JS.API.STREAM.INFO.BUS", "$JS.API.CONSUMER.*.BUS", "$JS.API.CONSUMER.*.BUS.>",
-        "$JS.API.STREAM.CREATE.PRESENCE", "$JS.API.STREAM.INFO.PRESENCE", "$JS.API.CONSUMER.*.PRESENCE", "$JS.API.CONSUMER.*.PRESENCE.>", "$JS.API.STREAM.CREATE.STATS", "$JS.API.STREAM.INFO.STATS", "$JS.API.STREAM.UPDATE.STATS", "stats.import.*", "$JS.API.CONSUMER.*.STATS", "$JS.API.CONSUMER.*.STATS.>", "presence.person.*.v1", "$JS.API.STREAM.MSG.GET.PRESENCE", "presence.attest.*.v1", "presence.notice.*.*.v1", "presence.account.mattermost.*.v1", "presence.account.mattermost.*.auth.v1", "presence.planb.*.v1",
-        "$JS.API.INFO", "$JS.API.STREAM.CREATE.KV_BUS_DIRECTORY", "$JS.API.STREAM.INFO.KV_BUS_DIRECTORY", "$JS.API.DIRECT.GET.KV_BUS_DIRECTORY.>", "$KV.BUS_DIRECTORY.>",
-        "$JS.API.CONSUMER.CREATE.KV_BUS_DIRECTORY.>", "$JS.API.CONSUMER.DELETE.KV_BUS_DIRECTORY.*" ]
-      subscribe: [ "_INBOX.>" ] } },
+    `+jsUserConf("jsmin", jsRights+", "+jsNoticeRights, jsNoticeSubscribe)+`,
+    # The same before the theft notices' rights (a server not updated yet,
+    # RT-6.35 step 6); grantNotices gives them by a reload.
+    `+jsUserConf("jsold", jsRights, `"_INBOX.>"`)+`,
+    # The same with the bucket's rights but without the subscribe on the
+    # owners' "Seen" (RT-6.35 step 6); grantConfirm gives it by a reload.
+    `+jsUserConf("jsnosub", jsRights+", "+jsNoticeRights, `"_INBOX.>"`)+`,
     # The same without the right to publish attestations: a refused publish
     # must refuse the login (RT-6.41).
     { user: jsnoatt, password: pwd, permissions: {
@@ -103,7 +156,7 @@ authorization {
   auth_callout {
     issuer: "`+issuerPub+`"
     account: AUTH
-    auth_users: [ "`+svcPub+`", other, admin, jsmin, jsnoatt ]
+    auth_users: [ "`+svcPub+`", other, admin, jsmin, jsold, jsnosub, jsnoatt ]
     xkey: "`+xkeyPub+`"
   }
 }
@@ -127,7 +180,7 @@ authorization {
 	t.Cleanup(srv.Shutdown)
 
 	l := &lab{t: t, url: srv.ClientURL(), wsURL: srv.WebsocketURL(), realm: testrealm.New(t), chat: testrealm.NewChat("alice", "gus"),
-		logs: &syncBuffer{}, brake: filepath.Join(t.TempDir(), "brake")}
+		logs: &syncBuffer{}, brake: filepath.Join(t.TempDir(), "brake"), srv: srv, conf: conf}
 	g := l.chat.Users["gus"]
 	g.Guest = true
 	l.chat.Users["gus"] = g

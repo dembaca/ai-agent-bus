@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 from fakes import BOT, FakeBus, FakeRegistrar
+from test_crown_nats import claimant
 from test_nats_port import FakeNats, make
 from test_natsbus import T0, FakeMsg, Rig, _api, _consumer_specs, _presence_reply, _unit_bus, until  # the rig fixture comes from conftest.py
 
@@ -470,6 +471,38 @@ async def test_on_a_linked_mirror_keeps_its_crown_after_the_import(on: None) -> 
     assert await lease._linked_owned(port, port, rows) == {PEERBOT: NAME_A}  # type: ignore[arg-type]
 
 
+async def test_on_an_attestation_outage_gives_no_session_the_crown_until_the_records_return(on: None) -> None:
+    """RT-6.38 step 1, #397: two bot-less sessions of one circle claim the home while the login
+    service writes no records (an outage). Neither sees itself as the only claimant and holder:
+    both views are not known (never free, never mine). One record back is not enough; once
+    both are, both views name the same one holder, the lower claim."""
+    port, _inner, fake = _world()
+    fake.attestations.clear()
+    me = fake.name
+    claimant(fake, me, 30, owner="u1")
+    claimant(fake, NAME_A, 20, owner="u1")
+    await port.prime()
+
+    def view_of(name: str) -> lease.CrownView | None:
+        fake.name = name  # the same bus as each session reads it
+        try:
+            return port.crown_view("home")
+        finally:
+            fake.name = me
+
+    assert view_of(me) is None and view_of(NAME_A) is None
+    _attest(fake, me, ("u1", "alice"), ALICE)
+    assert view_of(me) is None and view_of(NAME_A) is None  # the other's record is still missing
+    _attest(fake, NAME_A, ("u1", "alice"), ALICE)
+    await port.prime()
+    views = [view_of(me), view_of(NAME_A)]
+    assert all(v is not None and v.holder == NAME_A for v in views)
+    assert [v.mine for v in views if v is not None] == [False, True]
+    # a record that expires again (a failed renewal) makes the view not known once more
+    _attest(fake, NAME_A, ("u1", "alice"), ALICE, exp=fake.server_now - 1)
+    assert view_of(me) is None and view_of(NAME_A) is None
+
+
 # --- the mandate ------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("author,counts", [(HUMAN, True), (VISITOR, False), (LOOSE, False)])
@@ -505,7 +538,7 @@ async def _agent4(rig: Rig, who: str) -> tuple[NatsPort, FakeBus]:
     name = rig.names[who]
     for stream, cname, cfg in _consumer_specs(name, ["home"], {}):
         if cname.endswith("_presence"):
-            cfg = cfg | {"filter_subjects": [*cfg["filter_subjects"], "presence.attest.*.v1",
+            cfg = cfg | {"filter_subjects": [*cfg["filter_subjects"],
                                              "presence.account.mattermost.*.v1"]}  # planb: _consumer_specs
         await _api(rig.admin, f"$JS.API.CONSUMER.CREATE.{stream}.{cname}", {"stream_name": stream, "config": cfg})
     port = NatsPort(inner, NatsSettings(servers=(rig.url,), home="home"), ("home",),  # type: ignore[arg-type]
@@ -518,6 +551,51 @@ async def _publish(rig: Rig, subject: str, body: dict[str, Any]) -> None:
     """As the login service writes a record (the streams acknowledge nothing: no_ack)."""
     await rig.admin.publish(subject, json.dumps(body).encode())
     await rig.admin.flush()
+
+
+async def test_against_a_real_server_no_records_give_no_crown_and_their_arrival_exactly_one(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.38 step 1, #397: two sessions without a bot (alice's and bob's, peers by their
+    records) claim the home over a real server before the login service wrote any attestation:
+    neither holds the crown, each view is not known. Once both records are on the PRESENCE
+    stream, the normal election resumes and exactly one of them holds it."""
+    monkeypatch.setenv(planb.TEST_ENV, "4")
+    a, _ia = await _agent4(rig, "alice")
+    b, _ib = await _agent4(rig, "bob")
+    try:
+        ports = (a, b)
+        names = [rig.names["alice"], rig.names["bob"]]
+        for p in ports:
+            bus = p._bus
+            assert bus is not None
+            await until(lambda bus=bus: bus.synced and all(bus.is_member("home", n) for n in names),
+                        what="both memberships")
+            await p.claim("home")
+        for p in ports:
+            bus = p._bus
+            assert bus is not None
+            await until(lambda bus=bus: set(bus.claim_info("home")) >= set(names), what="both claims")
+            await p.prime()
+        assert [p.crown_view("home") for p in ports] == [None, None]
+        now = int(time.time())
+        circle = [{"anchor": "alice", "name": "alice"}, {"anchor": "bob", "name": "bob"}]
+        for who, name in zip(("alice", "bob"), names, strict=True):
+            await _publish(rig, f"presence.attest.{name}.v1", {
+                "v": 1, "agent": name, "owner": {"anchor": who, "name": who},
+                "trusted": circle, "cut": False, "iat": now, "exp": now + 900})
+        for p in ports:
+            bus = p._bus
+            assert bus is not None
+            await until(lambda bus=bus: all(bus.attestation_of(n) is not None for n in names),
+                        what="both records")
+            await p.prime()
+        views = [p.crown_view("home") for p in ports]
+        assert all(v is not None for v in views), views
+        assert len({v.holder for v in views if v is not None}) == 1
+        assert sorted(v.mine for v in views if v is not None) == [False, True]
+    finally:
+        for p in ports:
+            await p.stop()
 
 
 async def test_against_a_real_server_the_switch_and_the_records_decide(
