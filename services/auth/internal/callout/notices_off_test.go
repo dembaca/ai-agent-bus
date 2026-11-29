@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,9 +25,12 @@ import (
 // without a restart and an owner's "Seen" is taken.
 
 // jsold connects as the lab's JetStream user without the notices' rights.
-func (l *lab) jsold() *nats.Conn {
+func (l *lab) jsold() *nats.Conn { return l.jsUser("jsold") }
+
+// jsUser connects as one of the lab's JetStream users.
+func (l *lab) jsUser(name string) *nats.Conn {
 	l.t.Helper()
-	nc, err := nats.Connect(l.url, nats.UserInfo("jsold", "pwd"),
+	nc, err := nats.Connect(l.url, nats.UserInfo(name, "pwd"),
 		nats.ErrorHandler(func(*nats.Conn, *nats.Subscription, error) {})) // the refused requests, expected here
 	if err != nil {
 		l.t.Fatal(err)
@@ -134,6 +138,66 @@ func TestTheLoginServiceStartsWithoutTheNoticesRights(t *testing.T) {
 	if keeper.Store().Refused() != 0 {
 		t.Fatalf("%d confirmations refused", keeper.Store().Refused())
 	}
+}
+
+// RT-6.35 step 6 (#398): with the bucket's rights but without the subscribe
+// right on notice.confirm.*.*, the server refuses the confirmations'
+// subscription only after the subscribe call returned, and no owner's "Seen"
+// would be taken. The store stays off as without the bucket's rights, with one
+// throttled line that names the subscription, and once a reload grants the
+// right it comes up without a restart and takes a "Seen".
+func TestARefusedConfirmSubscribeKeepsTheStoreOff(t *testing.T) {
+	l := newLabCfg(t, nil, 2800*time.Millisecond, nil)
+	nc := l.jsUser("jsnosub")
+	js, err := jetstream.New(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := &syncBuffer{}
+	var up atomic.Bool
+	ctx, cancel := context.WithCancel(context.Background())
+	keeper, err := notices.Starter{JS: js, NC: nc,
+		Log: slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Up:  func() { up.Store(true) }, Try: 300 * time.Millisecond, Wait: 100 * time.Millisecond}.Start(ctx)
+	if err != nil {
+		cancel()
+		t.Fatalf("the start refused without the confirmations' subscribe right: %v", err)
+	}
+	t.Cleanup(func() { cancel(); <-keeper.Done() })
+	if keeper.Store() != nil || up.Load() {
+		t.Fatal("the store is on without the confirmations' subscription")
+	}
+	waitFor(t, "three more tries", func() bool { return strings.Count(logs.String(), "tried again") >= 3 })
+	if keeper.Store() != nil || up.Load() {
+		t.Fatal("a later try took the store without the confirmations' subscription")
+	}
+	if n := strings.Count(logs.String(), "theft notices for the console are off"); n != 1 {
+		t.Fatalf("%d lines that the notices are off, want 1: %s", n, logs.String())
+	}
+	if !strings.Contains(logs.String(), "refused the subscription to notice.confirm.*.*") {
+		t.Fatalf("the line does not name the refused subscription: %s", logs.String())
+	}
+
+	// The right granted by a reload: the store comes up, no restart.
+	l.grantConfirm()
+	select {
+	case <-keeper.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatalf("the store did not come up: %s", logs.String())
+	}
+	if keeper.Store() == nil || !up.Load() || !strings.Contains(logs.String(), "theft notices for the console are on") {
+		t.Fatalf("the store is not up: %s", logs.String())
+	}
+	// An owner's "Seen" is taken now.
+	key, err := keeper.Add(ctx5(t), "ann.k", "session", "copied", "agent-x", time.Now())
+	if err != nil {
+		t.Fatalf("a notice kept after the reload: %v", err)
+	}
+	admin, _ := l.admin()
+	if err := admin.Publish(notices.ConfirmSubject("ann~k", loginToken(newHost())), []byte(`{"v":1,"key":"`+key+`"}`)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the owner's Seen taken", func() bool { return strings.Contains(logs.String(), "notice confirmed") })
 }
 
 // RT-6.35 step 6: a person's login does not fail on its notices consumer.

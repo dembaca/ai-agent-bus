@@ -249,6 +249,20 @@ that arrives in their own environment is visible there; the start hook warns abo
 
 With neither set the hook exits 0 silently — a machine without a bus is not an error.
 
+**No bot at all (plan B, [arc42 §6.18 step 13](../docs/arc42/06-runtime-view.md#618-keyless-host-managed-session)).**
+Since the flip (plan B piece 14c-2c) a session whose every channel runs over NATS with
+every plan B piece on registers no bot. The settings it needs: `CB_NATS_URL` (the NATS
+server), `CB_NATS_HOMES` (the channels that run over NATS: the home, each guest and the
+lobby, or the session registers a bot as before), `CB_NATS_CA_FILE` when the server's
+certificate is not in the system store, and `CB_LOGIN_ISSUER` and `CB_LOGIN_CLIENT_ID`
+(the login service) ([arc42 §7](../docs/arc42/07-deployment-view.md)). Where they go
+depends on the host side: while the host process runs (until plan B piece 14d), it
+reads them on the host and decides there, and the relay in the sandbox logs in with its
+keystore in the sandbox's home, so the sandbox needs network to the login service and a
+writable home (RT-6.18 step 12). Once piece 14d removes the host side, the MCP server in
+the sandbox logs in and decides itself: then all of them must reach the sandbox through
+corral's environment grants.
+
 ## What the sandbox receives
 
 `CB_BUS_MCP_ENDPOINT` and `CB_BUS_ENDPOINT` (the session's MCP server on the host, for

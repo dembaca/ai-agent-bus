@@ -894,8 +894,9 @@ class WebSocketInbox:
 
     async def view(self, channel_id: str) -> None:
         """Best-effort: clear Mattermost's unread display of the channel for
-        its UI, unless an event there still waits. The bus counts nothing by it."""
-        if not channel_id or self.holds(channel_id) is not False:
+        its UI, unless an event there still waits. The bus counts nothing by it.
+        Without a bot (identity.bot_less) there is no Mattermost unread to clear (#397)."""
+        if not channel_id or self.holds(channel_id) is not False or identity.bot_less(self.client):
             return
         try:
             await self.client.view_channel(channel_id)

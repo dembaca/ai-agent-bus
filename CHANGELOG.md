@@ -156,13 +156,18 @@ What changes for everyone:
   `$JS.API.CONSUMER.*.KV_BUS_NOTICES.>`, and subscribes `notice.confirm.*.*`
   beside `_INBOX.>` (`services/auth/nats-server.example.conf`).
   **Before the release:** the NATS server grants the login service's JetStream
-  user these rights before the new login service starts. Without them the
-  service starts all the same and logs that the console's theft notices are off
+  user these rights before the new login service starts. Without them, the
+  subscribe right on `notice.confirm.*.*` alone included (a subscription the
+  server refuses keeps the store off, #398), the service starts all the same
+  and logs that the console's theft notices are off
   (`theft notices for the console are off: <reason>; trying again`, at most
   every five minutes); agents and people log in, the agents' notices on PRESENCE
   go on, and the store comes up once the rights are granted (a server reload),
   without a restart. A bucket whose age is not 30 days, or without discard new
-  or direct get, still stops the start. The login service and the console
+  or direct get, still stops the start when the first try finds it; one found
+  only by a later try (JetStream gave the first no answer within five seconds)
+  keeps the console's notices off and is logged as an error, at once and then
+  at most every five minutes (#398). The login service and the console
   server go on the same release: an older console server reads no notice from
   the bucket, and an older login service keeps none. The login service now opens a third
   connection, `authd-notices`, as its JetStream user, so a NATS server that
@@ -293,6 +298,21 @@ What changes for everyone:
 
 ### Changed
 
+- **Plan B piece 14c-2c, the flip: a fully switched session registers no bot** (#244,
+  RT-6.18 step 13, RT-6.10 step 8, RT-6.6 step 13, RT-6.38 step 10). The constants that
+  kept every session registering for the crown, `nobot.CROWN_NEEDS_BOT` with its reason
+  and `CB_CROWN_NEEDS_BOT` in `bin/mm-agent-lib.sh`, are deleted in one commit, with
+  `nobot.decide`'s early return. A session whose home, guest channels, lobby and stats
+  channel all run over NATS with every plan B piece on now runs without a Mattermost
+  bot: its identity and crown are its NATS name, under corral the start hook defers it
+  to the host process's decision. With any channel or piece off: registers a bot as
+  before; under corral, when every channel is listed in `CB_NATS_HOMES` but a piece is
+  off, the host process registers after its read (up to 60 s after the start).
+  The owner's yes is the cutover decision of 2026-11-28 (ask `7htqausiwbbxmjiqmte97f7oic`).
+  On the cutover day: a new NATS name at every start, the state carried by the tie; no
+  bot name in the sandbox; the login approval at this machine only. `get_me`'s text says
+  it answers the NATS name without a bot. The corral adapter doc names the `CB_NATS_*`
+  and `CB_LOGIN_*` settings the sandbox needs.
 - **A home's id without a Mattermost bot comes from the channel record: plan B gate 6,
   PR 2a** (#244, RT-6.22 step 7, RT-6.2 step 1). In a session that runs without a bot,
   `get_channel_id` answers the session's own homes from the channel record
@@ -382,6 +402,21 @@ What changes for everyone:
   the session decides to run without a bot, with no Mattermost call (its post keeps no
   mark), instead of waiting up to 7 days on the console. Inert until piece 14c-2c flips
   the decision: with a bot nothing changes.
+- **The crown over NATS without login records: no holder instead of every session** (#397,
+  RT-6.38 step 1). Once records are on (any login record seen in the process, or plan B
+  piece 4 on), a claimant without a usable record stood only when it was the session itself,
+  so in an outage of the login service every session saw itself as the only claimant and
+  held the crown. Now the view is unknown (no holder, never mine) while this session's own
+  record is not usable or a claimant's is missing, expired or undecodable: a warning once
+  per change, and `take` says whose record is missing. Once the records arrive the claim
+  order decides again. A claimant whose fresh record names another anchor still does not
+  stand. The bridge's crown record does not follow this rule yet (#400).
+- **No Mattermost call when the inbox hands over an event without a bot** (#397): the
+  unread clear (`view_channel`) is skipped; the zero-Mattermost audit has a row for it.
+- **The `session_start` tool doc names its `no_bot` answer** of a session fully switched to
+  NATS (#397).
+- **Test rig: the presence consumer of `test_natsbus.py` delivers the attestations** as
+  the login service's consumers do (#397).
 - **The bridge's crown record: the lookup off the request's context, no races, 503 while
   NATS is down** (#390, RT-6.38 step 11). A home's Mattermost channel id is looked up off
   the request's context (5 s at most) and kept once resolved, so an aborted request no

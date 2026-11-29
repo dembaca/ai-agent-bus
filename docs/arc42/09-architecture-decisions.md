@@ -5020,7 +5020,9 @@ which each piece reads for itself.
         every session registers; the corral start hook defers none either
         (`CB_CROWN_NEEDS_BOT` in `bin/mm-agent-lib.sh`, which 14c flips in
         the same commit), so every session registers there as before.
-        What follows is built and tested with both off.
+        What follows is built and tested with both off. The flip
+        (14c-2c) deleted both in one commit, the owner's yes being the
+        cutover decision (ask `7htqausiwbbxmjiqmte97f7oic`).
         A corral start whose every channel `CB_NATS_HOMES` lists
         (`mm_bot_deferrable`, a pre-filter of the host's settings that can
         only delay a registration) registers nothing and hands the host

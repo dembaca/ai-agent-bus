@@ -50,10 +50,13 @@ condition on #244: the owner's yes is needed when the flip (14c-2c) turns
 deferred path then reach real sessions: no kept bot on a resume, up to 60 s without
 Mattermost routes, an empty bot name in the sandbox, and no unread baseline or idle
 status from the hook. The decision ships the flip (14c-2c), so it is the owner's yes
-for it; the four differences then hold for every session, and with 14d the deferred
-path itself goes (the host process that registers after its own NATS read, answer 1
-of section 5): a session then decides only in its MCP server, as without corral
-today.
+for it (ask `7htqausiwbbxmjiqmte97f7oic`); with 14d the deferred path itself goes
+(the host process that registers after its own NATS read, answer 1 of section 5): a
+session then decides only in its MCP server, as without corral today. In the cutover
+every piece is on before the flip and 14d goes in the same release, so no session with
+a bot meets the four differences. What the owner meets on the cutover day instead: a
+new NATS name at every start, with the state carried over by the session's tie; no bot
+name in the sandbox; the login approval at this machine only.
 
 **The removal of the host side (14d) in steps**, from 05e6aa's plan for it and the
 coordinator's answers (bus post `n1:ai-agent-bus-dev:1363` and the reply after it):
@@ -97,7 +100,7 @@ the shutdown follows a day after it.
 | 14c-2a, the identity | Built: every site that decides "is this me, my state, may I act" asks `identity.py`: with a bot the bot's id and username, unchanged, else the NATS name and the bridge's bot of it; the crown's gates take exactly a bot id or a NATS name (`session_file.key_ok`), the home's id and the inbox's events without a bot come from NATS, a guard test lists every read of users/me (RT-6.6 step 13); every session still registers | #333, merged | after 0.105.0, inert |
 | 14c-2b, the rest without a token | The hook API, the status and the heartbeat without a token (still behind `client.token` after 14c-2a), with what needs them: `bus_info` (also naming the refused latch beyond its warning), `unread.after`'s `account_created()` and the NATS port's hand-over cursor at its start | built (PR #342, Fable and the cross-review) | before the cutover, inert |
 | 14c-2c's first PR, to `main` | Two gaps of a session without a bot before the flip: an unknown channel name at the hook API is a `400`, not a `502`, and the home's own name resolves over NATS (`NatsPort.get_channel_id`, built by gate 6's PR 2a, #371; this PR tests it through the hook API, RT-6.17); the login ask an earlier session with a bot left open is resolved in the bus record when the session decides without a bot (`nobot.hold`, RT-6.34), its Mattermost post keeps no ✅ | built | before the cutover, inert |
-| 14c-2c, the flip | `nobot.CROWN_NEEDS_BOT` and `CB_CROWN_NEEDS_BOT` (`bin/mm-agent-lib.sh`) deleted in one commit; `nobot.decide`'s early return goes with its docstring sentence and test, and the sentences about it in RT-6.10 step 8 and RT-6.18 step 13. Waits for #373 (a theft notice stays in the console until its owner confirms it, RT-6.34): after the flip a session without a bot tells nobody by DM, so an unread notice must not vanish after two days | not yet, on `cutover/plan-b`; #373 built | **the cutover release** |
+| 14c-2c, the flip | `nobot.CROWN_NEEDS_BOT` and `CB_CROWN_NEEDS_BOT` (`bin/mm-agent-lib.sh`) deleted in one commit; `nobot.decide`'s early return goes with its docstring sentence and test, and the sentences about it in RT-6.6 step 13, RT-6.10 step 8, RT-6.18 step 13 and RT-6.38 step 10. Waited for #373 (a theft notice stays in the console until its owner confirms it, RT-6.34): after the flip a session without a bot tells nobody by DM, so an unread notice must not vanish after two days | built (PR #383 on `cutover/plan-b`); #373 (merged as #386) and #369 are merged | **the cutover release** |
 | 14c-3, the login approval | Rescoped: the login approval loses its DM and its ask (`login_notice.py`) in a session without a bot; a session with a bot keeps the DM until registration ends | #329, open | before the cutover |
 | 14d, the host side goes | corral's hooks, the host process, the relay, the signed host copy and its updater are removed, in the steps of the cutover above | not yet, on `cutover/plan-b` | **the cutover release** |
 | Shutdown (phase 6) | A day after the cutover: the registrar off; the registration code leaves the MCP server | not yet | the shutdown release, after that day |
@@ -195,6 +198,10 @@ memory only, so a restarted session takes whatever the bridge serves.
   and the sweep's name pattern first (the lab sets none, #274). The rest:
   [the list on #244](https://github.com/dembaca/ai-agent-bus/issues/244#issuecomment-7241115154).
   Also open there: [how the theft notice reaches a human without a bot](https://github.com/dembaca/ai-agent-bus/issues/244#issuecomment-7239188497).
+  **Blockers of the flip (14c-2c):** the console's confirmation of the theft notice
+  (#373; the owner's decision of 2026-11-28 22:50, ask `kmctukxmuiytxdbctbcbi1s8go`:
+  without a bot the notice stays in the console until the owner confirms it) and the
+  400 for an unknown channel with the old login ask resolved (#369) merge before it.
 - **(b) Release 0.105.0** (pieces 1 to 13, 14a, 14b, 14c-1 and its follow-up 14c-1b,
   every switch off) signed; the lab's bridge and login service on images built from
   its main commit, with the NATS rights the newer images' `Needs:` lines name.

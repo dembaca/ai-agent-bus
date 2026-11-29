@@ -441,9 +441,9 @@ def _instructions() -> str:
            "on the host, so these tools cannot reach Mattermost here; do not register a "
            "bot or look for a token. Tell your human, who can fix it and restart the "
            "session (RT-6.18). " if UNAVAILABLE and not HOST_MANAGED else "")
-        + ("A host-side session hook registered the bot and resolved the channels: "
+        + ("The host-side hook set this session up (bot, or no_bot in bus_info): "
            "post and reply directly. "
-           + ("Its token stays on the host: these tools are your only way onto the bus; "
+           + ("Any token stays on the host: these tools are your only way onto the bus; "
               "the shell CLI and curl have no token here (RT-6.18). " if HOSTED else "")
            if HOST_MANAGED else "" if UNAVAILABLE else
            "No bot here: this is a corral sandbox, where the host registers the bot and "
@@ -1087,16 +1087,17 @@ def _dump(obj: Any) -> str:
 async def session_start(
     name: str, display_name: str = "", unique: bool = True
 ) -> str:
-    """Register an ephemeral Mattermost bot via the registrar.
+    """Register an ephemeral Mattermost bot via the registrar; a session without a bot
+    (fully switched to NATS) answers no_bot.
 
     Requires MM_REG_SECRET and MM_REGISTER_URL / CB_MM_CHAT_URL.
-    A session suffix is appended to ``name`` (set unique=false to opt out): a live
+    A session suffix is appended to ``name`` (unique=false opts out): a live
     name cannot be registered twice. Joins every CB_MM_PROJECT_CHANNEL entry (home,
     then guest channels, RT-6.22). Returns
     session fields (name, username, user_id, url) and the join result. The bot
-    token goes to a 0600 session file so the Claude Code hooks can see it.
-    When this session already has a bot (taken over after `claude --continue`),
-    returns that one with reused=true instead of registering another. Bots of
+    token goes to a 0600 session file for the Claude Code hooks.
+    A bot this session already has (taken over after `claude --continue`) comes
+    back with reused=true, no new one. Bots of
     sessions that ended over CB_SESSION_KEEP_SEC (24 h) ago are unregistered
     first (reaped_stale_bots). Refused inside a corral sandbox (RT-6.18).
     """
@@ -1887,9 +1888,9 @@ async def _foreign_coordinator(client: ChatPort, me: str) -> str:
 
 @tool()
 async def get_me(raw: bool = False) -> str:
-    """Return the current bot user: id and username (raw=true: users/me as is)."""
-    # Without a Mattermost bot (plan B piece 14c-2a): the NATS name and the name it is mentioned
-    # by (identity.self_me); raw needs the bot. The text the model reads is unchanged until 14c-2c.
+    """Return this session's id and username, without a bot its NATS name (raw=true: users/me)."""
+    # Without a Mattermost bot (plan B piece 14c-2a, switched on by 14c-2c): the NATS name and the
+    # name it is mentioned by (identity.self_me); raw needs the bot.
     client = _get_client()
     me = await (client.get_me() if raw else identity.self_me(client))
     return _out("get_me", me.json() if raw else {"id": me.id, "username": me.username})
