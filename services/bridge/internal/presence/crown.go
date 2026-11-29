@@ -14,9 +14,11 @@ import (
 // (24 h), just over the 23 h after which a member claims again (RT-6.38).
 const ClaimKeep = 24 * time.Hour
 
-// nameRE is an agent's NATS name as a subject token: the request scaffold's
-// rule.
-var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+// nameRE is an agent's NATS name as a subject token, the bus's rule: the
+// login service's (callout nameRE) and the MCP server's (natsbus.AGENT_RE).
+// A narrower rule here would hide a holder whose name it refuses, and the
+// crown would read as another agent's.
+var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
 // ClaimSubject splits presence.crown.<channel>.<name>, a crown claim
 // (RT-6.38 step 1).
@@ -163,16 +165,26 @@ type PresenceOf interface {
 }
 
 // Holder is the crown of channel by the claims (RT-6.38 step 2): of the
-// claimants whose presence is fresh by the server's time (Fresh, window) and,
-// with member set, that are members of channel, the first by (claim time,
-// stream sequence); "" for none, and before the claims were read. The MCP
-// server's own view also leaves out a claimant that does not stand by the
-// owner rule (lease.standing): where that differs, the bridge names another
-// holder than the sessions, so no crown shows and no header line is written.
+// claimants whose presence is fresh by the server's time (younger than window,
+// not offline, not bye) and, with member set, that are members of channel, the
+// first by (claim time, stream sequence, name); "" for none, and before the
+// claims were read. It is the MCP server's natsbus.crown_candidates, first
+// entry. The MCP server's own view also leaves out a claimant that does not
+// stand by the owner rule (lease.standing): where that differs, the bridge
+// names another holder than the sessions, so no crown shows and no header
+// line is written.
 func (c *Claims) Holder(channel string, p PresenceOf, window time.Duration,
 	member func(channel, name string) bool) string {
+	name, _ := c.HolderClaim(channel, p, window, member)
+	return name
+}
+
+// HolderClaim is Holder with the holder's claim time, the server's time of its
+// latest claim (zero for none); not since when it holds the crown.
+func (c *Claims) HolderClaim(channel string, p PresenceOf, window time.Duration,
+	member func(channel, name string) bool) (string, time.Time) {
 	if !c.Read() {
-		return ""
+		return "", time.Time{}
 	}
 	now := c.Now()
 	c.mu.RLock()
@@ -201,13 +213,15 @@ func (c *Claims) Holder(channel string, p PresenceOf, window time.Duration,
 	})
 	for _, k := range cands {
 		info, ok := p.Get(k.name)
-		if !ok || !Fresh(info, now, window) {
+		// As crown_candidates: a presence of window or older does not count.
+		if !ok || info.At.IsZero() || now.Sub(info.At) >= window ||
+			info.Status == Offline || info.Status == Bye {
 			continue
 		}
 		if member != nil && !member(channel, k.name) {
 			continue
 		}
-		return k.name
+		return k.name, k.cl.at
 	}
-	return ""
+	return "", time.Time{}
 }

@@ -36,13 +36,18 @@ const (
 type MandateClaims struct {
 	ChannelID string `json:"channel_id"` // the channel the command was typed in
 	Home      string `json:"home"`       // channel id of the named home, whose coordinator holds the mandate
-	SetBy     string `json:"set_by"`     // the setter's handle, lower case, without "@"
-	SetByID   string `json:"set_by_id"`  // the setter's provider user id
-	SetAtMs   int64  `json:"set_at_ms"`  // when the human set it, unix milliseconds
-	Until     string `json:"until"`      // YYYY-MM-DD, "" when none
-	Note      string `json:"note"`       // free text, may be empty
-	Iat       int64  `json:"iat"`
-	Exp       int64  `json:"exp"`
+	// HomeName is the named home's channel name, lower case, without "~": with
+	// it a session finds that home's crown record without a bot (RT-6.26). It
+	// follows home so a reader that knows only the old claims reads them as
+	// before; empty only in a record signed from claims that lack it.
+	HomeName string `json:"home_name,omitempty"`
+	SetBy    string `json:"set_by"`    // the setter's handle, lower case, without "@"
+	SetByID  string `json:"set_by_id"` // the setter's provider user id
+	SetAtMs  int64  `json:"set_at_ms"` // when the human set it, unix milliseconds
+	Until    string `json:"until"`     // YYYY-MM-DD, "" when none
+	Note     string `json:"note"`      // free text, may be empty
+	Iat      int64  `json:"iat"`
+	Exp      int64  `json:"exp"`
 }
 
 // SignMandate stamps iat (now) and exp (now + MandateTTL) on c and returns
@@ -216,6 +221,7 @@ func (s *Service) MandateRecord(channelID string) (string, error) {
 	return s.Attestor.SignMandate(MandateClaims{
 		ChannelID: m.ChannelID,
 		Home:      m.HomeID,
+		HomeName:  strings.ToLower(m.Home),
 		SetBy:     m.SetBy,
 		SetByID:   m.SetByID,
 		SetAtMs:   m.SetAt.UnixMilli(),

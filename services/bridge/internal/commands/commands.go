@@ -86,6 +86,9 @@ type Server struct {
 	modeRate    *limiter
 	mandateRate *limiter
 	debugRate   *limiter
+	crownRate   *limiter
+	// crowns is the bridge's view of its homes' crowns; nil serves none (404).
+	crowns CrownSource
 }
 
 // New builds the commands. It reads the three stores through cfg.Persister and
@@ -131,13 +134,14 @@ func New(cfg Config) (*Server, error) {
 		modeRate:    newLimiter(readRatePerMin),
 		mandateRate: newLimiter(readRatePerMin),
 		debugRate:   newLimiter(readRatePerMin),
+		crownRate:   newLimiter(readRatePerMin),
 	}
 	proxies, err := parseProxies(cfg.TrustedProxies)
 	if err != nil {
 		return nil, err
 	}
 	s.trustedProxies = proxies
-	for _, l := range []*limiter{s.userRate, s.channelRate, s.modeRate, s.mandateRate, s.debugRate} {
+	for _, l := range []*limiter{s.userRate, s.channelRate, s.modeRate, s.mandateRate, s.debugRate, s.crownRate} {
 		l.now = now
 	}
 	if s.modePort, err = commandPort(mmcfg, cfg.ModeTokens, log); err != nil {
@@ -168,6 +172,7 @@ func (s *Server) Reads(mux *http.ServeMux) {
 	mux.HandleFunc("GET /register/v1/modes/{channel_id}", s.handleMode)
 	mux.HandleFunc("GET /register/v1/mandates/{channel_id}", s.handleMandate)
 	mux.HandleFunc("GET /register/v1/debug/{channel_id}", s.handleDebug)
+	mux.HandleFunc("GET /register/v1/crowns/{channel_id}", s.handleCrown)
 }
 
 // Commands is the command listener's handler: a command only while its token
@@ -343,6 +348,9 @@ func (s *Server) record(w http.ResponseWriter, r *http.Request, rate *limiter,
 	case errors.Is(err, none):
 		w.WriteHeader(http.StatusNotFound)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": noneMsg})
+	case errors.Is(err, errNotYet):
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "not known yet"})
 	case err != nil:
 		s.log.Error(logMsg, "err", err)
 		w.WriteHeader(http.StatusInternalServerError)
