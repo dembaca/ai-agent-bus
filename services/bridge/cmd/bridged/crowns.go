@@ -51,12 +51,14 @@ func (c *crownClaims) run(ctx context.Context, wg *sync.WaitGroup, nc *nats.Conn
 }
 
 // crownView is the crown records' view (RT-6.26, RT-6.38 step 11): the claims,
-// the presences and the memberships the bridge reads, and nc's state, so a
-// record answers 503 while the connection is not connected.
-func crownView(homes []string, claims *presence.Claims, snapshot *presence.Snapshot, nc *nats.Conn,
+// the presences and the memberships the bridge reads, the login service's
+// attestations and the plan B records (#400), and nc's state, so a record
+// answers 503 while the connection is not connected.
+func crownView(homes []string, claims *presence.Claims, snapshot *presence.Snapshot,
+	attests *presence.Attestations, planb *presence.Switches, nc *nats.Conn,
 	log *slog.Logger, channelID func(context.Context, string) (string, error)) *presence.CrownView {
-	return &presence.CrownView{Homes: homes, Claims: claims, Presence: snapshot, Log: log,
-		Connected: nc.IsConnected, ChannelID: channelID}
+	return &presence.CrownView{Homes: homes, Claims: claims, Presence: snapshot, Attest: attests,
+		Switches: planb, Log: log, Connected: nc.IsConnected, ChannelID: channelID}
 }
 
 // unreadOnDisconnect marks the claims unread whenever nc drops (RT-6.38 step

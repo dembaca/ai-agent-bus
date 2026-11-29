@@ -123,8 +123,10 @@ type Attestations struct {
 	// yet) makes every attestation stale.
 	Now func() time.Time
 
-	mu sync.RWMutex
-	m  map[string]attestEntry
+	mu   sync.RWMutex
+	m    map[string]attestEntry
+	seen bool // a valid attestation was observed in this process
+	read bool // the reader's first replay was read to its end
 }
 
 type attestEntry struct {
@@ -136,6 +138,7 @@ type attestEntry struct {
 func (s *Attestations) Observed(agent string, a Attestation, seq uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.seen = true
 	if s.m == nil {
 		s.m = map[string]attestEntry{}
 	}
@@ -145,8 +148,33 @@ func (s *Attestations) Observed(agent string, a Attestation, seq uint64) {
 	s.m[agent] = attestEntry{a, seq}
 }
 
+// Seen says whether a valid attestation was observed in this process: the
+// login service writes records (the MCP server's natsbus.records_on). It never
+// turns off again before a restart, so a missing or expired record never brings
+// back the owner from the presence subject alone (fail closed, ADR-016).
+func (s *Attestations) Seen() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.seen
+}
+
+// CaughtUp marks the reader's first replay as read to its end.
+func (s *Attestations) CaughtUp() {
+	s.mu.Lock()
+	s.read = true
+	s.mu.Unlock()
+}
+
+// Read says whether the reader's first replay was read to its end: before it,
+// Seen may still turn true for the records the stream already holds.
+func (s *Attestations) Read() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.read
+}
+
 // Get is the agent's attestation, false when there is none or it expired
-// before the server's time now.
+// by the server's time now (at its exp it is expired).
 func (s *Attestations) Get(agent string) (Attestation, bool) {
 	s.mu.RLock()
 	e, ok := s.m[agent]
@@ -155,7 +183,7 @@ func (s *Attestations) Get(agent string) (Attestation, bool) {
 		return Attestation{}, false
 	}
 	now := s.Now()
-	if now.IsZero() || e.a.Exp.Before(now) {
+	if now.IsZero() || !e.a.Exp.After(now) { // at exp it is expired, as natsbus.attestation_of
 		return Attestation{}, false
 	}
 	return e.a, true
