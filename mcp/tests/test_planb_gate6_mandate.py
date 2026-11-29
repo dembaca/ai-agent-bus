@@ -319,3 +319,80 @@ async def test_no_switch_source_keeps_the_old_path(monkeypatch):
     assert mandate.switches(c) is False
     m, _ = await mandate.current(c, NOW)
     assert m is not None and m.post == MPOST and c.pinned_reads == 1
+
+
+# --- second round (review of #379): a NATS session without its bus, held, the peer by name ----
+
+GUEST_ID = "j" * 26
+
+
+def _nats_session(monkeypatch, c) -> None:
+    """The client has a NATS port (a home configured over NATS), whatever its bus does."""
+    from mattermost_ai_agent_bus import compose
+
+    monkeypatch.setattr(compose, "nats_port_of", lambda client: object() if client is c else None)
+
+
+@pytest.mark.parametrize("keys", [True, False])
+async def test_a_nats_session_without_its_bus_gives_no_mandate(monkeypatch, keys):
+    """RT-6.26 step 10: a client with a NATS port whose bus attached no source (not started, the
+    login waited for, failed, stopped) or has not synced: not known - no mandate, no Mattermost
+    call; once the bus reads the records, the read is made afresh."""
+    monkeypatch.delenv(planb.TEST_ENV, raising=False)
+    c = _chat(monkeypatch, keys=keys)
+    _nats_session(monkeypatch, c)
+    monkeypatch.setattr(planb, "_source", None)
+    monkeypatch.setattr(planb, "_known", None)
+    assert mandate.switches(c) is None
+    assert await mandate.current(c, NOW) == (None, mandate.NOT_KNOWN)
+    assert await mandate.judge(c, [_nats_post(HOLDER_NAME), _post(HOLDER)], NOW) == {}
+    assert (c.pinned_reads, c.fetched_mandates) == (0, [])
+    src = _Source()
+    src.attach(monkeypatch)
+    assert mandate.switches(c) is None  # attached, not synced
+    src.synced = True
+    assert mandate.switches(c) is True
+    m, why = await mandate.current(c, NOW)
+    assert (m is not None) if keys else (why == mandate.NO_KEYS)
+    assert c.pinned_reads == 0
+
+
+async def test_a_plain_mattermost_session_keeps_the_old_path(monkeypatch):
+    """No NATS port and no source: the old path, the pinned post read as before."""
+    from mattermost_ai_agent_bus import compose
+
+    monkeypatch.delenv(planb.TEST_ENV, raising=False)
+    monkeypatch.setattr(planb, "_source", None)
+    c = _chat(monkeypatch, keys=False)
+    assert compose.nats_port_of(c) is None
+    assert mandate.switches(c) is False
+    m, _ = await mandate.current(c, NOW)
+    assert m is not None and m.post == MPOST and c.pinned_reads == 1
+
+
+async def test_held_keeps_a_guest_unjudged_while_the_switches_are_not_known(monkeypatch):
+    """RT-6.26 steps 9 and 10: a guest read earlier is not dropped as `no mandate` while the
+    switches are not known: it is unsure, so the caller keeps its state."""
+    monkeypatch.delenv(planb.TEST_ENV, raising=False)
+    c = _chat(monkeypatch)
+    c.guests = {GUEST_ID}
+    c.mandate_records[GUEST_ID] = record(channel=GUEST_ID, home=WORK)
+    src = _Source()
+    src.pieces = src.record = frozenset()
+    src.synced = True
+    src.attach(monkeypatch)
+    assert (await mandate.held(c, NOW))[0] == [{"id": GUEST_ID, "name": "proj-b"}]
+    src.synced = False
+    assert await mandate.held(c, NOW + mandate.REFRESH_SEC) == ([], {GUEST_ID})
+
+
+async def test_records_only_own_bot_id_judged_by_the_holders_name_not_the_bot(monkeypatch,
+                                                                              records_only):
+    """RT-6.26 step 10: on the own-bot-id path the peer check is by the holder's NATS name: a
+    name not shown to be a peer mandates nothing, though its bot id would pass."""
+    c = _chat(monkeypatch)
+    c.bot_id = BOT
+    c._agents |= {ME_NAME}
+    c.descriptions |= {ME_NAME: "for @carol · trusts @carol · via agent-registrar"}
+    _view(monkeypatch, lease.NatsState("ok", lease.CrownView(me=ME_NAME, holder=ME_NAME)))
+    assert await mandate.task_marks(c, [_nats_post(BOT, 7)], now=NOW) == {}

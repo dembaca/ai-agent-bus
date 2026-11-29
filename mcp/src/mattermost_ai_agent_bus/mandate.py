@@ -18,8 +18,8 @@ Records only (plan B gate 6 PR 2b, step 10): in a home with plan B pieces 4 and 
 the pinned posts are never read, and the holder is the NATS name that holds the home's own
 crown (lease.nats_state); a mandate for another home's crown has no holder until the bridge
 signs crown records (gate 6 PR 2c).
-While a switch source is attached but the switches are not known (switches is None) no
-mandate holds and nothing is read or kept as read; without a source the old path holds.
+While a session configured over NATS does not know the switches (switches is None) no
+mandate holds and nothing is read or kept as read; a plain Mattermost session keeps the old path.
 
 Each server reads its home's pinned posts at its first look and then every
 REFRESH_SEC on the heartbeat (stall.watch), one read each, kept in memory;
@@ -198,19 +198,28 @@ def switches(client: ChatPort) -> bool | None:
     """Step 10 (plan B gate 6 PR 2b): True when this session's home has plan B pieces 4 and 5
     on (records only: only the signed record mandates, no pinned post is read and the holder is
     a NATS name), False for the old path, None while they are not known. The session's home
-    decides, also for a guest's read (as piece 4 does, nats_port._piece4). Not known: a switch
-    source is attached (a NATS bus of this process reads the switches, planb.attached) and it
-    has not read the records yet (planb.known) or holds a record naming both pieces that went
-    stale (planb.undecided); or the home's name cannot be read while one is attached. Without a
-    source the switches are off for good (a session not over NATS): the old path, unchanged."""
+    decides, also for a guest's read (as piece 4 does, nats_port._piece4). Not known: the
+    client has a NATS port (compose.nats_port_of: a home configured over NATS) and no switch
+    source is attached or it has not read the records yet (planb.known: its bus not started,
+    waiting for the login, failed, between retries, stopped, not synced); or a source is
+    attached and holds a record naming both pieces that went stale (planb.undecided); or the
+    home's name cannot be read while a source is expected. A client without a NATS port (a
+    plain Mattermost session) takes the old path, unchanged. CB_PLANB_TEST (tests only) stands
+    in for the records (planb.forced)."""
+    from .compose import nats_port_of
+
+    expected = False
     try:
+        expected = nats_port_of(client) is not None
+        if expected and not planb.forced() and not (planb.attached() and planb.known()):
+            return None
         home = client.work_channel_name.strip().lstrip("~").lower()
         if home and planb.undecided(home, PIECES):
             return None
         return bool(home) and all(planb.on(p, home) for p in PIECES)
-    except Exception as exc:  # noqa: BLE001 — in doubt: not known with a source, else off
+    except Exception as exc:  # noqa: BLE001 — in doubt: not known where a source is expected
         log.info("mandate: the plan B switches were not read (%s)", type(exc).__name__)
-        return None if planb.attached() else False
+        return None if expected or planb.attached() else False
 
 
 def records_only(client: ChatPort) -> bool:
@@ -380,8 +389,12 @@ async def held(client: ChatPort, now: float | None = None) -> tuple[list[dict[st
         raise
     out: list[dict[str, str]] = []
     unsure: set[str] = set()
+    only = switches(client)
     for cid in ids:
         if cid == home_id:
+            continue
+        if only is None:  # step 10: the switches not known: no guest is judged, each is kept
+            unsure.add(cid)
             continue
         try:
             fetched = _fetched.get(cid)
@@ -477,7 +490,8 @@ async def _judge(client: ChatPort, posts: Sequence[Post], now: float) -> dict[st
         return await _marks(client, m, name, home,
                             [p for p in posts if NATS_POST.fullmatch(p.id) and p.user_id in ids],
                             peer=name)
-    # Off records only, nothing over NATS is mandated (RT-6.37 step 4): a post whose author is no
+    # Off records only, nothing over NATS is mandated (RT-6.36 step 5; checked as RT-6.37 step 4
+    # has it): a post whose author is no
     # Mattermost account (a NATS sender's agent name) is never the holder's, whatever
     # its name, here explicitly rather than by the names not matching.
     posts = [p for p in posts if _ID.fullmatch(p.user_id) and not NATS_POST.fullmatch(p.id)]
