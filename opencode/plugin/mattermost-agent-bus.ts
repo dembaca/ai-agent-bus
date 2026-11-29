@@ -197,6 +197,11 @@ export function busFile(env: Env, directory: string, prefix = "endpoint"): strin
 // the caller speaks for, sent as CLIENT_HEADER (the host refuses another one's
 // with 403 and client_session "refused", RT-6.18 step 6); forbidden: called then.
 export const CLIENT_HEADER = "X-Bus-Client-Session"
+
+// The keys of the theft warnings an answer carries (RT-6.34), strings only.
+export const theftKeysOf = (r: any): string[] =>
+  Array.isArray(r?.theft_keys) ? r.theft_keys.filter((k: unknown): k is string => typeof k === "string") : []
+
 export function hookApi(env: Env, directory: string, missing: () => void = () => {},
                         client: { session?: () => string; forbidden?: () => void } = {}) {
   // signal: ends the call when it aborts (an unload, a shutdown), as the timeout does.
@@ -803,6 +808,9 @@ export async function setup(ctx: Plugin.Context) {
       const r = await bus("GET", `/v1/turn-end?${q}`, undefined, SLOW_MS)
       // The answer carries the waiting login line (#198): one call, no second endpoint.
       const login = typeof r?.login === "string" ? r.login : ""
+      // And the theft warning for the human (RT-6.34), marked shown with its keys once out.
+      const theft = typeof r?.theft === "string" ? r.theft : ""
+      const theftKeys = theftKeysOf(r)
       // The posts an answer names are marked only now that the block goes out, so
       // a dropped check leaves them due; an answer alone that cannot be marked
       // does not block, so a server that cannot mark never blocks in a loop.
@@ -815,16 +823,18 @@ export async function setup(ctx: Plugin.Context) {
         t.busy = true
         await stat("block", { kind: r.action })
         await inject(r.action, String(r.reason))
-        const banner = [String(r.banner || ""), login].filter(Boolean).join("\n")
+        const banner = [String(r.banner || ""), login, theft].filter(Boolean).join("\n")
         if (await send(id, String(r.reason), r.action, banner)) {
           // The line rode in the banner: mark it shown only now that it went out (#198).
           if (login) await bus("POST", "/v1/login/shown", {})
+          if (theft && theftKeys.length) await bus("POST", "/v1/notice/shown", { keys: theftKeys })
           return
         }
         t.busy = false
       }
       if (r && !r.error) await stat("turn_end")
       await showLogin(id, login) // the line alone when nothing blocked the turn
+      await showTheft(id, theft, theftKeys)
       // A window the server opened (RT-6.2 step 3) says its gates hold: the
       // session is reachable and the long poll runs, with no end by time
       // (ADR-009). None (a BYE, no project channel, the listener off): idle.
@@ -995,10 +1005,21 @@ export async function setup(ctx: Plugin.Context) {
     await bus("POST", "/v1/login/shown", {})
   }
 
+  // The theft warning of a copied login key (RT-6.34): the server's line for the human, put in
+  // as the same synthetic context text (the plugin API has no output for the human alone; the
+  // MCP instructions tell the agent it is no task), marked shown only after it went out.
+  const showTheft = async (id: string, text: string, keys: string[]): Promise<void> => {
+    if (!text || !keys.length || !(await mine(id))) return
+    if (!(await send(id, text, "context", "AI agent bus: login warning"))) return
+    await bus("POST", "/v1/notice/shown", { keys })
+  }
+
   const loginLine = async (id: string) => {
     try {
       if (!(await mine(id))) return
-      const r = await bus("GET", "/v1/login")
+      // start=1: every live theft warning, again at each session start while it lives (RT-6.34).
+      const r = await bus("GET", "/v1/login?start=1")
+      await showTheft(id, typeof r?.theft === "string" ? r.theft : "", theftKeysOf(r))
       const line = typeof r?.line === "string" ? r.line : ""
       if (line) {
         await showLogin(id, line) // the server's own wording (#198)

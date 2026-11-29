@@ -1201,6 +1201,27 @@ test("RT-6.34: the waiting login approval is one synthetic line, without a token
   answers["/v1/login"] = undefined
 })
 
+test("RT-6.34: the theft warning reaches the session at its start and at a turn end, marked shown", async () => {
+  const fx = await start()
+  const warning = "Bus warning: Login of your agent agent-b: its host key was used from two networks in turn"
+  answers["/v1/login"] = { theft: warning, theft_keys: ["0123456789abcdef"] }
+  calls = []
+  await fx.emit("session.created", { sessionID: "s1", location: { directory: ws } })
+  await until(() => fx.sent.some((m) => m.text === warning), "the start's warning")
+  await until(() => calls.some((c) => c.method === "POST" && c.path === "/v1/notice/shown" &&
+                                      JSON.stringify(c.body) === '{"keys":["0123456789abcdef"]}'), "the shown mark")
+  assert.ok(calls.some((c) => c.path === "/v1/login?start=1"), "every live warning at a start")
+  answers["/v1/login"] = undefined
+  const sent = fx.sent.length
+  await fx.prompt()
+  answers["/v1/turn-end"] = { action: "idle", theft: warning, theft_keys: ["0123456789abcdef"] }
+  calls = []
+  await fx.ended()
+  await until(() => fx.sent.slice(sent).some((m) => m.text === warning), "the turn end's warning")
+  await until(() => calls.some((c) => c.method === "POST" && c.path === "/v1/notice/shown"), "the turn end's mark")
+  answers["/v1/turn-end"] = undefined
+})
+
 test("RT-6.34: a grant that starts after the session start reaches the session at the turn end (#198)", async () => {
   const fx = await start()
   await fx.prompt()

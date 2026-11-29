@@ -145,6 +145,24 @@ before 0.5.0 are described in the git history.
   a machine without a desktop browser (SSH, no `DISPLAY`, a headless pi) the log alone
   remains. The theft notices stay a DM. With nobody at the machine, a new login of a
   bot-less session waits (the price the owner accepted, RISK-29).
+- **The theft notice also as a terminal line, and in the console** (#244, RT-6.34, the
+  ADR-015 addition "the theft notice in the console"; the owner's decision of 2026-11-28).
+  When the login service reports a copied Keycloak session or host key, the owner's agent
+  that tells it now also puts one `Bus warning:` line for the human into its own terminal,
+  naming the affected agent, never the session id or the network: at every session start
+  while the record lives (24 h) and once at a turn end per server process (Claude Code's
+  `SessionStart` and Stop hooks, the OpenCode plugin, the pi extension; the hook API's
+  `theft` field and `POST /v1/notice/shown`). Live now for every session with a bot, where
+  the DM stays as before. A session without a bot gets the line and makes no Mattermost
+  call; that branch is inert until the flip (plan B piece 14c-2c), since every session
+  still registers its bot. The told mark is now keyed by the session's state key, never
+  by an empty one (`notice-.env`). The Stop hook also shows the login and theft lines
+  when the turn has no bus session. The login service adds the person's own anchor's two
+  notice subjects to each console login's presence consumer (it ships with the login
+  service image; no right changes), and the console's Asks view shows the notice while it
+  lives, then as "expired, unconfirmed", with a dismiss kept in that browser only
+  (`GET /v1/notices`). A move is still only logged by the servers and shown in the
+  console.
 
 ### Fixed
 
