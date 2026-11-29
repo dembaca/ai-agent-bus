@@ -404,10 +404,11 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	// record of the sender's own anchor, never answered, on a connection of
 	// its own (the JetStream user, whose right that subscribe is): a flood of
 	// confirmations queues there, never beside every login's consumers on
-	// authd-js. Without the bucket's rights (a server not updated yet) or
-	// JetStream the service starts all the same, with the console's notices
-	// off, and takes the bucket once it opens; a bucket with unsafe settings
-	// stops the start (RT-6.35 step 6).
+	// authd-js. Without the bucket's rights (a server not updated yet), the
+	// subscribe right on notice.confirm.*.* or JetStream the service starts
+	// all the same, with the console's notices off, and takes the bucket once
+	// it opens; a bucket with unsafe settings found at the first try stops the
+	// start, one found later keeps the notices off (RT-6.35 step 6).
 	confirmnc, err := connect(s.JSURL, "authd-notices", jsUser)
 	if err != nil {
 		return fmt.Errorf("NATS (notices): %w", err)
