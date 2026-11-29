@@ -684,9 +684,6 @@ func TestTheConsolesPathProvesTheBindingAndRefusesNothingForIt(t *testing.T) {
 	}
 }
 
-// ApproverKnown: only a verifier with an approvers' group and a token whose
-// group claim is a list can say whether the identity is an approver (#266: a
-// console login that cannot tell keeps the stored flag).
 // RT-6.42 step 3: a top-level group matches with or without its leading "/",
 // on either side; nothing else loosens.
 func TestSameApproverGroup(t *testing.T) {
@@ -754,6 +751,9 @@ func TestAFullPathClaimMatchesAShortApproversGroup(t *testing.T) {
 	}
 }
 
+// ApproverKnown: only a verifier with an approvers' group and a token whose
+// group claim is a list can say whether the identity is an approver (#266: a
+// console login that cannot tell keeps the stored flag).
 func TestApproverKnownNeedsTheGroupAndTheClaim(t *testing.T) {
 	r := newRealm(t)
 	for _, tc := range []struct {

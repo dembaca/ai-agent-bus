@@ -294,7 +294,9 @@ func (v *Verifier) inApproverGroup(claims jwt.MapClaims) bool {
 // two forms are the same group. So exactly one leading "/" is dropped from each
 // side when what is left is not empty and holds no further "/", and the rest is
 // compared exactly. A subgroup's path ("/parent/X") never equals a short name,
-// and nothing else loosens: no case folding, no trimming, no prefix match, an
+// (that holds only for full-path claims: a short-name mapper writes a
+// subgroup as its bare name, so there any group named X counts), and nothing
+// else loosens: no case folding, no trimming, no prefix match, an
 // empty string never matches. The operator group compares exactly (package
 // callout, CB_AUTH_OPERATOR_GROUP).
 func sameApproverGroup(claim, want string) bool {
