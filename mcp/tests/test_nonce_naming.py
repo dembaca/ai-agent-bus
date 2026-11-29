@@ -5,6 +5,7 @@ kept for a workspace too broad to key (Fable's read of #412)."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import fcntl
 import os
 from collections.abc import Iterator
@@ -169,3 +170,67 @@ def test_a_workspace_too_broad_to_key_keeps_no_part(
     a, b = session_file.nonce(), session_file.nonce()
     assert a != b and earlier not in (a, b)
     assert session_file._tie_fd is None
+
+
+def _hold_beside(path: Path) -> int:
+    """Another live process (an fd of its own) holding the lock beside the nonce file `path`."""
+    fd = os.open(path.with_suffix(".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return fd
+
+
+async def test_a_reconnect_outwaits_its_predecessors_exit_work(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.2 step 9: an MCP reconnect starts the new server while the old one still does its
+    exit work and holds the lock beside the nonce file; the new one waits for it in a thread
+    (NONCE_LOCK_WAIT_SEC) and keeps the session's part, not a new name for the overlap."""
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "reconnected")
+    earlier = "r" * 26
+    path = session_file.keyed_path("nonce")
+    session_file._keep_nonce(path, earlier)
+    fd = _hold_beside(path)
+    asyncio.get_running_loop().call_later(1.0, os.close, fd)  # the old server's exit work ends
+    assert await _bus_start(monkeypatch, "claude-code") == earlier
+
+
+async def test_a_holder_that_never_lets_go_still_yields_an_unkept_part(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.2 step 9: the wait for the lock is bounded; a second live server of the session id
+    then gets a part of its own, kept nowhere."""
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "twice")
+    monkeypatch.setattr(session_file, "NONCE_LOCK_WAIT_SEC", 0.3)
+    earlier = "t" * 26
+    path = session_file.keyed_path("nonce")
+    session_file._keep_nonce(path, earlier)
+    fd = _hold_beside(path)
+    try:
+        assert await _bus_start(monkeypatch, "claude-code") != earlier
+        assert session_file._nonce_fds == {}
+    finally:
+        os.close(fd)
+
+
+async def test_the_settle_waits_for_the_roots_asked_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.2 step 9: a roots request still open holds the settle, as _adopt waits for it."""
+    monkeypatch.setattr(server, "_client_named", True)
+    monkeypatch.setattr(server, "_handshake_done", True)
+    monkeypatch.setattr(server, "_roots_pending", True)
+    settle = asyncio.create_task(server._settle_session(timeout=3))
+    await asyncio.sleep(0.2)
+    assert not settle.done()  # the roots are not in yet
+    server._roots_pending = False
+    assert await asyncio.wait_for(settle, 1) is True
+
+
+async def test_a_port_started_without_a_settle_gets_an_unkept_part_of_its_own() -> None:
+    """RT-6.2 step 9: the safety net in NatsPort.start(): nobody settled, so the bus gets a
+    part of its own, kept nowhere, never an empty one."""
+    inner = FakeBus(FakeRegistrar())
+    inner.work_channel_name = "home"
+    port = NatsPort(inner, _settings(), ("home",), session_pending=True)  # type: ignore[arg-type]
+    task = asyncio.create_task(port.start(SimpleNamespace(), owner="someone"))  # type: ignore[arg-type]
+    await asyncio.sleep(0)
+    task.cancel()
+    with contextlib.suppress(BaseException):
+        await task
+    assert session_file.NONCE_RE.fullmatch(port._session)
+    assert session_file._nonce_fds == {}

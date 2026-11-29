@@ -266,7 +266,10 @@ async def _nats_start() -> None:
         port = compose.nats_port_of(client)
         if port is not None:
             wire_nats(port)
-            port.settle_session(await _settle_session())
+            # In a thread: the kept part waits for a predecessor's exit work to free its lock
+            # (session_file.NONCE_LOCK_WAIT_SEC, RT-6.2 step 9); the event loop must not sleep.
+            await asyncio.to_thread(port.settle_session, await _settle_session(),
+                                    session_file.NONCE_LOCK_WAIT_SEC)
         await compose.start_nats(client)
         # Plan B piece 14d (RT-6.18 step 13): the server decides at its start, since nobody calls
         # session_start for a corral session; session_start still decides when it comes first.

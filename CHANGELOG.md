@@ -511,7 +511,10 @@ before 0.5.0 are described in the git history.
   its roots are in (within 15 s, else a part of its own, not kept); the file is kept only by
   the holder of a lock beside it, on every harness's session id as on the workspace, so a
   second live server of one session id gets a part of its own; a workspace of `/` or the
-  home directory keeps none. A plain restart (`--resume`) keeps its name.
+  home directory keeps none, unless a variable names the workspace (`CB_WORKSPACE`, which
+  the OpenCode and pi plugins set). A plain restart (`--resume`) keeps its name, also when
+  it starts while the old server still does its exit work: the new one waits up to 6 s for
+  the lock beside the nonce file (`session_file.NONCE_LOCK_WAIT_SEC`), in a thread.
 - **A bot token is dropped beside every corral sandbox marker** (RT-6.18 step 15):
   `CB_BUS_ENDPOINT` marked a sandbox but did not drop an inherited `CB_MM_BOT_TOKEN`.
 - **`scripts/doc-check.py` refuses merge conflict markers**: a line starting with seven `<` or `>` and a space in any file of the tree fails it; the squash of #416 had carried three such blocks into `cutover/plan-b`, removed here.

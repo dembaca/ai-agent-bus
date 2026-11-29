@@ -714,14 +714,16 @@ class NatsPort:
                      type(exc).__name__)
             return False
 
-    def settle_session(self, keep: bool) -> None:
+    def settle_session(self, keep: bool, wait: float = 0.0) -> None:
         """Take the session's own part of the name, once (#163, RT-6.2 step 9): the kept one
         (session_file.nonce) when `keep`, that is once the client named itself and its roots
-        came; else one of its own, kept nowhere, never another session's."""
+        came; else one of its own, kept nowhere, never another session's. `wait`: how long
+        the lock beside the nonce file is waited for (session_file.NONCE_LOCK_WAIT_SEC); it
+        sleeps, so the server calls it in a thread."""
         if not self._session_pending:
             return
         self._session_pending = False
-        self._session = session_file.nonce() if keep else session_file.fresh_nonce()
+        self._session = session_file.nonce(wait=wait) if keep else session_file.fresh_nonce()
 
     async def start(self, login: natsbus.LoginLike, owner: str | None = None) -> None:
         """Resolve the homes' channels, then start the bus as the login's owner
