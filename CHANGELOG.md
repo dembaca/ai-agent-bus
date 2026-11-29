@@ -7,6 +7,25 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **Plan B gate 5: an outage longer than the bridge's catch-up is replayed** (#244,
+  RT-6.42 step 12, plan B piece 11; the owner's answer of 2026-11-28 to fix, not
+  accept, this gap). A session without a bot has no Mattermost WebSocket and no
+  inbox backfill, and the bridge's own catch-up reaches back 10 minutes, so a
+  person's "stop" or answer to an ask from a longer bridge or NATS outage was
+  lost. Now, with piece 11 on, once the bridge's signal for a channel is fresh
+  again the MCP server reads the gap through the bridge's history (piece 5b) from
+  the last people event before the outage, once (a failed read tried again at the
+  next looks, three times in all), one task per channel, a gap of more than 1000
+  posts read in steps at the next looks, and never from before the session's
+  start. The people's posts, and their reactions on posts of the gap, that were
+  not delivered before come as live events, oldest first: authored `hu:<anchor>`
+  and marked by the same `may_approve` as a live event, judged for the reads by
+  the answer's record and the live rule, never lifting a mark. Each carries the
+  new field `replayed: true` (a channel tag's `replayed` attribute), and the
+  skill says: read its thread and check it is still wanted before acting. Not replayed: a reaction on a post from before the outage, and
+  direct messages. With the switch off nothing changes. Tests in
+  `mcp/tests/test_planb_gate5_replay.py`.
+
 - **A theft notice stays in the console until its owner confirms it** (#373,
   RT-6.34, the ADR-015 addition of 2026-11-29; the owner's go on the design, ask
   `n1:ai-agent-bus-dev:2198`; a blocker for the flip of plan B, #244). A copied

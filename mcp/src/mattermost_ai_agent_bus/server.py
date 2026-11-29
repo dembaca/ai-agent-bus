@@ -3121,6 +3121,8 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
             item["guest"] = True  # RT-6.22: a guest channel, not the home
         if e.lobby:
             item["lobby"] = True  # RT-6.22 step 3: the lobby, not the home
+        if getattr(e, "replayed", False):
+            item["replayed"] = True  # RT-6.42 step 12: read back after an outage, late
         if e.post.to == a2a.ALL:
             item["to"] = a2a.ALL  # for every agent (RT-6.11); no word on who wrote it
         if cls in gate.AGENTS and e.post.intent == a2a.FYI:
