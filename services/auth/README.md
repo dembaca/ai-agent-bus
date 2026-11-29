@@ -378,7 +378,11 @@ signed by the account key, valid 15 minutes from the check:
   The goal records are a stream of their own too (`GOALS` on `<goals>.>`, RT-6.46: 90
   days, 1 GiB, 32 KiB per message, at most 1000 per home, the oldest discarded; no
   agent publishes there, the bridge writes one record per home and an agent reads
-  its home's through a consumer of its own).
+  its home's through a consumer of its own). Without its four rights the service
+  starts all the same with the goal records off (`the goal records are off: …`,
+  again at most every 5 minutes) and makes the stream once a reload grants them; a
+  goals consumer that cannot be made fails no login, its line throttled alike; an
+  existing `GOALS` with unsafe settings stops the start (RT-6.46 steps 1 and 4).
   `CB_AUTH_SUBJECT_PREFIX`, `CB_AUTH_PRESENCE_PREFIX`, `CB_AUTH_STATS_PREFIX` and
   `CB_AUTH_GOALS_PREFIX` set the four prefixes.
   **The proof** is `internal/callout/native_sender_test.go`: an embedded

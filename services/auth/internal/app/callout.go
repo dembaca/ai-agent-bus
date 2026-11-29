@@ -364,9 +364,21 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrConfig, err)
 	}
-	if err := mgr.EnsureStreams(startCtx); err != nil {
+	if err := mgr.EnsureCoreStreams(startCtx); err != nil {
 		return fmt.Errorf("streams: %w", err)
 	}
+	// The goal records (RT-6.46): without the GOALS stream's rights (a server
+	// not updated yet) the service starts all the same, the goal records off
+	// with one throttled line, and makes the stream once a reload grants them;
+	// an existing GOALS with unsafe settings found at the first try stops the
+	// start, one found later keeps them off.
+	goalsCtx, goalsStop := context.WithCancel(ctx)
+	goalsDone, err := consumers.GoalsStarter{M: mgr, Log: log}.Start(goalsCtx)
+	if err != nil {
+		goalsStop()
+		return fmt.Errorf("streams: %w", err)
+	}
+	defer func() { goalsStop(); <-goalsDone }()
 	// The STATS history (RT-6.45): an existing STATS stream gets the current
 	// age, size and cap per subject in place, and its fill is looked at now
 	// and every hour.

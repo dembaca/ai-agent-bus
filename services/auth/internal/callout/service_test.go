@@ -41,10 +41,13 @@ type lab struct {
 // services/auth/README.md and RT-6.35 document, those of the theft notices
 // for the console (RT-6.34) apart, so a user can lack them (RT-6.35 step 6).
 const (
-	jsRights = `"$JS.API.STREAM.CREATE.BUS", "$JS.API.STREAM.INFO.BUS", "$JS.API.CONSUMER.*.BUS", "$JS.API.CONSUMER.*.BUS.>",
-        "$JS.API.STREAM.CREATE.PRESENCE", "$JS.API.STREAM.INFO.PRESENCE", "$JS.API.CONSUMER.*.PRESENCE", "$JS.API.CONSUMER.*.PRESENCE.>", "$JS.API.STREAM.CREATE.STATS", "$JS.API.STREAM.INFO.STATS", "$JS.API.STREAM.UPDATE.STATS", "stats.import.*", "$JS.API.CONSUMER.*.STATS", "$JS.API.CONSUMER.*.STATS.>", "$JS.API.STREAM.CREATE.GOALS", "$JS.API.STREAM.INFO.GOALS", "$JS.API.CONSUMER.*.GOALS", "$JS.API.CONSUMER.*.GOALS.>", "presence.person.*.v1", "$JS.API.STREAM.MSG.GET.PRESENCE", "presence.attest.*.v1", "presence.notice.*.*.v1", "presence.account.mattermost.*.v1", "presence.account.mattermost.*.auth.v1", "presence.planb.*.v1",
+	// jsBaseRights are jsRights without the four of the GOALS stream (RT-6.46).
+	jsBaseRights = `"$JS.API.STREAM.CREATE.BUS", "$JS.API.STREAM.INFO.BUS", "$JS.API.CONSUMER.*.BUS", "$JS.API.CONSUMER.*.BUS.>",
+        "$JS.API.STREAM.CREATE.PRESENCE", "$JS.API.STREAM.INFO.PRESENCE", "$JS.API.CONSUMER.*.PRESENCE", "$JS.API.CONSUMER.*.PRESENCE.>", "$JS.API.STREAM.CREATE.STATS", "$JS.API.STREAM.INFO.STATS", "$JS.API.STREAM.UPDATE.STATS", "stats.import.*", "$JS.API.CONSUMER.*.STATS", "$JS.API.CONSUMER.*.STATS.>", "presence.person.*.v1", "$JS.API.STREAM.MSG.GET.PRESENCE", "presence.attest.*.v1", "presence.notice.*.*.v1", "presence.account.mattermost.*.v1", "presence.account.mattermost.*.auth.v1", "presence.planb.*.v1",
         "$JS.API.INFO", "$JS.API.STREAM.CREATE.KV_BUS_DIRECTORY", "$JS.API.STREAM.INFO.KV_BUS_DIRECTORY", "$JS.API.DIRECT.GET.KV_BUS_DIRECTORY.>", "$KV.BUS_DIRECTORY.>",
         "$JS.API.CONSUMER.CREATE.KV_BUS_DIRECTORY.>", "$JS.API.CONSUMER.DELETE.KV_BUS_DIRECTORY.*"`
+	jsGoalsRights  = `"$JS.API.STREAM.CREATE.GOALS", "$JS.API.STREAM.INFO.GOALS", "$JS.API.CONSUMER.*.GOALS", "$JS.API.CONSUMER.*.GOALS.>"`
+	jsRights       = jsBaseRights + ", " + jsGoalsRights
 	jsNoticeRights = `"$JS.API.STREAM.CREATE.KV_BUS_NOTICES", "$JS.API.STREAM.INFO.KV_BUS_NOTICES", "$JS.API.DIRECT.GET.KV_BUS_NOTICES.>",
         "$KV.BUS_NOTICES.>", "$JS.API.CONSUMER.*.KV_BUS_NOTICES", "$JS.API.CONSUMER.*.KV_BUS_NOTICES.>"`
 	jsNoticeSubscribe = `"_INBOX.>", "notice.confirm.*.*"`
@@ -64,6 +67,9 @@ func (l *lab) grantNotices() { l.t.Helper(); l.grant("jsold", jsRights) }
 // grantConfirm gives jsnosub the subscribe right on notice.confirm.*.* the
 // same way.
 func (l *lab) grantConfirm() { l.t.Helper(); l.grant("jsnosub", jsRights+", "+jsNoticeRights) }
+
+// grantGoals gives jsnogoals the GOALS stream's four rights the same way.
+func (l *lab) grantGoals() { l.t.Helper(); l.grant("jsnogoals", jsBaseRights+", "+jsNoticeRights) }
 
 // grant gives user, which publishes on publish and subscribes on _INBOX.>
 // alone, all the theft notices' rights by a reload of the server's
@@ -144,6 +150,12 @@ accounts {
     # The same with the bucket's rights but without the subscribe on the
     # owners' "Seen" (RT-6.35 step 6); grantConfirm gives it by a reload.
     `+jsUserConf("jsnosub", jsRights+", "+jsNoticeRights, `"_INBOX.>"`)+`,
+    # The same without the four rights of the GOALS stream (a server not
+    # updated yet, RT-6.46); grantGoals gives them by a reload.
+    `+jsUserConf("jsnogoals", jsBaseRights+", "+jsNoticeRights, `"_INBOX.>"`)+`,
+    # The same with the GOALS stream's rights but without those of its
+    # consumers: an agent's goals consumer cannot be made (RT-6.46).
+    `+jsUserConf("jsnogoalcons", jsBaseRights+`, "$JS.API.STREAM.CREATE.GOALS", "$JS.API.STREAM.INFO.GOALS", `+jsNoticeRights, `"_INBOX.>"`)+`,
     # The same without the right to publish attestations: a refused publish
     # must refuse the login (RT-6.41).
     { user: jsnoatt, password: pwd, permissions: {
@@ -156,7 +168,7 @@ authorization {
   auth_callout {
     issuer: "`+issuerPub+`"
     account: AUTH
-    auth_users: [ "`+svcPub+`", other, admin, jsmin, jsold, jsnosub, jsnoatt ]
+    auth_users: [ "`+svcPub+`", other, admin, jsmin, jsold, jsnosub, jsnogoals, jsnogoalcons, jsnoatt ]
     xkey: "`+xkeyPub+`"
   }
 }

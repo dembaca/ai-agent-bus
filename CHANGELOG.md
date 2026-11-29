@@ -19,8 +19,10 @@ before 0.5.0 are described in the git history.
   the console's Progress page, its read on the same stream and the visit of the owner's
   design come after. **Rights to grant before this starts:** the login service's JetStream
   user needs `$JS.API.STREAM.CREATE.GOALS`, `$JS.API.STREAM.INFO.GOALS`,
-  `$JS.API.CONSUMER.*.GOALS` and `$JS.API.CONSUMER.*.GOALS.>` (otherwise its start stops
-  with an error that names them); the bridge's user needs `goals.<HOME>.v1` for every home
+  `$JS.API.CONSUMER.*.GOALS` and `$JS.API.CONSUMER.*.GOALS.>`; without them it starts all
+  the same with the goal records off, logs one line that names them (again at most every
+  5 minutes) and makes the stream once a reload of the NATS server grants them, no
+  restart; a goals consumer that cannot be made fails no login, its line throttled alike; the bridge's user needs `goals.<HOME>.v1` for every home
   it serves, and the bridge now reads the crown claims (`bridge_crown`) at every start
   (its request prefix is set by default), whatever piece 9's switches say, so a bridge whose user lacks that right
   logs that once a minute from the start and refuses goal
