@@ -501,8 +501,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # the more_pending item of wait_for_events. Counting what the bus costs must not cost
 # tokens itself: a change here is a deliberate one, with this hash updated in the same PR
 # and a reason in its body. The plugin version and a digest's clock time are left out.
-# Plan B piece 14c-2c (the flip): get_me's docstring says it answers the NATS name without a bot.
-_MODEL_TEXT_SHA256 = "c48707265000ed6a104567312c8c2831b50ff30fe7930a97931803e4adc3419c"
+# Plan B piece 14c-2c (the flip): get_me's docstring says it answers the NATS name without a bot,
+# and the host-managed instructions line no longer says the hook registered a bot.
+_MODEL_TEXT_SHA256 = "c59485c6f68bbe697abc592da6578586aa78da9e6d18927e1291e5e093b56581"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

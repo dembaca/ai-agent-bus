@@ -440,9 +440,9 @@ def _instructions() -> str:
            "on the host, so these tools cannot reach Mattermost here; do not register a "
            "bot or look for a token. Tell your human, who can fix it and restart the "
            "session (RT-6.18). " if UNAVAILABLE and not HOST_MANAGED else "")
-        + ("A host-side session hook registered the bot and resolved the channels: "
+        + ("The host-side hook set this session up (bot, or no_bot in bus_info): "
            "post and reply directly. "
-           + ("Its token stays on the host: these tools are your only way onto the bus; "
+           + ("Any token stays on the host: these tools are your only way onto the bus; "
               "the shell CLI and curl have no token here (RT-6.18). " if HOSTED else "")
            if HOST_MANAGED else "" if UNAVAILABLE else
            "No bot here: this is a corral sandbox, where the host registers the bot and "

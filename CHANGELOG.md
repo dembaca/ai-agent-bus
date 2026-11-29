@@ -105,7 +105,9 @@ before 0.5.0 are described in the git history.
   `nobot.decide`'s early return. A session whose home, guest channels, lobby and stats
   channel all run over NATS with every plan B piece on now runs without a Mattermost
   bot: its identity and crown are its NATS name, under corral the start hook defers it
-  to the host process's decision. With any channel or piece off: registers as before.
+  to the host process's decision. With any channel or piece off: registers a bot as
+  before; under corral, when every channel is listed in `CB_NATS_HOMES` but a piece is
+  off, the host process registers after its read (up to 60 s after the start).
   The owner's yes is the cutover decision of 2026-11-28 (ask `7htqausiwbbxmjiqmte97f7oic`).
   On the cutover day: a new NATS name at every start, the state carried by the tie; no
   bot name in the sandbox; the login approval at this machine only. `get_me`'s text says

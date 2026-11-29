@@ -63,6 +63,11 @@ def test_the_old_constant_is_gone_and_no_setting(tmp_path):
     assert r.returncode == 0, r.stderr
 
 
+# Every channel listed but a piece off ends in a host-side registration as well: these hook
+# tests have no nats-server, so the host process cannot read a record and registers after its
+# read (the same register branch of nobot.host_decide), which the test below runs end to end;
+# the piece-off reason of that branch is pinned in mcp/tests/test_planb_piece14.py
+# (test_the_host_process_registers_as_before_with_a_piece_off, the real nats-server tests).
 def test_every_channel_listed_starts_the_host_without_a_bot(mm, run):
     r = run(START, CORRAL_SESSION_ID="sess-defer", **{**HOST, **LISTED})
     assert r.code == 0, r.stderr
