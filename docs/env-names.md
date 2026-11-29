@@ -273,7 +273,8 @@ A list that knows only one spelling either lets the other one through (a
 deny or unset list) or drops it (an allow or pass list). So in 0.103.0
 **every such list carried both the old and the new name**, and a pattern
 that matches `MM_` names also matches `CB_` names. In the removal release
-the old names leave the pass lists (the `mm_registrar_release` pass list), but
+the old names leave the pass lists (the one there was, `mm_registrar_release`'s for
+the release record check, went with that check in plan B piece 14d), but
 stay in the deny and unset lists for as long as the refusal above lasts: a
 deny entry too many costs nothing. The old-to-new maps themselves
 (`config.RENAMED` in the MCP server, `CB_ENV_NAMES` in the shell, `RENAMED`
@@ -289,7 +290,6 @@ The lists, by the symbol or line that holds them:
 
 | List | Where | What it does |
 |---|---|---|
-| `mm_registrar_release` pass list | `bin/mm-agent-lib.sh`, function `mm_registrar_release` | `MM_REGISTRAR_KEYS`, `MM_REGISTER_URL`, `CB_MM_CHAT_URL` for the release record check (new names only since 0.106.0) |
 | `CB_ENV_NAMES` | `bin/mm-agent-lib.sh` | every setting the scripts and hooks read, each new name with its old ones, and since 0.106.0 also the settings only the MCP server reads, so the shell refuses their old names too; a test holds it to `RENAMED` in `config.py` |
 | `mm_load_env_file` | `bin/mm-agent-lib.sh` | the session file keys a script takes into its environment: either spelling read, exported under the new name only since 0.106.0 (`mm_env_set` unsets the old ones) |
 | `TRUSTED_VARS` | `mcp/src/mattermost_ai_agent_bus/owners.py` | the trust settings; read through the reading rule, new names only |

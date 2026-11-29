@@ -187,8 +187,8 @@ What changes for everyone:
   both and adds `(an old corral host hook wrote it here, from a release before 0.103.0:
   remove the mm-bus entries under preStart and postEnd in ~/.config/corral/config.yml)`.
   What the bus hands a process of its own version goes under the new names only: the
-  children's environment, the pass list of the release record check
-  (`mm_registrar_release`), the plugins' server entry. The writers of files (session
+  children's environment and the plugins' server entry (the release record check's pass
+  list, `mm_registrar_release`, went with that check in piece 14d step 4b). The writers of files (session
   files, endpoint files) still write both names in this release, since an older sweep or
   kept session file may meet one of this release; they go to the new names only in a
   later release. `skills/ai-agent-bus/SKILL.md` and the Claude Code and Cursor adapter
@@ -383,7 +383,7 @@ What changes for everyone:
   list, a foreign owner circle among the candidates or a cut list the rule would need in full
   mean no holder, and `bus_info` says which. The bridge user needs the consumer create
   rights on `bridge_crown` and, since #400, `bridge_attest` (as in the example config)
-  wherever `CB_BRIDGE_COMMANDS_LISTEN_ADDR` is set (the entry's `Needs:` line).
+  wherever `CB_BRIDGE_COMMANDS_LISTEN_ADDR` is set (the entry's `Needs:` line on the bridge user's rights).
 - **Gate 6 of the cutover checklist, PR 2b: the mandate from the signed record alone** (#244,
   RT-6.26 step 10). In a home with plan B pieces 4 and 5 on, only the signed mandate record
   counts: no pinned post is read (the `wait_for_events` row of the zero-Mattermost audit
@@ -512,10 +512,11 @@ What changes for everyone:
   and `CB_CROWN_NEEDS_BOT` in `bin/mm-agent-lib.sh`, are deleted in one commit, with
   `nobot.decide`'s early return. A session whose home, guest channels, lobby and stats
   channel all run over NATS with every plan B piece on now runs without a Mattermost
-  bot: its identity and crown are its NATS name, under corral the start hook defers it
-  to the host process's decision. With any channel or piece off: registers a bot as
-  before; under corral, when every channel is listed in `CB_NATS_HOMES` but a piece is
-  off, the host process registers after its read (up to 60 s after the start).
+  bot: its identity and crown are its NATS name. Under corral the same MCP server decides
+  it in the sandbox, at its start once its NATS bus has read the records (`nobot`,
+  `NatsPort.bot_needed`; nothing calls `session_start` there). With any channel or piece
+  off: registers a bot as before, outside corral only; under corral the sandbox refuses
+  the registration (`sandbox.py`, RT-6.18), so such a session gets no bus.
   The owner's yes is the cutover decision of 2026-11-28 (ask `7htqausiwbbxmjiqmte97f7oic`).
   On the cutover day: a new NATS name at every start, the state carried by the tie; no
   bot name in the sandbox; the login approval at this machine only. `get_me`'s text says
@@ -578,13 +579,10 @@ What changes for everyone:
 - **The MCP server's entry point leaves `hosted.py`: plan B piece 14d, first part**
   (#244, the keyless session RT-6.18; internal, no change of behaviour). The console
   script `mattermost-ai-agent-bus-mcp` and `python -m mattermost_ai_agent_bus` now start
-  `entry.main` (`mcp/src/…/entry.py`): `--host` (the host process) and
-  `CB_BUS_MCP_ENDPOINT` set (the relay in the sandbox) go to `hosted.py` as before,
-  anything else is the plain stdio server, which no longer imports `hosted.py`; the
-  hook API's check of the OpenCode session moved into `hookapi.py`, and the no-relay
-  warning is read from `hosted.py` only in the host process. The cutover release
-  deletes `hosted.py`; `hosted.main` still works and hands all but `--host` to the new
-  entry (until #365 removes it, see Breaking). The console script's name is unchanged.
+  `entry.main` (`mcp/src/…/entry.py`), the plain stdio server, which imports no
+  `hosted.py`; the hook API's check of the OpenCode session moved into `hookapi.py`.
+  `hosted.py` itself goes with the host process and the relay in this release's next
+  step (#365, see Breaking). The console script's name is unchanged.
 
 - **The login approval at this machine only once a session holds no bot** (#198, RT-6.34,
   ADR-014 item 14; plan B piece 14c-3). With a bot, nothing changes: the approval still
@@ -593,8 +591,8 @@ What changes for everyone:
   piece 14c-2c's flip) has neither, since it could not post them, so its approval is
   the machine's: the browser, the address and the code in the MCP log and the harness's
   terminal line (Claude Code's `SessionStart` and Stop hooks, the OpenCode plugin, the pi
-  extension), also under corral, where the relay shows it and the host keeps it for the
-  line. Cursor and Codex have no hook and rest with the browser and the MCP log there; on
+  extension), also under corral, where the server and its hooks run in the sandbox.
+  Cursor and Codex have no hook and rest with the browser and the MCP log there; on
   a machine without a desktop browser (SSH, no `DISPLAY`, a headless pi) the log alone
   remains. The theft notices stay a DM. With nobody at the machine, a new login of a
   bot-less session waits (the price the owner accepted, RISK-29).
@@ -645,8 +643,8 @@ What changes for everyone:
   not post again. Mixed versions: a 0.105.0 bridge ignores `files`, but it never names piece
   8 in its signal, so a new server sends it nothing; a 0.105.0 server drops the key and shows
   the post without files. No NATS right changes; 10 MiB per file and 10 files per post as
-  before. This entry's `Needs:` line puts the bridge on this release before the files
-  switch (piece 8) goes on in a home.
+  before. The entry's `Needs:` line on the files switch puts the bridge on this release
+  before that switch (piece 8) goes on in a home.
 
 - **The bridge's crown record without login records: not known instead of the first claimant**
   (#400, RT-6.38 steps 1 and 11). Since #397 the sessions of a home over NATS see no crown
