@@ -225,6 +225,10 @@ def session_env(who: Identity, nats_url: str, extra: dict[str, str] | None = Non
         "CB_NATS_URL": nats_url,
         "CB_LOGIN_ISSUER": "http://127.0.0.1:9/realms/testrig",
         "CB_LOGIN_CLIENT_ID": "testrig",
+        # The rig's login stand-in is a static nkey user per agent, named without the session's
+        # own part (agent_name): each session brings its own seed (TESTRIG_NKEY_SEED), so the
+        # shared host key a session without a bot defaults to since #412 does not apply here.
+        "CB_LOGIN_NKEY": "ephemeral",
         "PYTHONPATH": os.pathsep.join([str(MCP / "src"), str(REPO / "testrig" / "src")]),
     }
     env.update(extra or {})

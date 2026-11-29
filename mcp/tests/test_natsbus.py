@@ -2654,6 +2654,73 @@ def test_a_session_part_is_validated_by_the_bus() -> None:
     NatsBus(_settings(), FakeLogin(), "alice", lambda _e: None, session="abcdefghijklmnopqrstuvwxyz")
 
 
+def test_two_botless_servers_in_one_workspace_never_share_a_name(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#412 (Fable): without a bot a session shares the host key by default, so its own part
+    must differ from any other live session's. Without a session id only the holder of the
+    workspace's tie lock keeps and reuses the part; a second live server gets one of its own,
+    not kept. Per harness, a session id of its own keys it, and a restart keeps it."""
+    from mattermost_ai_agent_bus import session_file
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    for var in ("CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID", "PI_SESSION_ID"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(session_file, "_hold_tie", lambda: True)  # the first server
+    first = session_file.nonce()
+    assert session_file.nonce() == first  # its restart keeps it
+    monkeypatch.setattr(session_file, "_hold_tie", lambda: False)  # a second live server
+    other = session_file.nonce()
+    assert other != first and session_file.nonce() != other  # its own, not kept
+    monkeypatch.setattr(session_file, "_hold_tie", lambda: True)
+    assert session_file.nonce() == first  # the holder's part is untouched
+    for var in ("OPENCODE_SESSION_ID", "PI_SESSION_ID"):
+        monkeypatch.setenv(var, "s-1")
+        a = session_file.nonce()
+        monkeypatch.setenv(var, "s-2")
+        b = session_file.nonce()
+        monkeypatch.setenv(var, "s-1")
+        assert a != b and a != first and session_file.nonce() == a, var
+        monkeypatch.delenv(var)
+
+
+def test_a_server_with_a_bot_never_takes_the_workspace_tie_for_its_nonce(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#412 (Fable): a server with a bot, adopting the part its earlier start kept under the
+    workspace's key, keeps no tie lock and is never marked refused: it probes the lock, adopts
+    when no live sibling holds it (a restart) and makes its own part when one does."""
+    import fcntl
+    import os
+
+    from mattermost_ai_agent_bus import session_file
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    for var in ("CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID", "PI_SESSION_ID"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(session_file, "read", lambda: {"CB_MM_BOT_USER_ID": "u" * 26})
+    monkeypatch.setattr(session_file, "_tie_refused", "")
+
+    def no_lock() -> bool:
+        raise AssertionError("a server with a bot took the tie lock")
+
+    monkeypatch.setattr(session_file, "_hold_tie", no_lock)
+    keyed = session_file.keyed_path("nonce")
+    session_file._keep_nonce(keyed, "k" * 26)
+    monkeypatch.setattr(session_file, "_tie_fd", None)
+    lock = session_file.state_dir() / f"tie-{session_file.tie().partition(':')[2]}.lock"
+    other = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)  # a live bot-less sibling holds the tie
+    try:
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        own = session_file.nonce()  # no adoption: a part of its own
+        assert own != "k" * 26 and session_file.tie_refused() == "" and keyed.exists()
+    finally:
+        os.close(other)
+    for f in session_file.state_dir().glob("nonce-u*.env"):
+        f.unlink()
+    # The sibling gone (a restart): the probe gets the lock, adopts by the rename, keeps nothing.
+    assert session_file.nonce() == "k" * 26 and not keyed.exists()
+    assert session_file._tie_fd is None and session_file._probe_fd is None and session_file.tie_refused() == ""
+
+
 def test_the_session_nonce_is_made_once_and_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """#163: a resumed session and a restarted server keep the name."""
     from mattermost_ai_agent_bus import session_file
@@ -2696,6 +2763,11 @@ def test_a_late_registered_server_adopts_its_earlier_part(tmp_path: Path, monkey
     from mattermost_ai_agent_bus import session_file
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    # Keyed as Claude Code keys it, also when the suite runs inside an OpenCode or pi session
+    # (whose ids key the part of their own since #412).
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "late-registered")
+    for var in ("OPENCODE_SESSION_ID", "PI_SESSION_ID"):
+        monkeypatch.delenv(var, raising=False)
     uid = "u" * 26
     earlier = "abcdefghijklmnopqrstuvwxyz"
     keyed = session_file.keyed_path("nonce")

@@ -1445,3 +1445,55 @@ async def test_the_pending_grant_is_served_while_it_waits_and_gone_after():
     await lg.access_token()
     assert seen and seen[0] is not None and seen[0][1] == "ABCD-EFGH"
     assert lg.pending_line() is None
+
+
+BOTLESS = {"CB_NATS_HOMES": "home, guest, agents", "CB_MM_PROJECT_CHANNEL": "home,guest",
+           "CB_MM_CHANNEL": "agents"}
+
+
+@pytest.mark.parametrize(("extra", "want"), [
+    ({}, "host"),                                   # every channel listed, no bot: may run without one
+    ({"CB_MM_BOT_TOKEN": "t"}, "ephemeral"),        # a bot handed in
+    ({"CB_NATS_HOMES": "home, guest"}, "ephemeral"),  # the lobby not on NATS: a bot is needed
+    ({"CB_MM_PROJECT_CHANNEL": "", "CB_NATS_HOMES": "home"}, "ephemeral"),  # the lobby is the home, not on NATS
+    ({"CB_LOGIN_NKEY": "ephemeral"}, "ephemeral"),  # an explicit setting wins
+    ({"CB_MM_CHANNEL": ""}, "host"),                # the lobby's default, agents, is listed
+    ({"CB_MM_PROJECT_CHANNEL": "~Home, ~guest"}, "host"),  # a leading ~ and case, as channel_list
+])
+def test_the_nkey_store_defaults_to_host_without_a_bot(monkeypatch, extra, want):
+    """RT-6.34 step 7 (the owner's go of 2026-11-29): unset, CB_LOGIN_NKEY is `host` for a session
+    that may run without a bot, read before any login, and `ephemeral` for one with a bot."""
+    for name in ("CB_LOGIN_NKEY", "MM_LOGIN_NKEY", "CB_MM_BOT_TOKEN", "MM_BOT_TOKEN",
+                 "MM_NATS_HOMES", "MM_PROJECT_CHANNEL", "MM_CHANNEL"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in {**BOTLESS, **extra}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("CB_LOGIN_ISSUER", ISSUER)
+    monkeypatch.setenv("CB_LOGIN_CLIENT_ID", "agent-bus")
+    s = login.settings_from_env()
+    assert s is not None and s.nkey_store == want
+    assert login.shared_key() is (want == "host")
+
+
+def test_a_botless_restart_keeps_its_key_and_one_with_a_bot_does_not(monkeypatch, tmp_path):
+    """The smoke test's restart finding (a bot-less session must keep its NATS name): with the
+    default for a bot-less session the key comes back from the store on the next start; with a
+    bot it is new per process, as before."""
+    for name in ("CB_LOGIN_NKEY", "MM_LOGIN_NKEY", "CB_MM_BOT_TOKEN", "MM_BOT_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in BOTLESS.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("CB_LOGIN_ISSUER", ISSUER)
+    monkeypatch.setenv("CB_LOGIN_CLIENT_ID", "agent-bus")
+
+    def started() -> str:  # one process's start: settings from the env, the host store on disk
+        s = login.settings_from_env()
+        assert s is not None
+        return login.Login(s, store=keystore.HostFile(tmp_path / "login")).nkey().public_key
+
+    first = started()
+    assert started() == first
+    monkeypatch.setenv("CB_MM_BOT_TOKEN", "t")
+    assert started() != first and started() != started()
+    monkeypatch.delenv("CB_MM_BOT_TOKEN")
+    assert started() == first  # back without a bot: the stored seed again, nothing broken
