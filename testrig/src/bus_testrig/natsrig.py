@@ -595,13 +595,18 @@ def read_result(run: Run, post: Any, live: set[str], at: float) -> None:
     """What a `post_message` answer told the sender about the agents its TASK names
     (`not_reachable`, RT-6.14 step 10): a live agent `gone …` (departed.gone) is told
     gone, a live agent under any other reason a roster miss. The canary NOBODY, which no
-    agent has, is named in every answer whose check ran: that answer counts as a check."""
+    agent has, is named in every answer whose check ran: that answer counts as a check.
+    Since #402 a name no agent has comes under `unknown_names`, the canary included, so
+    a check is counted from either list."""
     if not isinstance(post, dict):
         return
     entries = post.get("not_reachable") or []
     named = [(name, why.removesuffix(")")) for name, _, why in
              (str(e).partition(" (") for e in (entries if isinstance(entries, list) else []))]
-    if any(name == NOBODY for name, _ in named):
+    unknowns = post.get("unknown_names") or []
+    unknown = [name for name, _, _ in
+               (str(u).partition(" (") for u in (unknowns if isinstance(unknowns, list) else []))]
+    if any(name == NOBODY for name, _ in named) or NOBODY in unknown:
         phase = run.phase(at)
         run.roster_checks[phase] = run.roster_checks.get(phase, 0) + 1
     for name, why in named:
