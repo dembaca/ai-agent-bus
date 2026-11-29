@@ -965,6 +965,13 @@ async def _(a: Audit) -> None:
     assert r.status_code == 200
 
 
+@row("hook_notice_shown")
+async def _(a: Audit) -> None:
+    """The theft warning's shown mark (RT-6.34): no chat client, no Mattermost call."""
+    r = await a.call("POST", "/v1/notice/shown", body={"keys": []})
+    assert r.status_code == 200 and r.json() == {"marked": 0}
+
+
 @row("hook_waiting")
 async def _(a: Audit) -> None:
     assert (
