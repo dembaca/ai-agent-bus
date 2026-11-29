@@ -98,6 +98,17 @@ before 0.5.0 are described in the git history.
 
 ### Changed
 
+- **A home's id without a Mattermost bot comes from the channel record: plan B gate 6,
+  PR 2a** (#244, RT-6.22 step 7, RT-6.2 step 1). In a session that runs without a bot,
+  `get_channel_id` answers the session's own homes from the channel record
+  (`NatsPort.resolve`), as `get_channel` already did, instead of asking Mattermost: the
+  home's id at the inbox's connect, and with it `wait_for_events`, `attach`, `get_file`,
+  the hook API's pending, files and turn-end routes and the shell listener. Any other
+  name, or another team, is not found, without a Mattermost call. Inert with a bot, and
+  no session decides to run without one until plan B piece 14c-2c. The gate 9 audit's
+  home-id rows are gone: those routes reach no Mattermost, the inbox's connect only the
+  mandate's pinned posts.
+
 - **A resumed session states its model, task and branch again; the console shows version
   and context** (#352, RT-6.37 step 6). The MCP server keeps what the last `announce`
   stated in the session's `last-<key>.env` and states it in its presence from its next
@@ -166,6 +177,14 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **The console's login no longer lowers the approver flag at every renewal** (#244,
+  RT-6.42 step 3). The console's Keycloak client writes group claims as full paths
+  (`/BGL_AGENT_APPROVERS`), `CB_AUTH_APPROVER_GROUP` names the short name, and the
+  login service compared them exactly: every console renewal wrote the person's account
+  record with `approver: false`, and their answers in Mattermost arrived `not_approver`.
+  Now a top-level group matches with or without its leading `/` on either side; a
+  subgroup's path `/parent/X` matches only itself, and nothing else loosens (no case
+  folding, no trimming, no prefix match). The operator groups still compare exactly.
 - The bridge no longer drops replies and reactions on a NATS post whose copy is a
   Mattermost reply (lab: `create_post.root_id: Invalid RootId`, `save_reaction.invalid`).
   A reply to such a copy joins the copy's thread, since Mattermost refuses a reply as a
