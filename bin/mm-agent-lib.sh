@@ -28,6 +28,13 @@ CB_ENV_INTERNAL=" CB_BUS_ENDPOINT CB_BUS_KEPT_SID CB_BUS_KEY CB_BUS_MCP_ENDPOINT
  CB_REL_TMP CB_BUS_CLIENT CB_BUS_HOST_PID CB_BUS_HOST_START CB_BUS_PID CB_CLAUDE_SID
  CB_KEPT_CLAUDE_SID CB_KEPT_WORKDIR CB_SERVER_ENDED CB_SESSION_PID CB_BUS_HOOK_DISPATCH "
 CB_ENV_INTERNAL="${CB_ENV_INTERNAL//$'\n'/ }"
+# The old names a host session hook writes into a keyless sandbox (config.HOOK_WRITTEN,
+# the same set; a test compares both with the hook's ENV_JSON): only their refusal
+# there says the host's hook wrote it.
+CB_ENV_HOOK_WRITTEN=" MM_CHAT_URL MATTERMOST_URL MM_BOT_USERNAME MM_BOT_USER_ID MM_TEAM MM_TEAM_ID
+ MM_CHANNEL MM_CHANNEL_ID MM_AGENT_KIND MM_STATS_CHANNEL MM_CHANNEL_PUSH MM_RESPONSIBLE_HUMAN
+ MM_TRUSTED_HUMANS MM_TRUSTED_HUMAN_USER_IDS MM_PROJECT_CHANNEL MM_PROJECT_CHANNEL_ID "
+CB_ENV_HOOK_WRITTEN="${CB_ENV_HOOK_WRITTEN//$'\n'/ }"
 mm_env_warn() {
   local f
   if [[ "${CB_ENV_QUIET:-}" == 1 ]]; then
@@ -78,7 +85,7 @@ mm_env() {
   fi
   if [[ "$CB_ENV_INTERNAL" != *" $new "* ]]; then
     CB_ENV_ERR+="${CB_ENV_ERR:+; }${from} is no longer read since 0.106.0; set ${new} instead"
-    if mm_env_keyless; then
+    if [[ "$CB_ENV_HOOK_WRITTEN" == *" $from "* ]] && mm_env_keyless; then
       CB_ENV_ERR+=" (the host's session hook wrote it here: it is older than 0.103.0, update the bus on the host)"
     fi
     return 2

@@ -103,7 +103,7 @@ instead; a refusal goes into `CB_ENV_ERR`, and the hook decides what to show
   `MM_BUS_MCP_ENDPOINT` set, the host's session hook wrote the settings. A
   hook of 0.103.0 to 0.105.0 writes both names, equal: no warning. A hook
   before 0.103.0 wrote the old names only: they are refused as anywhere, and
-  the refusal says where they came from.
+  for a name the hook writes the refusal says where it came from.
 
 Rule 3 holds in both: names that differ refuse.
 
@@ -218,10 +218,14 @@ Two exceptions, both values the bus wrote and no person set:
   winning (`config.value`, `mm_kv`, `mm_load_env_file`); see
   [Values the bus writes for itself](#values-the-bus-writes-for-itself).
 
-In a keyless sandbox an old name alone comes from a host session hook before
-0.103.0, so the refusal there ends with
+In a keyless sandbox an old name alone of a setting the host's session hook
+writes there (its chat, bot, team, channel, kind, push, stats channel and
+human settings: `config.HOOK_WRITTEN`, `CB_ENV_HOOK_WRITTEN` in the shell, a
+test compares both with the hook) comes from a hook before 0.103.0, so the
+refusal there ends with
 `(the host's session hook wrote it here: it is older than 0.103.0, update the bus on the host)`;
-equal names there pass without a warning.
+any other old name there (one an env grant passes in) gets the plain refusal.
+Equal names there pass without a warning.
 
 These settings weaken a protection when an old name is ignored; they are the
 reason for the rule and its tests name each of them:
@@ -534,7 +538,7 @@ name with `MM_` for `CB_`):
 - kept: `BUS_KEY` (a shell local in the session-start hook, the bus's key passed
   from fd; it reaches the server as `CB_BUS_KEY`);
 - new with the rename, the reading rule's own state in `bin/mm-agent-lib.sh`:
-  `CB_ENV_DEFER`, `CB_ENV_ERR`, `CB_ENV_INTERNAL`, `CB_ENV_NAMES`,
+  `CB_ENV_DEFER`, `CB_ENV_ERR`, `CB_ENV_HOOK_WRITTEN`, `CB_ENV_INTERNAL`, `CB_ENV_NAMES`,
   `CB_ENV_QUIET`, `CB_ENV_WARNED`;
 - not renamed, they go with the registrar: `MM_UNREG_HTTP`,
   `MM_UNREG_TOKEN_HTTP`, `MM_UNREG_WHY` (unregistering a bot) and

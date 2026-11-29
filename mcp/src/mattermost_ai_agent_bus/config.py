@@ -224,10 +224,23 @@ def keyless_sandbox(environ: Mapping[str, str] | None = None) -> bool:
     return any(_given(env, n) is not None for n in ("CB_BUS_MCP_ENDPOINT", "MM_BUS_MCP_ENDPOINT"))
 
 
+# The old names a host session hook writes into a keyless sandbox: the CB_ keys of
+# ENV_JSON in adapters/corral/10-mm-session-start.sh under their old spellings, all a
+# hook before 0.103.0 wrote. Only for these does a refusal there say the host's hook
+# wrote it; any other old name came from elsewhere (an env grant). CB_ENV_HOOK_WRITTEN
+# in bin/mm-agent-lib.sh is the same set; a test compares both with the hook.
+HOOK_WRITTEN = frozenset({
+    "MM_CHAT_URL", "MATTERMOST_URL", "MM_BOT_USERNAME", "MM_BOT_USER_ID", "MM_TEAM",
+    "MM_TEAM_ID", "MM_CHANNEL", "MM_CHANNEL_ID", "MM_AGENT_KIND", "MM_STATS_CHANNEL",
+    "MM_CHANNEL_PUSH", "MM_RESPONSIBLE_HUMAN", "MM_TRUSTED_HUMANS", "MM_TRUSTED_HUMAN_USER_IDS", "MM_PROJECT_CHANNEL",
+    "MM_PROJECT_CHANNEL_ID",
+})
+
+
 def refusal(old: str, new: str, environ: Mapping[str, str] | None = None) -> str:
     """The reason an old name set alone refuses the start (names only)."""
     why = f"{old} is no longer read since {REMOVED_IN}; set {new} instead"
-    if keyless_sandbox(environ):
+    if old in HOOK_WRITTEN and keyless_sandbox(environ):
         why += " (the host's session hook wrote it here: it is older than 0.103.0, update the bus on the host)"
     return why
 

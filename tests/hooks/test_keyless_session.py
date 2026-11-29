@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import select
 import shutil
 import signal
@@ -69,7 +70,7 @@ def test_prestart_keeps_the_token_on_the_host(mm, run):
     """RT-6.18 steps 1-2: two endpoints and a key instead of the token; pid recorded."""
     out, pid = _start(run, "sess-key1")
     env = out["env"]
-    assert "CB_MM_BOT_TOKEN" not in env and "CB_MM_BOT_TOKEN" not in env
+    assert not {"CB_MM_BOT_TOKEN", "MM_BOT_TOKEN", "MATTERMOST_TOKEN"} & set(env)
     assert TOKEN not in json.dumps(out)
     assert env["CB_MM_BOT_USERNAME"].startswith("agent-") and env["CB_MM_CHANNEL_ID"]
     port = int(env["MM_BUS_MCP_ENDPOINT"].removeprefix("tcp://127.0.0.1:"))
@@ -85,6 +86,52 @@ def test_prestart_keeps_the_token_on_the_host(mm, run):
     with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
         s.sendall(b'{"key": "guess", "session": {}}\n')
         assert json.loads(s.makefile().readline()) == {"ok": False, "error": "wrong key"}
+
+
+# Since 0.106.0 (#169) the host process refuses a setting whose names differ. The start
+# hook normalises some values (the trusted list, the responsible human without its @,
+# any kind but autonomous) and hands them on under the new name: an old spelling the
+# operator set beside it, equal to the raw value, must not reach the host process too.
+BOTH = {"CB_TRUSTED_HUMANS": "dembaca, @kollegin", "MM_TRUSTED_HUMANS": "dembaca, @kollegin",
+        "CB_RESPONSIBLE_HUMAN": "@dembaca", "MM_RESPONSIBLE_HUMAN": "@dembaca",
+        "CB_AGENT_KIND": "interactive", "MM_AGENT_KIND": "interactive"}
+
+
+def test_both_names_equal_and_normalised_still_start_the_host(mm, run):
+    """RT-6.18 step 1, #169: both names of a setting set, equal, to a value the hook
+    normalises: the host process starts and the session has its bus."""
+    out, pid = _start(run, "sess-both", **BOTH)
+    env = out["env"]
+    assert "CB_BUS_UNAVAILABLE" not in env and _alive(pid)
+    assert env["CB_TRUSTED_HUMANS"] == "dembaca,kollegin" and env["CB_RESPONSIBLE_HUMAN"] == "dembaca"
+    assert env["CB_AGENT_KIND"] == "session"
+
+
+def test_the_start_line_carries_no_old_spelling_the_hook_writes(tmp_path):
+    """The start line's settings: what the hook wrote ($base) under the new names only, and
+    nothing inherited under a name the hook writes; an old name it does not write passes
+    through for the host process to refuse (refused, never ignored)."""
+    text = (ROOT / START).read_text()
+    m = re.search(r"--rawfile sec /dev/fd/6 '(.*?)' \\\n", text, re.S)
+    assert m, "the start line's jq filter moved"
+    for k, v in {"key": "k" * 32, "tok": TOKEN, "sec": ""}.items():
+        (tmp_path / k).write_text(v)
+    env = {"PATH": os.environ["PATH"], **BOTH, "CB_MM_CHAT_URL": "https://a", "MM_CHAT_URL": "https://a",
+           "MATTERMOST_URL": "https://a", "MM_LEASE_SEC": "600"}
+    base = {"CB_TRUSTED_HUMANS": "dembaca,kollegin", "MM_TRUSTED_HUMANS": "dembaca,kollegin",
+            "CB_RESPONSIBLE_HUMAN": "dembaca", "MM_RESPONSIBLE_HUMAN": "dembaca",
+            "CB_AGENT_KIND": "session", "MM_AGENT_KIND": "session", "CB_MM_CHAT_URL": "https://b",
+            "MM_CHAT_URL": "https://b", "MATTERMOST_URL": "https://b", "MM_AGENT_PREFIX": "agent-"}
+    r = subprocess.run(["jq", "-nc", "--rawfile", "key", str(tmp_path / "key"), "--rawfile", "tok",
+                        str(tmp_path / "tok"), "--argjson", "base", json.dumps(base), "--arg", "kept", "",
+                        "--arg", "defer", "0", "--arg", "name", "n", "--arg", "display", "d",
+                        "--rawfile", "sec", str(tmp_path / "sec"), m[1]],
+                       env=env, capture_output=True, text=True, timeout=30, check=True)
+    got = json.loads(r.stdout)["env"]
+    assert {k: got[k] for k in base if k.startswith("CB_")} == {k: v for k, v in base.items() if k.startswith("CB_")}
+    assert not {"MM_TRUSTED_HUMANS", "MM_RESPONSIBLE_HUMAN", "MM_AGENT_KIND", "MM_CHAT_URL",
+                "MATTERMOST_URL"} & set(got)
+    assert got["MM_LEASE_SEC"] == "600" and got["MM_AGENT_PREFIX"] == "agent-"
 
 
 def _shims(tmp_path, extra: dict[str, str] | None = None) -> tuple[str, object]:

@@ -29,7 +29,7 @@ def test_project_channel_registers_and_contributes_no_secret(mm, run):
     assert r.code == 0, r.stderr
     contribution = json.loads(r.stdout)
     env = contribution["env"]
-    assert "CB_MM_BOT_TOKEN" not in env and "CB_MM_BOT_TOKEN" not in env
+    assert not {"CB_MM_BOT_TOKEN", "MM_BOT_TOKEN", "MATTERMOST_TOKEN"} & set(env)
     assert "bot-token-for-tests" not in r.stdout
     assert env["MM_BUS_MCP_ENDPOINT"].startswith("tcp://127.0.0.1:") and env["MM_BUS_KEY"]
     assert env["CB_MM_PROJECT_CHANNEL"] == "proj-x"

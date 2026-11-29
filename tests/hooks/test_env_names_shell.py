@@ -157,6 +157,10 @@ def test_a_keyless_sandbox_refuses_old_names_and_says_the_host_wrote_them(tmp_pa
     assert r.returncode == 2
     assert ("MM_CHAT_URL is no longer read since 0.106.0; set CB_MM_CHAT_URL instead (the host's session hook"
             " wrote it here: it is older than 0.103.0, update the bus on the host)") in r.stderr
+    # An old name the hook never writes (an env grant, say) is refused there without that hint.
+    r = _bash(SHOW, {marker: "tcp://127.0.0.1:1", "MM_LEASE_SEC": "600"}, tmp_path)
+    assert r.returncode == 2 and "session hook" not in r.stderr
+    assert "MM_LEASE_SEC is no longer read since 0.106.0; set CB_LEASE_SEC instead" in r.stderr
     r = _bash(SHOW, {marker: "tcp://127.0.0.1:1", "CB_MM_TEAM": "a", "MM_TEAM": "b"}, tmp_path)
     assert r.returncode == 2 and "CB_MM_TEAM, MM_TEAM are set to different values; set only CB_MM_TEAM" in r.stderr
 
@@ -200,6 +204,26 @@ def test_the_internal_set_is_the_servers():
     python = set(ast.literal_eval(node.value.args[0]))
     shell = set(re.search(r'^CB_ENV_INTERNAL="([^"]*)"$', LIB.read_text(), re.M)[1].split())
     assert shell == python
+
+
+def test_the_hook_written_names_are_the_hooks():
+    """The old names whose refusal in a keyless sandbox says the host's hook wrote them:
+    CB_ENV_HOOK_WRITTEN in the lib and config.HOOK_WRITTEN of the MCP server are the old
+    spellings of the CB_ keys the corral start hook puts into ENV_JSON, name for name."""
+    import ast
+    hook = (ROOT / "adapters" / "corral" / "10-mm-session-start.sh").read_text()
+    block = re.search(r"^ENV_JSON=\"\$\(jq -nc \\\n(.*?)'\)\"$", hook, re.M | re.S)
+    assert block, "the hook's ENV_JSON moved"
+    keys = set(re.findall(r"\b(CB_[A-Z0-9_]+):", block[1]))
+    renamed = _renamed()
+    want = {old for k in keys for old in renamed[k]}
+    src = (ROOT / "mcp" / "src" / "mattermost_ai_agent_bus" / "config.py").read_text()
+    node = next(n for n in ast.parse(src).body if isinstance(n, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == "HOOK_WRITTEN" for t in n.targets))
+    python = set(ast.literal_eval(node.value.args[0]))
+    shell = set(re.search(r'^CB_ENV_HOOK_WRITTEN="([^"]*)"$', LIB.read_text(), re.M)[1].split())
+    assert "CB_TRUSTED_HUMANS" in keys and "MATTERMOST_URL" in want
+    assert python == want and shell == want
 
 
 def _renamed() -> dict[str, tuple[str, ...]]:

@@ -209,9 +209,13 @@ def test_a_keyless_sandbox_refuses_old_names_and_says_the_host_wrote_them(monkey
     assert config.env("CB_LEASE_SEC") == "600"
     assert _warnings(caplog) == []
     monkeypatch.delenv("CB_LEASE_SEC")
-    with pytest.raises(config.EnvRefused) as exc:
+    with pytest.raises(config.EnvRefused) as exc:  # no hook writes it: no hint
         config.env("CB_LEASE_SEC")
-    assert str(exc.value) == ("MM_LEASE_SEC is no longer read since 0.106.0; set CB_LEASE_SEC instead"
+    assert str(exc.value) == "MM_LEASE_SEC is no longer read since 0.106.0; set CB_LEASE_SEC instead"
+    monkeypatch.setenv("MM_TEAM", "team")  # one the host's hook writes
+    with pytest.raises(config.EnvRefused) as exc:
+        config.env("CB_MM_TEAM")
+    assert str(exc.value) == ("MM_TEAM is no longer read since 0.106.0; set CB_MM_TEAM instead"
                               " (the host's session hook wrote it here: it is older than 0.103.0,"
                               " update the bus on the host)")
     monkeypatch.setenv("CB_OWNER", "alice")

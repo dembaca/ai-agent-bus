@@ -678,7 +678,13 @@ if jq -nc --rawfile key /dev/fd/4 --rawfile tok /dev/fd/5 --argjson base "$ENV_J
                    .CB_AGENT_SESSION_FILE, .MM_AGENT_SESSION_FILE, .CB_BUS_KEY, .MM_BUS_KEY,
                    .CB_MM_BOT_TOKEN, .MM_BOT_TOKEN, .MATTERMOST_TOKEN, .CB_BUS_KEPT_SID, .MM_BUS_KEPT_SID,
                    .CB_BUS_MCP_ENDPOINT, .MM_BUS_MCP_ENDPOINT, .CB_BUS_ENDPOINT, .MM_BUS_ENDPOINT,
-                   .CB_BUS_UNAVAILABLE, .MM_BUS_UNAVAILABLE))
+                   .CB_BUS_UNAVAILABLE, .MM_BUS_UNAVAILABLE)
+             # Nothing inherited under a name the hook writes ($base: each setting under its
+             # new and old names, the chat URL also as MATTERMOST_URL): an old spelling of
+             # the operator beside the new one keeps its raw value, the one of the hook may be normalised
+             # (trusted humans, responsible human, kind), and the host process would refuse
+             # the two as different values.
+             | with_entries(select(.key as $k | $base | has($k) | not)))
             # The host process is of this version: the settings under their new names only
             # (#169, since 0.106.0); the old copies are for the sandbox (ENV_JSON).
             + ($base | with_entries(select(.key | (test("^(MM_[A-Z0-9_]+|MATTERMOST_URL)$") | not)

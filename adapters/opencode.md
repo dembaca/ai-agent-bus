@@ -60,7 +60,8 @@ directory of the checkout, so add the entry by hand. It needs no `npm install`: 
 import from `@opencode/plugin` is types.
 
 Options: `root` (the checkout, when the file is copied, not linked; or
-`CB_AGENT_BUS_ROOT`; the old `MM_AGENT_BUS_ROOT` set alone is refused since 0.106.0: no server, no bus), `mcp: false` (add no MCP server), `command` and `environment`
+`CB_AGENT_BUS_ROOT`; the old `MM_AGENT_BUS_ROOT` set alone is refused since 0.106.0: no server, no bus, also
+when `root` is set, since a refused name is never ignored), `mcp: false` (add no MCP server), `command` and `environment`
 (the server's command and extra variables, e.g. the `sh -c` command above that fetches
 the secret), `waitSec` (how long the server holds the plugin's long poll, 10 to 55, default
 50), `retrySec` (the pause after a failed poll, default 15; `replaced` doubles it).
@@ -69,9 +70,10 @@ the secret), `waitSec` (how long the server holds the plugin's long poll, 10 to 
 The plugin adds the MCP server `ai-agent-bus` (`uv run --locked --project
 <checkout>/mcp mattermost-ai-agent-bus-mcp`) unless your configuration already has it or
 another local server running `mattermost-ai-agent-bus-mcp`, and the skill. It writes no
-file. The server it adds gets `CB_WORKSPACE` (the project directory; `MM_WORKSPACE`
-is written beside it for a server of the previous release), an empty
-`CLAUDE_CODE_SESSION_ID` and `CLAUDE_PROJECT_DIR`, `CB_CHANNEL_PUSH=0` (with `MM_CHANNEL_PUSH` beside it) and (0.93.0 on,
+file. The server it adds gets `CB_WORKSPACE` (the project directory), an empty
+`CLAUDE_CODE_SESSION_ID` and `CLAUDE_PROJECT_DIR`, `CB_CHANNEL_PUSH=0`, all under the new
+names only (since 0.106.0; an `MM_WORKSPACE` or `MM_CHANNEL_PUSH` in your `environment`
+without its new name is refused: reported once, no server added), and (0.93.0 on,
 not with your own `command`) `UV_PROJECT_ENVIRONMENT` in your cache
 (`~/.cache/mm-agent-bus/venv-<hash of the checkout>`, as for pi): uv writes nothing into
 the checkout, which may be read-only. It is a cache, safe to delete. And the plugin
@@ -309,7 +311,8 @@ By hand (without the plugin's, or with `mcp: false`), in the project's `opencode
   cheaper on the window but hides the tools behind `execute` (the measurement is in
   [#152](https://github.com/dembaca/ai-agent-bus/issues/152#issuecomment-7185986052)).
   The plugin's own server entry carries the same setting.
-- `CB_WORKSPACE` (the project's real directory; `MM_WORKSPACE` is still read) and the two empty variables: the plugin
+- `CB_WORKSPACE` (the project's real directory; `MM_WORKSPACE` set alone is refused since 0.106.0: the
+  server does not start) and the two empty variables: the plugin
   looks only for the endpoint file keyed on the project directory, and a Claude Code
   shell's session id or project directory, inherited, would key the server's files
   elsewhere.
