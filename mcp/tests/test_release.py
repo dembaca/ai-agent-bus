@@ -108,7 +108,7 @@ def test_the_roster_shows_versions():
 def test_bus_info_carries_the_release(monkeypatch):
     """RT-6.30: bus_info's release, off the bus too; without CB_RECORDS_URL this version
     and that there is no source."""
-    for var in ("MM_CHAT_URL", "MATTERMOST_URL", "MM_BOT_TOKEN", "MATTERMOST_TOKEN", release.RECORDS_ENV):
+    for var in ("CB_MM_CHAT_URL", "CB_MM_BOT_TOKEN", release.RECORDS_ENV):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(server, "_client", None)
     out = json.loads(asyncio.run(server.bus_info()))["release"]

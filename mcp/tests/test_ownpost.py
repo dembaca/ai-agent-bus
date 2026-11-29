@@ -16,7 +16,7 @@ UID, WORK, DM = "u" * 26, "w" * 26, "d" * 26
 
 @pytest.fixture
 def client(monkeypatch):
-    monkeypatch.setenv("MM_BOT_USER_ID", UID)
+    monkeypatch.setenv("CB_MM_BOT_USER_ID", UID)
     c = MattermostAdapter(base_url="https://mm.example", token="tok", project_channel_name="proj")
     posts = iter(range(1, 99))
 
@@ -58,7 +58,7 @@ async def test_a_post_elsewhere_leaves_it_as_it_was(client):
 
 @pytest.mark.asyncio
 async def test_no_bot_id_no_file(client, monkeypatch):
-    monkeypatch.delenv("MM_BOT_USER_ID")
+    monkeypatch.delenv("CB_MM_BOT_USER_ID")
     await client.post("HELLO @agent-me")
     assert not ownpost.path(UID).exists()
 
@@ -150,7 +150,7 @@ def test_unregistering_removes_the_file(monkeypatch):
                          register_url="https://mm.example/register/v1/agents")
     monkeypatch.setattr(c, "_me", Me(id=UID, username="agent-x"))
     monkeypatch.setattr(c, "session", None)
-    monkeypatch.setenv("MM_BOT_USER_ID", UID)
+    monkeypatch.setenv("CB_MM_BOT_USER_ID", UID)
     c.shutdown_sync()
     assert not ownpost.path(UID).exists()
 

@@ -10,7 +10,7 @@ from conftest import ME, PROJECT
 STOP = "hooks/stop-inbox-check.sh"
 PROMPT = "hooks/turn-status.sh"
 LISTEN = "bin/mm-agent-listen.sh"
-IN_PROJECT = {"MM_PROJECT_CHANNEL_ID": PROJECT}
+IN_PROJECT = {"CB_MM_PROJECT_CHANNEL_ID": PROJECT}
 
 
 def events(run) -> list[dict]:
@@ -23,7 +23,7 @@ def test_hooks_and_listener_count_what_the_plugin_causes(mm, run):
     run(PROMPT)
     mm.unread_dm(1)
     run(STOP)                                           # drain round
-    run(LISTEN, "--until", str(int(time.time()) + 5), MM_LISTEN_POLL_SEC="1", **IN_PROJECT)
+    run(LISTEN, "--until", str(int(time.time()) + 5), CB_LISTEN_POLL_SEC="1", **IN_PROJECT)
     kinds = [(e["k"], e.get("kind") or e.get("reason")) for e in events(run)]
     assert ("turn", None) in kinds
     assert ("block", "drain") in kinds
@@ -76,7 +76,7 @@ def test_the_hooks_count_their_texts_by_kind_and_length_only(mm, run):
     blocked = run(STOP, LC_ALL="C", LANG="C")             # drain round
     reason = json.loads(blocked.stdout)["reason"]
     assert any(ord(c) > 127 for c in reason)
-    run(LISTEN, "--until", str(int(time.time()) + 5), MM_LISTEN_POLL_SEC="1", LC_ALL="C", **IN_PROJECT)
+    run(LISTEN, "--until", str(int(time.time()) + 5), CB_LISTEN_POLL_SEC="1", LC_ALL="C", **IN_PROJECT)
     injected = [e for e in events(run) if e["k"] == "inject"]
     assert [e["name"] for e in injected] == ["drain", "other"]
     assert injected[0]["chars"] == len(reason)
@@ -84,5 +84,5 @@ def test_the_hooks_count_their_texts_by_kind_and_length_only(mm, run):
 
 
 def test_off_counts_nothing(mm, run):
-    run(PROMPT, MM_STATS_CHANNEL="off")
+    run(PROMPT, CB_MM_STATS_CHANNEL="off")
     assert events(run) == []

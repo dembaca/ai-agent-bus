@@ -31,7 +31,7 @@ def deletes(mm) -> list[str]:
 
 def test_unregisters_a_dead_session_and_removes_its_file(mm, run):
     f = session(run, "mac-proj-aaa111")
-    r = run(SWEEP, "--apply", MM_BOT_TOKEN=None)
+    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None)
     assert "unregistered mac-proj-aaa111" in r.stderr
     assert deletes(mm) == ["/register/v1/agents/mac-proj-aaa111"]
     assert not (run.state_dir / f).exists()
@@ -41,7 +41,7 @@ def test_a_bot_whose_token_is_rejected_is_gone_already(mm, run):
     """A 401 for the bot's own token means the bot no longer exists: the file is
     stale, not a failure to keep forever."""
     f = session(run, "mac-proj-bbb222", token="revoked")
-    r = run(SWEEP, "--apply", MM_BOT_TOKEN=None)
+    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None)
     assert "gone    mac-proj-bbb222" in r.stderr and "FAILED" not in r.stderr
     assert not (run.state_dir / f).exists()
     assert "1 removed, 0 failed" in r.stderr
@@ -50,21 +50,21 @@ def test_a_bot_whose_token_is_rejected_is_gone_already(mm, run):
 def test_a_failure_says_why_and_keeps_the_file(mm, run):
     f = session(run, "mac-proj-ccc333")
     mm.deny.add("/register/v1/agents/mac-proj-ccc333")
-    r = run(SWEEP, "--apply", MM_BOT_TOKEN=None)
+    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None)
     assert "FAILED mac-proj-ccc333: unregister failed http=403" in r.stderr
     assert (run.state_dir / f).exists()
 
 
 def test_a_live_session_is_left_alone(mm, run):
     f = session(run, "mac-proj-ddd444", pid=str(os.getpid()))
-    r = run(SWEEP, "--apply", MM_BOT_TOKEN=None)
+    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None)
     assert "ACTIVE  mac-proj-ddd444" in r.stderr
     assert deletes(mm) == [] and (run.state_dir / f).exists()
 
 
 def test_files_from_before_the_registration_name_are_swept_too(mm, run):
     f = session(run, "mac-proj-eee555", legacy=True)
-    r = run(SWEEP, "--apply", MM_BOT_TOKEN=None)
+    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None)
     assert "unregistered mac-proj-eee555" in r.stderr
     assert not (run.state_dir / f).exists()
 
@@ -88,7 +88,7 @@ LIVE = "l" * 26
 def test_state_files_are_not_sessions(mm, run):
     """RT-6.1: presence, listen, turn and coord files are no sessions to skip noisily."""
     state_file(run, f"presence-{GONE}.env", days_old=0)
-    r = run(SWEEP, "--apply", MM_BOT_TOKEN=None, MM_BOT_USER_ID=None)
+    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None, CB_MM_BOT_USER_ID=None)
     assert "skip" not in r.stderr and deletes(mm) == []
 
 
@@ -104,10 +104,10 @@ def test_old_state_of_a_bot_without_session_is_removed(mm, run):
     old.append(state_file(run, f"crown-{GONE}.log", days_old=3))  # the crown log (RT-6.6 step 11)
     fresh = state_file(run, f"coord-{'f' * 26}.env", days_old=0.1)  # touched today
     live = state_file(run, f"presence-{LIVE}.env", days_old=3)
-    dry = run(SWEEP, MM_BOT_TOKEN=None, MM_BOT_USER_ID=None)
+    dry = run(SWEEP, CB_MM_BOT_TOKEN=None, CB_MM_BOT_USER_ID=None)
     assert "would remove 7 state file(s)" in dry.stdout
     assert all((run.state_dir / f).exists() for f in old)
-    r = run(SWEEP, "--apply", MM_BOT_TOKEN=None, MM_BOT_USER_ID=None)
+    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None, CB_MM_BOT_USER_ID=None)
     assert "removed 7 state file(s) of bots without a session" in r.stderr
     assert not any((run.state_dir / f).exists() for f in old)
     assert (run.state_dir / fresh).exists() and (run.state_dir / live).exists()
@@ -130,11 +130,11 @@ def test_a_bot_kept_for_claude_continue_waits_out_the_grace_period(mm, run):
     sweep leaves it alone for 24 h unless forced."""
     recent = mcp_session(run, "hogan-vtpm-aaa1", hours_ago=2)
     old = mcp_session(run, "hogan-vtpm-bbb2", hours_ago=30)
-    r = run(SWEEP, "--apply", MM_BOT_TOKEN=None)
+    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None)
     assert "KEPT    hogan-vtpm-aaa1 (ended 2 h ago" in r.stderr
     assert "unregistered hogan-vtpm-bbb2" in r.stderr
     assert (run.state_dir / recent).exists() and not (run.state_dir / old).exists()
-    forced = run(SWEEP, "--apply", "--force", MM_BOT_TOKEN=None)
+    forced = run(SWEEP, "--apply", "--force", CB_MM_BOT_TOKEN=None)
     assert "unregistered hogan-vtpm-aaa1" in forced.stderr
 
 
@@ -169,9 +169,9 @@ def test_endpoint_files_of_gone_servers_are_removed(run):
     gone = endpoint("a" * 16, DEAD_PID, 2)
     fresh = endpoint("b" * 16, DEAD_PID, 0)
     live = endpoint("c" * 16, str(os.getpid()), 2)
-    dry = run(SWEEP, MM_BOT_TOKEN=None)
+    dry = run(SWEEP, CB_MM_BOT_TOKEN=None)
     assert "would remove 1 endpoint file(s)" in dry.stdout and (d / gone).exists()
-    r = run(SWEEP, "--apply", MM_BOT_TOKEN=None)
+    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None)
     assert "removed 1 endpoint file(s)" in r.stderr
     assert not (d / gone).exists() and (d / fresh).exists() and (d / live).exists()
 
@@ -190,9 +190,9 @@ def test_a_leftover_endpoint_temp_file_is_swept_too(run):
     t = time.time() - 2 * 3600
     os.utime(tmp, (t, t))
 
-    dry = run(SWEEP, MM_BOT_TOKEN=None)
+    dry = run(SWEEP, CB_MM_BOT_TOKEN=None)
     assert "would remove" in dry.stdout and tmp.exists()
-    run(SWEEP, "--apply", MM_BOT_TOKEN=None)
+    run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None)
     assert not tmp.exists(), "the leftover temp file survived the sweep"
 
 
@@ -209,7 +209,7 @@ def test_a_bot_kept_for_the_workspace_waits_out_the_grace_period_only(mm, run):
         f.unlink()
         os.utime(target, (t, t))
         files[name] = target
-    r = run(SWEEP, "--apply", MM_BOT_TOKEN=None)
+    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None)
     assert "KEPT    ws-recent-aaa1 (ended 2 h ago" in r.stderr
     assert "unregistered ws-old-bbb2" in r.stderr
     assert files["ws-recent-aaa1"].exists() and not files["ws-old-bbb2"].exists()
@@ -231,7 +231,7 @@ def test_a_corral_bot_kept_for_continue_waits_out_the_grace_period(mm, run):
                      f"MM_KEPT_CLAUDE_SID={'2' * 16}\n")
         (run.state_dir / "hosted" / name).mkdir(parents=True)
         files[name] = f
-    r = run(SWEEP, "--apply", MM_BOT_TOKEN=None)
+    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None)
     assert "KEPT    mac-proj-kept1 (ended 2 h ago" in r.stderr
     assert "unregistered mac-proj-kept2" in r.stderr
     assert deletes(mm) == ["/register/v1/agents/mac-proj-kept2"]
@@ -256,7 +256,7 @@ def test_a_dead_takeovers_claim_goes_back(mm, run):
     copy.write_text(f"MM_BOT_USER_ID={'c' * 26}\n")
     (run.state_dir / "live.env").write_text(f"MM_REG_BOT_NAME=live\nMM_BOT_USER_ID={'c' * 26}\n"
                                             f"MM_SESSION_PID={os.getpid()}\n")
-    r = run(SWEEP, "--apply", MM_BOT_TOKEN=None)
+    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None)
     assert "KEPT    mac-proj-kept3" in r.stderr
     assert f.exists() and not claim.exists() and not copy.exists()
 
@@ -292,11 +292,11 @@ def test_name_keyed_state_of_bots_without_a_session_is_removed(mm, run):
     """RT-6.1 step 7: a name whose marker names only bots without a session file, none of
     its files touched for a day, loses all of them, every kind, the marker too."""
     files = name_state(run, NAME, uid=DEAD_UID, days_old=3)
-    dry = run(SWEEP, MM_BOT_TOKEN=None, MM_BOT_USER_ID=None)
+    dry = run(SWEEP, CB_MM_BOT_TOKEN=None, CB_MM_BOT_USER_ID=None)
     n = len(files)
     assert f"would remove {n} state file(s) keyed by a NATS name" in dry.stdout
     assert all((run.state_dir / f).exists() for f in files)
-    r = run(SWEEP, "--apply", MM_BOT_TOKEN=None, MM_BOT_USER_ID=None)
+    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None, CB_MM_BOT_USER_ID=None)
     assert f"removed {n} state file(s) keyed by a NATS name" in r.stderr
     assert "skip" not in r.stderr and deletes(mm) == []
     assert not any((run.state_dir / f).exists() for f in files)
@@ -316,7 +316,7 @@ def test_name_keyed_state_of_a_live_session_stays(mm, run):
     served = name_state(run, OTHER, uid=served_uid, days_old=3)
     m = run.state_dir / f"copied-{OTHER}.env"
     m.write_text(f"CB_COPIED_FROM={DEAD_UID}\nCB_COPIED_FROM={served_uid}\n")  # one of two bots
-    r = run(SWEEP, "--apply", MM_BOT_TOKEN=None, MM_BOT_USER_ID=None)
+    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None, CB_MM_BOT_USER_ID=None)
     assert "keyed by a NATS name" not in r.stderr
     assert all((run.state_dir / x).exists() for x in kept + served)
 
@@ -334,7 +334,7 @@ def test_a_taken_over_name_of_a_live_bot_goes_by_the_day_rule(mm, run):
     m.write_text(f"CB_COPIED_FROM={LIVE}\nCB_TIE=claude:{'0' * 16}\nCB_TAKEN_BY={OTHER}\n")
     os.utime(m, (t, t))
     new = name_state(run, OTHER, uid=LIVE, days_old=3)
-    r = run(SWEEP, "--apply", MM_BOT_TOKEN=None, MM_BOT_USER_ID=None)
+    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None, CB_MM_BOT_USER_ID=None)
     assert f"removed {len(old)} state file(s) keyed by a NATS name" in r.stderr
     assert not any((run.state_dir / x).exists() for x in old)
     assert all((run.state_dir / x).exists() for x in new)
@@ -351,14 +351,14 @@ def test_a_name_whose_lock_is_held_stays(mm, run):
     fd = os.open(lock, os.O_RDWR)
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     try:
-        r = run(SWEEP, "--apply", MM_BOT_TOKEN=None, MM_BOT_USER_ID=None)
+        r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None, CB_MM_BOT_USER_ID=None)
         assert "keyed by a NATS name" not in r.stderr
         assert all((run.state_dir / f).exists() for f in files) and lock.exists()
     finally:
         os.close(fd)
     old = os.path.getmtime(run.state_dir / files[0])
     os.utime(lock, (old, old))
-    r = run(SWEEP, "--apply", MM_BOT_TOKEN=None, MM_BOT_USER_ID=None)  # released: by the rules
+    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None, CB_MM_BOT_USER_ID=None)  # released: by the rules
     assert not lock.exists() and not any((run.state_dir / f).exists() for f in files)
 
 
@@ -376,7 +376,7 @@ def test_the_lock_probe_takes_no_exclusive_lock(mm, run):
     fd = os.open(lock, os.O_RDONLY)
     fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
     try:
-        r = run(SWEEP, "--apply", MM_BOT_TOKEN=None, MM_BOT_USER_ID=None)
+        r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None, CB_MM_BOT_USER_ID=None)
     finally:
         os.close(fd)
     assert f"removed {len(files) + 1} state file(s) keyed by a NATS name" in r.stderr
@@ -387,7 +387,7 @@ def test_a_bots_counter_claim_a_kill_left_goes_with_the_bot(mm, run):
     """RT-6.2 step 9: the counter move claims on the source side, so a kill leaves
     stats-<bot id>.jsonl.moving-<pid>: the bot's state file, by the same rules."""
     f = state_file(run, f"stats-{DEAD_UID}.jsonl.moving-4242", days_old=3)
-    r = run(SWEEP, "--apply", MM_BOT_TOKEN=None, MM_BOT_USER_ID=None)
+    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None, CB_MM_BOT_USER_ID=None)
     assert "removed 1 state file(s) of bots without a session" in r.stderr
     assert not (run.state_dir / f).exists()
 
@@ -396,7 +396,7 @@ def test_a_counter_move_a_crash_left_goes_with_its_name(mm, run):
     """RT-6.2 step 9: stats-<name>.jsonl.moving-<pid> is the name's file, by the same rules."""
     files = name_state(run, NAME, uid=DEAD_UID, days_old=3)
     files.append(state_file(run, f"stats-{NAME}.jsonl.moving-4242", days_old=3))
-    r = run(SWEEP, "--apply", MM_BOT_TOKEN=None, MM_BOT_USER_ID=None)
+    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None, CB_MM_BOT_USER_ID=None)
     assert f"removed {len(files)} state file(s) keyed by a NATS name" in r.stderr
     assert not any((run.state_dir / f).exists() for f in files)
 
@@ -405,7 +405,7 @@ def test_name_keyed_state_touched_today_stays(mm, run):
     """RT-6.1 step 7: one file of the name written within a day keeps the name's files."""
     files = name_state(run, NAME, uid=DEAD_UID, days_old=3)
     os.utime(run.state_dir / f"presence-{NAME}.env")
-    r = run(SWEEP, "--apply", MM_BOT_TOKEN=None, MM_BOT_USER_ID=None)
+    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None, CB_MM_BOT_USER_ID=None)
     assert "keyed by a NATS name" not in r.stderr
     assert all((run.state_dir / f).exists() for f in files)
 
@@ -414,10 +414,10 @@ def test_name_keyed_state_without_a_marker_stays_unless_forced(mm, run):
     """RT-6.1 step 7: without copied-<name>.env nothing ties the name to a session: left,
     with a note; --force includes them by the day rule."""
     files = name_state(run, NAME, uid=None, days_old=3)
-    r = run(SWEEP, "--apply", MM_BOT_TOKEN=None, MM_BOT_USER_ID=None)
+    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None, CB_MM_BOT_USER_ID=None)
     assert f"left {len(files)} state file(s) keyed by a NATS name without copied-<name>.env" in r.stderr
     assert all((run.state_dir / f).exists() for f in files)
-    r = run(SWEEP, "--apply", "--force", MM_BOT_TOKEN=None, MM_BOT_USER_ID=None)
+    r = run(SWEEP, "--apply", "--force", CB_MM_BOT_TOKEN=None, CB_MM_BOT_USER_ID=None)
     assert f"removed {len(files)} state file(s) keyed by a NATS name" in r.stderr
     assert not any((run.state_dir / f).exists() for f in files)
 
@@ -428,7 +428,7 @@ def test_a_session_file_with_a_name_like_name_is_still_a_session(mm, run):
     f = session(run, "mac-" + "a" * 25, pid=str(os.getpid()))
     os.utime(run.state_dir / f, (0, 0))
     uid_file = state_file(run, f"presence-{LIVE}.env", days_old=0)
-    r = run(SWEEP, "--apply", MM_BOT_TOKEN=None, MM_BOT_USER_ID=None)
+    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None, CB_MM_BOT_USER_ID=None)
     assert "ACTIVE  mac-" in r.stderr and "keyed by a NATS name" not in r.stderr
     assert (run.state_dir / f).exists() and (run.state_dir / uid_file).exists()
 
@@ -448,7 +448,7 @@ def test_a_running_server_keeps_the_name_it_keys_by(mm, run):
     files = name_state(run, NAME, uid=DEAD_UID, days_old=3)
     others = name_state(run, OTHER, uid=None, days_old=3)
     endpoint_file(run, pid=str(os.getpid()), key=NAME)
-    r = run(SWEEP, "--apply", "--force", MM_BOT_TOKEN=None, MM_BOT_USER_ID=None)
+    r = run(SWEEP, "--apply", "--force", CB_MM_BOT_TOKEN=None, CB_MM_BOT_USER_ID=None)
     assert all((run.state_dir / f).exists() for f in files)
     assert f"removed {len(others)} state file(s) keyed by a NATS name" in r.stderr
 
@@ -458,7 +458,7 @@ def test_a_gone_servers_state_key_keeps_nothing(mm, run):
     its bot: the name's files go by the marker's and the day's rule."""
     files = name_state(run, NAME, uid=DEAD_UID, days_old=3)
     endpoint_file(run, pid=DEAD_PID, key=NAME, uid=DEAD_UID)
-    r = run(SWEEP, "--apply", MM_BOT_TOKEN=None, MM_BOT_USER_ID=None)
+    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None, CB_MM_BOT_USER_ID=None)
     assert f"removed {len(files)} state file(s) keyed by a NATS name" in r.stderr
     assert not any((run.state_dir / f).exists() for f in files)
 
@@ -470,7 +470,7 @@ def test_a_symlinked_marker_ties_nothing(mm, run):
     target = run.state_dir.parent / "elsewhere.env"
     target.write_text(f"CB_COPIED_FROM={DEAD_UID}\n")
     (run.state_dir / f"copied-{NAME}.env").symlink_to(target)
-    r = run(SWEEP, "--apply", MM_BOT_TOKEN=None, MM_BOT_USER_ID=None)
+    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None, CB_MM_BOT_USER_ID=None)
     assert "without copied-<name>.env" in r.stderr and "removed" not in r.stderr.replace("0 removed", "")
     assert all((run.state_dir / f).exists() for f in files) and target.exists()
 

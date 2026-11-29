@@ -309,7 +309,7 @@ def test_the_asks_file_gives_the_records_open_asks(monkeypatch) -> None:
     assert rows[1][2:] == ("carol", "Which branch?", "question", False, NO_CARD)
     asks.resolve(UID, _id(1))
     assert [r[0] for r in asks.records(UID)] == [_id(2)] and len(changed) == 5
-    monkeypatch.setenv("MM_BOT_USER_ID", UID)
+    monkeypatch.setenv("CB_MM_BOT_USER_ID", UID)
     monkeypatch.setattr(stats, "_uid", "")
     got = server._open_asks()
     assert got == [OpenAsk(_id(2), "question", "carol", "Which branch?", rows[1][1], False)]

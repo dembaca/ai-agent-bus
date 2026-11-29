@@ -502,8 +502,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # tokens itself: a change here is a deliberate one, with this hash updated in the same PR
 # and a reason in its body. The plugin version and a digest's clock time are left out.
 # Recomputed in the merge of the flip (plan B piece 14c-2c): its get_me docstring (the NATS name
-# without a bot) on top of this branch's instructions without the host process.
-_MODEL_TEXT_SHA256 = "7337045809b7b1037bcbda2b5de29fd7c3040838d78be0a17e165cc2496a871f"
+# without a bot) on top of this branch's instructions without the host process; recomputed
+# again in #407's merge of cutover/plan-b: the old setting names refused (#169) on top.
+_MODEL_TEXT_SHA256 = "5b9a1a585fb98c8ef26b09bf93f35b0bb207ddd46fd4797fcf8dadc97c566f57"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
@@ -668,7 +669,7 @@ async def test_an_fyi_reply_wakes_the_threads_starter(bus, monkeypatch):
     thread, so it is pushed; an agent that only posted in a thread gets it in
     the digest."""
     monkeypatch.setattr(server, "_my_roots", set())
-    monkeypatch.setenv("MM_BOT_USER_ID", ME)
+    monkeypatch.setenv("CB_MM_BOT_USER_ID", ME)
     bus([P("t", ME, "TASK · x"), P("a1", A, "ACK", root="t"),
          P("t2", LEIT, "TASK · y"), P("m1", ME, "ACK", root="t2")])
 
@@ -724,9 +725,9 @@ async def test_every_tool_refuses_an_unknown_argument_and_names_the_valid_ones()
 
 def test_the_instructions_name_the_props_prefix_in_force(monkeypatch):
     """RT-6.16 step 8: an agent reads the prefix with the instructions, not from a refusal."""
-    monkeypatch.delenv("MM_PROPS_PREFIX", raising=False)
+    monkeypatch.delenv("CB_PROPS_PREFIX", raising=False)
     assert "props keys start with x_." in server._instructions()
-    monkeypatch.setenv("MM_PROPS_PREFIX", "bgl_")
+    monkeypatch.setenv("CB_PROPS_PREFIX", "bgl_")
     assert "props keys start with bgl_." in server._instructions()
 
 

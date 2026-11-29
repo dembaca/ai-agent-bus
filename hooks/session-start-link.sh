@@ -17,13 +17,24 @@
 # the human. Every session start shows it again while the record lives (24 h; `start=1`),
 # then marks it shown (POST /v1/notice/shown), so this process's next turn end does not.
 #
-# Fails open: no server, no answer, no jq, an API error — exit 0 without output.
+# A refused setting (an old name set alone, #169) ends it at once with one line that
+# says why. Otherwise it fails open: no server, no answer, no jq, an API error — exit 0
+# without output.
 set -uo pipefail
 
 # shellcheck source=../bin/mm-agent-lib.sh
 CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$(cd "$(dirname "$0")/../bin" && pwd)/mm-agent-lib.sh"
 mm_read_hook_input            # drains the payload; only its session id is used
-[[ -z "$CB_ENV_ERR" ]] || exit 0   # names that differ (#169): logged, the hook stays out
+# A setting under an old name alone (no longer read since 0.106.0) or under two names
+# that differ (#169): the MCP server refuses to start, so this session has no bus. Say
+# why, to the agent and its human, names only (never a value), then stay out.
+if [[ -n "$CB_ENV_ERR" ]]; then
+  why="The AI agent bus is off in this session: ${CB_ENV_ERR}. Its MCP server refuses to start until the setting is fixed; tell your human."
+  jq -nc --arg m "$why" \
+    '{systemMessage: $m, suppressOutput: true,
+      hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $m}}' 2>/dev/null || true
+  exit 0
+fi
 
 # The hook has 5 s (hooks.json); its two calls share 3, so a slow server never holds
 # the session's start.

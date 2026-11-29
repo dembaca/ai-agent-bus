@@ -29,7 +29,7 @@ usage_only=0
 input=""
 [[ -t 0 ]] || input="$(cat 2>/dev/null || true)"
 # The names (#169), quietly: a warning goes to env-names.log in the state
-# directory; names that differ show no status line.
+# directory; names that differ or an old one alone show no status line.
 # shellcheck source=mm-agent-lib.sh
 CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$(cd "$(dirname "$0")" && pwd)/mm-agent-lib.sh"
 [[ -z "$CB_ENV_ERR" ]] || exit 0

@@ -2670,22 +2670,24 @@ def test_the_session_nonce_is_made_once_and_kept(tmp_path: Path, monkeypatch: py
 
 def test_the_key_is_shared_only_under_host(monkeypatch: pytest.MonkeyPatch) -> None:
     """#163: only a shared host key needs the session part; the MCP component's
-    CB_ name with the old one as the fallback (RT-6.44)."""
+    CB_ name; the old one alone refuses since 0.106.0 (RT-6.44): ignored, the
+    host would fall back to an ephemeral key and lose its names across a restart."""
     from mattermost_ai_agent_bus import login
-    from mattermost_ai_agent_bus.config import EnvConflict
+    from mattermost_ai_agent_bus.config import EnvConflict, EnvRefused
 
     monkeypatch.delenv("CB_LOGIN_NKEY", raising=False)
     monkeypatch.delenv("MM_LOGIN_NKEY", raising=False)
     assert not login.shared_key()
-    monkeypatch.setenv("MM_LOGIN_NKEY", "host")  # the old name, still read
-    assert login.shared_key()
+    monkeypatch.setenv("MM_LOGIN_NKEY", "host")  # the old name alone: refused, never ignored
+    with pytest.raises(EnvRefused, match="MM_LOGIN_NKEY is no longer read since 0.106.0; set CB_LOGIN_NKEY"):
+        login.shared_key()
     monkeypatch.setenv("CB_LOGIN_NKEY", "host")  # the same value under both: fine
     assert login.shared_key()
-    monkeypatch.setenv("CB_LOGIN_NKEY", "ephemeral")  # different: the start is refused
+    monkeypatch.setenv("MM_LOGIN_NKEY", "ephemeral")  # different: the start is refused
     with pytest.raises(EnvConflict):
         login.shared_key()
     monkeypatch.delenv("MM_LOGIN_NKEY")
-    assert not login.shared_key()  # the new name alone
+    assert login.shared_key()  # the new name alone
 
 
 def test_a_late_registered_server_adopts_its_earlier_part(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

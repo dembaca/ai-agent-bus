@@ -154,7 +154,7 @@ def test_hooks_find_the_file_the_server_names():
     otherwise hooks stay inert. The shell finds the file; it never loads the
     token from it (no token in an agent's shell)."""
     path = _endpoint(session_file.write(INFO, "agents", "agents"))
-    r = _bash(FIND, MM_BOT_TOKEN="", MATTERMOST_TOKEN="")
+    r = _bash(FIND, CB_MM_BOT_TOKEN="")
     assert r.stdout.strip() == f"{path}[]", r.stderr
     assert "mm_load_hook_session" not in (REPO / "bin" / "mm-agent-lib.sh").read_text()
 
@@ -224,7 +224,7 @@ def test_a_shell_in_a_subdirectory_walks_up_to_the_workspace(tmp_path):
 def test_hook_outside_project_finds_nothing(tmp_path):
     other = tmp_path.parent / "elsewhere"
     other.mkdir(exist_ok=True)
-    r = _bash(FIND, MM_BOT_TOKEN="", MATTERMOST_TOKEN="", CLAUDE_PROJECT_DIR=str(other))
+    r = _bash(FIND, CB_MM_BOT_TOKEN="", CLAUDE_PROJECT_DIR=str(other))
     assert r.stdout.strip() == "[]"
 
 
@@ -315,7 +315,7 @@ def test_two_sessions_in_one_checkout_keep_their_own_bot(monkeypatch):
     second = session_file.write(other, "agents", "agents")
     assert first != second and first.exists() and second.exists()
     for sid, path in (("sess-one", _endpoint(first)), ("sess-two", _endpoint(second))):
-        r = _bash(FIND, MM_BOT_TOKEN="", MATTERMOST_TOKEN="", CLAUDE_CODE_SESSION_ID=sid)
+        r = _bash(FIND, CB_MM_BOT_TOKEN="", CLAUDE_CODE_SESSION_ID=sid)
         assert r.stdout.strip() == f"{path}[]", r.stderr
     session_file.remove()  # sess-two ends; sess-one keeps its file
     assert first.exists() and not second.exists()
@@ -324,7 +324,7 @@ def test_two_sessions_in_one_checkout_keep_their_own_bot(monkeypatch):
 def test_hook_with_session_id_ignores_a_project_keyed_file():
     """RT-6.10: a project-keyed file may belong to another session."""
     session_file.write(INFO, "agents", "agents")  # no session id: project key
-    r = _bash(FIND, MM_BOT_TOKEN="", MATTERMOST_TOKEN="", CLAUDE_CODE_SESSION_ID="sess-new")
+    r = _bash(FIND, CB_MM_BOT_TOKEN="", CLAUDE_CODE_SESSION_ID="sess-new")
     assert r.stdout.strip() == "[]"
 
 
@@ -337,7 +337,7 @@ def test_hook_takes_the_session_id_from_its_input(monkeypatch):
     r = subprocess.run(
         ["bash", "-c", f'source "{REPO}/bin/mm-agent-lib.sh"; mm_read_hook_input; mm_bus_file'],
         input='{"session_id": "sess-one"}', capture_output=True, text=True,
-        env={**os.environ, "MM_BOT_TOKEN": "", "MATTERMOST_TOKEN": ""}, cwd=REPO,
+        env={**os.environ, "CB_MM_BOT_TOKEN": ""}, cwd=REPO,
     )
     assert r.stdout.strip() == str(path), r.stderr
 
@@ -546,15 +546,15 @@ def test_agent_prefix_is_learned_from_the_registration():
     """MM_AGENT_PREFIX wins; else the username minus the registered name; else agent-."""
     ap = session_file.agent_prefix
     assert ap({}) == "agent-"
-    assert ap({"MM_BOT_USERNAME": "bot-mac-1", "MM_REG_BOT_NAME": "mac-1"}) == "bot-"
-    assert ap({"MM_BOT_USERNAME": "bot-mac-1", "MM_REG_BOT_NAME": "other"}) == "agent-"
-    assert ap({"MM_BOT_USERNAME": "mac-1", "MM_REG_BOT_NAME": "mac-1"}) == "agent-"
-    assert ap({"MM_AGENT_PREFIX": "ai-", "MM_BOT_USERNAME": "bot-mac-1",
+    assert ap({"CB_MM_BOT_USERNAME": "bot-mac-1", "MM_REG_BOT_NAME": "mac-1"}) == "bot-"
+    assert ap({"CB_MM_BOT_USERNAME": "bot-mac-1", "MM_REG_BOT_NAME": "other"}) == "agent-"
+    assert ap({"CB_MM_BOT_USERNAME": "mac-1", "MM_REG_BOT_NAME": "mac-1"}) == "agent-"
+    assert ap({"MM_AGENT_PREFIX": "ai-", "CB_MM_BOT_USERNAME": "bot-mac-1",
                "MM_REG_BOT_NAME": "mac-1"}) == "ai-"
 
 
 def test_agent_prefix_reads_the_environment(monkeypatch):
-    monkeypatch.setenv("MM_BOT_USERNAME", "bot-mac-1")
+    monkeypatch.setenv("CB_MM_BOT_USERNAME", "bot-mac-1")
     monkeypatch.setenv("MM_REG_BOT_NAME", "mac-1")
     assert session_file.agent_prefix() == "bot-"
     monkeypatch.setenv("MM_AGENT_PREFIX", "ai-")
