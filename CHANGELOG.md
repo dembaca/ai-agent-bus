@@ -8,6 +8,7 @@ before 0.5.0 are described in the git history.
 Needs: every channel on nats with every piece on, bridge and login service on this release, new names set.
 Needs: login service and console server on this release, with the notices rights of the example config.
 Needs: bridge user with the crown and attest consumer rights of the example config, wherever its commands listener is set.
+Needs: bridge on this release before the files switch goes on in a home, or file posts are refused.
 Needs: corral hosts without the bus entries under prestart and postend, every bus setting granted.
 
 The cutover release of plan B (#244, ADR-014 phase 5, `docs/plan-b-piece-14.md`
