@@ -7,6 +7,17 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **The flip's tests against a real nats-server, and `coord-run --no-bot`** (#244, plan B
+  piece 14c-2c, gate 16 of `docs/plan-b-piece-14.md`; tests only, no behaviour changes).
+  `mcp/tests/test_planb_flip_nats.py` runs a session without a Mattermost bot whole, with
+  the adapter refusing every call: the decision from the records (RT-6.18 step 13), its
+  login, one crown between two sessions without a bot and in a mixed home, the hand-over
+  at a hard stop within 90 s plus a beat (RT-6.38), an ask answered by a trusted person
+  over NATS (RT-6.11) and a restart that takes the read mark and open asks to its new name
+  (RT-6.2 step 9). The testrig's `coord-run --no-bot` and `--mixed` start sessions without
+  a token (a stand-in writes every piece, the channel records and the attestations) and
+  report `two_crowns` and `mattermost_calls`.
+
 - **Plan B gate 5: an outage longer than the bridge's catch-up is replayed** (#244,
   RT-6.42 step 12, plan B piece 11; the owner's answer of 2026-11-28 to fix, not
   accept, this gap). A session without a bot has no Mattermost WebSocket and no

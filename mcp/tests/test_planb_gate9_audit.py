@@ -24,13 +24,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import inspect
 import json
 import os
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -181,10 +182,11 @@ for _name, _member in list(vars(MattermostAdapter).items()):
 
 
 @pytest.fixture
-async def rig(tmp_path: Path) -> Any:
+async def rig(tmp_path: Path, request: pytest.FixtureRequest) -> Any:
     """test_natsbus's rig as test_planb_piece12 shapes it (a home, a guest, the lobby), with
     the STATS subject (RT-6.43) added to alice's publish rights: the audit's rows publish
-    their own presence, crown and STATS on it."""
+    their own presence, crown and STATS on it. A test may ask for more agents (indirect
+    parametrization, worker -> owner: test_planb_flip_nats.py), each with the same rights."""
     if os.environ.get("MM_TEST_NATS") != "1":
         pytest.skip("MM_TEST_NATS=1 runs the tests against a real nats-server")
     binary = _server_binary()
@@ -198,8 +200,9 @@ async def rig(tmp_path: Path) -> Any:
     from test_natsbus import BUS_STREAM, PRESENCE_STREAM
     from test_planb_piece12 import FakeLogin
 
-    logins = {"alice": FakeLogin()}
-    names = {"alice": agent_name("alice", logins["alice"].nkey().public_key)}
+    owners: dict[str, str] = getattr(request, "param", None) or {"alice": "alice"}
+    logins = {w: FakeLogin() for w in owners}
+    names = {w: agent_name(owners[w], lg.nkey().public_key) for w, lg in logins.items()}
     admin_pw = os.urandom(8).hex()
     users = [f'{{user: admin, password: "{admin_pw}"}}']
     for w, lg in logins.items():
@@ -208,7 +211,7 @@ async def rig(tmp_path: Path) -> Any:
         users.append(
             f'{{nkey: "{lg.nkey().public_key}", permissions: {{publish: {{allow: [{", ".join(pub)}, '
             f'"presence.crown.home.{n}", "bus.dm.*.{n}", "req.*.{n}", "stats.{n}", '
-            f'"presence.{w}.{n}"]}}, '
+            f'"presence.{owners[w]}.{n}"]}}, '
             f'subscribe: {{allow: ["deliver.{n}.>"]}}}}}}'
         )
     port = _free_port()
@@ -424,6 +427,23 @@ async def audit(rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> An
     every piece for every channel. Nothing registers, no token exists, and any attempt to
     reach Mattermost lands in `chat.attempts` (adapter methods, wire requests) or `direct`
     (a shell client's own process)."""
+    async with switched(rig, monkeypatch) as a:
+        yield a
+
+
+@contextlib.asynccontextmanager
+async def switched(
+    rig: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    who: str = "alice",
+    owner: str = "alice",
+    before_start: Callable[[str], Awaitable[None]] | None = None,
+    filters: tuple[str, ...] = (),
+) -> AsyncIterator[Audit]:
+    """`audit`'s session, as `who` (a login of the rig) of `owner`: `filters` are added to its
+    presence consumer, and `before_start` runs with the agent's name once its consumers exist,
+    before its bus starts (test_planb_flip_nats.py adds what its rows read). One at a time:
+    the server's module state is the session's."""
     for name, value in (
         ("CB_PLANB_TEST", PIECES),
         ("CB_NATS_HOMES", " ".join(CHANNELS)),
@@ -461,7 +481,7 @@ async def audit(rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> An
     # the lab's records: every piece in every channel, the directory's channel ids (piece 1),
     # and the bridge's signal naming piece 6 (asks, RT-6.42 step 7) - published once the
     # consumers exist, as consumers/manager.go shapes them, so the bus reads them at its start
-    name = rig.names["alice"]
+    name = rig.names[who]
     for stream, cname, cfg in _consumer_specs(name, list(CHANNELS), {}):
         if cname.endswith("_presence"):
             cfg = {
@@ -469,6 +489,7 @@ async def audit(rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> An
                 "filter_subjects": [
                     *cfg["filter_subjects"],
                     *(f"presence.bridge.{c}.v1" for c in CHANNELS),
+                    *filters,
                 ],
             }
         await _api(
@@ -509,6 +530,8 @@ async def audit(rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> An
             ).encode(),
         )
     await rig.admin.flush()
+    if before_start is not None:
+        await before_start(name)
     bridge = Bridge(rig.admin)
     await bridge.start()
 
@@ -574,7 +597,7 @@ async def audit(rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> An
     )  # the decision of a fully switched session, before the start: no moment
     # of it runs with a bot's identity, and the channel reads take the directory's ids
     try:
-        await asyncio.wait_for(port.start(rig.logins["alice"], owner="alice"), 20)
+        await asyncio.wait_for(port.start(rig.logins[who], owner=owner), 20)
     except Exception:
         await bridge.stop()
         rec_server.close()
