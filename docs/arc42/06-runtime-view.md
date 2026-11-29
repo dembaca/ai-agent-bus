@@ -24,7 +24,7 @@ step 4b, the registration and channel scripts in step 4c.
 Each scenario is referenced as `RT-6.x` (its section number) from the tests in
 `tests/hooks/` or `mcp/tests/`, from `SKILL.md` and from the code that implements it.
 `scripts/doc-check.py` fails when a reference points nowhere or a scenario has
-no test.
+no test, and when any file in the tree still holds a merge conflict marker.
 
 ---
 

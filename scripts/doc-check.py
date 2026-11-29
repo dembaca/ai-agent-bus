@@ -17,6 +17,8 @@ docs against each other. This checks what it cannot see:
   versions   the MCP package (pyproject.toml, __version__) has the plugin version
   env-names  every environment name the code reads is in docs/env-names.md, and
              every old name that page maps is mentioned in the code
+  conflicts  no file in the tree has a line starting with a merge conflict marker
+             (seven `<` or `>` and a space)
 
 Exit 0 when clean, 1 on any error. Stdlib only.
 """
@@ -504,6 +506,23 @@ def check_versions() -> None:
         error(PKG_INIT, None, f"__version__ {m.group(1) if m else 'missing'}, plugin is {version}")
 
 
+# --- conflicts --------------------------------------------------------------
+
+# Built from repeats so that this file does not match itself.
+CONFLICT_MARKER = re.compile(r"^(?:" + "<" * 7 + "|" + ">" * 7 + r") ")
+
+
+def check_conflict_markers(files: list[str] | None = None) -> None:
+    for f in repo_files() if files is None else files:
+        try:
+            text = (ROOT / f).read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue  # binary or unreadable: not a text merge
+        for n, line in enumerate(text.splitlines(), 1):
+            if CONFLICT_MARKER.match(line):
+                error(f, n, "merge conflict marker left in the file")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--base", help="git ref to diff against for the doc map")
@@ -519,6 +538,7 @@ def main() -> int:
     check_release_lines()
     check_versions()
     check_env_names()
+    check_conflict_markers()
 
     gh = os.environ.get("GITHUB_ACTIONS") == "true"
     for path, line, msg in errors:

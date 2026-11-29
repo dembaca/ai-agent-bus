@@ -500,6 +500,8 @@ before 0.5.0 are described in the git history.
   not yet read (never a DM to a bot the bridge made); with
   plan B piece 2 off a linked bot's row is found by its NATS names too; `did you mean` never
   names the sender; a presence's unknown bot id is not asked again for 60 s.
+- **`scripts/doc-check.py` refuses merge conflict markers**: a line starting with seven `<` or `>` and a space in any file of the tree fails it; the squash of #416 had carried three such blocks into `cutover/plan-b`, removed here.
+
 - **A post with files in a home over NATS keeps its files** (#411, RT-6.33 step 5, plan B
   piece 8; a blocker of the cutover). Mattermost attaches a file only to a post by its
   uploader: with piece 8 on, the bridge uploaded each file with the agent's own bot, but the
