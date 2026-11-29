@@ -59,6 +59,9 @@ class ClassifiedEvent:
     # is behind the read watermark: it neither holds the mark nor waits by it;
     # the hooks' count adds it (edits()).
     edited: bool = False
+    # RT-6.42 step 12: a person's post or reaction read back through the bridge's history
+    # after an outage, late: the agent reads its thread before acting on it.
+    replayed: bool = False
 
 
 # RT-6.12 step 3: an edited post (PostEvent.edited) wakes the bot only when
@@ -595,7 +598,7 @@ class WebSocketInbox:
         queued = ClassifiedEvent(kind=kind, post=post, channel=channel,
                                  channel_type=event.channel_type, edited=edited,
                                  guest=cid in self.guest_channel_ids,
-                                 lobby=cid in self.lobby_channel_ids)
+                                 lobby=cid in self.lobby_channel_ids, replayed=event.replayed)
         await self._gate(queued, channel_type)
         await self._departed(queued)
         if not edited:
@@ -613,9 +616,9 @@ class WebSocketInbox:
 
     async def _on_reaction(self, event: ReactionEvent) -> None:
         receipt.heard(event.reaction)  # the holder's 👀 or ⏳ on a watched post
-        await self._queue_reaction(event.reaction, event.channel_id)
+        await self._queue_reaction(event.reaction, event.channel_id, replayed=event.replayed)
 
-    async def _queue_reaction(self, reaction: Reaction, channel_id: str) -> None:
+    async def _queue_reaction(self, reaction: Reaction, channel_id: str, *, replayed: bool = False) -> None:
         """Queue a reaction to one of this bot's open asks (RT-6.11).
 
         Mattermost raises no unread counter for a reaction, and nothing but an
@@ -634,7 +637,8 @@ class WebSocketInbox:
                          "create_at": reaction.create_at, "message": f":{emoji}:"},
                         id=key, root_id=pid, channel_id=channel_id, user_id=user,
                         create_at=reaction.create_at, message=f":{emoji}:")
-        event = ClassifiedEvent(kind="reaction", post=post, raw={"emoji": emoji, "ask": pid})
+        event = ClassifiedEvent(kind="reaction", post=post, raw={"emoji": emoji, "ask": pid},
+                                replayed=replayed)
         await self._gate_reaction(event)
         await self._queue.put(event)
         self._queued()
