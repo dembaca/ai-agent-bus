@@ -80,7 +80,7 @@
 }
 .goal-step__box--waits-human, .goal-step__box--in-check { color: var(--on-ask); }
 .goal-step__box--on { box-shadow: 0 0 0 2px var(--accent); }
-.goal-step__name { font-size: 11px; line-height: 1.25; overflow-wrap: anywhere; color: var(--muted); }
+.goal-step__name { font-size: 11px; line-height: 1.25; overflow-wrap: break-word; hyphens: auto; color: var(--muted); }
 .goal-step[aria-pressed="true"] .goal-step__name { color: var(--ink); font-weight: 600; }
 
 .goal__below {
@@ -110,5 +110,5 @@
 @media (max-width: 640px) {
   .goal { padding: 12px; }
   .goal__steps { flex-wrap: wrap; }
-  .goal-step { flex-basis: 40px; }
+  .goal-step { flex-basis: 64px; }
 }

@@ -67,7 +67,7 @@ export function endNote(trend: readonly GoalPoint[]): string {
   if (ends.length === 1) return `Estimated end: first ${day(ends[0].end)} (${stamp(ends[0].at)}), unchanged since.`
   const moves = ends.length - 1
   const path = ends.slice(-4).map((e) => day(e.end))
-  return `Estimated end moved ${moves === 1 ? "once" : `${moves} times`}: ${path.slice(0, -1).join(", then ")}, now ${path[path.length - 1]}.`
+  return `Estimated end moved ${moves === 1 ? "once" : `${moves} times`}: ${path.slice(0, -1).join(", then ")}, now ${path[path.length - 1].replace(/\.$/, "")}.`
 }
 
 /** The step shown below the boxes at first: the first not done, else the last. */
