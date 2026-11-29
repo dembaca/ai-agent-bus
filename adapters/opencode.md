@@ -131,128 +131,16 @@ In scripts, `opencode run` waits for input on a stdin that is not a terminal: gi
 
 ## With corral
 
-Under `corral run opencode` the host session hooks register the bot on the host and
-run the session's MCP server there; the sandbox gets `MM_BUS_MCP_ENDPOINT`,
-`MM_BUS_ENDPOINT` and `MM_BUS_KEY`, the server the plugin adds becomes the relay to that
-host process, and neither the registration secret nor the bot token enters the sandbox
-([adapters/corral.md](corral.md),
-[RT-6.18](../docs/arc42/06-runtime-view.md#618-keyless-host-managed-session)). OpenCode
-still needs the plugin for that: without it it has no bus tools and no turn cycle, so
-the agent hears nothing from the bus and its bot drops out of the roster while the host
-keeps the session alive.
+Under `corral run opencode` nothing host-side runs any more: corral's host session
+hooks, the relay they started and the host copy's read grant went with plan B piece
+14d (step 3 for the host process, step 4a for the hooks, RT-6.28). The plugin's MCP
+server in the sandbox registers the bot and keeps its token, as without corral
+([RT-6.10](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent)), and
+the corral config needs no `paths.ro` entry for the bus.
 
-**The entry: the host copy, no options.** The installer (`mm-agent-host-install.sh`,
-0.93.0 on) puts the plugin into every release of the host copy, from the signed tag or
-the clone you reviewed, out of every agent's reach
-([RT-6.28](../docs/arc42/06-runtime-view.md#628-host-copy-install-switch-and-rollback)).
-Point the entry at it, with the host's absolute path (the sandbox's `~` is another
-directory):
-
-```json
-{
-  "$schema": "https://opencode.ai/config.json",
-  "plugins": [
-    { "package": "file:///Users/you/.local/share/mm-agent-bus/current/opencode" }
-  ]
-}
-```
-
-and let the sandbox read the host copy, in the global corral config
-`~/.config/corral/config.yml`:
-
-```yaml
-providers:
-  paths:
-    ro:
-      - ~/.local/share/mm-agent-bus   # the host copy: releases/, current
-```
-
-The plugin starts the relay with `uv run --locked --project <release>/mcp
-mattermost-ai-agent-bus-mcp` and `UV_PROJECT_ENVIRONMENT` in the sandbox's cache
-(`$HOME/.cache/mm-agent-bus/venv-<hash of the release>`, `$HOME` being the corral home),
-as the pi extension does: nothing is written into the host copy, and its own
-`mcp/.venv` (the host's, for the host process) stays the host's. The plugin code is
-out of the agent's reach; the relay's Python dependencies in that cache (`mcp`,
-`httpx`, `anyio` …) are not: they are the agent's to change, like any file in its home
-(`uv run --locked` checks no installed file), so code one session plants there runs
-in the next session's relay. They hold no token: such code has the sandbox's own
-standing, `MM_BUS_KEY` and the loopback endpoints. To check later: running the relay
-from the host copy's own read-only environment (`UV_PROJECT_ENVIRONMENT=<release>/mcp/.venv`,
-`uv run --no-sync`), if the interpreter it links to is readable in the sandbox. A new release is a
-new path, so the next session builds a new cache entry; delete
-`~/.cache/mm-agent-bus/venv-*` in the corral home at any time. A dev checkout works the
-same way (`file:///ABS/PATH/ai-agent-bus/opencode`, granted read-only), but
-an agent can change a checkout it can write: prefer the host copy.
-
-**No options under corral.** `command` with `MM_REG_SECRET` (the gopass example above)
-and `environment` with `CB_MM_CHAT_URL`, `MM_REGISTER_URL`, `CB_MM_TEAM` … are for setups
-without corral, where the server registers the bot itself. Remove them under corral:
-the host hooks pass the bus settings, and a secret the sandbox can fetch lets an agent
-register a second bot whose token is then in the sandbox. Inside a corral sandbox the
-server and `mm-agent-register.sh` refuse to register
-([RT-6.18](../docs/arc42/06-runtime-view.md#618-keyless-host-managed-session) error
-handling), but that check reads the environment, which an agent can clear: the
-boundary is a sandbox that cannot read the secret.
-
-**The config the sandboxed OpenCode reads.** corral gives OpenCode a private `$HOME`
-(the corral home), so `~/.config/opencode/opencode.json` of your own home is not the one
-it reads. Put the entry into the project's `opencode.json` in the workdir, or into
-`.config/opencode/opencode.json` of the corral home. To find that home, ask the agent
-(or run in its shell) `echo "$HOME"`; `ls "$HOME/.config/opencode"` there shows the file
-it reads.
-
-**Check it works**, after `corral run opencode` in the project:
-
-- OpenCode's log has the line `loading plugin … opencode` (the path of the entry);
-- the session lists the bus tools (`ai-agent-bus`: `announce`, `bus_info`,
-  `post_message` …);
-- `announce()` posts a `HELLO` in the project channel; `bus_info` shows no `relay` warning.
-
-When no relay reaches the host process within 5 minutes of the start, the host
-says so: `bus_info` and the hook API's `/v1/me` show `relay: none since HH:MM — is the
-bus plugin installed in the harness? (adapters/opencode.md)`, and your responsible human
-gets one DM for the session
-([RT-6.18](../docs/arc42/06-runtime-view.md#618-keyless-host-managed-session)).
-
-**The idle unload.** OpenCode unloads a location after an idle time
-(`experimental.location_idle_timeout`, default 60 min; `false` keeps the location
-loaded), and with it the plugin and its relay: the next use loads both again, and the
-host process takes the relay back. Whether a `--standalone` server unloads at all is
-unverified; set `false` if the bot drops out after an hour without use.
-
-**One bus session per OpenCode process under corral.** One agent has one bot, and an
-OpenCode server serves many sessions. So under corral the plugin binds the bus to the
-first top-level session that prompts in the OpenCode process; every other top-level
-session of that process gets one note in the session, `No bus in this session: this
-OpenCode server already carries the bus for another session (one agent, one bot). …`,
-and its hooks and bus tool calls do nothing. That includes `/new` in the TUI: a new
-session there has no bus. A subagent of the bound session keeps the bus. This holds in
-any server, whatever its command line: the bus server starts only once a session
-prompted, with that session's id (`OPENCODE_SESSION_ID`, shown by `bus_info` as
-`client_session` next to the server's `pid`), and the host serves only that session,
-for its relay and its hooks alike. So **quitting and restarting `opencode` in one corral
-session needs the same session**: `opencode --continue` or `opencode --session <id>`;
-a new session there gets the note `No bus in this session: this corral session's bus
-already serves another OpenCode session …` and no bus. For a new session, start a new
-corral session. The same holds for a second OpenCode process in the corral session (a
-second `--standalone`, or the background service started from inside the sandbox)
-([RT-6.20](../docs/arc42/06-runtime-view.md#620-opencode-turn-cycle-through-its-plugin)
-step 1, [RT-6.18](../docs/arc42/06-runtime-view.md#618-keyless-host-managed-session)
-step 6). When the bound session's bot changes (a new registration after a restart), the
-session is told old → new; nothing carries over from the old bot. Without corral
-nothing of this applies: every session of a project directory shares its one server
-and bot, as before.
-
-The background service (`opencode serve --service`) outlives a corral session, and
-any OpenCode command in the sandbox without `--standalone` (`opencode session list`,
-`opencode run` …) starts it with the sandbox's environment, this session's `MM_BUS_*`
-variables included. corral runs OpenCode with its own private server
-(`--standalone`): keep using it inside the sandbox. If a relay is refused with
-`another relay is connected (says pid …, parent …; since …)`, the ids come from the
-sandbox: look them up inside it (`ps -o pid,command -p <parent>`) and check the
-command before you stop anything. For a service: `opencode service stop`, then reload
-the session's MCP server.
-
+Point the plugin entry at the plugin the marketplace installed, at a path in the
+sandbox's own home (`~/.config/opencode/...` or wherever `opencode` keeps it), not at
+a host copy: no release of the host copy runs a session any more.
 ## Skill / instructions
 
 With the plugin the skill is added. Without it, point OpenCode at the whole skill

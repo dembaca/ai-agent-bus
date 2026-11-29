@@ -1,8 +1,6 @@
 """RT-6.24 owner attestation, the shell side: the registration carries the
-registrar's attestation to the export lines, the session file and, in a
-corral session, the host process, which publishes it on the bot's account
-without losing its custom status; the keys helper shows the registrar's keys
-for pinning and writes nothing.
+registrar's attestation to the export lines and the session file; the keys
+helper shows the registrar's keys for pinning and writes nothing.
 
 No token is printed: the tests compare hashes and look for names.
 """
@@ -11,11 +9,8 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import json
-import os
 import shutil
 import subprocess
-import time
 
 import pytest
 from conftest import ME, ROOT
@@ -123,48 +118,3 @@ def test_the_keys_helper_without_keys_fails(mm, run):
     assert r.code == 1 and "could not read" in r.stderr
 
 
-# --- corral: the host process publishes it (RT-6.18) ---------------------------------
-
-START = "adapters/corral/10-mm-session-start.sh"
-PY = ROOT / "mcp" / ".venv" / "bin" / "python"
-HOST = {"MM_BOT_TOKEN": None, "MM_BOT_USER_ID": None, "MM_TEAM_ID": None,
-        "MM_CHANNEL_ID": None, "MM_TEAM": "team", "MM_CHANNEL": "agents",
-        "MM_REG_SECRET": "test-secret", "MM_PROJECT_CHANNEL": "proj-x"}
-
-
-def _for_me() -> str:
-    """A token in the attestation's shape naming the test bot; no key is pinned,
-    so the host process publishes it unverified. Leading blanks keep its
-    segments from looking like a JWT to an output scanner."""
-    head = b' {"alg":"EdDSA","typ":"mm-agent-attestation+jwt","kid":"Vkdap1RjR0wChd9d"}'
-    body = json.dumps({"bot_id": ME, "username": "agent-test", "responsible": "dembaca",
-                       "trusted": ["dembaca"], "kind": "session", "via": "enrollment",
-                       "iat": int(time.time()), "exp": int(time.time()) + 3600})
-    return f"{_b64(head)}.{_b64((' ' + body).encode())}.{_b64(bytes(64))}"
-
-
-@pytest.mark.skipif(not PY.exists(), reason="needs mcp/.venv: uv run --directory mcp")
-def test_corral_hands_it_to_the_host_process_which_checks_it_and_writes_nothing(mm, run):
-    """Step 1 in a keyless corral session: the export lines carry it into the host process's
-    start line, not into the sandbox; step 2: the host process checks and logs it; since 0.71.19 it
-    does not write it into the bot's props (a bot's patch of its own user is a 403): no PUT."""
-    signed = _for_me()
-    mm.user_props = {"customStatus": json.dumps({"emoji": "zzz", "text": "idle · ~proj-x"})}
-    mm.register_reply = {"username": "agent-test", "bot_token": "bot-token-for-tests",
-                         "user_id": ME, "attestation": signed}
-    r = run(START, CORRAL_SESSION_ID="sess-attest", MM_BOT_ATTESTATION="stale.left.over", **HOST)
-    assert r.code == 0
-    out = json.loads(r.stdout)
-    assert "MM_BUS_UNAVAILABLE" not in out["env"] and "MM_BOT_ATTESTATION" not in out["env"]
-    assert signed not in r.stdout + r.stderr and "stale.left.over" not in r.stdout
-    logfile = run.state_dir / "sess-attest.host.log"
-    for _ in range(150):
-        if logfile.exists() and "own attestation: unverified (no pinned key)" in logfile.read_text():
-            break
-        time.sleep(0.1)
-    log = logfile.read_text()
-    assert "own attestation: unverified (no pinned key)" in log
-    assert signed not in log and "not published" not in log
-    patch = f"/api/v4/users/{ME}/patch"
-    assert not [b for m, p, b in mm.writes if m == "PUT" and p == patch]
-    assert not os.environ.get("MM_BOT_ATTESTATION")
