@@ -47,7 +47,7 @@ from typing import AbstractSet, Any, Protocol
 from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
 
-from . import a2a, planb
+from . import a2a, ids, planb
 from .login import LoginError, NKey
 from .model import StatusMark
 from .session_file import NONCE_RE
@@ -759,7 +759,8 @@ _ASK_CARD_KEYS = frozenset({"context", "recommendation", "decision", "where", "a
 
 @dataclass(frozen=True)
 class OpenAsk:
-    """One open ask as the record carries it: `mm` the ask's Mattermost post id, `human` the
+    """One open ask as the record carries it: `mm` the ask's post id (its Mattermost id, or for
+    an ask over NATS, plan B piece 6, its NATS id `n1:<home>:<n>`, #380), `human` the
     asked human's anchor in subject form or NO_OWNER (in what the MCP server hands the bus:
     the asked human's username, which the bus maps through its attestation), `asked` server
     time in Unix seconds, `answered` a trusted human's first answer was seen. The card, ""
@@ -830,18 +831,32 @@ def _shed_card(kept: list[OpenAsk]) -> bool:
     return False
 
 
-def encode_ask_record(asks: Iterable[OpenAsk], iat: int, more: int = 0) -> bytes:
+def ask_id_ok(value: object, home: str | None = None) -> bool:
+    """An ask's id as the record carries it (RT-6.43 step 5): its Mattermost post id (26 of
+    [a-z0-9]), or for an ask over NATS (plan B piece 6, RT-6.11 step 7) its NATS post id
+    `n1:<channel>:<n>` (ids.NATS_POST, never a direct message's), whose channel must be
+    `home`, the record's own home, when that is given (#380)."""
+    if not isinstance(value, str):
+        return False
+    if BOT_RE.fullmatch(value):
+        return True
+    m = ids.NATS_POST.fullmatch(value)
+    return m is not None and (home is None or m["channel"] == home)
+
+
+def encode_ask_record(asks: Iterable[OpenAsk], iat: int, more: int = 0, *,
+                      home: str | None = None) -> bytes:
     """The ask record (protocol.md): the open asks oldest first, at most ASK_MAX, each title
     cut to one line of ASK_TITLE_MAX characters, the whole within ASK_BODY_MAX bytes; the
-    newest that do not fit are counted in `more`, as is an ask with a malformed id or a
-    repeated one. A `human` off HUMAN_TOKEN_RE goes as NO_OWNER, an unknown kind as approval.
+    newest that do not fit are counted in `more`, as is an ask with a malformed id (neither a
+    Mattermost id nor a NATS post id of `home`, ask_id_ok) or a repeated one. A `human` off HUMAN_TOKEN_RE goes as NO_OWNER, an unknown kind as approval.
     The card is cut to its bounds (ASK_TEXTS, ASK_WHERE_MAX, _clean_answers); when the record
     would be too big, the newest asks' texts go first, then their answers, and only then the
     newest asks themselves: every ask keeps its title before any keeps its card."""
     seen: set[str] = set()
     clean: list[OpenAsk] = []
     for a in asks:
-        if not isinstance(a.mm, str) or not BOT_RE.fullmatch(a.mm) or a.mm in seen:
+        if not ask_id_ok(a.mm, home) or a.mm in seen:
             more += 1
             continue
         seen.add(a.mm)
@@ -874,11 +889,12 @@ def _nonneg(v: object, what: str) -> int:
     return v
 
 
-def decode_ask_record(data: bytes) -> AskRecord:
+def decode_ask_record(data: bytes, *, home: str | None = None) -> AskRecord:
     """Strict: a record that is not format v1 within ASK_RECORD_MAX bytes, with an unknown,
     missing or duplicate key, more than ASK_MAX asks, a title over ASK_TITLE_MAX characters,
     a `human` that is neither NO_OWNER nor an anchor in subject form, or a malformed or
-    repeated `mm`, a card part off its type or bound or with a control or direction character
+    repeated `mm` (a Mattermost id, or a NATS post id of `home`, the record's subject's
+    home, ask_id_ok; without a `home` it fails closed and takes no NATS id), a card part off its type or bound or with a control or direction character
     (the line break only in the texts), a `chosen` that is none of the two to four `answers`,
     or an `exp` not after `iat` or more than ASK_VALID_SEC after it raises
     MessageError (dropped whole; the text carries none of it)."""
@@ -899,7 +915,8 @@ def decode_ask_record(data: bytes) -> AskRecord:
         if not isinstance(a, dict) or not _ASK_KEYS <= set(a) <= _ASK_KEYS | _ASK_CARD_KEYS:
             raise MessageError("ask keys")
         mm, kind, human, title, answered = a["mm"], a["kind"], a["human"], a["title"], a["answered"]
-        if not isinstance(mm, str) or not BOT_RE.fullmatch(mm) or mm in seen:
+        if not (ask_id_ok(mm, home) if home is not None else isinstance(mm, str) and BOT_RE.fullmatch(mm)) \
+                or mm in seen:
             raise MessageError("ask id")
         seen.add(mm)
         if kind not in ASK_KINDS:
@@ -2393,7 +2410,8 @@ class NatsBus:
         if self._ask_failed is not None and self._ask_failed[0] == asks and now < self._ask_failed[1]:
             return False
         try:
-            await self._publish(self._ask_subject, encode_ask_record(asks, self._iat()))
+            await self._publish(self._ask_subject, encode_ask_record(
+                asks, self._iat(), home=self._channel(self._s.home)))
         except NatsBusError:
             self._ask_failed = (asks, now + 60.0)
             raise
