@@ -3,7 +3,88 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
-## Unreleased
+## 0.106.0
+
+Needs: every channel on nats with every piece on, bridge and login service at 0.105.0 or newer, new names set.
+Needs: login service jetstream user with the notices bucket and confirm subscribe rights, as in the example config.
+Needs: login service and console server on the same release, or the console shows no theft notice.
+Needs: bridge user with the crown consumer right of the example config, wherever its commands listener is set.
+Needs: one more nats connection for the login service, where a server limits connections per user or account.
+Needs: corral hosts without the bus entries under prestart and postend, the nats and login settings granted.
+
+The cutover release of plan B (#244, ADR-014 phase 5, `docs/plan-b-piece-14.md`
+section 4). In a home with every plan B piece on, a session holds no Mattermost bot
+(the flip, piece 14c-2c), and the host side goes (piece 14d): corral's `preStart` and
+`postEnd` entries, the host process and the signed host copy; the MCP server holds the
+NATS login wherever it runs, in the sandbox too. The old `MM_*` setting names of
+0.103.0 stop working: a session that sets only an old name refuses to start (#169, the
+owner's decision of 2026-11-28; [docs/env-names.md](docs/env-names.md#the-reading-rule)).
+The `Needs:` lines name no `CB_*` name, since a host before 0.103.0 drops such a line
+([docs/env-names.md](docs/env-names.md#the-needs-rule)); the names are here:
+`CB_BRIDGE_COMMANDS_LISTEN_ADDR` for the bridge's commands listener, and for the corral
+hosts the grants `CB_NATS_URL`, `CB_NATS_HOMES`, `CB_NATS_CA_FILE`, `CB_LOGIN_ISSUER` and
+`CB_LOGIN_CLIENT_ID`.
+
+Rollout, in this order (the lab first, the cutover checklist's steps c and d):
+
+1. **The NATS server.** The login service's JetStream user gets the rights of the
+   notices bucket `BUS_NOTICES` and subscribes `notice.confirm.*.*` beside `_INBOX.>`;
+   the bridge user has the consumer create right on `bridge_crown` (in the example
+   config since #279) wherever `CB_BRIDGE_COMMANDS_LISTEN_ADDR` is set, since its
+   signed crown records read through it (#389; `services/auth/nats-server.example.conf`).
+   A server that limits connections per user or account allows the login service one
+   more: it now opens a third connection, `authd-notices` (#386). Then a reload.
+2. **The login service and the console server together, before any agent.** An older
+   console server reads no theft notice from the bucket, and an older login service
+   keeps none (#386). Until the rights of step 1 are in, the console shows no theft
+   notice: the login service starts all the same and logs `theft notices for the
+   console are off: <reason>; trying again` at most every five minutes, and the store
+   comes up after the server's reload, without a restart. Notices still on PRESENCE
+   at the upgrade are not carried into the bucket. Then check that every approver's
+   account record says `approver: true`: a person whose approvals came back
+   `not_approver` logs in to the console again (#375).
+3. **The bridge.** Its admin token is a personal access token of a regular user with
+   `system_admin`, not of a bot, since bots cannot create bots (#368); its crown
+   record (`GET /register/v1/crowns/<channel id>`) answers 503 `not known yet` only
+   until it has read the claims (#389, #393).
+4. **The lab switched on and tested** (the cutover checklist's steps c and d): the
+   directory import, every plan B piece on in every home's directory record (`authd
+   dir planb`), and the smoke test for Claude Code, OpenCode and pi, under corral too.
+5. **The hosts.** The `CB_*` names set and the old `MM_*` names removed;
+   `CB_RECORDS_URL` names the bridge. A host that already set it reads the ask mode,
+   mandate and debug records and another home's crown record from the bridge alone,
+   never the registrar's (#358, #389), so the bridge's signing key is in
+   `MM_REGISTRAR_KEYS` (0.104.0) and its slash-command records are current. Under
+   corral the owner removes the bus's `preStart` and `postEnd` entries, grants the five
+   settings above and installs the plugin through the marketplace in the sandbox.
+6. **All agents within an hour.** The registrar keeps running one day as the way
+   back: the plugin version before, with the signed host copy installed again
+   (`mm-agent-host-install.sh --release`, RT-6.29) and corral's hooks.
+
+What changes for everyone:
+
+- In a home with plan B pieces 4 and 5 on, only the signed mandate record counts: a
+  mandate pinned as a post ends there, also one read before the switches came on
+  (#379).
+- The replay of a bridge or NATS outage longer than the bridge's catch-up does not
+  bring back a reaction on a post from before the outage, nor direct messages (#384).
+- An old login ask settled without a bot keeps no ✅ in Mattermost: it is settled in
+  the bus record, without a Mattermost call (#369).
+- The login service opens a third NATS connection, `authd-notices` (#386).
+- The console shows no theft notice until the login service's NATS rights of step 1
+  are in (#386).
+
+### Breaking
+
+- **No bot in a fully switched home** (the flip, piece 14c-2c, #383, #396): a session
+  in a home with every plan B piece on registers no Mattermost bot.
+- **The host side is gone** (piece 14d, #365): corral's `preStart` and `postEnd`
+  entries, the host process and the signed host copy; `mm-agent-host-install.sh
+  --host` exits 1.
+- **The old `MM_*` setting names stop working** (#169): a name of 0.103.0 alone
+  refuses the start.
+- **The shell's stats report and `GET /v1/stats-lines` are removed** (piece 14d
+  step 4, #387; under Removed).
 
 ### Added
 
@@ -87,10 +168,10 @@ before 0.5.0 are described in the git history.
   (`home_name`). Where records only hold, a mandate for another home's crown takes that
   record's holder, read from `CB_RECORDS_URL` only and kept 30 s: only that name's posts over
   NATS are mandated, after the session's own peer and owner check; no record, a refused or
-  stale one, a 503 or an empty holder mean no holder, and `bus_info` says which. The release
-  entry needs the line `Needs: bridge user with the crown consumer right of the example
-  config, wherever CB_BRIDGE_COMMANDS_LISTEN_ADDR is set.` (an Unreleased entry may not carry
-  a `Needs:` line).
+  stale one, a 503 or an empty holder mean no holder, and `bus_info` says which. The bridge
+  user needs the consumer create right on `bridge_crown`
+  (`$JS.API.CONSUMER.CREATE.PRESENCE.bridge_crown.presence.crown.*.*`, as in the example
+  config) wherever `CB_BRIDGE_COMMANDS_LISTEN_ADDR` is set (the entry's `Needs:` line).
 - **Gate 6 of the cutover checklist, PR 2b: the mandate from the signed record alone** (#244,
   RT-6.26 step 10). In a home with plan B pieces 4 and 5 on, only the signed mandate record
   counts: no pinned post is read (the `wait_for_events` row of the zero-Mattermost audit
