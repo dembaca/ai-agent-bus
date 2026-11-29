@@ -185,6 +185,7 @@ HISTORY_PAGES = 5  # how many pages one read walks at most
 HISTORY_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000  # the bridge reads back 14 days at most
 HISTORY_MARGIN_MS = 60_000  # inside that bound, so the bridge's clock never refuses the first read
 REPLAY_TRIES = 3  # how often the replay of one outage is asked of the bridge at most (RT-6.42 step 12)
+REPLAY_SEEN_MAX = 5000  # people's events the replay remembers by count, not time (RT-6.42 step 12)
 MM_CHANNEL_MAX = 10_000  # Mattermost post ids whose channel is kept for thread and reactions
 
 
@@ -606,8 +607,15 @@ class NatsPort:
         # heard (no fresh signal, nothing read on Mattermost); the start of the way back's catch-up
         self._unheard: dict[str, int] = {}
         # ... and the replay of that gap through the bridge's history once the signal is back
-        # (RT-6.42 step 12): channel -> (its start, the tries left), while a failed one is owed
+        # (RT-6.42 step 12): channel -> (the `since` it reads from, the tries left) while one is
+        # owed (a failed read, the rest after the page cap, a gap while one runs); one task per
+        # channel; the people's events delivered (live or replayed), by count, so a gap longer
+        # than the keys' hour reads its margin without repeating the last event before it; and
+        # the session's start, before which nothing is read.
         self._replay_owed: dict[str, tuple[int, int]] = {}
+        self._replaying: dict[str, asyncio.Task[None]] = {}
+        self._replay_seen: OrderedDict[tuple[str, ...], None] = OrderedDict()
+        self._born_ms = int(time.time() * 1000)
         # Events that came over NATS from a person without a fresh approver record, judged as
         # they came, for the reads (`unapproved`): key -> monotonic time, kept as long as an ask
         self._unapproved: OrderedDict[tuple[str, ...], float] = OrderedDict()
@@ -2296,71 +2304,114 @@ class NatsPort:
         for ch, start in list(self._owed.items()):
             del self._owed[ch]
             self._start_catch_up(ch, start)
-        for ch, (start, tries) in list(self._replay_owed.items()):
+        for ch, (since, tries) in list(self._replay_owed.items()):
+            if ch in self._replaying:
+                continue  # still running: it is started once that one ends
             del self._replay_owed[ch]
-            if ch not in self._unheard:  # not heard again: the next gap's replay starts earlier
-                self._start_replay(ch, start, tries)
+            if ch in self._unheard:
+                # not heard again meanwhile: the gap's replay, once they are, starts there
+                self._unheard[ch] = min(self._unheard[ch], since)
+            else:
+                self._start_replay(ch, since, tries, exact=True)
 
-    def _start_replay(self, ch: str, start: int, tries: int) -> None:
+    def _start_replay(self, ch: str, start: int, tries: int, *, exact: bool = False) -> None:
+        """Start the replay of a channel's gap (`_replay`) from `start`, the last people event
+        before it or the moment people stopped being heard (a minute before it, never before the
+        session), or, `exact`, from that `since` itself (an owed one). One task per channel: while
+        one runs, the earlier start is owed and started once it ends."""
         if tries <= 0 or not self._piece11(ch) or self._live() is None:
             return
-        task = asyncio.create_task(self._replay(ch, start, tries))
+        since = start if exact else start - PEOPLE_MARGIN_MS
+        since = max(1, since, self._born_ms)  # nothing from before the session
+        if ch in self._replaying:
+            owed = self._replay_owed.get(ch)
+            self._replay_owed[ch] = (min(owed[0], since), max(owed[1], tries)) if owed else (since, tries)
+            return
+        task = asyncio.create_task(self._replay(ch, since, tries))
+        self._replaying[ch] = task
         self._catching_up.add(task)
-        task.add_done_callback(self._catching_up.discard)
 
-    async def _replay(self, ch: str, start: int, tries: int) -> None:
+        def done(t: asyncio.Task[None]) -> None:
+            self._catching_up.discard(t)
+            if self._replaying.get(ch) is t:
+                del self._replaying[ch]
+
+        task.add_done_callback(done)
+
+    def _replay_saw(self, key: tuple[str, ...]) -> None:
+        """A person's event delivered (live or replayed): remembered by count for the replay."""
+        self._replay_seen[key] = None
+        self._replay_seen.move_to_end(key)
+        while len(self._replay_seen) > REPLAY_SEEN_MAX:
+            self._replay_seen.popitem(last=False)
+
+    def _replay_take(self, key: tuple[str, ...], take: Callable[[], bool]) -> bool:
+        """Whether the replay delivers this event: none delivered it before (by count) and no key
+        holds it (the keys' hour, which the live events and the bridge's catch-up take too)."""
+        if key in self._replay_seen or not take():
+            return False
+        self._replay_saw(key)
+        return True
+
+    async def _replay(self, ch: str, since: int, tries: int) -> None:
         """Plan B piece 11 (RT-6.42 step 12): once a channel's people are heard again, the gap is
-        read through the bridge's history (piece 5b) from the last people event before they
-        stopped being heard, so a post the bridge's own catch-up (10 minutes) no longer reaches
-        comes too. Posts and reactions no key holds are delivered as a live person's event is:
-        authored `hu:<anchor>` by the bridge's answer, judged as the history read judges them and
-        again by the live rule (`_judge`, never lifting), so the inbox marks them by the same
-        `may_approve` a live event goes through. Once per gap; a failed read is tried again at
-        the next looks, REPLAY_TRIES times in all; never Mattermost."""
+        read through the bridge's history (piece 5b) from `since`, so a post the bridge's own
+        catch-up (10 minutes) no longer reaches comes too. Posts and reactions no key holds and
+        none delivered before are delivered as a live person's event is, oldest first and marked
+        `replayed`: authored `hu:<anchor>` by the bridge's answer, judged as the history read
+        judges them and again by the live rule (`_judge`, never lifting), so the inbox marks them
+        by the same `may_approve` a live event goes through. One read walks HISTORY_PAGES pages of
+        HISTORY_LIMIT posts at most; the rest is owed from the newest post read and read at the
+        next look, so a long gap is read in steps of that size, every PEOPLE_CHECK_SEC. A failed
+        read is tried again at the next looks, REPLAY_TRIES times in all; never Mattermost."""
         bus = self._live()
         cid = (await self._people_map()).get(ch)
         if bus is None or cid is None:
             return
-        now = int(max(time.time(), bus.server_now) * 1000)
-        if start <= 0:  # no people event known: never further back than the keys reach
-            start = now - int(PEOPLE_KEY_SEC * 1000) + PEOPLE_MARGIN_MS
-        # The margin only while the keys still hold the events it reads again; further back an
-        # event at the edge would come twice, the last before the outage, so none is read.
-        reach = now - start < int(PEOPLE_KEY_SEC * 1000) - PEOPLE_MARGIN_MS
-        since = max(1, start - PEOPLE_MARGIN_MS if reach else start)
         try:
             posts, more_left = await self._history_walk(ch, since_ms=since, per_page=None, strict=True)
         except Exception as exc:  # noqa: BLE001 — tried again at the next look
             if tries > 1:
-                self._replay_owed[ch] = (start, tries - 1)
+                owed = self._replay_owed.get(ch)
+                self._replay_owed[ch] = (min(owed[0], since), max(owed[1], tries - 1)) if owed \
+                    else (since, tries - 1)
             log.warning("nats: the replay of ~%s through the bridge's history failed (%s)%s", ch,
                         type(exc).__name__, f": tried again in {PEOPLE_CHECK_SEC:.0f} s" if tries > 1
                         else ": given up, what people wrote while they were not heard is not delivered")
             return
-        told = 0
+        found: list[tuple[int, int, PostEvent | ReactionEvent]] = []
         for p in posts:
-            if not is_person(p.user_id):
-                continue
-            anchor = p.user_id[len(PERSON):]
-            if p.create_at >= since and self._keys.take(("post", p.id)):
-                self._judge(("post", p.id), anchor, lift=False)
-                self._people_at[ch] = max(self._people_at.get(ch, 0), p.create_at)
-                post = await self._with_files(p) if p.raw.get("file_count") else p
-                self._tell(PostEvent(post=post, channel_type=None, edited=False))
-                told += 1
-        for p in posts:
+            if is_person(p.user_id) and p.create_at >= since:
+                anchor = p.user_id[len(PERSON):]
+                if self._replay_take(("post", p.id), partial(self._keys.take, ("post", p.id))):
+                    self._judge(("post", p.id), anchor, lift=False)
+                    post = await self._with_files(p) if p.raw.get("file_count") else p
+                    found.append((p.create_at, 0, PostEvent(post=post, channel_type=None, edited=False,
+                                                            replayed=True)))
             for r in p.reactions:
                 if not is_person(r.user_id) or r.create_at < since:
                     continue
                 anchor = r.user_id[len(PERSON):]
-                if self._keys.take_reaction("reaction", p.id, r.emoji_name, anchor):
-                    self._judge(("reaction", p.id, r.emoji_name, anchor), anchor, lift=False)
+                key = ("reaction", p.id, r.emoji_name, anchor)
+                if self._replay_take(key, partial(self._keys.take_reaction, "reaction", p.id,
+                                                  r.emoji_name, anchor)):
+                    self._judge(key, anchor, lift=False)
                     self._judge(("reaction", r.post_id, r.emoji_name, anchor), anchor, lift=False)
-                    self._people_at[ch] = max(self._people_at.get(ch, 0), r.create_at)
-                    self._tell(ReactionEvent(r, cid))
-                    told += 1
+                    found.append((r.create_at, 1, ReactionEvent(r, cid, replayed=True)))
+        found.sort(key=lambda f: (f[0], f[1]))
+        for at, _, event in found:
+            self._people_at[ch] = max(self._people_at.get(ch, 0), at)
+            self._tell(event)
+        newest = max((p.create_at for p in posts), default=since)
+        if more_left and newest > since:
+            # the page cap: the rest from the newest post read, at the next look (the keys and
+            # the count drop what that post's millisecond reads again)
+            owed = self._replay_owed.get(ch)
+            self._replay_owed[ch] = (min(owed[0], newest), REPLAY_TRIES) if owed else (newest, REPLAY_TRIES)
+        elif more_left:
+            log.warning("nats: the replay of ~%s stopped: a full read holds one millisecond", ch)
         log.info("nats: ~%s replayed through the bridge's history: %d people's events of the gap%s",
-                 ch, told, " (the page cap left newer posts unread)" if more_left else "")
+                 ch, len(found), " (the page cap: the rest at the next look)" if more_left else "")
 
     async def _watch_people(self) -> None:
         while True:
@@ -2479,6 +2530,7 @@ class NatsPort:
                 self._saw_mm(m.mm_root, ch)
             if not self._keys.take(("post", m.mm)):
                 return
+            self._replay_saw(("post", m.mm))
             self._judge(("post", m.mm), ev.anchor)
             self._people_at[ch] = max(self._people_at.get(ch, 0), ms)
             post = self.inner.with_links(self._person_post(ev, cid))
@@ -2495,6 +2547,8 @@ class NatsPort:
         assert m.emoji is not None
         if not self._keys.take_reaction(m.kind, m.mm, m.emoji, ev.anchor):
             return
+        if m.kind == "reaction":
+            self._replay_saw(("reaction", m.mm, m.emoji, ev.anchor))
         self._people_at[ch] = max(self._people_at.get(ch, 0), ms)
         on_nats = m.ref is not None and self._on_nats(ch, m.ref)
         if m.kind == "reaction":
