@@ -1,8 +1,6 @@
 """RT-6.24 owner attestation, the shell side: the registration carries the
-registrar's attestation to the export lines, the session file and, in a
-corral session, the host process, which publishes it on the bot's account
-without losing its custom status; the keys helper shows the registrar's keys
-for pinning and writes nothing.
+registrar's attestation to the export lines and the session file; the keys
+helper shows the registrar's keys for pinning and writes nothing.
 
 No token is printed: the tests compare hashes and look for names.
 """
@@ -11,10 +9,8 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import json
 import shutil
 import subprocess
-import time
 
 import pytest
 from conftest import ME, ROOT
@@ -122,21 +118,3 @@ def test_the_keys_helper_without_keys_fails(mm, run):
     assert r.code == 1 and "could not read" in r.stderr
 
 
-# --- corral: the host process publishes it (RT-6.18) ---------------------------------
-
-START = "adapters/corral/10-mm-session-start.sh"
-PY = ROOT / "mcp" / ".venv" / "bin" / "python"
-HOST = {"MM_BOT_TOKEN": None, "MM_BOT_USER_ID": None, "MM_TEAM_ID": None,
-        "MM_CHANNEL_ID": None, "MM_TEAM": "team", "MM_CHANNEL": "agents",
-        "MM_REG_SECRET": "test-secret", "MM_PROJECT_CHANNEL": "proj-x"}
-
-
-def _for_me() -> str:
-    """A token in the attestation's shape naming the test bot; no key is pinned,
-    so the host process publishes it unverified. Leading blanks keep its
-    segments from looking like a JWT to an output scanner."""
-    head = b' {"alg":"EdDSA","typ":"mm-agent-attestation+jwt","kid":"Vkdap1RjR0wChd9d"}'
-    body = json.dumps({"bot_id": ME, "username": "agent-test", "responsible": "dembaca",
-                       "trusted": ["dembaca"], "kind": "session", "via": "enrollment",
-                       "iat": int(time.time()), "exp": int(time.time()) + 3600})
-    return f"{_b64(head)}.{_b64((' ' + body).encode())}.{_b64(bytes(64))}"

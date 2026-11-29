@@ -1,16 +1,21 @@
 # corral adapter
 
 [corral](https://github.com/go-corral/corral) sandboxes Claude Code, pi and OpenCode.
-The bus runs **inside** it, like in any other sandbox: the plugin's MCP server registers
-the bot, keeps its token in the sandbox's state and talks to the login service over the
-network ([arc42 §6.10](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent)).
+The bus runs **inside** it, like in any other sandbox: with every plan B piece on, a
+session registers no bot and reaches the bus over NATS and the login service; with a
+piece off it registers one through the plugin's MCP server, whose 0600 session file
+holds the token ([arc42 §6.10](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent),
+the cutover release's `Needs:`).
 
 ## No hooks any more
 
 Plan B piece 14d removed the host side of the bus: since step 4a there is no
-`preStart` / `postEnd` hook pair, no dispatcher and no host process. **Remove the
-`exec:` entries for the bus from your corral config** — the scripts behind them are
-gone and corral would refuse the session. The entries looked like this:
+`preStart` / `postEnd` hook pair, no dispatcher and no host process. **Delete the
+`exec:` entries for the bus from your corral config.** Nothing on a host deletes the
+hooks an older release installed (`current.hooks/*`, `releases/<version>/adapters/corral/`),
+so with the entries left in place corral keeps running that release's start hook: it
+registers a host bot at every session, and the server in the sandbox ignores what the
+hook hands over (one line on stderr, `bus_info`'s warning). The entries looked like this:
 
 ```yaml
 # ~/.config/corral/config.yml — delete this block

@@ -32,6 +32,8 @@ no test.
 
 **Purpose:** Shows how the registration secret stays on the host while the agent gets a working identity. Since 0.39.0 the bot token stays there as well (RT-6.18).
 
+**Since plan B piece 14d's step 4a** (on `cutover/plan-b`) the host hooks below are gone: nothing registers a bot on the host any more, and a session under corral runs the plugin's MCP server in the sandbox like any other (the overview's note, RT-6.28). This scenario describes the host-managed session as it was; it and the scripts it names go with the rest of the host side in steps 4b and 4c.
+
 **Trigger:** `corral run` starts an agent session; the session ends.
 
 **Participants:** Host session hooks, Shell CLI, MCP server, Turn hooks; corral, Registrar, Mattermost REST API, Developer / operator
@@ -741,7 +743,7 @@ Every block carries two texts: the instruction for the agent (`reason`) and a on
 
 **Trigger:** A post reaches the MCP server's inbox (WebSocket or backfill, RT-6.2) that would wake the agent (RT-6.2 step 4, RT-6.12 step 3): a mention, a DM, a reply in a thread the agent posted in, `@channel` / `@all` / `@here`, or a post for all agents (`props.a2a.to = "all"`, RT-6.11 step 6); or a reaction to one of the agent's open asks (RT-6.11, step 7).
 
-**Participants:** MCP server, Shell CLI, Host session hooks, Agent skill; Agent runtime, Mattermost REST API, Mattermost WebSocket, Developer / operator
+**Participants:** MCP server, Shell CLI, Agent skill; Agent runtime, Mattermost REST API, Mattermost WebSocket, Developer / operator
 
 **Quality goal illustrated:** `#secure` Approval integrity — a post by someone not trusted is never a task for a worker
 
@@ -878,7 +880,7 @@ Every block carries two texts: the instruction for the agent (`reason`) and a on
 
 **Purpose:** In a corral session the bot token stays on the host, like the registration secret: the session's MCP server runs there as one process per session and holds it. The sandbox gets the server's two endpoints and a per-session key, so the agent reaches the bus through the MCP tools and the Turn hooks through the hook API (RT-6.17), never through the REST API.
 
-**Since the removal of the host side's MCP part (plan B piece 14d, its third step, built on `cutover/plan-b`)** the MCP server has no host process, no relay, no login channel and no self-update: `hosted.py`, `login_relay.py`, `login.start_relayed` and `selfupdate.py` are gone, and `entry.py` runs the plain stdio server in the sandbox as without corral, with its own NATS login (RT-6.34). The steps below that need the host process (1 to 12, 13's registration by it, 14's counters to it) describe the host side of a release before the cutover, whose hooks the next step removes; what this server does when it meets them is step 15. In a corral sandbox `session_start` now decides as anywhere (no bot when every channel and plan B piece runs over NATS, `nobot.decide`) and refuses only the registration (RT-6.10 step 8); since nobody calls `session_start` for a corral session by itself, the flip (14c-2c) may decide at the server's start instead.
+**Since the removal of the host side's MCP part (plan B piece 14d, its third step, built on `cutover/plan-b`)** the MCP server has no host process, no relay, no login channel and no self-update: `hosted.py`, `login_relay.py`, `login.start_relayed` and `selfupdate.py` are gone, and `entry.py` runs the plain stdio server in the sandbox as without corral, with its own NATS login (RT-6.34). The steps below that need the host process (1 to 12, 13's registration by it, 14's counters to it) describe the host side of a release before the cutover, whose hooks the next step removes; what this server does when it meets them is step 15. In a corral sandbox `session_start` now decides as anywhere (no bot when every channel and plan B piece runs over NATS, `nobot.decide`) and refuses only the registration (RT-6.10 step 8); since nobody calls `session_start` for a corral session by itself, the flip (14c-2c) may decide at the server's start instead. **Since step 4a of that removal** the hooks that gave a session its keyless server are gone with `adapters/corral/`: with every piece on, a session registers no bot at all, and one with a piece off gets no bus (RT-6.28).
 
 **The NATS login is the relay's since the second step of the host login's operating model** (the owner's decision 10, #154; the amendment of 2026-11-26 to the NATS decision, ADR-014). Two tokens part ways here. The relay in the sandbox logs in to Keycloak itself and keeps the refresh token and the host key in its own store, under corral the 0600 file in the sandbox's own home, where the agent can read them (RISK-26); the host process gets access tokens and the nkey seed from it over a login channel, never the refresh token (step 12). The bot token stays on the host, and this scenario with it, until the registrar ends (#151 step 5): then corral's start and end hooks, the relay, the signed host copy and the block on self-registration in the sandbox go.
 

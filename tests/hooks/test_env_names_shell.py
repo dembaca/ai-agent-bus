@@ -229,7 +229,3 @@ def test_the_needs_grammar_takes_cb_names(tmp_path):
     r = _bash('source "$1"; for t in "$@"; do mm_release_needs_ok "$t" && echo ok || echo no; done', {}, tmp_path,
               "CB_RELEASE_SIGNERS set.", "MM_PROPS_PREFIX alike on every server", "XX_FOO set")
     assert r.stdout.split()[-3:] == ["ok", "ok", "no"]
-
-
-# --- lists of names: both spellings ---------------------------------------------------
-

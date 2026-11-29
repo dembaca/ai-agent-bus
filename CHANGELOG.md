@@ -36,8 +36,10 @@ before 0.5.0 are described in the git history.
   the installer's deletion (step 4b) `mm-agent-host-install.sh` refuses every source
   (`missing adapters/corral/10-mm-session-start.sh`) and the installer's and release
   check's tests are skipped, not removed. Remove the `preStart` / `postEnd` `exec:`
-  entries from `~/.config/corral/config.yml`; a session with any plan B piece off gets
-  no bus any more.
+  entries from `~/.config/corral/config.yml`: nothing deletes the hooks a host already
+  has (`current.hooks/*`, `releases/<version>/adapters/corral/`), so with the entries
+  left the old release's hooks keep registering a host bot every session, which this
+  server ignores. A session with any plan B piece off gets no bus any more.
 
 ### Added
 
