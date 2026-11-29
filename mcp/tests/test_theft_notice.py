@@ -121,6 +121,27 @@ async def test_a_teller_with_a_bot_sends_the_dm_and_queues_the_line() -> None:
     assert (state / f"theft-{BOT}.env").exists()
 
 
+async def test_the_dm_goes_out_whatever_happens_to_the_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.34 (review of #362): the terminal line is in addition; if queueing it fails, the DM
+    with a bot still goes out."""
+    port, chat = _port(bot=True)
+
+    def boom(*a: Any, **k: Any) -> bool:
+        raise ValueError("a broken theft file")
+
+    monkeypatch.setattr(login_notice, "theft_pending", boom)
+    await port._on_notice(_notice())
+    assert len(chat.posts) == 1 and "agent-b" in chat.posts[0][0]
+
+
+def test_a_live_record_longer_than_a_day_queues_no_line() -> None:
+    """RT-6.34 (review of #362): the live path caps a record's life as the load path does."""
+    now = time.time()
+    key = login_notice.theft_key("session", SID, now)
+    assert not login_notice.theft_pending("agent-b", "session", key, now, now + 10 * 86400, state=BOT)
+    assert login_notice.theft_pending("agent-b", "session", key, now, now + 3600, state=BOT)
+
+
 async def test_a_teller_without_a_bot_queues_the_line_and_makes_no_mattermost_call() -> None:
     """RT-6.34, plan B piece 14c: no bot, no DM; the terminal line is the tell. The told mark
     and the pending lines are keyed by the NATS name, never by ''."""
@@ -293,6 +314,9 @@ async def test_notice_shown_needs_the_key_and_no_client(api: Any) -> None:
             got = await anon.post("/v1/notice/shown", json={"key": key},
                                   headers={"Authorization": f"Bearer {a.key}"})
             assert got.status_code == 200 and got.json() == {"marked": 1}
+            bad = await anon.post("/v1/notice/shown", json={"keys": "nope"},
+                                  headers={"Authorization": f"Bearer {a.key}"})
+            assert bad.status_code == 400 and bad.json() == {"error": "key: a string, keys: a list of strings"}
             assert (await anon.get("/v1/login", headers={"Authorization": f"Bearer {a.key}"})).json() == {}
     finally:
         await a.close()

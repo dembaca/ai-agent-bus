@@ -528,7 +528,10 @@ class HookAPI:
             # Need no chat client: a session asks before its server is up or a bot is
             # registered, and gets the answer whatever the bus session's state (#153,
             # #155, #198), the theft warning likewise (RT-6.34).
-            return await route(None, query, payload)  # type: ignore[arg-type]
+            try:
+                return await route(None, query, payload)  # type: ignore[arg-type]
+            except BadRequest as exc:  # the message, as for every other route (review of #362)
+                return 400, {"error": str(exc)}
         try:
             client = await self._get_client()
         except Exception:  # noqa: BLE001 — no bus configured

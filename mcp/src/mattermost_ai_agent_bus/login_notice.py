@@ -366,11 +366,17 @@ def _theft_save(state: str) -> None:
         log.warning("login notice: the pending warning was not written: %s", type(exc).__name__)
 
 
+# The longest life a kept record may claim: the login service's 24 h (NoticeLifetime) plus slack.
+THEFT_LIFE_MAX_SEC = 24 * 3600 + 600
+
+
 def theft_pending(agent: str, kind: str, key: str, iat: float, exp: float, *, state: str = "") -> bool:
     """Queue the terminal line of a copied login key (RT-6.34); False when that record is queued
     already or is expired. `state` is the session's state key (identity.self_key): the pending
     records are kept in `theft-<key>.env` until they expire, so a restarted server shows them."""
     if exp <= time.time() or key in _theft or not _THEFT_KEY_RE.fullmatch(key):
+        return False
+    if not 0 < exp - iat <= THEFT_LIFE_MAX_SEC:  # a record lives 24 h, as theft_load checks too
         return False
     _theft[key] = Theft(key=key, agent=agent, kind="host_key" if kind == "host_key" else "session",
                         iat=float(iat), exp=float(exp))
@@ -382,8 +388,6 @@ def theft_pending(agent: str, kind: str, key: str, iat: float, exp: float, *, st
     return True
 
 
-# The longest life a kept record may claim: the login service's 24 h (NoticeLifetime) plus slack.
-THEFT_LIFE_MAX_SEC = 24 * 3600 + 600
 
 
 def theft_load(state: str) -> int:

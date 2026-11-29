@@ -914,10 +914,14 @@ class NatsPort:
                 agent = await identity.self_name(self)
             except Exception:  # noqa: BLE001 — a label
                 agent = ""
-        if login_notice.theft_pending(agent, notice.kind,
-                                      login_notice.theft_key(notice.kind, notice.sid, notice.iat),
-                                      notice.iat, notice.exp, state=me):
-            log.warning("login notice: the terminal warning is queued (%s, %s)", notice.kind, notice.network)
+        try:  # the line is in addition: whatever happens to it, the DM below still goes out
+            if login_notice.theft_pending(agent, notice.kind,
+                                          login_notice.theft_key(notice.kind, notice.sid, notice.iat),
+                                          notice.iat, notice.exp, state=me):
+                log.warning("login notice: the terminal warning is queued (%s, %s)",
+                            notice.kind, notice.network)
+        except Exception as exc:  # noqa: BLE001 — the DM is the tell with a bot (review of #362)
+            log.warning("login notice: the terminal warning was not queued (%s)", type(exc).__name__)
         if identity.bot_less(self):
             # No Mattermost bot: the terminal line is the tell (plan B piece 14c), no DM.
             log.info("login notice: no bot, the terminal line only")
