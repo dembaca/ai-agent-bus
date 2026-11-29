@@ -425,7 +425,7 @@ def test_relay_reaches_the_host_and_its_exit_work_unregisters(mm, run, tmp_path)
             "protocolVersion": "2025-06-18", "capabilities": {},
             "clientInfo": {"name": "test", "version": "0"}}})
         init = _readline(relay.stdout)
-        assert "Its token stays on the host" in init["result"]["instructions"]
+        assert "Any token stays on the host" in init["result"]["instructions"]
         send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         tools = {t["name"] for t in _readline(relay.stdout)["result"]["tools"]}

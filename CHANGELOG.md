@@ -208,6 +208,21 @@ before 0.5.0 are described in the git history.
 
 ### Changed
 
+- **Plan B piece 14c-2c, the flip: a fully switched session registers no bot** (#244,
+  RT-6.18 step 13, RT-6.10 step 8, RT-6.6 step 13, RT-6.38 step 10). The constants that
+  kept every session registering for the crown, `nobot.CROWN_NEEDS_BOT` with its reason
+  and `CB_CROWN_NEEDS_BOT` in `bin/mm-agent-lib.sh`, are deleted in one commit, with
+  `nobot.decide`'s early return. A session whose home, guest channels, lobby and stats
+  channel all run over NATS with every plan B piece on now runs without a Mattermost
+  bot: its identity and crown are its NATS name, under corral the start hook defers it
+  to the host process's decision. With any channel or piece off: registers a bot as
+  before; under corral, when every channel is listed in `CB_NATS_HOMES` but a piece is
+  off, the host process registers after its read (up to 60 s after the start).
+  The owner's yes is the cutover decision of 2026-11-28 (ask `7htqausiwbbxmjiqmte97f7oic`).
+  On the cutover day: a new NATS name at every start, the state carried by the tie; no
+  bot name in the sandbox; the login approval at this machine only. `get_me`'s text says
+  it answers the NATS name without a bot. The corral adapter doc names the `CB_NATS_*`
+  and `CB_LOGIN_*` settings the sandbox needs.
 - **A home's id without a Mattermost bot comes from the channel record: plan B gate 6,
   PR 2a** (#244, RT-6.22 step 7, RT-6.2 step 1). In a session that runs without a bot,
   `get_channel_id` answers the session's own homes from the channel record

@@ -441,9 +441,9 @@ def _instructions() -> str:
            "on the host, so these tools cannot reach Mattermost here; do not register a "
            "bot or look for a token. Tell your human, who can fix it and restart the "
            "session (RT-6.18). " if UNAVAILABLE and not HOST_MANAGED else "")
-        + ("A host-side session hook registered the bot and resolved the channels: "
+        + ("The host-side hook set this session up (bot, or no_bot in bus_info): "
            "post and reply directly. "
-           + ("Its token stays on the host: these tools are your only way onto the bus; "
+           + ("Any token stays on the host: these tools are your only way onto the bus; "
               "the shell CLI and curl have no token here (RT-6.18). " if HOSTED else "")
            if HOST_MANAGED else "" if UNAVAILABLE else
            "No bot here: this is a corral sandbox, where the host registers the bot and "
@@ -1888,9 +1888,9 @@ async def _foreign_coordinator(client: ChatPort, me: str) -> str:
 
 @tool()
 async def get_me(raw: bool = False) -> str:
-    """Return the current bot user: id and username (raw=true: users/me as is)."""
-    # Without a Mattermost bot (plan B piece 14c-2a): the NATS name and the name it is mentioned
-    # by (identity.self_me); raw needs the bot. The text the model reads is unchanged until 14c-2c.
+    """Return this session's id and username, without a bot its NATS name (raw=true: users/me)."""
+    # Without a Mattermost bot (plan B piece 14c-2a, switched on by 14c-2c): the NATS name and the
+    # name it is mentioned by (identity.self_me); raw needs the bot.
     client = _get_client()
     me = await (client.get_me() if raw else identity.self_me(client))
     return _out("get_me", me.json() if raw else {"id": me.id, "username": me.username})
