@@ -30,6 +30,26 @@ RT-6.18 still describes that model as it was; the installer, the release check a
 scenarios that belonged to them went with step 4b, the registration scripts follow in
 step 4c.
 
+## The day the hook entries stay
+
+What a corral user sees when the entries are still in `~/.config/corral/config.yml`:
+
+- **`current` points at a release without hooks** (0.106.0 or newer): the file the entries
+  name (`current.hooks/mm-session-start.sh`) is not there any more. The entry is
+  `optional: true`, so corral runs the session anyway and the hook contributes nothing:
+  the sandbox gets no bus settings, and the plugin says in the session that the bus is off
+  and why (`CB_MM_CHAT_URL is required` is the first name it misses). Remove the block.
+- **`current` still points at an older release** (0.105.0 or before): its hooks run and
+  register a host bot at every session. The plugin in the sandbox gets the old names
+  beside the new ones, passes with one warning that they can go, and ignores the bot it
+  was handed (one line on stderr, `bus_info`'s warning). It works, and it is not what
+  0.106.0 is for: remove the block.
+- **The sandbox has no `CB_NATS_HOMES` or no `CB_LOGIN_*` grant:** the session runs on
+  Mattermost as before, `bus_info` shows no `over_nats`, and unless its home's record
+  says every piece is on it registers a bot — the flip is then not what the session
+  tests. With the grants and every piece on, it registers none (the cutover release's
+  `Needs:`).
+
 ## What a corral session needs
 
 - The plugin (or `opencode.json` / the pi extension) installed **in the sandbox**, from
