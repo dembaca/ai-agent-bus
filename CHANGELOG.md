@@ -102,7 +102,6 @@ before 0.5.0 are described in the git history.
   `current.hooks/`, its pinned signers and `MM_REG_SECRET` keeps them for the registrar's
   day after the cutover; nothing in this tree reads them.
 
-<<<<<<< HEAD
 - **The shell's registration clients go: plan B piece 14d, step 4c** (#244, on
   `cutover/plan-b` for the cutover release; RT-6.1, RT-6.22, RT-6.24). `bin/mm-agent-register.sh`,
   `bin/mm-agent-channels.sh` and `bin/mm-agent-registrar-keys.sh` are deleted with the
@@ -113,8 +112,6 @@ before 0.5.0 are described in the git history.
   more. `mm-agent-unregister.sh` and `mm-agent-sweep.sh` stay until the shutdown, as the
   cutover's plan says.
 
-=======
->>>>>>> 4344c9be67adf0f0cb444b58f3c61ac61ad2e22a
 ### Added
 
 - **The flip's tests against a real nats-server, and `coord-run --no-bot`** (#244, plan B
@@ -481,6 +478,8 @@ before 0.5.0 are described in the git history.
   console.
 
 ### Fixed
+
+- **`scripts/doc-check.py` refuses merge conflict markers**: a line starting with seven `<` or `>` and a space in any file of the tree fails it; the squash of #416 had carried three such blocks into `cutover/plan-b`, removed here.
 
 - **A post with files in a home over NATS keeps its files** (#411, RT-6.33 step 5, plan B
   piece 8; a blocker of the cutover). Mattermost attaches a file only to a post by its
