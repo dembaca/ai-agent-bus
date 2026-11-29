@@ -2,8 +2,8 @@
 alike"): in a fully switched session - every plan B piece on in every channel, no Mattermost
 bot - every MCP tool, every hook API route and every shell client makes zero Mattermost calls.
 
-The session of a row is the state after the flip (plan B piece 14c-2c: `nobot.CROWN_NEEDS_BOT`
-is False, so `nobot.hold` is a decision the session may take): a real nats-server
+The session of a row is the state after the flip (plan B piece 14c-2c, which deleted
+`nobot.CROWN_NEEDS_BOT`, so `nobot.hold` is a decision the session may take): a real nats-server
 (MM_TEST_NATS=1, CB_NATS_SERVER or on PATH, as the rig of test_natsbus.py) whose presence
 records carry every piece for the home, the guest channel and the lobby, and a chat side that
 is the real MattermostAdapter - any method that would leave the process records the attempt
@@ -24,13 +24,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import inspect
 import json
 import os
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -66,7 +67,7 @@ from mattermost_ai_agent_bus import (
 from mattermost_ai_agent_bus.client import MattermostAdapter
 from mattermost_ai_agent_bus.model import FileInfo
 from mattermost_ai_agent_bus.nats_port import NatsPort
-from mattermost_ai_agent_bus.natsbus import NatsSettings
+from mattermost_ai_agent_bus.natsbus import Message, NatsSettings, encode
 
 HOME, GUEST, LOBBY = "home", "guest", "lobby"
 CHANNELS = (HOME, GUEST, LOBBY)
@@ -74,6 +75,7 @@ CHANNELS = (HOME, GUEST, LOBBY)
 PIECES = "1,2,3,4,5,6,7,8,9,10,11,12,13"
 HOME_ID, GUEST_ID, LOBBY_ID = "h" * 26, "g" * 26, "l" * 26
 FILE_ID, OTHER_FILE_ID = "f" * 26, "z" * 26
+OTHER_AGENT = "m" * 25  # another agent's NATS name, for the hand_over row
 STATS_CHANNEL = "agents-stats"
 CHAT = "https://chat.invalid"
 ROOT = Path(__file__).resolve().parents[2]  # the repo, for bin/'s shell clients
@@ -149,7 +151,7 @@ class AuditChat(MattermostAdapter):
                 self.attempts.append(name)
                 raise RuntimeError(
                     self.no_bot
-                    or "bot token required (session_start or CB_MM_BOT_TOKEN)"
+                    or "bot token required (outside a corral sandbox: session_start or CB_MM_BOT_TOKEN)"
                 )
         else:
 
@@ -157,7 +159,7 @@ class AuditChat(MattermostAdapter):
                 self.attempts.append(name)
                 raise RuntimeError(
                     self.no_bot
-                    or "bot token required (session_start or CB_MM_BOT_TOKEN)"
+                    or "bot token required (outside a corral sandbox: session_start or CB_MM_BOT_TOKEN)"
                 )
 
         fn.__name__ = name
@@ -180,10 +182,11 @@ for _name, _member in list(vars(MattermostAdapter).items()):
 
 
 @pytest.fixture
-async def rig(tmp_path: Path) -> Any:
+async def rig(tmp_path: Path, request: pytest.FixtureRequest) -> Any:
     """test_natsbus's rig as test_planb_piece12 shapes it (a home, a guest, the lobby), with
     the STATS subject (RT-6.43) added to alice's publish rights: the audit's rows publish
-    their own presence, crown and STATS on it."""
+    their own presence, crown and STATS on it. A test may ask for more agents (indirect
+    parametrization, worker -> owner: test_planb_flip_nats.py), each with the same rights."""
     if os.environ.get("MM_TEST_NATS") != "1":
         pytest.skip("MM_TEST_NATS=1 runs the tests against a real nats-server")
     binary = _server_binary()
@@ -197,8 +200,9 @@ async def rig(tmp_path: Path) -> Any:
     from test_natsbus import BUS_STREAM, PRESENCE_STREAM
     from test_planb_piece12 import FakeLogin
 
-    logins = {"alice": FakeLogin()}
-    names = {"alice": agent_name("alice", logins["alice"].nkey().public_key)}
+    owners: dict[str, str] = getattr(request, "param", None) or {"alice": "alice"}
+    logins = {w: FakeLogin() for w in owners}
+    names = {w: agent_name(owners[w], lg.nkey().public_key) for w, lg in logins.items()}
     admin_pw = os.urandom(8).hex()
     users = [f'{{user: admin, password: "{admin_pw}"}}']
     for w, lg in logins.items():
@@ -207,7 +211,7 @@ async def rig(tmp_path: Path) -> Any:
         users.append(
             f'{{nkey: "{lg.nkey().public_key}", permissions: {{publish: {{allow: [{", ".join(pub)}, '
             f'"presence.crown.home.{n}", "bus.dm.*.{n}", "req.*.{n}", "stats.{n}", '
-            f'"presence.{w}.{n}"]}}, '
+            f'"presence.{owners[w]}.{n}"]}}, '
             f'subscribe: {{allow: ["deliver.{n}.>"]}}}}}}'
         )
     port = _free_port()
@@ -423,6 +427,23 @@ async def audit(rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> An
     every piece for every channel. Nothing registers, no token exists, and any attempt to
     reach Mattermost lands in `chat.attempts` (adapter methods, wire requests) or `direct`
     (a shell client's own process)."""
+    async with switched(rig, monkeypatch) as a:
+        yield a
+
+
+@contextlib.asynccontextmanager
+async def switched(
+    rig: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    who: str = "alice",
+    owner: str = "alice",
+    before_start: Callable[[str], Awaitable[None]] | None = None,
+    filters: tuple[str, ...] = (),
+) -> AsyncIterator[Audit]:
+    """`audit`'s session, as `who` (a login of the rig) of `owner`: `filters` are added to its
+    presence consumer, and `before_start` runs with the agent's name once its consumers exist,
+    before its bus starts (test_planb_flip_nats.py adds what its rows read). One at a time:
+    the server's module state is the session's."""
     for name, value in (
         ("CB_PLANB_TEST", PIECES),
         ("CB_NATS_HOMES", " ".join(CHANNELS)),
@@ -449,9 +470,6 @@ async def audit(rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> An
     ):
         monkeypatch.setattr(server, name, value)
     monkeypatch.setattr(stats, "_uid", "")
-    monkeypatch.setattr(
-        nobot, "CROWN_NEEDS_BOT", False
-    )  # the state after the flip (14c-2c)
     monkeypatch.setattr(stats, "final_nats", None)
     stats._unpublished.clear()
     server._hello.clear()
@@ -463,7 +481,7 @@ async def audit(rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> An
     # the lab's records: every piece in every channel, the directory's channel ids (piece 1),
     # and the bridge's signal naming piece 6 (asks, RT-6.42 step 7) - published once the
     # consumers exist, as consumers/manager.go shapes them, so the bus reads them at its start
-    name = rig.names["alice"]
+    name = rig.names[who]
     for stream, cname, cfg in _consumer_specs(name, list(CHANNELS), {}):
         if cname.endswith("_presence"):
             cfg = {
@@ -471,6 +489,7 @@ async def audit(rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> An
                 "filter_subjects": [
                     *cfg["filter_subjects"],
                     *(f"presence.bridge.{c}.v1" for c in CHANNELS),
+                    *filters,
                 ],
             }
         await _api(
@@ -511,6 +530,8 @@ async def audit(rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> An
             ).encode(),
         )
     await rig.admin.flush()
+    if before_start is not None:
+        await before_start(name)
     bridge = Bridge(rig.admin)
     await bridge.start()
 
@@ -576,7 +597,7 @@ async def audit(rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> An
     )  # the decision of a fully switched session, before the start: no moment
     # of it runs with a bot's identity, and the channel reads take the directory's ids
     try:
-        await asyncio.wait_for(port.start(rig.logins["alice"], owner="alice"), 20)
+        await asyncio.wait_for(port.start(rig.logins[who], owner=owner), 20)
     except Exception:
         await bridge.stop()
         rec_server.close()
@@ -759,11 +780,20 @@ async def _(a: Audit) -> None:
 
 @row("get_file_unknown_id")
 async def _(a: Audit) -> None:
-    """Gate 3's case, on an id no seen post named and no row seeded (files._seen is reset
-    per row): today's Mattermost path, which without a bot does not even fail gracefully -
-    the adapter's nobot error escapes the tool's own refusal handling."""
-    with pytest.raises(RuntimeError, match="no Mattermost bot"):
-        await server.get_file(file_id=OTHER_FILE_ID)
+    """Gate 3's case (RT-6.23), on an id no seen post named and no row seeded (files._seen is
+    reset per row): a session without a bot refuses it, with no Mattermost call."""
+    out = await server.get_file(file_id=OTHER_FILE_ID)
+    refused = json.loads(out[0])["refused"]
+    assert refused == (f"file {OTHER_FILE_ID} was not named by a post this session saw; "
+                       "a session without a bot reads no Mattermost file")
+
+
+@row("attach_to_dm")
+async def _(a: Audit) -> None:
+    """Gate 3's DM case (RT-6.33 step 2): `attach(to=...)` without a bot is refused with the
+    hook API's reason for `?to=`, before any DM lookup: no Mattermost call."""
+    out = json.loads(await server.attach_text(name="note.txt", text="the audit", to="peer-bot"))
+    assert out["refused"] == f"to: {hookapi.NEEDS_BOT}"
 
 
 @row("list_recent")
@@ -785,6 +815,17 @@ async def _(a: Audit) -> None:
     assert mandate.records_only(client)
     assert await mandate.refresh(client)
     assert await mandate.current(client) == (None, mandate.NO_KEYS)
+
+
+@row("hand_over")
+async def _(a: Audit) -> None:
+    """Handing an event over (websocket_inbox._hand_over) cleared Mattermost's unread display
+    with view_channel even without a bot (#397); the wait_for_events row hands none over.
+    Another agent's post in the home, which has a channel id (a DM over NATS has none)."""
+    await a.bridge.admin.publish(f"bus.ch.{HOME}.{OTHER_AGENT}", encode(Message("post", "the audit's post")))
+    await a.bridge.admin.flush()
+    events = json.loads(await server.wait_for_events(timeout_sec=5))
+    assert any("the audit's post" in json.dumps(e) for e in events), events
 
 
 @row("stats_report")
@@ -1034,17 +1075,9 @@ async def _(a: Audit) -> None:
 # differ), a new site fails its row at once, and the positive checks run in every row.
 # #342 took the users/me reads, the BYE (over NATS, ownpost.bye) and the hook API's serving
 # off the list, #350 (gate 7) the STATS reads, gate 6's PR 2a (#371) the home's channel-id
-# resolution and gate 6 PR 2b the mandate's pinned posts (records only: the signed record
-# alone, RT-6.26 step 10); a file id no seen post named remains.
-KNOWN: dict[str, tuple[str, tuple[str, ...]]] = {
-    # tools
-    "get_file_unknown_id": (
-        "gate 3: a file id no seen post named still takes today's "
-        "Mattermost path (files.py:102-105 -> the adapter's file_info; "
-        "without a bot the error escapes the tool's refusal handling)",
-        ("file_info",),
-    ),
-}
+# resolution, gate 6 PR 2b the mandate's pinned posts (records only: the signed record
+# alone, RT-6.26 step 10) and #382 (gate 3) a file id no seen post named: no row is open.
+KNOWN: dict[str, tuple[str, tuple[str, ...]]] = {}
 
 
 def _params() -> list[Any]:
@@ -1086,8 +1119,9 @@ async def test_the_start_s_own_users_me_read(audit: Any) -> None:
 
 # --- the guards: every tool, route and shell client has a row ---------------------------------------
 
-# Rows that are sites, not one tool/route/client: the exit work and the unknown file id.
-SITES = frozenset({"exit", "get_file_unknown_id"})
+# Rows that are sites, not one tool/route/client: the exit work, the unknown file id, the
+# attach to a DM and the hand-over of an event.
+SITES = frozenset({"exit", "get_file_unknown_id", "attach_to_dm", "hand_over"})
 
 
 def _tool_rows() -> set[str]:

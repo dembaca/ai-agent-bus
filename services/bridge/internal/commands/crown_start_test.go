@@ -184,7 +184,7 @@ func TestTheBridgeStartsWithoutTheCrownConsumerRight(t *testing.T) {
 
 	recNow := testNow
 	s := newTestServer(t, nil, &recNow, []string{"mode-a"}, nil, nil)
-	s.SetCrowns(&presence.CrownView{Homes: []string{"home"}, Claims: claims, Presence: snap, Log: log,
+	s.SetCrowns(&presence.CrownView{Homes: []string{"home"}, Claims: claims, Presence: snap, Attest: noRecords(), Switches: caughtSwitches(), Log: log,
 		Connected: bridge.IsConnected,
 		ChannelID: func(context.Context, string) (string, error) { return homeChan, nil }})
 	cmd, read := s.Commands(), reads(s)
@@ -239,7 +239,7 @@ func TestTheBridgeStartsWithoutTheCrownConsumerRight(t *testing.T) {
 	}
 	rr := get(t, read, "/register/v1/crowns/"+homeChan)
 	c, err := core.VerifyCrown(recordOf(t, rr), testPub(), recNow)
-	if err != nil || c.Holder != "agent-a" || c.Owner != "anchor.a" || c.Home != "home" {
+	if err != nil || len(c.Candidates) != 1 || c.Candidates[0].Name != "agent-a" || c.Candidates[0].Owner != "anchor.a" || c.Home != "home" {
 		t.Fatalf("crown after the grant: %+v %v", c, err)
 	}
 }

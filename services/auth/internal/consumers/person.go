@@ -10,12 +10,15 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
+
+	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
 )
 
 // An operator's consumers (RT-6.43, the addition of 2026-11-25 to ADR-015,
 // points 5 and 6). A person's credential has no JetStream right at all: the
-// login service makes, per login, two push consumers that deliver onto
-// deliver.person.<login>.<what>, the only subjects that credential may
+// login service makes, per login, three push consumers that deliver onto
+// deliver.person.<login>.<what> (presence, stats and the theft notices of
+// the person's own anchor, RT-6.34), the only subjects that credential may
 // subscribe to, and none else. The deliver subject names no person: the
 // console never derives a name; it reads it from the login's own record
 // (PersonRecordSubject), which only this login's presence consumer delivers. They carry the person and the login in their
@@ -25,6 +28,9 @@ import (
 // PersonInactiveThreshold: a login's consumers go 15 minutes after nobody
 // listens on their deliver subject (shorter than an agent's hour).
 const PersonInactiveThreshold = 15 * time.Minute
+
+// errNotTheirs: a person's consumer of that name carries another's metadata.
+var errNotTheirs = errors.New("belongs to someone else")
 
 // ErrTooManyLogins: the person holds consumers for as many logins as allowed;
 // a renewal of one of them still passes.
@@ -60,8 +66,14 @@ func PersonConsumerNames(person, login string) (presence, stats string) {
 	return person + "_" + login + "_presence", person + "_" + login + "_stats"
 }
 
+// PersonNoticesName is the login's third consumer, on the notices bucket
+// (RT-6.34). Service-side only, like the other two.
+func PersonNoticesName(person, login string) string {
+	return person + "_" + login + "_notices"
+}
+
 // PersonDeliver is the deliver subject of one of a login's consumers
-// ("presence" or "stats"): deliver.person.<login>.<what>.
+// ("presence", "stats" or "notices"): deliver.person.<login>.<what>.
 func PersonDeliver(login, what string) string {
 	return DeliverPrefix + "." + PersonDeliverToken + "." + login + "." + what
 }
@@ -75,17 +87,12 @@ func PersonRecordSubject(presence, login string) string {
 }
 
 // personFilters: the login's own record, every agent's presence and
-// attestation, the login service's theft notices about the person's own
-// anchor (RT-6.34, ADR-015: both verdicts, never another owner's, none for an
-// anchor that is no subject token such as "-"), and for each visible channel
-// its crown claims, memberships and ask records. `anchor` is the person's
-// anchor in its subject form ("." as "~"), as the credential's name holds it.
-func (m *Manager) personFilters(login, anchor string, channels []string) []string {
+// attestation, and for each visible channel its crown claims, memberships and
+// ask records. The theft notices come on a consumer of their own, from the
+// notices bucket (RT-6.34), not from PRESENCE.
+func (m *Manager) personFilters(login string, channels []string) []string {
 	p := m.cfg.Presence
 	f := []string{PersonRecordSubject(p, login), p + ".*.*", p + ".attest.*.v1"}
-	if anchor != "-" && ownerToken(strings.ReplaceAll(anchor, "~", ".")) == anchor {
-		f = append(f, p+".notice."+anchor+".copied.v1", p+".notice."+anchor+".moved.v1")
-	}
 	for _, ch := range channels {
 		f = append(f, p+".crown."+ch+".*", p+".member."+ch+".*", p+".ask."+ch+".*")
 	}
@@ -96,7 +103,9 @@ func (m *Manager) personFilters(login, anchor string, channels []string) []strin
 // renewal with the same visible channels both are kept with their position;
 // when the channels changed, the presence consumer is made anew and
 // delivers the last message per subject again. A consumer of that name that
-// belongs to someone else is an error. A new login of a person who already
+// belongs to someone else is an error, the notices consumer's too; so is a
+// failure of the presence or the stats consumer, never another failure of the
+// notices consumer (ensureNotices). A new login of a person who already
 // holds maxLogins others is refused with ErrTooManyLogins: without the cap one
 // operator could fill the streams with consumers, each staying 15 minutes.
 // The consumers are kept in memory: a server restart drops them with the
@@ -122,7 +131,7 @@ func (m *Manager) EnsurePerson(ctx context.Context, person, anchor, login string
 	meta := func() map[string]string {
 		return map[string]string{metaPerson: person, metaPersonLogin: login}
 	}
-	filters := m.personFilters(login, anchor, channels)
+	filters := m.personFilters(login, channels)
 	pres := &nats.ConsumerConfig{
 		Durable: presName, DeliverSubject: PersonDeliver(login, "presence"),
 		AckPolicy: nats.AckNonePolicy, DeliverPolicy: nats.DeliverLastPerSubjectPolicy,
@@ -139,7 +148,61 @@ func (m *Manager) EnsurePerson(ctx context.Context, person, anchor, login string
 		AckPolicy: nats.AckNonePolicy, DeliverPolicy: nats.DeliverByStartTimePolicy, OptStartTime: &start,
 		InactiveThreshold: PersonInactiveThreshold, Metadata: meta(), MemoryStorage: true,
 	}
-	return m.ensurePersonConsumer(ctx, StatsStream, stats, person)
+	if err := m.ensurePersonConsumer(ctx, StatsStream, stats, person); err != nil {
+		return err
+	}
+	return m.ensureNotices(ctx, person, anchor, login, meta())
+}
+
+// SetNoticesOpen says whether the notices bucket is open (RT-6.35 step 6): a
+// login service that starts without it calls it with false before its first
+// login and with true once the bucket opened. While it is closed a person's
+// login gets no notices consumer; the next login after it opened makes it.
+// Open unless set.
+func (m *Manager) SetNoticesOpen(open bool) { m.noNotices.Store(!open) }
+
+// ensureNotices makes or keeps the login's consumer on the notices bucket:
+// every record of the person's own anchor, the last per key, then each change
+// (a new notice, a confirmation, one dropped at the cap), never another
+// owner's; none for an anchor that is no subject token, such as "-" (RT-6.34).
+// It is the last of the three and fails the login only when a consumer of its
+// name belongs to someone else (RT-6.35 step 6): it takes at most half the
+// time left, so the login's record after it keeps its time, and any other
+// failure is logged, at most every notices.OffLogEvery with the number
+// unlogged since; the person's next login tries again.
+func (m *Manager) ensureNotices(ctx context.Context, person, anchor, login string, meta map[string]string) error {
+	plain := strings.ReplaceAll(anchor, "~", ".")
+	if anchor == "-" || ownerToken(plain) != anchor || m.noNotices.Load() {
+		return nil
+	}
+	if dl, ok := ctx.Deadline(); ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, time.Now().Add(time.Until(dl)/2))
+		defer cancel()
+	}
+	nt := &nats.ConsumerConfig{
+		Durable: PersonNoticesName(person, login), DeliverSubject: PersonDeliver(login, "notices"),
+		AckPolicy: nats.AckNonePolicy, DeliverPolicy: nats.DeliverLastPerSubjectPolicy,
+		FilterSubjects: []string{notices.Filter(plain)}, InactiveThreshold: PersonInactiveThreshold,
+		Metadata: meta, MemoryStorage: true,
+	}
+	err := m.ensurePersonConsumer(ctx, notices.Stream, nt, person)
+	if err == nil || errors.Is(err, errNotTheirs) {
+		return err
+	}
+	m.nmu.Lock()
+	now := m.cfg.Now()
+	if !m.nlogged.IsZero() && now.Sub(m.nlogged) < notices.OffLogEvery {
+		m.nquiet++
+		m.nmu.Unlock()
+		return nil
+	}
+	quiet := m.nquiet
+	m.nlogged, m.nquiet = now, 0
+	m.nmu.Unlock()
+	m.log.Warn("consumers", "event", "a person's notices consumer not made; their next login tries again",
+		"person", person, "unlogged", quiet, "err", err.Error())
+	return nil
 }
 
 // ensurePersonConsumer keeps an existing consumer that is the same, else
@@ -154,7 +217,7 @@ func (m *Manager) ensurePersonConsumer(ctx context.Context, stream string, want 
 	}
 	if ci != nil {
 		if ci.Config.Metadata[metaPerson] != person || ci.Config.Metadata[metaAgent] != "" {
-			return fmt.Errorf("consumer %s belongs to someone else", want.Durable)
+			return fmt.Errorf("consumer %s %w", want.Durable, errNotTheirs)
 		}
 		if samePerson(ci.Config, *want) {
 			return nil

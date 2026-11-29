@@ -12,6 +12,7 @@ import (
 	"github.com/nats-io/jwt/v2"
 
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/consumers"
+	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
 )
 
@@ -24,12 +25,16 @@ import (
 //
 // The credential: named <CB_AUTH_PERSON_PREFIX><anchor> (the anchor the
 // directory holds for the token's `sub`, "." written as "~"), 15 minutes,
-// no publish at all, subscribe only on deliver.person.<login>.>, where
-// <login> is the login's whole public key, lower-cased. No JetStream API, no
-// inbox: what the person reads comes from two push consumers the login
-// service makes for that login (consumers.EnsurePerson), so whoever takes
-// over the console's server can read what the person reads and do nothing
-// else (RISK-12). The console never derives the person's name: at each issue
+// subscribe only on deliver.person.<login>.>, where <login> is the login's
+// whole public key, lower-cased, and publish only on
+// notice.confirm.<anchor>.<login>: the owner's "Seen" on their own theft
+// notice, which the login service checks and keeps (RT-6.34, notices.Store;
+// the owner's go of 2026-11-29, the console's only write before the human
+// review of RISK-12). No JetStream API, no inbox: what the person reads comes
+// from three push consumers the login service makes for that login
+// (consumers.EnsurePerson), so whoever takes over the console's server can
+// read what the person reads and mark that person's own notices seen, and do
+// nothing else (RISK-12). The console never derives the person's name: at each issue
 // the service writes the login's own record (PersonRecord) on
 // consumers.PersonRecordSubject, which only that login's consumer delivers.
 
@@ -40,7 +45,7 @@ const DefaultPersonPrefix = "person-"
 // separate sessions); each holds two consumers until 15 minutes after it ends.
 const DefaultMaxLogins = 8
 
-// maxPersonSubs: the two deliver subjects, with room for a reconnect.
+// maxPersonSubs: the three deliver subjects, with room for a reconnect.
 const maxPersonSubs = 8
 
 // Console is the console's path in the configuration.
@@ -160,11 +165,12 @@ func (s *Service) personToken(connect string) (string, bool) {
 // lower-cased.
 func loginOf(key string) string { return strings.ToLower(key) }
 
-// personPermissions: no publish, subscribe only on the login's deliver
-// subjects.
-func personPermissions(login string) jwt.Permissions {
+// personPermissions: publish only the login's own confirmation subject
+// (RT-6.34; an allow list, so every other subject is refused, and no deny,
+// which would win over it), subscribe only on the login's deliver subjects.
+func personPermissions(tok, login string) jwt.Permissions {
 	var p jwt.Permissions
-	p.Pub.Deny.Add(">")
+	p.Pub.Allow.Add(notices.ConfirmSubject(tok, login))
 	p.Sub.Allow.Add(DeliverPrefix + "." + consumers.PersonDeliverToken + "." + login + ".>")
 	return p
 }
@@ -225,9 +231,14 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	uc.Audience = s.cfg.Account
 	uc.IssuedAt = now.Unix()
 	uc.Expires = now.Add(Lifetime).Unix()
-	uc.Permissions = personPermissions(login)
+	uc.Permissions = personPermissions(tok, login)
 	uc.Limits.Subs = maxPersonSubs
-	uc.Limits.Payload = maxPayload
+	// Its one publish is a confirmation of at most notices.MaxRequest bytes, so
+	// that is its payload limit: the server closes a login that publishes more,
+	// and a captured console server floods the login service with small,
+	// rate-limited requests at most (RISK-12). NATS checks this limit on what
+	// the client publishes only, never on what is delivered to it.
+	uc.Limits.Payload = notices.MaxRequest
 	uc.AllowedConnectionTypes.Add(jwt.ConnectionTypeStandard)
 	uc.Tags.Add("person")
 	vr := jwt.CreateValidationResults()

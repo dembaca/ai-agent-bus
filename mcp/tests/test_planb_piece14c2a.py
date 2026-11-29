@@ -2,7 +2,8 @@
 step 10, RT-6.18 step 13): every site that decides "is this me, my state, may I act" asks
 identity.py. With a Mattermost bot every value is the bot's, exactly as before; a session that
 decided to run without one (nobot.held) is its NATS name, and is mentioned by the bridge's bot
-of that name, else the name. Inert: nobot.CROWN_NEEDS_BOT keeps every session registering.
+of that name, else the name. Switched on by
+plan B piece 14c-2c, the flip.
 
 A guard test lists every read of Mattermost's users/me (`get_me()`) in the MCP server's sources:
 one outside ALLOWED, the sites that stay Mattermost's on purpose, fails, so no site is missed."""
@@ -150,10 +151,6 @@ async def test_not_decided_without_a_bot_reads_users_me_as_before() -> None:
         await identity.self_key(port)
     with pytest.raises(RuntimeError):
         await identity.self_me(port)
-
-
-def test_until_14c_the_crown_still_needs_the_bot() -> None:
-    assert nobot.CROWN_NEEDS_BOT is True  # piece 14c-2c flips it, not this one
 
 
 # --- the gates and the sites -----------------------------------------------------------------

@@ -539,7 +539,7 @@ class MattermostAdapter:
     def _auth_headers(self, bearer: str | None = None) -> dict[str, str]:
         tok = bearer if bearer is not None else self.token
         if not tok:
-            raise RuntimeError(self.no_bot or "bot token required (session_start or CB_MM_BOT_TOKEN)")
+            raise RuntimeError(self.no_bot or "bot token required (outside a corral sandbox: session_start or CB_MM_BOT_TOKEN)")
         return {"Authorization": f"Bearer {tok}"}
 
     async def _api(
