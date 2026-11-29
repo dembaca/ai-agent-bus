@@ -145,6 +145,17 @@ const asks = (): AskWire[] => [
     at: now() - 26 * 60 * minute, end: "expired", forMe: true, mayAnswer: true, agentGone: false,
     threadId: "z7k2m9q4w1x8c5v3b6n0rjtyhd", answers: [], chosen: null,
   },
+  {
+    // an ask over NATS (plan B piece 6, #380): its id is the NATS post id
+    id: "n1:ai-agent-bus-dev:2105", by: "agent-mac-ai-agent-6d2afc", home: "ai-agent-bus-dev",
+    kind: "approval", human: "dembaca",
+    need: "Turn plan B piece 6 on for ai-agent-bus-dev too?",
+    at: now() - 6 * minute, end: "open", forMe: true, mayAnswer: true, agentGone: false,
+    threadId: "n1:ai-agent-bus-dev:2105",
+    context: "The ask goes over NATS; the bridge copies it into Mattermost, where people answer it.",
+    recommendation: "Yes, the bridge carries piece 6 for this home.", where: "ai-agent-bus-dev",
+    decision: "Turn plan B piece 6 on for ai-agent-bus-dev", answers: ["go", "no-go"], chosen: null,
+  },
 ]
 
 /** The short name a list shows (`display_name` on the wire); the mock
@@ -222,6 +233,13 @@ const threads: Record<string, Post[]> = {
       id: "z7k2m9q4w1x8c5v3b6n0rjtyhd", rootId: null, author: "agent-mac-ai-agent-b7ccf7",
       at: now() - 26 * 60 * minute,
       message: "🙋 **Pull the login service image digest into the lab answer?**\n\nThe digest decides what the callout container runs.",
+    },
+  ],
+  "n1:ai-agent-bus-dev:2105": [
+    {
+      id: "n1:ai-agent-bus-dev:2105", rootId: null, author: "agent-mac-ai-agent-6d2afc",
+      at: now() - 6 * minute,
+      message: "🙋 **Turn plan B piece 6 on for ai-agent-bus-dev too?**\n\nAsked over NATS; the bridge's copy in Mattermost takes the answer.",
     },
   ],
 }

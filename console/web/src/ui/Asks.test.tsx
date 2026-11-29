@@ -1,11 +1,11 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import { mockApi } from "../api/mock"
 import type { Ask } from "../api/types"
-import { answeredText, answersOf, Asks, NewBadge, Unfolded } from "./Asks"
+import { answeredText, answersOf, askKey, Asks, NewBadge, toggled, Unfolded } from "./Asks"
 import css from "./Asks.css?raw"
 import { PostRow } from "./Detail"
-import { ANSWER_DISABLED, ThreadDrawer } from "./ThreadDrawer"
+import { ANSWER_DISABLED, ANSWER_IN_MATTERMOST, answerDisabled, overNats, ThreadDrawer } from "./ThreadDrawer"
 
 const base: Ask = {
   id: "a1", by: "agent-x", displayName: "x", home: "dev", kind: "approval", human: "dembaca",
@@ -158,6 +158,84 @@ describe("Asks (#285)", () => {
     expect(html).toContain("the human review of the console is done")
     expect(html).toContain("answering here comes with its own build (#285)")
     expect(html).not.toContain("until the human security review")
+  })
+})
+
+describe("an ask over NATS (#380)", () => {
+  const nats: Ask = {
+    ...base, id: "n1:dev:2105", threadId: "n1:dev:2105", need: "Turn piece 6 on?",
+    context: "Asked over NATS.", decision: "Turn piece 6 on for dev", answers: ["go", "no-go"],
+  }
+  const unfolded = (ask: Ask) =>
+    renderToStaticMarkup(<Unfolded ask={ask} fresh={0} onThread={() => {}} />)
+
+  it("is a row of the same list, keyed by its NATS post id, marked over NATS", () => {
+    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[base, nats]} onThread={() => {}} />)
+    expect(html.match(/class="asks__item"/g)?.length).toBe(2)
+    expect(html).toContain("Turn piece 6 on?")
+    expect(html.match(/over NATS</g)?.length).toBe(1)  // the Mattermost ask has no mark
+    expect(overNats(nats)).toBe(true)
+    expect(overNats(base)).toBe(false)
+    expect(overNats({ id: "n1:@dm:5" })).toBe(false)  // a direct message is no ask
+    expect(overNats({ id: "8xqk3b1zwtrd5mfy6nqpe4hc1o" })).toBe(false)
+  })
+
+  it("shows its card and says to answer in Mattermost, every button disabled", () => {
+    const html = unfolded(nats)
+    expect(html).toContain("Asked over NATS.")
+    expect(html).toContain("Turn piece 6 on for dev")
+    expect(html).toContain(`Disabled: ${ANSWER_IN_MATTERMOST}.`)
+    expect(html).not.toContain(ANSWER_DISABLED)
+    expect(html.match(/<button type="button" disabled/g)?.length).toBe(2)
+    expect(answerDisabled(base)).toBe(ANSWER_DISABLED)
+    const drawer = renderToStaticMarkup(
+      <ThreadDrawer api={mockApi()} ask={nats} onClose={() => {}} onRead={() => {}} onFail={() => {}} />)
+    expect(drawer).toContain("<textarea disabled")
+    expect(drawer).toContain(ANSWER_IN_MATTERMOST)
+  })
+
+  it("keeps its title and card plain text, never markup", () => {
+    const html = unfolded({ ...nats, need: "<b>x</b>", context: "<img src=x onerror=alert(1)>" })
+    expect(html).not.toContain("<img")
+    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;")
+    const row = renderToStaticMarkup(
+      <Asks api={mockApi()} asks={[{ ...nats, need: "<script>alert(1)</script>" }]} onThread={() => {}} />)
+    expect(row).not.toContain("<script>")
+    expect(row).toContain("&lt;script&gt;alert(1)&lt;/script&gt;")
+  })
+
+  it("two agents listing the same id are two rows, each with its own key and unfolding on its own", () => {
+    const mine = { ...base, by: "agent-x" }
+    const theirs = { ...base, by: "agent-y", need: "Ship theirs?" }
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {})
+    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[mine, theirs]} onThread={() => {}} />)
+    expect(errors).not.toHaveBeenCalled()  // no "two children with the same key"
+    errors.mockRestore()
+    expect(html.match(/class="asks__item"/g)).toHaveLength(2)
+    expect(html).toContain("Ship it?")
+    expect(html).toContain("Ship theirs?")
+    expect(askKey(mine)).not.toBe(askKey(theirs))
+    const one = toggled(new Set(), askKey(mine))
+    expect(one.has(askKey(mine))).toBe(true)
+    expect(one.has(askKey(theirs))).toBe(false)
+    const both = toggled(one, askKey(theirs))
+    expect([...both].sort()).toEqual([askKey(mine), askKey(theirs)].sort())
+    expect(toggled(both, askKey(mine)).has(askKey(theirs))).toBe(true)  // folding one keeps the other
+  })
+
+  it("the mock's ask over NATS shows its two answers disabled, saying to answer in Mattermost", async () => {
+    const nats = (await mockApi().asks()).find((a) => overNats(a))!
+    expect(nats.answers).toEqual(["go", "no-go"])
+    const html = unfolded(nats)
+    expect(html.match(/<button type="button" disabled/g)).toHaveLength(2)
+    expect(html).toContain(`title="${ANSWER_IN_MATTERMOST}"`)
+  })
+
+  it("the reader the API gives the title only sees no card of it", () => {
+    const { context: _c, decision: _d, ...titleOnly } = nats
+    const html = unfolded({ ...titleOnly, forMe: false, mayAnswer: false })
+    expect(html).not.toContain("Asked over NATS.")
+    expect(html).toContain("This ask is not meant for you")
   })
 })
 

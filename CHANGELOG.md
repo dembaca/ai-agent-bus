@@ -225,6 +225,32 @@ What changes for everyone:
   a token (a stand-in writes every piece, the channel records and the attestations) and
   report `two_crowns` and `mattermost_calls`.
 
+- **Answering an ask from the operator console, the login service's side** (#285,
+  RT-6.42 step 8, RT-6.43 step 2; the owner's go on the design, ask
+  n1:ai-agent-bus-dev:2341). A person's credential may now publish
+  `<bus>.ans.<home>.<own anchor>` beside the owner's "Seen", one exact subject for
+  each home where an agent that is the person's or trusts the person directly asks:
+  the homes of the login service's trust index (its records now keep the agent's
+  attested home), read at every issue, so the right follows the index at each
+  15-minute renewal. Never a guest channel, a public channel or a mere membership.
+  Its payload limit rises from 128 to 1024 bytes, an answer's bound: NATS holds one
+  limit per connection, and the notices service still refuses a confirmation over
+  128 bytes itself. Each agent's people consumer `<agent>_hu_<channel>` gets the
+  second filter `<bus>.ans.<channel>.*` on the same deliver subject, updated in place
+  at the agent's next credential so it keeps its position (made anew only if NATS
+  refuses the update; any consumer whose filters alone differ is updated so); every agent's credential denies `<bus>.ans.>`, and the
+  bridge's and the other static users of the example configuration hold no right
+  there (proven against a live NATS server). The `BUS` stream's `<bus>.>` already
+  keeps it. Rights and filter come in this one release, so the order the MCP
+  server's side asks for holds; never add the filter to a consumer by hand. A trust
+  record written before this release names no home, so a person answers nowhere
+  until that agent's next credential, and the lobby takes none. Upgrade all `authd`
+  replicas together: an older one would make the people consumers again without the
+  filter. No person sees a console answer on `<bus>.ans`, only the agents of that
+  channel, so the bridge's note "answered in the console by <name>" under the ask's
+  Mattermost copy (the owner's yes, recommendation 2 of the ask) is required before
+  the console's answer endpoint ships.
+
 - **Plan B gate 5: an outage longer than the bridge's catch-up is replayed** (#244,
   RT-6.42 step 12, plan B piece 11; the owner's answer of 2026-11-28 to fix, not
   accept, this gap). A session without a bot has no Mattermost WebSocket and no
@@ -454,6 +480,25 @@ What changes for everyone:
   bot name in the sandbox; the login approval at this machine only. `get_me`'s text says
   it answers the NATS name without a bot. The corral adapter doc names the `CB_NATS_*`
   and `CB_LOGIN_*` settings the sandbox needs.
+
+- **The console lists asks over NATS** (#380, part of #244; RT-6.43 steps 5 and 6,
+  RT-6.11 step 7, ADR-015's addition of 2026-11-29). With plan B piece 6 on, an ask is
+  a NATS post, and the ask record took Mattermost ids only: it counted every such ask in
+  `more`, so the console showed no new ask. The record's `mm` now also takes the ask's
+  NATS post id `n1:<home>:<n>`, a post of the record's own home and never a direct
+  message's; any other id still counts in `more`. The console reads it from the same
+  record on the login's own presence consumer, with the card the asking server posts as
+  `ask_card` and `ask_answers`, and lists it beside the Mattermost asks under exactly
+  the same rule: the card only for the asked human and the people the asking agent
+  trusts, the title alone for everyone else. The strict decoder drops a record whose
+  NATS id names another channel than its subject's home, and without a home it takes no
+  NATS id at all (it fails closed). Two agents' records that list the same id are two
+  rows, each with its own thread count and unfolding. Answering stays disabled: the
+  row says "over NATS" and that it is answered in Mattermost, where the bridge copies
+  the ask. The console server goes first, as for the card: one before this change drops
+  an agent's whole record once it holds an ask over NATS, so the release that ships this
+  needs a line that the console server is updated before the agents.
+
 - **A home's id without a Mattermost bot comes from the channel record: plan B gate 6,
   PR 2a** (#244, RT-6.22 step 7, RT-6.2 step 1). In a session that runs without a bot,
   `get_channel_id` answers the session's own homes from the channel record

@@ -9,6 +9,7 @@ package callout
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +28,8 @@ func filtersOfInfo(ci *nats.ConsumerInfo) []string {
 }
 
 // RT-6.42 step 8: one people consumer per granted channel, beside the
-// channel's own, filtered on the people's subjects only.
+// channel's own, filtered on the people's subjects only: the bridge's
+// <bus>.hu and the console's answers <bus>.ans (step 14, issue 285).
 func TestEachGrantedChannelGetsAPeopleConsumer(t *testing.T) {
 	c := newConsumerLab(t, nil)
 	c.setup()
@@ -41,7 +43,7 @@ func TestEachGrantedChannelGetsAPeopleConsumer(t *testing.T) {
 			t.Fatalf("no people consumer for %s", ch)
 		}
 		cfg := ci.Config
-		if cfg.FilterSubject != "bus.hu."+ch+".*" || len(cfg.FilterSubjects) != 0 ||
+		if cfg.FilterSubject != "" || !slices.Equal(cfg.FilterSubjects, []string{"bus.hu." + ch + ".*", "bus.ans." + ch + ".*"}) ||
 			cfg.DeliverSubject != "deliver."+bob.name+".hu."+ch || cfg.AckPolicy != nats.AckNonePolicy ||
 			cfg.DeliverPolicy != nats.DeliverNewPolicy || cfg.FlowControl || cfg.Heartbeat != 0 ||
 			cfg.Metadata["agent"] != bob.name || cfg.Metadata["owner"] != "bob" {
@@ -79,12 +81,20 @@ func TestAPeopleConsumerDeliversOnlyItsChannelsPeople(t *testing.T) {
 	c.publish("bus.hu.home.alice", "a person")
 	c.publish("bus.ch.home.agent-other", "an agent")
 	c.publish("bus.hu.other.alice", "a person elsewhere")
+	// a person's answer from the console (RT-6.42 step 14, issue 285): the
+	// people's deliver subject, under its own stored subject; another home's
+	// answer is not this consumer's
+	c.publish("bus.ans.home.alice", `{"v":1,"kind":"answer"}`)
+	c.publish("bus.ans.other.alice", "an answer elsewhere")
 	got := map[string]string{}
+	via := map[string]string{}
 	for _, m := range take(in, time.Second) {
 		got[m.Subject] = string(m.Data) // a push consumer keeps the stored message's subject
+		via[m.Subject] = m.Sub.Subject
 	}
-	if len(got) != 2 || got["bus.hu.home.alice"] != "a person" || got["bus.ch.home.agent-other"] != "an agent" {
-		t.Fatalf("got %v", got)
+	if len(got) != 3 || got["bus.hu.home.alice"] != "a person" || got["bus.ch.home.agent-other"] != "an agent" ||
+		got["bus.ans.home.alice"] != `{"v":1,"kind":"answer"}` || via["bus.ans.home.alice"] != "deliver."+bob.name+".hu.home" {
+		t.Fatalf("got %v via %v", got, via)
 	}
 }
 
@@ -143,6 +153,9 @@ func TestNoAgentMayPublishPeopleAccountRecordsOrTheBridgesSignal(t *testing.T) {
 		// a person's direct message to an agent (plan B piece 10): the bridge carries it,
 		// the named agent reads it, nobody writes it
 		"bus.hu.dm.bob.alice", "bus.hu.dm.bob.-", "bus.hu.dm.-.alice",
+		// a person's answer from the console (issue 285): no agent may write it,
+		// under a person's anchor, its owner's or its own name
+		"bus.ans.home.alice", "bus.ans.home.bob", "bus.ans.home." + bob.name, "bus.ans.secret.alice",
 		"presence.account.mattermost." + testrealm.ChatID("bob") + ".v1",
 		"presence.account.mattermost." + testrealm.ChatID("bob") + ".auth.v1", // its proof (#266)
 		"presence.bridge.home.v1", "presence.bridge.secret.v1",

@@ -24,7 +24,9 @@ image.
   browser of that owner, and nothing about it is kept in the browser. The Asks view lists the asks, a click unfolds a row
   (the answer box, "Chat with agent"), the thread opens as a drawer with its
   posts. The answer buttons and the drawer's reply field are visibly disabled
-  ("answer in the chat for now"); no write endpoint, publish right or answer
+  ("answer in the chat for now"; for an ask over NATS, plan B piece 6, marked
+  "over NATS" in its row, "answer in Mattermost, where the bridge copies the
+  ask", #380); no write endpoint, publish right or answer
   binding for asks exists: the human review of the console is done
   (2026-11-29), and answering comes with its own build (#285). The red count of replies by
   others (never the ask's own post or the operator's own) uses the read position

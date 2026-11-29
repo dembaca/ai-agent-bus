@@ -4569,13 +4569,14 @@ which each piece reads for itself.
        Mattermost before the switch keeps its ✅ and note there (piece 7's
        reaction to a Mattermost post), and so does the ask's link in a
        person's thread; the ask mode and the debug card still read the
-       home on Mattermost (pieces 5 and 9); the console's ask record takes
-       only Mattermost ids, so it counts a NATS ask in `more` and does not
-       list it (RT-6.43 step 5); after a restart the reminders of an ask the
+       home on Mattermost (pieces 5 and 9); after a restart the reminders of an ask the
        session no longer holds wait for people's history (piece 5). Tests in
        `mcp/tests/test_planb_piece6.py`, one against a real `nats-server`,
        and `services/bridge/internal/mirror/ask_test.go`. The `testrig` run
-       and the lab check follow when the switch lands.
+       and the lab check follow when the switch lands. The console's ask
+       record first took only Mattermost ids, so it counted a NATS ask in
+       `more` and did not list it; since #380 it lists it under its NATS id
+       with its card (RT-6.43 step 5, ADR-015's addition of 2026-11-29).
   7. **Replies and reactions to a person's post, and the synchronous
      posts** (`post_sync`, `post_by_name_sync`, the BYE at exit). Needs
      the roster (piece 2), people's history (piece 5) and people's events
@@ -6059,7 +6060,8 @@ agent publishes passes for a person's word.
    the bridge would vouch for agents' words it only saw.
 10. **The record lists at most 20 asks, a title each, never an ask's
     body.** Recommended: format v1 with `asks`, the open asks oldest first,
-    each with `mm` (the ask's Mattermost post id, unique in the list),
+    each with `mm` (the ask's Mattermost post id, unique in the list; for
+    an ask over NATS its NATS post id, the addition of 2026-11-29),
     `kind` (`approval` or `question`), `human` (the asked human's anchor
     in its subject form, `.` written as `~` as in the presence subject's
     owner token, `ownerToken` in the login service and
@@ -6415,6 +6417,28 @@ decision's wording are what an approval rests on; the answer box says "This
 counts as your approval of" the decision's wording, never the title.
 Alternative: the card for every reader of the home. Rejected: the card can
 carry what the asking agent shares with its own people only.
+
+**Addition, 2026-11-29: asks over NATS in the record** (issue #380, part of
+#244). With plan B piece 6 on, an ask is a NATS post (RT-6.11 step 7), and the
+record took Mattermost ids only, so it counted every such ask in `more` and the
+console showed no new ask. Built: `mm` also takes the ask's NATS post id
+`n1:<home>:<n>`, never a direct message's, and only a post of the record's own
+home: the encoder counts any other id in `more`, the console's strict decoder
+compares it with the home the record's subject names and drops the record
+whole on a mismatch (`natsbus.ask_id_ok`). The card is the record's, which the
+asking server fills with the card it posts as `ask_card` and `ask_answers`; the
+console reads no channel stream. Everything else stays: the same consumers and
+filters, the card only for "for me" or "I may answer", no new right. Answering
+stays disabled; the console says that an ask over NATS is answered in
+Mattermost, where the bridge copies it and carries a person's answer back
+(RT-6.42). Rollout as for the card: the console server first, since one before
+this change drops a record with a NATS id whole. Alternative: a key of its own
+for the NATS id. Rejected: a reader before it refuses an unknown key just as
+an unknown id, so it buys no compatibility, and the row would carry two keys
+for one id. Alternative: the console reads the ask's post and its `ask_card`
+from the channel stream. Rejected: it needs a channel consumer for every
+login (RT-6.43 step 3 grants none) and a second path for what the record
+already carries under the agent's own name.
 
 **Addition, 2026-11-28: permission prompts in the console, read only, for the
 responsible human alone** (the owner's decision on 2026-11-28, ask
