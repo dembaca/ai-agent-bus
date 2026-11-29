@@ -48,6 +48,7 @@ from test_natsbus import (
 from test_planb_piece12 import Rig
 
 from mattermost_ai_agent_bus import (
+    a2a,
     asks,
     attach,
     compose,
@@ -791,9 +792,12 @@ async def _(a: Audit) -> None:
     )
     await server._final_stats_on_nats()
     assert stats.final_nats == "published"  # piece 13: the last part on NATS
-    # Gate 4, done by #342: the BYE goes over NATS while the bus still runs
-    # (ownpost.bye), not through the exit handler's token-bound post_sync.
-    assert await ownpost.bye(a.client, identity.key_now(a.client)) == "BYE posted"
+    # Gate 4, done by #342: the BYE goes over NATS while the bus still runs, through
+    # production's own path (server._bye_on_nats with its guards) - the exit handler's
+    # bye_sync needs a token and posts nothing without one.
+    await server._bye_on_nats()
+    # the BYE went out over NATS and was recorded as the session's last own post
+    assert a2a.word(ownpost.read(identity.key_now(a.client)).get("MSG", "")) == "BYE"
     server._cleanup_on_exit()
 
 
