@@ -9,8 +9,7 @@ CB_MM_BOT_USER_ID, else users/me) and its username (users/me). Without one - the
 to register none (nobot.held: every channel and plan B piece runs over NATS, RT-6.18 step 13) -
 the key is the session's own NATS name, the rule NatsPort._uid applies to the own sender, and
 the name is the bridge's bot of that name (NatsPort.owned_link, as roster_rows names it), else
-the NATS name itself. Until piece 14c flips nobot.CROWN_NEEDS_BOT no session decides so: every
-session registers and nothing here changes what it does. The sites still allowed to read users/me
+the NATS name itself. The sites still allowed to read users/me
 are listed, each with its reason, in mcp/tests/test_planb_piece14c2a.py.
 """
 

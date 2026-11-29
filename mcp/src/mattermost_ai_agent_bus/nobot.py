@@ -5,8 +5,7 @@ A session whose every channel - the home, each guest channel, the lobby and the 
 runs over NATS with every plan B piece on registers no Mattermost bot and holds no Mattermost
 token. With any channel or piece off it registers as before. The answer comes from the login
 service's records alone, as this session's NATS bus read them (`NatsPort.bot_needed`): never
-from the environment, CB_PLANB_TEST included. Until piece 14c the predicate always names a
-reason (CROWN_NEEDS_BOT, RT-6.6 step 13): the crown still needs the bot's token.
+from the environment, CB_PLANB_TEST included.
 
 Who decides: the host process of a corral session that preStart started without a bot (it
 registers one only when its own NATS read, on the login the relay passes it, shows a channel or
@@ -41,18 +40,6 @@ ALL_PIECES = frozenset(range(1, planb.MAX_PIECE + 1))
 # before: the relay connects within seconds of the start, and a stored login needs no approval.
 DECIDE_SEC = 60.0
 POLL_SEC = 0.1
-
-# Fail closed toward registering until plan B piece 14c: the crown (RT-6.6, RT-6.38) still needs
-# the bot until piece 14c-2c switches the decision on (the claim itself names no bot, the identity
-# is the NATS name without one since 14c-2a, identity.py, and the hook API, the status and the
-# heartbeat run without a token where the status is mirrored since 14c-2b, lease._beats). While
-# this is True, `NatsPort.bot_needed`
-# names CROWN_REASON even when every channel and piece runs over NATS: the decision logic is
-# built and tested, but every session still registers, and `decide` answers CROWN_REASON at once
-# instead of waiting up to DECIDE_SEC for a read whose answer is known. Piece 14c (the identity on
-# the NATS name) deletes this constant and its checks.
-CROWN_NEEDS_BOT = True
-CROWN_REASON = "the crown needs the bot's identity until piece 14c"
 
 # The decision once taken without a bot: why (the error text of what needs Mattermost).
 _held = ""
@@ -162,10 +149,7 @@ def deferrable(client: Any, environ: Any = None) -> bool:
 async def decide(client: Any, timeout: float | None = None) -> str:
     """'' when this session needs no Mattermost bot, else why it does (it then registers as
     before). Waits up to `timeout` for the NATS bus to be up and to have read the plan B records;
-    never raises. Keeps a decision without a bot (`hold`). Until piece 14c it answers
-    CROWN_REASON at once: nothing waits for a read that could only end in a registration."""
-    if CROWN_NEEDS_BOT:  # piece 14c deletes this check with the constant
-        return CROWN_REASON
+    never raises. Keeps a decision without a bot (`hold`)."""
     if _held:
         return ""
     port = _port(client)

@@ -2,8 +2,8 @@
 alike"): in a fully switched session - every plan B piece on in every channel, no Mattermost
 bot - every MCP tool, every hook API route and every shell client makes zero Mattermost calls.
 
-The session of a row is the state after the flip (plan B piece 14c-2c: `nobot.CROWN_NEEDS_BOT`
-is False, so `nobot.hold` is a decision the session may take): a real nats-server
+The session of a row is the state after the flip (plan B piece 14c-2c, which deleted
+`nobot.CROWN_NEEDS_BOT`, so `nobot.hold` is a decision the session may take): a real nats-server
 (MM_TEST_NATS=1, CB_NATS_SERVER or on PATH, as the rig of test_natsbus.py) whose presence
 records carry every piece for the home, the guest channel and the lobby, and a chat side that
 is the real MattermostAdapter - any method that would leave the process records the attempt
@@ -448,9 +448,6 @@ async def audit(rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> An
     ):
         monkeypatch.setattr(server, name, value)
     monkeypatch.setattr(stats, "_uid", "")
-    monkeypatch.setattr(
-        nobot, "CROWN_NEEDS_BOT", False
-    )  # the state after the flip (14c-2c)
     monkeypatch.setattr(stats, "final_nats", None)
     stats._unpublished.clear()
     server._hello.clear()
