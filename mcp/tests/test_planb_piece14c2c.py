@@ -136,3 +136,16 @@ async def test_no_key_or_a_bot_resolves_no_login_ask(monkeypatch: pytest.MonkeyP
     await b.ready()
     assert asks.open_asks(NAME_ME) == [OTHER_ASK]
     assert sorted(asks.open_asks(other)) == sorted([LOGIN_ASK, OTHER_ASK])  # another key: untouched
+
+
+async def test_a_refused_latch_leaves_the_names_login_ask_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.34, RT-6.2 step 9 (review of #369): when the latch was refused because another live
+    server holds the same name, asks-<name>.env is that process's; its running login ask must not
+    vanish, and its file is not rewritten under it."""
+    from mattermost_ai_agent_bus import session_file
+
+    _two_asks(NAME_ME)
+    monkeypatch.setattr(session_file, "_refused", "the name's lock is another live server's")
+    await BotLess(monkeypatch).ready()
+    assert sorted(asks.open_asks(NAME_ME)) == sorted([LOGIN_ASK, OTHER_ASK])
+
