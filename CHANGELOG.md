@@ -105,7 +105,9 @@ before 0.5.0 are described in the git history.
   home's id at the inbox's connect, and with it `wait_for_events`, `attach`, `get_file`,
   the hook API's pending, files and turn-end routes and the shell listener. Any other
   name, or another team, is not found, without a Mattermost call. Inert with a bot, and
-  no session decides to run without one until plan B piece 14c-2c.
+  no session decides to run without one until plan B piece 14c-2c. The gate 9 audit's
+  home-id rows are gone: those routes reach no Mattermost, the inbox's connect only the
+  mandate's pinned posts.
 
 - **A resumed session states its model, task and branch again; the console shows version
   and context** (#352, RT-6.37 step 6). The MCP server keeps what the last `announce`
