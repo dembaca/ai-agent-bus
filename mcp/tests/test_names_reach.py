@@ -319,3 +319,42 @@ async def test_did_you_mean_never_names_the_sender(monkeypatch: pytest.MonkeyPat
     _, unknown = await departed.unreachable(inner, f"TASK for @xx-{AGENT_A}", "agent-me", WORK,  # type: ignore[arg-type]
                                             {AGENT_A, "bb-" + AGENT_A})
     assert unknown == [f"xx-{AGENT_A} (no agent of this bus by that name that I can see)"]
+
+
+async def test_a_bridge_made_bot_of_an_agent_that_is_not_fresh_gets_no_dm(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bridge's bot record outlives the agent's presence: `nats-<name>` of an agent that is
+    offline or not yet read, before any bridge signal named that prefix, is refused, never a DM
+    to the bot nobody reads (RT-6.36 step 7, #402)."""
+    port, bus, inner = await _world(monkeypatch)
+    gone = "p" * 25  # no presence: offline or not yet read
+    await _msg(bus, f"presence.bot.{gone}.v1", _bot_body(gone, bot="c" * 26, username="nats-" + gone))
+    inner.bots["nats-" + gone] = ChannelUser(id="c" * 26, username="nats-" + gone)
+    with pytest.raises(ValueError, match=f"bridge's bot of the NATS name {gone}.*mention it in its home"):
+        await port.direct_channel_with_bot("nats-" + gone)
+    bus._server_now = T0 + 3600  # the record went stale: it still names the bridge's bot
+    with pytest.raises(ValueError, match="reads no DMs"):
+        await port.direct_channel_with_bot("@NATS-" + gone)
+    assert inner.dms == set()
+
+
+async def test_a_bridge_made_bot_whose_name_has_two_fresh_tails_gets_no_dm(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two fresh names that both end `to` leave _tail_name with none; the bot record still
+    refuses the DM, with the name to use (#402)."""
+    port, bus, inner = await _world(monkeypatch)
+    longer = "qq" + AGENT_A  # a name with a prefix of its own that ends in agent-a's name
+    await _msg(bus, f"presence.alice.{longer}", encode_presence("online"))
+    await _msg(bus, f"presence.bot.{longer}.v1", _bot_body(longer, bot="c" * 26, username="nats-" + longer))
+    inner.bots["nats-" + longer] = ChannelUser(id="c" * 26, username="nats-" + longer)
+    assert port._tail_name("nats-" + longer) == ""
+    with pytest.raises(ValueError, match=f"did you mean {longer}"):
+        await port.direct_channel_with_bot("nats-" + longer)
+    assert inner.dms == set()
+
+
+async def test_a_bot_no_bridge_record_names_still_gets_its_dm(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A Mattermost bot of the same form that no bot record names stays Mattermost's (#402)."""
+    port, bus, inner = await _world(monkeypatch)
+    inner.bots["nats-plain"] = ChannelUser(id="d" * 26, username="nats-plain")
+    assert await port.direct_channel_with_bot("nats-plain") == await inner.direct_channel_with("d" * 26)

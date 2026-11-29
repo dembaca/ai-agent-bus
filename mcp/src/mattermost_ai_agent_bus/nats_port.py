@@ -250,6 +250,8 @@ class BusLike(Protocol):
 
     def bridge_prefix(self, channel: str) -> str: ...
 
+    def recorded_bot(self, username: str) -> str: ...
+
     def bridge_pieces(self, channel: str) -> frozenset[int]: ...
 
     def channel_ids(self) -> dict[str, str] | None: ...
@@ -1419,8 +1421,9 @@ class NatsPort:
         agent (named: its NATS name or the bridge's bot of it) goes to the agent's own bot, the
         one its presence names, proven by the one test of a link bound to the owner; never to the
         bridge's bot, which reads no DMs: refused, with the name to use. So is a NATS name behind
-        another prefix (_tail_name) that is not the agent's own bot. Every other name is
-        Mattermost's."""
+        another prefix (_tail_name) that is not the agent's own bot, and a bot any bridge bot
+        record names, fresh or stale (NatsBus.recorded_bot: its agent offline, not yet read, or
+        a name with two fresh tails). Every other name is Mattermost's."""
         to = username.strip().lstrip("@")
         name = self.named(username)
         if identity.bot_less(self):
@@ -1444,6 +1447,12 @@ class NatsPort:
                     else "no agent by that name is on the bus now")
             raise ValueError(f"{username.strip().lstrip('@')} is the bridge's bot of the NATS name {part}, "
                              f"which reads no DMs: nothing sent; {hint}")
+        bus = self._live()
+        if bus is not None and (made := bus.recorded_bot(to)):
+            hint = (f"did you mean {self.named(made)}?" if self.named(made)
+                    else f"mention it in its home instead (@{made})")
+            raise ValueError(f"{to} is the bridge's bot of the NATS name {made}, which reads no DMs: "
+                             f"nothing sent; {hint}")
         return str(await self.inner.direct_channel_with_bot(username))
 
     def own_name(self) -> str:

@@ -140,6 +140,9 @@ class FakeNats:
     def bridge_prefix(self, channel: str) -> str:
         return self.prefixes.get(channel, "")
 
+    def recorded_bot(self, username: str) -> str:
+        return ""  # no bridge bot records here (natsbus.NatsBus.recorded_bot)
+
     def anchor_of_account(self, account: str) -> str:
         return self.accounts.get(account, "-")
 
