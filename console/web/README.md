@@ -42,8 +42,8 @@ image.
   page), Asks and Stats, the flock stream's state, the theme toggle and the
   operator with the logout; a footer with the console's release version and
   short commit from `/v1/me`'s `build` (#182; n/a in a development run). The
-  Overview page, the bus map and the Graph view are gone, and with them the
-  React Flow and dagre libraries.
+  Overview page, the bus map and the Graph view are gone; the graph is back as
+  a strip on the Agents page (#353, below), not in the menu.
   - **Agents** (point 6): the panel "At a glance" on the left and the list on
     the right. The list has one row per agent in three columns (left: name,
     coordinator mark, "waits on you", harness and model, the context bar and
@@ -91,10 +91,22 @@ image.
     part from it yet: a session sends its first after a day of session time, or
     at its end.", never "other owners" (#367). A group's token sum adds up the agents the operator may see
     numbers of and says how many that are.
+  - **The graph strip** (#353, ADR-015's addition "the graph as a strip on
+    the Agents page"; `src/ui/GraphStrip.tsx`): a narrow strip without a label
+    at the page's right edge, one icon button ("Unfold the graph"), folded at
+    the start. Unfolded, 400 to 460 px wide (the full width under 900 px), it
+    draws the people, agents and channels of the list's scope and search in
+    three columns on React Flow, laid out by dagre (`src/ui/GraphView.tsx`,
+    `src/ui/graph/`): `GET /v1/graph?scope=…` answers only the scope's agents
+    and their owners and channels, the cards keep the nodes live, the
+    operator's own node is marked "you", and a click on an agent opens the
+    detail drawer over the graph. The graph and both libraries are a chunk of
+    their own, imported the first time the strip unfolds.
   - **Remembered per person** (`src/prefs.ts`, this browser's `localStorage`
     under the operator's name; a storage that refuses is no error): the panel
-    open or folded, the grouping, the folded groups, the scope and the Stats
-    time range (7 days by default).
+    open or folded, the grouping, the folded groups, the scope, the Stats
+    time range (7 days by default) and whether the graph strip is open
+    (folded by default).
   - **Asks** with *for you* / *may answer*, and **Stats** (formerly Reports) —
     one time range at the top right (24 h, 7, 30, 90 days, 12 months) for
     every card, the first card the activity chart (stacked bars of the agents'
@@ -149,7 +161,7 @@ login service, not in this interface.
 npm install
 npm run dev        # the mock bus at http://localhost:5173
 npm run typecheck  # tsc --noEmit
-npm test           # vitest: the groups and panel, the remembered choices and the address, the mock, the theme, the footer
+npm test           # vitest: the groups and panel, the graph strip and its model, the remembered choices and the address, the mock, the theme, the footer
 npm run build      # vite build → dist/
 ```
 

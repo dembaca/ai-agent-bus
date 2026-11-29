@@ -108,6 +108,15 @@ def _key(card: dict[str, Any], by: str) -> tuple[str, str]:
     return "all", "All agents"
 
 
+def scope_agents(scope: str, own: Collection[str],
+                 own_or_trusted: Collection[str]) -> set[str] | None:
+    """The agent names a scope lets through, or None for "everyone": one rule for the
+    list's groups and the graph beside it (``/v1/graph``, #353)."""
+    if scope not in SCOPES:
+        raise ValueError(f"scope is one of {', '.join(SCOPES)}")
+    return {"mine": set(own), "trusting": set(own_or_trusted)}.get(scope)
+
+
 def groups(cards: list[dict[str, Any]], asks: list[dict[str, Any]],
            agent_rows: list[dict[str, Any]], *, by: str, scope: str,
            own: Collection[str], own_or_trusted: Collection[str]) -> dict[str, Any]:
@@ -120,13 +129,11 @@ def groups(cards: list[dict[str, Any]], asks: list[dict[str, Any]],
     for `own_or_trusted` agents."""
     if by not in BY:
         raise ValueError(f"by is one of {', '.join(BY)}")
-    if scope not in SCOPES:
-        raise ValueError(f"scope is one of {', '.join(SCOPES)}")
+    allowed = scope_agents(scope, own, own_or_trusted)
     open_asks = [a for a in asks if a["end"] != "answered"]
     tokens: dict[str, int | None] = {
         r["agent"]: (r["tok24h"] or {}).get("all") for r in agent_rows}
     seen = set(own_or_trusted)
-    allowed = {"mine": set(own), "trusting": set(own_or_trusted)}.get(scope)
     shown = [c for c in cards if allowed is None or c["name"] in allowed]
     keyed: dict[str, tuple[str, list[dict[str, Any]]]] = {}
     for card in shown:

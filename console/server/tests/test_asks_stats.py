@@ -628,6 +628,79 @@ def test_each_scope_widens_the_one_before() -> None:
     assert B in dem["everyone"] and B not in dem["trusting"]
 
 
+def _graph(f: Fleet, anchor: str | None, scope: str) -> dict:
+    from console_server import groups
+    return f.graph(anchor, groups.scope_agents(scope, f.own(anchor), f.own_or_trusted(anchor)))
+
+
+def test_the_graph_shows_the_lists_scope_and_nothing_beyond_it() -> None:
+    """#353, RT-6.43 step 12: the graph beside the list takes the list's scope on the server: its agents are
+    the list's agents of that scope, and only their owners and channels are nodes, so no
+    other owner's agent, person or channel shows beyond what the list shows."""
+    from mattermost_ai_agent_bus.natsbus import encode_claim
+    from console_server.fleet import person_id
+    f = fleet_with()
+    for seq, (channel, agent) in enumerate((("dev", A), ("ops", B), ("shared", A), ("shared", B)), 100):
+        f.on_delivery(f"presence.member.{channel}.{agent}", encode_claim(),
+                      ack("PRESENCE", "console", seq, NOW), "PRESENCE", "console")
+    for anchor in ("dembaca", "carol~x", None):
+        for scope in ("mine", "trusting", "everyone"):
+            graph = _graph(f, anchor, scope)
+            ids = {n["id"] for n in graph["nodes"]}
+            agents = {n["id"] for n in graph["nodes"] if n["kind"] == "agent"}
+            listed = {a for g in _groups(f, anchor, "none", scope)["groups"] for a in g["agents"]}
+            assert agents == {f"agent:{a}" for a in listed}, (anchor, scope)
+            # every edge runs from an agent of the scope; every other node hangs on one
+            assert {e["from"] for e in graph["edges"]} <= agents
+            assert ids - agents == {e["to"] for e in graph["edges"]}
+    # dembaca's own: A, her node marked, A's home and guest channel; B, carol and ~ops never
+    me = person_id("dembaca")
+    mine = _graph(f, "dembaca", "mine")
+    assert {n["id"] for n in mine["nodes"]} == {f"agent:{A}", me, "channel:dev", "channel:shared"}
+    assert [n for n in mine["nodes"] if n.get("you")] == [
+        {"id": me, "kind": "person", "label": "dembaca", "you": True}]
+    assert {(e["to"], e["kind"]) for e in mine["edges"]} == {
+        (me, "trusts"), ("channel:dev", "coordinates"), ("channel:shared", "guest")}
+    # B's attestation does not name dembaca: B joins only in "everyone", with its owner
+    assert f"agent:{B}" not in {n["id"] for n in _graph(f, "dembaca", "trusting")["nodes"]}
+    everyone = _graph(f, "dembaca", "everyone")
+    assert {person_id("carol~x"), "channel:ops", f"agent:{B}"} <= {n["id"] for n in everyone["nodes"]}
+    assert len([n for n in everyone["nodes"] if n.get("you")]) == 1
+    # carol: A's attestation trusts her, so A is in her "trusting", never in her "mine"
+    assert f"agent:{A}" not in {n["id"] for n in _graph(f, "carol~x", "mine")["nodes"]}
+    assert f"agent:{A}" in {n["id"] for n in _graph(f, "carol~x", "trusting")["nodes"]}
+    # without the anchor nothing is mine, and nobody is marked
+    assert _graph(f, None, "mine") == {"nodes": [], "edges": []}
+    assert not any(n.get("you") for n in _graph(f, None, "everyone")["nodes"])
+    with pytest.raises(ValueError):
+        _graph(f, "dembaca", "all")
+
+
+def test_the_graph_hands_out_no_anchor_and_no_two_ids_meet() -> None:
+    """#353, Fable's review: a person's id is opaque (a keyed hash of the anchor token, one
+    id per person across answers), so the graph names no owner's anchor the cards do not;
+    the label is the name the cards show. Ids carry their kind, so a channel named like an
+    agent or `owner` is no other node's or edge's twin."""
+    from mattermost_ai_agent_bus.natsbus import encode_claim
+    f = fleet_with()
+    for seq, (channel, agent) in enumerate(((A, A), ("owner", A), ("owner", B)), 100):
+        f.on_delivery(f"presence.member.{channel}.{agent}", encode_claim(),
+                      ack("PRESENCE", "console", seq, NOW), "PRESENCE", "console")
+    graph = _graph(f, "dembaca", "everyone")
+    text = json.dumps(graph)
+    assert "carol~x" not in text and "carol.x" not in text  # carol's anchor never leaves
+    people = [n for n in graph["nodes"] if n["kind"] == "person"]
+    assert sorted(n["label"] for n in people) == ["carol", "dembaca"]
+    assert all(n["id"].startswith("person:") for n in people)
+    assert _graph(f, "dembaca", "everyone") == graph  # the same ids in the next answer
+    ids = [n["id"] for n in graph["nodes"]]
+    assert len(ids) == len(set(ids)) and f"agent:{A}" in ids and f"channel:{A}" in ids
+    edge_ids = [e["id"] for e in graph["edges"]]
+    assert len(edge_ids) == len(set(edge_ids))
+    assert f"guest:agent:{A}->channel:owner" in edge_ids
+    assert all(e["id"] == f"{e['kind']}:{e['from']}->{e['to']}" for e in graph["edges"])
+
+
 def test_the_panels_ask_tiles_count_over_the_whole_view() -> None:
     """#283, answer 2: "For you" is every open ask that asks the operator, "You may answer" the
     open asks to another human by agents that trust the operator, "open" all open asks in view;

@@ -1,5 +1,5 @@
 {
-  "//": "The console API's wire contract in one place (ADR-015 point 10): both sides hold to it — console/server/tests/test_wire_contract.py builds this card from live deliveries, and console/web/src/api/wire.ts fails its typecheck when the app's types drift from it. Fleet cards, events and thread pages are the app's camelCase shapes; ask rows and /v1/me use the ADR's spellings and are mapped in the app's http.ts; the report is one of /v1/stats as the app takes it and activity is its first card (#284, ?range=7d) and activity24h the same card for ?range=24h with hourly bars and the note's numbers (`hours`), activityNoHours the n/a card of 24 h when no line carries hours, and asksBefore the n/a card of a range the stream does not hold (#284); groups is /v1/groups?by=home&scope=mine for the card's own agent (#283).",
+  "//": "The console API's wire contract in one place (ADR-015 point 10): both sides hold to it — console/server/tests/test_wire_contract.py builds this card from live deliveries, and console/web/src/api/wire.ts fails its typecheck when the app's types drift from it. Fleet cards, events and thread pages are the app's camelCase shapes; ask rows and /v1/me use the ADR's spellings and are mapped in the app's http.ts; the report is one of /v1/stats as the app takes it and activity is its first card (#284, ?range=7d) and activity24h the same card for ?range=24h with hourly bars and the note's numbers (`hours`), activityNoHours the n/a card of 24 h when no line carries hours, and asksBefore the n/a card of a range the stream does not hold (#284); groups is /v1/groups?by=home&scope=mine for the card's own agent (#283). graph is /v1/graph?scope=mine for the same agent: its owner marked as the operator, its home and its guest channel, the ids prefixed by kind; a person's id is opaque (a keyed hash whose key lives only in the server process), so the test puts person:5f2b9c0d41e7a3b86c10 in its place (#353).",
   "card": {
     "name": "oudzj4bhpl62iahctur5s5sf4",
     "displayName": "agent-himalia-nats-pilo-772844",
@@ -883,5 +883,52 @@
         "open": 1
       }
     }
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": "person:5f2b9c0d41e7a3b86c10",
+        "kind": "person",
+        "label": "dembaca",
+        "you": true
+      },
+      {
+        "id": "channel:bgl-infra",
+        "kind": "channel",
+        "label": "bgl-infra"
+      },
+      {
+        "id": "channel:dev",
+        "kind": "channel",
+        "label": "dev"
+      },
+      {
+        "id": "agent:oudzj4bhpl62iahctur5s5sf4",
+        "kind": "agent",
+        "label": "agent-himalia-nats-pilo-772844",
+        "state": "online",
+        "crown": true
+      }
+    ],
+    "edges": [
+      {
+        "id": "trusts:agent:oudzj4bhpl62iahctur5s5sf4->person:5f2b9c0d41e7a3b86c10",
+        "from": "agent:oudzj4bhpl62iahctur5s5sf4",
+        "to": "person:5f2b9c0d41e7a3b86c10",
+        "kind": "trusts"
+      },
+      {
+        "id": "guest:agent:oudzj4bhpl62iahctur5s5sf4->channel:bgl-infra",
+        "from": "agent:oudzj4bhpl62iahctur5s5sf4",
+        "to": "channel:bgl-infra",
+        "kind": "guest"
+      },
+      {
+        "id": "coordinates:agent:oudzj4bhpl62iahctur5s5sf4->channel:dev",
+        "from": "agent:oudzj4bhpl62iahctur5s5sf4",
+        "to": "channel:dev",
+        "kind": "coordinates"
+      }
+    ]
   }
 }

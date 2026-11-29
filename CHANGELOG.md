@@ -7,6 +7,46 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **Gate 9 of the cutover checklist: the audit test of zero Mattermost calls**
+  (#244, ADR-014 "every piece alike"). `mcp/tests/test_planb_gate9_audit.py` builds
+  the fully switched session of the cutover - a real nats-server whose presence
+  records carry every plan B piece for the home, the guest channel and the lobby,
+  the bridge's signal, and the real MattermostAdapter with its transport refused:
+  any method that would leave the process records the attempt and raises what the
+  token-less adapter raises, with wire guards on httpx and the WebSocket so paths
+  that bypass the adapter cannot pass unheard - and runs every MCP tool, every
+  hook API route and every token-free shell client of `bin/` against it (the shell
+  clients in their own processes against a recording chat server). Every row is
+  green, or asserts the exact calls it still reaches today, each naming the gate
+  or piece that removes them: a landing gate fails exactly its rows, a new site
+  fails its row at once, and the positive checks run in every row. Guard tests
+  keep the rows in step with the tools, routes and clients. On main 533edb94 the
+  open rows are gate 3's unseen file id and gate 6's pinned-post and home-id
+  resolutions; #342's served hook API and NATS BYE took the piece 14c-2b and gate 4
+  rows off, #350's pointer to the console's stats page the gate 7 rows.
+
+- **The console's graph as a strip on the Agents page** (#353, RT-6.43 step 12, ADR-015;
+  the owner's design note of 2026-11-28, which partly reverses the graph's removal by
+  #283). A narrow strip without a label at the page's right edge, one icon button, folded
+  at the start; a click unfolds the graph from the right, 400 to 460 px wide, with the
+  people, channels and agents of the list's scope (Mine, Trusting me, Everyone) and its
+  search, and a click on an agent opens the detail drawer over it. React Flow and dagre are
+  back, as a chunk of their own that loads only when the strip unfolds; whether it is open
+  is remembered per person in the browser. Not in the menu. The server's `GET /v1/graph`
+  is back too, now `?scope=mine|trusting|everyone`: only the agents of the scope, by the
+  same rule as `/v1/groups`, and only their owners and channels, so the graph names no
+  more of another owner's agents than the list does; ids carry their kind, and a person's
+  is an opaque keyed hash, never the owner's anchor. Without asks, trusted humans or
+  edges between agents, which the old view had.
+- **The signed records from the bridge: plan B gate 6, part 1** (#244, RT-6.25 step 8,
+  RT-6.26 step 8, RT-6.31 step 2). With `CB_RECORDS_URL` set, the MCP server reads a
+  home's ask mode, mandate and debug records from the bridge
+  (`…/register/v1/modes|mandates|debug/<channel id>`), parsed as the release notice parses
+  the setting, with no Authorization header, so a session without a Mattermost bot reads
+  them too; verified as before against the pinned keys. A setting the release notice
+  refuses (plain http to a host that is not loopback, credentials, a query) reads none,
+  never the registrar's. The texts and `bus_info` (`from: bridge`) say the bridge when
+  the kept record was read there; the `source` values stay. Unset, nothing changes; the attestations stay the registrar's.
 - **The hook API, status and heartbeat without a Mattermost token: plan B piece 14c-2b**
   (#244, RT-6.17, RT-6.18 step 13, RT-6.6 step 13, RT-6.2 step 9, ADR-014). A session
   that decided to run without a bot and has its NATS name is served by the hook API
@@ -42,7 +82,29 @@ before 0.5.0 are described in the git history.
   the flip (14c-2c) follow. The docs no longer say the crown claim carries the bot's id:
   it is `{"v":1}` under the session's NATS name.
 
+- **A stranded counter claim keeps the takeover open: plan B piece 14c-1c** (#244, RT-6.2
+  step 9), behind piece 2's switch. A claim the counter move leaves behind (its pid runs
+  again, or an append whose journal line failed) no longer lets the takeover be marked
+  done: the source gets no `CB_TAKEN_BY`, the intent narrows to the counters (`CB_MOVING`),
+  and a later start moves only the counters, so a file the
+  name deleted while it ran does not come back. An append cut short by a full disk is cut
+  back to its journaled size. The narrowing resolves the journal while the name still owns
+  its file (`CB_APPENDED` for a claim appended whole whose removal failed: removed later,
+  never appended again); when it cannot be written the latch refuses and the key stays the
+  bot id. A start re-reads under a predecessor's lock whether another
+  start began to take it, and an unfinished takeover whose source another name took
+  meanwhile drops its intent instead of taking it again. RT-6.1 step 7 says why the
+  workspace tie's lock is never swept. Switch off: nothing differs.
+
 ### Changed
+
+- **A resumed session states its model, task and branch again; the console shows version
+  and context** (#352, RT-6.37 step 6). The MCP server keeps what the last `announce`
+  stated in the session's `last-<key>.env` and states it in its presence from its next
+  start in the same session, until a new `announce` replaces it, so the console no longer
+  shows "model n/a" for a resumed Claude Code session. The console server reads the
+  agent's version and context from the presence's existing `release` and `usage` fields
+  instead of leaving them empty.
 
 - **The console's panel "At a glance" as the design draws it** (#283): no white card
   of its own any more; its small upper-case label stands on the page's ground in line
