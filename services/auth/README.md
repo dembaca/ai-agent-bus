@@ -472,11 +472,12 @@ server knows one issuer at a time.
   How a receiver learns the
   sender's owner (ADR-001's foreign agents) is an open design question for
   the protocol layer.
-- **A restart is a new agent:** the name follows from the host's nkey, which
-  the host process makes anew at each start, so a restarted session gets a
-  new name and, once consumers exist, a new durable consumer. ADR-014 expects
-  an agent to keep its inbox across restarts; how (a host key kept on disk,
-  or a name the owner's session keeps) is a question with the owner.
+- **A restart is a new agent with a bot:** the name follows from the host's
+  nkey, which a session with a bot makes anew at each start (`CB_LOGIN_NKEY`
+  defaults to `ephemeral` there), so a restarted session gets a new name and,
+  once consumers exist, a new durable consumer. A session without a bot keeps
+  its key on disk by default (`host`, #412) and the session's own part of the
+  name, so a restart keeps its name (RT-6.34 step 1).
 - **Memberships are asked all at once,** one lookup per channel in parallel,
   for at most 17 channels (home and 16 guests), within the request's
   deadline.

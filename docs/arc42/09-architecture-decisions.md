@@ -5778,7 +5778,7 @@ The console is the operators' view of the bus itself.
       set stays coarse.
     - **A process, not an agent.** An agent's name on NATS comes from its
       owner's anchor (ADR-016) and its host's key; with the key kept in memory, the default
-      (`CB_LOGIN_NKEY=ephemeral`, RT-6.34), every process is a new name,
+      with a bot (`CB_LOGIN_NKEY=ephemeral`, RT-6.34; without a bot `host` since #412), every process is a new name,
       and the graph and any history break at every restart.
     - **The graph reads posts.** Task edges come from the posts the stream
       still has, and the transitive ones are an interpretation.

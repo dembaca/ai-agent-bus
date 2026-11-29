@@ -941,7 +941,7 @@ def _being_taken(name: str) -> bool:
 def _copy_source(bot_id: str, name: str) -> tuple[str | None, list[int]]:
     """The key whose kept state the latch copies to `name` (RT-6.2 step 9), and the lock fds
     it holds for that. Decided by the owner (#328): the state carries over across a restart
-    for every harness, CB_LOGIN_NKEY stays ephemeral (every process a new name). So: the
+    for every harness, CB_LOGIN_NKEY is ephemeral there, every process a new name (a session without a bot defaults to host since #412). So: the
     newest predecessor (_candidates) whose lock this process can take (_claim: its process is
     gone), checked again under that lock for a CB_TAKEN_BY another start wrote meanwhile, its
     own unfinished takeover finished first (_finish); a predecessor still running is passed
@@ -1069,14 +1069,30 @@ def _keep_nonce(path: Path, value: str) -> None:
                                             "gets a new name", type(exc).__name__)
 
 
+def _unbound_nonce_path() -> Path | None:
+    """Where a server without a bot id keeps its part: keyed on the harness's session id
+    (session_tie: Claude Code's as keyed_path, OpenCode's and pi's of their own), so two live
+    sessions in one workspace never share it; with no session id, on the workspace, and then
+    only for the holder of its tie lock (_hold_tie). None: a second live server of that
+    workspace, which gets a part of its own that is not kept (#412)."""
+    harness, _ = session_tie()
+    if harness == "claude":
+        return keyed_path("nonce")
+    if harness == "workspace":
+        return keyed_path("nonce") if _hold_tie() else None
+    return state_dir() / f"nonce-{tie().replace(':', '-')}.env"
+
+
 def nonce() -> str:
     """The session's own part of the agent name (#163, RT-6.36): 16 random bytes as
     26 lower-case base32 characters, made once and kept per bot
-    (`nonce-<uid>.env`), so a resumed session (`--resume`, `--continue`) and a
-    restarted server keep their name while two live sessions — which have two
-    bots — never share one. A server that registered late takes the part its
-    earlier start kept under the session's key, so its name does not change once
-    more."""
+    (`nonce-<uid>.env`), or without a bot id per session (_unbound_nonce_path), so a
+    resumed session (`--resume`, `--continue`) and a restarted server keep their name
+    while two live sessions never share one: two with bots have two bots, two without
+    have two session ids or, in one workspace without any, one tie lock (since #412 a
+    session without a bot shares the host key by default, CB_LOGIN_NKEY). A server
+    that registered late takes the part its earlier start kept under the session's
+    key, so its name does not change once more."""
     uid = config.value(read(), "CB_MM_BOT_USER_ID")
     if uid:
         path = state_dir() / f"nonce-{uid}.env"
@@ -1086,11 +1102,12 @@ def nonce() -> str:
         # earlier start kept. The rename takes the keyed file away, so only one
         # bot can adopt it; a second one makes its own (two live sessions never
         # share a name).
-        keyed = keyed_path("nonce")
+        keyed = _unbound_nonce_path()
         try:
             # Claim it by the rename first, then read: two bots racing get one
             # winner, and the loser's rename finds nothing and makes its own part.
-            os.replace(keyed, path)
+            if keyed is not None:
+                os.replace(keyed, path)
         except FileNotFoundError:
             pass
         except OSError:
@@ -1098,7 +1115,10 @@ def nonce() -> str:
         if value := _nonce_in(path):
             return value
     else:
-        path = keyed_path("nonce")
+        unbound = _unbound_nonce_path()
+        if unbound is None:  # a second live server of this workspace: its own part, not kept
+            return base64.b32encode(os.urandom(16)).decode().lower().rstrip("=")
+        path = unbound
         if value := _nonce_in(path):
             return value
     value = base64.b32encode(os.urandom(16)).decode().lower().rstrip("=")

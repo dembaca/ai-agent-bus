@@ -119,6 +119,8 @@ def nkey_store(environ: Mapping[str, str] | None = None) -> str:
     if raw:
         return raw
     return "host" if botless_expected(environ) else "ephemeral"
+
+
 NKEY_STORES = ("ephemeral", "host")
 
 

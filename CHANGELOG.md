@@ -253,7 +253,10 @@ before 0.5.0 are described in the git history.
   channels and lobby all in `CB_NATS_HOMES`), read before the login, and stays `ephemeral`
   for any other. So a bot-less restart keeps its NATS name and the state keyed by it, instead
   of showing up as a second agent. An explicit `CB_LOGIN_NKEY` wins. Under corral the seed lies
-  in the sandbox's home beside the refresh token (RISK-26).
+  in the sandbox's home beside the refresh token (RISK-26). The session's own part of the name
+  is kept per harness session (Claude Code, OpenCode, pi) and, with no session id, only by the
+  holder of the workspace's lock, so two live sessions sharing the key never share a name. A
+  session that passes the check but registers a bot after all keeps the stored key too.
 - **Plan B piece 14c-2c, the flip: a fully switched session registers no bot** (#244,
   RT-6.18 step 13, RT-6.10 step 8, RT-6.6 step 13, RT-6.38 step 10). The constants that
   kept every session registering for the crown, `nobot.CROWN_NEEDS_BOT` with its reason
