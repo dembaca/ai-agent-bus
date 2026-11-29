@@ -83,7 +83,7 @@ class FakeMattermost:
     missing: set[str] = field(default_factory=set)  # channel names answered with 404
     user_props: dict | None = None  # the bot's user props (custom status)
     registrar_keys: dict | None = None  # GET /register/v1/keys (RT-6.24); None: 404
-    # GET /register/v1/release (RT-6.32): (status, JSON body); None: no such route
+    # GET /register/v1/release (RT-6.30): (status, JSON body); None: no such route
     registrar_release: tuple[int, object] | None = None
     uploads: list[dict] = field(default_factory=list)  # POST /api/v4/files (RT-6.33)
     # GET /api/v4/channels/<id>: channel id -> name; any other id answers 404

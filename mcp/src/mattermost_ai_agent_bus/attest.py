@@ -68,7 +68,7 @@ DEBUG_TYP = "mm-agent-debug+jwt"
 # who holds its crown over NATS, signed by the same key as the home's other records, 120 s.
 CROWN_TYP = "mm-agent-crown+jwt"
 CROWN_LIFE_SEC = 120
-# The registrar's signed release record (RT-6.32, ADR-011 phase 3): the
+# The registrar's signed release record (RT-6.30, ADR-011 phase 3): the
 # release keys it offers and the version hosts update themselves to: a fixed
 # v<x.y.z>, or RELEASE_LATEST, the newest release tag the host's release check
 # knows that is not withdrawn (the owner's decision of 2026-11-13).
@@ -533,7 +533,7 @@ def verify_debug(token: object, keys: Mapping[str, Ed25519PublicKey], *, channel
     return record, why
 
 
-# --- the release record (RT-6.32, ADR-011 phase 3) ------------------------------
+# --- the release record (RT-6.30, ADR-011 phase 3) ------------------------------
 
 @dataclass(frozen=True)
 class ReleaseRecord:
@@ -605,7 +605,7 @@ def _release_needs(value: object) -> tuple[str, ...] | None:
 def _release_record(payload: Mapping[str, Any], kid: str) -> ReleaseRecord | str:
     """The record's claims, typed; why not when one is missing or malformed:
     a non-empty list of distinct release keys, an optional `v<x.y.z>` or
-    `latest` (that lowercase word exactly, RT-6.32 step 2), and the optional
+    `latest` (that lowercase word exactly, RT-6.30 step 2), and the optional
     notice claims of plan B piece 14b (`needs`, `withdrawn`, `breaking`), each
     strict when present."""
     signers, version, set_at = payload.get("signers"), payload.get("version"), _int(payload.get("set_at_ms"))
@@ -636,7 +636,7 @@ def _release_record(payload: Mapping[str, Any], kid: str) -> ReleaseRecord | str
 
 def verify_release(token: object, keys: Mapping[str, Ed25519PublicKey],
                    now: float | None = None) -> tuple[ReleaseRecord | None, str]:
-    """The registrar's release record when it is sound (RT-6.32 step 2): a
+    """The registrar's release record when it is sound (RT-6.30 step 2): a
     pinned key signed it, EdDSA and the release type (any other record is
     refused here), not expired and issued not later than now with SKEW_SEC,
     and its claims in shape. Else (None, why). Never raises."""

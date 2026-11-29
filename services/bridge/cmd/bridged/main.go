@@ -344,7 +344,7 @@ func run(log *slog.Logger) error {
 	crowns := cmds != nil
 	(&crownClaims{claims: claims, deliver: cfg.Deliver + ".crown", log: log,
 		want: func() bool { return crowns || p9.on() }}).run(ctx, &wg, nc)
-	// The release record (RT-6.32, #151 step 4): the registrar's route is always
+	// The release record (RT-6.30, #151 step 4): the registrar's route is always
 	// answered, with the registrar's exact 404 while no release is set — a host
 	// treats it as normal, and an absent route would count as a failed read. The
 	// record itself is signed with the same key.

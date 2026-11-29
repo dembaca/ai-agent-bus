@@ -29,7 +29,7 @@ func testAttestor(t *testing.T) (*core.Attestor, ed25519.PublicKey) {
 	return a, ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
 }
 
-// RT-6.32, #151 step 4: the registrar's route and record, signed with the
+// RT-6.30, #151 step 4: the registrar's route and record, signed with the
 // bridge's key; a host's verifier reads it unchanged.
 func TestTheRecordIsTheRegistrarS(t *testing.T) {
 	a, pub := testAttestor(t)

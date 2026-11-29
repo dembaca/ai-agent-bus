@@ -44,7 +44,7 @@ def test_the_needs_grammar_is_one_text_in_lib_and_server():
 
 
 def test_the_source_of_this_tree(tmp_path):
-    """RT-6.30 (RT-6.29 step 7): `plugin` for a tree without SOURCE, `unsigned`
+    """RT-6.30: `plugin` for a tree without SOURCE, `unsigned`
     after --from or for a host copy's release without it, signed, unchecked."""
     assert release.running(tmp_path) == ("plugin", "")
     assert release.source_label(tmp_path) == "plugin"

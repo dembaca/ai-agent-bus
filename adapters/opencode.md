@@ -133,7 +133,7 @@ In scripts, `opencode run` waits for input on a stdin that is not a terminal: gi
 
 Under `corral run opencode` nothing host-side runs any more: corral's host session
 hooks, the relay they started and the host copy's read grant went with plan B piece
-14d (step 3 for the host process, step 4a for the hooks, RT-6.28). The plugin's MCP
+14d (step 3 for the host process, step 4a for the hooks). The plugin's MCP
 server in the sandbox registers the bot and keeps its token, as without corral
 ([RT-6.10](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent)), and
 the corral config needs no `paths.ro` entry for the bus.

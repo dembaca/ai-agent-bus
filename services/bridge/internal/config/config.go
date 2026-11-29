@@ -61,7 +61,7 @@ type Config struct {
 	// X-Forwarded-For counts; empty: the header is ignored.
 	TrustedProxies []string
 
-	// The release record (RT-6.32, #151 step 4): a signers file in
+	// The release record (RT-6.30, #151 step 4): a signers file in
 	// authorized_keys form and an optional version. Unset, the route answers
 	// the registrar's exact "no release set" 404; with the file, the bridge
 	// serves the record signed with the same key.

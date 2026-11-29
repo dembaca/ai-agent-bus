@@ -274,7 +274,7 @@ export function presenceQueue(send: (state: string) => Promise<unknown>): (state
 
 // The MCP server's Python environment (RT-6.20 step 1, RT-6.27 step 1): uv
 // keeps a project's in <project>/.venv, which a read-only tree refuses (a
-// corral read grant on a checkout, or the host copy, RT-6.28), so it goes into
+// corral read grant on a checkout, or the host copy), so it goes into
 // the user's cache, one per tree (by its real path: one per release of the
 // host copy). The tree stays untouched: with --locked uv only reads uv.lock,
 // and the project goes in as an editable install that points at its sources.
@@ -466,7 +466,7 @@ export function addMcp(editor: any, options: Options, root: string | null, direc
     const dir = real(directory) || directory
     // The default command's Python environment in the user's cache (venvDir):
     // the tree may be read-only, a checkout under a corral read grant or the
-    // host copy (RT-6.28), whose own mcp/.venv is the host's.
+    // host copy, whose own mcp/.venv is the host's.
     const venv = !options.command && root ? { UV_PROJECT_ENVIRONMENT: venvDir(env, root) } : {}
     // The two settings go under both names, so a child of either version reads
     // them (#169); the server reads CB_ first.

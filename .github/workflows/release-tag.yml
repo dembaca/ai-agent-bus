@@ -1,6 +1,6 @@
 name: release tag
 
-# Informational only (ADR-011, RT-6.29): a pushed version tag names the version
+# Informational only (ADR-011): a pushed version tag names the version
 # in .claude-plugin/plugin.json. No secret, no signature check: hosts verify the
 # signature themselves against their pinned keys.
 on:

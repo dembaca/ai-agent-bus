@@ -36,7 +36,7 @@ from . import attest, config
 log = logging.getLogger(__name__)
 
 # The tree this server runs from: a checkout, the plugin, or releases/<name>/
-# of an older host copy (RT-6.28).
+# of an older host copy.
 ROOT = Path(__file__).resolve().parents[3]
 # The bus skill beside the server (optional in a host copy): the handoff after
 # a compaction (RT-6.7) and the overhead counts (RT-6.9) read it.
@@ -107,7 +107,7 @@ def _read(path: Path, limit: int) -> str | None:
 
 
 def running(root: Path | None = None) -> tuple[str, str]:
-    """What kind of tree this server runs (RT-6.29 step 7, RT-6.30): ("signed",
+    """What kind of tree this server runs (RT-6.30): ("signed",
     tag) for a release whose signature the installer verified, ("release", tag)
     for one installed without the keys, ("plugin", "") for a tree without a
     SOURCE file that is no host copy's release (the plugin, a checkout), else

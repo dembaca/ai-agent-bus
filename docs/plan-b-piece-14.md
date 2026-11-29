@@ -112,9 +112,9 @@ the shutdown follows a day after it.
 | corral's start and end hooks and their dispatcher | `adapters/corral/10-mm-session-start.sh`, `90-mm-session-stop.sh`, `mm-hook-dispatch.sh` | 14d | nothing: the plugin's MCP server in the sandbox starts as without corral; the turn hooks (`hooks/`) stay |
 | the host process of the keyless session (RT-6.18, RT-6.1) | `mcp/src/…/hosted.py`, the `--host` entry point | 14d | the MCP server in the sandbox, which already holds the NATS login (decision 10) |
 | the relay and its login channel | `hosted.relay`, `login_relay.py`, `login.start_relayed` | 14d | the MCP server's own login (`login.py`, `keystore.py`, RT-6.34), as without corral today |
-| the signed host copy, its installer and switch (RT-6.28, RT-6.29) | `bin/mm-agent-host-install.sh` | 14d | the harness's marketplace (ADR-014 piece 14, the owner's decision of 2026-11-27) |
+| the signed host copy, its installer and switch | `bin/mm-agent-host-install.sh` | 14d | the harness's marketplace (ADR-014 piece 14, the owner's decision of 2026-11-27) |
 | the host release check and the notice from `release.env` (RT-6.30) | `bin/mm-agent-release-check.sh`, the file part of `release.py` | 14b reads the record, 14d removes the check | the release record the bridge serves (#151 step 4), signed with the bridge's key; the version the console pins after its signature check (#192) |
-| self-update between sessions (RT-6.32) | `selfupdate.py` | 14d | nothing: the marketplace updates the plugin |
+| self-update between sessions | `selfupdate.py` | 14d | nothing: the marketplace updates the plugin |
 | the block on self-registration in the sandbox (RT-6.10 step 1) | `sandbox.py` and its callers | shutdown (it stays for the registrar's day, the cutover above) | nothing: no one registers in such a session |
 | the channel join in the host hook | `bin/mm-agent-channels.sh` (piece 13 left it, it runs before a server exists) | 14d | channels from the directory (piece 1); the bridge's bot is joined by the bridge (RT-6.44) |
 | the login approval's DM and ask (RT-6.34) | `login_notice.py` (`DMNotifier`, the ask and its settling) | 14c | the approval at this machine only: browser, MCP log and the terminal through the harness's hooks (#198, decided 2026-11-27); **built for a session without a bot** with piece 14c-3 (with a bot the DM and the ask stay until the end of registration) |
@@ -220,7 +220,7 @@ memory only, so a restarted session takes whatever the bridge serves.
   hand-over without a bot, an ask with its answer, a person's history, a file, the
   bridge's copies, the console's views, and a restart that takes over its state.
 - **(e) The release cut.** First the registrar's release record frozen at the current
-  version, so no old host copy's self-update (`--auto`, RT-6.32) installs the cutover
+  version, so no old host copy's self-update (`--auto`) installs the cutover
   release; then the integration branch merged into main; the owner signs and pushes
   the tag.
 - **(f) The owner switches all agents** to the cutover release within an hour, with
@@ -267,7 +267,7 @@ the `CB_` names go into the entry's text.
   the host state's `hosted/` directories, the pinned signers and `MM_REG_SECRET`
   stay for the registrar's day; they go after the shutdown. The way back on that
   day: the plugin version before, the signed host copy installed again
-  (`mm-agent-host-install.sh --release`, RT-6.29) with corral's hooks; the state
+  (`mm-agent-host-install.sh --release`) with corral's hooks; the state
   keyed by the bot id is still there.
 - **Without corral (Claude Code on a lab host, Cursor, OpenCode, Codex, pi):** they
   take the cutover release through the marketplace; the MCP server decides whether
