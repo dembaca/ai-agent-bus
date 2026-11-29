@@ -207,9 +207,10 @@ without a bus identity is not acceptable.
 
 The bus's own variables below carry the `CB_` prefix since 0.103.0; the registrar's
 (`MM_REG_SECRET`, `MM_REGISTER_URL`, `MM_REGISTRAR_KEYS`, …) keep theirs. An old name
-([docs/env-names.md](../docs/env-names.md) maps them) still works in 0.103.0 with a
-deprecation warning; old and new name set to different values refuse the start; the
-release that removes the fallbacks refuses an old name set alone.
+([docs/env-names.md](../docs/env-names.md) maps them) is no longer read since 0.106.0:
+set without its new name it refuses, and the session-start hook then gives the session
+no bus and names both in its reason
+([details](../docs/env-names.md#after-the-fallbacks-go-refuse-never-ignore)).
 
 The hooks inherit the host environment. Set these in the shell that runs `corral run`
 (or hardcode them in the hook):

@@ -61,7 +61,7 @@ def _clean(monkeypatch: pytest.MonkeyPatch) -> Any:
     nobot.reset()
     monkeypatch.setenv("CB_NATS_HOMES", "home guest lobby")
     monkeypatch.delenv("CB_MM_STATS_CHANNEL", raising=False)
-    monkeypatch.delenv("MM_STATS_CHANNEL", raising=False)
+    monkeypatch.delenv("CB_MM_STATS_CHANNEL", raising=False)
     monkeypatch.delenv("CB_PLANB_TEST", raising=False)
     yield
     nobot.reset()

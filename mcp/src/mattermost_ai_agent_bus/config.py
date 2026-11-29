@@ -3,16 +3,20 @@ a plugin manifest's unexpanded ``${VAR}`` read as unset. client.py
 re-exports env.
 
 From 0.103.0 the bus's own names carry the ``CB_`` prefix (docs/env-names.md,
-issue #169). Every renamed setting is read through this module: the new name
-first, else the old name(s) with one deprecation warning per process and old
-name; two of its names set to different values refuse the start
-(``EnvConflict``), naming the names and never a value. Empty counts as set;
-an unexpanded placeholder counts as unset. No warning for a value the bus
-writes for itself (INTERNAL) or inside a keyless sandbox (keyless_sandbox). A
-file the bus wrote is read by ``value``: the last line of either spelling
-wins, never a refusal. The registrar's names
-(``MM_REG_*``, ``MM_REGISTER_URL``, ``MM_REGISTRAR_KEYS``, ``MM_AGENT_PREFIX``,
-``MM_BOT_ATTESTATION``) are not renamed and read as they are.
+issue #169); since 0.106.0 (the removal release) the old names are no longer
+read. Every renamed setting is read through this module: the new name; an old
+name set without it refuses the start (``EnvRefused``: "<OLD> is no longer read
+since 0.106.0; set <NEW> instead"), so a protection is never lost without a
+word; two of its names set to different values refuse too (``EnvConflict``),
+and an old name beside an equal new one passes with one warning per process
+that the old name can go. Refusals name the names, never a value. Empty counts
+as set; an unexpanded placeholder counts as unset. A value the bus writes for
+itself (INTERNAL) is still read under its old name, without a word: no person
+set it. A file the bus wrote is read by ``value``: the last line of either
+spelling wins, never a refusal. ``RENAMED`` stays as the list of the refused
+old names. The registrar's names (``MM_REG_*``, ``MM_REGISTER_URL``,
+``MM_REGISTRAR_KEYS``, ``MM_AGENT_PREFIX``, ``MM_BOT_ATTESTATION``) are not
+renamed and read as they are.
 """
 
 from __future__ import annotations
@@ -27,7 +31,7 @@ log = logging.getLogger(__name__)
 
 _PLACEHOLDER_RE = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*\}$")
 
-# New name -> its old names, in the order they are read (docs/env-names.md,
+# New name -> its old names, in the order they are named (docs/env-names.md,
 # the tables "The MCP server and the plugin", "Hooks and scripts" and "Keys in
 # the session files").
 RENAMED: dict[str, tuple[str, ...]] = {
@@ -110,9 +114,13 @@ RENAMED: dict[str, tuple[str, ...]] = {
 # Old name -> new name.
 NEW_NAME: dict[str, str] = {old: new for new, olds in RENAMED.items() for old in olds}
 
+# Since 0.106.0 an old name of these is refused (EnvRefused), never read, except
+# for INTERNAL (docs/env-names.md, "After the fallbacks go: refuse, never ignore").
+
 # Values the bus sets for itself (docs/env-names.md, "Values the bus writes for
-# itself"): written under both names, so an old name there is no operator's
-# setting and earns no deprecation warning.
+# itself"): an older writer of the bus may still hand them over under the old
+# name only, which no person set: read quietly, never refused. Names that
+# differ still refuse.
 INTERNAL = frozenset({
     "CB_BUS_ENDPOINT", "CB_BUS_KEPT_SID", "CB_BUS_KEY", "CB_BUS_MCP_ENDPOINT", "CB_BUS_UNAVAILABLE",
     "CB_CHANNEL_PUSH", "CB_MM_BOT_TOKEN_FD", "CB_BUS_DEADLINE", "CB_BUS_UPLOAD", "CB_REL_GIT_DIR",
@@ -169,14 +177,27 @@ def unknown_names(environ: Mapping[str, str] | None = None) -> list[str]:
     return out
 
 
-# Old names whose deprecation this process has logged (once each).
+# The release that stopped reading the old names (docs/env-names.md).
+REMOVED_IN = "0.106.0"
+
+# Old names whose "can go" warning this process has logged (once each).
 _warned: set[str] = set()
 
 
 class EnvConflict(RuntimeError):
-    """Two names of one setting hold different values.
+    """A setting's names refuse the start: two of them hold different values,
+    or (EnvRefused) an old name is set without its new one.
 
     The message names the names, never a value: some of them are secrets.
+    """
+
+
+class EnvRefused(EnvConflict):
+    """An old name is set without its new name: no longer read since 0.106.0.
+
+    Ignoring it would drop the setting without a word, for some a protection
+    (the release signers, the trusted humans, the pinned CA), so the start is
+    refused instead (docs/env-names.md, "After the fallbacks go").
     """
 
 
@@ -195,35 +216,54 @@ def _given(environ: Mapping[str, str], name: str) -> str | None:
 
 def keyless_sandbox(environ: Mapping[str, str] | None = None) -> bool:
     """The host hook started this session's MCP server and wrote the settings
-    here (CB_BUS_MCP_ENDPOINT, or MM_BUS_MCP_ENDPOINT from an older hook): an
-    old name there is the hook's doing, no operator's, and earns no warning."""
+    here (CB_BUS_MCP_ENDPOINT, or MM_BUS_MCP_ENDPOINT from an older hook). A
+    hook of 0.103.0 to 0.105.0 writes each setting under both names, equal: no
+    "can go" warning for those. A hook before 0.103.0 writes the old names only:
+    they are refused like anywhere, and the reason says the host's hook wrote them."""
     env = os.environ if environ is None else environ
     return any(_given(env, n) is not None for n in ("CB_BUS_MCP_ENDPOINT", "MM_BUS_MCP_ENDPOINT"))
+
+
+def refusal(old: str, new: str, environ: Mapping[str, str] | None = None) -> str:
+    """The reason an old name set alone refuses the start (names only)."""
+    why = f"{old} is no longer read since {REMOVED_IN}; set {new} instead"
+    if keyless_sandbox(environ):
+        why += " (the host's session hook wrote it here: it is older than 0.103.0, update the bus on the host)"
+    return why
 
 
 def lookup(name: str, environ: Mapping[str, str] | None = None, *, quiet: bool = False) -> str | None:
     """The setting's value, or None when none of its names is set.
 
-    Empty counts as set: an empty new name never falls back to an old one. A
-    value that is exactly an unexpanded ``${VAR}`` counts as unset. Raises
-    EnvConflict when two of its names that are set differ. ``quiet``: the
-    mapping is not an operator's environment, so reading an old name there
-    logs nothing; nor does it in a keyless sandbox (keyless_sandbox).
+    Only the new name is read. Empty counts as set; a value that is exactly an
+    unexpanded ``${VAR}`` counts as unset. Raises EnvConflict when two of its
+    names that are set differ, and EnvRefused when an old name is set without
+    the new one. An old name equal to the new one logs once that it can go.
+    An INTERNAL value is still read under its old name, quietly. ``quiet``: the
+    mapping is not an operator's environment but one the bus wrote, so an old
+    name there is read as it is and logs nothing.
     """
     env = os.environ if environ is None else environ
     names = spellings(name)
+    new = names[0]
     found = [(n, v) for n in names if (v := _given(env, n)) is not None]
     if not found:
         return None
     if len({v for _, v in found}) > 1:
         listed = ", ".join(n for n, _ in found)
-        raise EnvConflict(f"{listed} are set to different values; set only {names[0]}")
+        raise EnvConflict(f"{listed} are set to different values; set only {new}")
     first, value = found[0]
-    if (first != names[0] and not quiet and names[0] not in INTERNAL and first not in _warned
-            and not keyless_sandbox(env)):
-        _warned.add(first)
-        log.warning("%s is deprecated; set %s instead (the old name goes in a later release)",
-                    first, names[0])
+    if first != new:
+        if quiet or new in INTERNAL:
+            return value
+        raise EnvRefused(refusal(first, new, env))
+    if quiet or new in INTERNAL or keyless_sandbox(env):
+        return value
+    for old, _ in found[1:]:
+        if old not in _warned:
+            _warned.add(old)
+            log.warning("%s is no longer read since %s and holds the same value as %s: remove %s",
+                        old, REMOVED_IN, new, old)
     return value
 
 
@@ -233,7 +273,8 @@ def env(name: str, default: str = "", environ: Mapping[str, str] | None = None) 
     A plugin manifest declares env as ``"CB_MM_PROJECT_CHANNEL": "${CB_MM_PROJECT_CHANNEL}"``.
     When the variable is not set in the environment, the placeholder can arrive
     verbatim — and a literal "${CB_MM_PROJECT_CHANNEL}" is not a channel name.
-    A renamed setting is read by its new name, else its old one (lookup).
+    A renamed setting is read by its new name only; an old one set alone
+    refuses (lookup, EnvRefused).
     """
     got = lookup(name, environ)
     return got if got else default
@@ -261,9 +302,12 @@ def both(name: str, value: str) -> dict[str, str]:
 
 
 def put(name: str, value: str, environ: MutableMapping[str, str] | None = None) -> None:
-    """Set a value the bus sets for itself (or its children) under every name."""
+    """Set a value the bus sets for itself (or its children) under its new name,
+    and remove its old ones: since 0.106.0 a child of this version reads the new
+    name only, and an old one left beside it would be a disagreement."""
     env = os.environ if environ is None else environ
-    env.update(both(name, value))
+    drop(name, env)
+    env[spellings(name)[0]] = value
 
 
 def drop(name: str, environ: MutableMapping[str, str] | None = None) -> None:
@@ -274,16 +318,19 @@ def drop(name: str, environ: MutableMapping[str, str] | None = None) -> None:
 
 
 def check(environ: Mapping[str, str] | None = None) -> None:
-    """Refuse the start on any renamed setting whose names disagree.
+    """Refuse the start on any renamed setting whose names disagree or whose
+    old name is set without its new one (since 0.106.0).
 
-    Raises EnvConflict naming each such setting's names (no values); logs the
-    deprecation of each old name in use, once.
+    Raises EnvConflict (EnvRefused when every reason is an old name set alone)
+    naming each such setting's names (no values); logs once for each old name
+    that is set beside an equal new one that it can go.
     """
-    errors = []
+    errors: list[EnvConflict] = []
     for new in RENAMED:
         try:
             lookup(new, environ)
         except EnvConflict as exc:
-            errors.append(str(exc))
+            errors.append(exc)
     if errors:
-        raise EnvConflict("; ".join(errors))
+        kind = EnvRefused if all(isinstance(e, EnvRefused) for e in errors) else EnvConflict
+        raise kind("; ".join(str(e) for e in errors))

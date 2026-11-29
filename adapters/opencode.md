@@ -60,7 +60,7 @@ directory of the checkout, so add the entry by hand. It needs no `npm install`: 
 import from `@opencode/plugin` is types.
 
 Options: `root` (the checkout, when the file is copied, not linked; or
-`CB_AGENT_BUS_ROOT`; the old `MM_AGENT_BUS_ROOT` is still read), `mcp: false` (add no MCP server), `command` and `environment`
+`CB_AGENT_BUS_ROOT`; the old `MM_AGENT_BUS_ROOT` set alone is refused since 0.106.0: no server, no bus), `mcp: false` (add no MCP server), `command` and `environment`
 (the server's command and extra variables, e.g. the `sh -c` command above that fetches
 the secret), `waitSec` (how long the server holds the plugin's long poll, 10 to 55, default
 50), `retrySec` (the pause after a failed poll, default 15; `replaced` doubles it).

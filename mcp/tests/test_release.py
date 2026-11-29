@@ -194,7 +194,7 @@ def test_the_roster_shows_versions():
 
 def test_bus_info_carries_the_release(monkeypatch, tmp_path):
     """RT-6.30: bus_info's release, off the bus too."""
-    for var in ("MM_CHAT_URL", "MATTERMOST_URL", "MM_BOT_TOKEN", "MATTERMOST_TOKEN"):
+    for var in ("CB_MM_CHAT_URL", "CB_MM_CHAT_URL", "CB_MM_BOT_TOKEN", "CB_MM_BOT_TOKEN"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(server, "_client", None)
     state(tmp_path, "NEWEST=99.0.0\nVERIFIED=yes\nENTRY=99.0.0 breaking\nNEEDS=99.0.0 MM_X set\n")
@@ -264,7 +264,7 @@ def test_a_plugin_tree_runs_the_host_copys_check_or_none(monkeypatch, tmp_path):
     rel = tree(home / ".local" / "share" / "mm-agent-bus" / "releases" / "0.83.0")
     (rel.parent.parent / "current").symlink_to("releases/0.83.0")
     assert release.check_script() == (rel.resolve() / release.SCRIPT, str(release.HOST_DIR))
-    monkeypatch.setenv("MM_BUS_HOST_DIR", str(home / ".claude" / "fake" / "current"))
+    monkeypatch.setenv("CB_BUS_HOST_DIR", str(home / ".claude" / "fake" / "current"))
     tree(home / ".claude" / "fake" / "current")
     assert release.check_script() is None  # a host dir a sandbox can write: none
     monkeypatch.setenv("CORRAL_WORKDIR", str(tmp_path))
@@ -285,9 +285,9 @@ async def test_a_plugin_tree_without_a_host_copy_spawns_nothing(monkeypatch, tmp
 
 async def test_the_child_gets_a_clean_environment(monkeypatch, tmp_path):
     """RT-6.30: no token, no secret; the release settings, LC_ALL=C, from /."""
-    monkeypatch.setenv("MM_BOT_TOKEN", "tok-secret")
+    monkeypatch.setenv("CB_MM_BOT_TOKEN", "tok-secret")
     monkeypatch.setenv("MM_REG_SECRET", "reg-secret")
-    monkeypatch.setenv("MM_RELEASE_URL", "https://example.invalid/r.git")
+    monkeypatch.setenv("CB_RELEASE_URL", "https://example.invalid/r.git")
     monkeypatch.setenv("CORRAL_WORKDIR", "/work/x")
     d = tmp_path / "st"
     d.mkdir()
@@ -295,7 +295,8 @@ async def test_the_child_gets_a_clean_environment(monkeypatch, tmp_path):
     assert await release.run_check(script, directory=d) == 0
     seen = (d / "env.txt").read_text()
     assert "tok-secret" not in seen and "reg-secret" not in seen
-    assert "MM_RELEASE_URL=https://example.invalid/r.git" in seen and "LC_ALL=C" in seen
+    assert "CB_RELEASE_URL=https://example.invalid/r.git" in seen and "LC_ALL=C" in seen
+    assert "MM_RELEASE_URL" not in seen  # the new names only since 0.106.0
     assert "CORRAL_WORKDIR=/work/x" in seen
     assert "\n/\n" in seen and f"--if-due {release.CHECK_EVERY}" in seen
     assert release.CHECK_TIMEOUT == 120

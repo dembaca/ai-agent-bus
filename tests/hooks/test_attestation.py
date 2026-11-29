@@ -43,7 +43,7 @@ def _exports(stdout: str) -> dict[str, str]:
 
 
 def _session_file(stdout: str) -> dict[str, str]:
-    path = _exports(stdout)["MM_AGENT_SESSION_FILE"]
+    path = _exports(stdout)["CB_AGENT_SESSION_FILE"]
     return dict(line.split("=", 1) for line in open(path).read().splitlines()
                 if "=" in line and not line.startswith("#"))
 
@@ -52,7 +52,7 @@ def test_register_exports_the_attestation(mm, run):
     """Step 1: taken from the registrar's answer like the other fields, exported
     as MM_BOT_ATTESTATION and written to the session file; never on stderr."""
     mm.register_reply = {**ANSWER, "attestation": SHAPED}
-    r = run("bin/mm-agent-register.sh", "--exports", "xyz", MM_BOT_TOKEN=None, MM_REG_SECRET="s")
+    r = run("bin/mm-agent-register.sh", "--exports", "xyz", CB_MM_BOT_TOKEN=None, MM_REG_SECRET="s")
     assert r.code == 0
     exported = _exports(r.stdout).get("MM_BOT_ATTESTATION", "")
     assert _digest(exported) == _digest(SHAPED)
@@ -65,7 +65,7 @@ def test_register_exports_the_attestation(mm, run):
 def test_register_without_a_sound_attestation_changes_nothing(mm, run, attestation):
     """Absent: no line anywhere. Malformed: dropped with a warning."""
     mm.register_reply = ANSWER if attestation is None else {**ANSWER, "attestation": attestation}
-    r = run("bin/mm-agent-register.sh", "--exports", "xyz", MM_BOT_TOKEN=None, MM_REG_SECRET="s",
+    r = run("bin/mm-agent-register.sh", "--exports", "xyz", CB_MM_BOT_TOKEN=None, MM_REG_SECRET="s",
             MM_BOT_ATTESTATION="stale.left.over")
     assert r.code == 0
     assert "MM_BOT_ATTESTATION" not in r.stdout
@@ -102,7 +102,7 @@ def _keys(kid: str) -> dict:
 def test_the_keys_helper_shows_them_for_pinning(mm, run, tmp_path, via):
     mm.registrar_keys = _keys("Vkdap1RjR0wChd9d")
     env = {"MM_REGISTER_URL": f"{mm.url}/register/v1/agents"} if via == "register" else {}
-    r = run("bin/mm-agent-registrar-keys.sh", MM_BOT_TOKEN=None, **env)
+    r = run("bin/mm-agent-registrar-keys.sh", CB_MM_BOT_TOKEN=None, **env)
     assert r.code == 0, r.stderr
     x = _seed_x()
     assert f"kid Vkdap1RjR0wChd9d  x {x}" in r.stdout
@@ -114,12 +114,12 @@ def test_the_keys_helper_shows_them_for_pinning(mm, run, tmp_path, via):
 @pytest.mark.skipif(not shutil.which("openssl"), reason="the kid is checked with openssl")
 def test_the_keys_helper_refuses_a_kid_that_is_not_the_keys(mm, run):
     mm.registrar_keys = _keys("AAAAAAAAAAAAAAAA")
-    r = run("bin/mm-agent-registrar-keys.sh", MM_BOT_TOKEN=None)
+    r = run("bin/mm-agent-registrar-keys.sh", CB_MM_BOT_TOKEN=None)
     assert r.code == 1 and "MISMATCH" in r.stderr and "export MM_REGISTRAR_KEYS" not in r.stdout
 
 
 def test_the_keys_helper_without_keys_fails(mm, run):
-    r = run("bin/mm-agent-registrar-keys.sh", MM_BOT_TOKEN=None)
+    r = run("bin/mm-agent-registrar-keys.sh", CB_MM_BOT_TOKEN=None)
     assert r.code == 1 and "could not read" in r.stderr
 
 
@@ -127,9 +127,9 @@ def test_the_keys_helper_without_keys_fails(mm, run):
 
 START = "adapters/corral/10-mm-session-start.sh"
 PY = ROOT / "mcp" / ".venv" / "bin" / "python"
-HOST = {"MM_BOT_TOKEN": None, "MM_BOT_USER_ID": None, "MM_TEAM_ID": None,
-        "MM_CHANNEL_ID": None, "MM_TEAM": "team", "MM_CHANNEL": "agents",
-        "MM_REG_SECRET": "test-secret", "MM_PROJECT_CHANNEL": "proj-x"}
+HOST = {"CB_MM_BOT_TOKEN": None, "CB_MM_BOT_USER_ID": None, "CB_MM_TEAM_ID": None,
+        "CB_MM_CHANNEL_ID": None, "CB_MM_TEAM": "team", "CB_MM_CHANNEL": "agents",
+        "MM_REG_SECRET": "test-secret", "CB_MM_PROJECT_CHANNEL": "proj-x"}
 
 
 def _for_me() -> str:

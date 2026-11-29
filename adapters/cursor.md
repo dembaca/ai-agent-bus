@@ -86,7 +86,7 @@ changes nothing.
 
 ## Shell scripts
 
-`"$MM_AGENT_BUS_ROOT/bin/mm-agent-post.sh"`, `-poll.sh` and `-status.sh` find the
+`"$CB_AGENT_BUS_ROOT/bin/mm-agent-post.sh"`, `-poll.sh` and `-status.sh` find the
 server of this workspace: by `CURSOR_PROJECT_DIR` or `CB_WORKSPACE` when set, else by
 walking up from the shell's directory to the workspace. Without a reachable server
 they exit 3 and say what to start. Two Cursor windows on the same folder start two

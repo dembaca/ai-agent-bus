@@ -27,9 +27,9 @@ START = "adapters/corral/10-mm-session-start.sh"
 STOP = "adapters/corral/90-mm-session-stop.sh"
 PY = ROOT / "mcp" / ".venv" / "bin" / "python"
 TOKEN = "bot-token-for-tests"
-HOST = {"MM_BOT_TOKEN": None, "MM_BOT_USER_ID": None, "MM_TEAM_ID": None,
-        "MM_CHANNEL_ID": None, "MM_TEAM": "team", "MM_CHANNEL": "agents",
-        "MM_REG_SECRET": "test-secret", "MM_PROJECT_CHANNEL": "proj-x"}
+HOST = {"CB_MM_BOT_TOKEN": None, "CB_MM_BOT_USER_ID": None, "CB_MM_TEAM_ID": None,
+        "CB_MM_CHANNEL_ID": None, "CB_MM_TEAM": "team", "CB_MM_CHANNEL": "agents",
+        "MM_REG_SECRET": "test-secret", "CB_MM_PROJECT_CHANNEL": "proj-x"}
 # postEnd with the bot's own token from the session file, as the fake registrar wants.
 END = {**HOST, "MM_REG_SECRET": None}
 
@@ -69,9 +69,9 @@ def test_prestart_keeps_the_token_on_the_host(mm, run):
     """RT-6.18 steps 1-2: two endpoints and a key instead of the token; pid recorded."""
     out, pid = _start(run, "sess-key1")
     env = out["env"]
-    assert "MM_BOT_TOKEN" not in env and "MATTERMOST_TOKEN" not in env
+    assert "CB_MM_BOT_TOKEN" not in env and "CB_MM_BOT_TOKEN" not in env
     assert TOKEN not in json.dumps(out)
-    assert env["MM_BOT_USERNAME"].startswith("agent-") and env["MM_CHANNEL_ID"]
+    assert env["CB_MM_BOT_USERNAME"].startswith("agent-") and env["CB_MM_CHANNEL_ID"]
     port = int(env["MM_BUS_MCP_ENDPOINT"].removeprefix("tcp://127.0.0.1:"))
     assert env["MM_BUS_ENDPOINT"].startswith("http://127.0.0.1:")
     assert len(env["MM_BUS_KEY"]) == 64
@@ -248,7 +248,7 @@ def test_fail_closed_when_the_host_process_cannot_start(mm, run, tmp_path):
     tree = _tree(tmp_path, f'#!/bin/sh\necho "$@" >"{rec}.argv"\npwd >"{rec}.cwd"\n'
                            f'env >"{rec}.env"\ncat >"{rec}.stdin"\nexit 1\n')
     r = run(str(tree / START), CORRAL_SESSION_ID="sess-fail", PYTHONPATH="/w", UV_PROJECT="/w",
-            DYLD_LIBRARY_PATH="/w", MM_LEASE_SEC="600", HTTPS_PROXY="http://u:p@proxy",
+            DYLD_LIBRARY_PATH="/w", CB_LEASE_SEC="600", HTTPS_PROXY="http://u:p@proxy",
             **HOST)
     assert r.code == 0, r.stderr
     out = json.loads(r.stdout)
@@ -268,8 +268,8 @@ def test_fail_closed_when_the_host_process_cannot_start(mm, run, tmp_path):
     assert TOKEN not in rec.with_suffix(".env").read_text()
     assert env["PATH"] == "/usr/bin:/bin:/usr/sbin:/sbin" and env["HOME"] == str(tmp_path)
     start = json.loads(rec.with_suffix(".stdin").read_text())
-    assert len(start["key"]) == 64 and start["env"]["MM_BOT_TOKEN"] == TOKEN
-    assert start["env"]["MM_LEASE_SEC"] == "600" and start["env"]["HTTPS_PROXY"] == "http://u:p@proxy"
+    assert len(start["key"]) == 64 and start["env"]["CB_MM_BOT_TOKEN"] == TOKEN
+    assert start["env"]["CB_LEASE_SEC"] == "600" and start["env"]["HTTPS_PROXY"] == "http://u:p@proxy"
     assert "MM_REG_SECRET" not in start["env"] and "test-secret" not in rec.with_suffix(".stdin").read_text()
 
 
@@ -461,7 +461,7 @@ def test_keyless_hooks_reach_the_host_process(mm, run, tmp_path):
     dir — and get everything from the host process's hook API."""
     out, pid = _start(run, "sess-hooks")
     sandbox_state = tmp_path / "sandbox-state"
-    env = {**out["env"], "MM_BOT_TOKEN": None, "XDG_STATE_HOME": str(sandbox_state),
+    env = {**out["env"], "CB_MM_BOT_TOKEN": None, "XDG_STATE_HOME": str(sandbox_state),
            "CORRAL_WORKDIR": "/x/myproj", "CLAUDE_CODE_SESSION_ID": "cc-hooks"}
     prompt = json.dumps({"session_id": "cc-hooks", "transcript_path": "/x/t.jsonl", "prompt": "go"})
     r = run("hooks/turn-status.sh", stdin=prompt, bus=None, **env)
@@ -484,7 +484,7 @@ def test_keyless_hooks_reach_the_host_process(mm, run, tmp_path):
 
     mm.unread_dm(1)
     r = run("bin/mm-agent-listen.sh", "--until", str(int(time.time()) + 20), bus=None,
-            MM_LISTEN_POLL_SEC="1", **env)
+            CB_LISTEN_POLL_SEC="1", **env)
     assert "1 unread mention(s) or DM(s)" in r.stdout
 
     assert run("bin/mm-agent-status.sh", "bus", "tool", bus=None, **env).code == 0
@@ -493,7 +493,7 @@ def test_keyless_hooks_reach_the_host_process(mm, run, tmp_path):
     hosted = run.state_dir / "hosted" / "sess-hooks"
     (hosted / f"coord-{ME}.env").write_text(f"CROWN_UNTIL={int(time.time()) + 600}\n")
     r = run("bin/mm-agent-statusline.sh", **env)
-    assert r.stdout == f"👑 @{out['env']['MM_BOT_USERNAME']}"
+    assert r.stdout == f"👑 @{out['env']['CB_MM_BOT_USERNAME']}"
 
     # The counters went to the host process's own state dir, none to the sandbox's.
     stats = (hosted / f"stats-{ME}.jsonl").read_text()
@@ -662,8 +662,8 @@ def test_postend_keeps_the_bot_and_continue_takes_it_over(mm, run, tmp_path):
     (hosted / "marker").write_text("from sess-a\n")
 
     out2, pid2 = _start(run, "sess-b", PATH=_fake_ps(tmp_path, "corral run -- --continue"), **corral)
-    assert out2["status"][0].startswith(f"took over {out['env']['MM_BOT_USERNAME']}, ")
-    assert out2["env"]["MM_BOT_USERNAME"] == out["env"]["MM_BOT_USERNAME"]
+    assert out2["status"][0].startswith(f"took over {out['env']['CB_MM_BOT_USERNAME']}, ")
+    assert out2["env"]["CB_MM_BOT_USERNAME"] == out["env"]["CB_MM_BOT_USERNAME"]
     assert "kept this bot from the session you resumed" in out2["agentNotes"][0]
     assert TOKEN not in json.dumps(out2)
     assert _registrations(mm) == 1
@@ -725,10 +725,10 @@ def test_resume_takes_over_the_bot_of_that_session(mm, run, tmp_path):
     assert r.code == 0, r.stderr
     assert "taking over agent-mac-proj-x, kept for claude resume" in r.stderr
     start = json.loads(rec.with_suffix(".stdin").read_text())
-    assert start["env"]["MM_BOT_TOKEN"] == TOKEN
+    assert start["env"]["CB_MM_BOT_TOKEN"] == TOKEN
     assert start["env"]["MM_BOT_ATTESTATION"] == "aaa.bbb.ccc"
     assert start["env"]["MM_BUS_KEPT_SID"] == _key("cc-x")
-    assert start["env"]["MM_BOT_USERNAME"] == "agent-mac-proj-x"
+    assert start["env"]["CB_MM_BOT_USERNAME"] == "agent-mac-proj-x"
     assert _registrations(mm) == 0
     assert not (run.state_dir / "old-x.env").exists()
     assert (run.state_dir / "old-y.env").exists() and (run.state_dir / "old-z.env").exists()

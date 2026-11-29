@@ -23,7 +23,7 @@ def test_a_bot_its_server_unregistered_is_gone_not_a_warning(mm, run):
     bot, so the registrar and Mattermost reject its token (401 on the DELETE and
     on /users/me): postEnd says so, without a WARNING, and removes the file."""
     _session(run, "sess-gone", token="revoked-with-its-bot")
-    r = run(STOP, CORRAL_SESSION_ID="sess-gone", MM_BOT_TOKEN=None, MM_REG_SECRET=None)
+    r = run(STOP, CORRAL_SESSION_ID="sess-gone", CB_MM_BOT_TOKEN=None, MM_REG_SECRET=None)
     assert r.code == 0, r.stderr
     assert "mac-proj-eee555 unregistered already (by its MCP server)" in r.stderr, r.stderr
     assert "WARNING" not in r.stderr and "retry: " not in r.stderr, r.stderr
@@ -35,7 +35,7 @@ def test_a_failing_registrar_keeps_the_warning_even_for_a_dead_token(mm, run):
     token; a registrar that fails (502) proves nothing, whatever /users/me says."""
     _session(run, "sess-502", token="revoked-with-its-bot")
     mm.unregister_error = {"revoked-with-its-bot": (502, '{"message": "bad gateway"}')}
-    r = run(STOP, CORRAL_SESSION_ID="sess-502", MM_BOT_TOKEN=None, MM_REG_SECRET=None)
+    r = run(STOP, CORRAL_SESSION_ID="sess-502", CB_MM_BOT_TOKEN=None, MM_REG_SECRET=None)
     assert "WARNING: could not unregister mac-proj-eee555: token: unregister failed http=502" in r.stderr, \
         r.stderr
     assert "unregistered already" not in r.stderr
@@ -47,7 +47,7 @@ def test_a_live_token_the_registrar_refuses_keeps_the_warning(mm, run):
     the failure is real (500): the WARNING stays, and the file for the retry."""
     _session(run, "sess-live")
     mm.unregister_error = {TOKEN: (500, '{"message": "registrar down"}')}
-    r = run(STOP, CORRAL_SESSION_ID="sess-live", MM_BOT_TOKEN=None, MM_REG_SECRET=None)
+    r = run(STOP, CORRAL_SESSION_ID="sess-live", CB_MM_BOT_TOKEN=None, MM_REG_SECRET=None)
     assert "WARNING: could not unregister mac-proj-eee555" in r.stderr, r.stderr
     assert "unregistered already" not in r.stderr
     assert (run.state_dir / "sess-live.env").exists()
@@ -59,7 +59,7 @@ def test_a_failed_unregister_says_why_for_token_and_secret(mm, run):
     # withheld; plain text is never shown, only the status.
     mm.unregister_error = {TOKEN: (500, '{"message": "upstream said: {auth}"}'),
                            SECRET: (403, "not your bot, {auth}")}
-    r = run(STOP, CORRAL_SESSION_ID="sess-why", MM_BOT_TOKEN=None, MM_REG_SECRET=SECRET)
+    r = run(STOP, CORRAL_SESSION_ID="sess-why", CB_MM_BOT_TOKEN=None, MM_REG_SECRET=SECRET)
     assert r.code == 0, r.stderr
     assert ("WARNING: could not unregister mac-proj-eee555: "
             "token: unregister failed http=500: (the answer is not shown: it holds the credential); "
@@ -72,7 +72,7 @@ def test_a_failed_unregister_says_why_for_token_and_secret(mm, run):
 def test_without_a_secret_the_reason_says_so(mm, run):
     _session(run, "sess-why2")
     mm.unregister_error = {TOKEN: (500, '{"message": "registrar down"}')}
-    r = run(STOP, CORRAL_SESSION_ID="sess-why2", MM_BOT_TOKEN=None, MM_REG_SECRET=None)
+    r = run(STOP, CORRAL_SESSION_ID="sess-why2", CB_MM_BOT_TOKEN=None, MM_REG_SECRET=None)
     assert ("could not unregister mac-proj-eee555: token: unregister failed http=500: "
             "registrar down; secret: no secret") in r.stderr, r.stderr
     assert TOKEN not in r.stderr
@@ -81,7 +81,7 @@ def test_without_a_secret_the_reason_says_so(mm, run):
 def test_the_secret_unregisters_when_the_token_fails(mm, run):
     _session(run, "sess-why3")
     mm.unregister_error = {TOKEN: (403, "no")}
-    r = run(STOP, CORRAL_SESSION_ID="sess-why3", MM_BOT_TOKEN=None, MM_REG_SECRET=SECRET)
+    r = run(STOP, CORRAL_SESSION_ID="sess-why3", CB_MM_BOT_TOKEN=None, MM_REG_SECRET=SECRET)
     assert "unregistered mac-proj-eee555" in r.stderr and "WARNING" not in r.stderr, r.stderr
     assert not (run.state_dir / "sess-why3.env").exists()
 
@@ -93,9 +93,9 @@ def test_the_start_hook_says_why_it_could_not_unregister_again(mm, run):
     mm.missing.add("proj-gone")
     mm.unregister_error = {TOKEN: (500, '{"message": "registrar down"}'),
                            SECRET: (403, '{"error": "not yours"}')}
-    r = run(START, MM_BOT_TOKEN=None, MM_BOT_USER_ID=None, MM_TEAM_ID=None, MM_CHANNEL_ID=None,
-            MM_TEAM="team", MM_CHANNEL="agents", CORRAL_SESSION_ID="sess-cf",
-            MM_REG_SECRET=SECRET, MM_PROJECT_CHANNEL="proj-gone")
+    r = run(START, CB_MM_BOT_TOKEN=None, CB_MM_BOT_USER_ID=None, CB_MM_TEAM_ID=None, CB_MM_CHANNEL_ID=None,
+            CB_MM_TEAM="team", CB_MM_CHANNEL="agents", CORRAL_SESSION_ID="sess-cf",
+            MM_REG_SECRET=SECRET, CB_MM_PROJECT_CHANNEL="proj-gone")
     assert r.code == 1, r.stderr
     assert re.search(r"WARNING: could not unregister [a-z0-9-]+ again: token: unregister failed "
                      r"http=500: registrar down; secret: unregister failed http=403: not yours; "

@@ -6,22 +6,23 @@
 # Pure bash: the hardened callers run it with no command from the workdir (dirname, cd).
 source "${BASH_SOURCE[0]%/*}/mm-agent-symbols.sh"
 
-# --- environment names: CB_ first, the old MM_ name still read (#169) ----------
-# The reading rule of docs/env-names.md, the twin of env_first() in
-# mcp/.../config.py (lookup). mm_env NEW OLD [OLD2]: the first of the names that is set
-# gives the value; empty counts as set (${VAR+set}), a value that is exactly
-# ${NAME} (a manifest's unexpanded placeholder) counts as unset and is dropped.
-# A value from an old name logs one deprecation warning per old name and
-# process (none for a value in CB_ENV_INTERNAL, none in a keyless sandbox:
-# mm_env_keyless), and is copied to NEW and to the first old name, exported when the
-# name it came from was, so children of either version read it. Names that are
-# set to different values refuse: CB_ENV_ERR names them (never a value) and the
-# return is 2. Warnings go to stderr, or with CB_ENV_QUIET=1 (a hook that must
-# stay quiet) to env-names.log in the state directory.
+# --- environment names: CB_ only, an old MM_ name refused (#169) ---------------
+# The reading rule of docs/env-names.md since 0.106.0, the twin of lookup() in
+# mcp/.../config.py. mm_env NEW OLD [OLD2]: only NEW is read; empty counts as
+# set (${VAR+set}), a value that is exactly ${NAME} (a manifest's unexpanded
+# placeholder) counts as unset and is dropped. An old name set without NEW
+# refuses: "<OLD> is no longer read since 0.106.0; set <NEW> instead" goes to
+# CB_ENV_ERR and the return is 2, since ignoring it would drop the setting
+# without a word, for some a protection. Names that are set to different values
+# refuse alike (CB_ENV_ERR names them, never a value). An old name beside an
+# equal NEW logs once per process that it can go (not in a keyless sandbox:
+# mm_env_keyless). A value in CB_ENV_INTERNAL is still read under its old name,
+# quietly, and copied to NEW. Warnings go to stderr, or with CB_ENV_QUIET=1 (a
+# hook that must stay quiet) to env-names.log in the state directory.
 CB_ENV_ERR="" CB_ENV_WARNED=" "
 # Values the bus writes for itself (config.INTERNAL in mcp/.../config.py, the
-# same set; a test compares them): no person sets them, so reading their old
-# name logs no deprecation warning.
+# same set; a test compares them): no person sets them, so an old name there
+# (an older writer of the bus) is still read, without a word.
 CB_ENV_INTERNAL=" CB_BUS_ENDPOINT CB_BUS_KEPT_SID CB_BUS_KEY CB_BUS_MCP_ENDPOINT CB_BUS_UNAVAILABLE
  CB_CHANNEL_PUSH CB_MM_BOT_TOKEN_FD CB_BUS_DEADLINE CB_BUS_UPLOAD CB_REL_GIT_DIR
  CB_REL_TMP CB_BUS_CLIENT CB_BUS_HOST_PID CB_BUS_HOST_START CB_BUS_PID CB_CLAUDE_SID
@@ -37,8 +38,9 @@ mm_env_warn() {
   fi
 }
 # A keyless sandbox: the host hook started the session's MCP server and wrote
-# the settings here, an older hook under the MM_ names only. An old name there
-# is the hook's doing, no operator's: no deprecation warning (config.keyless_sandbox).
+# the settings here (config.keyless_sandbox). A hook of 0.103.0 to 0.105.0 writes
+# both names, equal: no "can go" warning. One before 0.103.0 writes the old names
+# only: refused like anywhere, and the reason says the host's hook wrote them.
 mm_env_keyless() {
   local n
   for n in CB_BUS_MCP_ENDPOINT MM_BUS_MCP_ENDPOINT; do
@@ -47,7 +49,7 @@ mm_env_keyless() {
   return 1
 }
 mm_env() {
-  local new="$1" first="${2:-}" n v val="" from="" differ="" x=0
+  local new="$1" n v val="" from="" differ="" also="" x=0
   for n in "$@"; do
     [[ -n "${!n+set}" ]] || continue
     v="${!n}"
@@ -56,6 +58,8 @@ mm_env() {
       from="$n" val="$v"
     elif [[ "$v" != "$val" ]]; then
       differ+=", ${n}"
+    else
+      also+=" ${n}"
     fi
   done
   [[ -n "$from" ]] || return 0
@@ -64,25 +68,40 @@ mm_env() {
     return 2
   fi
   if [[ "$from" == "$new" ]]; then
-    [[ -z "$first" || -n "${!first+set}" ]] && return 0
+    [[ -n "$also" && "$CB_ENV_INTERNAL" != *" $new "* ]] && ! mm_env_keyless || return 0
+    for n in $also; do
+      [[ "$CB_ENV_WARNED" != *" $n "* ]] || continue
+      CB_ENV_WARNED+="$n "
+      mm_env_warn "${n} is no longer read since 0.106.0 and holds the same value as ${new}: remove ${n}"
+    done
+    return 0
   fi
-  if [[ "$from" != "$new" && "$CB_ENV_WARNED" != *" $from "* && "$CB_ENV_INTERNAL" != *" $new "* ]] &&
-     ! mm_env_keyless; then
-    CB_ENV_WARNED+="$from "
-    mm_env_warn "${from} is deprecated; set ${new} instead (the old name goes in a later release)"
+  if [[ "$CB_ENV_INTERNAL" != *" $new "* ]]; then
+    CB_ENV_ERR+="${CB_ENV_ERR:+; }${from} is no longer read since 0.106.0; set ${new} instead"
+    if mm_env_keyless; then
+      CB_ENV_ERR+=" (the host's session hook wrote it here: it is older than 0.103.0, update the bus on the host)"
+    fi
+    return 2
   fi
+  # A value the bus wrote under its old name only (an older writer): read as NEW.
   [[ "$(declare -p "$from" 2>/dev/null)" =~ ^declare\ -[a-zA-Z]*x ]] && x=1
   printf -v "$new" '%s' "$val"
-  [[ -z "$first" ]] || printf -v "$first" '%s' "$val"
-  if [[ "$x" -eq 1 ]]; then export "${new?}"; [[ -z "$first" ]] || export "${first?}"; fi
+  if [[ "$x" -eq 1 ]]; then export "${new?}"; fi
   return 0
 }
 
-# mm_env_set NEW OLD VALUE: a value the bus sets for its children, exported
-# under both names (#169), so a child of either version reads it.
-mm_env_set() { printf -v "$1" '%s' "$3"; printf -v "$2" '%s' "$3"; export "${1?}" "${2?}"; }
+# mm_env_set NEW OLD... VALUE: a value the bus sets for its children, exported
+# under NEW only (#169, since 0.106.0 its children read nothing else); the old
+# names go, so none inherited is left to disagree with it.
+mm_env_set() {
+  local n new="$1" val="${*: -1}"
+  for n in "${@:2:$#-2}"; do unset "$n"; done
+  printf -v "$new" '%s' "$val"
+  export "${new?}"
+}
 
-# Every name the scripts and hooks read, new name first (docs/env-names.md).
+# Every renamed setting but the internal ones the scripts do not read, new name first
+# (docs/env-names.md; config.RENAMED, a test compares them).
 CB_ENV_NAMES=(
   "CB_MM_CHAT_URL MM_CHAT_URL MATTERMOST_URL" "CB_MM_BOT_TOKEN MM_BOT_TOKEN MATTERMOST_TOKEN"
   "CB_AGENT_KIND MM_AGENT_KIND" "CB_MM_BOT_USER_ID MM_BOT_USER_ID" "CB_MM_BOT_USERNAME MM_BOT_USERNAME"
@@ -99,6 +118,17 @@ CB_ENV_NAMES=(
   "CB_BUS_HOST_DIR MM_BUS_HOST_DIR" "CB_BUS_MAX_TIME MM_BUS_MAX_TIME" "CB_BUS_UPLOAD MM_BUS_UPLOAD"
   "CB_LISTEN_POLL_SEC MM_LISTEN_POLL_SEC" "CB_MM_TEAM_ID MM_TEAM_ID" "CB_REL_GIT_DIR MM_REL_GIT_DIR"
   "CB_REL_TMP MM_REL_TMP" "CB_BUS_HOOK_DISPATCH MM_BUS_HOOK_DISPATCH" "CB_NATS_HOMES MM_NATS_HOMES"
+  # Not read here, only checked: the MCP server's own settings. An old name of one
+  # of them set alone refuses here too (since 0.106.0), so the session-start hook
+  # says why instead of a host process that does not start.
+  "CB_ACK_WAIT_SEC MM_ACK_WAIT_SEC" "CB_ASK_REMIND_SEC MM_ASK_REMIND_SEC" "CB_ASK_ROUTE MM_ASK_ROUTE"
+  "CB_ASK_ROUTE_WAIT_MIN MM_ASK_ROUTE_WAIT_MIN" "CB_MM_BRIDGE_BOT MM_BRIDGE_BOT"
+  "CB_CROWN_BEAT_SEC MM_CROWN_BEAT_SEC" "CB_CROWN_LEASE_SEC MM_CROWN_LEASE_SEC"
+  "CB_HEARTBEAT_SEC MM_HEARTBEAT_SEC" "CB_LOGIN_CLIENT_ID MM_LOGIN_CLIENT_ID"
+  "CB_LOGIN_ISSUER MM_LOGIN_ISSUER" "CB_LOGIN_NKEY MM_LOGIN_NKEY" "CB_NATS_CA_FILE MM_NATS_CA_FILE"
+  "CB_NATS_MEMORY MM_NATS_MEMORY" "CB_NATS_URL MM_NATS_URL" "CB_MM_OWNER_USER_ID MM_OWNER_USER_ID"
+  "CB_PROPS_PREFIX MM_PROPS_PREFIX" "CB_REMIND_MAX_SEC MM_REMIND_MAX_SEC" "CB_STALL_SEC MM_STALL_SEC"
+  "CB_MM_TYPING_SEC MM_TYPING_SEC"
 )
 # mm_env_all: mm_env for each of them; 2 when any refuses (CB_ENV_ERR says which).
 mm_env_all() {
@@ -566,8 +596,8 @@ mm_kv() {
 
 # Load whitelisted KEY=VALUE lines from a session file into the environment.
 # A key is read under its new name or its old one, the last line of either
-# spelling winning as in mm_kv, and exported under both (#169): the file may
-# come from either version.
+# spelling winning as in mm_kv (#169: the file may come from either version, a
+# file the bus wrote), and exported under its new name only.
 mm_load_env_file() {
   local f="$1" line key val new old
   [[ -f "$f" ]] || return 1
@@ -584,10 +614,10 @@ mm_load_env_file() {
         export "$key=$val"; continue ;;
       *) continue ;;
     esac
-    mm_env_set "$new" "$old" "$val"
     case "$new" in
-      CB_MM_CHAT_URL) export MATTERMOST_URL="$val" ;;
-      CB_MM_BOT_TOKEN) export MATTERMOST_TOKEN="$val" ;;
+      CB_MM_CHAT_URL) mm_env_set "$new" "$old" MATTERMOST_URL "$val" ;;
+      CB_MM_BOT_TOKEN) mm_env_set "$new" "$old" MATTERMOST_TOKEN "$val" ;;
+      *) mm_env_set "$new" "$old" "$val" ;;
     esac
   done <"$f"
 }
@@ -1447,7 +1477,7 @@ mm_registrar_release() {
     return 0
   fi
   e=(HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C MM_REGISTRAR_KEYS="$MM_REGISTRAR_KEYS")
-  for k in MM_REGISTER_URL CB_MM_CHAT_URL MM_CHAT_URL SSL_CERT_FILE SSL_CERT_DIR HTTPS_PROXY https_proxy NO_PROXY no_proxy; do
+  for k in MM_REGISTER_URL CB_MM_CHAT_URL SSL_CERT_FILE SSL_CERT_DIR HTTPS_PROXY https_proxy NO_PROXY no_proxy; do
     if [[ -n "${!k:-}" ]]; then e+=("$k=${!k}"); fi
   done
   out="$(cd / && mm_bounded 30 env -i "${e[@]}" "$py" -I -m mattermost_ai_agent_bus.selfupdate \
@@ -1600,21 +1630,18 @@ mm_channel_push() {
 mm_emit_session_exports() {
   local x=export n v
   [[ "${CB_CREDS_FROM_FD:-0}" != 1 ]] || x=""
-  # Each value under its new and its old names (#169).
-  for n in CB_MM_CHAT_URL MM_CHAT_URL MATTERMOST_URL; do
-    printf 'export %s=%q\n' "$n" "${CB_MM_CHAT_URL:-}"
-  done
+  # Each value under its new name only, the old names unset (#169, since 0.106.0).
+  printf 'unset MM_CHAT_URL MATTERMOST_URL MM_BOT_USERNAME MM_BOT_USER_ID MM_BOT_TOKEN MATTERMOST_TOKEN MM_AGENT_SESSION_FILE\n'
+  printf 'export CB_MM_CHAT_URL=%q\n' "${CB_MM_CHAT_URL:-}"
   printf 'export MM_REG_BOT_NAME=%q\n' "${MM_REG_BOT_NAME:-}"
   for n in USERNAME USER_ID; do
     v="CB_MM_BOT_${n}"
-    printf 'export CB_MM_BOT_%s=%q\nexport MM_BOT_%s=%q\n' "$n" "${!v:-}" "$n" "${!v:-}"
+    printf 'export CB_MM_BOT_%s=%q\n' "$n" "${!v:-}"
   done
   printf 'export MM_AGENT_PREFIX=%q\n' "$(mm_agent_prefix)"
-  for n in CB_MM_BOT_TOKEN MM_BOT_TOKEN MATTERMOST_TOKEN; do
-    printf '%s%s=%q\n' "${x:+$x }" "$n" "${CB_MM_BOT_TOKEN:-}"
-  done
+  printf '%sCB_MM_BOT_TOKEN=%q\n' "${x:+$x }" "${CB_MM_BOT_TOKEN:-}"
   v="$(mm_session_file)"
-  printf 'export CB_AGENT_SESSION_FILE=%q\nexport MM_AGENT_SESSION_FILE=%q\n' "$v" "$v"
+  printf 'export CB_AGENT_SESSION_FILE=%q\n' "$v"
   # The registrar's signed owner claim (RT-6.24), only when it sent one.
   [[ -z "${MM_BOT_ATTESTATION:-}" ]] || printf 'export MM_BOT_ATTESTATION=%q\n' "$MM_BOT_ATTESTATION"
 }

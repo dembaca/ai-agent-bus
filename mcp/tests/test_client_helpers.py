@@ -30,19 +30,27 @@ def test_ws_url_from_http(http, expected):
 
 
 def test_from_env_requires_url(monkeypatch):
-    monkeypatch.delenv("MM_CHAT_URL", raising=False)
-    monkeypatch.delenv("MATTERMOST_URL", raising=False)
-    with pytest.raises(RuntimeError, match="MM_CHAT_URL"):
+    monkeypatch.delenv("CB_MM_CHAT_URL", raising=False)
+    with pytest.raises(RuntimeError, match="CB_MM_CHAT_URL"):
         MattermostAdapter.from_env()
 
 
-def test_from_env_aliases(monkeypatch):
+def test_from_env_refuses_the_aliases_alone(monkeypatch):
+    """MATTERMOST_URL and MATTERMOST_TOKEN are no longer read since 0.106.0: alone, refused."""
+    from mattermost_ai_agent_bus import config
+
     monkeypatch.setenv("MATTERMOST_URL", "https://mm.example/")
     monkeypatch.setenv("MATTERMOST_TOKEN", "tok")
-    monkeypatch.setenv("MM_TEAM", "t1")
-    monkeypatch.setenv("MM_CHANNEL", "c1")
-    monkeypatch.delenv("MM_CHAT_URL", raising=False)
-    monkeypatch.delenv("MM_BOT_TOKEN", raising=False)
+    with pytest.raises(config.EnvRefused, match="MATTERMOST_URL is no longer read since 0.106.0; "
+                                                "set CB_MM_CHAT_URL instead"):
+        MattermostAdapter.from_env()
+
+
+def test_from_env(monkeypatch):
+    monkeypatch.setenv("CB_MM_CHAT_URL", "https://mm.example/")
+    monkeypatch.setenv("CB_MM_BOT_TOKEN", "tok")
+    monkeypatch.setenv("CB_MM_TEAM", "t1")
+    monkeypatch.setenv("CB_MM_CHANNEL", "c1")
     c = MattermostAdapter.from_env()
     assert c.base_url == "https://mm.example"
     assert c.token == "tok"
@@ -57,12 +65,12 @@ def test_unexpanded_placeholders_are_treated_as_unset(monkeypatch):
     Regression: the literal "${MM_PROJECT_CHANNEL}" was taken for a channel name,
     so every post_message 404'd while an explicit channel_id still worked.
     """
-    monkeypatch.setenv("MM_CHAT_URL", "https://mm.example")
-    monkeypatch.setenv("MM_CHANNEL", "agents")
-    monkeypatch.setenv("MM_PROJECT_CHANNEL", "${MM_PROJECT_CHANNEL}")
+    monkeypatch.setenv("CB_MM_CHAT_URL", "https://mm.example")
+    monkeypatch.setenv("CB_MM_CHANNEL", "agents")
+    monkeypatch.setenv("CB_MM_PROJECT_CHANNEL", "${MM_PROJECT_CHANNEL}")
     monkeypatch.setenv("MM_REGISTER_URL", "${MM_REGISTER_URL}")
     monkeypatch.setenv("MM_REG_SECRET", "${MM_REG_SECRET}")
-    monkeypatch.setenv("MM_BOT_TOKEN", "${MM_BOT_TOKEN}")
+    monkeypatch.setenv("CB_MM_BOT_TOKEN", "${MM_BOT_TOKEN}")
     c = MattermostAdapter.from_env()
     assert c.project_channel_name == ""
     assert c.work_channel_name == "agents"
@@ -73,16 +81,16 @@ def test_unexpanded_placeholders_are_treated_as_unset(monkeypatch):
 
 def test_placeholder_like_value_that_is_real_is_kept(monkeypatch):
     """Only a bare ${NAME} is ignored — a real name containing $ is not."""
-    monkeypatch.setenv("MM_CHAT_URL", "https://mm.example")
-    monkeypatch.setenv("MM_PROJECT_CHANNEL", "proj-${weird}-name")
+    monkeypatch.setenv("CB_MM_CHAT_URL", "https://mm.example")
+    monkeypatch.setenv("CB_MM_PROJECT_CHANNEL", "proj-${weird}-name")
     c = MattermostAdapter.from_env()
     assert c.project_channel_name == "proj-${weird}-name"
 
 
 def test_from_env_project_channel_defaults_to_empty(monkeypatch):
-    monkeypatch.setenv("MM_CHAT_URL", "https://mm.example")
-    monkeypatch.setenv("MM_CHANNEL", "agents")
-    monkeypatch.delenv("MM_PROJECT_CHANNEL", raising=False)
+    monkeypatch.setenv("CB_MM_CHAT_URL", "https://mm.example")
+    monkeypatch.setenv("CB_MM_CHANNEL", "agents")
+    monkeypatch.delenv("CB_MM_PROJECT_CHANNEL", raising=False)
     c = MattermostAdapter.from_env()
     assert c.project_channel_name == ""
     # Without a project channel the work channel is the default channel.
@@ -90,9 +98,9 @@ def test_from_env_project_channel_defaults_to_empty(monkeypatch):
 
 
 def test_project_channel_becomes_work_channel(monkeypatch):
-    monkeypatch.setenv("MM_CHAT_URL", "https://mm.example")
-    monkeypatch.setenv("MM_CHANNEL", "agents")
-    monkeypatch.setenv("MM_PROJECT_CHANNEL", "proj-bus")
+    monkeypatch.setenv("CB_MM_CHAT_URL", "https://mm.example")
+    monkeypatch.setenv("CB_MM_CHANNEL", "agents")
+    monkeypatch.setenv("CB_MM_PROJECT_CHANNEL", "proj-bus")
     c = MattermostAdapter.from_env()
     # The default channel is kept: the agent stays addressable there.
     assert c.channel_name == "agents"

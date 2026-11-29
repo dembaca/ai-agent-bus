@@ -53,7 +53,8 @@ func run(lookup envname.Lookup) int {
 	// format for everything this program writes.
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 
-	// One reader for the process: each old name is warned about once.
+	// One reader for the process: each old name set beside its new name is
+	// warned about once; one set alone refuses here.
 	env := envname.New(lookup, logger.Warn)
 	cfg, err := config.Load(env)
 	if err != nil {

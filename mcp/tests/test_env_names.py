@@ -1,6 +1,7 @@
-"""The CB_ rename (issue #169, docs/env-names.md): the reading rule, the lists
-of names that carry both spellings, and the values the bus writes for itself
-under both names and reads under either."""
+"""The CB_ rename (issue #169, docs/env-names.md): the reading rule since the
+fallbacks went in 0.106.0 (an old name set alone refuses, never ignored), the
+lists of names, and the values the bus writes for itself, still read under
+either name."""
 
 import logging
 import os
@@ -26,20 +27,25 @@ def test_the_new_name_alone_is_read_without_a_warning(monkeypatch, caplog):
     assert _warnings(caplog) == []
 
 
-def test_the_old_name_alone_is_read_with_one_warning_per_process(monkeypatch, caplog):
+def test_the_old_name_alone_is_refused_never_read(monkeypatch, caplog):
+    """After the fallbacks go: refuse, never ignore. Either name asks for the one setting."""
     monkeypatch.setenv("MM_LEASE_SEC", "600")
-    assert config.env("CB_LEASE_SEC") == "600"
-    assert config.env("CB_LEASE_SEC") == "600"
-    assert config.env("MM_LEASE_SEC") == "600"  # either name asks for the one setting
-    assert _warnings(caplog) == [
-        "MM_LEASE_SEC is deprecated; set CB_LEASE_SEC instead (the old name goes in a later release)"]
+    for name in ("CB_LEASE_SEC", "MM_LEASE_SEC"):
+        with pytest.raises(config.EnvRefused) as exc:
+            config.env(name)
+        assert str(exc.value) == "MM_LEASE_SEC is no longer read since 0.106.0; set CB_LEASE_SEC instead"
+    with pytest.raises(config.EnvRefused):
+        config.check()
+    assert _warnings(caplog) == []
 
 
-def test_both_names_agreeing_read_the_value_without_a_warning(monkeypatch, caplog):
+def test_both_names_agreeing_read_the_value_with_one_warning_that_the_old_can_go(monkeypatch, caplog):
     monkeypatch.setenv("CB_LEASE_SEC", "600")
     monkeypatch.setenv("MM_LEASE_SEC", "600")
     assert config.env("CB_LEASE_SEC") == "600"
-    assert _warnings(caplog) == []
+    config.check()
+    assert _warnings(caplog) == [
+        "MM_LEASE_SEC is no longer read since 0.106.0 and holds the same value as CB_LEASE_SEC: remove MM_LEASE_SEC"]
 
 
 def test_both_names_differing_refuse_and_name_both_never_a_value(monkeypatch):
@@ -69,15 +75,20 @@ def test_empty_counts_as_set_both_ways(monkeypatch):
     assert config.lookup("CB_OWNER") == "" and config.env("CB_OWNER", "dflt") == "dflt"
     monkeypatch.delenv("MM_OWNER")
     assert config.lookup("CB_OWNER") == ""
+    # An empty old name alone is set, so it refuses too.
+    monkeypatch.delenv("CB_OWNER")
+    monkeypatch.setenv("MM_OWNER", "")
+    with pytest.raises(config.EnvRefused, match="MM_OWNER is no longer read"):
+        config.lookup("CB_OWNER")
 
 
 def test_an_unexpanded_placeholder_counts_as_unset(monkeypatch, caplog):
     monkeypatch.setenv("CB_MM_PROJECT_CHANNEL", "${CB_MM_PROJECT_CHANNEL}")
     assert config.lookup("CB_MM_PROJECT_CHANNEL") is None and config.env("CB_MM_PROJECT_CHANNEL") == ""
-    monkeypatch.setenv("MM_PROJECT_CHANNEL", "proj")
-    assert config.env("CB_MM_PROJECT_CHANNEL") == "proj"  # no conflict: the placeholder is no value
-    assert len(_warnings(caplog)) == 1
     config.check()
+    monkeypatch.setenv("MM_PROJECT_CHANNEL", "proj")
+    with pytest.raises(config.EnvRefused):  # the placeholder is no value: the old name stands alone
+        config.env("CB_MM_PROJECT_CHANNEL")
 
 
 @pytest.mark.parametrize(("new", "old", "alias"), [
@@ -86,17 +97,25 @@ def test_an_unexpanded_placeholder_counts_as_unset(monkeypatch, caplog):
 ])
 def test_three_names_of_one_setting(monkeypatch, caplog, new, old, alias):
     monkeypatch.setenv(alias, SECRET)
-    assert config.env(new) == SECRET and _warnings(caplog)[0].startswith(f"{alias} is deprecated; set {new}")
+    with pytest.raises(config.EnvRefused) as exc:
+        config.env(new)
+    assert str(exc.value) == f"{alias} is no longer read since 0.106.0; set {new} instead"
     monkeypatch.setenv(old, SECRET)
+    with pytest.raises(config.EnvRefused) as exc:
+        config.env(new)
+    assert str(exc.value).startswith(f"{old} is no longer read since 0.106.0; set {new} instead")
+    assert SECRET not in str(exc.value)
     monkeypatch.setenv(new, SECRET)
     assert config.env(new) == SECRET
+    assert [w.split()[0] for w in _warnings(caplog)] == [old, alias]
     monkeypatch.setenv(alias, "other")
     with pytest.raises(config.EnvConflict) as exc:
         config.env(new)
     assert all(n in str(exc.value) for n in (new, old, alias)) and SECRET not in str(exc.value)
     monkeypatch.delenv(new)
     monkeypatch.delenv(old)
-    assert config.env(new) == "other"
+    with pytest.raises(config.EnvRefused):
+        config.env(new)
 
 
 @pytest.mark.parametrize("main", [entry.main, hosted.main])
@@ -111,18 +130,106 @@ def test_the_start_is_refused_on_a_disagreement(monkeypatch, capsys, main):
     assert "alice" not in err and "mallory" not in err
 
 
+# The settings a protection hangs on (docs/env-names.md, "After the fallbacks go"):
+# an old name of one of them ignored would switch the protection off.
+PROTECTIVE = [("MM_RELEASE_SIGNERS", "CB_RELEASE_SIGNERS"), ("MM_TRUSTED_HUMANS", "CB_TRUSTED_HUMANS"),
+              ("MM_TRUSTED_HUMAN_USER_IDS", "CB_MM_TRUSTED_HUMAN_USER_IDS"), ("MM_OWNER", "CB_OWNER"),
+              ("MM_OWNER_USER_ID", "CB_MM_OWNER_USER_ID"), ("MM_RESPONSIBLE_HUMAN", "CB_RESPONSIBLE_HUMAN"),
+              ("MM_NATS_CA_FILE", "CB_NATS_CA_FILE")]
+
+
+@pytest.mark.parametrize(("old", "new"), PROTECTIVE)
+@pytest.mark.parametrize("main", [entry.main, hosted.main])
+def test_a_protective_setting_under_its_old_name_alone_refuses_the_start(monkeypatch, capsys, main, old, new):
+    monkeypatch.setenv(old, SECRET)
+    with pytest.raises(SystemExit) as exc:
+        main([])
+    assert exc.value.code == 1
+    err = capsys.readouterr().err
+    assert f"{old} is no longer read since 0.106.0; set {new} instead" in err and SECRET not in err
+
+
+@pytest.mark.parametrize(("old", "new"), PROTECTIVE)
+def test_a_protective_setting_empty_under_its_old_name_refuses_too(monkeypatch, old, new):
+    """Empty counts as set: an empty MM_RELEASE_SIGNERS refuses the update in the shell
+    check, so dropping it would install without a signature check; refuse instead."""
+    monkeypatch.setenv(old, "")
+    with pytest.raises(config.EnvRefused, match=f"^{old} is no longer read since 0.106.0; set {new} instead$"):
+        config.check()
+
+
+@pytest.mark.parametrize(("old", "new"), PROTECTIVE)
+def test_a_protective_setting_under_both_names_reads_the_new_one(monkeypatch, caplog, old, new):
+    monkeypatch.setenv(new, "v")
+    monkeypatch.setenv(old, "v")
+    config.check()
+    assert config.lookup(new) == "v" and len(_warnings(caplog)) == 1
+
+
+def test_several_old_names_are_named_in_one_refusal(monkeypatch):
+    monkeypatch.setenv("MM_OWNER", "alice")
+    monkeypatch.setenv("MM_NATS_CA_FILE", "/ca.pem")
+    with pytest.raises(config.EnvRefused) as exc:
+        config.check()
+    assert "MM_OWNER is no longer read since 0.106.0; set CB_OWNER instead" in str(exc.value)
+    assert "MM_NATS_CA_FILE is no longer read since 0.106.0; set CB_NATS_CA_FILE instead" in str(exc.value)
+    assert "alice" not in str(exc.value)
+
+
+def test_a_value_the_bus_writes_for_itself_is_still_read_under_its_old_name(monkeypatch, caplog):
+    """INTERNAL: an older writer of the bus may hand it over under the old name only;
+    no person set it, so it is read, quietly. Names that differ still refuse."""
+    monkeypatch.setenv("MM_BUS_KEY", SECRET)
+    monkeypatch.setenv("MM_BUS_DEADLINE", "1700000000")
+    assert config.env("CB_BUS_KEY") == SECRET and config.env("CB_BUS_DEADLINE") == "1700000000"
+    config.check()
+    assert _warnings(caplog) == []
+    monkeypatch.setenv("CB_BUS_KEY", SECRET + "-other")
+    with pytest.raises(config.EnvConflict) as exc:
+        config.check()
+    assert not isinstance(exc.value, config.EnvRefused) and SECRET not in str(exc.value)
+
+
+def test_a_mapping_the_bus_wrote_is_read_quietly(caplog):
+    """quiet: a session file's keys are the bus's record, never an operator's setting."""
+    assert config.lookup("CB_MM_BOT_USERNAME", {"MM_BOT_USERNAME": "agent-x"}, quiet=True) == "agent-x"
+    assert session_file.agent_prefix({"MM_BOT_USERNAME": "team-x", "MM_REG_BOT_NAME": "x"}) == "team-"
+    assert _warnings(caplog) == []
+
+
 @pytest.mark.parametrize("marker", ["CB_BUS_MCP_ENDPOINT", "MM_BUS_MCP_ENDPOINT"])
-def test_a_keyless_sandbox_reads_old_names_quietly(monkeypatch, caplog, marker):
-    """The host hook wrote the settings there, an older one under the MM_ names
-    only: no deprecation warning. Names that differ still refuse."""
+def test_a_keyless_sandbox_refuses_old_names_and_says_the_host_wrote_them(monkeypatch, caplog, marker):
+    """The host hook wrote the settings there: one of 0.103.0 to 0.105.0 under both
+    names, equal (no warning); one before 0.103.0 under the old names only, which
+    refuses like anywhere, and the reason says who wrote them. Names that differ
+    still refuse."""
     monkeypatch.setenv(marker, "tcp://127.0.0.1:1")
+    monkeypatch.setenv("CB_LEASE_SEC", "600")
     monkeypatch.setenv("MM_LEASE_SEC", "600")
     assert config.env("CB_LEASE_SEC") == "600"
     assert _warnings(caplog) == []
+    monkeypatch.delenv("CB_LEASE_SEC")
+    with pytest.raises(config.EnvRefused) as exc:
+        config.env("CB_LEASE_SEC")
+    assert str(exc.value) == ("MM_LEASE_SEC is no longer read since 0.106.0; set CB_LEASE_SEC instead"
+                              " (the host's session hook wrote it here: it is older than 0.103.0,"
+                              " update the bus on the host)")
     monkeypatch.setenv("CB_OWNER", "alice")
     monkeypatch.setenv("MM_OWNER", "mallory")
     with pytest.raises(config.EnvConflict):
         config.lookup("CB_OWNER")
+
+
+def test_the_host_process_refuses_an_old_name_alone(monkeypatch, tmp_path, capsys):
+    """--host: the start line's settings are checked like the environment."""
+    monkeypatch.setattr(hosted, "read_start", lambda _stdin: ("k", {"MM_TRUSTED_HUMANS": "mallory"}))
+    monkeypatch.setattr(os, "environ", dict(os.environ))
+    ready = tmp_path / "ready"
+    code = hosted.host_main(["--ready-file", str(ready), "--state-dir", str(tmp_path / "state"), "--foreground"])
+    assert code == 1 and not ready.exists()
+    err = capsys.readouterr().err
+    assert "MM_TRUSTED_HUMANS is no longer read since 0.106.0; set CB_TRUSTED_HUMANS instead" in err
+    assert "mallory" not in err
 
 
 def test_the_host_process_refuses_a_disagreement(monkeypatch, tmp_path, capsys):
@@ -140,8 +247,8 @@ def test_the_host_process_refuses_a_disagreement(monkeypatch, tmp_path, capsys):
 
 def test_no_module_reads_a_renamed_setting_past_config():
     """Every name of a renamed setting, new or old, is read through config (lookup,
-    env, value): a direct os.environ or os.getenv read would skip the old name, the
-    conflict check or the deprecation."""
+    env, value): a direct os.environ or os.getenv read would skip the refusal of an
+    old name, the conflict check or the "can go" warning."""
     import re
     from pathlib import Path
 
@@ -169,11 +276,17 @@ def test_the_registrar_names_are_not_renamed():
 # --- the two settings whose emptiness means something ----------------------------------
 
 
-@pytest.mark.parametrize("name", ["CB_MM_STATS_CHANNEL", "MM_STATS_CHANNEL"])
-def test_an_empty_stats_channel_switches_the_statistics_off(monkeypatch, name):
+def test_an_empty_stats_channel_switches_the_statistics_off(monkeypatch):
     assert stats.channel() == stats.DEFAULT_CHANNEL
-    monkeypatch.setenv(name, "")
+    monkeypatch.setenv("CB_MM_STATS_CHANNEL", "")
     assert stats.channel() == ""
+
+
+def test_an_empty_old_stats_channel_is_refused_not_turned_on(monkeypatch):
+    """MM_STATS_CHANNEL="" switched the statistics off: ignored, they would post again."""
+    monkeypatch.setenv("MM_STATS_CHANNEL", "")
+    with pytest.raises(config.EnvRefused, match="MM_STATS_CHANNEL is no longer read since 0.106.0"):
+        stats.channel()
 
 
 def test_an_empty_new_stats_channel_beside_an_old_one_is_refused(monkeypatch):
@@ -183,21 +296,23 @@ def test_an_empty_new_stats_channel_beside_an_old_one_is_refused(monkeypatch):
         stats.channel()
 
 
-@pytest.mark.parametrize("name", ["CB_RELEASE_SIGNERS", "MM_RELEASE_SIGNERS"])
-def test_empty_release_signers_reach_the_check_as_set(monkeypatch, name):
+def test_empty_release_signers_reach_the_check_as_set(monkeypatch):
     """Set but empty refuses the update in the shell check (bin/mm-agent-lib.sh,
-    mm_release_signers): the child must see the name, empty, not miss it."""
-    monkeypatch.setenv(name, "")
+    mm_release_signers): the child must see the name, empty, not miss it. The old
+    name empty refuses the start instead (test_a_protective_setting_empty_...)."""
+    monkeypatch.setenv("CB_RELEASE_SIGNERS", "")
     env = release.child_env()
-    assert name in env and env[name] == ""
+    assert env["CB_RELEASE_SIGNERS"] == "" and "MM_RELEASE_SIGNERS" not in env
 
 
 # --- lists of names --------------------------------------------------------------------
 
 
-def test_the_lists_carry_both_spellings():
+def test_the_lists_carry_the_spellings_they_need():
+    """Since 0.106.0 the pass lists carry the new names only; the deny and unset
+    lists keep both (docs/env-names.md, "Lists of names")."""
     for new in ("CB_RELEASE_URL", "CB_RELEASE_SIGNERS", "CB_BUS_HOST_DIR", "CB_MM_CHAT_URL"):
-        assert {new, config.RENAMED[new][0]} <= set(release.CHILD_ENV)
+        assert new in release.CHILD_ENV and not set(config.RENAMED[new]) & set(release.CHILD_ENV)
     # Lists read through config.env name the new name only; env reads the old one too.
     assert set(owners.TRUSTED_VARS) == {"CB_MM_TRUSTED_HUMAN_USER_IDS", "CB_TRUSTED_HUMANS",
                                         "CB_MM_OWNER_USER_ID", "CB_OWNER"}
@@ -294,7 +409,7 @@ def test_a_file_the_bus_wrote_is_read_last_line_first(tmp_path):
 
 
 def test_the_relay_sends_both_names_and_the_host_folds_them(monkeypatch):
-    values = hosted.session_values({"MM_WORKSPACE": "/p"}, cwd="/p")
+    values = hosted.session_values({"CB_WORKSPACE": "/p"}, cwd="/p")
     assert values["CB_WORKSPACE"] == values["MM_WORKSPACE"] == "/p"
     assert values["CB_CHANNEL_PUSH"] == values["MM_CHANNEL_PUSH"]
     checked = hosted.check_session(values)
@@ -307,12 +422,16 @@ def test_the_relay_sends_both_names_and_the_host_folds_them(monkeypatch):
         hosted.check_session({"CB_WORKSPACE": "/p", "MM_WORKSPACE": "/q"})
     env: dict[str, str] = {}
     hosted.apply_session(checked, environ=env)
-    assert env["CB_CHANNEL_PUSH"] == env["MM_CHANNEL_PUSH"]
+    assert env["CB_CHANNEL_PUSH"] and "MM_CHANNEL_PUSH" not in env  # put: the new name only
 
 
-def test_put_and_drop_cover_every_name():
-    env: dict[str, str] = {}
+def test_put_sets_the_new_name_and_drop_covers_every_name():
+    """put: a child of this version reads the new name only, and an old one left
+    beside it would disagree with it."""
+    env = {"MM_BOT_TOKEN": "stale", "MATTERMOST_TOKEN": "stale"}
     config.put("CB_MM_BOT_TOKEN", SECRET, env)
-    assert env == dict.fromkeys(("CB_MM_BOT_TOKEN", "MM_BOT_TOKEN", "MATTERMOST_TOKEN"), SECRET)
+    assert env == {"CB_MM_BOT_TOKEN": SECRET}
+    config.check(env)
+    env |= config.both("CB_MM_BOT_TOKEN", SECRET)
     config.drop("MM_BOT_TOKEN", env)
     assert env == {}

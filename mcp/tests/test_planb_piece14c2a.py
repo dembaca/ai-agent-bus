@@ -58,7 +58,7 @@ class Bus:
 def _clean(monkeypatch: pytest.MonkeyPatch) -> Any:
     nobot.reset()
     monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
-    monkeypatch.delenv("MM_BOT_USER_ID", raising=False)
+    monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
     monkeypatch.delenv("CB_PLANB_TEST", raising=False)
     monkeypatch.setattr(stats, "_uid", "")
     yield

@@ -80,12 +80,11 @@ STATE_MAX = 65536
 # reading the registrar's release record takes (RT-6.32): its pinned keys, its
 # URL, TLS and proxy settings. Never a token, the registration secret or
 # anything else of the session.
-# Both spellings of each renamed name (docs/env-names.md, "Lists of names"):
-# without the new ones a host that set only CB_RELEASE_SIGNERS would check
-# without its signers.
-CHILD_ENV = ("CB_RELEASE_URL", "MM_RELEASE_URL", "CB_RELEASE_SIGNERS", "MM_RELEASE_SIGNERS",
-             "CB_BUS_HOST_DIR", "MM_BUS_HOST_DIR", "CORRAL_WORKDIR",
-             "MM_REGISTRAR_KEYS", "MM_REGISTER_URL", "CB_MM_CHAT_URL", "MM_CHAT_URL", "SSL_CERT_FILE", "SSL_CERT_DIR",
+# The new names only since 0.106.0 (docs/env-names.md, "Lists of names"): an
+# old name set alone refuses the server's start, one beside an equal new name
+# is no longer read, so the child needs only the new one.
+CHILD_ENV = ("CB_RELEASE_URL", "CB_RELEASE_SIGNERS", "CB_BUS_HOST_DIR", "CORRAL_WORKDIR",
+             "MM_REGISTRAR_KEYS", "MM_REGISTER_URL", "CB_MM_CHAT_URL", "SSL_CERT_FILE", "SSL_CERT_DIR",
              "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy")
 
 _VER = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")

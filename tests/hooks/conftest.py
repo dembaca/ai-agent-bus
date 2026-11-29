@@ -359,11 +359,11 @@ def run(mm, tmp_path):
             "PATH": os.environ["PATH"],
             "HOME": str(tmp_path),
             "XDG_STATE_HOME": str(state),
-            "MM_CHAT_URL": mm.url,
-            "MM_BOT_TOKEN": "bot-token-for-tests",
-            "MM_BOT_USER_ID": ME,
-            "MM_TEAM_ID": TEAM,
-            "MM_CHANNEL_ID": CHANNEL,
+            "CB_MM_CHAT_URL": mm.url,
+            "CB_MM_BOT_TOKEN": "bot-token-for-tests",
+            "CB_MM_BOT_USER_ID": ME,
+            "CB_MM_TEAM_ID": TEAM,
+            "CB_MM_CHANNEL_ID": CHANNEL,
         }
         base.update({k: v for k, v in env.items() if v is not None})
         for k, v in env.items():
@@ -371,7 +371,7 @@ def run(mm, tmp_path):
                 base.pop(k, None)
         argv = ["bash", str(ROOT / script), *args]
         if fd_token:
-            base["CB_MM_TEST_FD_TOKEN"] = base.pop("CB_MM_BOT_TOKEN", "") or base.pop("MM_BOT_TOKEN", "")
+            base["CB_MM_TEST_FD_TOKEN"] = base.pop("CB_MM_BOT_TOKEN", "") or base.pop("CB_MM_BOT_TOKEN", "")
             argv = ["bash", "-c", 'exec 3<<<"$CB_MM_TEST_FD_TOKEN"; unset CB_MM_TEST_FD_TOKEN; '
                     'CB_MM_BOT_TOKEN_FD=3 exec bash "$@"', "_", *argv[1:]]
         with contextlib.ExitStack() as stack:
@@ -381,7 +381,7 @@ def run(mm, tmp_path):
                     if bus == "env":
                         base |= found
                 # The token is the MCP server's alone: hooks and listener never see it.
-                base = {k: v for k, v in base.items() if k not in ("CB_MM_BOT_TOKEN", "MM_BOT_TOKEN", "MATTERMOST_TOKEN")}
+                base = {k: v for k, v in base.items() if k not in ("CB_MM_BOT_TOKEN", "CB_MM_BOT_TOKEN", "CB_MM_BOT_TOKEN")}
             p = subprocess.run(argv, input=stdin, env=base,
                                capture_output=True, text=True, timeout=60, cwd=cwd)
         return Result(p.returncode, p.stdout, p.stderr)

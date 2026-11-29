@@ -106,13 +106,13 @@ self_update() {
   layout="$(dirname "$ROOT")"
   [[ "${layout##*/}" == releases && -f "$ROOT/bin/mm-agent-host-install.sh" && ! -L "$out" ]] || return 0
   declare -F mm_bounded >/dev/null || return 0
-  # Old and new names that differ (#169): no update with either of them.
+  # Old and new names that differ, or an old name set alone (#169): no update.
   if [[ -n "${CB_ENV_ERR:-}" ]]; then log "self-update: skipped, ${CB_ENV_ERR}"; return 0; fi
   host="${CB_BUS_HOST_DIR:-$(dirname "$layout")/current}"
-  e=(PATH="$PATH" CB_BUS_HOST_DIR="$host" MM_BUS_HOST_DIR="$host" UV_HTTP_TIMEOUT=60)
+  # The new names only (#169, since 0.106.0): an old one set alone refused above.
+  e=(PATH="$PATH" CB_BUS_HOST_DIR="$host" UV_HTTP_TIMEOUT=60)
   for v in HOME USER LOGNAME LANG LC_ALL TMPDIR XDG_STATE_HOME CORRAL_SANDBOX CORRAL_SESSION_ID CORRAL_WORKDIR \
-           CB_RELEASE_URL MM_RELEASE_URL CB_RELEASE_SIGNERS MM_RELEASE_SIGNERS MM_REGISTRAR_KEYS MM_REGISTER_URL \
-           CB_MM_CHAT_URL MM_CHAT_URL MATTERMOST_URL \
+           CB_RELEASE_URL CB_RELEASE_SIGNERS MM_REGISTRAR_KEYS MM_REGISTER_URL CB_MM_CHAT_URL \
            SSL_CERT_FILE SSL_CERT_DIR HTTPS_PROXY https_proxy NO_PROXY no_proxy; do
     if [[ -n "${!v+set}" ]]; then e+=("$v=${!v}"); fi
   done
@@ -140,8 +140,10 @@ shopt -u nocasematch
 BIN="$ROOT/bin"
 # shellcheck source=../../bin/mm-agent-lib.sh
 CB_ENV_DEFER=1 source "$BIN/mm-agent-lib.sh"
-# Old and new names that differ (#169): the bot still goes, with the new
-# names' values; the self-update is skipped (self_update).
+# Old and new names that differ, or an old name set alone (#169, no longer read
+# since 0.106.0): the bot still goes, with the new names' values; the
+# self-update is skipped (self_update), so a refused MM_RELEASE_SIGNERS never
+# installs without its signers.
 [[ -z "$CB_ENV_ERR" ]] || log "refused: ${CB_ENV_ERR}"
 
 SESSION_FILE="${STATE_DIR}/${SESSION_KEY}.env"

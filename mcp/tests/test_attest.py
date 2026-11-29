@@ -40,8 +40,8 @@ def _own_config(monkeypatch):
     """The session's own settings and the keys of its files come from each
     test, never from the shell: a Claude Code session's id or workspace
     decides which session file is read (RT-6.10, RT-6.17 step 2)."""
-    for name in ("MM_RESPONSIBLE_HUMAN", "MM_TRUSTED_HUMANS", "MM_TRUSTED_HUMAN_USER_IDS",
-                 "MM_OWNER", "MM_OWNER_USER_ID", "MM_AGENT_KIND", "MM_CHANNEL_PUSH",
+    for name in ("CB_RESPONSIBLE_HUMAN", "CB_TRUSTED_HUMANS", "CB_MM_TRUSTED_HUMAN_USER_IDS",
+                 "CB_OWNER", "CB_MM_OWNER_USER_ID", "CB_AGENT_KIND", "MM_CHANNEL_PUSH",
                  "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDE_PROJECT_DIR", "CLAUDECODE"):
         monkeypatch.delenv(name, raising=False)
 
@@ -190,7 +190,7 @@ def test_a_payload_that_is_no_object_or_has_duplicate_keys():
 
 # --- the own session (steps 1-3) --------------------------------------------------
 
-ENV = {"MM_RESPONSIBLE_HUMAN": "alice", "MM_TRUSTED_HUMANS": "alice,bob"}
+ENV = {"CB_RESPONSIBLE_HUMAN": "alice", "CB_TRUSTED_HUMANS": "alice,bob"}
 
 
 def _own(tok, environ=None, keys=None, **kw):
@@ -214,8 +214,8 @@ def test_own_status_words():
 def test_own_mismatch_warns_and_the_env_stays():
     """Step 2: responsible, trusted and kind against the configuration; only
     warnings, nothing changes the session's own settings."""
-    env = {"MM_RESPONSIBLE_HUMAN": "carol", "MM_TRUSTED_HUMANS": "carol,alice,dave",
-           "MM_AGENT_KIND": "autonomous"}
+    env = {"CB_RESPONSIBLE_HUMAN": "carol", "CB_TRUSTED_HUMANS": "carol,alice,dave",
+           "CB_AGENT_KIND": "autonomous"}
     w = " | ".join(_own(token(), environ=env).warnings)
     assert "names @alice as responsible, this session @carol" in w
     assert "trusts @bob, whom this session does not trust" in w
@@ -226,7 +226,7 @@ def test_own_mismatch_warns_and_the_env_stays():
     secret = " | ".join(_own(token(via="secret")).warnings)
     assert "registered with the shared secret (attestation via secret)" in secret
     assert "only where Mattermost's native owner agrees" in secret
-    placeholder = {"MM_TRUSTED_HUMANS": "${MM_TRUSTED_HUMANS}", "MM_RESPONSIBLE_HUMAN": "alice"}
+    placeholder = {"CB_TRUSTED_HUMANS": "${MM_TRUSTED_HUMANS}", "CB_RESPONSIBLE_HUMAN": "alice"}
     assert attest.own_config(placeholder) == ("alice", [], "session")
 
 
@@ -382,7 +382,7 @@ async def test_session_start_takes_the_attestation_and_compares_it(monkeypatch):
     """RT-6.10 with an attestation: it reaches the environment and the session
     file; a valid one replaces the profile read-back in the warning."""
     monkeypatch.setenv("MM_REGISTRAR_KEYS", _x(_key()))
-    monkeypatch.setenv("MM_TRUSTED_HUMANS", "dave")
+    monkeypatch.setenv("CB_TRUSTED_HUMANS", "dave")
     monkeypatch.setattr(attest.time, "time", lambda: NOW)
     tok = _mine()
     c = _registrar({"username": "agent-me", "user_id": SELF, "bot_token": "t", "attestation": tok})
@@ -409,7 +409,7 @@ def test_adopt_takes_the_attestation_from_the_session_file(monkeypatch, tmp_path
     else:
         workspace = tmp_path / "work"
         workspace.mkdir()
-        monkeypatch.setenv("MM_WORKSPACE", str(workspace))
+        monkeypatch.setenv("CB_WORKSPACE", str(workspace))
     tok = _mine()
     session_file.write(SessionInfo(url="https://mm.example", name="proj", username="agent-me",
                                    user_id=SELF, bot_token="t", attestation=tok), "team", "agents")
@@ -438,7 +438,7 @@ def test_the_host_process_takes_the_attestation_and_the_keys():
 # --- bus_info and the HELLO card (steps 2, 4) --------------------------------------
 
 class _Chat(FakeChat):
-    trusted_source = "MM_TRUSTED_HUMANS"
+    trusted_source = "CB_TRUSTED_HUMANS"
 
 
 async def test_bus_info_names_the_attestation(monkeypatch):
@@ -446,7 +446,7 @@ async def test_bus_info_names_the_attestation(monkeypatch):
     monkeypatch.setattr(server, "_get_client", lambda: chat)
     monkeypatch.setattr(server.lease, "crown_held", lambda uid: False)
     monkeypatch.setattr(attest.time, "time", lambda: NOW)
-    monkeypatch.setenv("MM_TRUSTED_HUMANS", "alice,bob")
+    monkeypatch.setenv("CB_TRUSTED_HUMANS", "alice,bob")
     out = json.loads(await server.bus_info())
     assert out["attestation"] == "none" and "unbound" in out["warning"]
     monkeypatch.setenv(attest.ENV, _mine())

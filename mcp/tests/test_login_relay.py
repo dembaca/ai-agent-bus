@@ -168,7 +168,7 @@ def test_the_relays_login_uses_the_default_store_and_the_offer_carries_no_secret
     assert offer == {"issuer": ISSUER, "client_id": "agent-bus", "nkey": "host", "human": "alice"}
     holder = login_relay.Holder(("127.0.0.1", 1), "k" * 64, *login_relay.settings_of(offer))
     assert holder.login._store.resolve() is keystore.default()  # keychain or the sandbox-home file
-    assert holder.login._nkey_store is holder.login._store      # MM_LOGIN_NKEY=host keeps the key there
+    assert holder.login._nkey_store is holder.login._store      # CB_LOGIN_NKEY=host keeps the key there
     assert not holder.login._migrate                            # the host's old store is out of reach
 
 
@@ -491,7 +491,7 @@ async def test_the_migration_leaves_a_chosen_file_store_at_the_old_place_alone(t
     place = tmp_path / "state" / "mm-agent-bus" / "login"
     monkeypatch.setattr(keystore, "_chosen", keystore.HostFile(place))
     put(keystore.HostFile(place), "refresh-secret-0")
-    # a seed in the same place, as MM_LOGIN_NKEY=host keeps it
+    # a seed in the same place, as CB_LOGIN_NKEY=host keeps it
     kept = login.Login(login.Settings(ISSUER, "agent-bus", "host"), store=keystore.Ephemeral()).export_seed()
     keystore.HostFile(place).save(keystore.NKEY_SEED, kept)
     script = Script()

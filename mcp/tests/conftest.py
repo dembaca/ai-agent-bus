@@ -66,7 +66,7 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     for name in _BUS_ENV:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    # Each test sees the deprecation warning of an old name afresh.
+    # Each test sees the "can go" warning of an old name afresh.
     monkeypatch.setattr(config, "_warned", set())
     # Only the host process of a keyless session sets it (RT-6.18).
     from mattermost_ai_agent_bus import session_file

@@ -75,7 +75,7 @@ def host(run, tmp_path):
     newer version committed in the clone, not yet tagged."""
     origin = clone(tmp_path)
     dest = tmp_path / "host" / "current"
-    r = run(INSTALL, "--from", str(origin), **uv(tmp_path), MM_BUS_HOST_DIR=str(dest))
+    r = run(INSTALL, "--from", str(origin), **uv(tmp_path), CB_BUS_HOST_DIR=str(dest))
     assert r.code == 0, r.stderr
     rel = dest.resolve()
     py = rel / "mcp" / ".venv" / "bin" / "python"
@@ -96,10 +96,10 @@ def end(run, tmp_path, h, *, registrar_keys: str | None = REGISTRAR_KEYS, **env)
     record preStart wrote."""
     run.state_dir.mkdir(parents=True, exist_ok=True)
     (run.state_dir / f"{SESSION}.release").write_text(f"{h.rel}\n")
-    env.setdefault("MM_RELEASE_URL", str(h.origin))
+    env.setdefault("CB_RELEASE_URL", str(h.origin))
     return run(str(h.layout / "current.hooks" / "mm-session-stop.sh"), **uv(tmp_path),
                CORRAL_SESSION_ID=SESSION, MM_REGISTRAR_KEYS=registrar_keys,
-               MM_RELEASE_SIGNERS=None, **env)
+               CB_RELEASE_SIGNERS=None, **env)
 
 
 def log(run) -> str:
@@ -196,8 +196,8 @@ def test_the_notice_names_the_update_before_the_session_ends(mm, run, tmp_path, 
     mm.registrar_release = (200, record([body(keys["owner"])], f"v{host.nxt}"))
     sign(host.origin, f"v{host.nxt}", keys["owner"])
     py = host.rel / "mcp" / ".venv" / "bin" / "python"
-    r = run(str(host.rel / "bin" / "mm-agent-release-check.sh"), MM_BUS_HOST_DIR=str(host.dest),
-            MM_RELEASE_URL=str(host.origin), MM_RELEASE_SIGNERS=None, MM_REGISTRAR_KEYS=REGISTRAR_KEYS)
+    r = run(str(host.rel / "bin" / "mm-agent-release-check.sh"), CB_BUS_HOST_DIR=str(host.dest),
+            CB_RELEASE_URL=str(host.origin), CB_RELEASE_SIGNERS=None, MM_REGISTRAR_KEYS=REGISTRAR_KEYS)
     assert py.exists() and "the registrar names v" in r.stderr, r.stderr
     assert auto_env(run)["TARGET"] == host.nxt and auto_env(run)["KEYS"] == "none"
     assert not pinned(tmp_path).exists() and host.dest.resolve() == host.rel
@@ -236,7 +236,7 @@ def test_no_update(mm, run, tmp_path, keys, host, case):
         set_version(host.origin, later)
         sign(host.origin, f"v{later}", keys["owner"])
     elif case == "held":
-        assert run(INSTALL, "--hold", MM_BUS_HOST_DIR=str(host.dest)).code == 0
+        assert run(INSTALL, "--hold", CB_BUS_HOST_DIR=str(host.dest)).code == 0
     elif case == "another session":
         run.state_dir.mkdir(parents=True, exist_ok=True)
         (run.state_dir / "sess-b.release").write_text(f"{host.rel}\n")
@@ -319,7 +319,7 @@ def test_the_start_hook_says_what_will_happen(mm, run, tmp_path, host):
     run.state_dir.mkdir(parents=True, exist_ok=True)
     (run.state_dir / "release-auto.env").write_text(f"REGISTRAR=ok\nTARGET={host.nxt}\nKEYS=match\n")
     r = run(str(host.layout / "current.hooks" / "mm-session-start.sh"), CORRAL_SESSION_ID="sess-s",
-            MM_REG_SECRET="test-secret", MM_PROJECT_CHANNEL="proj-x", MM_TEAM="team", MM_BOT_TOKEN=None)
+            MM_REG_SECRET="test-secret", CB_MM_PROJECT_CHANNEL="proj-x", CB_MM_TEAM="team", CB_MM_BOT_TOKEN=None)
     assert f"updates itself to v{host.nxt} when this session ends (RT-6.32)" in r.stderr, r.stderr
 
 
@@ -340,30 +340,30 @@ def test_the_turn_end_banner_says_it_updates_itself(mm, run, tmp_path, monkeypat
 def test_hold_and_unhold(run, tmp_path, host):
     """RT-6.32 step 1: --hold writes release-hold beside releases/ (not in the
     state directory), --unhold removes it; both alone; the notice says held."""
-    r = run(INSTALL, "--hold", MM_BUS_HOST_DIR=str(host.dest))
+    r = run(INSTALL, "--hold", CB_BUS_HOST_DIR=str(host.dest))
     f = host.layout / "release-hold"
     assert r.code == 0 and "Held" in r.stdout and f.is_file() and f.stat().st_mode & 0o777 == 0o600
-    assert run(INSTALL, "--hold", MM_BUS_HOST_DIR=str(host.dest)).stdout.startswith("Self-updates are held")
+    assert run(INSTALL, "--hold", CB_BUS_HOST_DIR=str(host.dest)).stdout.startswith("Self-updates are held")
     assert release.held(host.layout)
     assert bash_auto_notice(run, host, VERSION).startswith("self-update held on this host")
     assert release.auto_line(VERSION, run.state_dir, host.layout).startswith("self-update held")
-    r = run(INSTALL, "--hold", "--release", "v1.2.3", MM_BUS_HOST_DIR=str(host.dest))
+    r = run(INSTALL, "--hold", "--release", "v1.2.3", CB_BUS_HOST_DIR=str(host.dest))
     assert r.code != 0 and "takes no other option" in r.stderr
-    r = run(INSTALL, "--unhold", MM_BUS_HOST_DIR=str(host.dest))
+    r = run(INSTALL, "--unhold", CB_BUS_HOST_DIR=str(host.dest))
     assert r.code == 0 and "Unheld" in r.stdout and not f.exists()
-    assert "not held" in run(INSTALL, "--unhold", MM_BUS_HOST_DIR=str(host.dest)).stdout
+    assert "not held" in run(INSTALL, "--unhold", CB_BUS_HOST_DIR=str(host.dest)).stdout
     assert "held by --hold" in log(run) and "unheld by --unhold" in log(run)
     # A symlink holds too, and --unhold removes it, not what it points at.
     target = tmp_path / "elsewhere"
     target.write_text("x")
     os.symlink(target, f)
     assert release.held(host.layout)
-    assert run(INSTALL, "--unhold", MM_BUS_HOST_DIR=str(host.dest)).code == 0
+    assert run(INSTALL, "--unhold", CB_BUS_HOST_DIR=str(host.dest)).code == 0
     assert not os.path.lexists(f) and target.exists()
 
 
 def test_auto_takes_no_other_option(run, tmp_path):
-    r = run(INSTALL, "--auto", "--downgrade", MM_BUS_HOST_DIR=str(tmp_path / "host" / "current"))
+    r = run(INSTALL, "--auto", "--downgrade", CB_BUS_HOST_DIR=str(tmp_path / "host" / "current"))
     assert r.code != 0 and "--auto takes no other option" in r.stderr
     assert not Path(tmp_path / "host" / "release-signers").exists()
 

@@ -391,7 +391,7 @@ async def test_a_mandated_post_never_approves(chat):
 async def test_bus_info_shows_the_mandate(chat, monkeypatch):
     """RT-6.26 step 6: role, by, until, holder, post; why when none holds."""
     class _Info(_Homes):
-        trusted_source = "MM_TRUSTED_HUMANS"
+        trusted_source = "CB_TRUSTED_HUMANS"
         channel_name = "agents"
 
         async def username(self, uid):

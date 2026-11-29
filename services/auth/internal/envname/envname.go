@@ -1,11 +1,13 @@
 // Package envname reads the login service's environment variables under
-// their CB_ names, with the old names as a fallback (docs/env-names.md,
-// "The reading rule").
+// their CB_ names (docs/env-names.md, "The reading rule" and "After the
+// fallbacks go: refuse, never ignore").
 //
-// For each setting it reads the new name first. Unset, it reads the old name
-// and warns once per Env (one Env per process) that the new name replaces it.
-// Two names set to different values are an error that names both, never a
-// value. Equal values pass, with a warning that the old name can go. A name
+// Since 0.106.0 an old name is never read. Set without its new name it is an
+// error that names both, never a value: an ignored old name would fail open
+// (a pinned CA file, the emergency brake or an approver group dropped without
+// a word). Two names set to different values are an error that names both,
+// never a value. Equal values pass, with one warning per Env (one Env per
+// process) that the old name can go. A name
 // that is in the environment with an empty value is set. A value that is
 // exactly an unexpanded placeholder such as ${CB_AUTH_NATS_CA_FILE} refuses:
 // these services have no plugin manifest that would expand it, so it is a
@@ -22,14 +24,10 @@ import (
 	"sync"
 )
 
-// removalRelease is the one-line switch for 0.106.0 (the
-// removal release, docs/env-names.md "After the fallbacks go"): set to true,
-// an old name set without its new name refuses to start instead of being
-// read. Never simply drop the fallback: an ignored old name fails open.
-const removalRelease = false
-
 // renamed maps each new name to its old names, oldest last. Every name the
-// login service and authd read is here; Get panics on any other.
+// login service and authd read is here; Get panics on any other. The old
+// names are no longer read: they are the names that refuse the start (keep
+// them for at least one release after 0.106.0, docs/env-names.md).
 var renamed = map[string][]string{
 	"CB_AUTH_ACCOUNT":               {"AUTH_ACCOUNT"},
 	"CB_AUTH_ADMIN_LISTEN_ADDR":     {"AUTH_ADMIN_LISTEN_ADDR"},
@@ -101,11 +99,10 @@ func Map(m map[string]string) Lookup {
 type Warn func(msg string, args ...any)
 
 // Env reads names by the reading rule. Make one per process: it warns about
-// each old name once.
+// each old name set beside its new name once.
 type Env struct {
-	lookup    Lookup
-	warn      Warn
-	refuseOld bool // removalRelease; a field so the tests can cover it
+	lookup Lookup
+	warn   Warn
 
 	mu      sync.Mutex
 	warned  map[string]bool
@@ -117,8 +114,7 @@ func New(lookup Lookup, warn Warn) *Env {
 	if warn == nil {
 		warn = func(string, ...any) {}
 	}
-	return &Env{lookup: lookup, warn: warn, refuseOld: removalRelease,
-		warned: map[string]bool{}, checked: map[string]bool{}}
+	return &Env{lookup: lookup, warn: warn, warned: map[string]bool{}, checked: map[string]bool{}}
 }
 
 // Service lists the login service's names (CB_AUTH_…, and the one CB_MM_ name
@@ -165,9 +161,11 @@ func (e *Env) set(name string) (string, bool, error) {
 	return v, true, nil
 }
 
-// Get returns the value of the setting name (a new CB_ name) by the reading
-// rule, and whether any of its names is set. Its error names the names that
-// disagree, or the name that holds an unexpanded placeholder, never a value.
+// Get returns the value of the setting name (a new CB_ name), and whether any
+// of its names is set. An old name is never read: set without name it refuses
+// with "<OLD> is no longer read since 0.106.0; set <NEW> instead". Its error
+// names the old name and the new one, the names that disagree, or the name
+// that holds an unexpanded placeholder, never a value.
 func (e *Env) Get(name string) (string, bool, error) {
 	old := mustOld(name)
 	type hit struct{ name, value string }
@@ -184,6 +182,15 @@ func (e *Env) Get(name string) (string, bool, error) {
 	if len(hits) == 0 {
 		return "", false, nil
 	}
+	if hits[0].name != name {
+		// The new name is unset: every old name that is set refuses, never
+		// read and never ignored.
+		var errs []error
+		for _, h := range hits {
+			errs = append(errs, fmt.Errorf("%s is no longer read since 0.106.0; set %s instead", h.name, name))
+		}
+		return "", true, errors.Join(errs...)
+	}
 	for _, h := range hits[1:] {
 		if h.value != hits[0].value {
 			set := make([]string, len(hits))
@@ -193,21 +200,9 @@ func (e *Env) Get(name string) (string, bool, error) {
 			return "", true, fmt.Errorf("%s are set to different values: keep %s only", strings.Join(set, " and "), name)
 		}
 	}
-	newSet := hits[0].name == name
-	if !newSet && e.refuseOld {
-		return "", true, fmt.Errorf("%s is no longer read: rename it to %s", hits[0].name, name)
-	}
-	for _, h := range hits {
-		if h.name == name {
-			continue
-		}
-		if newSet {
-			e.once(h.name, "old environment variable set alongside its new name with the same value; remove it",
-				"old", h.name, "new", name)
-		} else {
-			e.once(h.name, "deprecated environment variable; rename it, the next release refuses the old name",
-				"old", h.name, "new", name)
-		}
+	for _, h := range hits[1:] {
+		e.once(h.name, "old environment variable set alongside its new name with the same value; it is no longer read, remove it",
+			"old", h.name, "new", name)
 	}
 	return hits[0].value, true, nil
 }

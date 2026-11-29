@@ -127,8 +127,9 @@ fi
 
 # shellcheck source=../../bin/mm-agent-lib.sh
 CB_ENV_DEFER=1 source "$BIN/mm-agent-lib.sh"
-# Old and new names of one setting that differ (#169): no bus, and the reason
-# names both (never a value).
+# Old and new names of one setting that differ, or an old name set without its
+# new one (#169, no longer read since 0.106.0): no bus, and the reason names
+# both (never a value).
 [[ -z "$CB_ENV_ERR" ]] || no_bus "$CB_ENV_ERR"
 
 # Unregister the bot this run registered: with its own token first, which the
@@ -678,7 +679,11 @@ if jq -nc --rawfile key /dev/fd/4 --rawfile tok /dev/fd/5 --argjson base "$ENV_J
                    .CB_MM_BOT_TOKEN, .MM_BOT_TOKEN, .MATTERMOST_TOKEN, .CB_BUS_KEPT_SID, .MM_BUS_KEPT_SID,
                    .CB_BUS_MCP_ENDPOINT, .MM_BUS_MCP_ENDPOINT, .CB_BUS_ENDPOINT, .MM_BUS_ENDPOINT,
                    .CB_BUS_UNAVAILABLE, .MM_BUS_UNAVAILABLE))
-            + $base + (if $defer == "1" then {} else {CB_MM_BOT_TOKEN: $tok, MM_BOT_TOKEN: $tok} end)
+            # The host process is of this version: the settings under their new names only
+            # (#169, since 0.106.0); the old copies are for the sandbox (ENV_JSON).
+            + ($base | with_entries(select(.key | (test("^(MM_[A-Z0-9_]+|MATTERMOST_URL)$") | not)
+                                                  or test("^MM_(AGENT_PREFIX|REGISTER_URL)$"))))
+            + (if $defer == "1" then {} else {CB_MM_BOT_TOKEN: $tok} end)
             + (if $kept != "" then {CB_BUS_KEPT_SID: $kept, MM_BUS_KEPT_SID: $kept} else {} end))}
      + (if $defer == "1" then {defer: {name: $name, display: $display, secret: $sec}} else {} end)' \
        4< <(printf '%s' "$BUS_KEY") 5< <(printf '%s' "$CB_MM_BOT_TOKEN") \

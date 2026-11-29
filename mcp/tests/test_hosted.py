@@ -479,8 +479,7 @@ def test_apply_session_sets_names_and_never_changes_directory(tmp_path, monkeypa
         {"CLAUDE_CODE_SESSION_ID": "s1", "cwd": "/w/./x/..", "CB_CHANNEL_PUSH": "0",
          "HOME": str(tmp_path), "evil": "x"}), environ=env)
     assert env == {"HOME": "/host/home", "XDG_STATE_HOME": "/host/state", "CB_MM_BOT_TOKEN": "t",
-                   "CLAUDE_CODE_SESSION_ID": "s1", "CB_CHANNEL_PUSH": "0", "MM_CHANNEL_PUSH": "0",
-                   "CLAUDE_PROJECT_DIR": "/w"}
+                   "CLAUDE_CODE_SESSION_ID": "s1", "CB_CHANNEL_PUSH": "0", "CLAUDE_PROJECT_DIR": "/w"}
     assert os.getcwd() == cwd
 
 

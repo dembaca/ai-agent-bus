@@ -12,7 +12,7 @@ Coordinate multiple coding agents over Mattermost using **ephemeral bots**.
 Repo root, whichever way the bus was installed:
 
 ```bash
-BUS="${CLAUDE_PLUGIN_ROOT:-$MM_AGENT_BUS_ROOT}"
+BUS="${CLAUDE_PLUGIN_ROOT:-$CB_AGENT_BUS_ROOT}"
 ```
 
 ## Contract

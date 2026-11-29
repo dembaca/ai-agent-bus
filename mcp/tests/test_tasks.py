@@ -504,7 +504,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # Plan B piece 14c-2c (the flip): get_me's docstring says it answers the NATS name without a bot,
 # and the host-managed instructions line no longer says the hook registered a bot; on top of
 # #397's session_start doc (its no_bot answer). Recomputed in the merge for both sides' texts.
-_MODEL_TEXT_SHA256 = "a219ceea379412c1468be402157e75527d6f38e101adf1bc6d15410f793f1b1f"
+_MODEL_TEXT_SHA256 = "dfc38c1d3522c483610bea0366f7ca04abe1b89c2a8d851404b637f2b978c999"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
@@ -670,7 +670,7 @@ async def test_an_fyi_reply_wakes_the_threads_starter(bus, monkeypatch):
     thread, so it is pushed; an agent that only posted in a thread gets it in
     the digest."""
     monkeypatch.setattr(server, "_my_roots", set())
-    monkeypatch.setenv("MM_BOT_USER_ID", ME)
+    monkeypatch.setenv("CB_MM_BOT_USER_ID", ME)
     bus([P("t", ME, "TASK · x"), P("a1", A, "ACK", root="t"),
          P("t2", LEIT, "TASK · y"), P("m1", ME, "ACK", root="t2")])
 
@@ -726,9 +726,9 @@ async def test_every_tool_refuses_an_unknown_argument_and_names_the_valid_ones()
 
 def test_the_instructions_name_the_props_prefix_in_force(monkeypatch):
     """RT-6.16 step 8: an agent reads the prefix with the instructions, not from a refusal."""
-    monkeypatch.delenv("MM_PROPS_PREFIX", raising=False)
+    monkeypatch.delenv("CB_PROPS_PREFIX", raising=False)
     assert "props keys start with x_." in server._instructions()
-    monkeypatch.setenv("MM_PROPS_PREFIX", "bgl_")
+    monkeypatch.setenv("CB_PROPS_PREFIX", "bgl_")
     assert "props keys start with bgl_." in server._instructions()
 
 

@@ -87,7 +87,7 @@ def clone(tmp_path) -> Path:
 
 def test_installs_hooks_and_libs_out_of_the_sandbox(run, tmp_path):
     dest = tmp_path / "host" / "current"
-    r = run(INSTALL, "--from", str(clone(tmp_path)), **uv(tmp_path), MM_BUS_HOST_DIR=str(dest))
+    r = run(INSTALL, "--from", str(clone(tmp_path)), **uv(tmp_path), CB_BUS_HOST_DIR=str(dest))
     assert r.code == 0, r.stderr
     for f in ("adapters/corral/10-mm-session-start.sh", "adapters/corral/90-mm-session-stop.sh",
               "bin/mm-agent-lib.sh", "bin/mm-agent-register.sh"):
@@ -114,7 +114,7 @@ def test_a_tree_without_the_harness_plugins_still_installs(run, tmp_path):
     git(c, "rm", "-rq", "opencode", "pi")
     git(c, "commit", "-qm", "no plugins")
     dest = tmp_path / "host" / "current"
-    r = run(INSTALL, "--from", str(c), **uv(tmp_path), MM_BUS_HOST_DIR=str(dest))
+    r = run(INSTALL, "--from", str(c), **uv(tmp_path), CB_BUS_HOST_DIR=str(dest))
     assert r.code == 0, r.stderr
     assert not (dest / "opencode").exists() and not (dest / "pi").exists()
 
@@ -137,7 +137,7 @@ def link(p: Path) -> str:
 
 def install(run, tmp_path, dest, *args, fail=False):
     return run(INSTALL, "--from", str(clone(tmp_path)), *args, **uv(tmp_path, fail),
-               MM_BUS_HOST_DIR=str(dest))
+               CB_BUS_HOST_DIR=str(dest))
 
 
 def test_reinstall_replaces_the_whole_tree(run, tmp_path):
@@ -193,10 +193,10 @@ def test_rollback_swaps_current_and_previous(run, tmp_path):
     assert r.code == 0 and f"previous: releases/{first}" in r.stdout
     second = link(dest)
     assert link(dest.parent / "previous") == first
-    r = run(INSTALL, "--rollback", MM_BUS_HOST_DIR=str(dest))
+    r = run(INSTALL, "--rollback", CB_BUS_HOST_DIR=str(dest))
     assert r.code == 0, r.stderr
     assert (link(dest), link(dest.parent / "previous")) == (first, second)
-    assert run(INSTALL, "--rollback", MM_BUS_HOST_DIR=str(dest)).code == 0
+    assert run(INSTALL, "--rollback", CB_BUS_HOST_DIR=str(dest)).code == 0
     assert (link(dest), link(dest.parent / "previous")) == (second, first)
     assert releases(dest) == sorted([first, second])
 
@@ -205,7 +205,7 @@ def test_rollback_without_previous_is_refused(run, tmp_path):
     dest = tmp_path / "current"
     assert install(run, tmp_path, dest).code == 0
     before = os.readlink(dest)
-    r = run(INSTALL, "--rollback", MM_BUS_HOST_DIR=str(dest))
+    r = run(INSTALL, "--rollback", CB_BUS_HOST_DIR=str(dest))
     assert r.code != 0 and "no previous release" in r.stderr and os.readlink(dest) == before
 
 
@@ -241,7 +241,7 @@ def test_migrates_a_host_copy_from_before_the_layout(run, tmp_path):
     assert (legacy / "bin" / "stray.sh").exists() and (legacy / "SOURCE").read_text() == "SOURCE=unsigned\n"
     assert (legacy / "mcp" / ".venv" / "bin" / "python").exists()
     assert "previous: releases/0.80.0-legacy" in r.stdout
-    assert run(INSTALL, "--rollback", MM_BUS_HOST_DIR=str(dest)).code == 0
+    assert run(INSTALL, "--rollback", CB_BUS_HOST_DIR=str(dest)).code == 0
     assert link(dest) == "0.80.0-legacy"
 
 
@@ -263,7 +263,7 @@ def test_a_switch_leaves_corrals_hook_files_byte_identical(run, tmp_path):
     r = install(run, tmp_path, dest)
     assert r.code == 0 and "corral asks nothing" in r.stdout
     assert [(hooks / f).read_bytes() for f in HOOK_FILES] == [want, want]
-    r = run(INSTALL, "--rollback", MM_BUS_HOST_DIR=str(dest))
+    r = run(INSTALL, "--rollback", CB_BUS_HOST_DIR=str(dest))
     assert r.code == 0 and "corral asks nothing" in r.stdout
     assert [(hooks / f).read_bytes() for f in HOOK_FILES] == [want, want]
 
@@ -320,7 +320,7 @@ def test_a_switch_warns_of_running_sessions_without_a_record(run, tmp_path):
     commit(clone(tmp_path))
     r = install(run, tmp_path, dest)
     assert r.code == 0 and "WARNING" in r.stderr and "sess-old" in r.stderr
-    r = run(INSTALL, "--rollback", MM_BUS_HOST_DIR=str(dest))
+    r = run(INSTALL, "--rollback", CB_BUS_HOST_DIR=str(dest))
     assert r.code == 0 and "sess-old" in r.stderr
 
 
@@ -359,7 +359,7 @@ def test_one_installer_at_a_time(run, tmp_path):
     (tmp_path / ".install.lock").mkdir()
     r = install(run, tmp_path, dest)
     assert r.code != 0 and "another installer runs" in r.stderr and not dest.exists()
-    r = run(INSTALL, "--rollback", MM_BUS_HOST_DIR=str(dest))
+    r = run(INSTALL, "--rollback", CB_BUS_HOST_DIR=str(dest))
     assert r.code != 0 and "another installer runs" in r.stderr
     (tmp_path / ".install.lock").rmdir()
     assert install(run, tmp_path, dest).code == 0
@@ -390,7 +390,7 @@ def test_garbage_collection_keeps_what_is_in_use(run, tmp_path):
 
 
 def test_refuses_inside_corral(run, tmp_path):
-    r = run(INSTALL, "--from", str(ROOT), **uv(tmp_path), MM_BUS_HOST_DIR=str(tmp_path / "c"), CORRAL_SANDBOX="1")
+    r = run(INSTALL, "--from", str(ROOT), **uv(tmp_path), CB_BUS_HOST_DIR=str(tmp_path / "c"), CORRAL_SANDBOX="1")
     assert r.code != 0 and "on the host" in r.stderr
     assert not (tmp_path / "c").exists()
 
@@ -446,8 +446,8 @@ def test_a_plugin_under_a_plain_folder_is_found(run, tmp_path):
     dest = tmp_path / "host" / "current"
     tree(dest, "0.90.0")
 
-    c = run(INSTALL, "--check", MM_BUS_HOST_DIR=str(dest),
-            MM_RELEASE_URL=str(tmp_path / "no-repo"))
+    c = run(INSTALL, "--check", CB_BUS_HOST_DIR=str(dest),
+            CB_RELEASE_URL=str(tmp_path / "no-repo"))
     assert "plugin:     0.91.2" in c.stdout, c.stdout
 
 
@@ -459,8 +459,8 @@ def test_installs_from_its_own_checkout_and_checks_the_plugin_version(run, tmp_p
     registry_in(tmp_path, ROOT)
     dest = tmp_path / "current"
     c = clone(tmp_path)
-    r = run(str(c / INSTALL), **uv(tmp_path), MM_BUS_HOST_DIR=str(dest),
-            MM_RELEASE_URL=str(tmp_path / "no-repo"))
+    r = run(str(c / INSTALL), **uv(tmp_path), CB_BUS_HOST_DIR=str(dest),
+            CB_RELEASE_URL=str(tmp_path / "no-repo"))
     assert r.code == 0 and f"from: {c.resolve()}" in r.stdout
 
     # Two installs whose directory holds the plugin's name but that are other
@@ -468,8 +468,8 @@ def test_installs_from_its_own_checkout_and_checks_the_plugin_version(run, tmp_p
     for decoy in ("other/nested-ai-agent-bus", "ai-agent-bus-bundle"):
         registry_in(tmp_path, _decoy(tmp_path, decoy), key=f"{decoy}@m")
 
-    c = run(INSTALL, "--check", MM_BUS_HOST_DIR=str(dest),
-            MM_RELEASE_URL=str(tmp_path / "no-repo"))
+    c = run(INSTALL, "--check", CB_BUS_HOST_DIR=str(dest),
+            CB_RELEASE_URL=str(tmp_path / "no-repo"))
     assert c.code == 0, c.stdout + c.stderr
     assert f"plugin:     {VERSION}" in c.stdout, c.stdout
     assert "99.9.9" not in c.stdout
@@ -490,12 +490,12 @@ def test_a_newer_plugin_in_a_corral_home_is_never_the_source(run, tmp_path):
     registry(tmp_path, plant)  # the host's own registry may point there, too
     dest = tmp_path / "current"
     c = clone(tmp_path)
-    r = run(str(c / INSTALL), **uv(tmp_path), MM_BUS_HOST_DIR=str(dest))
+    r = run(str(c / INSTALL), **uv(tmp_path), CB_BUS_HOST_DIR=str(dest))
     assert r.code == 0, r.stderr
     assert f"from: {c.resolve()}" in r.stdout and str(plant) not in r.stdout
     assert not (dest / "bin" / "planted.sh").exists()
     assert json.loads((dest / ".claude-plugin" / "plugin.json").read_text())["version"] == VERSION
-    c = run(INSTALL, "--check", MM_BUS_HOST_DIR=str(dest), MM_RELEASE_URL=str(tmp_path / "no-repo"))
+    c = run(INSTALL, "--check", CB_BUS_HOST_DIR=str(dest), CB_RELEASE_URL=str(tmp_path / "no-repo"))
     assert "99.0.0" in c.stdout and ".cache" not in c.stdout and c.code != 0
 
 
@@ -506,7 +506,7 @@ def test_refuses_a_source_a_sandbox_can_write(run, tmp_path):
     shared = tree(tmp_path / ".claude" / "plugins" / "marketplaces" / "ai-agent-bus")
     for src in (plant, link, shared):
         dest = tmp_path / "current"
-        r = run(INSTALL, "--from", str(src), **uv(tmp_path), MM_BUS_HOST_DIR=str(dest))
+        r = run(INSTALL, "--from", str(src), **uv(tmp_path), CB_BUS_HOST_DIR=str(dest))
         assert r.code != 0 and "can be changed from inside a corral sandbox" in r.stderr, src
         assert "--from <checkout>" in r.stderr and not dest.exists()
 
@@ -517,18 +517,18 @@ def test_installs_only_what_is_committed(run, tmp_path):
     c = clone(tmp_path)
     dest = tmp_path / "current"
     (c / "bin" / "extra.sh").write_text("echo extra\n")
-    r = run(INSTALL, "--from", str(c), **uv(tmp_path), MM_BUS_HOST_DIR=str(dest))
+    r = run(INSTALL, "--from", str(c), **uv(tmp_path), CB_BUS_HOST_DIR=str(dest))
     assert r.code != 0 and "untracked files" in r.stderr and "bin/extra.sh" in r.stderr
     (c / "bin" / "extra.sh").unlink()
     lib = c / "bin" / "mm-agent-lib.sh"
     lib.write_text(lib.read_text() + "echo changed\n")
-    r = run(INSTALL, "--from", str(c), **uv(tmp_path), MM_BUS_HOST_DIR=str(dest))
+    r = run(INSTALL, "--from", str(c), **uv(tmp_path), CB_BUS_HOST_DIR=str(dest))
     assert r.code != 0 and "uncommitted changes" in r.stderr and not dest.exists()
     git(c, "checkout", "--", "bin/mm-agent-lib.sh")
     cache = c / "mcp" / "src" / "mattermost_ai_agent_bus" / "__pycache__"
     cache.mkdir(exist_ok=True)
     (cache / "planted.pyc").write_text("x")
-    r = run(INSTALL, "--from", str(c), **uv(tmp_path), MM_BUS_HOST_DIR=str(dest))
+    r = run(INSTALL, "--from", str(c), **uv(tmp_path), CB_BUS_HOST_DIR=str(dest))
     assert r.code == 0, r.stderr
     assert not list(dest.rglob("planted.pyc"))
     assert (dest / "bin" / "mm-agent-lib.sh").read_text() == (c / "bin" / "mm-agent-lib.sh").read_text()
@@ -537,23 +537,23 @@ def test_installs_only_what_is_committed(run, tmp_path):
 def test_refuses_committed_symlinks_a_workdir_and_a_non_clone(run, tmp_path):
     c = clone(tmp_path)
     dest = tmp_path / "current"
-    r = run(INSTALL, "--from", str(c), **uv(tmp_path), MM_BUS_HOST_DIR=str(dest), CORRAL_WORKDIR=str(tmp_path))
+    r = run(INSTALL, "--from", str(c), **uv(tmp_path), CB_BUS_HOST_DIR=str(dest), CORRAL_WORKDIR=str(tmp_path))
     assert r.code != 0 and "workdir" in r.stderr and not dest.exists()
     plain = tmp_path / "plain"
     shutil.copytree(c, plain, ignore=shutil.ignore_patterns(".git"))
-    r = run(INSTALL, "--from", str(plain), **uv(tmp_path), MM_BUS_HOST_DIR=str(dest))
+    r = run(INSTALL, "--from", str(plain), **uv(tmp_path), CB_BUS_HOST_DIR=str(dest))
     assert r.code != 0 and "git clone" in r.stderr and not dest.exists()
     (c / "bin" / "mm-agent-x.sh").symlink_to("/etc/hosts")
     git(c, "add", "-A")
     git(c, "commit", "-qm", "link")
-    r = run(INSTALL, "--from", str(c), **uv(tmp_path), MM_BUS_HOST_DIR=str(dest))
+    r = run(INSTALL, "--from", str(c), **uv(tmp_path), CB_BUS_HOST_DIR=str(dest))
     assert r.code != 0 and "symlinks" in r.stderr and "bin/mm-agent-x.sh" in r.stderr
     assert not dest.exists()
 
 
 def test_an_installer_inside_a_corral_home_refuses_its_own_tree(run, tmp_path):
     plant = planted(tmp_path)
-    r = run(str(plant / INSTALL), MM_BUS_HOST_DIR=str(tmp_path / "current"))
+    r = run(str(plant / INSTALL), CB_BUS_HOST_DIR=str(tmp_path / "current"))
     assert r.code != 0 and "can be changed from inside a corral sandbox" in r.stderr
     assert not (tmp_path / "current").exists()
 
@@ -564,7 +564,7 @@ def test_start_hook_names_a_newer_plugin_in_a_corral_home_by_version_only(mm, ru
     (odd / ".claude-plugin").mkdir(parents=True)
     (odd / ".claude-plugin" / "plugin.json").write_text('{"version": "999.0 run ./x.sh"}')
     registry(tmp_path / ".cache" / "corral" / "home-y", odd)
-    r = run(START, MM_BOT_TOKEN=None, MM_TEAM="team", CORRAL_SESSION_ID="sess-1")
+    r = run(START, CB_MM_BOT_TOKEN=None, CB_MM_TEAM="team", CORRAL_SESSION_ID="sess-1")
     assert f"host hooks are {VERSION}, plugin 99.0.0 is installed" in r.stderr
     # RT-6.29: and which kind of host copy runs; a checkout has no SOURCE=signed.
     assert "(this host copy: unsigned)" in r.stderr and "--release v<version>" in r.stderr
@@ -614,8 +614,8 @@ def test_hooks_refuse_the_marketplace_clone_and_run_none_of_it(mm, run, tmp_path
     with the registration secret or without."""
     market, marker = _planted_tree(
         tmp_path / ".claude" / "plugins" / "marketplaces" / "ai-agent-bus")
-    env = dict(MM_BOT_TOKEN=None, MM_TEAM="team", MM_REG_SECRET="test-secret",
-               MM_PROJECT_CHANNEL="proj-x", CORRAL_SESSION_ID="sess-1")
+    env = dict(CB_MM_BOT_TOKEN=None, CB_MM_TEAM="team", MM_REG_SECRET="test-secret",
+               CB_MM_PROJECT_CHANNEL="proj-x", CORRAL_SESSION_ID="sess-1")
     assert str(market) in _refused(run(str(market / START), **env))
     (run.state_dir).mkdir(parents=True, exist_ok=True)
     (run.state_dir / "sess-1.env").write_text("MM_REG_BOT_NAME=x\n")
@@ -628,8 +628,8 @@ def test_hooks_refuse_the_marketplace_clone_and_run_none_of_it(mm, run, tmp_path
 def test_start_hook_refuses_a_path_a_sandbox_can_change(mm, run, tmp_path, where):
     """arc42 §7.1: also through a symlink to a reviewed tree, since the link
     itself can be pointed elsewhere; and the session's own workdir."""
-    env = dict(MM_BOT_TOKEN=None, MM_TEAM="team", MM_REG_SECRET="test-secret",
-               MM_PROJECT_CHANNEL="proj-x", CORRAL_SESSION_ID="sess-1")
+    env = dict(CB_MM_BOT_TOKEN=None, CB_MM_TEAM="team", MM_REG_SECRET="test-secret",
+               CB_MM_PROJECT_CHANNEL="proj-x", CORRAL_SESSION_ID="sess-1")
     if where == "workdir":
         r = run(START, CORRAL_WORKDIR=str(ROOT), **env)
     else:
@@ -650,6 +650,6 @@ def test_start_hook_refuses_a_python_a_sandbox_can_change(mm, run, tmp_path):
     py = t / "mcp" / ".venv" / "bin" / "python"
     py.parent.mkdir(parents=True)
     py.symlink_to(evil)
-    r = run(str(t / START), MM_BOT_TOKEN=None, MM_TEAM="team", MM_REG_SECRET="test-secret",
-            MM_PROJECT_CHANNEL="proj-x", CORRAL_SESSION_ID="sess-1")
+    r = run(str(t / START), CB_MM_BOT_TOKEN=None, CB_MM_TEAM="team", MM_REG_SECRET="test-secret",
+            CB_MM_PROJECT_CHANNEL="proj-x", CORRAL_SESSION_ID="sess-1")
     assert ".claude" in _refused(r) and mm.writes == []

@@ -41,8 +41,8 @@ def _chat(**kw):
 @pytest.fixture(autouse=True)
 def state(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    monkeypatch.setenv("MM_BOT_USER_ID", BOT)
-    for var in ("MM_TRUSTED_HUMANS", "MM_OWNER"):  # the configured names (ADR-016 fallback)
+    monkeypatch.setenv("CB_MM_BOT_USER_ID", BOT)
+    for var in ("CB_TRUSTED_HUMANS", "CB_OWNER"):  # the configured names (ADR-016 fallback)
         monkeypatch.delenv(var, raising=False)
     monkeypatch.delenv("MM_AGENT_PREFIX", raising=False)
     monkeypatch.setattr(gate, "_coord", None)
@@ -251,7 +251,7 @@ async def test_my_unbound_bot_turns_the_split_off_and_warns(monkeypatch):
     assert await _classes(_chat(descriptions=mine, native_owners={BOT: "alice"})) == ["agent"] * len(ORDER)
 
     class Chat(FakeChat):
-        trusted_source = "MM_TRUSTED_HUMANS"
+        trusted_source = "CB_TRUSTED_HUMANS"
 
     chat = Chat(names=NAMES, trusted={ALICE: "alice"}, descriptions=mine)
     monkeypatch.setattr(server, "_get_client", lambda: chat)
@@ -325,17 +325,17 @@ async def test_trusted_humans_unreadable_keep_the_split_on(monkeypatch):
     chat.fail = True
     assert await owners.foreign(chat, {RELAY}) == {RELAY: "alice"}  # the last names read
     owners.reset()
-    monkeypatch.setenv("MM_TRUSTED_HUMANS", "alice,bob")
+    monkeypatch.setenv("CB_TRUSTED_HUMANS", "alice,bob")
     assert await owners.foreign(chat, {RELAY}) == {RELAY: "alice"}  # the configured ones
 
 
 async def test_configured_names_none_resolved_keep_the_split_on(monkeypatch):
     """ADR-016: the client keeps an empty list when the lookup of configured
     names failed; the configured names count, the split is not off."""
-    monkeypatch.setenv("MM_TRUSTED_HUMANS", "alice,bob")
+    monkeypatch.setenv("CB_TRUSTED_HUMANS", "alice,bob")
     chat = _chat(trusted={})
     assert await owners.foreign(chat, {PEER, RELAY}) == {RELAY: "alice"}
-    monkeypatch.delenv("MM_TRUSTED_HUMANS")
+    monkeypatch.delenv("CB_TRUSTED_HUMANS")
     assert await owners.foreign(chat, {PEER, RELAY}) == {}  # none configured: off, as before
 
 
@@ -347,9 +347,9 @@ async def test_a_failed_lookup_of_trusted_names_is_not_remembered(monkeypatch):
 
     from mattermost_ai_agent_bus.client import MattermostAdapter
 
-    for var in ("MM_TRUSTED_HUMAN_USER_IDS", "MM_OWNER_USER_ID"):
+    for var in ("CB_MM_TRUSTED_HUMAN_USER_IDS", "CB_MM_OWNER_USER_ID"):
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("MM_TRUSTED_HUMANS", "alice")
+    monkeypatch.setenv("CB_TRUSTED_HUMANS", "alice")
     client = MattermostAdapter(base_url="https://chat.example", token="bot")
     down = [True]
 

@@ -63,7 +63,7 @@ def _clean(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     nobot.reset()
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
-    monkeypatch.delenv("MM_BOT_USER_ID", raising=False)
+    monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
     monkeypatch.setattr(lease, "_beat_off", "")
     monkeypatch.setattr(lease, "_beat_warned", False)
     yield

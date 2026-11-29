@@ -116,16 +116,16 @@ def test_proxy_and_trust_store_only_from_the_given_variables():
 def test_the_url_follows_the_registrars():
     assert selfupdate.release_url({"MM_REGISTER_URL": "https://r.example/register/v1/agents/"}) == \
         "https://r.example/register/v1/release"
-    assert selfupdate.release_url({"MM_CHAT_URL": "https://chat.example"}) == \
+    assert selfupdate.release_url({"CB_MM_CHAT_URL": "https://chat.example"}) == \
         "https://chat.example/register/v1/release"
     assert selfupdate.release_url({}) is None
-    assert selfupdate.release_url({"MM_CHAT_URL": "file:///etc"}) is None
+    assert selfupdate.release_url({"CB_MM_CHAT_URL": "file:///etc"}) is None
 
 
 def test_read_and_render(monkeypatch):
     """The lines the installer parses: STATUS, WHY, KID, VERSION, SIGNER."""
     assert selfupdate.read({})[0] == "nokeys"
-    env = {"MM_REGISTRAR_KEYS": _x(_key()), "MM_CHAT_URL": "https://chat.example"}
+    env = {"MM_REGISTRAR_KEYS": _x(_key()), "CB_MM_CHAT_URL": "https://chat.example"}
     monkeypatch.setattr(selfupdate, "fetch", lambda url, **_: record())
     status, rec, why = selfupdate.read(env)
     assert status == "ok" and rec is not None
