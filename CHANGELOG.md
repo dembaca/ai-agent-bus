@@ -22,7 +22,8 @@ before 0.5.0 are described in the git history.
   `$JS.API.CONSUMER.*.GOALS` and `$JS.API.CONSUMER.*.GOALS.>` (otherwise its start stops
   with an error that names them); the bridge's user needs `goals.<HOME>.v1` for every home
   it serves, and the bridge now reads the crown claims (`bridge_crown`) at every start
-  with its request prefix set, whatever piece 9's switches say, so a bridge whose user lacks that right refuses goal
+  (its request prefix is set by default), whatever piece 9's switches say, so a bridge whose user lacks that right
+  logs that once a minute from the start and refuses goal
   records and writes no header line until it is granted. The prefixes:
   `CB_AUTH_GOALS_PREFIX` and `CB_BRIDGE_GOALS_PREFIX`, both default `goals`.
   A write counts as stored only when the session's own goals consumer delivers a new

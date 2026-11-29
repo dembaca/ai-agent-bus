@@ -170,11 +170,16 @@ def _bridge(monkeypatch, bus, *, deliver=True):
     at = "2026-11-29T10:00:00Z"
 
     def stored(g):
-        g = {k: v for k, v in g.items() if v not in ("", [], None, 0)}
+        # goal.go's tags: repo, start, steps omitempty; estimate a pointer (dropped only when
+        # absent or null, an object kept with its percent, 0 when not sent); end omitempty.
+        g = {k: v for k, v in g.items()
+             if not (k in ("repo", "start", "steps") and v in ("", [], None)) and not (k == "estimate" and v is None)}
         if "estimate" in g:
-            g["estimate"] = {**{k: v for k, v in g["estimate"].items() if v != ""}, "by": bus.name, "at": at}
+            est = {k: v for k, v in g["estimate"].items() if not (k == "end" and v == "")}
+            g["estimate"] = {"percent": 0, **est, "by": bus.name, "at": at}
         if "steps" in g:
-            g["steps"] = [{k: v for k, v in s.items() if v not in ("", [], None, 0)} for s in g["steps"]]
+            g["steps"] = [{k: v for k, v in s.items() if not (k in ("weight", "who", "links") and v in ("", [], None, 0))}
+                          for s in g["steps"]]
         return g
 
     async def request(_bus, kind, payload):
@@ -199,6 +204,18 @@ async def test_a_write_with_an_estimate_confirms(monkeypatch):
     _bridge(monkeypatch, bus)
     out = await _nats_port(bus).goal_write("home", _ESTIMATED, confirm_sec=0.5)
     assert out == {"v": 1, "stored": True, "confirmed": True}
+
+
+@pytest.mark.asyncio
+async def test_an_empty_or_partial_estimate_confirms(monkeypatch):
+    """Fable's delta read of cefd92d9: an estimate `{}` or one without `percent` is stored by the
+    bridge with `percent: 0` (a pointer, no omitempty on percent); the read-back expects that."""
+    for est in ({}, {"end": "2026-12-01"}):
+        bus = _GoalBus()
+        _bridge(monkeypatch, bus)
+        goals = [{"id": "plan-b", "title": "Plan B", "state": "active", "estimate": est}]
+        out = await _nats_port(bus).goal_write("home", goals, confirm_sec=0.5)
+        assert out == {"v": 1, "stored": True, "confirmed": True}, est
 
 
 @pytest.mark.asyncio

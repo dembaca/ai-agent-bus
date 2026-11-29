@@ -562,10 +562,15 @@ def _kept_goals(goals: Any) -> Any:
         if not isinstance(g, dict):
             kept.append(g)
             continue
-        g = {k: v for k, v in g.items() if not (k in _GOAL_OPTIONAL and not v)}
+        # The estimate is a pointer in Go: only an absent or null one is dropped, and an object,
+        # also `{}`, is stored with its `percent` (no omitempty, so 0 when not sent).
+        g = {k: v for k, v in g.items()
+             if not (k in _GOAL_OPTIONAL and (v is None if k == "estimate" else not v))}
         est = g.get("estimate")
         if isinstance(est, dict):
-            g["estimate"] = {k: v for k, v in est.items() if k not in ("by", "at") and not (k == "end" and not v)}
+            est = {k: v for k, v in est.items() if k not in ("by", "at") and not (k == "end" and not v)}
+            est.setdefault("percent", 0)
+            g["estimate"] = est
         steps = g.get("steps")
         if isinstance(steps, list):
             g["steps"] = [{k: v for k, v in s.items() if not (k in _STEP_OPTIONAL and not v)}

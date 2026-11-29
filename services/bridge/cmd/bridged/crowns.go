@@ -20,8 +20,10 @@ const switchWait = 5 * time.Second
 // (RT-6.26, the read route /register/v1/crowns/<channel id>) and the goal
 // record's writer (RT-6.46) read. The consumer is made only once want says the
 // claims are needed: piece 9 on in a served home, the crown records served (the
-// commands' listener on), or the goal writer wired (the request prefix set), so
-// a bridge whose NATS user lacks its right logs nothing while none is.
+// commands' listener on), or the goal writer wired (the request prefix set,
+// which CB_BRIDGE_REQ_PREFIX defaults to `req`, so in practice at every start).
+// A bridge whose NATS user lacks the right therefore logs the reader's error at
+// most once a minute from its start.
 type crownClaims struct {
 	claims  *presence.Claims
 	deliver string // deliver.bridge.crown
