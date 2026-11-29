@@ -14,7 +14,7 @@
 // cast goes unchecked. A 401 anywhere means the session is gone: the app
 // goes to the server's `/login` route (the mock never 401s).
 import type {
-  AgentCard, AgentStatsRow, Ask, ConsoleApi, ConnState, FleetEvent, GraphData, GroupBy, GroupsAnswer, Post,
+  AgentCard, AgentStatsRow, Ask, ConsoleApi, TheftNotice, ConnState, FleetEvent, GraphData, GroupBy, GroupsAnswer, Post,
   RangeKey, Report, Scope, ThreadPage,
 } from "./types"
 
@@ -156,6 +156,9 @@ export function httpApi(base: string): ConsoleApi {
     async asks(): Promise<Ask[]> {
       const rows = await json<WireAsk[]>(strip, "/v1/asks")
       return rows.map(askOf)
+    },
+    async notices(): Promise<TheftNotice[]> {
+      return await json<TheftNotice[]>(strip, "/v1/notices")
     },
     async groups(by: GroupBy, scope: Scope): Promise<GroupsAnswer> {
       return await json(strip, `/v1/groups?by=${by}&scope=${scope}`)

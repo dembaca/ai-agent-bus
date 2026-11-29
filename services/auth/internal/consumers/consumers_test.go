@@ -427,3 +427,45 @@ func TestThePresenceConsumerDeliversTheBotRecords(t *testing.T) {
 		t.Errorf("a filter delivers a record of another version: %v", filters)
 	}
 }
+
+// RT-6.34, ADR-015: a person's console login reads the login service's theft
+// notices about its own anchor, both verdicts, and no other owner's; an
+// anchor that is no subject token ("-") reads none.
+func TestAPersonReadsTheNoticesOfItsOwnAnchorOnly(t *testing.T) {
+	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence", Stats: "stats"}}
+	gets := func(anchor, s string) bool {
+		for _, f := range m.personFilters("login1", anchor, []string{"home"}) {
+			if match(f, s) {
+				return true
+			}
+		}
+		return false
+	}
+	for s, want := range map[string]bool{
+		"presence.notice.alice~example.copied.v1": true,
+		"presence.notice.alice~example.moved.v1":  true,
+		"presence.notice.bob.copied.v1":           false,
+		"presence.notice.bob.moved.v1":            false,
+		"presence.notice.alice~example.copied.v2": false,
+		"presence.notice.-.copied.v1":             false,
+	} {
+		if got := gets("alice~example", s); got != want {
+			t.Errorf("%s: delivered %v, want %v", s, got, want)
+		}
+	}
+	for _, bad := range []string{"-", "", "Alice", "a.b", "*", ">"} {
+		for _, f := range m.personFilters("login1", bad, nil) {
+			if strings.Contains(f, ".notice.") {
+				t.Errorf("anchor %q: a notice filter %q", bad, f)
+			}
+		}
+	}
+	// An agent's filter is unchanged: its owner's notices, as before.
+	for _, w := range m.desired("agent-a", "alice.example", nil) {
+		for _, f := range w.filters {
+			if strings.Contains(f, ".notice.") && !strings.HasPrefix(f, "presence.notice.alice~example.") {
+				t.Errorf("agent filter %q", f)
+			}
+		}
+	}
+}
