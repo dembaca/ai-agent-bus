@@ -172,3 +172,27 @@ async def test_a_refused_file_says_why(monkeypatch):
 def test_file_info_is_read_from_mattermost_json():
     f = file_of(ATTACHED["metadata"]["files"][0])
     assert (f.id, f.extension, f.size, f.has_preview_image, f.user_id) == (IMG, "png", 183_244, True, STRANGER)
+
+
+@pytest.mark.asyncio
+async def test_a_bot_less_session_refuses_a_file_no_seen_post_named(monkeypatch):
+    """RT-6.23 error handling, plan B gate 3: a session without a bot refuses a file id no
+    seen post named (a DM's file too) and makes no Mattermost call for it."""
+    from mattermost_ai_agent_bus import nobot
+
+    class _NoCall(FakeChat):
+        async def file_info(self, file_id: str) -> FileInfo:
+            raise AssertionError("no Mattermost call without a bot")
+
+    c = _NoCall()
+    c.token = None
+    files._seen.pop(TXT, None)
+    nobot.reset()
+    nobot.hold(c)
+    try:
+        out = await _get(monkeypatch, c, TXT)
+    finally:
+        nobot.reset()
+    assert json.loads(out[0])["refused"] == (
+        f"file {TXT} was not named by a post this session saw; "
+        "a session without a bot reads no Mattermost file")

@@ -758,11 +758,12 @@ async def _(a: Audit) -> None:
 
 @row("get_file_unknown_id")
 async def _(a: Audit) -> None:
-    """Gate 3's case, on an id no seen post named and no row seeded (files._seen is reset
-    per row): today's Mattermost path, which without a bot does not even fail gracefully -
-    the adapter's nobot error escapes the tool's own refusal handling."""
-    with pytest.raises(RuntimeError, match="no Mattermost bot"):
-        await server.get_file(file_id=OTHER_FILE_ID)
+    """Gate 3's case (RT-6.23), on an id no seen post named and no row seeded (files._seen is
+    reset per row): a session without a bot refuses it, with no Mattermost call."""
+    out = await server.get_file(file_id=OTHER_FILE_ID)
+    refused = json.loads(out[0])["refused"]
+    assert refused == (f"file {OTHER_FILE_ID} was not named by a post this session saw; "
+                       "a session without a bot reads no Mattermost file")
 
 
 @row("list_recent")
@@ -1053,12 +1054,6 @@ KNOWN: dict[str, tuple[str, tuple[str, ...]]] = {
     # tools
     "attach": (_HOME_ID, ("get_channel_id",)),
     "get_file": (_HOME_ID, ("get_channel_id",)),
-    "get_file_unknown_id": (
-        "gate 3: a file id no seen post named still takes today's "
-        "Mattermost path (files.py:102-105 -> the adapter's file_info; "
-        "without a bot the error escapes the tool's refusal handling)",
-        ("file_info",),
-    ),
     "wait_for_events": (
         "gate 6: the inbox's connect still reaches Mattermost for the mandate's "
         "pinned posts (mandate.py:247) and the home's channel id (homes.py:27); "

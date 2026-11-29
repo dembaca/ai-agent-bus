@@ -178,6 +178,12 @@ before 0.5.0 are described in the git history.
   without the agents' own bots and with `CB_BRIDGE_REQ_PREFIX` set (seen in the lab on
   0.105.0): piece 9's request handlers came back as a nil map without bots, and the
   permission, history and file pieces were added to it. It is now an empty map.
+- In a session without a bot, `get_file` for a file id no seen post named no longer
+  calls Mattermost and lets the adapter's "no Mattermost bot" error escape: it is
+  refused (`file <id> was not named by a post this session saw; a session without a
+  bot reads no Mattermost file`), and `attach(to=…)` refuses a DM as the hook API's
+  `?to=` does (plan B gate 3, #244; RT-6.23 step 2, RT-6.33 step 2). Files in DMs
+  between agents are not carried without a bot, pending the owner's acceptance.
 
 ### Docs
 

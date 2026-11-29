@@ -2253,6 +2253,8 @@ async def attach_text(name: str, text: str, channel: str = "", to: str = "") -> 
         return _refused("attach", bad)
     try:
         if to.strip():
+            if identity.bot_less(client):  # a DM is Mattermost's (plan B gate 3), as hook_files
+                raise hookapi.Forbidden(f"to: {hookapi.NEEDS_BOT}")
             cid = await client.direct_channel_with_bot(to)  # refuses a person, as post_message does
         cid = await hookapi.upload_channel(client, cid or await client.work_channel_id())
         return _out("attach", await attach.upload(client, name, data, cid))

@@ -15,8 +15,8 @@ from dataclasses import dataclass, field
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, Sequence
 
-from . import gate
-from .model import Post
+from . import gate, identity
+from .model import Post, Refused
 
 if TYPE_CHECKING:
     from .model import FileInfo
@@ -127,12 +127,19 @@ async def fetch(client: ChatPort, file_id: str) -> Fetched:
     """The file's metadata and content (RT-6.23 steps 2–4); raises when
     Mattermost refuses it. With plan B piece 8 on for a seen file's channel,
     the port serves it over NATS instead (NatsPort.fetch_file): no Mattermost
-    call, the bytes checked by length and hash."""
+    call, the bytes checked by length and hash. A session without a bot
+    refuses what NATS does not serve (a file no seen post named, RT-6.23)."""
     over_nats: Callable[[str], Awaitable[Fetched | None]] | None = getattr(client, "fetch_file", None)
     if over_nats is not None:
         got = await over_nats(file_id)
         if got is not None:
             return got
+    if identity.bot_less(client):  # plan B gate 3: no Mattermost read without a bot
+        if not channel_of(file_id):
+            raise Refused(f"file {file_id} was not named by a post this session saw; "
+                          "a session without a bot reads no Mattermost file")
+        raise Refused(f"file {file_id}: plan B piece 8 is off for its channel; "
+                      "a session without a bot reads no Mattermost file")
     info = await client.file_info(file_id)
     meta: dict[str, Any] = hint(info)
     if info.mime_type:
