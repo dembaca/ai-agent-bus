@@ -26,9 +26,9 @@ hooks:
     exec: ~/.local/share/mm-agent-bus/current.hooks/mm-session-stop.sh
 ```
 
-The scenarios that describe that model (RT-6.18, RT-6.28 to RT-6.32) still describe it
-as it was until step 4a; the installer and the release check that belonged to it go in
-step 4b, the registration scripts in step 4c.
+RT-6.18 still describes that model as it was; the installer, the release check and the
+scenarios that belonged to them went with step 4b, the registration scripts follow in
+step 4c.
 
 ## What a corral session needs
 

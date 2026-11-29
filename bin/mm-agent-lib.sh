@@ -957,7 +957,7 @@ mm_tree_version() {
   printf '%s\n' "${v:-?}"
 }
 
-# What kind of host copy a release tree is (ADR-011, RT-6.29): "signed release
+# What kind of host copy a release tree is (ADR-011): "signed release
 # v<x.y.z>" when the installer marked it SOURCE=signed after verifying its tag,
 # "release v<x.y.z> (signature not checked)" for SOURCE=release (installed
 # without CB_RELEASE_SIGNERS), else "unsigned" (from a clone, or from before
@@ -977,7 +977,7 @@ mm_release_kind() {
   fi
 }
 
-# --- release tags (ADR-011, RT-6.29, RT-6.30) -----------------------------------
+# --- release tags (ADR-011, RT-6.30) ---------------------------------------------
 # Shared by the installer (--release) and the release check: the pinned keys,
 # the repository, the tools, git's clean environment and the checks of a tag.
 # On a failure each sets CB_REL_ERR (a message that echoes no argument) and
@@ -1095,7 +1095,7 @@ mm_release_withdrawn() {
 
 # mm_release_latest <file>: the newest TAG that <file> (release-withdrawn.env,
 # RT-6.30 step 4) lists and does not list as WITHDRAWN: what `latest` in the
-# registrar's record stands for (RT-6.32 step 4). The TAG lines are the tags
+# registrar's record stands for (RT-6.30 step 4). The TAG lines are the tags
 # the release check listed and tried, whether they passed its check or not:
 # the installer's signature check decides, and a newest tag that fails it is
 # a refusal, never a reason to take an older one. Fails when there is none (no
@@ -1121,7 +1121,7 @@ mm_release_latest() {
 # mm_release_target <named> <file>: the TARGET of release-auto.env for the
 # version the registrar's record names: x.y.z as it is; for `latest`,
 # `latest (v<x.y.z>)` with mm_release_latest's tag, or `latest` while none is
-# known (RT-6.32 steps 4 and 6).
+# known (RT-6.30 steps 4 and 6).
 mm_release_target() {
   local t
   if [[ "$1" != latest ]]; then printf '%s\n' "$1"
@@ -1215,17 +1215,6 @@ mm_release_newest() {
   [[ -n "$newest" ]] && printf '%s\n' "$newest"
 }
 
-# --- self-update between sessions (ADR-011 phase 3, RT-6.32) --------------------
-# The registrar may offer the release keys and name the version hosts update
-# themselves to, in a record signed with its key. Beside releases/ (the layout
-# directory, out of XDG_STATE_HOME's reach, like release-signers):
-# release-hold, which stops self-updates (--hold, --unhold). In the host state
-# directory, for the notice only: release-auto.env (what the registrar named
-# when last read, the keys' state, the last decision) and release-auto.log
-# (one line per decision).
-# shellcheck disable=SC2034 # read by the installer and the release check
-CB_HOLD_FILE=release-hold CB_AUTO_FILE=release-auto.env CB_AUTO_LOG=release-auto.log
-
 # Epoch seconds → RFC 3339 UTC / local HH:MM, on GNU and BSD date alike.
 mm_epoch_rfc3339() {
   date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ
@@ -1315,13 +1304,13 @@ ${CB_MM_PROJECT_CHANNEL:+MM_PROJECT_CHANNEL=${CB_MM_PROJECT_CHANNEL}}
 EOF
 }
 
-# --- corral sessions kept for `claude --continue` (RT-6.18 steps 9–10) ---------
-# postEnd keeps the bot of a Claude session that may be resumed: its session
-# file stays in the host state dir, marked CB_SERVER_ENDED=<epoch s>,
-# CB_KEPT_WORKDIR=<key of the real workdir> and CB_KEPT_CLAUDE_SID=<key of the
-# Claude session id>, and its state directory hosted/<session>/ stays with it.
-# Only keys (sha1, 16 hex digits): the workdir and the session id are never
-# used as paths on the host.
+# --- a bot kept for `claude --continue` (RT-6.10) ------------------------------
+# The MCP server's exit handler keeps the bot of a Claude session that may be
+# resumed: its session file stays in the state dir, marked
+# CB_SERVER_ENDED=<epoch s>, CB_KEPT_WORKDIR=<key of the real workdir> and
+# CB_KEPT_CLAUDE_SID=<key of the Claude session id>, and its state directory
+# hosted/<session>/ stays with it. Only keys (sha1, 16 hex digits): the workdir
+# and the session id are never used as paths.
 
 # The grace period of a kept bot: CB_SESSION_KEEP_SEC, default 24 h.
 mm_keep_sec() {

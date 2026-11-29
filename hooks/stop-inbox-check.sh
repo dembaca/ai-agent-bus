@@ -212,11 +212,10 @@ update_note() {
   newest="$RELEASE_NEWEST" rline="$RELEASE_LINE"
   if [[ "$newest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && -n "$rline" && "$rel_notified" != "$newest" ]]; then
     rel_notified="$newest"
-    # A host copy that updates itself between sessions says so (RT-6.32); a
-    # newest older than the session's server is never one to install (RT-6.30
-    # step 6): `older` comes from the server, which decided the line. With the
-    # bridge's record as the source, a human installs it through the harness's
-    # marketplace, never the host's installer (RT-6.30 step 8).
+    # A newer release says so (RT-6.30); one older than the session's server is
+    # never one to install (RT-6.30 step 6): `older` comes from the server, which
+    # decided the line. A human installs it through the harness's marketplace,
+    # never a host's installer (RT-6.30 step 8).
     if [[ "$rline" == *"updates itself to v"* || "$RELEASE_OLDER" == true ]]; then
       notes="${notes:+$notes$'\n'}$CB_UPDATE $rline"
     elif [[ "$RELEASE_SOURCE" == record ]]; then
