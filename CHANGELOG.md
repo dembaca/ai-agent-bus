@@ -64,7 +64,12 @@ Rollout, in this order (the lab first, the cutover checklist's steps c and d):
    never the registrar's (#358, #389), so the bridge's signing key is in
    `MM_REGISTRAR_KEYS` (0.104.0) and its slash-command records are current. Under
    corral the owner removes the bus's `preStart` and `postEnd` entries, grants every bus
-   setting above and installs the plugin through the marketplace in the sandbox.
+   setting above and installs the plugin through the marketplace in the sandbox, and
+   only once every channel each corral session names (its home, its guest channels,
+   the lobby and the stats channel) runs over NATS with plan B pieces 1 to 13 on: after
+   the host side goes, a corral session that still needs a bot cannot register one, as
+   the sandbox refuses the registration and holds no registration secret
+   (`registration.py`, RT-6.18, RT-6.10).
 7. **All agents within an hour.** The registrar keeps running one day as the way
    back: the plugin version before, with the signed host copy installed again
    (`mm-agent-host-install.sh --release`, RT-6.29) and corral's hooks.
