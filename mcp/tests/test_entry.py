@@ -91,6 +91,14 @@ def test_a_token_from_the_old_hooks_is_dropped(monkeypatch):
     assert "CB_MM_BOT_TOKEN" not in env
 
 
+def test_a_token_is_dropped_under_every_sandbox_marker(monkeypatch):
+    """RT-6.18 step 15: CB_BUS_ENDPOINT marks a sandbox (corral_sandbox) as well, so a bot
+    token beside it is dropped too."""
+    env = {"CB_BUS_ENDPOINT": "/run/bus.sock", "CB_MM_BOT_TOKEN": "t"}
+    assert sandbox.guard_old_host(env) == sandbox.TOKEN_LINE
+    assert "CB_MM_BOT_TOKEN" not in env
+
+
 def test_a_bot_made_by_hand_outside_corral_is_kept(monkeypatch):
     """README "Without a registrar": CB_MM_BOT_TOKEN outside a sandbox is no old hook's."""
     env = {"CB_MM_BOT_TOKEN": "t"}

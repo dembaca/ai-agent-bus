@@ -535,6 +535,23 @@ before 0.5.0 are described in the git history.
   not yet read (never a DM to a bot the bridge made); with
   plan B piece 2 off a linked bot's row is found by its NATS names too; `did you mean` never
   names the sender; a presence's unknown bot id is not asked again for 60 s.
+- **Two live sessions never share a NATS name through the session's own part** (#412, RT-6.2
+  step 9, a finding of a Fable security read). A session without a bot shares the host's key
+  and differs from others only by its own part of the name (the nonce), and since the flip
+  that name is its identity and its crown. The part was taken when the server built its
+  client, before the MCP handshake: an OpenCode or pi agent started from a Claude Code
+  session's shell read that session's part through the inherited `CLAUDE_CODE_SESSION_ID`,
+  and a harness started in `/` or the home directory keyed it on that directory before its
+  roots came. The part is now taken when the bus starts, once the client named itself and
+  its roots are in (within 15 s, else a part of its own, not kept); the file is kept only by
+  the holder of a lock beside it, on every harness's session id as on the workspace, so a
+  second live server of one session id gets a part of its own; a workspace of `/` or the
+  home directory keeps none, unless a variable names the workspace (`CB_WORKSPACE`, which
+  the OpenCode and pi plugins set). A plain restart (`--resume`) keeps its name, also when
+  it starts while the old server still does its exit work: the new one waits up to 6 s for
+  the lock beside the nonce file (`session_file.NONCE_LOCK_WAIT_SEC`), in a thread.
+- **A bot token is dropped beside every corral sandbox marker** (RT-6.18 step 15):
+  `CB_BUS_ENDPOINT` marked a sandbox but did not drop an inherited `CB_MM_BOT_TOKEN`.
 - **`scripts/doc-check.py` refuses merge conflict markers**: a line starting with seven `<` or `>` and a space in any file of the tree fails it; the squash of #416 had carried three such blocks into `cutover/plan-b`, removed here.
 
 - **A post with files in a home over NATS keeps its files** (#411, RT-6.33 step 5, plan B
