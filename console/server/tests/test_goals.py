@@ -118,6 +118,8 @@ def test_a_record_outside_the_bridges_bounds_is_dropped_whole(bad: dict) -> None
     b'{"v":1,"home":"d\xff"}',                            # not UTF-8
     b'{"v":true,"home":"dev","by":"a","at":"2026-11-28T23:00:00Z","goals":[{"id":"a","title":"t","state":"active"}]}',
     b'{"v":1.0,"home":"dev","by":"a","at":"2026-11-28T23:00:00Z","goals":[{"id":"a","title":"t","state":"active"}]}',
+    b'{"v":1,"home":"dev","by":"","at":"2026-11-28T23:00:00Z","goals":[{"id":"a","title":"t","state":"active"}]}',
+    b'{"v":1,"home":"dev","by":"  ","at":"2026-11-28T23:00:00Z","goals":[{"id":"a","title":"t","state":"active"}]}',
     b'{"v":1,"v":1,"home":"dev","by":"a","at":"2026-11-28T23:00:00Z","goals":[]}',
 ])
 def test_unreadable_bodies_are_refused_never_raised(body: bytes) -> None:

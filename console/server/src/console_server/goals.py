@@ -191,6 +191,8 @@ def decode_record(data: bytes) -> dict[str, Any]:
     if not isinstance(home, str) or not _HOME_RE.fullmatch(home):
         raise Refused("the home is no channel name")
     by = _who(_str(rec, "by", "the record"), "the record's by")
+    if not by.strip():   # every card names who estimated; empty means absent only for an estimate's by or a step's who
+        raise Refused("the record's by is blank")
     at = _time(_str(rec, "at", "the record"), "the record's at")
     goals = rec["goals"]
     if not isinstance(goals, list) or not 1 <= len(goals) <= GOALS_MAX:
