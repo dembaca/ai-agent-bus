@@ -55,6 +55,16 @@ before 0.5.0 are described in the git history.
   `current.hooks/`, its pinned signers and `MM_REG_SECRET` keeps them for the registrar's
   day after the cutover; nothing in this tree reads them.
 
+- **The shell's registration clients go: plan B piece 14d, step 4c** (#244, on
+  `cutover/plan-b` for the cutover release; RT-6.1, RT-6.22, RT-6.24). `bin/mm-agent-register.sh`,
+  `bin/mm-agent-channels.sh` and `bin/mm-agent-registrar-keys.sh` are deleted with the
+  `mm-agent-lib.sh` helpers only they read (`mm_require_reg_secret`, `mm_validate_short_name`,
+  `mm_trusted_names`, `mm_responsible_name`, `mm_attestation_shape`), and their tests with
+  them. A session registers through its MCP server's `session_start`, joins its home and
+  guests there, and pins the registrar's keys out of band: nothing in a shell does it any
+  more. `mm-agent-unregister.sh` and `mm-agent-sweep.sh` stay until the shutdown, as the
+  cutover's plan says.
+
 ### Added
 
 - **The flip's tests against a real nats-server, and `coord-run --no-bot`** (#244, plan B

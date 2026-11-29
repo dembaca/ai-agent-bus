@@ -503,7 +503,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # and a reason in its body. The plugin version and a digest's clock time are left out.
 # Recomputed in the merge of the flip (plan B piece 14c-2c): its get_me docstring (the NATS name
 # without a bot) on top of this branch's instructions without the host process.
-_MODEL_TEXT_SHA256 = "7337045809b7b1037bcbda2b5de29fd7c3040838d78be0a17e165cc2496a871f"
+_MODEL_TEXT_SHA256 = "4b482b9c6dc244c7b4c8c242c3db7a3e6a3a2f9d8ae106d46c6bc1599fb62188"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

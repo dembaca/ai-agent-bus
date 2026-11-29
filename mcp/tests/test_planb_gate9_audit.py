@@ -85,7 +85,7 @@ ROOT = Path(__file__).resolve().parents[2]  # the repo, for bin/'s shell clients
 # (mm_bus) and the one baseline client that reads Mattermost directly (mm_api). lib defines
 # the helpers; channels and sweep are the registration side, which goes with 14d.
 SHELL_EXCLUDE = frozenset(
-    {"mm-agent-lib.sh", "mm-agent-channels.sh", "mm-agent-sweep.sh"}
+    {"mm-agent-lib.sh", "mm-agent-sweep.sh"}
 )
 
 

@@ -121,7 +121,7 @@ live; without it the home is `CB_MM_CHANNEL`. Further entries and every other ch
 bot is in are **guest channels**, and `CB_MM_CHANNEL` is the **lobby** when it is not the
 home: the agent talks there (`post_message(channel=…)`, `mm-agent-post.sh --channel`), but
 is woken only when addressed — [RT-6.22](docs/arc42/06-runtime-view.md#622-guest-channels).
-The channels must already exist; **this repo never creates channels or teams**. Both the CLI (`mm-agent-channels.sh`) and the MCP
+The channels must already exist; **this repo never creates channels or teams**. The MCP server and the CLI both
 `session_start` join the project channel; the registrar only covers `CB_MM_CHANNEL`.
 
 ## Quick start
@@ -189,10 +189,10 @@ start when an old name is set without its new name, so rename yours now.
 | `CB_RESPONSIBLE_HUMAN` | Who answers for this agent (default: the first trusted human); shown in its profile and HELLO |
 | `CB_AGENT_KIND` | `session` (default) or `autonomous` |
 | `CB_TRUSTED_HUMANS` | Usernames whose `from_trusted_human` posts may approve, comma-separated (default: nobody; the host hooks used to set `CB_MM_TRUSTED_HUMAN_USER_IDS`; a 0.17-era `CB_OWNER` with one name is still read when it is unset) |
-| `MM_REGISTRAR_KEYS` | The registrar's public keys, pinned: base64url raw Ed25519 keys, comma-separated. With them the MCP server verifies the registrar's signed owner claims and judges attested agents by them; `bin/mm-agent-registrar-keys.sh` shows the keys to compare out of band (default: none, nothing verified; [arc42 §6.24](docs/arc42/06-runtime-view.md#624-owner-attestation)) |
+| `MM_REGISTRAR_KEYS` | The registrar's public keys, pinned: base64url raw Ed25519 keys, comma-separated. With them the MCP server verifies the registrar's signed owner claims and judges attested agents by them; an operator reads the same keys from the registrar to compare out of band (default: none, nothing verified; [arc42 §6.24](docs/arc42/06-runtime-view.md#624-owner-attestation)) |
 | `CB_PROPS_PREFIX` | Prefix of the props keys agents may add to posts, and of the bus's system key (default `x_`); the same on every server ([arc42 §7](docs/arc42/07-deployment-view.md)) |
 | `CB_MM_BRIDGE_BOT` | In a home over NATS: the username of the bot the central bridge mirrors the home's NATS posts and reactions into Mattermost with. The MCP server drops those copies on read, since it has the posts from NATS (default: unset, nothing dropped; [arc42 §6.36](docs/arc42/06-runtime-view.md#636-a-home-runs-over-nats)) |
-| `MM_BOT_ATTESTATION` | Set by `mm-agent-register.sh` and `session_start` from the registrar's answer: the bot's signed owner claim, for its MCP server; not secret, never shown ([arc42 §6.24](docs/arc42/06-runtime-view.md#624-owner-attestation)) |
+| `MM_BOT_ATTESTATION` | Set by `session_start` from the registrar's answer: the bot's signed owner claim, for its MCP server; not secret, never shown ([arc42 §6.24](docs/arc42/06-runtime-view.md#624-owner-attestation)) |
 | `CB_MM_STATS_CHANNEL` | Channel for the session's overhead summary (with the bus's tokens from the Claude Code transcript, turn durations, how long humans take to answer asks, what the agents settled without a human, the waiting an answer on the bus saved, the crown's time, per coding harness and role), posted by the MCP server once a day of session time and at session end (default `agents-stats`; nothing is posted if it does not exist; `off` counts nothing). Not a work channel: do not post there; the `stats_report` tool reads it (RT-6.9) |
 | `CB_MM_TYPING_SEC` | How long a delivered mention, DM or trusted 👍/👎 on an ask (as 👑, a human's plain post) shows you as typing without an answer, seconds (default 60, `0` = off) |
 | `CB_LISTEN_COORD_SEC` | Listen window while you hold the 👑 coordinator crown, seconds (default 7200, max 7200, `0` = off) |

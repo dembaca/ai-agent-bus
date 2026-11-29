@@ -351,13 +351,6 @@ mm_home_channel() {
   printf '%s' "${first:-$(mm_channel)}"
 }
 
-mm_require_reg_secret() {
-  if [[ -z "${MM_REG_SECRET:-}" ]]; then
-    echo "MM_REG_SECRET is required" >&2
-    return 2
-  fi
-}
-
 # curl with "Authorization: Bearer <token>" read from stdin (-H @-), never in
 # its argv, where `ps` shows it to every user of the machine. The other
 # arguments are curl's; a body goes in them (-d), stdin is the header's.
@@ -475,18 +468,6 @@ mm_work_channel_id() {
     return 1
   fi
   jq -r '.id' <<<"$CB_MM_API_BODY"
-}
-
-mm_validate_short_name() {
-  local name="$1"
-  if ! [[ "$name" =~ ^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$ ]]; then
-    echo "short-name must be lowercase alphanumeric/hyphen" >&2
-    return 2
-  fi
-  if [[ ${#name} -lt 3 || ${#name} -gt 32 ]]; then
-    echo "short-name length must be 3–32" >&2
-    return 2
-  fi
 }
 
 # The registrar's bot username prefix (its BOT_USERNAME_PREFIX, arc42 §7.1):
@@ -845,19 +826,6 @@ mm_stat() {
   return 0
 }
 
-# Trusted humans as configured (RT-6.8): CB_TRUSTED_HUMANS, comma-separated,
-# "@" and spaces dropped; CB_OWNER (one name) until 0.17-era configs are gone.
-# Prints one username per line.
-mm_trusted_names() {
-  local n
-  IFS=',' read -ra _names <<<"${CB_TRUSTED_HUMANS:-${CB_OWNER:-}}"
-  for n in "${_names[@]}"; do
-    n="${n//[[:space:]]/}"; n="${n#@}"
-    [[ -n "$n" ]] && printf '%s\n' "$n"
-  done
-  return 0
-}
-
 # After a registration (RT-6.8): does the profile the registrar wrote carry every
 # trusted name sent? It may write only part of the list (it caps it, and keeps
 # human accounts only), while the bus trusts all of it. Reads the description
@@ -889,14 +857,6 @@ mm_warn_profile_trusted() {
   [[ -z "$missing" ]] ||
     echo "mm-bus: WARNING: the profile of @${bot} lacks some of the $# trusted names (${missing}), but the bus trusts all of them: the registrar likely writes only part of the list (its maxTrusted), human accounts only" >&2
   return 0
-}
-
-# Who answers for the agent: CB_RESPONSIBLE_HUMAN, else the first trusted human.
-mm_responsible_name() {
-  local r="${CB_RESPONSIBLE_HUMAN:-}"
-  r="${r//[[:space:]]/}"; r="${r#@}"
-  [[ -n "$r" ]] || r="$(mm_trusted_names | head -1)"
-  printf '%s' "$r"
 }
 
 # Newest version of the ai-agent-bus Claude Code plugin installed on
@@ -1177,12 +1137,6 @@ mm_emit_session_exports() {
   printf 'export CB_AGENT_SESSION_FILE=%q\nexport MM_AGENT_SESSION_FILE=%q\n' "$v" "$v"
   # The registrar's signed owner claim (RT-6.24), only when it sent one.
   [[ -z "${MM_BOT_ATTESTATION:-}" ]] || printf 'export MM_BOT_ATTESTATION=%q\n' "$MM_BOT_ATTESTATION"
-}
-
-# A registrar attestation has the shape of a compact JWS: three base64url
-# segments, at most 8192 characters (RT-6.24; the MCP server checks the rest).
-mm_attestation_shape() {
-  [[ ${#1} -le 8192 && "$1" =~ ^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$ ]]
 }
 
 mm_write_session_file() {

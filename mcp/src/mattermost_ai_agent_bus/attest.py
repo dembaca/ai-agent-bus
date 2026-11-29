@@ -12,7 +12,7 @@ caller's claim) and ``iat`` / ``exp`` in unix seconds. The ``kid`` is the first
 16 characters of base64url(sha256(raw public key)).
 
 The keys are pinned in ``MM_REGISTRAR_KEYS`` (base64url raw public keys,
-comma-separated), never fetched at runtime: ``bin/mm-agent-registrar-keys.sh``
+comma-separated), never fetched at runtime: the keys helper that printed them
 shows the registrar's for the operator to compare out of band. Without a
 pinned key nothing here changes what the bus does.
 

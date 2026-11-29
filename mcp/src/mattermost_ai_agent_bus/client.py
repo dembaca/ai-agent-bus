@@ -786,7 +786,7 @@ class MattermostAdapter:
                                             missing=NoAttestationEndpoint)
 
     def _registrar_root(self) -> str:
-        """The registrar's `…/register/v1`, found like bin/mm-agent-registrar-keys.sh
+        """The registrar's `…/register/v1`, found the way the keys helper used to
         finds its keys: MM_REGISTER_URL without `/agents`, else CB_MM_CHAT_URL +
         `/register/v1`."""
         reg = (self.register_url or f"{self.base_url}/register/v1/agents").rstrip("/")

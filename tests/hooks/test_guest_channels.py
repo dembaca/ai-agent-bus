@@ -1,7 +1,6 @@
-"""RT-6.22 on the shell side: MM_PROJECT_CHANNEL is a list, its first entry
-the home (mm_home_channel, mm_work_channel_id), the others guest channels that
-mm-agent-channels.sh joins without failing the session start. One entry
-behaves as before."""
+"""RT-6.22 on the shell side: CB_MM_PROJECT_CHANNEL is a list, its first entry
+the home (mm_home_channel, mm_work_channel_id), the others guest channels (the
+join itself is the MCP server's, RT-6.22). One entry behaves as before."""
 
 from __future__ import annotations
 
@@ -12,7 +11,6 @@ import time
 from conftest import CHANNEL, GUEST, PROJECT, ROOT, TEAM
 
 STATUS = "bin/mm-agent-status.sh"
-CHANNELS = "bin/mm-agent-channels.sh"
 STOP = "hooks/stop-inbox-check.sh"
 
 
@@ -32,32 +30,6 @@ def test_the_list_names_the_home_first():
     """The same names client.channel_list reads: trimmed, no ~, no repeats."""
     assert _lib(" ~proj-a , guest-b,,proj-a ") == ["proj-a", "guest-b", "proj-a"]
     assert _lib("") == ["agents"]  # no project channel: the lobby is the home
-
-
-def test_guests_are_joined_and_a_failed_one_is_reported(mm, run):
-    mm.missing.add("nope")
-    r = run(CHANNELS, "resolve", MM_PROJECT_CHANNEL="proj-home, guest-a,nope")
-    assert r.code == 0, r.stderr
-    assert f"export MM_PROJECT_CHANNEL_ID={PROJECT}" in r.stdout
-    assert "guest channel 'nope' not joined: does not exist" in r.stderr
-    assert "home #proj-home, guests #guest-a" in r.stderr
-    assert ("POST", f"/api/v4/channels/{GUEST}/members", {"user_id": "a" * 26}) in mm.writes
-
-
-def test_a_private_guest_is_reported_the_home_stays_fatal(mm, run):
-    mm.deny.add(f"/api/v4/channels/{GUEST}/members")
-    r = run(CHANNELS, "resolve", MM_PROJECT_CHANNEL="proj-home,guest-a")
-    assert r.code == 0 and "guest channel 'guest-a' not joined: private" in r.stderr
-    mm.missing.add("proj-gone")
-    assert run(CHANNELS, "resolve", MM_PROJECT_CHANNEL="proj-gone,guest-a").code == 1
-
-
-def test_one_entry_resolves_as_before(mm, run):
-    """Parity: one project channel, no guest joined, the same exports."""
-    r = run(CHANNELS, "resolve", MM_PROJECT_CHANNEL="proj-home")
-    assert r.code == 0, r.stderr
-    assert "export MM_PROJECT_CHANNEL=proj-home\n" in r.stdout
-    assert not [w for w in mm.writes if GUEST in w[1]] and "guest" not in r.stderr
 
 
 def test_the_status_names_the_first_entry(mm, run):

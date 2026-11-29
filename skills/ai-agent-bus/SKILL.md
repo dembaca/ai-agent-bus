@@ -351,8 +351,7 @@ or the host sets them, not you.
 - **Coordinate before you start:** read the work channel, announce yourself,
   avoid duplicate work (see Coordination manifest).
 - **Never create channels or teams.** If a channel is missing, say so and name it —
-  an operator creates it deliberately. `bin/mm-agent-channels.sh` contains no
-  create call on purpose.
+  an operator creates it deliberately; nothing here makes a create call.
 - Session bots are always ephemeral — one bot per session, never reused.
 - **Sub-agents do not use the bus; their parent session does** (see Sub-agents).
 - Human OAuth MCP ≠ fleet identity; use the session bot for agent traffic.
