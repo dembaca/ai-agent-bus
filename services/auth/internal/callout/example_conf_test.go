@@ -586,6 +586,43 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Error("an agent may write the bridge's records")
 	}
+	// The console's answers (issue 285, RT-6.42 step 14): only a person's
+	// credential may publish <bus>.ans.<home>.<anchor>; no agent, not the
+	// bridge, not the JetStream user and not the metrics user, whatever the
+	// last token.
+	refusesAnswers := func(who string, nc *nats.Conn, denied chan error) {
+		t.Helper()
+		for _, subject := range []string{"bus.ans.home.alice", "bus.ans.home.bridge", "bus.ans.dm.alice.bob"} {
+			if err := nc.Publish(subject, []byte(`{"v":1}`)); err != nil {
+				t.Fatal(err)
+			}
+			_ = nc.Flush()
+			select {
+			case err := <-denied:
+				if want := `Permissions Violation for Publish to "` + subject + `"`; !strings.Contains(err.Error(), want) {
+					t.Errorf("%s publish %s: %v, want a permissions violation", who, subject, err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Errorf("%s may publish %s", who, subject)
+			}
+		}
+	}
+	refusesAnswers("an agent", agentNC, agentDenied)
+	for _, u := range []struct {
+		who string
+		key nkeys.KeyPair
+	}{{"the bridge", k.bridgeUser}, {"the JetStream user", k.jsUser}, {"the metrics user", k.metricsUser}} {
+		pub, _ := u.key.PublicKey()
+		denied := make(chan error, 4)
+		unc, err := nats.Connect(srv.ClientURL(), nats.RootCAs(certFile), nats.TLSHandshakeFirst(),
+			nats.Nkey(pub, u.key.Sign), nats.MaxReconnects(0),
+			nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) { denied <- err }))
+		if err != nil {
+			t.Fatalf("%s cannot connect: %v", u.who, err)
+		}
+		refusesAnswers(u.who, unc, denied)
+		unc.Close()
+	}
 	agentNC.Close()
 	if !strings.Contains(logs.String(), `"event":"issued"`) {
 		t.Errorf("no credential issued: %s", logs.String())

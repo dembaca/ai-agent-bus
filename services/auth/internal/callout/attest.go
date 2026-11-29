@@ -123,7 +123,9 @@ func (s *Service) trustIndexHook() TrustIndex {
 // the granted channels without the lobby. An error refuses the login: the
 // record before, possibly with a trust the host has dropped, would stay.
 func (s *Service) indexTrust(ctx context.Context, ix TrustIndex, a Attestation, channels []string) error {
-	r := directory.AgentTrust{Agent: a.Agent, Owner: a.Owner.Anchor, Trusted: []string{}, Exp: a.Exp}
+	// The home as attested (granted in this credential, RT-6.41): only it
+	// takes the console's answers to this agent's asks (TrustHomes).
+	r := directory.AgentTrust{Agent: a.Agent, Owner: a.Owner.Anchor, Trusted: []string{}, Home: a.Home, Exp: a.Exp}
 	for _, t := range a.Trusted {
 		if t.Anchor != "" {
 			r.Trusted = append(r.Trusted, t.Anchor)
