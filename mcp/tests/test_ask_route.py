@@ -46,7 +46,7 @@ class _Client(FakeChat):
 
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
-    for v in ("MM_RESPONSIBLE_HUMAN", "MM_AGENT_KIND", "MM_ASK_ROUTE", "MM_ASK_ROUTE_WAIT_MIN"):
+    for v in ("CB_RESPONSIBLE_HUMAN", "CB_AGENT_KIND", "CB_ASK_ROUTE", "CB_ASK_ROUTE_WAIT_MIN"):
         monkeypatch.delenv(v, raising=False)
     askroute._looked.clear()
     askroute._warned.clear()
@@ -67,7 +67,7 @@ def _crown(name="agent-coord"):
 
 def _coordinator_mode(monkeypatch, c, holder="agent-coord"):
     monkeypatch.setattr(server, "_get_client", lambda: c)
-    monkeypatch.setenv("MM_ASK_ROUTE", "coordinator")
+    monkeypatch.setenv("CB_ASK_ROUTE", "coordinator")
     monkeypatch.setattr(lease, "coordinator_of", _crown(holder))
 
 
@@ -134,14 +134,14 @@ def test_the_floor_overrides_a_question_and_unclear_is_an_approval():
 
 def test_the_default_mode_comes_from_the_environment(monkeypatch, caplog):
     assert askroute.env_mode() == "direct"
-    monkeypatch.setenv("MM_ASK_ROUTE", "Coordinator")
+    monkeypatch.setenv("CB_ASK_ROUTE", "Coordinator")
     assert askroute.env_mode() == "coordinator"
-    monkeypatch.setenv("MM_ASK_ROUTE", "delegated")
+    monkeypatch.setenv("CB_ASK_ROUTE", "delegated")
     with caplog.at_level("WARNING"):
         assert askroute.env_mode() == "direct"
     assert "delegated" in caplog.text
     assert askroute.wait_sec() == WAIT
-    monkeypatch.setenv("MM_ASK_ROUTE_WAIT_MIN", "5")
+    monkeypatch.setenv("CB_ASK_ROUTE_WAIT_MIN", "5")
     assert askroute.wait_sec() == 300
 
 
@@ -237,7 +237,7 @@ async def test_an_unreadable_home_leaves_the_default(monkeypatch):
     async def down(*args, **kwargs):
         raise RuntimeError("down")
     monkeypatch.setattr(c, "channel_posts", down)
-    monkeypatch.setenv("MM_ASK_ROUTE", "coordinator")
+    monkeypatch.setenv("CB_ASK_ROUTE", "coordinator")
     assert await askroute.mode(c, BOT) == ("coordinator", "env")
 
 
@@ -264,7 +264,7 @@ async def test_the_inbox_hands_a_switch_to_no_agent():
 @pytest.mark.asyncio
 async def test_bus_info_shows_the_mode_and_its_source(monkeypatch):
     class _Info(_Client):
-        trusted_source = "MM_TRUSTED_HUMANS"
+        trusted_source = "CB_TRUSTED_HUMANS"
         channel_name = "agents"
 
         async def username(self, uid):

@@ -6716,6 +6716,19 @@ in "Everyone" the graph shows every owner's agents with their owners and
 channels, as the list does; who sees which homes is still the owner's open
 decision (the addition "Agents is the start page" above).
 
+**Addition, 2026-11-29: the console's old setting names refuse** (#169; the
+owner's decision of 2026-11-28 to remove the fallbacks in 0.106.0). The
+console server reads its settings under their `CB_CONSOLE_` names only. An old
+`CONSOLE_` name set without its new one refuses the start
+(`<OLD> is no longer read since 0.106.0; set <NEW> instead`), both set to
+different values refuse as before, equal values pass with one warning per
+process (`_old_names()` in `console/server/src/console_server/config.py`, the
+old names being the keys of `RENAMED`); a placeholder in a new name still
+refuses. The browser app reads `VITE_CB_CONSOLE_API` only; the build refuses
+`VITE_CONSOLE_API` set alone or differing, and warns when the two are equal
+(`console/web/vite.config.ts`). The rules for every component are in
+[docs/env-names.md](../env-names.md#after-the-fallbacks-go-refuse-never-ignore).
+
 ## ADR-016: The bus without a chat as its source
 
 **Status:** Accepted (2026-11-23) by the owner (ask
