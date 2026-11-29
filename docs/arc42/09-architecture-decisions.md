@@ -4299,7 +4299,9 @@ which each piece reads for itself.
        `CB_PLANB_TEST=2` the rig plays the bridge's records too, every send
        is a TASK naming the receiver by its bridge name, and a live agent
        told as gone (`not_reachable` `gone …`, an event marked `departed`,
-       the server's answer `is gone`) fails the run; a PR runs a cut, the
+       the server's answer `is gone`) fails the run; a send counts as a
+       check when its answer names the rig's canary, a name no agent has,
+       under `not_reachable` or, since #402, `unknown_names`; a PR runs a cut, the
        nightly job every fault and a cut of 120 s. First runs (local, 2 s and
        120 s cuts): told gone 0, roster misses 0, also with the guard
        `lease.nats_unreadable` switched off by hand: a cut's own sends fail,
