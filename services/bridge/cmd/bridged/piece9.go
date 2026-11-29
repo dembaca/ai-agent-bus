@@ -49,7 +49,7 @@ func newPiece9(cfg config.Config, log *slog.Logger, client *mm.Client, bots *age
 		ids[home] = channelOnce(cfg.MMTeam, home, client)
 	}
 	p.writer = &header.Writer{Homes: cfg.Homes, Claims: p.claims, Presence: snapshot, Switches: switches,
-		Bots: headerBots{own}, ChannelID: func(ctx context.Context, home string) (string, error) {
+		Bots: headerBots{own}, Possible: bots.CanHave, ChannelID: func(ctx context.Context, home string) (string, error) {
 			id, ok := ids[home]
 			if !ok {
 				return "", fmt.Errorf("the bridge serves no home %q", home)
