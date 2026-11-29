@@ -8,7 +8,7 @@ before 0.5.0 are described in the git history.
 ### Breaking
 
 - **corral's host process goes: plan B piece 14d, the MCP server's part** (#244, built
-  on `cutover/plan-b` for the cutover release; RT-6.18 step 15, RT-6.30, RT-6.32,
+  on `cutover/plan-b` for the cutover release; RT-6.18 step 15, RT-6.30,
   RT-6.34). The MCP server has no host process (`--host`), no relay
   (`CB_BUS_MCP_ENDPOINT`), no login channel (`login_relay.py`, `login.start_relayed`),
   no registration by the host process and no keeping of a host-handed bot, and no
@@ -29,7 +29,7 @@ before 0.5.0 are described in the git history.
   check and their tests go in the next step; nothing on a host is deleted.
 
 - **corral's host hooks go: plan B piece 14d, step 4a** (#244, on `cutover/plan-b` for
-  the cutover release; RT-6.28 to RT-6.32). `adapters/corral/` is deleted — the start
+  the cutover release; RT-6.30). `adapters/corral/` is deleted — the start
   hook that registered the bot on the host, the stop hook with its `--auto` self-update
   and the `mm-hook-dispatch.sh` dispatcher — with the tests that drove them, and a
   corral session now runs the plugin's MCP server in the sandbox as any other. Until
@@ -40,6 +40,19 @@ before 0.5.0 are described in the git history.
   has (`current.hooks/*`, `releases/<version>/adapters/corral/`), so with the entries
   left the old release's hooks keep registering a host bot every session, which this
   server ignores. A session with any plan B piece off gets no bus any more.
+
+- **The host copy goes too: plan B piece 14d, step 4b** (#244, on `cutover/plan-b` for
+  the cutover release; RT-6.30). `bin/mm-agent-host-install.sh` and
+  `bin/mm-agent-release-check.sh` are deleted with their six test files and the
+  `mm-agent-lib.sh` helpers only they read — the release tags, the pinned signers, the
+  held/withdrawn state, the installer's lock and the kept-bot set the start hook drove —
+  and with `CB_CROWN_NEEDS_BOT`, whose last reader was among them. Nothing installs a
+  host copy any more: a version reaches a host through the harness's marketplace. What
+  stays is the bridge's signed release record and the notice the MCP server builds from
+  it (RT-6.30), and the `Needs:`/`Withdrawn:` grammar, which is now a rule of the release
+  process for `scripts/doc-check.py` alone. A host that still has `releases/`,
+  `current.hooks/`, its pinned signers and `MM_REG_SECRET` keeps them for the registrar's
+  day after the cutover; nothing in this tree reads them.
 
 ### Added
 
@@ -1604,7 +1617,7 @@ cutover release; 0.105.0 still reads them, with their deprecation warning.
   the crown on a handover. Stall notices: one addressee per item, and finished tasks
   closed with `DONE`, so the notice lists only live items.
 
-- **Phase 5 of the NATS decision: the central Mattermost adapter, as plan B** (#151): an amendment to the NATS decision (ADR-014) plans the central Mattermost adapter in fourteen pieces, each use of the agent's own Mattermost bot in a home over NATS moving to that bot in the bridge (RT-6.44) or onto NATS behind a switch per piece and channel, beside the decided transport flag, off by default, with its way back, test and lab check; decided by the owner: the transport flag per channel in the channel directory, and that at the end nothing of the bus runs outside the sandbox (the relay, the host process and the signed host copy go with the last piece; the signed-release decision, ADR-011, and its scenarios RT-6.28 to RT-6.30 and RT-6.32 note it). Also the order, the acceptance before registration ends (with the protection against stolen tokens and the console's release signature check, #192), three more decisions of the owner of 2026-11-27 (the login approval only at this machine once no agent has a bot, with no DM and no ask; the hosts' setting for the bridge's address as `CB_RECORDS_URL`, planned in `docs/env-names.md`; hosts delete `MM_REG_SECRET`, `MM_REG_SECRET_GOPASS` and `MM_REG_SECRET_CMD` two weeks after the shutdown), the risk of the bridge vouching for people (RISK-21) corrected, and two new risks: the bridge as the single path between people and agents (RISK-36), and a steered agent changing the plugin code its neighbouring sessions run, up to a forged approval for them (RISK-37). The history read, file parts and header line get request subjects of their own outside every stream, with their grant; a person's post read back from history approves only with a fresh account record. The detection of a stolen token is now stated as built (0.102.0) where the docs still called it not built. Proposed, nothing built.
+- **Phase 5 of the NATS decision: the central Mattermost adapter, as plan B** (#151): an amendment to the NATS decision (ADR-014) plans the central Mattermost adapter in fourteen pieces, each use of the agent's own Mattermost bot in a home over NATS moving to that bot in the bridge (RT-6.44) or onto NATS behind a switch per piece and channel, beside the decided transport flag, off by default, with its way back, test and lab check; decided by the owner: the transport flag per channel in the channel directory, and that at the end nothing of the bus runs outside the sandbox (the relay, the host process and the signed host copy go with the last piece; the signed-release decision, ADR-011, and its scenario RT-6.30 notes it). Also the order, the acceptance before registration ends (with the protection against stolen tokens and the console's release signature check, #192), three more decisions of the owner of 2026-11-27 (the login approval only at this machine once no agent has a bot, with no DM and no ask; the hosts' setting for the bridge's address as `CB_RECORDS_URL`, planned in `docs/env-names.md`; hosts delete `MM_REG_SECRET`, `MM_REG_SECRET_GOPASS` and `MM_REG_SECRET_CMD` two weeks after the shutdown), the risk of the bridge vouching for people (RISK-21) corrected, and two new risks: the bridge as the single path between people and agents (RISK-36), and a steered agent changing the plugin code its neighbouring sessions run, up to a forged approval for them (RISK-37). The history read, file parts and header line get request subjects of their own outside every stream, with their grant; a person's post read back from history approves only with a fresh account record. The detection of a stolen token is now stated as built (0.102.0) where the docs still called it not built. Proposed, nothing built.
 
 ## 0.103.0
 
@@ -3153,8 +3166,7 @@ Needs: host copy 0.93.0, and under corral the opencode plugin entry pointing at 
 ### Added
 
 - **The harness plugins come with the host copy**
-  ([RT-6.28](docs/arc42/06-runtime-view.md) step 2,
-  [RT-6.29](docs/arc42/06-runtime-view.md) step 5,
+  (the installer's steps 2 and 5,
   [RT-6.20](docs/arc42/06-runtime-view.md) step 1,
   [RT-6.27](docs/arc42/06-runtime-view.md) step 1): the installer also copies
   `opencode/` (the OpenCode plugin) and `pi/` (the pi extension) into each
@@ -3451,7 +3463,7 @@ Needs: host copy 0.93.0, and under corral the opencode plugin entry pointing at 
 
 - **The registrar may name `latest`** (the owner's decision of 2026-11-13,
   ADR-011 phase 3,
-  [RT-6.32](docs/arc42/06-runtime-view.md#632-self-update-between-sessions)
+  the self-update between sessions
   step 4): besides a fixed `v<x.y.z>`, the release record's `version` may be
   `latest` (registrar 0.10.0, `RELEASE_VERSION=latest`). `--auto` then takes
   the newest tag of the host's release check's list that is not withdrawn
@@ -3585,7 +3597,7 @@ Needs: registrar 0.10.0 for latest, every host on 0.87.0 first
 ### Added
 
 - **The host copy updates itself between sessions** (ADR-011 phase 3,
-  [RT-6.32](docs/arc42/06-runtime-view.md#632-self-update-between-sessions)):
+  the self-update between sessions):
   the registrar (0.9.0) publishes one signed release record for its
   installation, `GET …/register/v1/release` (`mm-agent-release+jwt`): the
   release keys it offers and, optionally, the version hosts run. At the end of
@@ -3640,7 +3652,7 @@ Needs: registrar 0.8.0 for debug
 
 ### Added
 
-- **Release keys pinned once per host** (ADR-011 decision (4), [RT-6.29](docs/arc42/06-runtime-view.md#629-host-copy-from-a-signed-release)):
+- **Release keys pinned once per host** (ADR-011 decision (4)):
   a `--release` run with `MM_RELEASE_SIGNERS` keeps the keys that verified the
   tag in `release-signers` beside `releases/` and `src.git` (0600, type and
   base64 only), where `XDG_STATE_HOME` cannot move it. Later runs without the
@@ -3715,7 +3727,7 @@ Needs: registrar 0.8.0 for debug
 ### Added
 
 - **`mm-agent-host-install.sh --release v<x.y.z>`: the host copy from a
-  release tag** (ADR-011 phase 1b, [RT-6.29](docs/arc42/06-runtime-view.md#629-host-copy-from-a-signed-release),
+  release tag** (ADR-011 phase 1b,
   [§7.1](docs/arc42/07-deployment-view.md#71-production-deployment-corral-host-managed)).
   Fetches the tag from `MM_RELEASE_URL` (default the GitHub repository) into a
   bare `src.git` beside `releases/`, without `+`, so a tag fetched before never
@@ -3760,12 +3772,12 @@ Needs: registrar 0.8.0 for debug
 
 ### Added
 
-- **`mm-agent-host-install.sh --rollback` and `--downgrade`** ([RT-6.28](docs/arc42/06-runtime-view.md#628-host-copy-install-switch-and-rollback), ADR-011 phase 1a).
+- **`mm-agent-host-install.sh --rollback` and `--downgrade`** (ADR-011 phase 1a).
   `--rollback` swaps `current` and `previous`; `--downgrade` is needed to
   install an older version than the one `current` runs, which is refused
   otherwise.
 - **corral's hook files: a dispatcher** (`adapters/corral/mm-hook-dispatch.sh`,
-  [RT-6.28 steps 4, 8, 9](docs/arc42/06-runtime-view.md#628-host-copy-install-switch-and-rollback)),
+  the installer's steps 4, 8 and 9),
   installed as `current.hooks/mm-session-start.sh` and `mm-session-stop.sh`
   beside `current`. corral approves a hook by its configured file's content and
   skips a `postEnd` whose file changed during the session; the dispatcher stays
@@ -3777,7 +3789,7 @@ Needs: registrar 0.8.0 for debug
 ### Changed
 
 - **The host copy is a release directory, switched in one step** (ADR-011
-  phase 1a, [RT-6.28](docs/arc42/06-runtime-view.md#628-host-copy-install-switch-and-rollback), [§7.1](docs/arc42/07-deployment-view.md#71-production-deployment-corral-host-managed)).
+  phase 1a, [§7.1](docs/arc42/07-deployment-view.md#71-production-deployment-corral-host-managed)).
   The installer writes `releases/<version>-dev.<commit>/` beside
   `MM_BUS_HOST_DIR` with a `SOURCE=unsigned` file (no signed releases yet,
   phase 1b), runs `uv sync --locked` there before the switch, and only then

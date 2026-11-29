@@ -94,8 +94,6 @@ RENAMED: dict[str, tuple[str, ...]] = {
     "CB_BUS_UPLOAD": ("MM_BUS_UPLOAD",),
     "CB_LISTEN_POLL_SEC": ("MM_LISTEN_POLL_SEC",),
     "CB_MM_TEAM_ID": ("MM_TEAM_ID",),
-    "CB_REL_GIT_DIR": ("MM_REL_GIT_DIR",),
-    "CB_REL_TMP": ("MM_REL_TMP",),
     # Keys in the session files.
     "CB_BUS_CLIENT": ("MM_BUS_CLIENT",),
     "CB_BUS_HOST_PID": ("MM_BUS_HOST_PID",),
@@ -115,8 +113,8 @@ NEW_NAME: dict[str, str] = {old: new for new, olds in RENAMED.items() for old in
 # setting and earns no deprecation warning.
 INTERNAL = frozenset({
     "CB_BUS_ENDPOINT", "CB_BUS_KEPT_SID", "CB_BUS_KEY", "CB_BUS_MCP_ENDPOINT", "CB_BUS_UNAVAILABLE",
-    "CB_CHANNEL_PUSH", "CB_MM_BOT_TOKEN_FD", "CB_BUS_DEADLINE", "CB_BUS_UPLOAD", "CB_REL_GIT_DIR",
-    "CB_REL_TMP", "CB_BUS_CLIENT", "CB_BUS_HOST_PID", "CB_BUS_HOST_START", "CB_BUS_PID", "CB_CLAUDE_SID",
+    "CB_CHANNEL_PUSH", "CB_MM_BOT_TOKEN_FD", "CB_BUS_DEADLINE", "CB_BUS_UPLOAD",
+    "CB_BUS_CLIENT", "CB_BUS_HOST_PID", "CB_BUS_HOST_START", "CB_BUS_PID", "CB_CLAUDE_SID",
     "CB_KEPT_CLAUDE_SID", "CB_KEPT_WORKDIR", "CB_SERVER_ENDED", "CB_SESSION_PID", "CB_BUS_HOOK_DISPATCH",
 })
 
