@@ -19,7 +19,7 @@ export function Footer({ build }: { build: BuildInfo | null }) {
   return (
     <footer className="footer">
       <div className="footer__inner">
-        <span>Choirbus operator console · read-only pilot</span>
+        <span>Choirbus operator console · pilot · its one write: “Seen” on a login warning</span>
         <span className="footer__build" title={build?.revision ?? undefined}>{buildLabel(build)}</span>
       </div>
     </footer>

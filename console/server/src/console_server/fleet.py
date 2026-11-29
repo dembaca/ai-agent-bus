@@ -33,12 +33,14 @@ from typing import Any, Callable, Collection
 from mattermost_ai_agent_bus import natsbus, release, usage
 from mattermost_ai_agent_bus.natsbus import (
     CHANNEL_RE, Attestation, agent_ok, decode_attestation,
-    AskRecord, Notice, PresenceCard, card_block, card_text, decode_ask_record, decode_claim, decode_notice,
+    AskRecord, PresenceCard, card_block, card_text, decode_ask_record, decode_claim,
     decode_presence,
     decode_presence_bot, decode_presence_card, decode_presence_name,
     owner_of_token, owner_token,
     parse_ack,
 )
+
+from . import notices
 
 log = logging.getLogger(__name__)
 # An ask older than this is shown as expired: a hint, a yes approves nothing then (RT-6.11);
@@ -48,16 +50,10 @@ ASK_EXPIRED_SEC = 24 * 3600
 # clock: a time this far past the presence that states it is dropped (n/a), a nearer one
 # is shown as that presence's time (a post cannot follow what states it).
 LAST_POST_SKEW_SEC = 300
-# The login service's theft notice (RT-6.34, the ADR-015 addition "the theft notice in the
-# console"): shown while it lives (its exp, 24 h), then as expired for as long again, then gone.
-NOTICE_KEPT_SEC = 24 * 3600
-NOTICE_MAX = 64  # notices kept, the newest
-
-
-def notice_id(n: Notice) -> str:
-    """A notice's id for the browser (its dismiss key): kind, id, verdict and iat hashed, so no
-    session id or host key reaches the page."""
-    return hashlib.sha256(f"{n.kind}:{n.sid}:{n.verdict}:{int(n.iat)}".encode()).hexdigest()[:16]
+# The login service's theft notices (RT-6.34, the ADR-015 addition of 2026-11-29): each open
+# record of the operator's own anchor, from the notices bucket, until its owner says "Seen"
+# (the record comes back confirmed) or its exp (a copied one 30 days, a moved one a day).
+NOTICE_MAX = 64  # records kept, the newest (the login service keeps 64 per owner)
 
 
 # The graph's person ids (#353): a keyed hash of the anchor token, the key made at the
@@ -104,8 +100,9 @@ class Fleet:
     _asks: dict[str, tuple[int, float, str, AskRecord]] = field(default_factory=dict)
     # agent -> Attestation (the login service's record, RT-6.41)
     _attests: dict[str, tuple[int, float, Attestation]] = field(default_factory=dict)
-    # notice id -> (owner token of its subject, the notice) (RT-6.34): the theft notices
-    _notices: dict[str, tuple[str, Notice]] = field(default_factory=dict)
+    # notice key -> (the owner's anchor key of its subject, the open record) (RT-6.34)
+    _notices: dict[str, tuple[str, notices.NoticeRecord]] = field(default_factory=dict)
+    _notice_cseq: int = 0
     count: Callable[[], None] | None = None   # the process-wide counter (#158, telemetry)
     _presence_cseq: int = 0
     _server_now: float = 0.0
@@ -225,21 +222,6 @@ class Fleet:
                     self._asks[t[3]] = (ack.stream_seq, ack.time, t[2], record)
                     return True
                 return False
-            if (len(t) == 5 and t[0] == p and t[1] == "notice" and t[4] == "v1"
-                    and t[3] in natsbus.NOTICE_VERDICTS):
-                # The login service's theft notice (RT-6.34): strict as natsbus reads it, the
-                # verdict the subject's; the subject's owner token decides whose it is, and
-                # notices() shows it only to that anchor (the ADR-015 addition).
-                notice = decode_notice(data)
-                if notice.verdict != t[3]:
-                    raise ValueError("verdict is not the subject's")
-                key = notice_id(notice)
-                if key in self._notices or notice.exp + NOTICE_KEPT_SEC <= self.server_now:
-                    return False
-                self._notices[key] = (t[2], notice)
-                while len(self._notices) > NOTICE_MAX:
-                    del self._notices[min(self._notices, key=lambda k: self._notices[k][1].iat)]
-                return True
             if (len(t) == 4 and t[0] == p and t[1] == "attest"
                     and t[3] == "v1" and agent_ok(t[2])):
                 att = decode_attestation(data, t[2])
@@ -281,7 +263,7 @@ class Fleet:
                          if row[1] >= edge}
         self._asks = {a: row for a, row in self._asks.items() if self._ask_exp(row) > self.server_now}
         self._notices = {k: row for k, row in self._notices.items()
-                         if row[1].exp + NOTICE_KEPT_SEC > self.server_now}
+                         if row[1].exp > self.server_now}
         for ch in list(self._members):
             self._members[ch] = {a: m for a, m in self._members[ch].items() if m[1] >= edge}
             if not self._members[ch]:
@@ -511,26 +493,76 @@ class Fleet:
                 out.add(agent)
         return out
 
-    def notices(self, anchor: str | None) -> list[dict[str, Any]]:
-        """The theft notices for the operator (RT-6.34, the ADR-015 addition), newest first: only
-        those whose subject names the operator's own anchor (subject form, from the login's own
-        record; none before it came). A notice of another anchor is dropped, counted: the
-        login service's filter delivers none. Each row names the agent, what was used
-        (`session`, `host_key`) and how (`copied`, `moved`), its times in ms and `end`: `live`
-        until exp, then `expired` (nobody confirmed it); never the session id or the network."""
-        if not anchor:
-            return []
-        for key, (owner, _n) in list(self._notices.items()):
-            if owner != anchor:
+    def on_notice(self, subject: str, data: bytes, headers: dict[str, str] | None,
+                  reply: str | None, consumer: str) -> bool:
+        """One delivery of the login's notices consumer (RT-6.34): ``True`` when the open
+        notices changed. ``$KV.BUS_NOTICES.<anchor key>.<key>``, read strictly
+        (``notices.decode_record``); an open record is kept until its exp, a confirmed one,
+        a delete (one dropped at the cap) or one past its exp is removed: "Seen" in one
+        browser is gone in every browser of that owner. A record outside the rules is
+        dropped, counted; one of another anchor is kept here and dropped by ``notices()``."""
+        ack = parse_ack(reply, notices.STREAM, consumer)
+        if ack is None:
+            return False
+        self.last_delivery_at = time.monotonic()
+        self._see(ack.time)
+        if ack.consumer_seq <= self._notice_cseq:
+            # the consumer made anew (a reconnect): it delivers every record again
+            self._notices.clear()
+        self._notice_cseq = ack.consumer_seq
+        t = subject.split(".")
+        op = (headers or {}).get("KV-Operation", "")
+        try:
+            if (len(t) != 4 or t[0] != "$KV" or t[1] != notices.BUCKET
+                    or not notices.HEX_RE.fullmatch(t[2]) or not notices.KEY_RE.fullmatch(t[3])):
+                raise ValueError("not a notice's subject")
+            owner, key = t[2], t[3]
+            if op in ("DEL", "PURGE"):
+                return self._notices.pop(key, None) is not None
+            if op:
+                raise ValueError("an unknown operation")
+            record = notices.decode_record(data, key)
+        except ValueError:
+            if self.count is not None:
+                self.count()
+            log.warning("console: a theft notice dropped: not a record of the notices bucket")
+            return False
+        if record.state != "open" or record.exp <= self.server_now:
+            return self._notices.pop(key, None) is not None
+        self._notices[key] = (owner, record)
+        while len(self._notices) > NOTICE_MAX:
+            del self._notices[min(self._notices, key=lambda k: self._notices[k][1].iat)]
+        return True
+
+    def _own_notices(self, anchor: str | None) -> dict[str, notices.NoticeRecord]:
+        """The open notices of the operator's anchor (subject form); one of another anchor is
+        dropped, counted: the login service's filter delivers none."""
+        want = notices.anchor_key(anchor) if anchor else None
+        if want is None:
+            return {}
+        now = self.server_now
+        for key, (owner, _r) in list(self._notices.items()):
+            if owner != want:
                 del self._notices[key]
                 if self.count is not None:
                     self.count()
                 log.warning("console: a theft notice for another owner dropped")
-        now = self.server_now
-        return [{"id": key, "agent": n.agent or None, "kind": n.kind, "verdict": n.verdict,
-                 "at": int(n.iat * 1000), "exp": int(n.exp * 1000),
-                 "end": "live" if n.exp > now else "expired"}
-                for key, (_o, n) in sorted(self._notices.items(), key=lambda kv: -kv[1][1].iat)]
+        return {k: r for k, (_o, r) in self._notices.items() if r.exp > now}
+
+    def notice_open(self, anchor: str | None, key: str) -> bool:
+        """Whether key is an open notice of the operator's own anchor."""
+        return key in self._own_notices(anchor)
+
+    def notices(self, anchor: str | None) -> list[dict[str, Any]]:
+        """The theft notices for the operator (RT-6.34, the ADR-015 addition of 2026-11-29),
+        newest first: the open records of the operator's own anchor (subject form, from the
+        login's own record; none before it came). Each row names its key (`id`, what "Seen"
+        sends), the agent, what was used (`session`, `host_key`) and how (`copied`, `moved`),
+        its times in ms and `state` `unconfirmed`; never the session id or the network."""
+        own = self._own_notices(anchor)
+        return [{"id": key, "agent": r.agent or None, "kind": r.kind, "verdict": r.verdict,
+                 "at": r.iat * 1000, "exp": r.exp * 1000, "state": "unconfirmed"}
+                for key, r in sorted(own.items(), key=lambda kv: -kv[1].iat)]
 
     def graph(self, anchor: str | None = None,
               allowed: Collection[str] | None = None) -> dict[str, Any]:

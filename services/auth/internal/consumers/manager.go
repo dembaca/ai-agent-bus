@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -98,6 +99,14 @@ type Manager struct {
 	log   *slog.Logger
 	lmu   sync.Mutex
 	locks map[string]*agentLock // only agents somebody holds or waits for
+
+	// The persons' notices consumers (RT-6.34): not tried while the bucket is
+	// not open (SetNoticesOpen), a failure logged at most every
+	// notices.OffLogEvery with the number unlogged since.
+	noNotices atomic.Bool
+	nmu       sync.Mutex
+	nlogged   time.Time
+	nquiet    int64
 }
 
 type agentLock struct {
