@@ -4730,6 +4730,18 @@ which each piece reads for itself.
        switch goes on anywhere (not before the merge): the `bridge_crown`
        right in the lab, the `testrig` measurement of the time from a crown
        change to its mirror, and a hard stop of the coordinator in the lab.
+       The bridge's signed crown record of a home (plan B gate 6 PR 2c,
+       RT-6.38 step 11) names no holder but the ordered list of candidates
+       (claim time, stream sequence, name; at most 16, `truncated` beyond),
+       each with its owner anchor, under a new type `mm-agent-crown2+jwt`,
+       and the reading session takes the first candidate that is a peer for
+       it (RT-6.26 step 10). Decided on 2026-11-29 (#390 point 6) on the
+       advice of the coordinator, the owner may overrule: the owner rule
+       (`lease.standing`) depends on the reading session's own trust list,
+       so a holder the bridge picked could be a foreign member with the
+       earliest claim and block a mandate for that home's crown, and a
+       second copy of the rule in the bridge would drift from the MCP
+       server's.
   10. **Permission prompts by DM to the responsible human** (RT-6.13), and
       a person's other DMs to the agent. Needs the roster (piece 2) and
       people's events with a fresh signal.

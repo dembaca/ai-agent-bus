@@ -193,8 +193,10 @@ CROWN_NOT_KNOWN = ("the bridge does not know the crown of ~{home} yet (it has no
                    "claims): no holder")
 CROWN_NOT_READ = "the bridge's crown record for ~{home} was not read ({why}): no holder"
 CROWN_REFUSED = "the bridge's crown record for ~{home} was refused ({why}): no holder"
-CROWN_OWNER = ("{name} holds the crown of ~{home} for another owner than the bridge's crown "
-               "record names: never mandated")
+CROWN_NO_PEER = ("no candidate for the crown of ~{home} in the bridge's crown record is a peer "
+                 "here: no holder")
+CROWN_NO_PEER_CUT = ("no candidate for the crown of ~{home} in the bridge's crown record is a peer "
+                     "here, and the record lists only the first {max}: no holder")
 CROWN_CACHE_SEC = 30  # a crown record read is kept at most this long; it lives 120 s
 CROWN_RETRY_SEC = 5  # a failed read (not known yet, unreadable) is tried again after this
 NOT_KNOWN_YET = "not known yet"
@@ -457,14 +459,23 @@ async def _nats_holder(client: ChatPort, m: Mandate,
     and the owner anchor the bridge's crown record names (None for this session's own home).
     This home's own crown: the view `coordinator("who")` answers from (RT-6.38). Another
     home's: the bridge's signed crown record of it (gate 6 PR 2c, _crown); without
-    CB_RECORDS_URL or pinned keys none (OTHER_HOME)."""
+    CB_RECORDS_URL or pinned keys none (OTHER_HOME). The record lists the candidates in the
+    RT-6.38 order without the owner rule (it depends on this session's trust, #390 point 6):
+    the holder is the first one that is a peer here (_nats_peer), as lease.standing has the
+    home's own sessions take the first standing claimant; none: CROWN_NO_PEER, or
+    CROWN_NO_PEER_CUT when the list was cut."""
     if m.home_id != await client.work_channel_id():
         record, why = await _crown(client, m, time.time() if now is None else now)
         if record is None:
             return "", why, None
-        if not record.holder:
+        if not record.candidates:
             return "", f"the crown of ~{m.home} is not held", None
-        return record.holder, "", record.owner
+        for cand in record.candidates:
+            if await _nats_peer(client, cand.name, cand.owner):
+                return cand.name, "", cand.owner
+        if record.truncated:
+            return "", CROWN_NO_PEER_CUT.format(home=m.home, max=attest.CROWN_MAX_CANDIDATES), None
+        return "", CROWN_NO_PEER.format(home=m.home), None
     state = lease.nats_state()
     if state.view is None:
         return "", f"the crown of ~{m.home} over NATS is not known ({state.why or state.kind})", None
@@ -565,11 +576,9 @@ async def _judge(client: ChatPort, posts: Sequence[Post], now: float) -> dict[st
         if (owner is None and view is not None and view.mine and view.holder == name
                 and _ID.fullmatch(bot)):
             ids.add(bot)
+        # Another home's holder is already the crown record's first candidate that is a peer
+        # here (_nats_holder): only that name's posts count, never an earlier foreign one's.
         mine = [p for p in posts if NATS_POST.fullmatch(p.id) and p.user_id in ids]
-        if mine and owner is not None and not await _nats_peer(client, name, owner):
-            _note(("foreign", m.post, name), "mandate %s: its holder %s is no peer of this "
-                  "session, or not the crown record's owner's: never mandated", m.role, name)
-            return {}
         return await _marks(client, m, name, home, mine, peer=name)
     name, _ = await holder(client, m, only, now)
     if not name:
@@ -658,8 +667,6 @@ async def info(client: ChatPort, now: float | None = None) -> dict[str, Any]:
         if name and only:
             if await _nats_peer(client, name, owner):
                 out["holder"] = name
-            elif owner and await _peer(client, name):
-                why = CROWN_OWNER.format(name=name, home=m.home)
             else:
                 why = f"{name} is foreign, or not shown to be a peer: never mandated"
         elif name:

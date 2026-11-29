@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"flag"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dembaca/ai-agent-bus/services/bridge/internal/presence"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/registrar/core"
 )
 
@@ -567,7 +569,7 @@ func TestTheLimiterForgetsQuietKeys(t *testing.T) {
 var updateRecordFixtures = flag.Bool("update-record-fixtures", false, "rewrite mcp/tests/testdata/bridge-*.jws")
 
 // The exact bytes the bridge signs are the MCP checker's fixtures (issue #151
-// step 3): a fixed seed and a fixed clock, so the three records are stable, and
+// step 3): a fixed seed and a fixed clock, so the four records are stable, and
 // the Python test verifies these very files against the same public key.
 func TestTheBridgeRecordsAreTheMCPFixtures(t *testing.T) {
 	now := testNow
@@ -583,8 +585,28 @@ func TestTheBridgeRecordsAreTheMCPFixtures(t *testing.T) {
 	if txt := ephemeral(t, slash(t, cmd, "/register/v1/debug", "dbg-a", human, modeChan, "on wake props for 30m")); !strings.Contains(txt, "`wake` `props`") {
 		t.Fatalf("debug: %s", txt)
 	}
+	// The crown record (RT-6.38 step 11): a foreign owner's agent with the
+	// earliest claim, then a peer's, both listed with their owners.
+	claims := &presence.Claims{Clock: func() time.Time { return now }}
+	claims.Begin()
+	claims.Observed("home", "agent-x", 3, now.Add(-2*time.Hour))
+	claims.Observed("home", "agent-a", 5, now.Add(-time.Hour))
+	claims.Seed(now)
+	claims.Commit()
+	snap := presence.New()
+	snap.Clock = func() time.Time { return now }
+	snap.Observed("agent-x", "carol", "", presence.Online, now.Add(-5*time.Second))
+	snap.Observed("agent-a", "andreas~dembach", "", presence.Online, now.Add(-5*time.Second))
+	for _, n := range []string{"agent-x", "agent-a"} {
+		snap.ObservedMember("home", n, now.Add(-time.Hour), 1)
+	}
+	snap.MarkMembersRead()
+	s.SetCrowns(&presence.CrownView{Homes: []string{"home"}, Claims: claims, Presence: snap,
+		Connected: func() bool { return true },
+		ChannelID: func(context.Context, string) (string, error) { return homeChan, nil }})
 	dir := filepath.Join("..", "..", "..", "..", "mcp", "tests", "testdata")
 	for _, tc := range []struct{ name, record string }{
+		{"bridge-crown.jws", recordOf(t, get(t, read, "/register/v1/crowns/"+homeChan))},
 		{"bridge-mode.jws", recordOf(t, get(t, read, "/register/v1/modes/"+modeChan))},
 		{"bridge-mandate.jws", recordOf(t, get(t, read, "/register/v1/mandates/"+modeChan))},
 		{"bridge-debug.jws", recordOf(t, get(t, read, "/register/v1/debug/"+modeChan))},

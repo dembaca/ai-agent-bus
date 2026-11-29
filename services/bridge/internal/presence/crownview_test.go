@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -68,22 +70,26 @@ func TestTheCrownViewNamesTheLowestFreshMemberClaim(t *testing.T) {
 	snap.MarkMembersRead()
 	v := crownView(c, snap)
 	got, ok, err := v.Of(context.Background(), idHome)
-	want := Crown{Home: "home", Holder: "agent-a", Owner: "anchor-agent-a", Since: t0.Add(-2 * time.Hour)}
-	if err != nil || !ok || got != want {
+	want := Crown{Home: "home", Candidates: []Candidate{
+		{Name: "agent-a", Owner: "anchor-agent-a", Since: t0.Add(-2 * time.Hour)},
+		{Name: "agent-b", Owner: "anchor-agent-b", Since: t0.Add(-time.Hour)},
+	}}
+	if err != nil || !ok || !reflect.DeepEqual(got, want) || got.Holder() != "agent-a" {
 		t.Fatalf("crown %+v %v %v, want %+v", got, ok, err, want)
 	}
-	// The holder says bye: the next claim.
+	// The first says bye: the next claim alone.
 	snap.Observed("agent-a", "anchor-agent-a", "", Bye, t0)
-	if got, _, _ := v.Of(context.Background(), idHome); got.Holder != "agent-b" || got.Owner != "anchor-agent-b" {
+	if got, _, _ := v.Of(context.Background(), idHome); !reflect.DeepEqual(got.Candidates, want.Candidates[1:]) {
 		t.Fatalf("after bye: %+v", got)
 	}
-	// And goes offline: nobody left.
+	// And goes offline: nobody left, an empty list.
 	snap.Observed("agent-b", "anchor-agent-b", "", Offline, t0)
-	if got, ok, err := v.Of(context.Background(), idHome); err != nil || !ok || got != (Crown{Home: "home"}) {
+	if got, ok, err := v.Of(context.Background(), idHome); err != nil || !ok || got.Home != "home" ||
+		len(got.Candidates) != 0 || got.Truncated || got.Holder() != "" {
 		t.Fatalf("all gone: %+v %v %v", got, ok, err)
 	}
-	// A home with no claim: nobody, no owner, no time.
-	if got, ok, err := v.Of(context.Background(), idOther); err != nil || !ok || got != (Crown{Home: "empty"}) {
+	// A home with no claim: nobody.
+	if got, ok, err := v.Of(context.Background(), idOther); err != nil || !ok || got.Home != "empty" || len(got.Candidates) != 0 {
 		t.Fatalf("empty home: %+v %v %v", got, ok, err)
 	}
 	// A channel the bridge does not bridge.
@@ -103,7 +109,7 @@ func TestTheCrownViewDecodesTheOwnerAnchor(t *testing.T) {
 		snap.ObservedMember("home", "agent-a", t0, 1)
 		snap.MarkMembersRead()
 		got, _, err := crownView(c, snap).Of(context.Background(), idHome)
-		if err != nil || got.Holder != "agent-a" || got.Owner != want {
+		if err != nil || got.Holder() != "agent-a" || got.Candidates[0].Owner != want {
 			t.Errorf("token %q: %+v %v, want owner %q", token, got, err, want)
 		}
 	}
@@ -140,7 +146,7 @@ func TestTheCrownViewTakesTheBusNameRule(t *testing.T) {
 		snap.ObservedMember("home", n, t0, 1)
 	}
 	snap.MarkMembersRead()
-	if got, _, err := crownView(c, snap).Of(context.Background(), idHome); err != nil || got.Holder != long {
+	if got, _, err := crownView(c, snap).Of(context.Background(), idHome); err != nil || got.Holder() != long {
 		t.Fatalf("holder %+v %v", got, err)
 	}
 }
@@ -168,7 +174,7 @@ func TestTheCrownViewBeforeItIsCaughtUp(t *testing.T) {
 	}
 	snap.ObservedMember("home", "agent-a", t0, 1)
 	snap.MarkMembersRead()
-	if got, _, err := v.Of(context.Background(), idHome); err != nil || got.Holder != "agent-a" {
+	if got, _, err := v.Of(context.Background(), idHome); err != nil || got.Holder() != "agent-a" {
 		t.Fatalf("caught up: %+v %v", got, err)
 	}
 	// A channel of no home stays 404 meanwhile.
@@ -396,7 +402,81 @@ func TestTheCrownViewIsNotKnownWhileNATSIsDown(t *testing.T) {
 		t.Fatalf("no home while down: %v %v", ok, err)
 	}
 	connected = true
-	if got, ok, err := v.Of(context.Background(), idHome); err != nil || !ok || got != (Crown{Home: "home"}) {
+	if got, ok, err := v.Of(context.Background(), idHome); err != nil || !ok || got.Home != "home" || len(got.Candidates) != 0 {
 		t.Fatalf("up: %+v %v %v", got, ok, err)
+	}
+}
+
+// RT-6.38 step 11: the bridge applies no owner rule. A foreign owner's agent
+// with the earliest claim is listed first and the peer after it, both with
+// their owners, so each reader takes the first that stands for it.
+func TestTheCrownViewListsAForeignEarliestClaimantAndThePeerAfterIt(t *testing.T) {
+	c := readClaims(map[string]time.Duration{"foreign-x": 3 * time.Hour, "peer-a": time.Hour})
+	snap := New()
+	snap.Clock = func() time.Time { return t0 }
+	snap.Observed("foreign-x", "carol", "", Online, t0)
+	snap.Observed("peer-a", "andreas~dembach", "", Online, t0)
+	for _, n := range []string{"foreign-x", "peer-a"} {
+		snap.ObservedMember("home", n, t0, 1)
+	}
+	snap.MarkMembersRead()
+	got, _, err := crownView(c, snap).Of(context.Background(), idHome)
+	want := []Candidate{{Name: "foreign-x", Owner: "carol", Since: t0.Add(-3 * time.Hour)},
+		{Name: "peer-a", Owner: "andreas.dembach", Since: t0.Add(-time.Hour)}}
+	if err != nil || !reflect.DeepEqual(got.Candidates, want) || got.Truncated {
+		t.Fatalf("candidates %+v %v", got, err)
+	}
+}
+
+// RT-6.38 step 11: at most MaxCandidates, the first by the order (claim time,
+// then stream sequence, then name), and Truncated when more qualified.
+func TestTheCrownViewCapsTheCandidates(t *testing.T) {
+	c := &Claims{Clock: func() time.Time { return t0 }}
+	c.Begin()
+	snap := New()
+	snap.Clock = func() time.Time { return t0 }
+	// 18 claimants: the same claim time for all, the sequence descending with
+	// the index, except agent-01, which ties with agent-17 on the sequence
+	// too: the name puts it first.
+	var order []string
+	for i := 0; i < 18; i++ {
+		order = append(order, fmt.Sprintf("agent-%02d", i))
+	}
+	at := t0.Add(-time.Hour)
+	for i, n := range order {
+		seq := uint64(100 - i)
+		if i == 1 {
+			seq = 83 // agent-17's
+		}
+		c.Observed("home", n, seq, at)
+		snap.Observed(n, "o", "", Online, t0)
+		snap.ObservedMember("home", n, t0, 1)
+	}
+	c.Seed(t0)
+	c.Commit()
+	snap.MarkMembersRead()
+	v := crownView(c, snap)
+	got, _, err := v.Of(context.Background(), idHome)
+	if err != nil || len(got.Candidates) != MaxCandidates || !got.Truncated {
+		t.Fatalf("capped: %d %v %v", len(got.Candidates), got.Truncated, err)
+	}
+	// The lowest sequences first: agent-01 and agent-17 (83, by name), then
+	// agent-16 (84) up to agent-03; agent-02 and agent-00 are cut.
+	names := make([]string, 0, len(got.Candidates))
+	for _, k := range got.Candidates {
+		names = append(names, k.Name)
+	}
+	wantNames := []string{order[1]}
+	for i := 17; i >= 3; i-- {
+		wantNames = append(wantNames, order[i])
+	}
+	if !reflect.DeepEqual(names, wantNames) {
+		t.Fatalf("order %v, want %v", names, wantNames)
+	}
+	// Exactly the cap: not truncated.
+	snap.Observed(order[0], "o", "", Offline, t0)
+	snap.Observed(order[1], "o", "", Offline, t0)
+	if got, _, _ := v.Of(context.Background(), idHome); len(got.Candidates) != MaxCandidates || got.Truncated {
+		t.Fatalf("at the cap: %d %v", len(got.Candidates), got.Truncated)
 	}
 }
