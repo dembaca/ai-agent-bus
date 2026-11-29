@@ -29,8 +29,12 @@ func kindOK(kind string) bool {
 	return kind == "history" || kind == "file" || kind == "header" || kind == "permission"
 }
 
-// agentRE is an agent name as the bus writes it: the subject's last token.
-var agentRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+// agentRE is an agent name as the bus writes it: the subject's last token, the
+// bus's rule (the login service's callout nameRE, which grants <req>.*.<name>
+// to every name it allows, and the MCP server's natsbus.AGENT_RE). A narrower
+// rule here would leave a crown holder with such a name without its header
+// line and its permission DMs (RT-6.38 step 11).
+var agentRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
 // requestRE is a request id: 16 characters of [a-z0-9].
 var requestRE = regexp.MustCompile(`^[a-z0-9]{16}$`)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -216,5 +217,173 @@ func TestTheCrownViewOnAFailedLookup(t *testing.T) {
 	fail = false
 	if got, ok, err := v.Of(context.Background(), idHome); err != nil || !ok || got.Home != "home" {
 		t.Fatalf("resolved: %+v %v %v", got, ok, err)
+	}
+}
+
+// readyView is a view of the homes "home" and "empty" whose claims and
+// memberships are read, with lookup as its channel id lookup.
+func readyView(buf *bytes.Buffer, now *time.Time,
+	lookup func(ctx context.Context, home string) (string, error)) *CrownView {
+	v := &CrownView{Homes: []string{"home", "empty"}, Claims: readClaims(nil), Presence: New(),
+		Log: slog.New(slog.NewTextHandler(buf, nil)), Clock: func() time.Time { return *now },
+		ChannelID: lookup}
+	v.Presence.Clock = func() time.Time { return t0 }
+	v.Presence.Seed(t0)
+	v.Presence.MarkMembersRead()
+	return v
+}
+
+// RT-6.38 step 11: the channel id lookup runs off the request's context. A
+// client that aborts its request before the home's first lookup leaves no
+// failure behind: the lookup still answers, nothing is logged, and the home
+// is resolved for the next request too. A lookup that ends cancelled is no
+// failure either: nothing waits 30 s.
+func TestACancelledRequestLeavesNoLookupFailure(t *testing.T) {
+	var buf bytes.Buffer
+	now := t0
+	calls := 0
+	v := readyView(&buf, &now, func(ctx context.Context, home string) (string, error) {
+		if home != "home" {
+			return idOther, nil
+		}
+		calls++
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		if _, ok := ctx.Deadline(); !ok {
+			t.Error("the lookup has no deadline of its own")
+		}
+		return idHome, nil
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got, ok, err := v.Of(ctx, idHome); err != nil || !ok || got.Home != "home" {
+		t.Fatalf("aborted request: %+v %v %v", got, ok, err)
+	}
+	if got, ok, err := v.Of(context.Background(), idHome); err != nil || !ok || got.Home != "home" {
+		t.Fatalf("next request: %+v %v %v", got, ok, err)
+	}
+	if calls != 1 || buf.Len() != 0 {
+		t.Fatalf("calls %d, log %q", calls, buf.String())
+	}
+
+	calls = 0
+	v = readyView(&buf, &now, func(_ context.Context, home string) (string, error) {
+		if home != "home" {
+			return idOther, nil
+		}
+		calls++
+		if calls == 1 {
+			return "", context.Canceled
+		}
+		return idHome, nil
+	})
+	if _, ok, err := v.Of(context.Background(), idHome); ok || !errors.Is(err, ErrHomeUnresolved) {
+		t.Fatalf("cancelled lookup: %v %v", ok, err)
+	}
+	if got, ok, err := v.Of(context.Background(), idHome); err != nil || !ok || got.Home != "home" {
+		t.Fatalf("asked again at once: %+v %v %v", got, ok, err)
+	}
+	if calls != 2 || buf.Len() != 0 {
+		t.Fatalf("calls %d, log %q", calls, buf.String())
+	}
+}
+
+// RT-6.38 step 11: concurrent first requests make one Mattermost call and one
+// log line; the others answer not known yet meanwhile. A success clears the
+// failure for good, whatever ran beside it.
+func TestConcurrentFirstRequestsMakeOneLookup(t *testing.T) {
+	var buf bytes.Buffer
+	var mu sync.Mutex
+	now := t0
+	calls := 0
+	entered := make(chan struct{}, 16)
+	release := make(chan error)
+	v := readyView(&buf, &now, func(_ context.Context, home string) (string, error) {
+		if home != "home" {
+			return idOther, nil
+		}
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		entered <- struct{}{}
+		if err := <-release; err != nil {
+			return "", err
+		}
+		return idHome, nil
+	})
+	v.Clock = func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	count := func() int { mu.Lock(); defer mu.Unlock(); return calls }
+
+	first := make(chan error, 1)
+	go func() { _, _, err := v.Of(context.Background(), idHome); first <- err }()
+	<-entered
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, ok, err := v.Of(context.Background(), idHome); ok || !errors.Is(err, ErrHomeUnresolved) {
+				t.Errorf("beside the lookup: %v %v", ok, err)
+			}
+		}()
+	}
+	wg.Wait()
+	release <- errors.New("boom")
+	if err := <-first; !errors.Is(err, ErrHomeUnresolved) {
+		t.Fatalf("first: %v", err)
+	}
+	if count() != 1 || strings.Count(buf.String(), "cannot be resolved") != 1 {
+		t.Fatalf("calls %d, log %q", count(), buf.String())
+	}
+
+	// The window passes; the next lookup succeeds while others ask beside it.
+	mu.Lock()
+	now = now.Add(ResolveRetry)
+	mu.Unlock()
+	go func() { _, _, err := v.Of(context.Background(), idHome); first <- err }()
+	<-entered
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); v.Of(context.Background(), idHome) }()
+	}
+	wg.Wait()
+	release <- nil
+	if err := <-first; err != nil {
+		t.Fatalf("success: %v", err)
+	}
+	for i := 0; i < 3; i++ {
+		if got, ok, err := v.Of(context.Background(), idHome); err != nil || !ok || got.Home != "home" {
+			t.Fatalf("after the success: %+v %v %v", got, ok, err)
+		}
+	}
+	if count() != 2 {
+		t.Fatalf("calls %d", count())
+	}
+}
+
+// RT-6.38 step 11: while the bridge's NATS connection is down its view may be
+// stale, so a home's record is not known (503), neither one nor none; back up,
+// it answers again. A channel that is no home stays no home.
+func TestTheCrownViewIsNotKnownWhileNATSIsDown(t *testing.T) {
+	var buf bytes.Buffer
+	now := t0
+	v := readyView(&buf, &now, func(_ context.Context, home string) (string, error) {
+		if home == "home" {
+			return idHome, nil
+		}
+		return idOther, nil
+	})
+	up := false
+	v.Connected = func() bool { return up }
+	if _, ok, err := v.Of(context.Background(), idHome); ok || !errors.Is(err, ErrNATSDown) {
+		t.Fatalf("down: %v %v", ok, err)
+	}
+	if _, ok, err := v.Of(context.Background(), "c3333333333333333333333333"); ok || err != nil {
+		t.Fatalf("no home while down: %v %v", ok, err)
+	}
+	up = true
+	if got, ok, err := v.Of(context.Background(), idHome); err != nil || !ok || got != (Crown{Home: "home"}) {
+		t.Fatalf("up: %+v %v %v", got, ok, err)
 	}
 }

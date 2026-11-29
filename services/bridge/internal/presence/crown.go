@@ -17,7 +17,9 @@ const ClaimKeep = 24 * time.Hour
 // nameRE is an agent's NATS name as a subject token, the bus's rule: the
 // login service's (callout nameRE) and the MCP server's (natsbus.AGENT_RE).
 // A narrower rule here would hide a holder whose name it refuses, and the
-// crown would read as another agent's.
+// crown would read as another agent's. The request scaffold
+// (requests.agentRE) takes the same rule, so such a holder also sends its
+// header line and its permission DMs.
 var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
 // ClaimSubject splits presence.crown.<channel>.<name>, a crown claim

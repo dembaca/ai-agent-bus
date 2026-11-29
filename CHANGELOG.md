@@ -199,6 +199,17 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **The bridge's crown record: the lookup off the request's context, no races, 503 while
+  NATS is down** (#390, RT-6.38 step 11). A home's Mattermost channel id is looked up off
+  the request's context (5 s at most) and kept once resolved, so an aborted request no
+  longer leaves 30 s of 503 behind; concurrent first requests make one lookup and one log
+  line, and a success always ends the failure. While the bridge's NATS connection is down
+  its crown records answer 503 `not known yet` instead of the last holder or nobody. The
+  request scaffold takes the bus's name rule (`[A-Za-z0-9][A-Za-z0-9_-]{0,127}`), so a
+  holder with an upper-case or long name sends its header line and permission DMs. The
+  claims' error without the `bridge_crown` right is logged at most once a minute, from
+  the first one, and a start without that right is tested against a real NATS server.
+
 - **The console's login no longer lowers the approver flag at every renewal** (#244,
   RT-6.42 step 3). The console's Keycloak client writes group claims as full paths
   (`/BGL_AGENT_APPROVERS`), `CB_AUTH_APPROVER_GROUP` names the short name, and the
