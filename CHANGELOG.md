@@ -187,6 +187,21 @@ before 0.5.0 are described in the git history.
   without the agents' own bots and with `CB_BRIDGE_REQ_PREFIX` set (seen in the lab on
   0.105.0): piece 9's request handlers came back as a nil map without bots, and the
   permission, history and file pieces were added to it. It is now an empty map.
+- The bridge's admin token (`CB_BRIDGE_MM_ADMIN_TOKEN_FILE`) is a regular (non-bot)
+  user's personal access token with `system_admin`, no longer a bot's (#366, RT-6.44):
+  Mattermost refuses `POST /api/v4/bots` to a bot's session whatever its roles, so with
+  the admin bot the deployment view asked for every agent bot's creation failed (lab:
+  `403 api.context.permissions.app_error`). The start check accepts an admin account
+  with `system_admin` whether or not it is a bot and still refuses one without it, one
+  that is the posting bot, and a posting bot with a role beyond the posting roles. A
+  bot admin starts with a warning (`agent bots cannot be created with a bot admin`):
+  it uses the agents' bots already there and reads accounts, but asks for no new bot,
+  and those agents post as the bridge bot. Operators: create a dedicated service user
+  with `system_admin`, enable Personal Access Tokens, and mount its token instead.
+  A marked bot the admin account owns is bound to the agent's owner only while the
+  bridge never minted it a token (a creation cut short before its bind), so a bot the
+  admin, as a person, owns is never taken over; and the bridge warns once when an
+  account record of the login service binds the admin account to a person.
 
 ### Docs
 
