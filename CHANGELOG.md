@@ -6,7 +6,7 @@ before 0.5.0 are described in the git history.
 ## 0.106.0
 
 Needs: every channel on nats with every piece on, bridge and login service on this release, new names set.
-Needs: login service and console server on this release, with the notices rights of the example config.
+Needs: login service and console server on this release before the agents, with the notices rights of the example config.
 Needs: bridge user with the crown and attest consumer rights of the example config, wherever its commands listener is set.
 Needs: bridge on this release before the files switch goes on in a home, or file posts are refused.
 Needs: corral hosts without the bus entries under prestart and postend, every bus setting granted.
@@ -69,7 +69,10 @@ Rollout, in this order (the lab first, the cutover checklist's steps c and d):
    notice: the login service starts all the same and logs `theft notices for the
    console are off: <reason>; trying again` at most every five minutes, and the store
    comes up after the server's reload, without a restart. Notices still on PRESENCE
-   at the upgrade are not carried into the bucket. Then check that every approver's
+   at the upgrade are not carried into the bucket. The console server goes before
+   every agent also for the asks: an older console server drops an agent's whole ask
+   record once it holds an ask over NATS (#381); the smoke test's asks row checks it.
+   Then check that every approver's
    account record says `approver: true`: a person whose approvals came back
    `not_approver` logs in to the console again (#375).
 3. **The bridge**, its manifest checked for old names first. Its admin token is a
