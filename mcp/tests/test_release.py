@@ -43,7 +43,7 @@ def test_the_needs_grammar_is_one_text_in_lib_and_server():
     assert doc_check.needs_ok("MM_X set first.") and not doc_check.needs_ok("MM_X; rm")
 
 
-def test_the_source_of_this_tree(tmp_path):
+def test_the_source_of_this_tree(monkeypatch, tmp_path):
     """RT-6.30: `plugin` for the plugin tree or a checkout, `unsigned` for a host
     copy under `releases/`; never `signed` or `release`: a SOURCE file, which an
     agent in the sandbox can write, is not read (Fable's read before 0.106.0)."""
@@ -57,7 +57,11 @@ def test_the_source_of_this_tree(tmp_path):
         for tree, kind in ((tmp_path, "plugin"), (legacy, "unsigned")):
             (tree / "SOURCE").write_text(text)
             assert release.running(tree) == kind and release.source_label(tree) == kind
-            assert "signed release" not in json.dumps(release.info("1.2.3"))
+            monkeypatch.setattr(release, "ROOT", tree)
+            monkeypatch.delenv(release.RECORDS_ENV, raising=False)
+            info = release.info("1.2.3")
+            assert info["this"]["source"] == kind
+            assert "signed release" not in json.dumps(info)
 
 
 @pytest.mark.release_segment

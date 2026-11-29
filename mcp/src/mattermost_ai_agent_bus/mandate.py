@@ -183,11 +183,11 @@ async def _newest(client: ChatPort, home: str, pinned: Sequence[Post]) -> _Read:
                          at_ms=_at(p), until_ms=end), "")
 
 
-NO_KEYS = ("no signing keys pinned (MM_REGISTRAR_KEYS) and records only in this home: "
+NO_KEYS = ("no valid signing key in MM_REGISTRAR_KEYS (unset or broken) and records only in this home: "
            "a pinned post mandates nothing, so none holds")
 OTHER_HOME = ("the crown of ~{home} is another home's: its holder is known here only from the "
-              "bridge's signed crown record, and CB_RECORDS_URL is not set or no signing keys "
-              "are pinned (MM_REGISTRAR_KEYS)")
+              "bridge's signed crown record, and CB_RECORDS_URL is not set or MM_REGISTRAR_KEYS "
+              "holds no valid key")
 CROWN_NONE = "the bridge has no crown record for ~{home}: its holder is not known here"
 CROWN_NOT_KNOWN = ("the bridge does not know the crown of ~{home} yet (it has not read the crown "
                    "claims): no holder")

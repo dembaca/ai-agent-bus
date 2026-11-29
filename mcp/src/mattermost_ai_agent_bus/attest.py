@@ -191,7 +191,8 @@ def keys_warning(value: str | None = None) -> str:
     if not keys:
         return (f"{KEYS_ENV} holds no valid key: no signed record (ask mode, mandate, "
                 "debug, release, attestation) is verified; fix the setting")
-    return f"{KEYS_ENV}: {bad} entries are no key and are ignored; fix the setting"
+    return (f"{KEYS_ENV}: 1 entry is no key and is ignored; fix the setting" if bad == 1
+            else f"{KEYS_ENV}: {bad} entries are no key and are ignored; fix the setting")
 
 
 def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

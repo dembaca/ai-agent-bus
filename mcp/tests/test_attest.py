@@ -121,7 +121,8 @@ def test_a_broken_setting_is_pinned_but_not_checkable():
     assert attest.KEYS_ENV in warning and "no valid key" in warning and "not-a-key" not in warning
     mixed = f"{_x(_key())},not-a-key"
     assert list(attest.pinned(mixed)) == ["Vkdap1RjR0wChd9d"]
-    assert attest.keys_warning(mixed) == f"{attest.KEYS_ENV}: 1 entries are no key and are ignored; fix the setting"
+    assert attest.keys_warning(mixed) == f"{attest.KEYS_ENV}: 1 entry is no key and is ignored; fix the setting"
+    assert "2 entries are no key" in attest.keys_warning(f"{_x(_key())},bad1,bad2")
     assert attest.keys_warning(_x(_key())) == "" and attest.keys_warning("") == ""
 
 
@@ -613,3 +614,11 @@ async def test_the_roster_marks_attested_agents(pinned):
     out = await server._owners_of(chat, rows)
     assert out["agent-p"] == {"owner": "alice", "trusts": ["alice", "bob"], "foreign": None,
                               "attested": True}
+
+
+def test_the_reason_texts_say_no_valid_key_not_not_pinned():
+    """RT-6.24: under a broken MM_REGISTRAR_KEYS the reasons name the setting as holding no
+    valid key, never as unpinned."""
+    from mattermost_ai_agent_bus import debug, mandate
+    for text in (debug.NO_KEYS, mandate.NO_KEYS, mandate.OTHER_HOME):
+        assert "no valid" in text and "not pinned" not in text and "pinned (" not in text
