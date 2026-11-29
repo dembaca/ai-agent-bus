@@ -254,6 +254,16 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **A session without a bot: an unknown channel name is a `400`, the old login ask is
+  resolved** (plan B piece 14c-2c's first PR, #244, RT-6.17, RT-6.34). The hook API
+  answers a channel name that is none of the session's channels over NATS (`/v1/files`,
+  `/v1/post`, `/v1/posts` with `channel=`) with a `400`, not the `502` 'bus unreachable'
+  of a Mattermost call without a token, and the home's own name resolves to its NATS id
+  (the lookup is plan B gate 6's PR 2a, #371; this PR adds the hook API's tests).
+  A login ask an earlier session with a bot left open is resolved in the bus record when
+  the session decides to run without a bot, with no Mattermost call (its post keeps no
+  mark), instead of waiting up to 7 days on the console. Inert until piece 14c-2c flips
+  the decision: with a bot nothing changes.
 - **The bridge's crown record: the lookup off the request's context, no races, 503 while
   NATS is down** (#390, RT-6.38 step 11). A home's Mattermost channel id is looked up off
   the request's context (5 s at most) and kept once resolved, so an aborted request no
