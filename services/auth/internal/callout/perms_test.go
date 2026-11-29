@@ -265,6 +265,25 @@ func TestTheRequestPrefixIsChecked(t *testing.T) {
 	}
 }
 
+// RT-6.34: no prefix may be the root of the owners' confirmations
+// (notice.confirm.<anchor>.<login>): an agent's right on its prefix would then
+// be a right to confirm an owner's theft notice.
+func TestNoPrefixIsTheConfirmationRoot(t *testing.T) {
+	ok := Config{Account: "BUS"}.WithDefaults()
+	for name, edit := range map[string]func(*Config){
+		"subject":  func(c *Config) { c.Subjects.Prefix = "notice" },
+		"presence": func(c *Config) { c.Subjects.Presence = "notice" },
+		"stats":    func(c *Config) { c.Subjects.Stats = "notice" },
+		"request":  func(c *Config) { c.Subjects.Req = "notice" },
+	} {
+		c := ok
+		edit(&c)
+		if err := c.check(); err == nil || !strings.Contains(err.Error(), "confirmations") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 // No prefix may be the inbox prefix: an agent's rights would then reach reply
 // subjects.
 func TestNoPrefixIsTheInbox(t *testing.T) {

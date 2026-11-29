@@ -25,6 +25,7 @@ import (
 
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/consumers"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
+	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/testrealm"
 )
 
@@ -413,7 +414,12 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 				// plan B's switches per channel (RT-6.39 step 5)
 				"presence.planb.*.v1",
 				// each agent's channel record (RT-6.39 step 6)
-				"presence.directory.*.v1")
+				"presence.directory.*.v1",
+				// the theft notices for the console (RT-6.34): their bucket and
+				// each console login's consumer on it
+				"$JS.API.STREAM.CREATE."+notices.Stream, "$JS.API.STREAM.INFO."+notices.Stream,
+				"$JS.API.DIRECT.GET."+notices.Stream+".>", "$KV."+notices.Bucket+".>",
+				"$JS.API.CONSUMER.*."+notices.Stream, "$JS.API.CONSUMER.*."+notices.Stream+".>")
 			p := u.Permissions
 			if p == nil || p.Publish == nil || p.Subscribe == nil {
 				t.Fatalf("the JetStream user has no permissions: %+v", p)
@@ -421,7 +427,8 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 			if !slices.Equal(p.Publish.Allow, pub) || len(p.Publish.Deny) != 0 {
 				t.Errorf("publish %v (deny %v), want %v", p.Publish.Allow, p.Publish.Deny, pub)
 			}
-			if !slices.Equal(p.Subscribe.Allow, []string{"_INBOX.>"}) || len(p.Subscribe.Deny) != 0 {
+			// the replies, and the owners' confirmations (RT-6.34)
+			if !slices.Equal(p.Subscribe.Allow, []string{"_INBOX.>", notices.ConfirmPrefix + ".*.*"}) || len(p.Subscribe.Deny) != 0 {
 				t.Errorf("subscribe %v (deny %v)", p.Subscribe.Allow, p.Subscribe.Deny)
 			}
 		default:
@@ -500,6 +507,32 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 		if id, err := (directory.Anchors{Store: dir}).Anchor(ctx5(t), "0b6f3c1e-sub", "alice"); err != nil || id != "alice" {
 			t.Fatalf("anchor %q, %v", id, err)
 		}
+	}
+	// The theft notices for the console (RT-6.34): the same user makes their
+	// bucket, finds it again, keeps notices (the cap's listing included), makes
+	// a console login's consumers and takes the owners' confirmations.
+	var kept *notices.Store
+	for range 2 {
+		if kept, err = notices.Open(ctx5(t), js, slogTo(logs)); err != nil {
+			t.Fatalf("notices: %v", err)
+		}
+	}
+	for range 2 {
+		if _, err := kept.Add(ctx5(t), "alice", "session", "copied", "", time.Now()); err != nil {
+			t.Fatalf("a notice kept: %v", err)
+		}
+	}
+	if err := mgr.EnsurePerson(ctx5(t), "person-alice", "alice", loginToken(newHost()), []string{"home"}, 8); err != nil {
+		t.Fatalf("a console login's consumers: %v", err)
+	}
+	served, stopServe := context.WithCancel(context.Background())
+	defer stopServe()
+	if err := kept.Serve(served, nc); err != nil {
+		t.Fatalf("the confirmations: %v", err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if err := nc.LastError(); err != nil {
+		t.Fatalf("the JetStream user: %v", err)
 	}
 
 	// The callout with the example's rights for its user (#172): the login

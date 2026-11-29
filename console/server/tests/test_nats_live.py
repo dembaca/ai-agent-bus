@@ -6,7 +6,8 @@ The lab in miniature, without the login service: an admin makes the
 PRESENCE and STATS streams and, as the login service does at a person's
 first issue (RT-6.43 step 3), the login's two push consumers; the server
 holds the login's public key as an nkey user with the rights the login
-service writes into a person's credential (publish nothing, subscribe only
+service writes into a person's credential (publish only the own
+``notice.confirm.<anchor>.<login>``, RT-6.34; subscribe only
 ``deliver.<name>.<login>.>``). The console's reader connects with that
 login's key and an access token (the token rides along as with the auth
 callout; a static nkey user ignores it), reads the fleet, renews with the
@@ -29,7 +30,7 @@ from datetime import datetime, timezone
 import pytest
 from nats.aio.client import Client as NatsClient
 
-from console_server import auth, config
+from console_server import auth, config, notices
 from console_server.nats_read import PersonReader, View
 from mattermost_ai_agent_bus import natsbus
 from mattermost_ai_agent_bus.natsbus import decode_presence, encode_presence
@@ -52,6 +53,12 @@ PRESENCE_STREAM = {
 }
 STATS_STREAM = {"name": "STATS", "subjects": ["stats.>"], "retention": "limits",
                 "max_msgs_per_subject": 500, "max_msg_size": 8192, "no_ack": True}
+# the notices bucket's stream, as the login service makes it (notices.Config, RT-6.34)
+NOTICES_STREAM = {"name": "KV_BUS_NOTICES", "subjects": ["$KV.BUS_NOTICES.>"], "retention": "limits",
+                  "max_msgs_per_subject": 1, "max_msg_size": 512, "max_bytes": 8 << 20,
+                  "max_age": 30 * 24 * 3600 * 1_000_000_000, "storage": "file",
+                  "allow_rollup_hdrs": True, "deny_delete": True, "allow_direct": True,
+                  "discard": "new"}
 
 
 def free_port() -> int:
@@ -74,11 +81,12 @@ def reader_for(url: str, renew_sec: float = 600.0) -> PersonReader:
     return view.reader
 
 
-def person_user(public_key: str, grant: str) -> str:
+def person_user(public_key: str, grant: str, anchor: str = "dembaca") -> str:
     """The rights the login service writes into a person's user JWT
-    (``callout.personPermissions``), as a static nkey user."""
-    return ('{ nkey: "%s", permissions: { publish: { deny: [">"] },'
-            ' subscribe: { allow: ["%s"] } } }' % (public_key, grant))
+    (``callout.personPermissions``), as a static nkey user: publish only the
+    login's own confirmation subject (RT-6.34), subscribe only ``grant``."""
+    return ('{ nkey: "%s", permissions: { publish: { allow: ["notice.confirm.%s.%s"] },'
+            ' subscribe: { allow: ["%s"] } } }' % (public_key, anchor, public_key.lower(), grant))
 
 
 async def make_consumers(admin: NatsClient, r: PersonReader) -> None:
@@ -87,7 +95,10 @@ async def make_consumers(admin: NatsClient, r: PersonReader) -> None:
     for stream, name, deliver, policy, subject in (
             ("PRESENCE", f"person-dembaca_{r.login}_presence", r.deliver_presence,
              "last_per_subject", "presence.>"),
-            ("STATS", f"person-dembaca_{r.login}_stats", r.deliver_stats, "all", "stats.>")):
+            ("STATS", f"person-dembaca_{r.login}_stats", r.deliver_stats, "all", "stats.>"),
+            # the theft notices of the own anchor (RT-6.34)
+            (notices.STREAM, f"person-dembaca_{r.login}_notices", r.deliver_notices,
+             "last_per_subject", f"$KV.{notices.BUCKET}.{notices.anchor_key('dembaca')}.*")):
         spec = {"stream_name": stream, "config": {
             "name": name, "ack_policy": "none", "deliver_policy": policy,
             "deliver_subject": deliver, "filter_subject": subject,
@@ -138,7 +149,8 @@ async def rig(tmp_path):
                 await asyncio.sleep(0.1)
         else:
             pytest.fail("nats-server did not start")
-        for name, spec in (("PRESENCE", PRESENCE_STREAM), ("STATS", STATS_STREAM)):
+        for name, spec in (("PRESENCE", PRESENCE_STREAM), ("STATS", STATS_STREAM),
+                           ("KV_BUS_NOTICES", NOTICES_STREAM)):
             reply = await admin.request(f"$JS.API.STREAM.CREATE.{name}",
                                         json.dumps(spec).encode(), timeout=5.0)
             assert not json.loads(reply.data).get("error"), reply.data
@@ -187,6 +199,50 @@ async def test_the_login_reads_the_fleet_its_consumers_deliver(rig) -> None:
     await until(lambda: r.view.stats_lines >= 1, what="the STATS line")
     await admin.publish("presence.dembaca.agent-two", encode_presence("online"))
     await until(lambda: card(r, "agent-two").get("state") == "online", what="a change")
+
+
+async def test_seen_goes_out_on_the_own_subject_and_comes_back_confirmed(rig) -> None:
+    """RT-6.34: the theft notice of the own anchor arrives on the login's notices consumer;
+    "Seen" goes out on notice.confirm.<anchor>.<login> (the one subject the credential
+    allows) with the key alone; once the record comes back confirmed, the notice is gone.
+    Another login's confirmation subject is refused by the server."""
+    admin: NatsClient = rig["admin"]
+    r: PersonReader = rig["good"]
+    key = "k3x9q2m4n5p6r7s8"
+    kv_subject = f"$KV.{notices.BUCKET}.{notices.anchor_key('dembaca')}.{key}"
+    now = int(time.time())
+    rec = {"v": 1, "key": key, "kind": "session", "verdict": "copied", "agent": "agent-one",
+           "iat": now, "exp": now + 30 * 86400, "state": "open"}
+    await admin.publish(kv_subject, json.dumps(rec).encode())
+    # another owner's record: the filter delivers none of it
+    await admin.publish(f"$KV.{notices.BUCKET}.{notices.anchor_key('bob')}.b000000000000002",
+                        json.dumps({**rec, "key": "b000000000000002"}).encode())
+    await admin.flush()
+    await make_consumers(admin, r)
+    await publish_record(admin, r)
+    r.renew_sec = 600.0
+    r.start()
+    await until(lambda: [n["id"] for n in r.view.notices()] == [key], what="the own notice")
+    seen: list[tuple[str, bytes]] = []
+
+    async def service(msg) -> None:  # the login service's part: write it confirmed
+        seen.append((msg.subject, msg.data))
+        await admin.publish(kv_subject, json.dumps(
+            {**rec, "state": "confirmed", "confirmed_at": now + 1, "confirmed_by": r.login}).encode())
+
+    await admin.subscribe("notice.confirm.>", cb=service)
+    await admin.flush()
+    assert await r.view.confirm_notice(key) == "confirmed"
+    assert seen == [(f"notice.confirm.dembaca.{r.login}", json.dumps({"v": 1, "key": key}).encode())]
+    assert r.view.notices() == []
+    # a publish on another login's subject is no right of this credential
+    nc = r._nc
+    assert nc is not None
+    await nc.publish(f"notice.confirm.dembaca.{rig['wrong'].login}", b"{}")
+    await nc.publish(f"notice.confirm.bob.{r.login}", b"{}")
+    await nc.flush()
+    await asyncio.sleep(0.3)
+    assert len(seen) == 1
 
 
 async def test_a_line_with_hourly_buckets_passes_the_real_stream(rig) -> None:
