@@ -12,6 +12,15 @@ survives a compacted conversation, an approval from the agent's own human
 over the bus, the counters that measure the bus's own overhead, an agent asking a human for something, messages pushed into the session as a channel, Claude Code's permission prompts answered from Mattermost, the agent cards and task states the server keeps from the posts, the references in posts that a human can click, who may wake an agent at all, how the turn hooks reach the bus through the MCP server without the token, how a corral session keeps the bot token on the host altogether, with its MCP server there, how the coordinator's server notices a stalled bus and open asks remind their human, how the OpenCode plugin and the pi extension run the same turn cycle through the hook API, who answers a mention of an agent that has left, how an agent talks in channels besides its home (guest channels), how it sees the files a post carries and attaches files of its own, how the registrar's signature vouches for whom an agent answers to, how a home's ask mode sends a worker's question to its coordinator first, how a trusted human's pinned mandate lets one coordinator give tasks in another home, and how the host copy is installed into a release of its own, switched and rolled back, and how it comes from a release tag, its signature checked when the host pins the release keys, how every server learns which release is out and what it needs, and how the host copy updates itself between sessions to the release the registrar names, how a host logs in to Keycloak for the NATS adapter, how the login service manages an agent's consumers, how a home runs over NATS, how a NATS sender's owner and presence are known, how the crown of a home works over NATS, how the channel directory keeps membership and anchors, how it is maintained and imported from Mattermost, and how the login service vouches for an agent's owner and trust list. Together they show where the bus may block an agent
 and why it can never wedge one.
 
+**On `cutover/plan-b`, the host side leaves in plan B piece 14d's steps.** Step 4a
+(this branch) removes corral's host hooks (`adapters/corral/`: the start hook, the stop
+hook with its `--auto`, the dispatcher), so a corral session gets no bus any more:
+nothing registers it, resolves its trusted humans or starts its server, until the
+cutover release, where a session with every piece on needs none of that. The scenarios
+below that name "Host session hooks" describe the host-managed session as it was until
+step 4a, and go with the rest of the host side: the installer and the release check in
+step 4b, the registration and channel scripts in step 4c.
+
 Each scenario is referenced as `RT-6.x` (its section number) from the tests in
 `tests/hooks/` or `mcp/tests/`, from `SKILL.md` and from the code that implements it.
 `scripts/doc-check.py` fails when a reference points nowhere or a scenario has
@@ -732,7 +741,7 @@ Every block carries two texts: the instruction for the agent (`reason`) and a on
 
 **Trigger:** A post reaches the MCP server's inbox (WebSocket or backfill, RT-6.2) that would wake the agent (RT-6.2 step 4, RT-6.12 step 3): a mention, a DM, a reply in a thread the agent posted in, `@channel` / `@all` / `@here`, or a post for all agents (`props.a2a.to = "all"`, RT-6.11 step 6); or a reaction to one of the agent's open asks (RT-6.11, step 7).
 
-**Participants:** MCP server, Shell CLI, Agent skill; Agent runtime, Mattermost REST API, Mattermost WebSocket, Developer / operator
+**Participants:** MCP server, Shell CLI, Host session hooks, Agent skill; Agent runtime, Mattermost REST API, Mattermost WebSocket, Developer / operator
 
 **Quality goal illustrated:** `#secure` Approval integrity — a post by someone not trusted is never a task for a worker
 
@@ -1070,7 +1079,7 @@ Everything the server writes in its state directory goes through one helper: a n
 
 **Trigger:** `CB_MM_PROJECT_CHANNEL` names more than one channel (`home,guest1,guest2`), someone adds the agent's bot to a channel in Mattermost, or the agent posts with `post_message(channel=<name>)`.
 
-**Participants:** MCP server, Shell CLI, Host session hooks, Agent skill; Agent runtime, Mattermost REST API, Mattermost WebSocket
+**Participants:** MCP server, Shell CLI, Agent skill; Agent runtime, Mattermost REST API, Mattermost WebSocket
 
 **Quality goal illustrated:** `#efficient` Low overhead — the cost grows with mentions, not with the number of channels (RISK-05)
 
@@ -1332,13 +1341,15 @@ Everything the server writes in its state directory goes through one helper: a n
 
 ## 6.28 Host copy install, switch and rollback
 
-**Purpose:** The host copy under corral (the host hooks, `bin/`, the MCP server and its `uv` environment, Section 7.1) changes in one step and goes back the same way: each install lands in a directory of its own, `current` is switched to it only when it is complete, the one before stays as `previous`, and a running session ends with the code it started with. corral runs a dispatcher that stays the same across releases, so a switch does not make corral skip a running session's `postEnd` (ADR-011 phase 1a). An install from a clone is marked `unsigned`; one from a signed release tag (`--release`, phase 1b) is RT-6.29.
+**Purpose:** The host copy under corral (`bin/`, the MCP server and its `uv` environment, Section 7.1) changes in one step and goes back the same way: each install lands in a directory of its own, `current` is switched to it only when it is complete, the one before stays as `previous`, and a running session ends with the code it started with. corral runs a dispatcher that stays the same across releases, so a switch does not make corral skip a running session's `postEnd` (ADR-011 phase 1a). An install from a clone is marked `unsigned`; one from a signed release tag (`--release`, phase 1b) is RT-6.29.
 
 **Since the third step of the host side's removal (plan B piece 14d, on `cutover/plan-b`)** the host copy's MCP server no longer runs on the host (`--host` is refused, RT-6.18 step 15); the installer and the hooks go in the next step.
 
+**Since the fourth step of the host side's removal** (same branch) the corral hooks are gone: `adapters/corral/` is deleted, so `mm-agent-host-install.sh` refuses every source with `missing adapters/corral/10-mm-session-start.sh`, and the sequence below describes the installer as it stood until that step. The installer, this scenario and its tests go in the next step; the tests are skipped meanwhile.
+
 **Planned to end** with phase 5 of the NATS decision as plan B (the amendment of 2026-11-26 to ADR-014, #151, proposed, not built): once every home runs every piece, the host copy with its switch and rollback goes with the end of registration, its last piece. Until then this scenario holds as written.
 
-**Trigger:** The developer runs `bin/mm-agent-host-install.sh` (or `--from <clone>`, `--downgrade`, `--rollback`) on the host; corral starts a session's `preStart` or `postEnd`.
+**Trigger:** The developer runs `bin/mm-agent-host-install.sh` (or `--from <clone>`, `--downgrade`, `--rollback`) on the host.
 
 **Participants:** Shell CLI, Host session hooks, MCP server; corral, Developer / operator
 
@@ -1388,6 +1399,8 @@ Everything the server writes in its state directory goes through one helper: a n
 **Purpose:** The host copy under corral comes from a release tag the owner signed, not from whatever a clone holds: `mm-agent-host-install.sh --release v<x.y.z>` installs a version only when its annotated tag carries the asked name, has not moved and its tree says that version, and, when the host pins release keys (opt-in, decided 2026-11-12: `CB_RELEASE_SIGNERS`, kept by the host in `release-signers` beside `releases/` after the first run with it), only when its signature verifies against them (ADR-011 phase 1b); a version the host's release check saw withdrawn needs `--withdrawn-ok`. Without the keys the trust rests on the repository over https and the tag object pinned in `releases/`. Install, switch, rollback and the session records are RT-6.28's; this scenario is the source.
 
 **Since the third step of the host side's removal (plan B piece 14d, on `cutover/plan-b`)** a signed host copy installs as below, but nothing of it runs as a host process any more (RT-6.18 step 15); the installer goes in the next step.
+
+**Since the fourth step** (and 6.28's reason) a signed install refuses the same way, at the same first check; this scenario, the installer and their tests go in the next step.
 
 **Planned to end** with phase 5 of the NATS decision as plan B (the amendment of 2026-11-26 to ADR-014, #151, proposed, not built): once every home runs every piece, the install of the host copy from a release tag goes with the end of registration, its last piece. Until then this scenario holds as written.
 
@@ -1441,6 +1454,8 @@ Everything the server writes in its state directory goes through one helper: a n
 **Purpose:** Every server tells its human which release is out, whether it is a patch or a minor, `Breaking`, and what it needs first, only from a release tag that passed this host's check — or, with `CB_RECORDS_URL` set (plan B piece 14b, below), only from the release record the bridge signs — so a human can decide to update; the notice installs nothing (ADR-011 phase 2, points 3, 4 and 6; the self-update between sessions that the registrar names is RT-6.32). The roster shows each agent's version, so a mixed bus and code that is no signed release are visible.
 
 **Since the third step of the host side's removal (plan B piece 14d, on `cutover/plan-b`)** the MCP server neither reads `release.env` nor starts the check (the file's path of steps 5 and 6 and the child are gone from `release.py`): its notice is the bridge's record alone, and without `CB_RECORDS_URL` there is none (`bus_info`'s `release.record` says `off`). The script and its shell readers go in the next step.
+
+**Since the fourth step** the stop hook that ran the release check at a session's end is gone, so nothing checks any more except `--check` by hand; the check, this scenario and their tests go with the installer in the next step.
 
 **Plan B, piece 14b (built with every switch off, in 0.105.0, before the cutover release).** The owner decided on 2026-11-28 (the plan for #244, answer 7 of ask `qbsb7zr1sbnmx8sm8ca9xto48a`): once the record is configured, the notice comes from the signed record only; there is no host release check beside it. `CB_RECORDS_URL` unset keeps this scenario exactly as written, byte for byte; set, the record read below replaces steps 1 to 4 and the host's check in step 5, which is neither read nor started. The host side (the check, the installer and its self-update) goes at piece 14d; until then, a host that sets the setting only changes where the *notice* reads, not the installer.
 
@@ -1529,6 +1544,8 @@ Everything the server writes in its state directory goes through one helper: a n
 **Purpose:** corral's host copy follows the release the registrar's operator names, by itself, between sessions, while the code's signature stays the owner's: the registrar distributes the release keys once and names a version, or `latest`, the newest release tag the host's release check knows that is not withdrawn; a host installs only a newer, not withdrawn release tag signed by a key it pinned, only when no session of the host copy runs, and only while not held (ADR-011 phase 3, the owner's decisions of 2026-11-13). Every other host update stays RT-6.29's.
 
 **Since the third step of the host side's removal (plan B piece 14d, on `cutover/plan-b`)** `selfupdate.py`, which read the registrar's record for the installer, is gone, and with it every Python part below: the marketplace updates the plugin. The shell part goes in the next step.
+
+**Since the fourth step** the stop hook is gone, so nothing updates itself between sessions any more; `--auto`, this scenario and their tests go with the installer in the next step.
 
 **Planned to end** with phase 5 of the NATS decision as plan B (the amendment of 2026-11-26 to ADR-014, #151, proposed, not built): once every home runs every piece, the self-update between sessions, with the host copy and the stop hook that runs it, goes with the end of registration, its last piece. Until then this scenario holds as written.
 
