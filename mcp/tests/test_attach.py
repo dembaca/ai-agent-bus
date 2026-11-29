@@ -361,3 +361,25 @@ async def test_the_adapter_uploads_multipart_and_posts_the_ids():
     assert b'filename="chart.png"' in body
     await c.post("see", channel_id=WORK, file_ids=["f" * 26])
     assert json.loads(seen[-1][3])["file_ids"] == ["f" * 26]
+
+
+async def test_a_bot_less_session_refuses_attach_to_a_dm(monkeypatch):
+    """RT-6.33 step 2, plan B gate 3: a DM is Mattermost's, so a session without a bot
+    refuses `attach(to=…)` as the hook API refuses `?to=` (403), with no Mattermost call."""
+    from mattermost_ai_agent_bus import nobot
+
+    c = Chat()
+    c.token = None
+
+    async def no_dm(username: str) -> str:
+        raise AssertionError("no Mattermost call without a bot")
+
+    monkeypatch.setattr(c, "direct_channel_with_bot", no_dm)
+    monkeypatch.setattr(server, "_get_client", lambda: c)
+    nobot.reset()
+    nobot.hold(c)
+    try:
+        out = json.loads(await server.attach_text(name="note.txt", text="hi", to="peer-bot"))
+    finally:
+        nobot.reset()
+    assert out["refused"] == f"to: {hookapi.NEEDS_BOT}"
