@@ -508,8 +508,11 @@ before 0.5.0 are described in the git history.
   same lookup as a home or a guest: an owner who is no member gets no post right, no crown
   claim, no ask record and no lobby consumers, logged `not a member`, and the rest of the
   login is issued. A member keeps everything as before. After the import the directory
-  decides: the lobby's record `ch.<lobby>` must be public or list the owner's `sub` in
-  `members`; a lobby that is bridged but has no record, or no members, is refused to all.
+  decides: the lobby's record `ch.<lobby>` must list the owner's `sub` in `members`; a lobby
+  that is bridged but has no record, or no members, is refused to all. A public record still
+  admits every realm identity, crown included, and the import makes an open Mattermost
+  channel public: set the lobby's record non-public with its members (#423).
+
 - **`scripts/doc-check.py` refuses merge conflict markers**: a line starting with seven `<` or `>` and a space in any file of the tree fails it; the squash of #416 had carried three such blocks into `cutover/plan-b`, removed here.
 
 - **A post with files in a home over NATS keeps its files** (#411, RT-6.33 step 5, plan B

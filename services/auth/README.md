@@ -316,8 +316,10 @@ the lobby (`CB_AUTH_LOBBY`), asked for by the flag or by its name, by the same
 lookup and the same rule: a human who is no member of it gets no lobby at all,
 no post right, no crown claim, no ask record and no lobby consumers. After the
 import the lookup is the directory's (RT-6.39 step 3), so the lobby's record
-`ch.<lobby>` must be public or list the human's `sub` in `members`; a lobby
-the directory holds no record of is refused like any unknown channel. The
+`ch.<lobby>` must list the human's `sub` in `members` (a public record
+admits every realm identity, crown included, and the import makes an open
+Mattermost channel public); a lobby the directory holds no record of is
+refused like any unknown channel. The
 channels in the request are a wish: an invalid name, a 17th guest channel or
 one the human is no member of is logged with its reason (`not a member`), and
 the agent gets the others. A lookup
