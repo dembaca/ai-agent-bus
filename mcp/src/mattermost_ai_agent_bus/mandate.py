@@ -253,7 +253,7 @@ def records_only(client: ChatPort) -> bool:
 def signed() -> bool:
     """Whether the registrar's keys are pinned (MM_REGISTRAR_KEYS): then only
     its signed record mandates (step 8), else a trusted human's pinned post."""
-    return bool(attest.pinned())
+    return attest.configured()
 
 
 async def _signed(client: ChatPort, home: str, old: _Read | None, now: float,

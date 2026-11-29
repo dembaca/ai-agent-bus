@@ -479,6 +479,28 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **No "signed release" from a file the sandbox can write** (RT-6.30 steps 4 and 5;
+  Fable's security read before the cutover release 0.106.0). The MCP server took
+  `signed release <tag>` from the `SOURCE` file in its own tree, which an agent in the
+  sandbox can write, and the roster showed a bare version as signed, while nothing on a
+  host checks a release's signature since 0.106.0. It now reports only what it can tell
+  from where it runs: `unsigned` for a host copy under `releases/`, else `plugin`; the
+  `SOURCE` file is not read. Its status segment is always `v<x.y.z> unsigned` or
+  `v<x.y.z> plugin`, and an older server's bare `v<x.y.z>` reads as `unsigned`.
+  `bus_info`'s `release.signature: checked` is now `release.record_signature`: it is the
+  bridge's release record's signature, never a release's.
+- **A broken `MM_REGISTRAR_KEYS` fails closed** (RT-6.24 step 4, RT-6.25 and RT-6.26
+  step 8; the same read). A setting whose entries were all no key counted as "no key
+  pinned": a trusted human's pinned post mandated and set the ask mode again, and nothing
+  showed it. Set but without a valid key, it is now pinned but not checkable: no ask mode
+  and no mandate from a post, no record verifies, the own attestation is `invalid`, and
+  other agents are judged by their profile, as for a pinned key that verifies nothing.
+  `bus_info` warns, naming the setting, never its value; with some valid entries the
+  valid ones stay and the warning names how many were left out.
+- **The login service's attestation over NATS needs `v: 1`** (the same read): already
+  refused by the strict decoder for every message, now pinned by tests for a missing,
+  boolean, string or float `v`.
+
 - **`scripts/doc-check.py` refuses merge conflict markers**: a line starting with seven `<` or `>` and a space in any file of the tree fails it; the squash of #416 had carried three such blocks into `cutover/plan-b`, removed here.
 
 - **A post with files in a home over NATS keeps its files** (#411, RT-6.33 step 5, plan B

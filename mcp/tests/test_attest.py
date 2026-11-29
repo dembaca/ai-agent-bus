@@ -110,6 +110,21 @@ def test_pinned_keys_by_kid_and_bad_entries_ignored(caplog):
     assert attest.pinned("") == {}
 
 
+def test_a_broken_setting_is_pinned_but_not_checkable():
+    """RT-6.24 step 4: a non-empty MM_REGISTRAR_KEYS without a valid key counts as
+    pinned (`configured`), verifies nothing, and warns by name, never by value; with
+    some valid entries the valid ones stay and the rest are warned about."""
+    broken = f"not-a-key,{_b64(b'short')}"
+    assert attest.pinned(broken) == {} and attest.configured(broken)
+    assert not attest.configured("") and not attest.configured(" , ")
+    warning = attest.keys_warning(broken)
+    assert attest.KEYS_ENV in warning and "no valid key" in warning and "not-a-key" not in warning
+    mixed = f"{_x(_key())},not-a-key"
+    assert list(attest.pinned(mixed)) == ["Vkdap1RjR0wChd9d"]
+    assert attest.keys_warning(mixed) == f"{attest.KEYS_ENV}: 1 entries are no key and are ignored; fix the setting"
+    assert attest.keys_warning(_x(_key())) == "" and attest.keys_warning("") == ""
+
+
 @pytest.mark.parametrize("change, why", [
     ({"exp": NOW - attest.SKEW_SEC}, "expired"),
     ({"iat": NOW + attest.SKEW_SEC + 1, "exp": NOW + 9999}, "issued in the future"),
@@ -208,6 +223,13 @@ def test_own_status_words():
     bad = _own(token(exp=IAT + 1))
     assert bad.label == "invalid (expired)" and not bad.publish
     assert "invalid (expired)" in bad.warnings[0]
+
+
+def test_own_with_a_broken_setting_is_invalid_not_unverified(monkeypatch):
+    """RT-6.24 step 2: keys set but none valid verify nothing: `invalid`, not published."""
+    monkeypatch.setenv(attest.KEYS_ENV, "not-a-key")
+    own = attest.check_own(token(), bot_id=VBOT, username=VNAME, environ=ENV, now=NOW)
+    assert own.label == "invalid (no pinned key)" and not own.publish
 
 
 def test_own_mismatch_warns_and_the_env_stays():
@@ -555,6 +577,34 @@ async def test_no_pinned_keys_change_nothing(monkeypatch):
     assert await owners.read(chat, AGENT) == owners.parse(CAROLS)
     assert await owners.foreign(chat, {AGENT}) == {AGENT: "carol"}
     assert owners._noted == set()
+
+
+async def test_a_broken_setting_judges_by_the_profile_as_a_key_that_verifies_nothing(
+        monkeypatch, caplog):
+    """RT-6.24 step 5: with MM_REGISTRAR_KEYS set but no valid key the attestation is
+    read and verifies against no key, so even a good one makes no owner: the profile
+    decides, as for a pinned key that verifies nothing, logged once."""
+    monkeypatch.setenv(attest.KEYS_ENV, "not-a-key")
+    monkeypatch.setattr(attest.time, "time", lambda: NOW)
+    caplog.set_level(logging.WARNING)
+    chat = _chat(_theirs())
+    agent = await owners.read(chat, AGENT)
+    assert agent == owners.parse(CAROLS) and not agent.attested
+    assert await owners.foreign(chat, {AGENT}) == {AGENT: "carol"}
+    assert caplog.text.count("no pinned key: its profile decides") == 1
+
+
+async def test_bus_info_warns_about_a_broken_setting(monkeypatch):
+    """RT-6.24 step 4: bus_info names the setting, never its value."""
+    chat = _Chat(trusted={"a" * 26: "alice"}, descriptions={SELF: "for @alice · trusts @alice"})
+    monkeypatch.setattr(server, "_get_client", lambda: chat)
+    monkeypatch.setattr(server.lease, "crown_held", lambda uid: False)
+    monkeypatch.setenv(attest.KEYS_ENV, "not-a-key")
+    out = json.loads(await server.bus_info())
+    assert f"{attest.KEYS_ENV} holds no valid key" in out["warning"] and "not-a-key" not in out["warning"]
+    monkeypatch.setenv(attest.KEYS_ENV, _x(_key()))
+    out = json.loads(await server.bus_info())
+    assert attest.KEYS_ENV not in out.get("warning", "")
 
 
 async def test_the_roster_marks_attested_agents(pinned):
