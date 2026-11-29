@@ -3728,7 +3728,12 @@ decided against it (Context).
    only a last connection still refused makes a run untrustworthy, its
    aborted CONNECTs counted (since #218).
    `coord-run` hard-stops the crown holder and reads the take-over from the
-   successor's crown log (RT-6.6 step 11). It runs on one machine, not in
+   successor's crown log (RT-6.6 step 11). `coord-run --no-bot` runs the same
+   stops with sessions that hold no Mattermost token (RT-6.18 step 13; the rig
+   writes the plan B record with every piece, the channel records and the
+   attestations), `--mixed` with every other session holding its bot; both count
+   samples with two holders. The first runs (2026-11-29, one stop of two
+   sessions each) measured one crown and a take-over of about 94 to 95 s. It runs on one machine, not in
    the Lab, and CI runs it (small on every PR, 100 messages per fault and
    50 hard stops nightly). **First finding** (2026-11-26, small runs of 10
    messages and a few stops): no loss under restart, hang, cut, blackhole,

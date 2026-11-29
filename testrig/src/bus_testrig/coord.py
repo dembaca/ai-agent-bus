@@ -16,8 +16,9 @@ writes whole seconds, so each value is good to about one second.
 
 **Without a bot (`--no-bot`, plan B piece 14, RT-6.18 step 13).** The sessions start with no
 Mattermost token and no registrar, and the rig's admin writes what the login service writes for
-a fully switched home (`Admin.play_planb`): the home's plan B record with pieces 1 to 13 and each
-agent's channel record. Each session's `session_start` then decides no bot (`nobot.decide`
+a fully switched home (`Admin.play_planb`): the home's plan B record with pieces 1 to 13, each
+agent's channel record and its attestation (the owner, trusted; with piece 4 on a claimant
+without one does not stand). Each session's `session_start` then decides no bot (`nobot.decide`
 reads the records, never CB_PLANB_TEST) and keys its state, the crown log too, by its NATS
 name. A session that registers after all fails the run (`no_bot` missing from its answer), and
 `mattermost_calls` counts what reached the stub: none, in a home of bot-less sessions.

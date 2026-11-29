@@ -37,22 +37,26 @@ PEOPLE = "dembaca"
 OWNERS = {"alice": PEOPLE, "bob": PEOPLE, "alice2": PEOPLE}
 pytestmark = pytest.mark.parametrize("rig", [OWNERS], indirect=True, ids=["rig"])
 rig = gate9.rig  # the audit's real nats-server, with these logins
-ACCOUNT = "m" * 26
+STRANGER = "mallory"  # a person the bridge carries, outside every attestation's trusted list
+# a trusted human by the host's setting (CB_TRUSTED_HUMANS), but not in the attestation's list
+UNATTESTED = "carol"
 MM_COPY, MM_REPLY = "c" * 26, "r" * 26
 # What a fully switched session still reaches today, each with the gate that removes it
 # (test_planb_gate9_audit.KNOWN): the rows here may reach these and nothing else.
 OPEN = frozenset(m for _, methods in KNOWN.values() for m in methods)
 # Found here, listed by no gate: handing an event over clears Mattermost's unread display
 # of its channel (websocket_inbox.WebSocketInbox.view, cosmetic, its failure logged). Gate
-# 9's wait_for_events row hands over no event, so it does not reach this call.
+# 9's wait_for_events row hands over no event, so it does not reach this call. Issue #397:
+# this allowance goes when that is fixed.
 VIEW = "view_channel"
 
 
 async def _records(rig: Any, name: str) -> None:
     """What the login service and the bridge write besides the gate 9 audit's records: every
-    agent's attestation (with piece 4 on a claimant without one does not stand, RT-6.41), the
-    person's account record as an approver (RT-6.42 step 3), and the agent's consumer of the
-    home's people (`<name>_hu_home`, consumers/manager.go)."""
+    agent's attestation (with piece 4 on a claimant without one does not stand, RT-6.41, and
+    its `trusted` list is who approves: NatsPort._person_approves, RT-6.42 step 9), and the
+    agent's consumer of the home's people (`<name>_hu_home`, consumers/manager.go). No account
+    record: with piece 4 on, an approver flag counts for nothing."""
     now = int(time.time())
     for who, n in rig.names.items():
         owner = OWNERS[who]
@@ -60,9 +64,6 @@ async def _records(rig: Any, name: str) -> None:
             "v": 1, "agent": n, "home": HOME, "owner": {"anchor": owner, "name": owner},
             "trusted": [{"anchor": PEOPLE, "name": PEOPLE}], "cut": False, "iat": now,
             "exp": now + 3600}).encode())
-    await rig.admin.publish(f"presence.account.mattermost.{ACCOUNT}.v1", json.dumps({
-        "v": 1, "account": ACCOUNT, "anchor": PEOPLE, "name": PEOPLE, "approver": True,
-        "token_iat": now, "iat": now, "exp": now + 900}).encode())
     hu = {"durable_name": f"{name}_hu_{HOME}", "deliver_subject": f"deliver.{name}.hu.{HOME}",
           "ack_policy": "none", "deliver_policy": "new", "filter_subject": f"bus.hu.{HOME}.*",
           "metadata": {"agent": name}}
@@ -239,7 +240,8 @@ async def test_a_hard_stop_of_the_holder_hands_the_crown_over_within_its_freshne
 async def test_an_ask_over_nats_is_answered_by_a_trusted_persons_reply_and_reaction(flip: Any, rig: Any) -> None:
     """RT-6.11 with plan B piece 6, no token anywhere: the ask goes on bus.ch.home.<name>;
     the bridge's events of dembaca's reply and 👍 on its copy (bus.hu.home.dembaca) reach the
-    inbox as a trusted person's answer, the 👍 as the approval (a fresh approver record)."""
+    inbox as a trusted person's answer, the 👍 as the approval: with piece 4 on, dembaca is in
+    the session's own attestation's trusted list (NatsPort._person_approves, RT-6.42 step 9)."""
     seen: list[Any] = []
 
     async def keep(m: Any) -> None:
@@ -271,6 +273,47 @@ async def test_an_ask_over_nats_is_answered_by_a_trusted_persons_reply_and_react
     replies = [i for i in items if i.get("kind") != "reaction"]
     assert replies and replies[0]["from_trusted_human"] and replies[0]["post"]["root_id"] == ask, replies
     assert replies[0]["post"]["message"] == "go"
+    _clean(flip, VIEW)
+
+
+async def test_an_answer_from_a_person_outside_the_trusted_list_approves_nothing(
+        flip: Any, rig: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The negative cases (RT-6.42 step 9): a reply and a 👍 over bus.hu from an anchor the
+    session's attestation does not list as trusted approve nothing: neither a stranger's nor
+    those of a person the host's CB_TRUSTED_HUMANS names but the attestation does not (with
+    piece 4 on the host's setting alone trusts no anchor). None is from a trusted human, so
+    none is an approval or an answer (server._ask_answer); the ask stays open and waiting,
+    and dembaca's 👍 after them still approves it."""
+    monkeypatch.setenv("CB_TRUSTED_HUMANS", f"{PEOPLE},{UNATTESTED}")
+    out = json.loads(await server.ask_human(need="Deploy?", decision="deploy the flip",
+                                            human=PEOPLE, answers=["go", "no-go"]))
+    ask = str(out["ask"])
+    got = parse_post_id(ask)
+    assert got is not None
+    key = await identity.self_key(flip.client)
+    await _items(1)
+
+    async def send(anchor: str, *bodies: dict[str, Any]) -> list[dict[str, Any]]:
+        for body in bodies:
+            await rig.admin.publish(f"bus.hu.{HOME}.{anchor}", json.dumps(body).encode())
+        await rig.admin.flush()
+        return await _items(4)
+
+    strangers = await send(STRANGER, {"v": 1, "kind": "post", "mm": MM_REPLY, "name": STRANGER, "text": "go",
+                                      "mm_root": MM_COPY, "root": got[1]},
+                           {"v": 1, "kind": "reaction", "mm": MM_COPY, "name": STRANGER, "emoji": "+1",
+                            "ref": got[1]})
+    assert strangers and all(not i.get("from_trusted_human") for i in strangers), strangers
+    unattested = await send(UNATTESTED, {"v": 1, "kind": "post", "mm": "q" * 26, "name": UNATTESTED,
+                                         "text": "go", "mm_root": MM_COPY, "root": got[1]},
+                            {"v": 1, "kind": "reaction", "mm": MM_COPY, "name": UNATTESTED, "emoji": "+1",
+                             "ref": got[1]})
+    assert unattested and all(not i.get("from_trusted_human") for i in unattested), unattested
+    assert ask in asks.open_asks(key) and ask in asks.blocking(key, PEOPLE)
+    items = await send(PEOPLE, {"v": 1, "kind": "reaction", "mm": MM_COPY, "name": PEOPLE, "emoji": "+1",
+                                "ref": got[1]})
+    (ok,) = [i for i in items if i.get("kind") == "reaction"]
+    assert ok["ask"] == ask and ok["answer"] == "yes" and ok["from_trusted_human"] and not ok.get("not_approver")
     _clean(flip, VIEW)
 
 

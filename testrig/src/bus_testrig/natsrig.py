@@ -533,8 +533,9 @@ class Admin:
         """What the login service writes for a fully switched home (`coord-run --no-bot`, plan B
         piece 14, RT-6.18 step 13), until cancelled: the home's plan B record with every piece
         (1 to 13, RT-6.39 step 5), each agent's channel record naming the stub's channel id
-        (piece 1, RT-6.39 step 6) and its attestation (the owner, RT-6.41: with piece 4 on, a
-        claimant without one does not stand, and every session would see only itself), so that `nobot.decide` reads no reason and a session without
+        (piece 1, RT-6.39 step 6) and its attestation (the owner, trusted as the login service
+        resolves it, callout/attest.go; RT-6.41: with piece 4 on, a claimant without one does
+        not stand, and every session would see only itself), so that `nobot.decide` reads no reason and a session without
         a token runs without a Mattermost bot. CB_PLANB_TEST would not do: the decision reads the
         records alone. The caller writes them first (`write_planb`, before the sessions start);
         this writes them again every PLANB_REFRESH_SEC, well inside PLANB_STALE_SEC."""
@@ -554,7 +555,7 @@ class Admin:
                       "exp": 2**40}) for a in agents]
         records += [(f"presence.attest.{a.name}.v1",
                      {"v": 1, "agent": a.name, "home": home, "owner": {"anchor": OWNER, "name": OWNER},
-                      "trusted": [], "cut": False, "iat": now, "exp": now + 4 * int(PLANB_REFRESH_SEC)})
+                      "trusted": [{"anchor": OWNER, "name": OWNER}], "cut": False, "iat": now, "exp": now + 4 * int(PLANB_REFRESH_SEC)})
                     for a in agents]
         for subject, body in records:
             await self.nc.publish(subject, json.dumps(body).encode())
