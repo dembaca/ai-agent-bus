@@ -101,7 +101,11 @@ func (h *Handler) copyOf(ctx context.Context, agent string, p payload) ([]reques
 	seq := uint64(p.Seq)
 	ctx, cancel := context.WithTimeout(ctx, h.copyDeadline())
 	defer cancel()
-	done, changed, replies, err := h.settled(ctx, agent, p.Channel, seq)
+	// The first look holds no copy wait, so it reads the store under the
+	// checks' short deadline: a stalled store holds the worker no longer.
+	brief, briefCancel := context.WithTimeout(ctx, h.requestDeadline())
+	done, changed, replies, err := h.settled(brief, agent, p.Channel, seq)
+	briefCancel()
 	if done {
 		return replies, err
 	}

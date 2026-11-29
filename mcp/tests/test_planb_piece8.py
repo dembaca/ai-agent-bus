@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import re
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -736,10 +737,14 @@ async def test_a_post_whose_echo_is_lost_keeps_its_ids_and_says_do_not_post_agai
     assert FILE_ID not in attach._pending  # the post is on the bus: its ids are spent
 
 
-async def test_a_copy_result_no_longer_kept_says_the_copy_was_made(
+async def test_a_copy_result_no_longer_kept_says_do_not_post_again(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """The bridge's mirror passed the post but no longer holds its result (dropped, or the
-    bridge restarted): its own words, and do not post again."""
+    bridge restarted): its own words, and do not post again. NOT_KEPT is the Go errNotKept
+    text itself (services/bridge/internal/files/copy.go), so a drift on either side fails."""
+    go = (Path(__file__).resolve().parents[2] / "services/bridge/internal/files/copy.go").read_text()
+    m = re.search(r'errNotKept = errors\.New\("([^"]*)"\)', go)
+    assert m and m.group(1) == "the copy's result is no longer kept" == natsfiles.NOT_KEPT
     port, inner, fake = _world8(monkeypatch)
     monkeypatch.setattr(natsfiles, "request", Script(RequestError(natsfiles.NOT_KEPT)))
     _upload()

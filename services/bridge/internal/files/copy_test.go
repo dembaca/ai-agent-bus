@@ -35,6 +35,34 @@ func (p *positions) set(home string, v uint64) {
 	p.pos[home] = v
 }
 
+// stalledPositions is a store that answers no read before its deadline.
+type stalledPositions struct{}
+
+func (stalledPositions) Position(ctx context.Context, _ string) (uint64, bool, error) {
+	<-ctx.Done()
+	return 0, false, ctx.Err()
+}
+
+// RT-6.33, #411: the first look at the home's position holds no copy wait, so
+// a stalled store holds the worker for the checks' short deadline only, not
+// the copy's 20 s: with the agent's wait taken, the copy answers pending once
+// that short deadline ran out.
+func TestAStalledStoreHoldsACopyWithoutAWaitForTheShortDeadlineOnly(t *testing.T) {
+	r, _, _ := copyRig(t, Piece)
+	r.h.Positions = stalledPositions{}
+	r.h.CopyWait, r.h.RequestTimeout = 5*time.Second, 100*time.Millisecond
+	if !r.h.takeWaiter(agent) {
+		t.Fatal("the agent's wait not taken")
+	}
+	defer r.h.giveWaiter(agent)
+	start := time.Now()
+	got := askCopy(t, r, 9)
+	took := time.Since(start)
+	if got["pending"] != true || took < 100*time.Millisecond || took > 2*time.Second {
+		t.Fatalf("%v after %v", got, took)
+	}
+}
+
 func copyRig(t *testing.T, pieces ...int) (*rig, *mirror.Copies, *positions) {
 	r := newRig(t, pieces...)
 	c, pos := &mirror.Copies{}, &positions{pos: map[string]uint64{}}

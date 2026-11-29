@@ -1644,7 +1644,7 @@ Everything the server writes in its state directory goes through one helper: a n
 | 5 | Piece 8 on: the agent has no own bot in Mattermost | The bridge bot posts the text without files, with that line; every id `no agent bot` |
 | 5 | Piece 8 on: the mirror has no result within 20 s, or another copy of the agent (or two of any agents) already waits | `copy_pending`: the copy follows, do not post again |
 | 5 | Piece 8 on: the post was published, but its own copy did not come back in time | `copy_error` and `copy_note` (`sent, its id is not known: do not post again`); the ids stay taken |
-| 5 | Piece 8 on: the bridge's result for a post its reader passed is gone (older than 10 minutes, past 4096 entries, the bridge restarted) | `copy_error` `the copy's result is no longer kept` and its `copy_note`: the copy was made, do not post again |
+| 5 | Piece 8 on: the bridge's result for a post its reader passed is gone (older than 10 minutes, past 4096 entries, the bridge restarted) | `copy_error` `the copy's result is no longer kept` and its `copy_note`: the bridge handled the post, what became of it and its files is no longer known, do not post again |
 | 5 | Piece 8 on: the copy request fails (the bridge away or answering an error) | `copy_error` and `copy_note`; the post is on the bus and its copy may stand: do not post again |
 
 ---

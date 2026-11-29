@@ -124,9 +124,10 @@ async def upload(bus: NatsBus, channel: str, name: str, data: bytes) -> FileInfo
 COPY_SEC = 25.0
 PENDING_NOTE = "the copy follows; do not post again"
 # The bridge's answer for a post its mirror passed while it no longer holds the result (dropped
-# after 10 minutes or 4096 entries, or a bridge restarted since): the copy was made.
+# after 10 minutes or 4096 entries, or a bridge restarted since): the bridge handled the post,
+# but not whether Mattermost took it (a restart forgets a refused post too).
 NOT_KEPT = "the copy's result is no longer kept"
-NOT_KEPT_NOTE = "the post and its copy were made; what became of its files is no longer known: do not post again"
+NOT_KEPT_NOTE = "the bridge handled the post; what became of it and its files is no longer known: do not post again"
 
 
 async def copy(bus: NatsBus, channel: str, seq: int, ids: list[str]) -> dict[str, Any]:
