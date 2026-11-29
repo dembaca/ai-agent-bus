@@ -82,6 +82,41 @@ def test_the_encoder_cleans_what_it_is_handed() -> None:
     assert rec.asks == (_ask(1, title="a b c", human="-"),) and rec.more == 2
 
 
+def test_an_ask_over_nats_is_listed_by_its_nats_id_not_counted_in_more() -> None:
+    """RT-6.43 step 5, #380: an ask over NATS (plan B piece 6) goes into the record under its
+    NATS post id `n1:<home>:<n>`, card and all, beside the Mattermost asks; `more` counts only
+    what cannot be shown: a NATS id of another channel than the record's home, a direct
+    message's id, a malformed one."""
+    nats = _ask(2, mm="n1:home:2105", context="Over NATS.\nThe bridge copies it.",
+                decision="Merge PR 380", answers=("go", "no-go"), chosen="go", answered=True)
+    body = encode_ask_record([_ask(1), nats, _ask(3, mm="n1:other:7"), _ask(4, mm="n1:@dm:9"),
+                              _ask(5, mm="n1:home:0"), _ask(6, mm="n1:Home:5")], 1, home="home")
+    rec = decode_ask_record(body, home="home")
+    assert rec.asks == (_ask(1), nats) and rec.more == 4
+    assert json.loads(body)["asks"][1]["mm"] == "n1:home:2105"
+    # without a home the encoder takes any channel's NATS id, never a DM's or a malformed one;
+    # the decoder without a home fails closed: it takes no NATS id at all, a Mattermost one still
+    loose = encode_ask_record([_ask(1), _ask(3, mm="n1:other:7"), _ask(4, mm="n1:@dm:9")], 1)
+    assert [a["mm"] for a in json.loads(loose)["asks"]] == [_id(1), "n1:other:7"]
+    with pytest.raises(MessageError):
+        decode_ask_record(loose)
+    with pytest.raises(MessageError):
+        decode_ask_record(body)
+    assert [a.mm for a in decode_ask_record(encode_ask_record([_ask(1)], 1)).asks] == [_id(1)]
+
+
+@pytest.mark.parametrize("bad", ["n1:other:7", "n1:@dm:9", "n1:home:0", "n1:home:", "n1:home:7 ",
+                                 "n2:home:7", "n1:home:" + "1" * 19])
+def test_the_decoder_drops_a_record_whose_nats_id_is_not_of_its_home(bad: str) -> None:
+    """RT-6.43 step 6, #380: the console reads a NATS ask id only as a post of the record's own
+    home (the subject's); another channel's, a DM's or a malformed one drops the record whole."""
+    obj = json.loads(encode_ask_record([_ask(1, mm="n1:home:7")], 1, home="home"))
+    assert decode_ask_record(json.dumps(obj).encode(), home="home").asks[0].mm == "n1:home:7"
+    obj["asks"][0]["mm"] = bad
+    with pytest.raises(MessageError):
+        decode_ask_record(json.dumps(obj).encode(), home="home")
+
+
 @pytest.mark.parametrize("mutate", [
     lambda o: o.update(v=2),
     lambda o: o.update(props={"x": 1}),
@@ -162,6 +197,22 @@ def test_the_bus_publishes_at_a_change_and_renews_while_an_ask_is_open() -> None
     assert first.exp == first.iat + ASK_VALID_SEC and first.iat == 1764061800
     assert decode_ask_record(sent[2][1]).asks[1].answered
     assert decode_ask_record(sent[3][1]).asks == () and len(sent) == 4
+
+
+def test_the_bus_lists_its_homes_asks_over_nats_in_the_record() -> None:
+    """RT-6.43 step 5, #380: the bus hands the encoder its hello's home, so the record lists
+    an ask over NATS of that home under its NATS id and counts one of any other channel in
+    `more`; the console reads it back with the subject's home."""
+    bus, sent = _bus_with_capture()
+    bus.ask_source = lambda: [OpenAsk("n1:home:2105", "approval", "dembaca", "Merge?", 100),
+                              OpenAsk("n1:elsewhere:3", "approval", "dembaca", "Other?", 110),
+                              OpenAsk(_id(1), "question", "carol", "Which?", 50)]
+    assert asyncio.run(bus.publish_asks())
+    ((subject, body),) = sent
+    assert subject == f"presence.ask.home.{bus.name}"
+    rec = decode_ask_record(body, home="home")
+    assert [(a.mm, a.human) for a in rec.asks] == [(_id(1), "carol~x"), ("n1:home:2105", "dembaca")]
+    assert rec.more == 1
 
 
 def test_a_new_server_replaces_a_predecessors_record_and_its_clock_runs_on(monkeypatch) -> None:
@@ -313,6 +364,24 @@ def test_the_asks_file_gives_the_records_open_asks(monkeypatch) -> None:
     monkeypatch.setattr(stats, "_uid", "")
     got = server._open_asks()
     assert got == [OpenAsk(_id(2), "question", "carol", "Which branch?", rows[1][1], False)]
+
+
+def test_an_ask_over_nats_from_the_asks_file_reaches_the_record_with_its_card(monkeypatch) -> None:
+    """RT-6.43 step 5, #380: ask_human over NATS (plan B piece 6) keeps the ask under its NATS
+    id with the card and answers it posts as `ask_card` and `ask_answers`; the record carries
+    them under that id, not in `more`."""
+    t0 = int(time.time()) - 60
+    asks.add(UID, "n1:home:2105", "dembaca", "n1:home:2105", title="Merge PR 380?", kind="approval",
+             answers=["go", "no-go"], at=t0,
+             card={"context": "The console lists asks over NATS.", "recommendation": "Merge it.",
+                   "decision": "Merge PR 380 into main", "where": "PR 380"})
+    monkeypatch.setenv("MM_BOT_USER_ID", UID)
+    monkeypatch.setattr(stats, "_uid", "")
+    (got,) = server._open_asks()
+    assert (got.mm, got.title, got.decision, got.answers) == (
+        "n1:home:2105", "Merge PR 380?", "Merge PR 380 into main", ("go", "no-go"))
+    rec = decode_ask_record(encode_ask_record([got], t0, home="home"), home="home")
+    assert rec.more == 0 and rec.asks == (got,)
 
 
 def test_a_hosted_server_publishes_its_asks_and_stats(monkeypatch) -> None:
@@ -502,7 +571,8 @@ def test_the_protocols_examples_pass_the_real_decoders() -> None:
     section = text[text.index("## Over NATS: the console's asks and STATS lines"):]
     blocks = re.findall(r"```json\n(.*?)```", section, re.S)
     records = [json.loads(chunk) for chunk in re.split(r"\n(?=\{\"v\": 1)", blocks[0].strip())]
-    assert [len(decode_ask_record(json.dumps(r).encode()).asks) for r in records] == [2, 0]
+    # the example's agent is in the home dev: its third ask is one over NATS (#380)
+    assert [len(decode_ask_record(json.dumps(r).encode(), home="dev").asks) for r in records] == [3, 0]
     line = json.loads(blocks[1])
     assert stats.decode_line(json.dumps(line).encode())["sid"] == "3f9a1c2b7d4e"
     assert stats.nats_body(line) is not None

@@ -210,7 +210,9 @@ class Fleet:
             if (len(t) == 4 and t[0] == p and t[1] == "ask"
                     and CHANNEL_RE.fullmatch(t[2]) and agent_ok(t[3])):
                 try:
-                    record = decode_ask_record(data)
+                    # an ask over NATS (plan B piece 6) by its NATS post id, which must
+                    # name a post of this record's own home (#380)
+                    record = decode_ask_record(data, home=t[2])
                 except Exception:
                     # dropped whole (RT-6.43 step 6), the warning carries none of it
                     if self.count is not None:
@@ -645,7 +647,8 @@ class Fleet:
         agent's attestation names it as owner or trusted; `expired` after
         24 h (a hint: the asking server decides); `agent_gone` when its presence is not fresh.
         Read-only: no answer, no thread text. The title is plain text, control and direction
-        characters stripped."""
+        characters stripped. An ask over NATS (plan B piece 6) is a row like any other, its
+        `id` and `thread_id` its NATS post id `n1:<home>:<n>`, under the same rule (#380)."""
         me = anchor
         now = self.server_now
         rows = []

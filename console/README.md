@@ -10,7 +10,8 @@ stage 1, **reading only**:
   state, light and dark), built against a mock of the API in development; its footer
   shows the console's version and commit from the image build (#182).
 - [`server/`](server/) — the console server: it reads the NATS homes' presence,
-  crown claims and memberships, the agents' records of their open asks and
+  crown claims and memberships, the agents' records of their open asks (over
+  Mattermost and, since #380, over NATS) and
   their STATS lines (RT-6.43, decoded strictly; the asks shown, never
   answered) and serves the API of ADR-015 point 10
   (`/v1/fleet` streamed over SSE, `/v1/me`, `/v1/asks`, `/v1/graph` (the graph strip of the list's scope, #353), `/v1/groups` (the

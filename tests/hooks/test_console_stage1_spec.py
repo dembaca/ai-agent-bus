@@ -43,6 +43,8 @@ STATS_STRINGS = {
 }
 ANCHOR = re.compile(r"-|[a-z0-9][a-z0-9~_-]{0,63}")
 MM_ID = re.compile(r"[a-z0-9]{26}")
+# an ask over NATS (plan B piece 6, #380): a NATS post of the example agent's home `dev`
+NATS_ASK_ID = re.compile(r"n1:dev:[1-9][0-9]{0,17}")
 
 
 def addition() -> str:
@@ -124,7 +126,7 @@ def test_a_duplicate_key_is_refused():
 def test_ask_records_carry_exactly_the_fields_of_the_table():
     records, _ = json_blocks()
     assert field_table() == {"record": RECORD_FIELDS, "ask": ASK_FIELDS | ASK_OPTIONAL}
-    assert [len(r["asks"]) for r in records] == [2, 0]
+    assert [len(r["asks"]) for r in records] == [3, 0]
     for record in records:
         assert set(record) == RECORD_FIELDS, record
         assert record["v"] == 1 and record["exp"] - record["iat"] == 1800
@@ -135,7 +137,8 @@ def test_ask_records_carry_exactly_the_fields_of_the_table():
             assert ASK_FIELDS <= set(ask) <= ASK_FIELDS | ASK_OPTIONAL, ask
             assert ask["kind"] in {"approval", "question"}
             assert len(ask["title"]) <= 200
-            assert MM_ID.fullmatch(ask["mm"]) and ANCHOR.fullmatch(ask["human"])
+            assert MM_ID.fullmatch(ask["mm"]) or NATS_ASK_ID.fullmatch(ask["mm"]), ask["mm"]
+            assert ANCHOR.fullmatch(ask["human"])
             assert isinstance(ask["answered"], bool)
             for key, bound in ASK_CARD.items():
                 if key in ask:
@@ -146,6 +149,8 @@ def test_ask_records_carry_exactly_the_fields_of_the_table():
                 assert all(0 < len(a) <= 120 and "\n" not in a for a in ask["answers"])
             if "chosen" in ask:
                 assert ask["chosen"] in ask["answers"]
+    # the example shows an ask over NATS beside the Mattermost ones (#380)
+    assert any(NATS_ASK_ID.fullmatch(a["mm"]) for r in records for a in r["asks"])
     # the example shows a card, and the bounds stand in the table as the decoder holds them
     assert any(set(ASK_CARD) <= set(a) for r in records for a in r["asks"])
     table = section()

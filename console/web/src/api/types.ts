@@ -173,7 +173,8 @@ export interface TheftNotice {
 export type NoticeSeen = "confirmed" | "sent"
 
 export interface Ask {
-  /** The ask's Mattermost post id. */
+  /** The ask's post id: its Mattermost id, or for an ask over NATS (plan B
+   * piece 6, #380) its NATS post id `n1:<home>:<n>`. An opaque key either way. */
   id: string
   /** The agent that asked, long and short. */
   by: string
@@ -524,4 +525,13 @@ export interface ConsoleApi {
   stats(range: RangeKey): Promise<Report[]>
   agentStats(): Promise<AgentStatsRow[]>
   thread(rootId: string, next?: string | null): Promise<ThreadPage>
+}
+
+/** A NATS post id, `n1:<channel>:<n>` (the shape of `ids.NATS_POST` in the MCP
+ * server, never a direct message's `n1:@dm:<n>`): an ask over NATS (plan B
+ * piece 6, #380) is keyed by it. Held here once for the wire guard and the UI. */
+export const NATS_POST_ID = /^n1:[a-z0-9][a-z0-9_-]{0,63}:[1-9][0-9]{0,17}$/
+
+export function isNatsPostId(id: string): boolean {
+  return NATS_POST_ID.test(id)
 }

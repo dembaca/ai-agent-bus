@@ -189,6 +189,28 @@ def test_the_ask_row_the_fixture_states(fleet_scenario) -> None:
     assert fleet_scenario.asks("dembaca") == [mine]
 
 
+def test_the_ask_over_nats_row_the_fixture_states(fleet_scenario) -> None:
+    """RT-6.43 step 6, #380: an ask over NATS (plan B piece 6) is the same row, its `id` and
+    `thread_id` its NATS post id, built from the record the MCP server publishes with its
+    home and read back by the fleet with the subject's home."""
+    from mattermost_ai_agent_bus.natsbus import OpenAsk, encode_ask_record
+
+    nats, mine = FIXTURE["askOverNats"], FIXTURE["askForMe"]
+    assert set(nats) == set(mine) and set(nats["card"]) == set(mine["card"])
+    card = nats["card"]
+    record = encode_ask_record([OpenAsk(
+        mm=nats["id"], kind=nats["kind"], human="dembaca", title=nats["need"],
+        asked=nats["at"] // 1000, answered=nats["end"] == "answered", context=card["context"],
+        answers=tuple(card["answers"]), chosen=card["chosen"])], 1763980800, home=nats["home"])
+    assert fleet_scenario.on_delivery(f"presence.ask.{nats['home']}.{nats['by']}", record,
+                                      ack(5, 5, 1763980800.0), "PRESENCE", "console")
+    assert fleet_scenario.asks("dembaca") == [nats]
+    # the same rule as a Mattermost ask: no card before the anchor, or for a stranger
+    assert fleet_scenario.asks() == [{k: v for k, v in nats.items() if k != "card"}
+                                     | {"for_me": None, "may_answer": None}]
+    assert all("card" not in r for r in fleet_scenario.asks("someone-else"))
+
+
 def test_the_report_the_fixture_states() -> None:
     """RT-6.43 step 8: a report as `/v1/stats` sends it, from the protocol's example line as
     an MCP server publishes it (`stats.nats_body`) on `<stats>.<name>`."""
