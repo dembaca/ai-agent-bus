@@ -476,9 +476,14 @@ async def test_on_a_linked_mirror_keeps_its_crown_after_the_import(on: None) -> 
 async def test_on_a_mandate_counts_only_by_a_trusted_anchor(
         on: None, monkeypatch: pytest.MonkeyPatch, author: str, counts: bool) -> None:
     """RT-6.26 step 2 by anchor: a pinned mandate counts when its author's account is bound to
-    a trusted anchor of this session's attestation; a visitor's or an unbound one's does not."""
+    a trusted anchor of this session's attestation; a visitor's or an unbound one's does not.
+    The switches are read (piece 4 on, 5 off: the pinned-post path); CB_PLANB_TEST naming piece 4
+    alone does not stand in for them (#385)."""
     port, inner, _fake = _world()
     _no_mattermost_trust(monkeypatch, inner)
+    monkeypatch.setattr(planb, "_source", lambda _ch: frozenset({4}))
+    monkeypatch.setattr(planb, "_known", lambda: True)
+    monkeypatch.setattr(planb, "_held", lambda _ch: frozenset({4}))
     inner.names.update({HUMAN: "alice", VISITOR: "visitor", LOOSE: "loose"})
     inner.pinned = [{"id": "m" * 26, "user_id": author, "channel_id": "c" * 26,
                      "message": "mandate: \U0001F451 of ~other", "create_at": int(time.time() * 1000) - 60_000,

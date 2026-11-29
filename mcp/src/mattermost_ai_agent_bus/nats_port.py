@@ -1113,7 +1113,7 @@ class NatsPort:
         Without a Mattermost bot (identity.bot_less, plan B gate 6, RT-6.22 step 7) the
         session's homes too come from the directory (resolve), as in get_channel, so the
         channels the bus watches (homes.watched_channel_ids, RT-6.2 step 1) need no Mattermost
-        call; any other name, or another team, is NotFound without one."""
+        call; any other name, or a team_name, is NotFound without one."""
         cid = self._named12(channel_name) if not team_name else None
         if cid:
             return cid
