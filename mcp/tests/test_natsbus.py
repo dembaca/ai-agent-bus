@@ -1118,7 +1118,8 @@ HOUR_NS = 3_600_000_000_000
 def _consumer_specs(agent: str, channels: list[str], since: dict[str, int]) -> list[tuple[str, str, dict[str, Any]]]:
     """Consumers exactly like consumers/manager.go desired() and config(): (stream, name, config)."""
     out: list[tuple[str, str, dict[str, Any]]] = []
-    filters = ["presence.*.*", "presence.bot.*.v1"]  # every agent's presence (RT-6.37); the bridge's bot records (RT-6.44 step 3)
+    # every agent's presence (RT-6.37) and attestation (RT-6.41); the bridge's bot records (RT-6.44 step 3)
+    filters = ["presence.*.*", "presence.attest.*.v1", "presence.bot.*.v1"]
 
     def cfg(name: str, deliver: str, flt: list[str], policy: str = "new") -> dict[str, Any]:
         c: dict[str, Any] = {"durable_name": name, "deliver_subject": deliver, "ack_policy": "none",

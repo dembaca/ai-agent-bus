@@ -236,6 +236,13 @@ async def test_every_v1_route_answers_401_without_a_session() -> None:
             assert status == 401, path
             assert headers.get("cache-control") == "no-store", path
             assert "nosniff" in headers.get("x-content-type-options", ""), path
+        # RT-6.34, the console's one write: from the page's own Origin, a well-formed
+        # key, but no session (none, or a cookie the server never issued): 401
+        for cookie in (None, "choirbus_session=forged"):
+            status, headers, _b = await get(c, "/v1/notices/confirm?id=k3x9q2m4n5p6r7s8", cookie=cookie,
+                                            origin="http://127.0.0.1:8747", method="POST")
+            assert status == 401, cookie
+            assert headers.get("cache-control") == "no-store", cookie
         status, _h, _b = await get(c, "/")
         assert status == 303  # the browser app goes to the login first
     finally:
@@ -750,3 +757,67 @@ async def test_me_carries_the_build(tmp_path) -> None:
             SETTINGS, web_dir=str(tmp_path))).build.revision is None
     finally:
         await c.stop()
+
+
+async def test_seen_takes_only_an_own_open_notice(console, monkeypatch) -> None:
+    """RT-6.34, the console's one write: `POST /v1/notices/confirm?id=`. GET is 405; a
+    request without the console's own Origin or from another site 403; an id that is no key
+    400; another owner's or an unknown key 404 with nothing published; the own open one is
+    published (the anchor from the login's own record) and answered 202 `sent`, or 200
+    `confirmed` once the record came back; more than five within the window 429."""
+    from console_server import notices, nats_read
+    from console_server.nats_read import View
+
+    own = "k3x9q2m4n5p6r7s8"
+    other = "b000000000000002"
+    view = View("presence")
+    now = int(time.time())
+
+    def put(key: str, owner: str, state: str = "open", seq: int = 1) -> None:
+        rec = {"v": 1, "key": key, "kind": "session", "verdict": "copied", "iat": now,
+               "exp": now + 86400, "state": state}
+        if state == "confirmed":
+            rec.update(confirmed_at=now, confirmed_by="u" + "a" * 55)
+        ack = f"$JS.ACK.{notices.STREAM}.c.{seq}.{seq}.{seq}.{now * 10**9}.0"
+        assert view.fleet.on_notice(f"$KV.{notices.BUCKET}.{notices.anchor_key(owner)}.{key}",
+                                    json.dumps(rec).encode(), None, ack, "c")
+
+    class Reader:
+        anchor = "alice~example"
+        sent: list[str] = []
+        answer = False   # the login service writes the record confirmed
+
+        async def confirm(self, key: str) -> bool:
+            self.sent.append(key)
+            if self.answer:
+                put(key, self.anchor, "confirmed", seq=9)
+                view.fire()
+            return True
+
+    reader = Reader()
+    view.reader = reader  # type: ignore[assignment]
+    put(own, "alice~example")
+    put(other, "bob", seq=2)
+    monkeypatch.setattr(console, "_view", lambda token: view)
+    monkeypatch.setattr(nats_read, "CONFIRM_WAIT_SEC", 0.05)
+    site = "http://127.0.0.1:8747"
+    path = f"/v1/notices/confirm?id={own}"
+
+    assert (await get(console, path))[0] == 405
+    assert (await get(console, path, method="POST"))[0] == 403           # no Origin
+    assert (await get(console, path, method="POST", origin="https://evil.example"))[0] == 403
+    assert (await get(console, path, method="POST", origin=site, sec_fetch_site="cross-site"))[0] == 403
+    assert (await get(console, "/v1/notices/confirm?id=nope", method="POST", origin=site))[0] == 400
+    status, _h, body = await get(console, f"/v1/notices/confirm?id={other}", method="POST", origin=site)
+    assert status == 404 and json.loads(body) == {"state": "unknown"}
+    assert (await get(console, "/v1/notices/confirm?id=zzzzzzzzzzzzzzzz", method="POST", origin=site))[0] == 404
+    assert reader.sent == []                                             # nothing went out
+    status, _h, body = await get(console, path, method="POST", origin=site, sec_fetch_site="same-origin")
+    assert status == 202 and json.loads(body) == {"state": "sent"} and reader.sent == [own]
+    reader.answer = True
+    status, _h, body = await get(console, path, method="POST", origin=site)
+    assert status == 200 and json.loads(body) == {"state": "confirmed"}
+    assert view.notices() == []
+    # five in the window (four above), then 429
+    assert (await get(console, path, method="POST", origin=site))[0] == 404   # no longer open
+    assert (await get(console, path, method="POST", origin=site))[0] == 429

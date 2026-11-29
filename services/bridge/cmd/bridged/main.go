@@ -102,7 +102,24 @@ func run(log *slog.Logger) error {
 	// Plan B piece 9 (piece9.go): the agents' bots show their status, and the
 	// crown holder's header line is written with its own bot; nil without
 	// the agents' own bots.
-	p9 := newPiece9(cfg, log, client, bots, snapshot, planb)
+	// The crown claims (crowns.go): one view for piece 9 and the crown records.
+	claims := &presence.Claims{}
+	p9 := newPiece9(cfg, log, client, bots, snapshot, planb, claims)
+	// The login service's attestations of the agents, read through the bridge's
+	// own consumer: piece 10 reads whose request it is and whom it may reach,
+	// and the crown records whether each claimant has a fresh record (#400).
+	attests := &presence.Attestations{Now: snapshot.ServerNow}
+	unreadOnDisconnect(nc, claims, attests)
+	if cfg.ReqPrefix != "" || cfg.CommandsListen != "" {
+		ar := &presence.AttestReader{Log: log, Deliver: cfg.Deliver + ".attest", Stream: "PRESENCE", Into: attests}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := ar.Run(ctx, nc); err != nil && ctx.Err() == nil {
+				log.Error("bridge: the attestations stopped", "error", err)
+			}
+		}()
+	}
 	// The request scaffold (ADR-014 phase 5): requests on <req>.<kind>.<agent>
 	// get this phase's "not built" answer on deliver.<agent>.req.<request id>
 	// until a piece is wired in; piece 5 answers the history read and piece 8
@@ -119,16 +136,7 @@ func run(log *slog.Logger) error {
 		// <bus>.hu.dm.<agent>.<anchor token>. A proof of the binding in a home with
 		// piece 4 on needs the admin token (without it, no prompt is sent there).
 		// Whose request it is and whom it may reach come from the login service's
-		// attestations of the agents, read through the bridge's own consumer.
-		attests := &presence.Attestations{Now: snapshot.ServerNow}
-		ar := &presence.AttestReader{Log: log, Deliver: cfg.Deliver + ".attest", Stream: "PRESENCE", Into: attests}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := ar.Run(ctx, nc); err != nil && ctx.Err() == nil {
-				log.Error("bridge: the attestations stopped", "error", err)
-			}
-		}()
+		// attestations of the agents (attests).
 		perm := &permission.Handler{Log: log, Homes: cfg.Homes, Switches: planb, Accounts: accounts,
 			Bridge: client, Publisher: inbound.Confirmed{NC: nc}, BusPrefix: cfg.BusPrefix,
 			Presence: snapshot, Attest: attests}
@@ -288,7 +296,7 @@ func run(log *slog.Logger) error {
 			bots.RunRecords(ctx, agentbots.RecordEvery)
 		}()
 	}
-	p9.run(ctx, &wg, nc)
+	p9.run(ctx, &wg)
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /healthz", h)
@@ -321,6 +329,14 @@ func run(log *slog.Logger) error {
 			return err
 		}
 		cmds.PruneDebug(ctx)
+		// The crown records (RT-6.26, RT-6.38): who holds each bridged home's
+		// crown by the claims, for a mandate's session without a bot.
+		ids := map[string]func(context.Context) (string, error){}
+		for _, home := range cfg.Homes {
+			ids[home] = channelOnce(cfg.MMTeam, home, client)
+		}
+		cmds.SetCrowns(crownView(cfg.Homes, claims, snapshot, attests, planb, nc, log,
+			func(ctx context.Context, home string) (string, error) { return ids[home](ctx) }))
 		cmds.Reads(mux)
 		log.Info("bridge: slash commands on", "addr", cfg.CommandsListen, "kid", att.Kid(),
 			"mode", len(cfg.ModeCommandTokens) > 0, "mandate", len(cfg.MandateCommandTokens) > 0,
@@ -330,6 +346,9 @@ func run(log *slog.Logger) error {
 				"(CB_BRIDGE_COMMANDS_ALLOW_HTTP); the command tokens and the records go in clear text")
 		}
 	}
+	crowns := cmds != nil
+	(&crownClaims{claims: claims, deliver: cfg.Deliver + ".crown", log: log,
+		want: func() bool { return crowns || p9.on() }}).run(ctx, &wg, nc)
 	// The release record (RT-6.32, #151 step 4): the registrar's route is always
 	// answered, with the registrar's exact 404 while no release is set — a host
 	// treats it as normal, and an absent route would count as a failed read. The

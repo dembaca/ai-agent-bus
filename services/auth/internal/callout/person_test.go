@@ -8,7 +8,10 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,9 +20,11 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	natsjwt "github.com/nats-io/jwt/v2"
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 	"github.com/nats-io/nkeys"
 
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/consumers"
+	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/testrealm"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
 )
@@ -69,19 +74,42 @@ func personLab(t *testing.T) (*cl, *fakePersons) {
 	if err := c.mgr.EnsureStreams(ctx5(t)); err != nil {
 		t.Fatal(err)
 	}
+	// The theft notices' bucket and its confirmation handler (RT-6.34), as
+	// the app wires them.
+	js, err := jetstream.New(c.nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	served, stopServe := context.WithCancel(context.Background())
+	t.Cleanup(stopServe)
+	keeper, err := notices.Starter{JS: js, NC: c.nc, Log: slogTo(l.logs)}.Start(served)
+	if err != nil || keeper.Store() == nil {
+		t.Fatalf("the notices store at the start: %v", err)
+	}
+	c.kept = keeper.Store()
+	l.svc.SetNoticeStore(keeper)
 	l.svc.SetConsumers(c.mgr)
-	cfg := l.realm.Config()
+	return c, c.personPath()
+}
+
+// personPath turns on the console's path of the lab's service, as the app
+// wires it, with ann (anchor ann.k) the one person; the login's record is
+// published on c.nc.
+func (c *cl) personPath() *fakePersons {
+	t := c.t
+	t.Helper()
+	cfg := c.realm.Config()
 	cfg.ClientID, cfg.ApproverGroup, cfg.OtherClients = consoleClient, "", []string{testrealm.Client}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	pv, err := token.New(ctx, cfg, l.chat)
+	pv, err := token.New(ctx, cfg, c.chat)
 	if err != nil {
 		t.Fatal(err)
 	}
 	fp := &fakePersons{anchors: map[string]string{"sub-ann": "ann.k"}, visible: []string{"home"}}
-	l.svc.SetPersons(pv, fp)
-	l.svc.SetAttester(NATSAttester{NC: c.nc, Stream: consumers.PresenceStream})
-	return c, fp
+	c.svc.SetPersons(pv, fp)
+	c.svc.SetAttester(NATSAttester{NC: c.nc, Stream: consumers.PresenceStream})
+	return fp
 }
 
 // consoleToken is an access token of the console's client for owner.
@@ -141,8 +169,9 @@ func TestAPersonsLoginCannotBeTheRequestPrefix(t *testing.T) {
 	}
 }
 
-// The user JWT itself: the name from the anchor, 15 minutes, no publish,
-// subscribe only on the login's deliver subjects.
+// The user JWT itself: the name from the anchor, 15 minutes, publish only the
+// login's own confirmation subject (RT-6.34) and no deny, subscribe only on
+// the login's deliver subjects.
 func TestAnOperatorsCredentialReadsOnlyAndLivesFifteenMinutes(t *testing.T) {
 	c, _ := personLab(t)
 	// One check time for the whole login: the JWT library stamps its own iat
@@ -178,10 +207,80 @@ func TestAnOperatorsCredentialReadsOnlyAndLivesFifteenMinutes(t *testing.T) {
 		t.Fatalf("name %q, iat %d, exp %d (check %d), subject %s, audience %s",
 			uc.Name, uc.IssuedAt, uc.Expires, now.Unix(), uc.Subject, uc.Audience)
 	}
-	if len(p.Pub.Allow) != 0 || !slices.Equal(p.Pub.Deny, natsjwt.StringList{">"}) ||
+	if !slices.Equal(p.Pub.Allow, natsjwt.StringList{"notice.confirm.ann~k." + login}) || len(p.Pub.Deny) != 0 ||
 		!slices.Equal(p.Sub.Allow, natsjwt.StringList{"deliver.person." + login + ".>"}) || len(p.Sub.Deny) != 0 || p.Resp != nil {
 		t.Fatalf("permissions %+v", p)
 	}
+	// RISK-12: its one publish is a confirmation, so that is all it may send
+	if uc.Limits.Payload != notices.MaxRequest || uc.Limits.Subs != maxPersonSubs {
+		t.Fatalf("limits %+v", uc.Limits)
+	}
+}
+
+// RISK-12, the review of #386: through the real server, a person's login
+// publishes at most notices.MaxRequest bytes — more closes the login before
+// the service sees it — while what is delivered to it may be larger: the
+// limit is on its publishes only.
+func TestAnOperatorPublishesOnlySmallConfirmations(t *testing.T) {
+	c, _ := personLab(t)
+	key := newHost()
+	pub, _ := key.PublicKey()
+	// the socket under the client: a captured console server need not keep to
+	// its client library's check, so the server's own is tried below it
+	d := &rawDialer{}
+	nc, err := nats.Connect(c.url, nats.Nkey(pub, key.Sign), nats.Token(c.consoleToken("ann", nil)),
+		nats.SetCustomDialer(d), nats.MaxReconnects(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	a := &agent{name: "person-ann~k", nc: nc, errs: make(chan error, 16)}
+	login := loginToken(key)
+	// the server tells the login its limit in the INFO it sends after the
+	// first PONG, which may come in after Connect returned
+	waitFor(t, "the server's payload limit told to the login", func() bool { return nc.MaxPayload() == notices.MaxRequest })
+	got := c.listen(a, "deliver.person."+login+".presence")
+	big := []byte(`{"v":1,"pad":"` + strings.Repeat("x", 2048) + `"}`) // within PRESENCE's 4096
+	if err := c.nc.Publish("presence.alice.agent-x", big); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(3 * time.Second)
+	for delivered := false; !delivered; {
+		select {
+		case m := <-got:
+			delivered = m.Subject == "presence.alice.agent-x" && len(m.Data) == len(big)
+		case <-deadline:
+			t.Fatal("a presence larger than the publish limit was not delivered")
+		}
+	}
+	over := []byte(`{"v":1,"key":"` + strings.Repeat("z", notices.MaxRequest) + `"}`)
+	subject := notices.ConfirmSubject("ann~k", login)
+	if err := nc.Publish(subject, over); !errors.Is(err, nats.ErrMaxPayload) {
+		t.Fatalf("the client sent %d bytes: %v", len(over), err)
+	}
+	if err := nc.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.conn.Write([]byte("PUB " + subject + " " + strconv.Itoa(len(over)) + "\r\n" + string(over) + "\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the login closed for its payload", nc.IsClosed)
+	if err := nc.LastError(); err == nil || !strings.Contains(strings.ToLower(err.Error()), "maximum payload") {
+		t.Fatalf("closed with %v", err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := c.kept.Refused(); n != 0 {
+		t.Fatalf("the service saw %d confirmations", n)
+	}
+}
+
+// rawDialer keeps the client's socket for a test to write to.
+type rawDialer struct{ conn net.Conn }
+
+func (d *rawDialer) Dial(network, address string) (net.Conn, error) {
+	c, err := net.Dial(network, address)
+	d.conn = c
+	return c, err
 }
 
 // Through the real server: the login's two consumers deliver presence, ask
@@ -201,7 +300,6 @@ func TestAnOperatorReadsThroughTheirOwnConsumersOnly(t *testing.T) {
 		t.Fatal("no presence consumer")
 	}
 	want := []string{"presence.person." + login + ".v1", "presence.*.*", "presence.attest.*.v1",
-		"presence.notice.ann~k.copied.v1", "presence.notice.ann~k.moved.v1",
 		"presence.crown.home.*", "presence.member.home.*", "presence.ask.home.*"}
 	if !slices.Equal(ci.Config.FilterSubjects, want) || ci.Config.InactiveThreshold != 15*time.Minute ||
 		ci.Config.DeliverPolicy != nats.DeliverLastPerSubjectPolicy || ci.Config.AckPolicy != nats.AckNonePolicy ||
@@ -214,8 +312,25 @@ func TestAnOperatorReadsThroughTheirOwnConsumersOnly(t *testing.T) {
 		si.Config.DeliverSubject != "deliver.person."+login+".stats" {
 		t.Fatalf("stats consumer %+v", si)
 	}
+	// The theft notices of the own anchor (RT-6.34): a consumer of their own
+	// on the notices bucket, filtered to that anchor alone.
+	ni := c.info(notices.Stream, consumers.PersonNoticesName("person-ann~k", login))
+	if ni == nil || !slices.Equal(ni.Config.FilterSubjects, []string{notices.Filter("ann.k")}) ||
+		ni.Config.DeliverSubject != "deliver.person."+login+".notices" || ni.Config.InactiveThreshold != 15*time.Minute ||
+		ni.Config.DeliverPolicy != nats.DeliverLastPerSubjectPolicy || ni.Config.AckPolicy != nats.AckNonePolicy {
+		t.Fatalf("notices consumer %+v", ni)
+	}
 
-	got := c.listen(a, "deliver.person."+login+".presence", "deliver.person."+login+".stats")
+	got := c.listen(a, "deliver.person."+login+".presence", "deliver.person."+login+".stats",
+		"deliver.person."+login+".notices")
+	own, err := c.kept.Add(ctx5(t), "ann.k", "session", "copied", "agent-x", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.kept.Add(ctx5(t), "bob", "session", "copied", "agent-y", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	ownSubject := "$KV." + notices.Bucket + "." + notices.AnchorKey("ann.k") + "." + own
 	for _, s := range []string{"presence.alice.agent-x", "presence.ask.home.agent-x", "presence.ask.secret.agent-y",
 		"presence.notice.bob.copied.v1", "presence.notice.ann~k.copied.v1", "stats.agent-x"} {
 		if err := c.nc.Publish(s, []byte(`{"v":1}`)); err != nil {
@@ -232,17 +347,38 @@ func TestAnOperatorReadsThroughTheirOwnConsumersOnly(t *testing.T) {
 			t.Fatalf("delivered %v", seen)
 		}
 	}
+	// a moment more: nothing else may come
+	for quiet := time.After(300 * time.Millisecond); ; {
+		select {
+		case m := <-got:
+			seen[m.Subject] = true
+			continue
+		case <-quiet:
+		}
+		break
+	}
 	if !seen["presence.person."+login+".v1"] || !seen["presence.alice.agent-x"] || !seen["presence.ask.home.agent-x"] ||
-		!seen["stats.agent-x"] || seen["presence.ask.secret.agent-y"] ||
-		!seen["presence.notice.ann~k.copied.v1"] || seen["presence.notice.bob.copied.v1"] {
+		!seen["stats.agent-x"] || seen["presence.ask.secret.agent-y"] || !seen[ownSubject] ||
+		seen["presence.notice.ann~k.copied.v1"] || seen["presence.notice.bob.copied.v1"] || len(seen) != 5 {
 		t.Fatalf("delivered %v", seen)
 	}
 
-	// No publish anywhere: no presence, no post, no JetStream API (no other
-	// consumer, no pull, no direct get, no delete), no inbox.
+	// The one publish: the login's own confirmation subject (RT-6.34).
+	if err := a.nc.Publish(notices.ConfirmSubject("ann~k", login), []byte(`{"v":1,"key":"`+own+`"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if a.denied(t) {
+		t.Fatal("the own confirmation subject refused")
+	}
+	// No other publish: no presence, no post, no JetStream API (no other
+	// consumer, no pull, no direct get, no delete, no bucket), no inbox, and
+	// no confirmation under another anchor or another login.
+	other := loginToken(newHost())
 	for _, s := range []string{"presence.ann~k.person-ann~k", "bus.ch.home.person-ann~k", "stats.person-ann~k",
 		"$JS.API.CONSUMER.CREATE.PRESENCE.other", "$JS.API.CONSUMER.MSG.NEXT.PRESENCE." + pres,
 		"$JS.API.DIRECT.GET.PRESENCE", "$JS.API.CONSUMER.DELETE.PRESENCE." + pres, "$JS.API.STREAM.INFO.PRESENCE",
+		"$KV." + notices.Bucket + "." + notices.AnchorKey("ann.k") + "." + own, "$JS.API.DIRECT.GET." + notices.Stream + ".x",
+		notices.ConfirmSubject("bob", login), notices.ConfirmSubject("ann~k", other), "notice.confirm.ann~k",
 		"_INBOX.x", "deliver.person." + login + ".presence"} {
 		if err := a.nc.Publish(s, nil); err != nil {
 			t.Fatal(err)
@@ -367,10 +503,14 @@ func TestTheConsolesConfigurationIsChecked(t *testing.T) {
 }
 
 // The login service's JetStream user makes an operator's consumers with the
-// rights the README documents (jsmin): PRESENCE's and STATS' consumer API.
+// rights the README documents (jsmin): PRESENCE's and STATS' consumer API,
+// and the notices bucket with its consumer API and the confirmations'
+// subscription (RT-6.34).
 func TestTheDocumentedMinimalRightsMakeAnOperatorsConsumers(t *testing.T) {
 	l := newLabCfg(t, nil, 2800*time.Millisecond, nil)
-	nc, err := nats.Connect(l.url, nats.UserInfo("jsmin", "pwd"))
+	errs := make(chan error, 8)
+	nc, err := nats.Connect(l.url, nats.UserInfo("jsmin", "pwd"),
+		nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) { errs <- err }))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,6 +521,32 @@ func TestTheDocumentedMinimalRightsMakeAnOperatorsConsumers(t *testing.T) {
 	}
 	if err := mgr.EnsureStreams(ctx5(t)); err != nil {
 		t.Fatal(err)
+	}
+	js, err := jetstream.New(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept *notices.Store
+	for range 2 { // made, then found
+		if kept, err = notices.Open(ctx5(t), js, slogTo(l.logs)); err != nil {
+			t.Fatalf("the notices bucket: %v", err)
+		}
+	}
+	if _, err := kept.Add(ctx5(t), "ann.k", "session", "copied", "", time.Now()); err != nil {
+		t.Fatalf("a notice kept: %v", err)
+	}
+	served, stop := context.WithCancel(context.Background())
+	defer stop()
+	if err := kept.Serve(served, nc); err != nil {
+		t.Fatalf("the confirmations: %v", err)
+	}
+	if err := nc.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-errs:
+		t.Fatalf("the confirmations' subscription: %v", err)
+	case <-time.After(300 * time.Millisecond):
 	}
 	login := loginToken(newHost())
 	// the login's record, with the documented publish right
@@ -506,4 +672,144 @@ func TestTheLoginsRecordReachesThatLoginOnly(t *testing.T) {
 			t.Fatal("the own record not delivered")
 		}
 	}
+}
+
+// noticeState waits for the notices consumer to deliver the record of key and
+// returns its state ("" for a delete).
+func noticeState(t *testing.T, got chan *nats.Msg, key, want string) {
+	t.Helper()
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case m := <-got:
+			if !strings.HasSuffix(m.Subject, "."+key) {
+				continue
+			}
+			var r notices.Record
+			if len(m.Data) > 0 {
+				if err := json.Unmarshal(m.Data, &r); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if r.State == want {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("no %q record of %s delivered", want, key)
+		}
+	}
+}
+
+// RT-6.34, the owner's go of 2026-11-29: a confirmation on another owner's
+// subject is refused by NATS itself; the service never sees it and the other
+// owner's notice stays open.
+func TestAConfirmationOnAnotherOwnersSubjectIsRefusedByNATS(t *testing.T) {
+	c, _ := personLab(t)
+	key := newHost()
+	a, err := c.operator(c.consoleToken("ann", nil), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob, err := c.kept.Add(ctx5(t), "bob", "session", "copied", "", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{notices.ConfirmSubject("bob", loginToken(key)), notices.ConfirmSubject("ann~k", loginToken(newHost()))} {
+		if err := a.nc.Publish(s, []byte(`{"v":1,"key":"`+bob+`"}`)); err != nil {
+			t.Fatal(err)
+		}
+		if !a.denied(t) {
+			t.Fatalf("publish on %s allowed", s)
+		}
+	}
+	got := c.listen(a, "deliver.person."+loginToken(key)+".notices")
+	if c.kept.Refused() != 0 {
+		t.Fatalf("the service saw %d confirmations", c.kept.Refused())
+	}
+	select {
+	case m := <-got:
+		t.Fatalf("ann's login was delivered %s", m.Subject)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// RT-6.34: a confirmation naming another owner's key on the own subject is
+// refused as unknown, counted, and changes nothing.
+func TestAConfirmationOfAnotherOwnersKeyIsRefused(t *testing.T) {
+	c, _ := personLab(t)
+	key := newHost()
+	a, err := c.operator(c.consoleToken("ann", nil), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob, err := c.kept.Add(ctx5(t), "bob", "session", "copied", "", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.nc.Publish(notices.ConfirmSubject("ann~k", loginToken(key)), []byte(`{"v":1,"key":"`+bob+`"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if a.denied(t) {
+		t.Fatal("the own subject refused")
+	}
+	waitFor(t, "the refusal counted", func() bool { return c.kept.Refused() == 1 })
+	if !strings.Contains(c.logs.String(), "unknown key") {
+		t.Fatalf("no refusal logged: %s", c.logs.String())
+	}
+	// bob's record is open still
+	js, err := jetstream.New(c.nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kv, err := js.KeyValue(ctx5(t), notices.Bucket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := kv.Get(ctx5(t), notices.AnchorKey("bob")+"."+bob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r notices.Record
+	if err := json.Unmarshal(e.Value(), &r); err != nil || r.State != notices.StateOpen || e.Revision() != 1 {
+		t.Fatalf("bob's record %+v (revision %d, %v)", r, e.Revision(), err)
+	}
+}
+
+// RT-6.34, issue #373: an owner's "Seen" from one console login is gone in
+// every login of that owner: each login's own consumer delivers the
+// confirmed record.
+func TestAConfirmedNoticeIsGoneForEveryLoginOfTheOwner(t *testing.T) {
+	c, _ := personLab(t)
+	k1, k2 := newHost(), newHost()
+	a1, err := c.operator(c.consoleToken("ann", nil), k1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a2, err := c.operator(c.consoleToken("ann", nil), k2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got1 := c.listen(a1, "deliver.person."+loginToken(k1)+".notices")
+	got2 := c.listen(a2, "deliver.person."+loginToken(k2)+".notices")
+	own, err := c.kept.Add(ctx5(t), "ann.k", "session", "copied", "agent-x", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	noticeState(t, got1, own, notices.StateOpen)
+	noticeState(t, got2, own, notices.StateOpen)
+	if err := a1.nc.Publish(notices.ConfirmSubject("ann~k", loginToken(k1)), []byte(`{"v":1,"key":"`+own+`"}`)); err != nil {
+		t.Fatal(err)
+	}
+	noticeState(t, got1, own, notices.StateConfirmed)
+	noticeState(t, got2, own, notices.StateConfirmed)
+	if c.kept.Refused() != 0 {
+		t.Fatalf("%d refused", c.kept.Refused())
+	}
+	// a third login later still gets the confirmed record, not an open one
+	k3 := newHost()
+	a3, err := c.operator(c.consoleToken("ann", nil), k3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noticeState(t, c.listen(a3, "deliver.person."+loginToken(k3)+".notices"), own, notices.StateConfirmed)
 }

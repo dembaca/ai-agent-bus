@@ -11,7 +11,7 @@ import type {
   Activity, ActivityBar,
   AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
   GoalBy, GoalsAnswer, Group, GroupBy, GroupNumbers,
-  GroupsAnswer, Operator, Post, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
+  GroupsAnswer, NoticeSeen, Operator, Post, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
 } from "./types"
 import { mockGoals } from "./mockGoals"
 
@@ -526,6 +526,7 @@ const liveAsk = (end: Ask["end"]): AskWire => ({
 export function mockApi(): ConsoleApi {
   let cardsNow: AgentCard[] = withTasks(cards())
   let askEnd: Ask["end"] | null = null
+  const seenNotices = new Set<string>()
   return {
     me(): Promise<Operator> {
       // The mock's stand-in operator; the server answers from its session.
@@ -588,11 +589,16 @@ export function mockApi(): ConsoleApi {
       return all.map((a): Ask => ({ ...a, displayName: short(a.by) }))
     },
     async notices(): Promise<TheftNotice[]> {
-      // One copied session key of the operator's, an hour old (RT-6.34): the login service's
-      // record lives 24 h.
+      // One copied session key of the operator's, an hour old (RT-6.34): it stays until "Seen"
+      // or 30 days; "Seen" takes it off for this mock's life.
       const at = now() - 60 * minute
-      return [{ id: "0123456789abcdef", agent: LIVE_ASKER, kind: "session", verdict: "copied",
-                at, exp: at + 24 * 60 * minute, end: "live" }]
+      return seenNotices.has("k3x9q2m4n5p6r7s8") ? [] : [{
+        id: "k3x9q2m4n5p6r7s8", agent: LIVE_ASKER, kind: "session", verdict: "copied",
+        at, exp: at + 30 * 24 * 60 * minute, state: "unconfirmed" }]
+    },
+    async confirmNotice(id: string): Promise<NoticeSeen> {
+      seenNotices.add(id)
+      return "confirmed"
     },
     async groups(by: GroupBy, scope: Scope): Promise<GroupsAnswer> {
       const open = await this.asks()

@@ -36,6 +36,7 @@ from .compose import BusClient
 from .homes import guest_ids
 from .ids import InvalidId, dm_seq, mm_id, mm_name, post_id_arg
 from .model import Answer, Mark, Post, Refused
+from .nats_port import NatsPortError
 from .port import ChatPort
 from .registration import RegistrationPort
 from .sandbox import corral_sandbox, sandbox_refusal
@@ -1086,16 +1087,17 @@ def _dump(obj: Any) -> str:
 async def session_start(
     name: str, display_name: str = "", unique: bool = True
 ) -> str:
-    """Register an ephemeral Mattermost bot via the registrar.
+    """Register an ephemeral Mattermost bot via the registrar; a session without a bot
+    (fully switched to NATS) answers no_bot.
 
     Requires MM_REG_SECRET and MM_REGISTER_URL / CB_MM_CHAT_URL.
-    A session suffix is appended to ``name`` (set unique=false to opt out): a live
+    A session suffix is appended to ``name`` (unique=false opts out): a live
     name cannot be registered twice. Joins every CB_MM_PROJECT_CHANNEL entry (home,
     then guest channels, RT-6.22). Returns
     session fields (name, username, user_id, url) and the join result. The bot
-    token goes to a 0600 session file so the Claude Code hooks can see it.
-    When this session already has a bot (taken over after `claude --continue`),
-    returns that one with reused=true instead of registering another. Bots of
+    token goes to a 0600 session file for the Claude Code hooks.
+    A bot this session already has (taken over after `claude --continue`) comes
+    back with reused=true, no new one. Bots of
     sessions that ended over CB_SESSION_KEEP_SEC (24 h) ago are unregistered
     first (reaped_stale_bots). Refused inside a corral sandbox (RT-6.18).
     """
@@ -2253,6 +2255,8 @@ async def attach_text(name: str, text: str, channel: str = "", to: str = "") -> 
         return _refused("attach", bad)
     try:
         if to.strip():
+            if identity.bot_less(client):  # a DM is Mattermost's (plan B gate 3), as hook_files
+                raise hookapi.Forbidden(f"to: {hookapi.NEEDS_BOT}")
             cid = await client.direct_channel_with_bot(to)  # refuses a person, as post_message does
         cid = await hookapi.upload_channel(client, cid or await client.work_channel_id())
         return _out("attach", await attach.upload(client, name, data, cid))
@@ -2771,7 +2775,7 @@ async def get_file(file_id: str) -> list[str | Image]:
         return [_out("get_file", {"refused": bad})]
     try:
         got = await files.fetch(_get_client(), file_id)
-    except Refused as exc:
+    except (Refused, NatsPortError) as exc:  # NatsPortError: the bridge's or the bus's (RT-6.23)
         return [_out("get_file", {"refused": str(exc)})]
     text = _out("get_file", got.meta)
     return [text, Image(data=got.image, format=got.image_format)] if got.image else [text]
@@ -3120,6 +3124,8 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
             item["guest"] = True  # RT-6.22: a guest channel, not the home
         if e.lobby:
             item["lobby"] = True  # RT-6.22 step 3: the lobby, not the home
+        if getattr(e, "replayed", False):
+            item["replayed"] = True  # RT-6.42 step 12: read back after an outage, late
         if e.post.to == a2a.ALL:
             item["to"] = a2a.ALL  # for every agent (RT-6.11); no word on who wrote it
         if cls in gate.AGENTS and e.post.intent == a2a.FYI:

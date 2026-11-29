@@ -307,6 +307,12 @@ class NoDebugEndpoint(ValueError):
     serves no debug records, which is no `off`. Raised by the port's debug_record."""
 
 
+class CrownNotKnown(ValueError):
+    """The bridge's 503 on a crown record (RT-6.26 step 10): it has not read the crown
+    claims yet, so it knows no holder - which is no `nobody`. Raised by the port's
+    crown_record."""
+
+
 class NoMandateEndpoint(ValueError):
     """A 404 on the registrar's mandate route that is not its own `no mandate
     set` (RT-6.26 step 8): that registrar does not serve mandates (yet), which

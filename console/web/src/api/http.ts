@@ -15,8 +15,7 @@
 // goes to the server's `/login` route (the mock never 401s).
 import type {
   AgentCard, AgentStatsRow, Ask, ConsoleApi, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
-  GroupsAnswer, Post,
-  RangeKey, Report, Scope, ThreadPage,
+  GroupsAnswer, NoticeSeen, Post, RangeKey, Report, Scope, ThreadPage,
 } from "./types"
 
 /** The wire contract: snake_case where the ADR spells it that way. Only
@@ -160,6 +159,21 @@ export function httpApi(base: string): ConsoleApi {
     },
     async notices(): Promise<TheftNotice[]> {
       return await json<TheftNotice[]>(strip, "/v1/notices")
+    },
+    async confirmNotice(id: string): Promise<NoticeSeen> {
+      // The console's one write (RT-6.34): a same-origin POST, so the server sees the
+      // page's own Origin; the key alone, the server takes the anchor from the login.
+      const path = `/v1/notices/confirm?id=${encodeURIComponent(id)}`
+      const res = await fetch(`${strip}${path}`, { method: "POST", credentials: "same-origin" })
+      if (res.status === 401) {
+        if (typeof window !== "undefined") window.location.assign("/login")
+        throw new Error("operator login required")
+      }
+      if (res.status === 503) throw new Unavailable(path)
+      if (res.status === 404) throw new Error("this notice is no longer open")
+      if (!res.ok) throw new Error(`${path}: ${res.status} ${res.statusText}`)
+      const body = await res.json() as { state?: unknown }
+      return body.state === "confirmed" ? "confirmed" : "sent"
     },
     async groups(by: GroupBy, scope: Scope): Promise<GroupsAnswer> {
       return await json(strip, `/v1/groups?by=${by}&scope=${scope}`)

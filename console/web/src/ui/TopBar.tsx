@@ -18,15 +18,18 @@ const NAV: readonly View[] = ["agents", "asks", "progress", "stats"]
 
 /** The top bar (the agreed design, 2026-11-25; #283): the Choirbus logo and
  * wordmark, which leads to the agents list, the four views Agents (the start page),
- * Asks, Progress (#326) and Stats, with the number of open asks
- * beside Asks (orange when one is the operator's), the flock stream's state
- * (one state for the whole console), the theme toggle, and the logged-in
- * operator with the logout. The console is read-only. */
-export function TopBar({ view, setView, openAsks, forMe, conn, operator, theme, onToggleTheme }: {
+ * Asks, Progress (#326) and Stats, with the number of open asks and of the warnings
+ * about the operator's own login key beside Asks (orange when one is the operator's:
+ * a warning always is, RT-6.34), the flock stream's state (one state for the whole
+ * console), the theme toggle, and the logged-in operator with the logout. The console
+ * reads; its one write is "Seen" on such a warning. */
+export function TopBar({ view, setView, openAsks, forMe, warnings = 0, conn, operator, theme, onToggleTheme }: {
   view: View
   setView: (view: View) => void
   openAsks: number
   forMe: number
+  /** Open theft notices about the operator's own login key (RT-6.34), counted with the asks. */
+  warnings?: number
   conn: ConnState
   operator: string
   theme: Theme
@@ -55,9 +58,9 @@ export function TopBar({ view, setView, openAsks, forMe, conn, operator, theme, 
                 <span className="topbar__label-bold" aria-hidden="true">{VIEW_LABEL[id]}</span>
               </span>
               {id === "asks" && (
-                <span className={"topbar__badge" + (forMe > 0 ? " topbar__badge--for-me" : "")}
-                  title={forMe > 0 ? `${openAsks} open, ${forMe} for you` : `${openAsks} open`}>
-                  {openAsks}
+                <span className={"topbar__badge" + (forMe + warnings > 0 ? " topbar__badge--for-me" : "")}
+                  title={badgeTitle(openAsks, forMe, warnings)}>
+                  {openAsks + warnings}
                 </span>
               )}
             </button>
@@ -83,6 +86,14 @@ export function TopBar({ view, setView, openAsks, forMe, conn, operator, theme, 
       </div>
     </header>
   )
+}
+
+/** What the Asks number counts: the open asks, those for the operator, and the
+ * warnings about their own login key. */
+export function badgeTitle(openAsks: number, forMe: number, warnings: number): string {
+  let title = forMe > 0 ? `${openAsks} open, ${forMe} for you` : `${openAsks} open`
+  if (warnings > 0) title += `; ${warnings} ${warnings === 1 ? "warning" : "warnings"} about your login key`
+  return title
 }
 
 /** The sun/moon button: it names the theme it switches to. */

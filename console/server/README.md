@@ -1,11 +1,12 @@
 # The console's server (ADR-015 pilot)
 
-The server of the operator console, stage 1, **reading only**: it reads
+The server of the operator console, stage 1, **reading only but for one
+write**, the owner's "Seen" on their own theft notice (RT-6.34): it reads
 the NATS homes' presence, crown claims and memberships through the
 JetStream consumers the login service makes for each logged-in operator, serves the API of
 [ADR-015 point 10](../../docs/arc42/09-architecture-decisions.md) —
 `GET /v1/fleet` as server-sent events, `/v1/me`, `/v1/asks`, `/v1/groups`, `/v1/graph`, `/v1/goals`,
-`/v1/stats`, `/v1/agent-stats` (own or trusted agents only), `/v1/notices` (the theft notices about the operator's own anchor, RT-6.34), `/v1/threads/<id>`, and `GET /metrics` in the Prometheus text
+`/v1/stats`, `/v1/agent-stats` (own or trusted agents only), `/v1/notices` (the theft notices about the operator's own anchor, RT-6.34) with `POST /v1/notices/confirm?id=<key>` (the owner's "Seen": the page's own Origin only, an open notice of the operator's own anchor, else 404 and nothing sent; published on `notice.confirm.<anchor>.<login>`, 200 once the confirmed record came back, 202 before; five a session in five seconds), `/v1/threads/<id>`, and `GET /metrics` in the Prometheus text
 format (#158, RT-6.43 step 10: behind the operator's login like the rest,
 the console's own observations and that session's agent numbers, labels
 bounded — no agent, owner or home) — and with it the built browser app.
@@ -34,10 +35,11 @@ token, bare, as the connect token; the key signs the server's nonce
 ([protocol.md, an operator's connection](../../docs/protocol.md#over-nats-an-operators-connection)).
 The login service's auth callout checks the token (the console's client,
 the operators' group) and issues the person's credential: 15 minutes,
-publish nothing, subscribe only to the login's own deliver subjects, and
-it makes the login's consumers. The server never derives the person's
-name: it subscribes to `deliver.person.<login>.presence` and `.stats` by
-their literal names (`<login>`: the login's whole public key, lower case)
+publish only the owner's "Seen" on `notice.confirm.<anchor>.<login>`
+(RT-6.34), subscribe only to the login's own deliver subjects, and it
+makes the login's consumers. The server never derives the person's
+name: it subscribes to `deliver.person.<login>.presence`, `.stats` and
+`.notices` by their literal names (`<login>`: the login's whole public key, lower case)
 and learns the name and anchor from the login's own record, which the
 service writes at each issue on `presence.person.<login>.v1`
 (`{"v":1,"name","anchor","iat","exp"}`, the anchor in its subject form)

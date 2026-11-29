@@ -151,6 +151,7 @@ type Service struct {
 	trustIndex TrustIndex           // nil: no trust index is written (RT-6.43 step 3)
 	watcher    Watcher              // nil: no theft detection (#154 step 3)
 	noticer    Noticer              // nil: no owner's notice is published (#154 step 3)
+	store      NoticeStore          // nil: no notice is kept for the console (RT-6.34)
 	nmu        sync.Mutex           // guards notices
 	notices    map[string]time.Time // notice key -> when it was published
 	persons    personHooks          // the console's path (person.go); unset: none issued
