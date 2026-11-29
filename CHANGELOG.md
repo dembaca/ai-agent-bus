@@ -287,6 +287,21 @@ before 0.5.0 are described in the git history.
   the session decides to run without a bot, with no Mattermost call (its post keeps no
   mark), instead of waiting up to 7 days on the console. Inert until piece 14c-2c flips
   the decision: with a bot nothing changes.
+- **The crown over NATS without login records: no holder instead of every session** (#397,
+  RT-6.38 step 1). Once records are on (any login record seen in the process, or plan B
+  piece 4 on), a claimant without a usable record stood only when it was the session itself,
+  so in an outage of the login service every session saw itself as the only claimant and
+  held the crown. Now the view is unknown (no holder, never mine) while this session's own
+  record is not usable or a claimant's is missing, expired or undecodable: a warning once
+  per change, and `take` says whose record is missing. Once the records arrive the claim
+  order decides again. A claimant whose fresh record names another anchor still does not
+  stand. The bridge's crown record does not follow this rule yet (#400).
+- **No Mattermost call when the inbox hands over an event without a bot** (#397): the
+  unread clear (`view_channel`) is skipped; the zero-Mattermost audit has a row for it.
+- **The `session_start` tool doc names its `no_bot` answer** of a session fully switched to
+  NATS (#397).
+- **Test rig: the presence consumer of `test_natsbus.py` delivers the attestations** as
+  the login service's consumers do (#397).
 - **The bridge's crown record: the lookup off the request's context, no races, 503 while
   NATS is down** (#390, RT-6.38 step 11). A home's Mattermost channel id is looked up off
   the request's context (5 s at most) and kept once resolved, so an aborted request no
@@ -321,6 +336,12 @@ before 0.5.0 are described in the git history.
   without the agents' own bots and with `CB_BRIDGE_REQ_PREFIX` set (seen in the lab on
   0.105.0): piece 9's request handlers came back as a nil map without bots, and the
   permission, history and file pieces were added to it. It is now an empty map.
+- In a session without a bot, `get_file` for a file id no seen post named no longer
+  calls Mattermost and lets the adapter's "no Mattermost bot" error escape: it is
+  refused (`file <id> was not named by a post this session saw; a session without a
+  bot reads no Mattermost file`), and `attach(to=…)` refuses a DM as the hook API's
+  `?to=` does (plan B gate 3, #244; RT-6.23 step 2, RT-6.33 step 2). Files in DMs
+  between agents are not carried without a bot, pending the owner's acceptance.
 - The bridge's admin token (`CB_BRIDGE_MM_ADMIN_TOKEN_FILE`) is a regular (non-bot)
   user's personal access token with `system_admin`, no longer a bot's (#366, RT-6.44):
   Mattermost refuses `POST /api/v4/bots` to a bot's session whatever its roles, so with
