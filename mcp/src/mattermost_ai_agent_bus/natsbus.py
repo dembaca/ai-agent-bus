@@ -685,7 +685,7 @@ def _int(obj: dict[str, Any], key: str) -> int:
 
 def decode_attestation(data: bytes, agent: str) -> Attestation:
     """Strict: anything that is not a well-formed v1 attestation of `agent` raises MessageError."""
-    obj = _obj(data)
+    obj = _obj(data)  # refuses any `v` but 1, as for every message
     if obj.get("agent") != agent:
         raise MessageError("attestation of another agent")
     owner = _person(obj.get("owner"), "owner")

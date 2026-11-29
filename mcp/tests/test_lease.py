@@ -955,7 +955,7 @@ def test_the_link_segment_sits_before_the_home_and_is_read_back() -> None:
     text = lease.status_text("working", "bus", ["ctx 62%", "5h 40%"], "home", version="v0.95.0", link=TAG)
     assert text == f"working · bus · ctx 62% · 5h 40% · v0.95.0 · ⇄{TAG} · ~home"
     assert lease.link_of(text) == TAG and lease.home_of(text) == "home"
-    assert usage.from_status(text)["ctx"] == 62 and release.from_status(text) == {"version": "0.95.0"}
+    assert usage.from_status(text)["ctx"] == 62 and release.from_status(text) == {"version": "0.95.0", "source": "unsigned"}
     assert lease.status_text("working", "bus", ["ctx 62%"], "home") == "working · bus · ctx 62% · ~home"
     assert lease.link_of("working · bus · ctx 62% · ~home") == ""
     assert lease.homed("working", "home", TAG) == f"working · ⇄{TAG} · ~home"
