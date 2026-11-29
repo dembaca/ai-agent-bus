@@ -496,8 +496,8 @@ What changes for everyone:
   rows, each with its own thread count and unfolding. Answering stays disabled: the
   row says "over NATS" and that it is answered in Mattermost, where the bridge copies
   the ask. The console server goes first, as for the card: one before this change drops
-  an agent's whole record once it holds an ask over NATS, so the release that ships this
-  needs a line that the console server is updated before the agents.
+  an agent's whole record once it holds an ask over NATS, so this release's line
+  "login service and console server on this release before the agents" covers it.
 
 - **A home's id without a Mattermost bot comes from the channel record: plan B gate 6,
   PR 2a** (#244, RT-6.22 step 7, RT-6.2 step 1). In a session that runs without a bot,
