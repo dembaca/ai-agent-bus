@@ -317,3 +317,19 @@ def test_the_needs_grammar_takes_cb_names(tmp_path):
 
 # --- lists of names -------------------------------------------------------------------
 
+
+# --- the session file keeps the attestation (RT-6.24) -----------------------------
+
+SHAPED = "aGVhZA.cGF5bG9hZA.c2ln"  # a compact JWS's shape, nothing signed
+
+
+def test_the_session_file_loader_takes_its_attestation(tmp_path):
+    """`mm_load_env_file` brings `MM_BOT_ATTESTATION` into a script's environment
+    (bin/mm-agent-lib.sh): the shell never mints one, it only carries it."""
+    f = tmp_path / "s.env"
+    f.write_text(f"MM_BOT_USER_ID={'m' * 26}\nMM_BOT_ATTESTATION={SHAPED}\nMM_OTHER=x\n")
+    out = subprocess.run(["bash", "-c", 'source "$1"; mm_load_env_file "$2"; '
+                          'printf "%s" "${MM_BOT_ATTESTATION:-}"',
+                          "_", str(ROOT / "bin" / "mm-agent-lib.sh"), str(f)],
+                         capture_output=True, text=True, timeout=30)
+    assert out.stdout == SHAPED

@@ -378,25 +378,25 @@ each component's pull request renames its own reads.
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
 | `MM_ACK_WAIT_SEC` | `CB_ACK_WAIT_SEC` | no | `askroute.py`, `lease.py`, `life.py`, `receipt.py` | |
-| `MM_AGENT_KIND` | `CB_AGENT_KIND` | no | `attest.py`, `client.py`, `server.py`, `stats.py`; `bin/mm-agent-register.sh` | session or autonomous |
+| `MM_AGENT_KIND` | `CB_AGENT_KIND` | no | `attest.py`, `client.py`, `server.py`, `stats.py` | session or autonomous |
 | `MM_ASK_REMIND_SEC` | `CB_ASK_REMIND_SEC` | no | `remind.py` | |
 | `MM_ASK_ROUTE` | `CB_ASK_ROUTE` | no | `askroute.py`, `server.py` | |
 | `MM_ASK_ROUTE_WAIT_MIN` | `CB_ASK_ROUTE_WAIT_MIN` | no | `askroute.py` | |
-| `MM_BOT_TOKEN` | `CB_MM_BOT_TOKEN` | yes | `client.py`, `compose.py`, `registration.py`, `sandbox.py`, `server.py`, `session_file.py`; `bin/mm-agent-channels.sh`, `bin/mm-agent-lib.sh`, `bin/mm-agent-register.sh`, `bin/mm-agent-status.sh`, `bin/mm-agent-sweep.sh`, `bin/mm-agent-unread.sh`, `bin/mm-agent-unregister.sh`, `testrig/src/bus_testrig/bus.py` | |
-| `MATTERMOST_TOKEN` | `CB_MM_BOT_TOKEN` | yes | `client.py`, `server.py`, `session_file.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-register.sh`, `bin/mm-agent-status.sh`, `bin/mm-agent-sweep.sh`, `bin/mm-agent-unread.sh`, `bin/mm-agent-unregister.sh` | alias of `MM_BOT_TOKEN` today; dropped with the fallbacks |
-| `MM_BOT_USER_ID` | `CB_MM_BOT_USER_ID` | yes | `client.py`, `hookapi.py`, `lease.py`, `nats_port.py`, `owners.py`, `server.py`, `session_file.py`, `stats.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-listen.sh`, `bin/mm-agent-register.sh`, `bin/mm-agent-status.sh`, `bin/mm-agent-statusline.sh`, `bin/mm-agent-sweep.sh` | |
-| `MM_BOT_USERNAME` | `CB_MM_BOT_USERNAME` | yes | `client.py`, `nats_port.py`, `session_file.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-listen.sh`, `bin/mm-agent-register.sh`, `bin/mm-agent-statusline.sh`, `bin/mm-agent-sweep.sh` | |
+| `MM_BOT_TOKEN` | `CB_MM_BOT_TOKEN` | yes | `client.py`, `compose.py`, `registration.py`, `sandbox.py`, `server.py`, `session_file.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-status.sh`, `bin/mm-agent-sweep.sh`, `bin/mm-agent-unread.sh`, `bin/mm-agent-unregister.sh`, `testrig/src/bus_testrig/bus.py` | |
+| `MATTERMOST_TOKEN` | `CB_MM_BOT_TOKEN` | yes | `client.py`, `server.py`, `session_file.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-status.sh`, `bin/mm-agent-sweep.sh`, `bin/mm-agent-unread.sh`, `bin/mm-agent-unregister.sh` | alias of `MM_BOT_TOKEN` today; dropped with the fallbacks |
+| `MM_BOT_USER_ID` | `CB_MM_BOT_USER_ID` | yes | `client.py`, `hookapi.py`, `lease.py`, `nats_port.py`, `owners.py`, `server.py`, `session_file.py`, `stats.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-listen.sh`, `bin/mm-agent-status.sh`, `bin/mm-agent-statusline.sh`, `bin/mm-agent-sweep.sh` | |
+| `MM_BOT_USERNAME` | `CB_MM_BOT_USERNAME` | yes | `client.py`, `nats_port.py`, `session_file.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-listen.sh`, `bin/mm-agent-statusline.sh`, `bin/mm-agent-sweep.sh` | |
 | `MM_BRIDGE_BOT` | `CB_MM_BRIDGE_BOT` | yes | `compose.py`, `lease.py`, `nats_port.py` | the bridge's Mattermost bot account |
-| `MM_BUS_ENDPOINT` | `CB_BUS_ENDPOINT` | no | `hookapi.py`, `sandbox.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-register.sh` | internal: the hook API, set by the host hook |
+| `MM_BUS_ENDPOINT` | `CB_BUS_ENDPOINT` | no | `hookapi.py`, `sandbox.py`; `bin/mm-agent-lib.sh` | internal: the hook API, set by the host hook |
 | `MM_BUS_KEPT_SID` | `CB_BUS_KEPT_SID` | no |  | internal |
 | `MM_BUS_KEY` | `CB_BUS_KEY` | no | `hookapi.py`; `bin/mm-agent-lib.sh` | internal |
-| `MM_BUS_MCP_ENDPOINT` | `CB_BUS_MCP_ENDPOINT` | no | `sandbox.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-register.sh`, `bin/mm-agent-statusline.sh` | internal |
+| `MM_BUS_MCP_ENDPOINT` | `CB_BUS_MCP_ENDPOINT` | no | `sandbox.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-statusline.sh` | internal |
 | `MM_BUS_UNAVAILABLE` | `CB_BUS_UNAVAILABLE` | no | `sandbox.py` (the guard, RT-6.18 step 15); | internal |
-| `MM_CHANNEL` | `CB_MM_CHANNEL` | yes | `client.py`, `compose.py`, `homes.py`, `port.py`, `server.py`, `session_file.py`, `websocket_inbox.py`; `bin/mm-agent-channels.sh`, `bin/mm-agent-lib.sh`, `bin/mm-agent-poll.sh`, `bin/mm-agent-post.sh`, `testrig/src/bus_testrig/bus.py` | the lobby's channel name |
-| `MM_CHANNEL_ID` | `CB_MM_CHANNEL_ID` | yes | `client.py`, `homes.py`; `bin/mm-agent-channels.sh`, `bin/mm-agent-lib.sh` | |
+| `MM_CHANNEL` | `CB_MM_CHANNEL` | yes | `client.py`, `compose.py`, `homes.py`, `port.py`, `server.py`, `session_file.py`, `websocket_inbox.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-poll.sh`, `bin/mm-agent-post.sh`, `testrig/src/bus_testrig/bus.py` | the lobby's channel name |
+| `MM_CHANNEL_ID` | `CB_MM_CHANNEL_ID` | yes | `client.py`, `homes.py`; `bin/mm-agent-lib.sh` | |
 | `MM_CHANNEL_PUSH` | `CB_CHANNEL_PUSH` | no | `channel.py`, `server.py`; `bin/mm-agent-lib.sh`, `testrig/src/bus_testrig/bus.py` | Claude Code's channel mode, not a Mattermost channel |
-| `MM_CHAT_URL` | `CB_MM_CHAT_URL` | yes | `client.py`, `compose.py`, `release.py`, `server.py`, `session_file.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-register.sh`, `bin/mm-agent-registrar-keys.sh`, `bin/mm-agent-status.sh`, `bin/mm-agent-unread.sh`, `testrig/src/bus_testrig/bus.py` | |
-| `MATTERMOST_URL` | `CB_MM_CHAT_URL` | yes | `client.py`, `session_file.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-register.sh`, `bin/mm-agent-status.sh`, `bin/mm-agent-unread.sh` | alias of `MM_CHAT_URL` today; dropped with the fallbacks |
+| `MM_CHAT_URL` | `CB_MM_CHAT_URL` | yes | `client.py`, `compose.py`, `release.py`, `server.py`, `session_file.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-status.sh`, `bin/mm-agent-unread.sh`, `testrig/src/bus_testrig/bus.py` | |
+| `MATTERMOST_URL` | `CB_MM_CHAT_URL` | yes | `client.py`, `session_file.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-status.sh`, `bin/mm-agent-unread.sh` | alias of `MM_CHAT_URL` today; dropped with the fallbacks |
 | `MM_CROWN_BEAT_SEC` | `CB_CROWN_BEAT_SEC` | no | `lease.py` | |
 | `MM_CROWN_LEASE_SEC` | `CB_CROWN_LEASE_SEC` | no | `lease.py`, `life.py` | |
 | `MM_HEARTBEAT_SEC` | `CB_HEARTBEAT_SEC` | no | `lease.py` | |
@@ -413,15 +413,15 @@ each component's pull request renames its own reads.
 | `MM_NATS_URL` | `CB_NATS_URL` | no | `compose.py` | |
 | `MM_OWNER` | `CB_OWNER` | no | `attest.py`, `client.py`, `compose.py`, `owners.py`, `permission.py`; `bin/mm-agent-lib.sh` | human names; the NATS side reads them too |
 | `MM_OWNER_USER_ID` | `CB_MM_OWNER_USER_ID` | yes | `client.py`, `owners.py`, `permission.py` | a Mattermost user id |
-| `MM_PROJECT_CHANNEL` | `CB_MM_PROJECT_CHANNEL` | yes | `client.py`, `config.py`, `port.py`, `server.py`, `session_file.py`; `bin/mm-agent-channels.sh`, `bin/mm-agent-lib.sh`, `bin/mm-agent-poll.sh`, `bin/mm-agent-post.sh` | |
-| `MM_PROJECT_CHANNEL_ID` | `CB_MM_PROJECT_CHANNEL_ID` | yes | `client.py`, `homes.py`, `hookapi.py`; `bin/mm-agent-channels.sh`, `bin/mm-agent-lib.sh` | |
+| `MM_PROJECT_CHANNEL` | `CB_MM_PROJECT_CHANNEL` | yes | `client.py`, `config.py`, `port.py`, `server.py`, `session_file.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-poll.sh`, `bin/mm-agent-post.sh` | |
+| `MM_PROJECT_CHANNEL_ID` | `CB_MM_PROJECT_CHANNEL_ID` | yes | `client.py`, `homes.py`, `hookapi.py`; `bin/mm-agent-lib.sh` | |
 | `MM_PROPS_PREFIX` | `CB_PROPS_PREFIX` | no | `a2a.py`, `compose.py`, `nats_port.py`, `natsbus.py`, `server.py`; `services/bridge/internal/config/config.go`, `services/bridge/internal/message/message.go`, `services/bridge/internal/mirror/mirror.go`, `services/bridge/internal/reader/reader.go` | one setting of the whole bus: the NATS messages carry the same keys |
 | `MM_REMIND_MAX_SEC` | `CB_REMIND_MAX_SEC` | no | `remind.py`, `stall.py` | |
 | `MM_RESPONSIBLE_HUMAN` | `CB_RESPONSIBLE_HUMAN` | no | `attest.py`, `login.py`, `owners.py`, `profile.py`, `server.py`; `bin/mm-agent-lib.sh` | |
 | `MM_SESSION_KEEP_SEC` | `CB_SESSION_KEEP_SEC` | no | `client.py`, `server.py`, `session_file.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-sweep.sh` | |
 | `MM_STALL_SEC` | `CB_STALL_SEC` | no | `stall.py` | |
 | `MM_STATS_CHANNEL` | `CB_MM_STATS_CHANNEL` | yes | `server.py`, `stats.py`; `bin/mm-agent-lib.sh`; `services/auth` (`internal/app/callout.go`) | the Mattermost channel; over NATS the login service's stats prefix counts; the login service's STATS import reads this channel (RT-6.45) |
-| `MM_TEAM` | `CB_MM_TEAM` | yes | `client.py`, `session_file.py`; `bin/mm-agent-channels.sh`, `bin/mm-agent-lib.sh`, `bin/mm-agent-poll.sh`, `testrig/src/bus_testrig/bus.py` | |
+| `MM_TEAM` | `CB_MM_TEAM` | yes | `client.py`, `session_file.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-poll.sh`, `testrig/src/bus_testrig/bus.py` | |
 | `MM_TRUSTED_HUMAN_USER_IDS` | `CB_MM_TRUSTED_HUMAN_USER_IDS` | yes | `client.py`, `owners.py`, `permission.py`; | Mattermost user ids |
 | `MM_TRUSTED_HUMANS` | `CB_TRUSTED_HUMANS` | no | `attest.py`, `client.py`, `compose.py`, `login.py`, `natsbus.py`, `owners.py`, `permission.py`, `profile.py`, `server.py`; `bin/mm-agent-lib.sh`, `services/auth/internal/callout/service.go`, `services/auth/internal/directory/directory.go` | human names; the NATS side reads them too |
 | `MM_TYPING_SEC` | `CB_MM_TYPING_SEC` | yes | `server.py` | Mattermost's typing indicator |
@@ -436,7 +436,7 @@ each component's pull request renames its own reads.
 `MM_CHANNEL` (the lobby) and `MM_PROJECT_CHANNEL` (the home and the guest
 channels) name homes, and so does `BRIDGE_HOMES`. The first two are settings
 of the Mattermost adapter: `client.py` reads them together with `MM_TEAM`,
-and the host hook (`bin/mm-agent-channels.sh`) resolves them in that
+and the MCP server resolves them in that
 Mattermost team to the channel ids `MM_CHANNEL_ID` and
 `MM_PROJECT_CHANNEL_ID`. A session that runs over NATS still gets its home
 and lobby from that adapter: `compose.py` wraps the Mattermost adapter in the
@@ -467,7 +467,7 @@ piece 14d step 4a).
 | `MM_LISTEN_POLL_SEC` | `CB_LISTEN_POLL_SEC` | no | `bin/mm-agent-listen.sh` | |
 | `MM_RELEASE_SIGNERS` | `CB_RELEASE_SIGNERS` | no | `release.py`; `bin/mm-agent-lib.sh` | |
 | `MM_RELEASE_URL` | `CB_RELEASE_URL` | no | `release.py`; `bin/mm-agent-lib.sh` | |
-| `MM_TEAM_ID` | `CB_MM_TEAM_ID` | yes | `bin/mm-agent-channels.sh`, `bin/mm-agent-lib.sh`, `bin/mm-agent-sweep.sh`, `bin/mm-agent-unread.sh` | |
+| `MM_TEAM_ID` | `CB_MM_TEAM_ID` | yes | `bin/mm-agent-lib.sh`, `bin/mm-agent-sweep.sh`, `bin/mm-agent-unread.sh` | |
 
 #### Keys in the session files (18)
 
@@ -724,16 +724,16 @@ with it. They need no fallback, no refusal and no new spelling in the
 
 | Old name | Where it appears | Why it goes with the registrar |
 |---|---|---|
-| `MM_REG_SECRET` | `attest.py`, `client.py`, `profile.py`, `registration.py`, `server.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-register.sh`, `bin/mm-agent-sweep.sh`, `bin/mm-agent-unregister.sh`, `opencode/plugin/mattermost-agent-bus.ts`, `pi/mattermost-agent-bus.ts` | the enrollment secret a bot is registered with |
+| `MM_REG_SECRET` | `attest.py`, `client.py`, `profile.py`, `registration.py`, `server.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-sweep.sh`, `bin/mm-agent-unregister.sh`, `opencode/plugin/mattermost-agent-bus.ts`, `pi/mattermost-agent-bus.ts` | the enrollment secret a bot is registered with |
 | `MM_REG_SECRET_GOPASS` | `pi/mattermost-agent-bus.ts` | where the secret is read from |
 | `MM_REG_SECRET_CMD` | `pi/mattermost-agent-bus.ts` | the same, as a command (pi only) |
-| `MM_REG_SECRET_FD` | `bin/mm-agent-lib.sh`, `bin/mm-agent-register.sh` | hands the secret to a helper on a file descriptor |
+| `MM_REG_SECRET_FD` | `bin/mm-agent-lib.sh` | hands the secret to a helper on a file descriptor |
 | `MM_REGISTER` | `bin/mm-agent-lib.sh` | `always` registers a bot in every session |
-| `MM_REGISTER_URL` | `client.py`, `compose.py`, `release.py`, `server.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-register.sh`, `bin/mm-agent-registrar-keys.sh` | the registrar's URL; it also serves the release record |
-| `MM_REG_BOT_NAME` | `client.py`, `server.py`, `session_file.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-register.sh`, `bin/mm-agent-sweep.sh`, `bin/mm-agent-unregister.sh` | the registrar's short name of the bot; names the session file and unregisters the bot |
-| `MM_AGENT_PREFIX` | `client.py`, `session_file.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-register.sh`, `bin/mm-agent-sweep.sh` | the username prefix of the registrar's bots, set from its answer (`client.py`); the bridge's bots have their own, `BRIDGE_BOT_PREFIX` |
-| `MM_BOT_ATTESTATION` | `attest.py`, `session_file.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-register.sh` | the registrar's signed record of the bot |
-| `MM_REGISTRAR_KEYS` | `askroute.py`, `attest.py`, `client.py`, `debug.py`, `mandate.py`, `owners.py`, `release.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-registrar-keys.sh` (prints an `export` line of it) | the pinned registrar keys; they also check the registrar's release record |
+| `MM_REGISTER_URL` | `client.py`, `compose.py`, `release.py`, `server.py`; `bin/mm-agent-lib.sh` | the registrar's URL; it also serves the release record |
+| `MM_REG_BOT_NAME` | `client.py`, `server.py`, `session_file.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-sweep.sh`, `bin/mm-agent-unregister.sh` | the registrar's short name of the bot; names the session file and unregisters the bot |
+| `MM_AGENT_PREFIX` | `client.py`, `session_file.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-sweep.sh` | the username prefix of the registrar's bots, set from its answer (`client.py`); the bridge's bots have their own, `BRIDGE_BOT_PREFIX` |
+| `MM_BOT_ATTESTATION` | `attest.py`, `session_file.py`; `bin/mm-agent-lib.sh` | the registrar's signed record of the bot |
+| `MM_REGISTRAR_KEYS` | `askroute.py`, `attest.py`, `client.py`, `debug.py`, `mandate.py`, `owners.py`, `release.py`; `bin/mm-agent-lib.sh` (prints an `export` line of it) | the pinned registrar keys; they also check the registrar's release record |
 
 `MM_REGISTRAR_KEYS` pins more than the registrar's bots: it also checks the
 release record the registrar serves (the update notice and its `Needs:` and
