@@ -177,6 +177,27 @@ as without an attestation (RT-6.24 step 5): its bot description's `for @`, check
 its native owner where that is readable. A setting with some valid entries keeps them and
 warns how many entries were left out. Fix the setting before the day.
 
+**On the day: the bus starts after the MCP handshake** (#422). A session's NATS bus now
+starts only once its client named itself (`initialize`), sent `notifications/initialized`
+and answered the roots request: up to 15 s after the MCP server starts
+(`server.SETTLE_SEC`), and up to 6 s more while a predecessor of the same session id still
+does its exit work and holds the lock beside the nonce file (a reconnect or a quick
+`--resume`, `session_file.NONCE_LOCK_WAIT_SEC`). Until then `bus_info` of a session without
+a bot answers `on_bus: false` with the reason `bot token required (outside a corral sandbox:
+session_start or CB_MM_BOT_TOKEN)`, and a post, reply or `announce` is refused, not queued:
+`the NATS home <home> is not up yet (waiting for the login); nothing is sent over Mattermost
+instead`; try again in a few seconds. A client that sends no roots within the 15 s gets a
+part of the name of its own, kept nowhere (the log says `the client did not finish its
+handshake in 15 s`), so a new NATS name on every restart; so does a session without a
+harness session id whose workspace is `/` or the home directory, unless `CB_WORKSPACE` names
+it (the OpenCode and pi plugins set it). An accepted corner: a session without a harness
+session id, keyed on its workspace, does not wait for its predecessor. Restarted while the
+old server still does its exit work (its BYE and last STATS, up to about 5 s), it finds the
+workspace's lock held, comes back under a new NATS name, and `bus_info` warns `another MCP
+server without a bot runs in this workspace`; it takes none of the old name's state over, so
+mentions of the old name and replies in its threads no longer wake it. Wait a few seconds
+before restarting such a session.
+
 What changes for everyone:
 
 - In a home with plan B pieces 4 and 5 on, only the signed mandate record counts: a
