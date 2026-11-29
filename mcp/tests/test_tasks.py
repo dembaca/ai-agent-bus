@@ -504,7 +504,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # Recomputed in the merge of the flip (plan B piece 14c-2c): its get_me docstring (the NATS name
 # without a bot) on top of this branch's instructions without the host process; recomputed
 # again in #407's merge of cutover/plan-b: the old setting names refused (#169) on top.
-_MODEL_TEXT_SHA256 = "5b9a1a585fb98c8ef26b09bf93f35b0bb207ddd46fd4797fcf8dadc97c566f57"
+_MODEL_TEXT_SHA256 = "08f1fb37e9914919b01ac82b2c30176b85a5e4b5105cb02798d6030fe050c503"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
