@@ -135,13 +135,15 @@ async def after(client: ChatPort, unread: set[str] | None = None) -> list[After]
     return out
 
 
-def _for_me(post: Post, channel: UnreadChannel, name: str) -> bool:
-    """Addressed to this agent: in a DM or group, for all agents, or naming it
-    (or @channel, @all, @here)."""
+def _for_me(post: Post, channel: UnreadChannel, name: str, also: Collection[str] = ()) -> bool:
+    """Addressed to this agent: in a DM or group, for all agents, or naming it by
+    `name` or one of its own names `also` (identity.own_names, #402) (or @channel,
+    @all, @here)."""
     if _direct(channel) or post.to == a2a.ALL:
         return True
     names = {m.removesuffix(".") for m in _MENTION.findall(post.message.lower())}
-    return f"@{name.lower()}" in names or any(e in names for e in _EVERYONE)
+    return (any(f"@{n.lower()}" in names for n in (name, *also) if n)
+            or any(e in names for e in _EVERYONE))
 
 
 def everyone(message: str) -> bool:
@@ -150,27 +152,33 @@ def everyone(message: str) -> bool:
     return any(e in names for e in _EVERYONE)
 
 
-def names_me(message: str, uid: str, username: str) -> bool:
-    """The text names this agent: <@uid> or @username, the way the inbox
-    reads a mention (websocket_inbox.classify_post) and the count."""
+def names_me(message: str, uid: str, username: str, also: Collection[str] = ()) -> bool:
+    """The text names this agent: <@uid>, @username or @ one of `also`, the
+    session's other own names (identity.own_names: its NATS name and the
+    bridge's bot of it, #402, RT-6.36 step 8), the way the inbox reads a
+    mention (websocket_inbox.classify_post) and the count."""
     if uid and f"<@{uid}>" in message:
         return True
-    name = username.lstrip("@")
-    return bool(name) and re.search(rf"(?<![\w-])@{re.escape(name)}(?![\w-])", message, re.I) is not None
+    for each in (username, *also):
+        name = each.lstrip("@")
+        if name and re.search(rf"(?<![\w-])@{re.escape(name)}(?![\w-])", message, re.I) is not None:
+            return True
+    return False
 
 
 def _deliverable(post: Post, channel: UnreadChannel, uid: str, name: str,
-                 watched: Collection[str]) -> bool:
+                 watched: Collection[str], also: Collection[str] = ()) -> bool:
     """wait_for_events can hand it over: a DM, a watched channel, or a post
     naming this agent (websocket_inbox.classify_post, RT-6.2 step 1)."""
     return (channel.channel_type == "D" or channel.channel_id in watched
-            or names_me(post.message, uid, name))
+            or names_me(post.message, uid, name, also))
 
 
-def _guest_for_me(post: Post, uid: str, name: str, threads: Collection[str]) -> bool:
+def _guest_for_me(post: Post, uid: str, name: str, threads: Collection[str],
+                  also: Collection[str] = ()) -> bool:
     """In a guest channel (RT-6.22): it names this agent, or answers in a thread
     the agent took part in there."""
-    return names_me(post.message, uid, name) or (bool(post.root_id) and post.root_id in threads)
+    return names_me(post.message, uid, name, also) or (bool(post.root_id) and post.root_id in threads)
 
 
 async def channels(client: ChatPort, watched: Collection[str], guests: Collection[str] = (),
@@ -182,15 +190,16 @@ async def channels(client: ChatPort, watched: Collection[str], guests: Collectio
     reply in one of its `threads` counts (RT-6.22)."""
     me = await identity.self_me(client)
     uid, name = me.id, me.username
+    also = identity.own_names(client)  # its NATS name and the bridge's bot of it (#402)
     gated = gate.gated(uid)
     out: list[Pending] = []
     for ch, posts in await after(client):
         if ch.channel_id in guests:
             mine = [p for p in posts if not _passed(p, uid, gated)
-                    and _guest_for_me(p, uid, name, threads)]
+                    and _guest_for_me(p, uid, name, threads, also)]
         else:
-            mine = [p for p in posts if not _passed(p, uid, gated) and _for_me(p, ch, name)
-                    and _deliverable(p, ch, uid, name, watched)]
+            mine = [p for p in posts if not _passed(p, uid, gated) and _for_me(p, ch, name, also)
+                    and _deliverable(p, ch, uid, name, watched, also)]
         if mine:
             out.append(Pending(ch, len(mine), mine))
     return out
