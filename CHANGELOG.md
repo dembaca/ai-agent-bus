@@ -7,6 +7,10 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **A reaction event names the post's channel** (#429 point 4). A `reaction_added` that
+  carries no channel (Mattermost leaves it out for some) made the event's `post` say
+  `channel: ""`; the inbox now reads the post's own channel, so an answer says where it was
+  given. A post no read knows keeps no channel, as before.
 - **A plain error is no longer hidden because a post id looks like a credential** (#429
   point 2). The cause line of a crashing tool hid itself whenever a run of 20+ characters
   matched, and a Mattermost id or a NATS name does: `get_thread` on a thread it cannot read
