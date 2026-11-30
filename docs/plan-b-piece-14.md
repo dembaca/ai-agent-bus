@@ -227,13 +227,17 @@ memory only, so a restarted session takes whatever the bridge serves.
   writable keystore in the sandbox's home): the login, the crown's election and
   hand-over without a bot, an ask with its answer, a person's history, a file, the
   bridge's copies, the console's views, and a restart that takes over its state.
+  Before it, under corral, each smoke-test host removes corral's exec entries
+  (`preStart`, `postEnd`): since step 4a the head runs without the host hooks, and a
+  session whose host keeps them fails (`adapters/corral.md`).
 - **(e) The release cut.** First the registrar's release record frozen at the current
   version, so no old host copy's self-update (`--auto`) installs the cutover
   release; then the integration branch merged into main; the owner signs and pushes
   the tag.
 - **(f) The owner switches all agents** to the cutover release within an hour, with
   `CB_*` setting names only, since the old `MM_*` names go with that release
-  (section 4), and removes corral's exec entries (`preStart`, `postEnd`) on each host.
+  (section 4), and removes corral's exec entries (`preStart`, `postEnd`) on each host
+  not done at step (d).
 - **(g) The registrar keeps running one day as the way back:** an older release
   still registers. 14d deletes nothing on the hosts (`releases/`, the pinned signers
   and `MM_REG_SECRET` stay), so a host goes back with the plugin version before and,
@@ -241,7 +245,10 @@ memory only, so a restarted session takes whatever the bridge serves.
 - **(h) Then the shutdown (phase 6):** the registrar off, and the registration code
   removed from the MCP server in the shutdown release (what stays until the shutdown,
   the cutover above); the registration secret goes two weeks after it (sections 1
-  and 2).
+  and 2). Once the registrar is off, its key leaves `MM_REGISTRAR_KEYS` on every
+  host: every pinned key verifies every record type, so a retired key would still
+  sign valid owner claims, mandates and crown records. The bridge's key, pinned
+  before (0.104.0), stays.
 
 With all switches off, the releases before the cutover change nothing for anyone: the
 decision (14a) skips registration only when every switch is on, and until the flip
@@ -263,7 +270,7 @@ the `CB_` names go into the entry's text.
 |---|---|---|---|
 | 0.105.0 (#338) | pieces 1 to 13, 14a, 14b, 14c-1 and its follow-up 14c-1b, every switch off | as its other content asks; with the switches off nothing changes | none for piece 14 |
 | After 0.105.0, in 0.106.0 at the latest | 14c-2a, 14c-2b and 14c-3, inert; the first step of the host side's removal (the MCP entry point); the rest of gates 1 to 9 | as their content asks; with the switches off nothing changes | none for piece 14 |
-| Cutover release, 0.106.0 | the flip (14c-2c) and the removal of the host side (14d), merged from `cutover/plan-b`; the old `MM_*` setting names (the fallbacks to `CB_*`, #169) go with it, the owner's decision of 2026-11-28 17:03 (ask `6srsrf7unjf6ixk4i8616w9fzo`) | minor, `### Breaking`: no bot in a fully switched home, corral's hooks and the host copy are gone, an old name alone refuses the start | `Needs: every channel on nats with every piece on, bridge and login service at 0.105.0 or newer, new names set.` |
+| Cutover release, 0.106.0 | the flip (14c-2c) and the removal of the host side (14d), merged from `cutover/plan-b`; the old `MM_*` setting names (the fallbacks to `CB_*`, #169) go with it, the owner's decision of 2026-11-28 17:03 (ask `6srsrf7unjf6ixk4i8616w9fzo`) | minor, `### Breaking`: no bot in a fully switched home, corral's hooks and the host copy are gone, an old name alone refuses the start | `Needs: every channel on nats with every piece on, bridge and login service on this release, new names set.` (the first of its `Needs:` lines; the others in its CHANGELOG entry) |
 | Shutdown release, e.g. 0.107.0, after the registrar's day | registration code and registrar names out of the MCP server and the harness plugins | minor, `### Breaking` | `Needs: registrar off, secret kept two weeks, then deleted.` |
 
 **What the hosts do.**
@@ -274,9 +281,11 @@ the `CB_` names go into the entry's text.
   the sandbox's home (RT-6.34 step 8), so no new login. The host copy (`releases/`),
   the host state's `hosted/` directories, the pinned signers and `MM_REG_SECRET`
   stay for the registrar's day; they go after the shutdown. The way back on that
-  day: the plugin version before, the signed host copy installed again
-  (`mm-agent-host-install.sh --release`) with corral's hooks; the state
-  keyed by the bot id is still there.
+  day: the plugin version before, the signed host copy installed again by 0.105.0's
+  own installer (`mm-agent-host-install.sh --release v0.105.0`, run from a
+  0.105.0 checkout or the host copy, since step 4b deletes it from the cutover
+  release), and corral's `preStart`/`postEnd` entries added back; the state keyed by
+  the bot id is still there.
 - **Without corral (Claude Code on a lab host, Cursor, OpenCode, Codex, pi):** they
   take the cutover release through the marketplace; the MCP server decides whether
   to register (14a) itself after its login, which it already holds (decision 10,
@@ -383,8 +392,8 @@ n1:ai-agent-bus-dev:890 in `~ai-agent-bus-dev`):
 - **State moved by key:** a missed file in 14c loses a thread the agent is in, or a
   watermark, so messages come again; the copy leaves the source for the way back.
 - **The way back after the cutover release** lasts the registrar's one day: the plugin
-  version before on every host, under corral the older signed tag installed again with
-  corral's hooks; it is slower than a switch, and after the shutdown it needs the
+  version before on every host, under corral the older signed tag installed again by
+  0.105.0's own installer and corral's `preStart`/`postEnd` entries added back; it is slower than a switch, and after the shutdown it needs the
   registrar on again.
 
 **Tests.**
