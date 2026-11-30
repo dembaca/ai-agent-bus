@@ -7,6 +7,12 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **A plain error is no longer hidden because a post id looks like a credential** (#429
+  point 2). The cause line of a crashing tool hid itself whenever a run of 20+ characters
+  matched, and a Mattermost id or a NATS name does: `get_thread` on a thread it cannot read
+  answered `NotFound (details hidden: the message may carry a credential)`. The bus's own ids
+  — a 26-character lower-case run, `nats-…`, `n1:<channel>:<n>` — are now shown with the
+  message; a named secret, a userinfo URL and every other long run still hide it.
 - **A reply without a `channel_id` goes into the root's own channel** (#429 point 7). A reply
   into a guest channel's or the lobby's thread, posted without `channel_id`, was refused as
   "a post of ~<guest>, not of ~<home>" although the tool promises the root's channel and

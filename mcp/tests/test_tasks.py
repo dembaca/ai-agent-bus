@@ -776,6 +776,21 @@ def test_a_cause_that_may_hold_a_credential_names_the_type_only():
         assert "details hidden" not in srv._cause_text(RuntimeError(text)), text
 
 
+def test_an_id_in_a_cause_is_no_credential():
+    """#429 point 2: a plain NotFound was hidden because the post id in it matched the
+    long-run guard. The bus's own ids are shown with their message; a key-like run is not."""
+    from mattermost_ai_agent_bus import server as srv
+
+    for text in ("NotFound: post 9qftuuwr6tdm5gzfjjx3x1wu6r",
+                 "NotFound: n1:ai-agent-bus-dev:4144",
+                 "the agent nats-zaw46q5xueykrszja7mp3tu47 is gone"):
+        got = srv._cause_text(RuntimeError(text))
+        assert "details hidden" not in got and text in got, got
+    # a run that only looks like an id stays hidden, and so does a named secret
+    for text in ("abcdefghijklmnopqrstuvwx", "A1b2C3d4" * 4, "a" * 33, "token=abcdefgh"):
+        assert "details hidden" in srv._cause_text(RuntimeError(text)), text
+
+
 def test_a_http_status_error_names_the_status_and_hides_the_query_and_body(monkeypatch):
     """RT-6.11 step 1, #263: the parts of an httpx error that are never a credential stay
     readable - the status, the method, the URL's scheme, host and path - so a 403 from the
