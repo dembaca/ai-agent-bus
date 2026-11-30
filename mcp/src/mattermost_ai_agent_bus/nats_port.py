@@ -1712,16 +1712,7 @@ class NatsPort:
             return True
         sender = self._sender_of(home, seq)
         if sender is not None:
-            if await self._agent_bot(user_id, home, {sender}):
-                return True
-            # #429 point 5: a session without a bot cannot read the mirroring bot's account, so
-            # it cannot say which bot a copy's author is. A copy of its *own* post is no loss to
-            # drop (the post is its own, and only the bridge writes the prop); a person's event
-            # carries no 26-character account id here, so it stays.
-            bus2 = self._live()
-            if bus2 is not None and sender == bus2.name and identity.bot_less(self) \
-                    and not is_person(user_id):
-                return True
+            return await self._agent_bot(user_id, home, {sender})
         bus = self._live()
         name = bus.name if bus is not None else ""
         if not name or seq in self._posts.get(home, {}):

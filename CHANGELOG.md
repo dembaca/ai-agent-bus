@@ -18,6 +18,10 @@ before 0.5.0 are described in the git history.
 - **A session no longer gets its own post back as a new one** (#429 point 5). With agent
   bots on (RT-6.44) the bridge mirrors a session's own NATS post under its own bot, and that
   copy was not recognised as a copy, so e.g. an ask came back as a `watched_channel` event.
+  A caller's props may no longer claim a key the bridge sets on its copies (`nats_id`,
+  `nats_root`, `shown_as`, the ask keys, `a2a_kind`): a forged one would make a session take
+  another agent's post for a copy of its own. The echo in a session *without* a bot stays
+  (it cannot read the mirroring bot's account at all) — cosmetic, and an open item on #429.
   A session without a bot cannot read that bot's account at all; the copy of its *own* post
   is dropped anyway (nothing of its own is lost), and a copy of anyone else's is not.
   The session's own bot now counts as the author of its own post's copy.

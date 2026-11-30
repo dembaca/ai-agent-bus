@@ -547,7 +547,7 @@ _RUN = re.compile(r"[A-Za-z0-9+/=_-]{20,}")
 _NATS_NAME = re.compile(r"nats-[a-z0-9]{24,26}")
 _MM_ID = re.compile(r"[a-z0-9]{26}")
 # A run after one of these is an id the message names (`post 9qftu…`), not a bare token.
-_ID_WORDS = ("post", "channel", "user", "thread", "root", "bot", "team", "account")
+_ID_WORDS = ("post", "channel", "user", "thread", "root")
 
 
 def _id_named(text: str, start: int) -> bool:
