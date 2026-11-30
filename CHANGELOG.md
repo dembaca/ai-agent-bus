@@ -7,6 +7,9 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **`bus_info` of a session without a bot says `crown`** (#429 point 6). The runbook's "Crown
+  election" row reads `bus_info.crown`, and a bot-less session answered without the field; it
+  now says `~<home>` while it holds the crown under its NATS name, else `false`.
 - **A session no longer gets its own post back as a new one** (#429 point 5). With agent
   bots on (RT-6.44) the bridge mirrors a session's own NATS post under its own bot, and that
   copy was not recognised as a copy, so e.g. an ask came back as a `watched_channel` event.

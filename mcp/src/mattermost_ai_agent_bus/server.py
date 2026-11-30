@@ -1212,7 +1212,7 @@ async def session_end(name: str = "") -> str:
     return _out("session_end", {"ok": True, "ended": ended})
 
 
-def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
+async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
     """bus_info without a Mattermost bot (RT-6.18 step 13): why (nobot.status); decided so
     (identity.bot_less, plan B piece 14c-2b) also the NATS name the session is known by, why its
     state is not keyed by that name (session_file.latch_refused) and why its heartbeat does not
@@ -1226,11 +1226,21 @@ def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
         **_joined_warning(sandbox.old_host_warning(), attest.keys_warning()),
     }
     if identity.bot_less(client):
-        out["nats_name"] = identity.nats_name(client) or None  # None: the NATS bus is not up yet
+        name = identity.nats_name(client) or None  # None: the NATS bus is not up yet
+        out["nats_name"] = name
         if refused := session_file.latch_refused():
             out["state_key_refused"] = refused
         if off := lease.beat_off():
             out["heartbeat_off"] = off
+        # #429 point 6: the runbook's "Crown election" row reads bus_info.crown, and a
+        # session without a bot holds its crown under its NATS name (RT-6.38 step 10).
+        held = False
+        if name:
+            try:
+                held = await lease.crown_here(client, name)
+            except Exception as exc:  # noqa: BLE001 — a diagnostic, never a failure
+                log.info("bus_info: the crown was not read (%s)", exc)
+        out["crown"] = f"~{client.work_channel_name}" if held else False
     return out
 
 
@@ -1251,12 +1261,12 @@ async def bus_info() -> str:
     try:
         client = _get_client()
         if identity.bot_less(client):  # no users/me without a bot (plan B piece 14c-2b)
-            return _out("bus_info", _no_bot_info(client, nobot.status()))
+            return _out("bus_info", await _no_bot_info(client, nobot.status()))
         me = await client.get_me()
     except RuntimeError as exc:
         # Plan B piece 14a: on the bus over NATS alone (RT-6.18 step 13), decided so (nobot.status).
         if client is not None and (no_bot := nobot.status()):
-            return _out("bus_info", _no_bot_info(client, no_bot))
+            return _out("bus_info", await _no_bot_info(client, no_bot))
         return _out("bus_info", {
             "version": VERSION,
             "on_bus": False,

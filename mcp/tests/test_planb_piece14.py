@@ -23,7 +23,7 @@ from fakes import FakeBus, FakeRegistrar
 from test_natsbus import _login_service
 from test_planb_piece12 import rig  # noqa: F401 — the real nats-server's fixture
 
-from mattermost_ai_agent_bus import compose, nobot, sandbox, server, stats
+from mattermost_ai_agent_bus import compose, identity, lease, nobot, sandbox, server, stats
 from mattermost_ai_agent_bus.client import MattermostAdapter
 from mattermost_ai_agent_bus.nats_port import NatsPort
 from mattermost_ai_agent_bus.natsbus import NatsSettings
@@ -263,7 +263,8 @@ def mcp(monkeypatch: pytest.MonkeyPatch) -> Any:
     return use
 
 
-async def test_session_start_registers_no_bot_when_all_is_on(mcp: Any) -> None:
+async def test_session_start_registers_no_bot_when_all_is_on(
+        mcp: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     port, inner, _ = _port()
     mcp(port)
     out = json.loads(await server.session_start("x"))
@@ -279,6 +280,16 @@ async def test_session_start_registers_no_bot_when_all_is_on(mcp: Any) -> None:
     inner.get_me = no_token  # type: ignore[method-assign]
     info = json.loads(await server.bus_info())
     assert info["on_bus"] is True and info["bot"] is None and info["home"] == "home"
+    # #429 point 6: the runbook's "Crown election" row reads bus_info.crown, also without a bot.
+    assert info["crown"] is False
+
+    async def crowned(_client: Any, _name: str) -> bool:
+        return True
+
+    monkeypatch.setattr(lease, "crown_here", crowned)
+    monkeypatch.setattr(identity, "nats_name", lambda _client: "agent-name")
+    info = json.loads(await server.bus_info())
+    assert info["nats_name"] == "agent-name" and info["crown"] == "~home"
 
 
 async def test_in_a_corral_sandbox_session_start_decides_before_it_refuses(
