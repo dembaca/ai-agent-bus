@@ -5,6 +5,8 @@ before 0.5.0 are described in the git history.
 
 ## 0.107.0
 
+Needs: console server on this release before the agents.
+
 ### Added
 
 - **Answering an ask from the operator console, the MCP server's side** (#285, RT-6.11
