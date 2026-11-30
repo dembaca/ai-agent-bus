@@ -147,13 +147,13 @@ services:
       CB_BRIDGE_CA_FILE: /run/secrets/ca.pem
       CB_BRIDGE_NATS_SEED_FILE: /run/secrets/bridge-user.seed
       CB_BRIDGE_MM_URL: "http://mattermost:8065"
-      CB_BRIDGE_MM_ALLOW_HTTP: "1"
+      CB_BRIDGE_MM_ALLOW_HTTP: "true"
       CB_BRIDGE_MM_TEAM: agents
       CB_BRIDGE_MM_TOKEN_FILE: /run/secrets/mm-admin.token
       CB_BRIDGE_HOMES: ai-agent-bus-dev
       CB_BRIDGE_LISTEN_ADDR: ":8095"
       CB_BRIDGE_COMMANDS_LISTEN_ADDR: ":8096"
-      CB_BRIDGE_COMMANDS_ALLOW_HTTP: "1"
+      CB_BRIDGE_COMMANDS_ALLOW_HTTP: "true"
       CB_BRIDGE_SIGNING_KEY_FILE: /run/secrets/bridge-signing.key
     volumes:
       - ./secrets:/run/secrets:ro

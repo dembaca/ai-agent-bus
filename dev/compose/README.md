@@ -80,8 +80,11 @@ where they sit:
    `mattermost` container, written into `secrets/` by the seed's second phase.
 4. **The directory import** (`authd dir import`) and the plan B piece records: the
    exact keys and the import's arguments need the running login service.
-5. **The bridge's consumers and seen bucket**: whether the start makes them or the
-   operator must (`services/auth/nats-server.example.conf` documents both).
+5. **The bridge's buckets and consumers.** The bridge refuses to start without the
+   KV buckets `BUS_BRIDGE` and `BUS_BRIDGE_SEEN` (`nats stream add --config
+   services/bridge/internal/store/{bucket,seen_bucket}.json`) and without its push
+   consumers on `BUS` and `PRESENCE`; the seed's second phase must make them (the
+   comments in `services/auth/nats-server.example.conf` carry the commands).
 6. **TLS reachability from inside and outside.** The services use
    `tls://nats:4222` with `CB_AUTH_NATS_CA_FILE`; a session on the host uses
    `tls://localhost:4222` with the same CA. Whether the MCP client and the host

@@ -67,7 +67,10 @@ if [ ! -f "$SECRETS/console-user.seed" ]; then
     key user "$SECRETS/console-user.seed" >/dev/null
 fi
 if [ ! -f "$SECRETS/bridge-signing.key" ]; then
-    openssl genpkey -algorithm ed25519 -out "$SECRETS/bridge-signing.key" 2>/dev/null
+    # base64 of a 32-byte Ed25519 seed, as CB_BRIDGE_SIGNING_KEY_FILE reads it (a
+    # PEM key would be refused).
+    openssl rand 32 | openssl base64 -A > "$SECRETS/bridge-signing.key"
+    printf '\n' >> "$SECRETS/bridge-signing.key"
 fi
 
 # --- a local CA and the NATS server's certificate ---------------------------
