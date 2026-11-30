@@ -1661,7 +1661,14 @@ class NatsPort:
     async def _agent_bot(self, user_id: str, home: str, senders: AbstractSet[str]) -> bool:
         """Whether `user_id` is the bot account `<bot prefix><sender>` of one of these NATS
         senders: only bot accounts count (bots_named leaves people out), so a person who took
-        such a name is never one. A failed read counts as none (kept)."""
+        such a name is never one. A failed read counts as none (kept). RT-6.44: with agent
+        bots on, the mirror posts this session's own post under the session's own bot, so
+        that bot is the copy's author for this session's own NATS name (#429 point 5)."""
+        bus = self._live()
+        if bus is not None and user_id and senders and bus.name in senders:
+            mine = identity.key_now(self)
+            if mine and user_id == mine:
+                return True  # the session's own bot: the own post's copy (RT-6.44)
         prefix = self._bot_prefix(home)
         if not prefix or not user_id or not senders:
             return False
@@ -1703,7 +1710,7 @@ class NatsPort:
         bridge = await self._bridge()
         if bridge and user_id == bridge:
             return True
-        sender = self._sender_of(home, seq) if self._bot_prefix(home) else None
+        sender = self._sender_of(home, seq)
         if sender is not None:
             return await self._agent_bot(user_id, home, {sender})
         bus = self._live()

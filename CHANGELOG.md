@@ -7,6 +7,10 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **A session no longer gets its own post back as a new one** (#429 point 5). With agent
+  bots on (RT-6.44) the bridge mirrors a session's own NATS post under its own bot, and that
+  copy was not recognised as a copy, so e.g. an ask came back as a `watched_channel` event.
+  The session's own bot now counts as the author of its own post's copy.
 - **A reaction event names the post's channel** (#429 point 4). A `reaction_added` that
   carries no channel (Mattermost leaves it out for some) made the event's `post` say
   `channel: ""`; the inbox now reads the post's own channel, so an answer says where it was

@@ -1581,6 +1581,19 @@ async def test_the_bridges_copies_are_dropped_from_the_reads_of_the_nats_home() 
     assert [p.message for p in (await port.thread("c" * 26)).posts] == ["**agent-alice**\ncopy"]
 
 
+async def test_the_sessions_own_post_comes_back_under_its_own_bot_as_a_copy() -> None:
+    """#429 point 5: with agent bots on (RT-6.44) the mirror posts this session's own post
+    under its own bot, not the bridge bot: that copy is still a copy and no event."""
+    port, inner = bridged()
+    sent = await port.post("mine")
+    home = sent.id.split(":")[1]
+    inner.arrive({"id": "c" * 26, "user_id": BOT, "message": "mine",
+                  "props": {"x_nats_id": sent.id}})
+    copy = next(p for p in await inner.channel_posts(WORK) if p.id == "c" * 26)
+    assert copy.user_id == BOT and await port.mirrored(copy)
+    assert home == "home"
+
+
 async def test_without_a_bridge_bot_nothing_is_dropped() -> None:
     """RT-6.36 step 4: CB_MM_BRIDGE_BOT unset, as today: every Mattermost post is read."""
     port, inner, _ = make()
