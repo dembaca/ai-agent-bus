@@ -544,16 +544,37 @@ _SECRETISH = re.compile(
 # (`n1:<channel>:<n>`, which the run never holds whole because of its colons). #429 point 2:
 # a plain NotFound was hidden because the post id in it looked like a credential.
 _RUN = re.compile(r"[A-Za-z0-9+/=_-]{20,}")
-_IDRUN = re.compile(r"[a-z0-9]{26}|nats-[a-z0-9]{24,26}")
+_NATS_NAME = re.compile(r"nats-[a-z0-9]{24,26}")
+_MM_ID = re.compile(r"[a-z0-9]{26}")
+# A run after one of these is an id the message names (`post 9qftu…`), not a bare token.
+_ID_WORDS = ("post", "channel", "user", "thread", "root", "bot", "team", "account")
 
 
-def _secretish(text: str) -> bool:
+def _id_named(text: str, start: int) -> bool:
+    """Whether the word right before `start` names an id (a post, a channel, a user …)."""
+    before = text[:start].rstrip(" :=\"'([{<#")
+    return bool(before) and (before.split() or [""])[-1].lower() in _ID_WORDS
+
+
+def _secretish(text: str, *, tokens: bool = True) -> bool:
     """Whether a message may carry a credential (RT-6.11 step 1): a word that names one, a
-    userinfo URL, or a run that is no id. An id is shown with its message: a 26-character
-    lower-case run is a Mattermost id or a NATS hash, never a key that would also match it."""
+    userinfo URL, or a run that is no id.
+
+    A NATS name (`nats-…`) is always an id. A bare 26-character lower-case run is not: a
+    Mattermost bot, personal-access or session token has exactly an id's shape, so it is shown
+    only where an id-naming word is in front of it (`NotFound: post 9qftu…`, #441's review).
+    `tokens=False` for an HTTP cause, whose parts are no not-found: no 26-character run is
+    shown then."""
     if _SECRETISH.search(text):
         return True
-    return any(not _IDRUN.fullmatch(m.group(0)) for m in _RUN.finditer(text))
+    for m in _RUN.finditer(text):
+        run = m.group(0)
+        if _NATS_NAME.fullmatch(run):
+            continue
+        if tokens and _MM_ID.fullmatch(run) and _id_named(text, m.start()):
+            continue
+        return True
+    return False
 CAUSE_MAX = 300  # one bounded line: an error answer is read by an agent, not a log
 
 
@@ -576,7 +597,7 @@ def _cause_text(cause: BaseException) -> str:
     if http is not None:
         return http
     text = " ".join(str(cause).split())
-    if _secretish(text):
+    if _secretish(text, tokens=name == "NotFound"):
         return f"{name} (details hidden: the message may carry a credential)"
     body = f"{name}: {text}" if text else name
     return body[:CAUSE_MAX] + ("…" if len(body) > CAUSE_MAX else "")
@@ -604,8 +625,8 @@ def _http_cause(cause: BaseException) -> str | None:
         return None
     method = str(getattr(request, "method", "") or "")
     reason = str(getattr(response, "reason_phrase", "") or "")
-    if _secretish(method) or _secretish(path) or _secretish(unquote(path)) \
-            or _secretish(reason):
+    if _secretish(method, tokens=False) or _secretish(path, tokens=False) \
+            or _secretish(unquote(path), tokens=False) or _secretish(reason, tokens=False):
         line = f"{type(cause).__name__} {status} {scheme}://{host}"
     else:
         line = " ".join(f"{type(cause).__name__} {status} {reason} ({method} {scheme}://{host}{path})".split())
@@ -2684,8 +2705,7 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
             # result says so instead of failing an ask that went out.
             out["link_refused"] = str(exc)
             out.setdefault("hint", (
-                f"the ask is posted top-level; the link into {root_id} was skipped — that root "
-                f"is not a post of your home: {exc}"))
+                f"the ask is posted top-level; the link into {root_id} was skipped: {exc}"))
     return out
 
 

@@ -1594,6 +1594,29 @@ async def test_the_sessions_own_post_comes_back_under_its_own_bot_as_a_copy() ->
     assert home == "home"
 
 
+async def test_without_a_bot_the_sessions_own_copy_is_still_a_copy(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """#441's review, point 5: the smoke test's sessions had no bot, and without a token the
+    mirroring bot's account cannot be read — the copy of the session's own post is dropped
+    anyway (nothing of its own is lost), a person's event never is."""
+    from mattermost_ai_agent_bus import identity
+
+    port, inner = bridged()
+    sent = await port.post("mine")
+    monkeypatch.setattr(identity, "bot_less", lambda _client: True)
+    inner.arrive({"id": "c" * 26, "user_id": "k" * 26, "message": "mine",
+                  "props": {"x_nats_id": sent.id}})
+    copy = next(p for p in await inner.channel_posts(WORK) if p.id == "c" * 26)
+    assert await port.mirrored(copy)
+    # a Mattermost account's post with the same prop is dropped too: without a bot the
+    # session cannot tell a person's account from a bot's, and the post dropped is that
+    # author's own — only the bridge writes the prop, so nobody loses someone else's message.
+    inner.arrive({"id": "d" * 26, "user_id": "h" * 26, "message": "an account",
+                  "props": {"x_nats_id": sent.id}})
+    account = next(p for p in await inner.channel_posts(WORK) if p.id == "d" * 26)
+    assert await port.mirrored(account)
+
+
 async def test_without_a_bridge_bot_nothing_is_dropped() -> None:
     """RT-6.36 step 4: CB_MM_BRIDGE_BOT unset, as today: every Mattermost post is read."""
     port, inner, _ = make()

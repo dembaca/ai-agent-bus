@@ -707,8 +707,9 @@ async def test_a_root_outside_the_home_keeps_the_ask_and_reports_the_link(monkey
     out = json.loads(await server.ask_human(need="Merge #61?", root_id=task))
     assert out["ask"] == ASK  # the ask is out; no `posted` field on a posted ask
     assert "nothing sent" in out["link_refused"]  # the link alone
-    assert "not a post of your home" in out["hint"]
-    assert out["hint"].startswith("the ask is posted top-level")
+    assert out["hint"] == ("the ask is posted top-level; the link into "
+                           f"{task} was skipped: a reply's root is a post of ~other, not of "
+                           "~home: nothing sent")  # #441's review: the error's own reason
     assert len(c.posted) == 1  # the ask alone: no link went out
     assert asks.open_to(BOT, "dembaca") == [ASK]
 

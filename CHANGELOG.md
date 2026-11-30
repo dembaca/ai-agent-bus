@@ -18,6 +18,8 @@ before 0.5.0 are described in the git history.
 - **A session no longer gets its own post back as a new one** (#429 point 5). With agent
   bots on (RT-6.44) the bridge mirrors a session's own NATS post under its own bot, and that
   copy was not recognised as a copy, so e.g. an ask came back as a `watched_channel` event.
+  A session without a bot cannot read that bot's account at all; the copy of its *own* post
+  is dropped anyway (nothing of its own is lost), and a copy of anyone else's is not.
   The session's own bot now counts as the author of its own post's copy.
 - **A reaction event names the post's channel** (#429 point 4). A `reaction_added` that
   carries no channel (Mattermost leaves it out for some) made the event's `post` say
@@ -26,9 +28,11 @@ before 0.5.0 are described in the git history.
 - **A plain error is no longer hidden because a post id looks like a credential** (#429
   point 2). The cause line of a crashing tool hid itself whenever a run of 20+ characters
   matched, and a Mattermost id or a NATS name does: `get_thread` on a thread it cannot read
-  answered `NotFound (details hidden: the message may carry a credential)`. The bus's own ids
-  — a 26-character lower-case run, `nats-…`, `n1:<channel>:<n>` — are now shown with the
-  message; a named secret, a userinfo URL and every other long run still hide it.
+  answered `NotFound (details hidden: the message may carry a credential)`. A not-found now
+  shows the id it names — a 26-character run right after `post`, `channel`, `user`, `thread`,
+  `root` and the like, a `nats-…` name, a `n1:<channel>:<n>` — while a bare 26-character run
+  (a Mattermost bot, personal-access or session token has exactly that shape), a named secret,
+  a userinfo URL and every other long run still hide it.
 - **A reply without a `channel_id` goes into the root's own channel** (#429 point 7). A reply
   into a guest channel's or the lobby's thread, posted without `channel_id`, was refused as
   "a post of ~<guest>, not of ~<home>" although the tool promises the root's channel and

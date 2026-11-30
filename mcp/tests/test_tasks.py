@@ -781,14 +781,22 @@ def test_an_id_in_a_cause_is_no_credential():
     long-run guard. The bus's own ids are shown with their message; a key-like run is not."""
     from mattermost_ai_agent_bus import server as srv
 
+    not_found = type("NotFound", (Exception,), {})  # the type decides, not the message
     for text in ("NotFound: post 9qftuuwr6tdm5gzfjjx3x1wu6r",
-                 "NotFound: n1:ai-agent-bus-dev:4144",
-                 "the agent nats-zaw46q5xueykrszja7mp3tu47 is gone"):
-        got = srv._cause_text(RuntimeError(text))
+                 "NotFound: n1:ai-agent-bus-dev:4144"):
+        got = srv._cause_text(not_found(text))
         assert "details hidden" not in got and text in got, got
+    got = srv._cause_text(RuntimeError("the agent nats-zaw46q5xueykrszja7mp3tu47 is gone"))
+    assert "details hidden" not in got, got
     # a run that only looks like an id stays hidden, and so does a named secret
     for text in ("abcdefghijklmnopqrstuvwx", "A1b2C3d4" * 4, "a" * 33, "token=abcdefgh"):
         assert "details hidden" in srv._cause_text(RuntimeError(text)), text
+    # #441's review: a bare 26-character run is a Mattermost token's shape, not an id — it is
+    # shown only in a NotFound that names it, never bare and never in another cause.
+    bare = "z" * 26
+    assert "details hidden" in srv._cause_text(RuntimeError(f"login failed for {bare}"))
+    assert "details hidden" in srv._cause_text(type("NotFound", (Exception,), {})(bare))
+    assert bare in srv._cause_text(type("NotFound", (Exception,), {})("post " + bare))
 
 
 def test_a_http_status_error_names_the_status_and_hides_the_query_and_body(monkeypatch):
