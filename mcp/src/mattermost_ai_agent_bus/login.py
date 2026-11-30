@@ -81,6 +81,8 @@ MAX_CAUSE_CHARS = 120  # the error text a cooldown reports, on one line
 # these are ever reported: anything else says "failed".
 COOLDOWN_WHY = ("was declined", "expired", "was refused", "lacked the realm role", "failed")
 LOCK_POLL_SEC = 0.2
+# How long the login waits for another process's store lock before it goes on without it (#427).
+LOCK_WAIT_SEC = 30.0
 NKEY_ENV = "CB_LOGIN_NKEY"
 
 
@@ -481,10 +483,20 @@ class Login:
     @contextlib.asynccontextmanager
     async def _file_lock(self, entry: str) -> AsyncIterator[None]:
         """The store's lock for this token's entry (flock for a HostFile), taken
-        without blocking the event loop. Without a lock, the login goes on."""
+        without blocking the event loop. Without a lock, the login goes on — and after
+        LOCK_WAIT_SEC of another process holding it, with a warning that names the wait:
+        an approval that waits for the device (it holds the lock for `expires_in`) or a
+        stopped server's lock must not hide the login for ever (#427)."""
         handle: object | None = None
+        deadline = time.monotonic() + LOCK_WAIT_SEC
         try:
             while (handle := await self._io(self._store.try_lock, entry)) is None:
+                if time.monotonic() >= deadline:
+                    log.warning("login: the store's lock for %s is held by another process of this "
+                                "user after %.0f s (an approval waiting for the device, or a server "
+                                "that did not end); the login goes on without it",
+                                entry, LOCK_WAIT_SEC)
+                    break
                 await asyncio.sleep(LOCK_POLL_SEC)
         except (keystore.KeyStoreError, OSError) as exc:
             log.warning("login: the store's lock is not taken (%s)", type(exc).__name__)
@@ -892,7 +904,9 @@ class Login:
                 except Exception as exc:  # noqa: BLE001 - an orphaned ask stays open, no more
                     log.warning("login: an earlier ask was not settled (%s)", type(exc).__name__)
             await self.access_token()
-            log.info("login: ready")
+            # Warning: Claude Code's MCP log keeps warnings and errors, and the login coming
+            # up is exactly what the human waits for (#427).
+            log.warning("login: ready")
         except asyncio.CancelledError:
             raise
         except LoginError as exc:

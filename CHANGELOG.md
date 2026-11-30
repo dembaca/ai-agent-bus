@@ -3,6 +3,16 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+- **The bot-less login is quiet and says what it waits for (#427, 0.106.1).** A session with no
+  Mattermost bot no longer logs the DM step as "an earlier ask was not settled": the DM is
+  attempted only where a bot exists. The login's wait for another process's store lock has a
+  deadline (30 s) and a warning that names it, `login: ready` and the no-bot decision's reason are
+  warnings, so Claude Code's MCP log shows them, and `bus_info` says "waiting for the NATS login"
+  while the decision is open and the decision's own reason once it needs a bot, never the generic
+  "bot token required".
+
 ## 0.106.0
 
 Needs: every channel on nats with every piece on, bridge and login service on this release, new names set.

@@ -759,12 +759,60 @@ async def test_the_dm_notifier_posts_nothing_once_the_session_holds_no_bot(state
         await note.refused()
         assert len(chat.posted) == 3                     # and the refusal, too
         nobot.hold(chat)
-        with pytest.raises(login.NotifyError):
-            await note.waiting(login.DeviceGrant("https://kc/d", "https://kc/d?c=2", "EFGH", 600))
+        # Quiet, not a NotifyError (#427): no DM is the expected way here, and Combined would
+        # log a NotifyError as "the approval did not go out" on every bot-less start.
+        await note.waiting(login.DeviceGrant("https://kc/d", "https://kc/d?c=2", "EFGH", 600))
         await note.refused()                             # no DM either (piece 14c-3)
         assert len(chat.posted) == 3                     # no second DM, no ask
     finally:
         nobot.reset()
+
+
+class _NoBotChat(FakeChat):
+    """A chat without a bot: no token, and get_me is the call that used to fail (#427)."""
+
+    token = None
+
+    async def get_me(self):
+        raise RuntimeError("bot token required (outside a corral sandbox: session_start or CB_MM_BOT_TOKEN)")
+
+
+async def test_a_bot_less_start_asks_no_dm_and_logs_no_noise(state, caplog):
+    """#427 point 1: the login starts before the no-bot decision exists, so the DM notifier is
+    built; without a bot its start must leave get_me alone instead of failing it, which
+    Combined logged as "an earlier ask was not settled" on every bot-less start."""
+    from mattermost_ai_agent_bus import nobot
+    chat = _NoBotChat(people={"u1": "alice"}, post_id="ask1")
+    note = login_notice.DMNotifier(lambda: asyncio.sleep(0, chat), lambda: "alice")
+    nobot.reset()
+    try:
+        with caplog.at_level(logging.WARNING):
+            await login_notice.Combined(login_notice.Shown("https://kc"), note).start()
+        assert "not settled" not in caplog.text and "did not go out" not in caplog.text
+        assert chat.posted == []                         # no DM, no ask
+        assert "an earlier ask" not in caplog.text
+    finally:
+        nobot.reset()
+
+
+async def test_the_store_lock_wait_ends_with_a_warning_that_names_it(monkeypatch, caplog):
+    """#427 point 2: another process of the same user (an approval waiting for the device, or a
+    server that did not end) must not hide the login for ever - after LOCK_WAIT_SEC the login
+    goes on without the lock, and the warning says whose lock it is."""
+    class LockedStore:
+        def try_lock(self, entry):
+            return None
+
+        def unlock(self, handle):
+            pass
+
+    lg = mk(store=LockedStore())
+    monkeypatch.setattr(login, "LOCK_WAIT_SEC", 0.0)
+    with caplog.at_level(logging.WARNING):
+        async with lg._file_lock("refresh_a"):
+            pass
+    assert "held by another process" in caplog.text
+    assert "refresh_a" in caplog.text and "goes on without it" in caplog.text
 
 
 async def _quiet_services(monkeypatch):

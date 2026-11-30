@@ -251,13 +251,24 @@ class DMNotifier:
             raise NotifyError("the responsible human is not known in the chat")
         return client, human, await client.direct_channel_with(uid)
 
-    async def waiting(self, grant: DeviceGrant) -> None:
+    async def _with_bot(self) -> ChatPort | None:
+        """The client, when this session has a Mattermost bot now; None otherwise. No bot means
+        no DM and no ask of its own: the approval is at this machine (piece 14c-3, RT-6.34), and
+        a DM attempted without a token would only log a failure (#427)."""
         from . import nobot
-        from .login import NotifyError
-        if nobot.held():
-            # The session decided to hold no bot (piece 14a) after the login started: no DM,
-            # no ask - the approval is the machine's (piece 14c-3, RT-6.34).
-            raise NotifyError("this session holds no bot: the approval is at this machine only")
+        client = await self._get_client()
+        if client is None or nobot.held() or not nobot.has_bot(client):
+            # Held: the session decided to run without a bot (piece 14a), the DM and its ask
+            # stay away as before (piece 14c-3). No bot yet: the same, quietly (#427).
+            return None
+        return client
+
+    async def waiting(self, grant: DeviceGrant) -> None:
+        client = await self._with_bot()
+        if client is None:
+            # No bot (yet): no DM, no ask - the approval is the machine's (piece 14c-3, RT-6.34).
+            # Quiet, never NotifyError: the machine's way reached the human.
+            return
         if self._ask:  # an earlier approval's ask is settled, never left open
             await self.settled("replaced")
         client, human, dm = await self._target()
@@ -280,11 +291,8 @@ class DMNotifier:
 
     async def start(self) -> None:
         """An ask left open by a session that ended mid-approval is settled."""
-        from . import nobot
-        if nobot.held():  # no bot: no ask of an earlier approval is settled here
-            return
-        client = await self._get_client()
-        if client is None:
+        client = await self._with_bot()
+        if client is None:  # no bot: no DM, and no ask of an earlier approval to settle
             return
         me = await client.get_me()
         heads = asks.titles(me.id)
@@ -300,16 +308,15 @@ class DMNotifier:
         ask, self._ask = self._ask, ""
         if not ask:
             return
-        client = await self._get_client()
-        if client is None:
+        client = await self._with_bot()
+        if client is None:  # the bot is gone: the ask cannot be settled here
             return
         me = await client.get_me()
         asks.resolve(me.id, ask)
         await client.add_reaction(ask, a2a.done_reaction())
 
     async def refused(self) -> None:
-        from . import nobot
-        if nobot.held():  # no bot: no DM to tell (piece 14c-3); Shown says it at the machine
+        if await self._with_bot() is None:  # no bot: no DM (piece 14c-3); Shown tells at the machine
             return
         client, _, dm = await self._target()
         me = await client.get_me()
