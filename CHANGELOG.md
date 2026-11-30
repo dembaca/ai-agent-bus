@@ -101,11 +101,10 @@ Rollout, in this order (the lab first, the cutover checklist's steps c and d):
    until it has read the claims (#389, #393).
 4. **The lab switched on and tested** (the cutover checklist's steps c and d): the
    directory import; before any channel is switched, the lobby's directory record
-   (`ch.agents`) lists every owner's `sub` in `members` (the import marks an open
-   Mattermost channel public: if the record is public, the gap of #423 stays open until
-   #423 is decided; the lab leaves it public by the owner's word of 2026-11-30, while
-   any deployment may close the gap today by making it non-public with every owner in
-   `members`); every
+   (`ch.agents`) lists every owner's `sub` in `members`. The import marks an open
+   Mattermost channel public, and a public record leaves the gap of #423 open (it admits
+   every identity of the realm, crown included); a deployment closes it by making the
+   record non-public with every owner in `members`. Every
    plan B piece on in every home's directory record (`authd dir planb`), and the smoke test for Claude Code, OpenCode and pi, under corral too.
 5. **The registrar's release record frozen** at 0.105.0, before the tag, so no old host
    copy's self-update (`--auto`, at a session's end) installs 0.106.0; then the integration branch
@@ -199,7 +198,17 @@ old server still does its exit work (its BYE and last STATS, up to about 5 s), i
 workspace's lock held, comes back under a new NATS name, and `bus_info` warns `another MCP
 server without a bot runs in this workspace`; it takes none of the old name's state over, so
 mentions of the old name and replies in its threads no longer wake it. Wait a few seconds
-before restarting such a session.
+before restarting such a session. One harness session resumed twice at once (two live
+servers with one session id) has no such warning: the second waits the 6 s for the lock,
+then comes up under a NATS name of its own, kept nowhere, and `bus_info` says nothing of it.
+
+**On the day: an owner the lobby refuses** (#421). A session whose owner the lobby's
+record does not list in `members` still logs in with its home and guests; nothing in
+`bus_info` or a tool result says the lobby is missing, on 0.106.0 as on 0.105.0. Its log
+says `nats bus: announcing the membership of ~<lobby> failed: NatsBusError`, it reads
+nothing from the lobby, and a post there over NATS is refused (`publish refused by the
+server: no permission for it`). The login service logs `auth callout` with
+`"event":"channel refused"` and `"reason":"not a member"`.
 
 What changes for everyone:
 
@@ -777,7 +786,8 @@ What changes for everyone:
   decides: the lobby's record `ch.<lobby>` must list the owner's `sub` in `members`; a lobby
   that is bridged but has no record, or no members, is refused to all. A public record still
   admits every realm identity, crown included, and the import makes an open Mattermost
-  channel public: set the lobby's record non-public with its members (#423).
+  channel public: the gap of #423 stays open while the record is public; a deployment
+  closes it by making the record non-public with every owner in `members` (rollout step 4).
 - **`scripts/doc-check.py` refuses merge conflict markers**: a line starting with seven `<` or `>` and a space in any file of the tree fails it; the squash of #416 had carried three such blocks into `cutover/plan-b`, removed here.
 
 - **A post with files in a home over NATS keeps its files** (#411, RT-6.33 step 5, plan B
