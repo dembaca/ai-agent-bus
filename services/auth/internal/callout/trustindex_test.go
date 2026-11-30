@@ -42,6 +42,7 @@ func TestAnIssueIndexesTheAttestedTrustAndTheGrantedChannels(t *testing.T) {
 	l.svc.SetAttester(f)
 	l.svc.SetTrust(trustMap{"bob": "sub-bob"})
 	l.svc.SetTrustIndex(ix)
+	l.chat.Channels["alice"] = []string{"home", "lobby"} // the lobby granted, and still not indexed
 	a, err := l.connect("alice", l.realm.Token("alice", nil),
 		Hello{Home: "home", Guests: []string{"elsewhere"}, Lobby: true, Trusted: []string{"bob", "nobody"}}, nil)
 	if err != nil {
@@ -65,7 +66,7 @@ func TestAGrantedGuestChannelIsIndexed(t *testing.T) {
 	ix := &fakeIndex{}
 	l.svc.SetAttester(&fakeAttester{})
 	l.svc.SetTrustIndex(ix)
-	l.chat.Channels["alice"] = append(slices.Clone(l.chat.Channels["alice"]), "elsewhere")
+	l.chat.Channels["alice"] = append(slices.Clone(l.chat.Channels["alice"]), "elsewhere", "lobby")
 	if _, err := l.connect("alice", l.realm.Token("alice", nil),
 		Hello{Home: "home", Guests: []string{"elsewhere"}, Lobby: true, Trusted: []string{"bob"}}, nil); err != nil {
 		t.Fatal(err)

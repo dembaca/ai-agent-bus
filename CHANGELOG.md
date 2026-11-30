@@ -552,6 +552,18 @@ before 0.5.0 are described in the git history.
   the lock beside the nonce file (`session_file.NONCE_LOCK_WAIT_SEC`), in a thread.
 - **A bot token is dropped beside every corral sandbox marker** (RT-6.18 step 15):
   `CB_BUS_ENDPOINT` marked a sandbox but did not drop an inherited `CB_MM_BOT_TOKEN`.
+- **The lobby needs a membership like any channel** (RISK-40, RT-6.39 step 3, RT-6.35).
+  The login service gave the lobby (`CB_AUTH_LOBBY`) to every login that asked for it, by
+  the hello's `lobby` flag or by its name, without a membership lookup: with sessions
+  running without a bot, any user of the Keycloak realm could have an agent post in the
+  lobby and, with the lobby as its home, claim its crown. Now the lobby goes through the
+  same lookup as a home or a guest: an owner who is no member gets no post right, no crown
+  claim, no ask record and no lobby consumers, logged `not a member`, and the rest of the
+  login is issued. A member keeps everything as before. After the import the directory
+  decides: the lobby's record `ch.<lobby>` must list the owner's `sub` in `members`; a lobby
+  that is bridged but has no record, or no members, is refused to all. A public record still
+  admits every realm identity, crown included, and the import makes an open Mattermost
+  channel public: set the lobby's record non-public with its members (#423).
 - **`scripts/doc-check.py` refuses merge conflict markers**: a line starting with seven `<` or `>` and a space in any file of the tree fails it; the squash of #416 had carried three such blocks into `cutover/plan-b`, removed here.
 
 - **A post with files in a home over NATS keeps its files** (#411, RT-6.33 step 5, plan B
