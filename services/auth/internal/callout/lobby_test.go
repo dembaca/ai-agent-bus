@@ -220,3 +220,40 @@ func TestALobbyNameMismatchWarns(t *testing.T) {
 	}
 	publishes(t, a, map[string]bool{"bus.ch.lobby." + a.name: false})
 }
+
+// #428's review: a hello from a host before this release carries the flag and no name; it gets
+// the lobby as before and no warning.
+func TestAnOldHelloWithoutTheLobbyNameStaysSilent(t *testing.T) {
+	c := newConsumerLab(t, nil)
+	c.setup()
+	c.chat.Channels["bob"] = []string{"home", "lobby"}
+	before := len(c.logs.String())
+	a, err := c.login("bob", newHost(), Hello{Home: "home", Lobby: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logged := c.logs.String()[before:]
+	if strings.Contains(logged, "CB_AUTH_LOBBY") || strings.Contains(logged, "another lobby") {
+		t.Errorf("a hello without a lobby name was warned about: %s", logged)
+	}
+	publishes(t, a, map[string]bool{"bus.ch.lobby." + a.name: false})
+}
+
+// #428's review: a lobby name a log line would drown in is cut (`%.64q`), never logged whole.
+func TestALongLobbyNameIsCutInTheLog(t *testing.T) {
+	c := newConsumerLab(t, nil)
+	c.setup()
+	c.chat.Channels["bob"] = []string{"home", "lobby"}
+	long := strings.Repeat("a", 100)
+	before := len(c.logs.String())
+	if _, err := c.login("bob", newHost(), Hello{Home: "home", Lobby: true, LobbyName: long}); err != nil {
+		t.Fatal(err)
+	}
+	logged := c.logs.String()[before:]
+	if !strings.Contains(logged, "names another lobby") {
+		t.Fatalf("no mismatch warning: %s", logged)
+	}
+	if strings.Contains(logged, long) {
+		t.Errorf("the long name went into the log whole: %s", logged)
+	}
+}

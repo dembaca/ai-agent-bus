@@ -124,6 +124,16 @@ def test_a_channel_not_over_nats_needs_a_bot(channel: str) -> None:
     assert port.bot_needed() == f"~{channel} does not run over NATS"
 
 
+def test_a_channel_not_over_nats_is_named_before_the_grant() -> None:
+    """#428's review: a channel CB_NATS_HOMES does not list is not "not granted" — the two
+    reasons differ, and the first is the one the operator acts on."""
+    bus = Bus()
+    bus.channels.remove("lobby")
+    bus.granted = {"home": "h" * 26, "guest": "g" * 26}
+    port, _, _ = _port(bus)
+    assert port.bot_needed() == "~lobby does not run over NATS"
+
+
 def test_a_channel_the_credential_does_not_grant_says_so() -> None:
     """#428: a wanted channel the credential does not grant has no record, so the old reason
     said "piece 1 is off" and named the wrong cause. It says it was not granted instead."""
