@@ -894,9 +894,20 @@ class NatsPort:
         chans = nobot.session_channels(self.inner)
         if not chans:
             return "the session names no channel"
+        # #428: a channel the session asks for, listed for NATS, and the credential does not
+        # grant has no plan B record at all, so "piece 1 is off" would name the wrong cause: say
+        # it was not granted, and for the lobby name the setting that decides it.
+        ids = getattr(bus, "channel_ids", None)
+        granted = ids() if callable(ids) else None
+        lobby = (getattr(self.inner, "channel_name", "") or "").strip().lstrip("~").lower()
         for ch in chans:
             if ch not in on_nats:
                 return f"~{ch} does not run over NATS"
+            if granted is not None and ch not in granted:
+                if lobby and ch == lobby:
+                    return (f"~{ch} was not granted: the login service's CB_AUTH_LOBBY is unset "
+                            "or names another channel")
+                return f"~{ch} was not granted by the login service"
             missing = nobot.ALL_PIECES - pieces_of(ch)
             if missing:
                 return f"plan B piece {min(missing)} is off in ~{ch}"

@@ -549,6 +549,11 @@ def test_hello_json() -> None:
     assert h == {"token": "T", "home": "home", "guests": ["g1", "g2"], "lobby": True,
                  "since": {"home": 5, "other": 9}}
     assert json.loads(build_hello("T", "home", (), False, {})) == {"token": "T", "home": "home"}
+    # #428: the lobby's channel crosses too, so the login service can name a mismatch with its
+    # CB_AUTH_LOBBY instead of granting nothing in silence.
+    h = json.loads(build_hello("T", "home", (), True, {}, lobby_name="agents"))
+    assert h["lobby"] is True and h["lobby_name"] == "agents"
+    assert "lobby_name" not in json.loads(build_hello("T", "home", (), False, {}, lobby_name="agents"))
 
 
 async def test_unit_deliver_drops_and_gap(caplog: pytest.LogCaptureFixture) -> None:

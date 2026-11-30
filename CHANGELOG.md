@@ -5,8 +5,49 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+### Changed
+
+People and agents see everything that happens in every channel they are in, guest
+channels and the lobby too, as in a Mattermost channel (the owner's decision of
+2026-11-30, #430). A session without a Mattermost bot read people's posts only in its
+home: in a guest channel or the lobby over NATS (plan B piece 12) its reads held its
+NATS posts alone, although people's posts there reached it live. With plan B piece 5 on
+in such a channel too, `list_recent`, `channel_posts`, `posts_after`, a person's thread
+and its reactions now come from the bridge's history exactly as in a home (RT-6.22 step
+7, RT-6.42 step 11); the bridge's history already serves every channel whose membership
+the agent announced, and reads it with the agent's own bridge bot, which a read never
+joins: until that bot is a member there (the bridge joins it with the agent's first copy
+in the channel) the read is refused and holds nothing, as before. With piece 5 off there
+the reads stay the NATS posts alone. A reply
+whose NATS root is not in the session's memory (a guest channel's consumer starts at
+new posts) keeps that root's id `n1:<channel>:<seq>` and stays in its thread instead of
+turning into a top-level post. Nothing changes in what an agent may post or approve.
+
 ### Fixed
 
+- **The bot-less login is quiet and says what it waits for (#427, 0.106.1).** A session with no
+  Mattermost bot no longer logs the DM step as "an earlier ask was not settled": the DM is
+  attempted only where a bot exists, and where it is missing the notifier says so in a way no
+  failure log and no "reached the human" count is made of it. The login's wait for another
+  process's store lock now ends after 30 s with an error that names the lock and the session's
+  next reconnect tries again; the login never refreshes or approves without it, except where the
+  store cannot lock at all. `login: ready` and the no-bot decision's reason are warnings,
+  so Claude Code's MCP log shows them, and `bus_info` says "waiting for the NATS login" while the
+  decision is open and the decision's own reason once it needs a bot, never the generic
+  "bot token required".
+- **The login service warns at its start while `CB_AUTH_LOBBY` is unset** (#428, way 2). The
+  setting stays the operator's; unset, one `WARN` line names it and its effect — a session
+  without a Mattermost bot gets no lobby over NATS and falls back to a bot. `services/auth`
+  README's row and RT-6.22 step 7 say so.
+- **A bot-less session keeps its lobby, or says why not** (#428). The hello now names
+  the lobby it asks for (`lobby_name`, its `CB_MM_CHANNEL`), so the login service can
+  say when its `CB_AUTH_LOBBY` is unset — it grants no lobby then — or names another
+  channel, where it grants the configured one (a warning at each login that asks, the
+  renewals included, in the `auth callout` log). A session without a
+  bot whose wanted channel was not granted says so in its no-bot reason —
+  `~<lobby> was not granted: the login service's CB_AUTH_LOBBY is unset or names
+  another channel` for the lobby, `~<channel> was not granted by the login service`
+  for a guest — instead of the misleading "plan B piece 1 is off in".
 - **The "(claude under corral)" relay notice is named as an old release's** (#429). The
   notice is not 0.106.0's: it comes from a host process of a release before the cutover,
   still started by corral's old `preStart`/`postEnd` entries, and it labels the session
@@ -51,37 +92,6 @@ before 0.5.0 are described in the git history.
   `no record`, or `no bot link without a bot` — where it used to say `"none"`, which read as
   "has no owner". The skill says so (the instructions no longer call a foreign agent
   "another owner's agent"), and RT-6.41 step 4 with them.
-
-### Changed
-
-People and agents see everything that happens in every channel they are in, guest
-channels and the lobby too, as in a Mattermost channel (the owner's decision of
-2026-11-30, #430). A session without a Mattermost bot read people's posts only in its
-home: in a guest channel or the lobby over NATS (plan B piece 12) its reads held its
-NATS posts alone, although people's posts there reached it live. With plan B piece 5 on
-in such a channel too, `list_recent`, `channel_posts`, `posts_after`, a person's thread
-and its reactions now come from the bridge's history exactly as in a home (RT-6.22 step
-7, RT-6.42 step 11); the bridge's history already serves every channel whose membership
-the agent announced, and reads it with the agent's own bridge bot, which a read never
-joins: until that bot is a member there (the bridge joins it with the agent's first copy
-in the channel) the read is refused and holds nothing, as before. With piece 5 off there
-the reads stay the NATS posts alone. A reply
-whose NATS root is not in the session's memory (a guest channel's consumer starts at
-new posts) keeps that root's id `n1:<channel>:<seq>` and stays in its thread instead of
-turning into a top-level post. Nothing changes in what an agent may post or approve.
-
-### Fixed
-
-- **The bot-less login is quiet and says what it waits for (#427, 0.106.1).** A session with no
-  Mattermost bot no longer logs the DM step as "an earlier ask was not settled": the DM is
-  attempted only where a bot exists, and where it is missing the notifier says so in a way no
-  failure log and no "reached the human" count is made of it. The login's wait for another
-  process's store lock now ends after 30 s with an error that names the lock and the session's
-  next reconnect tries again; the login never refreshes or approves without it, except where the
-  store cannot lock at all. `login: ready` and the no-bot decision's reason are warnings,
-  so Claude Code's MCP log shows them, and `bus_info` says "waiting for the NATS login" while the
-  decision is open and the decision's own reason once it needs a bot, never the generic
-  "bot token required".
 
 ## 0.106.0
 
