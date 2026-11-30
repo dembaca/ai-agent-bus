@@ -759,9 +759,10 @@ async def test_the_dm_notifier_posts_nothing_once_the_session_holds_no_bot(state
         await note.refused()
         assert len(chat.posted) == 3                     # and the refusal, too
         nobot.hold(chat)
-        # Quiet, not a NotifyError (#427): no DM is the expected way here, and Combined would
-        # log a NotifyError as "the approval did not go out" on every bot-less start.
-        await note.waiting(login.DeviceGrant("https://kc/d", "https://kc/d?c=2", "EFGH", 600))
+        # NoBot, not a plain NotifyError (#427): the way does not exist now, so Combined neither
+        # counts it as reached nor logs it as "the approval did not go out".
+        with pytest.raises(login.NoBot):
+            await note.waiting(login.DeviceGrant("https://kc/d", "https://kc/d?c=2", "EFGH", 600))
         await note.refused()                             # no DM either (piece 14c-3)
         assert len(chat.posted) == 3                     # no second DM, no ask
     finally:
@@ -795,10 +796,66 @@ async def test_a_bot_less_start_asks_no_dm_and_logs_no_noise(state, caplog):
         nobot.reset()
 
 
-async def test_the_store_lock_wait_ends_with_a_warning_that_names_it(monkeypatch, caplog):
-    """#427 point 2: another process of the same user (an approval waiting for the device, or a
-    server that did not end) must not hide the login for ever - after LOCK_WAIT_SEC the login
-    goes on without the lock, and the warning says whose lock it is."""
+async def test_a_no_bot_notifier_is_not_counted_as_reached():
+    """#427, Fable's medium: the quiet DM without a bot must not count as a way that reached the
+    human, or an approval whose machine way failed would go on unseen (and hold the lock)."""
+    from mattermost_ai_agent_bus import nobot
+
+    class ClosedErr:
+        def write(self, text):
+            raise OSError("no stderr")
+
+        def flush(self):
+            pass
+
+    chat = FakeChat(people={"u1": "alice"})
+    chat.token = None
+    note = login_notice.DMNotifier(lambda: asyncio.sleep(0, chat), lambda: "alice")
+    shown = login_notice.Shown("https://kc", opener=lambda link: False, err=ClosedErr())
+    nobot.reset()
+    try:
+        with pytest.raises(login.NotifyError, match="reached no one"):
+            await login_notice.Combined(shown, note).waiting(
+                login.DeviceGrant("https://kc/d", "https://kc/d?c=1", "ABCD", 600))
+    finally:
+        nobot.reset()
+
+
+async def test_a_notifier_whose_session_gets_a_bot_later_sends_the_dm(state):
+    """#427: the no-bot answer is read at each approval, so a bot that registers after the login
+    started still gets the DM and the ask."""
+    from mattermost_ai_agent_bus import nobot
+    chat = FakeChat(people={"u1": "alice"}, post_id="ask1")
+    chat.token = None
+    note = login_notice.DMNotifier(lambda: asyncio.sleep(0, chat), lambda: "alice")
+    nobot.reset()
+    try:
+        with pytest.raises(login.NoBot):
+            await note.waiting(login.DeviceGrant("https://kc/d", "https://kc/d?c=1", "ABCD", 600))
+        assert chat.posted == []
+        chat.token = "t"                                 # the session registered its bot meanwhile
+        await note.waiting(login.DeviceGrant("https://kc/d", "https://kc/d?c=2", "EFGH", 600))
+        assert len(chat.posted) == 2                     # the DM and the ask
+    finally:
+        nobot.reset()
+
+
+async def test_a_ready_login_is_logged_at_warning(caplog):
+    """#427 point 3: Claude Code's MCP log keeps warnings and errors, and "login: ready" is what
+    the human waits for."""
+    store, script = keystore.Ephemeral(), Script()
+    put(store, "refresh-secret-0")
+    lg = mk(store, transport=httpx.MockTransport(script), notifier=Note())
+    with caplog.at_level(logging.WARNING):
+        await lg.run()
+    ready = [r for r in caplog.records if r.getMessage() == "login: ready"]
+    assert [r.levelno for r in ready] == [logging.WARNING]
+
+
+async def test_the_store_lock_wait_stops_the_login_and_names_the_lock(monkeypatch):
+    """#427 point 2, Fable's high: another process of the same user (an approval waiting for the
+    device, or a server that did not end) must not hide the login for ever - and the login must
+    never refresh or approve without the lock, so it stops with an error that names the lock."""
     class LockedStore:
         def try_lock(self, entry):
             return None
@@ -808,11 +865,11 @@ async def test_the_store_lock_wait_ends_with_a_warning_that_names_it(monkeypatch
 
     lg = mk(store=LockedStore())
     monkeypatch.setattr(login, "LOCK_WAIT_SEC", 0.0)
-    with caplog.at_level(logging.WARNING):
+    with pytest.raises(login.LoginError) as exc:
         async with lg._file_lock("refresh_a"):
-            pass
-    assert "held by another process" in caplog.text
-    assert "refresh_a" in caplog.text and "goes on without it" in caplog.text
+            raise AssertionError("the body must not run without the lock")
+    assert "held by another process" in str(exc.value) and "refresh_a" in str(exc.value)
+    assert "a later start retries" in str(exc.value)
 
 
 async def _quiet_services(monkeypatch):

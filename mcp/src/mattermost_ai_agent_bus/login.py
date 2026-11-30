@@ -154,6 +154,11 @@ class NotifyError(LoginError):
     """The approval link could not be delivered to the human."""
 
 
+class NoBot(NotifyError):
+    """No Mattermost bot in this session: the DM is not a way to the human just now, and its
+    absence is no failure (the approval is the machine's, piece 14c-3, #427)."""
+
+
 class _Unreachable(LoginError):
     """Keycloak did not answer (network error); a poll tries again."""
 
@@ -483,20 +488,22 @@ class Login:
     @contextlib.asynccontextmanager
     async def _file_lock(self, entry: str) -> AsyncIterator[None]:
         """The store's lock for this token's entry (flock for a HostFile), taken
-        without blocking the event loop. Without a lock, the login goes on — and after
-        LOCK_WAIT_SEC of another process holding it, with a warning that names the wait:
-        an approval that waits for the device (it holds the lock for `expires_in`) or a
-        stopped server's lock must not hide the login for ever (#427)."""
+        without blocking the event loop. Without a lock (the store cannot lock), the login goes
+        on; after LOCK_WAIT_SEC of another process holding it, a LoginError names the held lock
+        and the login stops: an approval that waits for the device (it holds the lock for
+        `expires_in`) or a stopped server makes the lock wait, and the login never refreshes or
+        approves without it (#427)."""
         handle: object | None = None
         deadline = time.monotonic() + LOCK_WAIT_SEC
         try:
             while (handle := await self._io(self._store.try_lock, entry)) is None:
                 if time.monotonic() >= deadline:
-                    log.warning("login: the store's lock for %s is held by another process of this "
-                                "user after %.0f s (an approval waiting for the device, or a server "
-                                "that did not end); the login goes on without it",
-                                entry, LOCK_WAIT_SEC)
-                    break
+                    # Never refresh or approve without the lock: two processes would ask twice,
+                    # and the later refresh would drop the other's token (#427).
+                    raise LoginError(
+                        f"the store's lock for {entry} is held by another process of this user "
+                        f"after {LOCK_WAIT_SEC:.0f} s (an approval waiting for the device, or a "
+                        f"server that did not end); the login stops, a later start retries")
                 await asyncio.sleep(LOCK_POLL_SEC)
         except (keystore.KeyStoreError, OSError) as exc:
             log.warning("login: the store's lock is not taken (%s)", type(exc).__name__)

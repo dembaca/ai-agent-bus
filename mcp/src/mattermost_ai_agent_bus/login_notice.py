@@ -160,12 +160,15 @@ class Combined:
                 log.warning("login: an earlier ask was not settled (%s)", type(exc).__name__)
 
     async def waiting(self, grant: DeviceGrant) -> None:
-        from .login import NotifyError
+        from .login import NoBot, NotifyError
         reached = 0
         for part in self._parts:
             try:
                 await part.waiting(grant)
                 reached += 1
+            except NoBot:
+                # A way that does not exist now (no bot): not reached, and no warning (#427).
+                continue
             except Exception as exc:  # noqa: BLE001 - another way may reach the human
                 log.warning("login: the approval did not go out by %s (%s)",
                             type(part).__name__, type(exc).__name__)
@@ -264,11 +267,13 @@ class DMNotifier:
         return client
 
     async def waiting(self, grant: DeviceGrant) -> None:
+        from .login import NoBot
         client = await self._with_bot()
         if client is None:
             # No bot (yet): no DM, no ask - the approval is the machine's (piece 14c-3, RT-6.34).
-            # Quiet, never NotifyError: the machine's way reached the human.
-            return
+            # NoBot says "this way does not exist now": Combined neither counts it as reached nor
+            # logs it as a failure (#427).
+            raise NoBot("no Mattermost bot in this session: the approval is at this machine only")
         if self._ask:  # an earlier approval's ask is settled, never left open
             await self.settled("replaced")
         client, human, dm = await self._target()
