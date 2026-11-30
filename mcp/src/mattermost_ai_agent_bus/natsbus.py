@@ -1331,7 +1331,7 @@ def crown_holder(claims: Mapping[str, int], presence: Mapping[str, tuple[float, 
 def build_hello(token: str, home: str, guests: tuple[str, ...], lobby: bool,
                 since: Mapping[str, int | tuple[int, int]], *, fresh_presence: bool = False,
                 trusted: tuple[str, ...] = (), trusted_cut: bool = False,
-                session: str = "") -> str:
+                session: str = "", lobby_name: str = "") -> str:
     """The CONNECT `auth_token` the login service reads (callout.Hello). It holds the
     access token: never log it. A `since` value is a sequence, or the bus's
     (sequence, server time) pair (#213): the hello carries the sequence only."""
@@ -1342,6 +1342,10 @@ def build_hello(token: str, home: str, guests: tuple[str, ...], lobby: bool,
         hello["guests"] = list(guests)
     if lobby:
         hello["lobby"] = True
+        if lobby_name:
+            # the channel itself, so the login service can name a mismatch with its CB_AUTH_LOBBY
+            # instead of silently granting nothing (#428)
+            hello["lobby_name"] = lobby_name
     if trusted:
         hello["trusted"] = list(trusted)
     if trusted_cut:
@@ -1904,7 +1908,8 @@ class NatsBus:
         key = self._login.nkey()
         hello = build_hello(token, self._s.home, self._s.guests, self._s.lobby, self.since(),
                             fresh_presence=not self._presence_read, trusted=self._s.trusted,
-                            trusted_cut=self._s.trusted_cut, session=self._session)
+                            trusted_cut=self._s.trusted_cut, session=self._session,
+                            lobby_name=self._s.lobby_channel if self._s.lobby else "")
         del token
         nc = NatsClient()
         # nats-py has no argument for the public key with a signature callback; this is the

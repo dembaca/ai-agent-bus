@@ -3,6 +3,19 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+### Fixed
+
+- **A bot-less session keeps its lobby, or says why not** (#428). The hello now names
+  the lobby it asks for (`lobby_name`, its `CB_MM_CHANNEL`), so the login service can
+  say when its `CB_AUTH_LOBBY` is unset or names another channel instead of granting
+  nothing in silence (one warning each, in the `auth callout` log). A session without a
+  bot whose wanted channel was not granted says so in its no-bot reason —
+  `~<lobby> was not granted: the login service's CB_AUTH_LOBBY is unset or names
+  another channel` for the lobby, `~<channel> was not granted by the login service`
+  for a guest — instead of the misleading "plan B piece 1 is off in".
+
 ## 0.106.0
 
 Needs: every channel on nats with every piece on, bridge and login service on this release, new names set.

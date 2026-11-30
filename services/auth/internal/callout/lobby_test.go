@@ -183,3 +183,40 @@ func TestALobbyTheDirectoryDoesNotHoldIsRefused(t *testing.T) {
 		"bus.ch.lobby." + a.name: false, "presence.crown.lobby." + a.name: false, "presence.ask.lobby." + a.name: false,
 	})
 }
+
+// #428: a hello that asks for the lobby while CB_AUTH_LOBBY is unset is told so in the log,
+// and no lobby is granted: before, it was silent and the session lost the lobby without a trace.
+func TestAnUnsetLobbyWarnsAndGrantsNone(t *testing.T) {
+	c := newConsumerLab(t, nil)
+	c.setup()
+	c.chat.Channels["bob"] = []string{"home", "secret", "lobby"}
+	c.svc.cfg.Lobby = ""
+	before := len(c.logs.String())
+	a, err := c.login("bob", newHost(), Hello{Home: "home", Lobby: true, LobbyName: "agents"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logged := c.logs.String()[before:]
+	if !strings.Contains(logged, "CB_AUTH_LOBBY is unset") {
+		t.Errorf("no warning that the lobby is unconfigured: %s", logged)
+	}
+	publishes(t, a, map[string]bool{"bus.ch.lobby." + a.name: true, "bus.ch.home." + a.name: false})
+}
+
+// #428: the hello names its lobby; another name than this service's CB_AUTH_LOBBY warns, and
+// the configured lobby is granted as before.
+func TestALobbyNameMismatchWarns(t *testing.T) {
+	c := newConsumerLab(t, nil)
+	c.setup()
+	c.chat.Channels["bob"] = []string{"home", "lobby"}
+	before := len(c.logs.String())
+	a, err := c.login("bob", newHost(), Hello{Home: "home", Lobby: true, LobbyName: "agents"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logged := c.logs.String()[before:]
+	if !strings.Contains(logged, "names another lobby") || !strings.Contains(logged, "CB_AUTH_LOBBY") {
+		t.Errorf("no mismatch warning: %s", logged)
+	}
+	publishes(t, a, map[string]bool{"bus.ch.lobby." + a.name: false})
+}

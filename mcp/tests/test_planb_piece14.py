@@ -45,6 +45,11 @@ class Bus:
     linked: list[tuple[str, str]] = field(default_factory=list)
     dm_source: Any = None
     shown_source: Any = None
+    # the credential's granted channels (name -> id); None while no record was read (#428)
+    granted: dict[str, str] | None = None
+
+    def channel_ids(self) -> dict[str, str] | None:
+        return self.granted
 
     def planb_pieces(self, channel: str) -> frozenset[int]:
         return self.pieces.get(channel, frozenset()) if channel in self.channels else frozenset()
@@ -117,6 +122,25 @@ def test_a_channel_not_over_nats_needs_a_bot(channel: str) -> None:
     bus.channels.remove(channel)  # not asked for, or not granted by the login service
     port, _, _ = _port(bus)
     assert port.bot_needed() == f"~{channel} does not run over NATS"
+
+
+def test_a_channel_the_credential_does_not_grant_says_so() -> None:
+    """#428: a wanted channel the credential does not grant has no record, so the old reason
+    said "piece 1 is off" and named the wrong cause. It says it was not granted instead."""
+    bus = Bus()
+    bus.granted = {"home": "h" * 26, "lobby": "l" * 26}
+    port, _, _ = _port(bus)
+    assert port.bot_needed() == "~guest was not granted by the login service"
+
+
+def test_an_ungranted_lobby_names_the_setting_that_decides_it() -> None:
+    """#428: the lobby is the usual one, because the login service grants it from CB_AUTH_LOBBY,
+    which is unset by default: the reason names that setting, not plan B piece 1."""
+    bus = Bus()
+    bus.granted = {"home": "h" * 26, "guest": "g" * 26}
+    port, _, _ = _port(bus)
+    assert port.bot_needed() == ("~lobby was not granted: the login service's CB_AUTH_LOBBY is "
+                                 "unset or names another channel")
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
