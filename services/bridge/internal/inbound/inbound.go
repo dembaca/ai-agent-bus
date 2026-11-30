@@ -124,7 +124,12 @@ type Bridge struct {
 	// PermissionDMs is set while the bridge answers permission requests
 	// (RT-6.13, plan B piece 10): the signal names piece 10 then, in a home
 	// where its switch is on.
-	PermissionDMs                                  bool
+	PermissionDMs bool
+	// FileCopies is set while the bridge answers file requests (RT-6.33,
+	// plan B piece 8), its copy op and the mirror's posts with files
+	// included: the signal names piece 8 then, in a home where its switch
+	// is on.
+	FileCopies                                     bool
 	Reach, Margin, SignalEvery, SignalValid, Retry time.Duration
 
 	me     string
@@ -313,8 +318,9 @@ func (b *Bridge) signal(ctx context.Context, h *home) {
 
 // pieces are the plan B pieces whose bridge half runs for the home, each
 // while its switch is on there: piece 6 (asks, RT-6.11 step 7) and piece 7
-// (replies and reactions to a person's post, RT-6.42 step 13), and piece 10
-// (a tool permission prompt's DM, RT-6.13) only while PermissionDMs says its
+// (replies and reactions to a person's post, RT-6.42 step 13), piece 8 (files,
+// RT-6.33) only while FileCopies says its handler is wired, and piece 10 (a
+// tool permission prompt's DM, RT-6.13) only while PermissionDMs says its
 // handler is wired.
 func (b *Bridge) pieces(home string) []int {
 	if b.Switches == nil {
@@ -325,6 +331,9 @@ func (b *Bridge) pieces(home string) []int {
 		if b.Switches.On(n, home) {
 			on = append(on, n)
 		}
+	}
+	if b.FileCopies && b.Switches.On(8, home) { // files, posted with the agent's own bot
+		on = append(on, 8)
 	}
 	if b.PermissionDMs && b.Switches.On(10, home) { // a permission prompt's DM
 		on = append(on, 10)

@@ -49,10 +49,10 @@ def test_both_unset_the_login_is_off_and_silent(monkeypatch, caplog):
 
 
 def test_one_without_the_other_is_a_logged_configuration_error(monkeypatch, caplog):
-    for name in ("MM_LOGIN_ISSUER", "MM_LOGIN_CLIENT_ID"):
-        monkeypatch.delenv("MM_LOGIN_ISSUER", raising=False)
-        monkeypatch.delenv("MM_LOGIN_CLIENT_ID", raising=False)
-        monkeypatch.setenv(name, ISSUER if name == "MM_LOGIN_ISSUER" else "agent-bus")
+    for name in ("CB_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID"):
+        monkeypatch.delenv("CB_LOGIN_ISSUER", raising=False)
+        monkeypatch.delenv("CB_LOGIN_CLIENT_ID", raising=False)
+        monkeypatch.setenv(name, ISSUER if name == "CB_LOGIN_ISSUER" else "agent-bus")
         caplog.clear()
         with caplog.at_level(logging.ERROR):
             assert login.settings_from_env() is None
@@ -63,8 +63,8 @@ def test_one_without_the_other_is_a_logged_configuration_error(monkeypatch, capl
     "http://kc.example.test/realms/bus", "ftp://localhost/x", "https://", "kc.example.test",
     "https://user:pw@kc.example.test/realms/bus"])
 def test_a_wrong_issuer_turns_the_login_off(monkeypatch, caplog, issuer):
-    monkeypatch.setenv("MM_LOGIN_ISSUER", issuer)
-    monkeypatch.setenv("MM_LOGIN_CLIENT_ID", "agent-bus")
+    monkeypatch.setenv("CB_LOGIN_ISSUER", issuer)
+    monkeypatch.setenv("CB_LOGIN_CLIENT_ID", "agent-bus")
     with caplog.at_level(logging.ERROR):
         assert login.settings_from_env() is None
     assert "login is off" in caplog.text
@@ -75,8 +75,8 @@ def test_a_wrong_issuer_turns_the_login_off(monkeypatch, caplog, issuer):
     "https://kc.example.test/realms/bus/", "http://localhost:8080/realms/bus",
     "http://127.0.0.1:8080/realms/bus", "http://[::1]:8080/realms/bus"])
 def test_https_or_http_on_loopback_is_accepted(monkeypatch, issuer):
-    monkeypatch.setenv("MM_LOGIN_ISSUER", issuer)
-    monkeypatch.setenv("MM_LOGIN_CLIENT_ID", "agent-bus")
+    monkeypatch.setenv("CB_LOGIN_ISSUER", issuer)
+    monkeypatch.setenv("CB_LOGIN_CLIENT_ID", "agent-bus")
     s = login.settings_from_env()
     assert s is not None
     assert s.issuer == issuer.rstrip("/")
@@ -84,15 +84,15 @@ def test_https_or_http_on_loopback_is_accepted(monkeypatch, issuer):
 
 
 def test_nkey_store_setting(monkeypatch, caplog):
-    monkeypatch.setenv("MM_LOGIN_ISSUER", ISSUER)
-    monkeypatch.setenv("MM_LOGIN_CLIENT_ID", "agent-bus")
-    monkeypatch.setenv("MM_LOGIN_NKEY", "HOST")
+    monkeypatch.setenv("CB_LOGIN_ISSUER", ISSUER)
+    monkeypatch.setenv("CB_LOGIN_CLIENT_ID", "agent-bus")
+    monkeypatch.setenv("CB_LOGIN_NKEY", "HOST")
     s = login.settings_from_env()
     assert s is not None and s.nkey_store == "host"
-    monkeypatch.setenv("MM_LOGIN_NKEY", "cloud")
+    monkeypatch.setenv("CB_LOGIN_NKEY", "cloud")
     with caplog.at_level(logging.ERROR):
         assert login.settings_from_env() is None
-    assert "MM_LOGIN_NKEY" in caplog.text
+    assert "CB_LOGIN_NKEY" in caplog.text
 
 
 async def test_start_without_settings_runs_nothing():
@@ -662,8 +662,8 @@ async def test_callers_waiting_for_a_successful_approval_share_its_token():
 
 
 async def test_start_is_idempotent(monkeypatch):
-    monkeypatch.setenv("MM_LOGIN_ISSUER", ISSUER)
-    monkeypatch.setenv("MM_LOGIN_CLIENT_ID", "agent-bus")
+    monkeypatch.setenv("CB_LOGIN_ISSUER", ISSUER)
+    monkeypatch.setenv("CB_LOGIN_CLIENT_ID", "agent-bus")
     ran = []
 
     async def run(self):
@@ -710,8 +710,8 @@ class _Spy:
 
 
 def _login_env(monkeypatch, tmp_path):
-    monkeypatch.setenv("MM_LOGIN_ISSUER", ISSUER)
-    monkeypatch.setenv("MM_LOGIN_CLIENT_ID", "agent-bus")
+    monkeypatch.setenv("CB_LOGIN_ISSUER", ISSUER)
+    monkeypatch.setenv("CB_LOGIN_CLIENT_ID", "agent-bus")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     # keystore.default() as chosen, never the real keychain in a test
     monkeypatch.setattr(keystore, "_chosen", keystore.HostFile(tmp_path / "login"))
@@ -730,16 +730,6 @@ def _check_current():
     assert kinds == [login_notice.Shown, login_notice.DMNotifier]
 
 
-def _check_relayed():
-    """RT-6.18, #154: the host process of a keyless session has no login and no
-    store of its own; the relay in the sandbox holds it."""
-    from mattermost_ai_agent_bus import login_relay
-    lg = login.current()
-    assert isinstance(lg, login_relay.RelayedLogin)
-    assert not hasattr(lg, "_store")
-    assert isinstance(lg._notifier, login_notice.DMNotifier)   # the DM still goes from here
-
-
 async def test_a_bot_less_session_shows_the_approval_at_the_machine_only(monkeypatch, tmp_path):
     """RT-6.34, piece 14c-3: the DM and the ask stay while a bot is there (main's tests
     above); a session that decided to hold no bot has neither, the machine only."""
@@ -753,20 +743,6 @@ async def test_a_bot_less_session_shows_the_approval_at_the_machine_only(monkeyp
         current = login.current()
         assert isinstance(current, login.Login)
         assert isinstance(current._notifier, login_notice.Shown)
-    finally:
-        login.stop()
-        nobot.reset()
-
-
-async def test_a_bot_less_relayed_login_has_no_dm(monkeypatch, tmp_path):
-    from mattermost_ai_agent_bus import nobot
-    _login_env(monkeypatch, tmp_path)
-    nobot.reset()
-    nobot.hold(FakeChat())
-    try:
-        login.start_relayed(lambda: asyncio.sleep(0, None))
-        current = login.current()
-        assert current is not None and current._notifier is None
     finally:
         login.stop()
         nobot.reset()
@@ -815,27 +791,10 @@ async def _quiet_services(monkeypatch):
     monkeypatch.setattr(release, "check_loop", forever)
 
 
-async def test_hosted_services_start_the_login_without_waiting_and_stop_it(monkeypatch, tmp_path):
-    from mattermost_ai_agent_bus import hosted
-    _login_env(monkeypatch, tmp_path)
-    await _quiet_services(monkeypatch)
-    spy = _Spy(monkeypatch)
-    from mattermost_ai_agent_bus import login_relay
-    monkeypatch.setattr(login_relay.RelayedLogin, "run", login.Login.run)  # the spy's
-    async with hosted.services("k" * 64, object()):   # type: ignore[arg-type]
-        await asyncio.wait_for(spy.started.wait(), 2)  # the task runs, the session is already inside
-        _check_relayed()
-        assert spy.stopped == []
-    assert spy.stopped == [True] and login.current() is None
-    await asyncio.sleep(0)
-    assert spy.cancelled
-
-
 async def test_the_server_lifespan_starts_the_login_without_waiting_and_stops_it(monkeypatch, tmp_path):
     from mattermost_ai_agent_bus import attest, lease, release, server
     _login_env(monkeypatch, tmp_path)
     await _quiet_services(monkeypatch)
-    monkeypatch.setattr(server, "HOSTED", False)
 
     async def no_api():
         return None
@@ -853,13 +812,19 @@ async def test_the_server_lifespan_starts_the_login_without_waiting_and_stops_it
     assert spy.cancelled
 
 
-async def test_without_login_settings_neither_wiring_starts_anything(monkeypatch, tmp_path):
-    from mattermost_ai_agent_bus import hosted
-    monkeypatch.delenv("MM_LOGIN_ISSUER", raising=False)
-    monkeypatch.delenv("MM_LOGIN_CLIENT_ID", raising=False)
+async def test_without_login_settings_the_lifespan_starts_no_login(monkeypatch, tmp_path):
+    from mattermost_ai_agent_bus import lease, server
+    for name in ("CB_LOGIN_ISSUER", "MM_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID", "MM_LOGIN_CLIENT_ID"):
+        monkeypatch.delenv(name, raising=False)
     await _quiet_services(monkeypatch)
+
+    async def no_api():
+        return None
+
+    monkeypatch.setattr(server, "_start_hook_api", no_api)
+    monkeypatch.setattr(server, "_attest_start", lease.heartbeat)
     spy = _Spy(monkeypatch)
-    async with hosted.services("k" * 64, object()):   # type: ignore[arg-type]
+    async with server._lifespan(None):
         await asyncio.sleep(0)
         assert not spy.started.is_set() and login.current() is None
     assert spy.stopped == []
@@ -1480,3 +1445,55 @@ async def test_the_pending_grant_is_served_while_it_waits_and_gone_after():
     await lg.access_token()
     assert seen and seen[0] is not None and seen[0][1] == "ABCD-EFGH"
     assert lg.pending_line() is None
+
+
+BOTLESS = {"CB_NATS_HOMES": "home, guest, agents", "CB_MM_PROJECT_CHANNEL": "home,guest",
+           "CB_MM_CHANNEL": "agents"}
+
+
+@pytest.mark.parametrize(("extra", "want"), [
+    ({}, "host"),                                   # every channel listed, no bot: may run without one
+    ({"CB_MM_BOT_TOKEN": "t"}, "ephemeral"),        # a bot handed in
+    ({"CB_NATS_HOMES": "home, guest"}, "ephemeral"),  # the lobby not on NATS: a bot is needed
+    ({"CB_MM_PROJECT_CHANNEL": "", "CB_NATS_HOMES": "home"}, "ephemeral"),  # the lobby is the home, not on NATS
+    ({"CB_LOGIN_NKEY": "ephemeral"}, "ephemeral"),  # an explicit setting wins
+    ({"CB_MM_CHANNEL": ""}, "host"),                # the lobby's default, agents, is listed
+    ({"CB_MM_PROJECT_CHANNEL": "~Home, ~guest"}, "host"),  # a leading ~ and case, as channel_list
+])
+def test_the_nkey_store_defaults_to_host_without_a_bot(monkeypatch, extra, want):
+    """RT-6.34 step 7 (the owner's go of 2026-11-29): unset, CB_LOGIN_NKEY is `host` for a session
+    that may run without a bot, read before any login, and `ephemeral` for one with a bot."""
+    for name in ("CB_LOGIN_NKEY", "MM_LOGIN_NKEY", "CB_MM_BOT_TOKEN", "MM_BOT_TOKEN",
+                 "MM_NATS_HOMES", "MM_PROJECT_CHANNEL", "MM_CHANNEL"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in {**BOTLESS, **extra}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("CB_LOGIN_ISSUER", ISSUER)
+    monkeypatch.setenv("CB_LOGIN_CLIENT_ID", "agent-bus")
+    s = login.settings_from_env()
+    assert s is not None and s.nkey_store == want
+    assert login.shared_key() is (want == "host")
+
+
+def test_a_botless_restart_keeps_its_key_and_one_with_a_bot_does_not(monkeypatch, tmp_path):
+    """The smoke test's restart finding (a bot-less session must keep its NATS name): with the
+    default for a bot-less session the key comes back from the store on the next start; with a
+    bot it is new per process, as before."""
+    for name in ("CB_LOGIN_NKEY", "MM_LOGIN_NKEY", "CB_MM_BOT_TOKEN", "MM_BOT_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in BOTLESS.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("CB_LOGIN_ISSUER", ISSUER)
+    monkeypatch.setenv("CB_LOGIN_CLIENT_ID", "agent-bus")
+
+    def started() -> str:  # one process's start: settings from the env, the host store on disk
+        s = login.settings_from_env()
+        assert s is not None
+        return login.Login(s, store=keystore.HostFile(tmp_path / "login")).nkey().public_key
+
+    first = started()
+    assert started() == first
+    monkeypatch.setenv("CB_MM_BOT_TOKEN", "t")
+    assert started() != first and started() != started()
+    monkeypatch.delenv("CB_MM_BOT_TOKEN")
+    assert started() == first  # back without a bot: the stored seed again, nothing broken

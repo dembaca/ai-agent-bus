@@ -157,19 +157,24 @@ func TestRejections(t *testing.T) {
 	}
 }
 
-// The old AUTH_ names are still read until the removal release, with one
-// warning that names the new name (docs/env-names.md).
-func TestOldNamesStillWork(t *testing.T) {
+// The old AUTH_ names are no longer read since 0.106.0: alone, one refuses,
+// naming both; beside an equal new name it passes with one warning that
+// names it (docs/env-names.md, "After the fallbacks go").
+func TestOldNamesRefuse(t *testing.T) {
+	if _, err := Load(env(map[string]string{"AUTH_LOG_LEVEL": "debug"})); err == nil ||
+		!strings.Contains(err.Error(), "AUTH_LOG_LEVEL is no longer read since 0.106.0; set CB_AUTH_LOG_LEVEL instead") {
+		t.Fatalf("old name alone: %v", err)
+	}
 	var warnings []string
-	e := envname.New(envname.Map(map[string]string{"AUTH_LOG_LEVEL": "debug"}), func(msg string, args ...any) {
+	e := envname.New(envname.Map(map[string]string{"AUTH_LOG_LEVEL": "debug", "CB_AUTH_LOG_LEVEL": "debug"}), func(msg string, args ...any) {
 		warnings = append(warnings, fmt.Sprint(append([]any{msg}, args...)...))
 	})
 	cfg, err := Load(e)
 	if err != nil || cfg.LogLevel != slog.LevelDebug {
 		t.Fatalf("Load: %+v %v", cfg, err)
 	}
-	if len(warnings) != 1 || !strings.Contains(warnings[0], "CB_AUTH_LOG_LEVEL") {
-		t.Fatalf("want one warning naming CB_AUTH_LOG_LEVEL, got %q", warnings)
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "AUTH_LOG_LEVEL") {
+		t.Fatalf("want one warning naming AUTH_LOG_LEVEL, got %q", warnings)
 	}
 }
 

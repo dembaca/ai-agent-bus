@@ -484,7 +484,7 @@ class Pusher:
             return
         await conn.initialized.wait()
         # A connection is confirmed by its own check, also one of a process that
-        # lived on (a relay reconnect: /reload-plugins, /mcp; RT-6.18). Reset
+        # lived on (a reconnect: /reload-plugins, /mcp). Reset
         # before prepare, which waits for the network and forgets the
         # confirmation file: in that time the old code must confirm nothing,
         # or channel_ok would write the file again beside an unconfirmed pusher.

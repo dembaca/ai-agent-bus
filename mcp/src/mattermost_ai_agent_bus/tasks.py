@@ -299,7 +299,7 @@ def roster(rows: list[RosterEntry], posts: Sequence[Post], names: Mapping[str, s
                "branch": meta.get("branch"),
                "skills": [s.get("name") for s in card.get("skills") or []] or None,
                # RT-6.30: the version its status names, else its HELLO card's;
-               # source "unchecked" or "unsigned" (none: a signed release, or unknown).
+               # source "unsigned", "plugin" or an older server's "unchecked"; none: unknown.
                "version": r.release.get("version") or card.get("version"),
                "source": r.release.get("source"),
                **(owners or {}).get(r.username, {})}

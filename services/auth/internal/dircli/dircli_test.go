@@ -463,6 +463,13 @@ func TestTheDirCAFileSetting(t *testing.T) {
 	if code := run(args, r.env(map[string]string{"CB_AUTHD_DIR_CA_FILE": caPath}), &out, &errb, r.deps()); code != exitOK {
 		t.Fatalf("new name alone: exit %d %s", code, errb.String())
 	}
+	// The old name alone refuses: ignored, the system roots would apply.
+	errb.Reset()
+	code = run(args, r.env(map[string]string{"AUTHD_DIR_CA_FILE": caPath}), &out, &errb, r.deps())
+	if code != exitUsage || !strings.Contains(errb.String(), "AUTHD_DIR_CA_FILE is no longer read since 0.106.0; set CB_AUTHD_DIR_CA_FILE instead") ||
+		strings.Contains(errb.String(), caPath) {
+		t.Fatalf("old name alone: exit %d %q", code, errb.String())
+	}
 	errb.Reset()
 	code = run(args, r.env(map[string]string{"CB_AUTHD_DIR_CA_FILE": "${CB_AUTHD_DIR_CA_FILE}"}), &out, &errb, r.deps())
 	if code != exitUsage || !strings.Contains(errb.String(), "CB_AUTHD_DIR_CA_FILE holds an unexpanded") {
@@ -910,17 +917,35 @@ func TestAccountServerTextIsCleaned(t *testing.T) {
 	}
 }
 
-// The old AUTHD_ and AUTH_ names still work until the removal release, with
-// one warning each on stderr that names the new name (docs/env-names.md).
-func TestOldNamesStillWork(t *testing.T) {
+// The old AUTHD_ and AUTH_ names are no longer read since 0.106.0: alone,
+// each refuses on stderr naming its new name and exits non-zero, before any
+// request; beside an equal new name each passes with one warning
+// (docs/env-names.md, "After the fallbacks go").
+func TestOldNamesRefuse(t *testing.T) {
 	r := newRig(t)
 	old := map[string]string{"AUTHD_DIR_API": r.api.URL, "AUTH_KEYCLOAK_ISSUER": r.kc.URL, "AUTH_KEYCLOAK_CLIENT_ID": "authd-cli"}
 	var out, errb bytes.Buffer
-	if code := run([]string{"ls"}, envname.Map(old), &out, &errb, r.deps()); code != 0 {
-		t.Fatalf("exit %d: %s", code, errb.String())
+	if code := run([]string{"ls"}, envname.Map(old), &out, &errb, r.deps()); code == 0 {
+		t.Fatalf("exit 0 with old names alone: %s", errb.String())
 	}
-	if n := strings.Count(errb.String(), "warning"); n != 3 || !strings.Contains(errb.String(), "CB_AUTHD_DIR_API") {
-		t.Fatalf("want three warnings naming the new names, got %q", errb.String())
+	for o, n := range map[string]string{"AUTHD_DIR_API": "CB_AUTHD_DIR_API", "AUTH_KEYCLOAK_ISSUER": "CB_AUTH_KEYCLOAK_ISSUER",
+		"AUTH_KEYCLOAK_CLIENT_ID": "CB_AUTH_KEYCLOAK_CLIENT_ID"} {
+		if !strings.Contains(errb.String(), o+" is no longer read since 0.106.0; set "+n+" instead") {
+			t.Errorf("no refusal of %s: %q", o, errb.String())
+		}
+	}
+	r.mu.Lock()
+	calls := len(r.calls)
+	r.mu.Unlock()
+	if strings.Contains(errb.String(), r.api.URL) || calls != 0 {
+		t.Fatalf("a value in the refusal, or a request was made: %q", errb.String())
+	}
+	errb.Reset()
+	equal := map[string]string{"CB_AUTHD_DIR_API": r.api.URL, "AUTHD_DIR_API": r.api.URL,
+		"CB_AUTH_KEYCLOAK_ISSUER": r.kc.URL, "CB_AUTH_KEYCLOAK_CLIENT_ID": "authd-cli"}
+	if code := run([]string{"ls"}, envname.Map(equal), &out, &errb, r.deps()); code != 0 ||
+		strings.Count(errb.String(), "warning") != 1 || !strings.Contains(errb.String(), "AUTHD_DIR_API") {
+		t.Fatalf("both equal: exit %d %q", code, errb.String())
 	}
 	errb.Reset()
 	both := map[string]string{"CB_AUTHD_DIR_API": r.api.URL, "AUTHD_DIR_API": "https://elsewhere.example"}

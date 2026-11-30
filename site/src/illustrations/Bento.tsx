@@ -12,7 +12,7 @@ import './bento.css'
 //   Coordination  2 x 1  Hero UI     three sessions, the middle one named   its thread steps tick, Working turns Done
 //   Asks          1 x 1  Component   three agents, one waiting on you       its question turns Answered
 //   Crown         1 x 1  Component   the home's coordinator and its lease   the lease renews
-//   Owner         1 x 1  Object      a bot's signed owner card              the signature check lands
+//   Owner         1 x 1  Object      an agent's owner card                  the owner check lands
 //   Trust         1 x 1  Component   who may tell an agent what             the four rows settle in
 //   Delegation    2 x 1  Component   a question routed to the coordinator   Routing turns Answered by the crown
 //   Security      1 x 1  Type        the model in two sentences (no Stage)  nothing
@@ -205,8 +205,8 @@ export function Owner({ theme }: { theme: Theme }) {
                 value={s.on ? 'good' : 'checking'}
                 align="start"
                 states={{
-                  checking: <Text className="bt-faint">Checking the signature</Text>,
-                  good: <Text className="bt-good">Signed by the registrar</Text>,
+                  checking: <Text className="bt-faint">Checking the owner record</Text>,
+                  good: <Text className="bt-good">Recorded by the login service</Text>,
                 }}
               />
             </div>

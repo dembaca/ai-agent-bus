@@ -35,8 +35,9 @@ type Config struct {
 	ShutdownTimeout time.Duration
 }
 
-// Load reads the configuration from environment variables, by their CB_AUTH_
-// names with the old AUTH_ names as a fallback (envname, docs/env-names.md).
+// Load reads the configuration from environment variables by their CB_AUTH_
+// names; an old AUTH_ name set without its new name refuses (envname,
+// docs/env-names.md).
 //
 // It returns the first invalid value as an error that names the variable, so a
 // half-configured service never starts. Two names of one setting with

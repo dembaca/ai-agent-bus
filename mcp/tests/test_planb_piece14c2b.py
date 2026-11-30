@@ -3,8 +3,8 @@
 bot (nobot.held) and with its NATS name is served by the hook API - authenticated by the
 server's own key, as every session - and every route keys by the NATS name (identity.py); the
 status, the crown and the heartbeat run without a token where the status is mirrored (plan B
-piece 9, lease._beats). With a bot every answer is as before. Inert until piece 14c-2c flips
-nobot.CROWN_NEEDS_BOT: no session decides so yet.
+piece 9, lease._beats). With a bot every answer is as before. Switched on by plan B piece 14c-2c,
+the flip.
 
 Unit tests on the fake NATS bus of test_nats_port.py with every plan B piece on and every
 Mattermost call of the adapter failing the test; with MM_TEST_NATS=1 and CB_NATS_SERVER one test
@@ -63,7 +63,7 @@ def _clean(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     nobot.reset()
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
-    monkeypatch.delenv("MM_BOT_USER_ID", raising=False)
+    monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
     monkeypatch.setattr(lease, "_beat_off", "")
     monkeypatch.setattr(lease, "_beat_warned", False)
     yield
@@ -200,18 +200,6 @@ async def test_without_a_nats_name_every_route_is_a_503(bl: BotLess, serve: Any)
         assert r.json()["no_bot"] == hookapi.NO_NAME
     assert (await h.get("/v1/instructions")).status_code == 200  # the exempt routes stay
     assert bl.calls == []
-
-
-@pytest.mark.parametrize("note", [nobot.WAITING, nobot.REGISTERING, nobot.FAILED.format(why="RuntimeError")])
-async def test_an_open_or_failed_registration_is_a_503_with_its_reason(serve: Any, note: str) -> None:
-    """RT-6.18 step 13: the host process's decision open, the bot being registered, or its
-    registration failed: no token and no decision without a bot, so 503 with nobot.status."""
-    client = HookClient()
-    client.token = None
-    nobot._set_note(client, note)
-    _, h = await serve(client)
-    r = await h.get("/v1/me")
-    assert r.status_code == 503 and r.json() == {"error": "no bus session", "no_bot": note}
 
 
 async def test_with_a_bot_the_answers_are_as_before(serve: Any) -> None:
@@ -384,6 +372,8 @@ async def test_the_bye_without_a_bot_goes_over_nats(bl: BotLess, monkeypatch: py
     ownpost.record(NAME_ME, HOME_ID, hello)
     monkeypatch.setattr(server, "_client", bl.port)
     monkeypatch.setattr(server, "_exit_handled", False)
+    monkeypatch.setattr(server, "_nats_bye_tried", False)
+    monkeypatch.setattr(server, "_loop", None)
     await server._bye_on_nats()
     last = ownpost.read(NAME_ME)
     assert "BYE" in last["MSG"] and last["HELLO"] == hello.id
@@ -410,24 +400,66 @@ async def test_no_bye_over_nats_with_a_bot(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(ownpost, "bye", bye)
     monkeypatch.setattr(server, "_client", port)
     monkeypatch.setattr(server, "_exit_handled", False)
+    monkeypatch.setattr(server, "_nats_bye_tried", False)
     await server._bye_on_nats()
     assert posted == []
+
+
+async def test_a_signal_without_a_bot_says_bye_over_nats(bl: BotLess, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.2, RT-6.10 error handling (review of #365): SIGTERM, SIGHUP and a parent gone run the
+    exit work in a thread while the loop still runs; without a bot it posts the BYE over NATS and
+    stops the bus (the presence's bye) on that loop, bounded, and the stdin path's BYE is not
+    repeated."""
+    hello = await bl.port.post("HELLO · here", channel_id=HOME_ID)
+    ownpost.record(NAME_ME, HOME_ID, hello)
+    stopped: list[object] = []
+    byes: list[str] = []
+    stats_parts: list[float] = []
+    real_bye = ownpost.bye
+
+    async def stop(client: object) -> None:
+        stopped.append(client)
+
+    async def bye(client: Any, uid: str, timeout: float = ownpost.BYE_TIMEOUT_SEC) -> str:
+        out = await real_bye(client, uid, timeout)
+        if out == "BYE posted":
+            byes.append(uid)
+        return out
+
+    async def last_part(timeout: float = 5.0) -> None:
+        stats_parts.append(timeout)
+
+    monkeypatch.setattr(server.compose, "stop_nats", stop)
+    monkeypatch.setattr(ownpost, "bye", bye)
+    monkeypatch.setattr(server, "_final_stats_on_nats", last_part)
+    for name, value in (("_client", bl.port), ("_exit_handled", False), ("_nats_bye_tried", False),
+                        ("_loop", asyncio.get_running_loop()), ("_hook_api", None), ("_confirmed", None)):
+        monkeypatch.setattr(server, name, value)
+    monkeypatch.setattr(ownpost, "bye_sync", lambda client, uid: "no announcement")
+    monkeypatch.setattr(type(bl.inner), "keeps_bot_on_exit", False, raising=False)
+    monkeypatch.setattr(bl.inner, "shutdown_sync", lambda: "no session", raising=False)
+    await asyncio.wait_for(asyncio.to_thread(server._cleanup_on_exit), server.NATS_BYE_SEC + 2)
+    assert "BYE" in ownpost.read(NAME_ME)["MSG"] and stopped == [bl.port]
+    assert byes == [NAME_ME] and stats_parts == [server.NATS_STATS_SEC]  # the last part first
+    assert server.NATS_BYE_POST_SEC < ownpost.BYE_TIMEOUT_SEC  # the stop fits after the post
+    assert server._nats_bye_tried and bl.calls == []
+    monkeypatch.setattr(server, "_exit_handled", False)
+    await server._bye_on_nats()  # the lifespan's end after it: no second BYE
+    assert byes == [NAME_ME]
 
 
 # --- against a real nats-server (MM_TEST_NATS=1) ----------------------------------------------
 
 async def test_real_nats_a_session_without_a_bot_has_a_hook_api(
         rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, serve: Any) -> None:  # noqa: F811
-    """RT-6.17 against a real nats-server: decided without a bot (nobot.CROWN_NEEDS_BOT off,
-    as piece 14c-2c will run it), the hook API answers /v1/me with the NATS name and takes the
+    """RT-6.17 against a real nats-server: decided without a bot (since the flip, plan B
+    piece 14c-2c), the hook API answers /v1/me with the NATS name and takes the
     presence; a wrong key is a 401."""
     monkeypatch.setenv("CB_NATS_HOMES", "home guest lobby")
     monkeypatch.delenv("CB_PLANB_TEST", raising=False)
-    monkeypatch.setattr(nobot, "CROWN_NEEDS_BOT", False)
     port, inner = await _real(rig, monkeypatch, tmp_path, {c: list(range(1, 14)) for c in ("home", "guest", "lobby")})
     try:
-        out = await nobot.host_decide(port, "host-proj-abc", "d", "the-secret", timeout=10)
-        assert out.startswith("no bot"), out
+        assert await nobot.decide(port, timeout=10) == "" and nobot.held()
         assert identity.bot_less(port)
         a, h = await serve(port)
         me = await h.get("/v1/me")

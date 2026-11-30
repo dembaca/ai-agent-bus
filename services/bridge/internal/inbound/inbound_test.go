@@ -1193,6 +1193,32 @@ func TestTheSignalNamesPiece10OnlyWhileSwitchAndHandlerAreOn(t *testing.T) {
 	}
 }
 
+// RT-6.33, plan B piece 8 (#411): the signal names piece 8 only while its
+// switch is on in the home AND the file handler is wired (FileCopies).
+func TestTheSignalNamesPiece8OnlyWhileSwitchAndHandlerAreOn(t *testing.T) {
+	for _, tc := range []struct {
+		on      allOn
+		handler bool
+		want    []any
+	}{
+		{allOn{8: true}, true, []any{float64(8)}},
+		{allOn{6: true, 8: true, 10: true}, true, []any{float64(6), float64(8)}},
+		{allOn{8: true}, false, nil},
+		{allOn{}, true, nil},
+	} {
+		r := newRigWith(t, nil, func(b *Bridge) { b.Switches, b.FileCopies = tc.on, tc.handler })
+		r.connect(1)
+		var sig map[string]any
+		if err := json.Unmarshal(waitSignal(t, r.sig).Data, &sig); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := sig["pieces"].([]any)
+		if fmt.Sprint(got) != fmt.Sprint(tc.want) {
+			t.Fatalf("on %v handler %v: signal %v", tc.on, tc.handler, sig)
+		}
+	}
+}
+
 // A person's post by the account uid.
 func postBy(uid, id string, at int64) *mmws.Posted {
 	return &mmws.Posted{PostID: id, UserID: uid, ChannelID: cid, Message: "go ahead", CreateAt: at, UpdateAt: at}

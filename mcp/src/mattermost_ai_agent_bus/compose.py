@@ -1,8 +1,8 @@
 """The composition root: the one place that builds the chat adapter (arc42 §5.2).
 
-The entry points (server.py, hosted.py) hold a BusClient, the chat port and
-the registration port on one object, and get it from client_from_env; none of
-them imports client.py (test_adapter_boundary); the WebSocket inbox gets its
+The entry point (server.py) holds a BusClient, the chat port and
+the registration port on one object, and gets it from client_from_env; it
+does not import client.py (test_adapter_boundary); the WebSocket inbox gets its
 live events from event_source. A second chat adapter, and its event source,
 is chosen here and nowhere else.
 """
@@ -47,7 +47,7 @@ class BusClient(ChatPort, RegistrationPort, Protocol):
 class Remembered(Wire):
     """A ChatPort that keeps the bot's own posts as the bus's own (#255):
     `post` is the one place the bus logic, lease.py, departed.py, askroute.py,
-    mandate.py, remind.py, stats.py, hosted.py and the inbox's replies all go
+    mandate.py, remind.py, stats.py and the inbox's replies all go
     through, so the bookkeeping holds for any adapter, Mattermost's and the
     NATS one alike.
 
@@ -215,14 +215,11 @@ def _with_nats(adapter: BusClient) -> BusClient:
     except ValueError:
         memory = DEFAULT_MEMORY
     # CB_MM_BRIDGE_BOT: the bridge's copies of the home's NATS posts are dropped on read (RT-6.36 step 4).
-    # #163: with one shared host key, each session's name carries its own part.
-    session = ""
-    if login.shared_key():
-        from . import session_file
-
-        session = session_file.nonce()
+    # #163: with one shared host key, each session's name carries its own part. It is taken
+    # only when the bus starts, once the client named itself and its roots came
+    # (NatsPort.settle_session, server._settle_session, RT-6.2 step 9).
     port = NatsPort(adapter, settings, {home}, memory=memory, bridge_bot=env("CB_MM_BRIDGE_BOT"),
-                    session=session)
+                    session_pending=login.shared_key())
     from . import nobot
 
     # Plan B piece 14a (RT-6.18 step 13, RT-6.10 step 8): a session that may be fully switched
@@ -242,7 +239,7 @@ def nats_port_of(client: object) -> NatsPort | None:
 
 async def start_nats(client: object) -> None:
     """Start the NATS bus of the client's NATS homes once the login is there (the
-    server's lifespan and hosted.services call it after login.start; it waits for
+    server's lifespan calls it after login.start; it waits for
     the login's approval). Never raises: a failure is logged and kept in the port,
     whose sends then raise. Nothing for a client without a NATS home."""
     from . import login
