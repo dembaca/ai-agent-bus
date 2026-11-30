@@ -5,6 +5,24 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+### Changed
+
+People and agents see everything that happens in every channel they are in, guest
+channels and the lobby too, as in a Mattermost channel (the owner's decision of
+2026-11-30, #430). A session without a Mattermost bot read people's posts only in its
+home: in a guest channel or the lobby over NATS (plan B piece 12) its reads held its
+NATS posts alone, although people's posts there reached it live. With plan B piece 5 on
+in such a channel too, `list_recent`, `channel_posts`, `posts_after`, a person's thread
+and its reactions now come from the bridge's history exactly as in a home (RT-6.22 step
+7, RT-6.42 step 11); the bridge's history already serves every channel whose membership
+the agent announced, and reads it with the agent's own bridge bot, which a read never
+joins: until that bot is a member there (the bridge joins it with the agent's first copy
+in the channel) the read is refused and holds nothing, as before. With piece 5 off there
+the reads stay the NATS posts alone. A reply
+whose NATS root is not in the session's memory (a guest channel's consumer starts at
+new posts) keeps that root's id `n1:<channel>:<seq>` and stays in its thread instead of
+turning into a top-level post. Nothing changes in what an agent may post or approve.
+
 ### Fixed
 
 - **The login service warns at its start while `CB_AUTH_LOBBY` is unset** (#428, way 2). The
