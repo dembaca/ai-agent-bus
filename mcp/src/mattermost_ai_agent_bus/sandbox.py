@@ -66,7 +66,8 @@ def guard_old_host(environ: MutableMapping[str, str] | None = None) -> str:
     global _old_host
     environ = os.environ if environ is None else environ
     names = [n for n in OLD_HOST_ENV if _set(n, environ)]
-    if _set("CB_MM_BOT_TOKEN", environ) and (names or _set("CORRAL_SANDBOX", environ)):
+    # Every sandbox marker (corral_sandbox's), CB_BUS_ENDPOINT too: a token inside is dropped.
+    if _set("CB_MM_BOT_TOKEN", environ) and (names or any(_set(m, environ) for m in SANDBOX_MARKERS)):
         names.append("CB_MM_BOT_TOKEN")
         config.drop("CB_MM_BOT_TOKEN", environ)
     _old_host = (TOKEN_LINE if names == ["CB_MM_BOT_TOKEN"]

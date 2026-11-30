@@ -52,7 +52,7 @@ _CUT = "… (cut)"
 # only with a header row, so the header says what the columns are.
 TABLE_HEAD = "| what | value (times in UTC) |\n|:--|:--|"
 
-NO_KEYS = ("the registrar's keys are not pinned (MM_REGISTRAR_KEYS): nothing is read "
+NO_KEYS = ("MM_REGISTRAR_KEYS holds no valid key (unset or broken): nothing is read "
            "from the registrar, debug stays off")
 NO_ENDPOINT = ("the registrar has no debug endpoint (a 404 without `no debug set`: "
                "older than 0.8.0?)")

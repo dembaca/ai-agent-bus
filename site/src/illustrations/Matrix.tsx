@@ -14,8 +14,8 @@ import './matrix.css'
 // tint and its Badge settle in. Poster (reduced motion): the full table with
 // the tint.
 //
-// Wide 880 x 490: card 24px in from each side and the top, off the bottom by
-// its padding. Compact 358 x 600: transposed, harnesses as rows and the seven
+// Wide 880 x 322: card 24px in from each side and the top, off the bottom by
+// its padding. Compact 358 x 512: transposed, harnesses as rows and the three
 // features as numbered columns, named in a key under the grid.
 
 type S = { lit: boolean }
@@ -40,13 +40,9 @@ const HARNESS: { name: string; sub: string; soon?: boolean }[] = [
   { name: 'Codex', sub: '' },
 ]
 const ROWS: { label: string; note?: number; marks: Mark[] }[] = [
-  { label: 'Registered by the host', note: 1, marks: ['y', 'n', 'n', 'n', 'y', 'y', 'n', 'n'] },
-  { label: 'Token out of reach', marks: ['y', 2, 2, 2, 'y', 'y', 2, 2] },
-  { label: 'Secret out of the shell', marks: ['y', 3, 3, 3, 'y', 'y', 3, 3] },
-  { label: 'Messages pushed in', marks: [4, 4, 'n', 5, 5, 5, 5, 'n'] },
+  { label: 'Messages pushed in', marks: [1, 1, 'n', 2, 2, 2, 2, 'n'] },
   { label: 'Turn hooks', marks: ['y', 'y', 'n', 'y', 'y', 'y', 'y', 'n'] },
-  { label: 'Permission prompts by DM', marks: [4, 4, 'n', 'n', 'n', 'n', 'n', 'n'] },
-  { label: 'Signed-release updates', note: 6, marks: ['y', 'n', 'n', 'n', 'y', 'y', 'n', 'n'] },
+  { label: 'Permission prompts by DM', marks: [1, 1, 'n', 'n', 'n', 'n', 'n', 'n'] },
 ]
 
 function MarkCell({ m }: { m: Mark }) {
@@ -165,7 +161,7 @@ function Scene({ s, layout }: { s: S; layout: Layout }) {
 
 export default function Matrix({ theme }: { theme: Theme }) {
   return (
-    <Stage<S> width={880} height={490} compact={{ below: 760, width: 358, height: 600 }} initial={initial} poster={poster} script={script} play="once" theme={theme} className="mx">
+    <Stage<S> width={880} height={322} compact={{ below: 760, width: 358, height: 512 }} initial={initial} poster={poster} script={script} play="once" theme={theme} className="mx">
       {(s, _rect, layout) => <Scene s={s} layout={layout} />}
     </Stage>
   )

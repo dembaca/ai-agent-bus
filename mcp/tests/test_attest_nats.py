@@ -83,7 +83,7 @@ async def test_a_valid_attestation_is_kept_and_makes_no_warning(caplog: pytest.L
 
 
 @pytest.mark.parametrize("bad", [
-    body(v=2), body(agent="agent-someone-else"), body(owner=("Bad Anchor", "alice")),
+    body(v=2), body(v=None), body(v=True), body(v="1"), body(v=1.0), body(agent="agent-someone-else"), body(owner=("Bad Anchor", "alice")),
     body(owner=("u1", "Not A Name")), body(trusted=tuple((f"u{i}", f"n{i}") for i in range(33))),
     body(owner=None), body(trusted=None), body(cut=None), body(exp=None), body(iat=None),
     body(cut="no"), body(exp="soon"), body(exp=True), body(trusted=(("U1", "alice"),)),

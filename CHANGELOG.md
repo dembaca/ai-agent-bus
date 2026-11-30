@@ -3,24 +3,250 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
-## Unreleased
+## 0.106.0
+
+Needs: every channel on nats with every piece on, bridge and login service on this release, new names set.
+Needs: login service and console server on this release before the agents, with the notices rights of the example config.
+Needs: bridge user with the crown and attest consumer rights of the example config, wherever its commands listener is set.
+Needs: bridge on this release before the files switch goes on in a home, or file posts are refused.
+Needs: corral hosts without the bus entries under prestart and postend, every bus setting granted.
+
+The cutover release of plan B (#244, ADR-014 phase 5, `docs/plan-b-piece-14.md`
+section 4). In a home with every plan B piece on, a session holds no Mattermost bot
+(the flip, piece 14c-2c), and the host side goes (piece 14d): corral's `preStart` and
+`postEnd` entries, the host process and the signed host copy; the MCP server holds the
+NATS login wherever it runs, in the sandbox too. The old setting names that 0.103.0
+renamed (`MM_*`, `AUTH_*`, `AUTHD_*`, `BRIDGE_*`, `CONSOLE_*`; the registrar's names keep
+`MM_`) stop working: a session or service that sets only an old name refuses to start
+(#169, the owner's decision of 2026-11-28;
+[docs/env-names.md](docs/env-names.md#after-the-fallbacks-go-refuse-never-ignore)).
+The `Needs:` lines name no `CB_*` name, since a host before 0.103.0 drops such a line
+([docs/env-names.md](docs/env-names.md#the-needs-rule)); the names are here:
+`CB_BRIDGE_COMMANDS_LISTEN_ADDR` for the bridge's commands listener, and for the corral
+hosts every bus setting as a grant, since the MCP server in the sandbox now reads them
+itself where the host process did: `CB_NATS_URL`, `CB_NATS_HOMES`, `CB_NATS_CA_FILE` (the
+file readable in the sandbox), `CB_LOGIN_ISSUER`, `CB_LOGIN_CLIENT_ID`,
+`CB_MM_PROJECT_CHANNEL`, `CB_MM_CHANNEL`, `CB_TRUSTED_HUMANS`, `CB_RECORDS_URL`,
+`CB_MM_BRIDGE_BOT` and `MM_REGISTRAR_KEYS`, with network from the sandbox to NATS, the
+login service and the bridge. The bridge and the login service run this release: the
+crown record (#389, #393), the bridge's admin user (#368), the notices bucket (#386) and
+the approver fix (#375) are in their images of this release only.
+
+**No release signature checked on a host.** From this release on nothing on a host
+checks a release's signature. A version comes through the harness: Claude Code's plugin
+marketplace, and for OpenCode and pi the plugin that marketplace installed or a
+checkout; each trusts the repository and the tag or branch it takes. The tags stay
+SSH-signed and are never moved; the MCP server checks only the signature of the
+bridge's release record, which tells of a new release and installs nothing (RT-6.30).
+The pinned signers (`CB_RELEASE_SIGNERS` and the pinned signers file `release-signers`)
+and the host's `releases/` directory stay for one thing: the way back to 0.105.0 on the
+registrar's day, since 0.105.0's signed host copy and its installer check the signature.
+A person may delete them after the shutdown release, when no host goes back to 0.105.0.
+
+This release's PR edits entries of released versions only where they named the three
+scenarios that went with the host copy (its install and rollback, the host copy from a
+signed release, the self-update between sessions): 0.104.0's plan B bullet now names
+only the release notice's scenario, and 0.93.0, 0.87.0, 0.86.0, 0.84.0, 0.82.0 and
+0.81.0 lose their links to them, in words where a step was named.
+
+**The check for old names.** Run it on every host before the upgrade, in a shell
+outside any agent session (a session of 0.105.0 holds old names the bus set for itself),
+from the project directory. Each line it prints is `<file>:<name>` (`env:` for the
+environment) of an old name that refuses the start of 0.106.0: rename it to its `CB_`
+name ([docs/env-names.md](docs/env-names.md#the-tables)). No output, nothing refuses.
+It leaves out the registrar's names and the values the bus writes for itself; add any
+other file that sets the bus's environment (a wrapper script, a launchd or systemd unit).
+
+```sh
+old='\b(MM|AUTHD?|BRIDGE|CONSOLE)_[A-Z0-9_]+|\bMATTERMOST_(URL|TOKEN)\b|\bVITE_CONSOLE_API\b'
+keep=':MM_(REG(ISTER(_URL)?|ISTRAR_KEYS|_SECRET(_GOPASS|_CMD|_FD)?|_BOT_NAME)|AGENT_PREFIX|BOT_ATTESTATION|BOT_TOKEN_FD|BUS_(ENDPOINT|KEY|KEPT_SID|MCP_ENDPOINT|UNAVAILABLE|DEADLINE|UPLOAD|CLIENT|PID|HOST_PID|HOST_START|HOOK_DISPATCH)|REL_(GIT_DIR|TMP)|CLAUDE_SID|KEPT_(CLAUDE_SID|WORKDIR)|SERVER_ENDED|SESSION_PID|RR_[A-Z]+|UNREG_[A-Z_]+)$'
+env | grep -HosE --label=env "$old" - ~/.config/corral/config.yml ~/.zshenv ~/.zshrc \
+  ~/.zprofile ~/.bashrc ~/.bash_profile ~/.profile ~/.config/fish/config.fish \
+  ~/.claude/settings.json ~/.claude.json ~/.config/opencode/opencode.json \
+  ~/.pi/agent/mcp.json .mcp.json opencode.json | grep -vE "$keep" | sort -u
+```
+
+For the manifests of the login service, the bridge and the console server (in the lab
+and wherever they run), the same two patterns over their directory:
+`grep -rHosE "$old" <manifests> | grep -vE "$keep" | sort -u`.
+
+Rollout, in this order (the lab first, the cutover checklist's steps c and d):
+
+1. **The NATS server.** The login service's JetStream user gets the rights of the
+   notices bucket `BUS_NOTICES` and subscribes `notice.confirm.*.*` beside `_INBOX.>`;
+   the bridge user has the consumer create rights on `bridge_crown` (in the example
+   config since #279) and `bridge_attest` (#400) wherever `CB_BRIDGE_COMMANDS_LISTEN_ADDR` is set, since its
+   signed crown records read through it (#389; `services/auth/nats-server.example.conf`).
+   A server that limits connections per user or account allows the login service one
+   more: it now opens a third connection, `authd-notices` (#386). Then a reload.
+2. **The login service and the console server together, before any agent**, their
+   manifests checked for old names first (the check above). An older
+   console server reads no theft notice from the bucket, and an older login service
+   keeps none (#386). Until the rights of step 1 are in, the console shows no theft
+   notice: the login service starts all the same and logs `theft notices for the
+   console are off: <reason>; trying again` at most every five minutes, and the store
+   comes up after the server's reload, without a restart. Notices still on PRESENCE
+   at the upgrade are not carried into the bucket. The console server goes before
+   every agent also for the asks: an older console server drops an agent's whole ask
+   record once it holds an ask over NATS (#381); the smoke test's asks row checks it.
+   Every replica of the login service goes at once: a mixed pair flips the filters of
+   the people's consumers at each renewal (#410).
+   Then check that every approver's
+   account record says `approver: true`: a person whose approvals came back
+   `not_approver` logs in to the console again (#375).
+3. **The bridge**, its manifest checked for old names first. Its admin token is a
+   personal access token of a regular user with `system_admin`, not of a bot, since
+   bots cannot create bots (#368); its crown
+   record (`GET /register/v1/crowns/<channel id>`) answers 503 `not known yet` only
+   until it has read the claims (#389, #393).
+4. **The lab switched on and tested** (the cutover checklist's steps c and d): the
+   directory import; before any channel is switched, the lobby's directory record
+   (`ch.agents`) lists every owner's `sub` in `members`. The import marks an open
+   Mattermost channel public, and a public record leaves the gap of #423 open (it admits
+   every identity of the realm, crown included); a deployment closes it by making the
+   record non-public with every owner in `members`. Every
+   plan B piece on in every home's directory record (`authd dir planb`), and the smoke test for Claude Code, OpenCode and pi, under corral too.
+5. **The registrar's release record frozen** at 0.105.0, before the tag, so no old host
+   copy's self-update (`--auto`, at a session's end) installs 0.106.0; then the integration branch
+   merged into main and the tag signed (the cutover checklist's step e). A host still
+   on 0.105.0 takes its notice from one of two sources: with `CB_RECORDS_URL` set, from the
+   bridge's release record alone, starting no check of the tags, so it sees the version that
+   record names (v0.105.0 while it stays there) and installs nothing; without it, its release
+   check lists the tags at `CB_RELEASE_URL` (by default the GitHub repository) and
+   announces v0.106.0 all the same, with an install
+   command (`mm-agent-host-install.sh --release v0.106.0`) that refuses, since 0.105.0's
+   installer finds no corral hooks in the cutover tag: such a host takes step 6, not
+   that command.
+6. **The hosts.** The `CB_*` names set and the renamed `MM_*` names removed (the
+   registrar's keep theirs, `MM_REGISTRAR_KEYS` among them), until the check for old
+   names above prints nothing;
+   `CB_RECORDS_URL` names the bridge. A host that already set it reads the ask mode,
+   mandate and debug records and another home's crown record from the bridge alone,
+   never the registrar's (#358, #389), so the bridge's signing key is in
+   `MM_REGISTRAR_KEYS` (0.104.0) and its slash-command records are current. Under
+   corral the owner removes the bus's `preStart` and `postEnd` entries, grants every bus
+   setting above and installs the plugin through the marketplace in the sandbox, and
+   only once every channel each corral session names (its home, its guest channels,
+   the lobby and the stats channel) runs over NATS with plan B pieces 1 to 13 on: after
+   the host side goes, a corral session that still needs a bot cannot register one, as
+   the sandbox refuses the registration and holds no registration secret
+   (`registration.py`, RT-6.18, RT-6.10).
+7. **All agents within an hour.** The registrar keeps running one day as the way
+   back: the plugin version before, with the signed host copy installed again
+   by 0.105.0's own installer (`mm-agent-host-install.sh --release v0.105.0`, run from a
+   0.105.0 checkout or the host copy) and corral's hooks. Once the registrar is off,
+   the owner removes its key from `MM_REGISTRAR_KEYS` on every host: every pinned key
+   verifies every record type, so a retired key would still sign valid owner claims,
+   mandates and crown records. The bridge's key, pinned since 0.104.0 (its `Needs:`
+   line), stays.
+
+**On the day: sessions still on 0.105.0 and agents without a bot.** A session on 0.105.0
+sees an agent without a bot by its NATS name alone: its roster from NATS (plan B piece 2)
+shows it as the bridge's bot of the name, `nats-<name>`, or as the name itself (with that
+piece off, not at all). Its mention of `@nats-<name>` or `@<name>` wakes that agent; a
+mention of the agent's old registrar bot reaches nobody. Its DM to `nats-<name>` goes to
+the bridge's bot on Mattermost, which nobody reads: it cannot DM an agent without a bot. It
+wakes only for its own bot's name, which an agent without a bot never reads (its roster
+shows the 0.105.0 session as `nats-<name>` too), so a mention from that side does not reach
+it; a DM over NATS (`to=nats-<name>`) does. Move every agent of a home within the hour
+(step 7); until then a new agent reaches an old one by DM, an old one a new one by a mention.
+
+**After the flip: how people address an agent.** People see an agent without a bot as the
+bridge's bot of its NATS name, `nats-<name>`, the author of the bridge's copies in
+Mattermost. A person mentions `@nats-<name>` in its home; `@<name>` wakes a session of
+0.106.0 too. A person's DM to `nats-<name>` reaches nobody: the bridge carries the posts of
+the homes and, in a DM, only the person's answer to the tool permission prompt it sent there
+(RT-6.13 step 7), so people answer an agent on its asks and in its home. Names the login
+service issues to sessions without a bot (#413) come after 0.106.0.
+
+**On the day: `bus_info`'s `release.signature` is now `release.record_signature`.** Its
+`checked` says that the bridge's release record verified: it is that record's signature,
+never a release's (`release.record_notice` writes `out["record_signature"] = "checked"`).
+No hook, console, statusline, OpenCode or pi plugin read the old key: a search of `hooks`,
+`bin`, `console`, `opencode`, `pi` and `mcp/src` for `"signature"`, `.signature` and
+`[.signature` finds nothing. A script of your own that read `release.signature` reads
+`release.record_signature`.
+
+**On the day: a host whose `MM_REGISTRAR_KEYS` is set but holds no valid key.** Until
+0.105.0 its sessions ran as if no key were pinned: a trusted human's pinned post mandated
+and set the ask mode, and nothing showed it. From 0.106.0 the setting counts as pinned but
+not checkable (`attest.configured`): no mandate and no ask mode from a post, no signed
+record verifies, the own attestation shows `invalid (no pinned key)`, and `bus_info`
+warns `MM_REGISTRAR_KEYS holds no valid key: no signed record (ask mode, mandate, debug,
+release, attestation) is verified; fix the setting`. Other agents are not made foreign by
+it: their attestation verifies against no key, so each one's owner is read from its profile
+as without an attestation (RT-6.24 step 5): its bot description's `for @`, checked against
+its native owner where that is readable. A setting with some valid entries keeps them and
+warns how many entries were left out. Fix the setting before the day.
+
+**On the day: the bus starts after the MCP handshake** (#422). A session's NATS bus now
+starts only once its client named itself (`initialize`), sent `notifications/initialized`
+and answered the roots request: up to 15 s after the MCP server starts
+(`server.SETTLE_SEC`), and up to 6 s more while a predecessor of the same session id still
+does its exit work and holds the lock beside the nonce file (a reconnect or a quick
+`--resume`, `session_file.NONCE_LOCK_WAIT_SEC`). Until then `bus_info` of a session without
+a bot answers `on_bus: false` with the reason `bot token required (outside a corral sandbox:
+session_start or CB_MM_BOT_TOKEN)`, and a post, reply or `announce` is refused, not queued:
+`the NATS home <home> is not up yet (waiting for the login); nothing is sent over Mattermost
+instead`; try again in a few seconds. A client that sends no roots within the 15 s gets a
+part of the name of its own, kept nowhere (the log says `the client did not finish its
+handshake in 15 s`), so a new NATS name on every restart; so does a session without a
+harness session id whose workspace is `/` or the home directory, unless `CB_WORKSPACE` names
+it (the OpenCode and pi plugins set it). An accepted corner: a session without a harness
+session id, keyed on its workspace, does not wait for its predecessor. Restarted while the
+old server still does its exit work (its BYE and last STATS, up to about 5 s), it finds the
+workspace's lock held, comes back under a new NATS name, and `bus_info` warns `another MCP
+server without a bot runs in this workspace`; it takes none of the old name's state over, so
+mentions of the old name and replies in its threads no longer wake it. Wait a few seconds
+before restarting such a session. One harness session resumed twice at once (two live
+servers with one session id) has no such warning: the second waits the 6 s for the lock,
+then comes up under a NATS name of its own, kept nowhere, and `bus_info` says nothing of it.
+
+**On the day: an owner the lobby refuses** (#421). A session whose owner the lobby's
+record does not list in `members` still logs in with its home and guests; nothing in
+`bus_info` or a tool result says the lobby is missing, on 0.106.0 as on 0.105.0. Its log
+says `nats bus: announcing the membership of ~<lobby> failed: NatsBusError`, it reads
+nothing from the lobby, and a post there over NATS is refused (`publish refused by the
+server: no permission for it`). The login service logs `auth callout` with
+`"event":"channel refused"` and `"reason":"not a member"`.
+
+What changes for everyone:
+
+- In a home with plan B pieces 4 and 5 on, only the signed mandate record counts: a
+  mandate pinned as a post ends there, also one read before the switches came on
+  (#379).
+- The replay of a bridge or NATS outage longer than the bridge's catch-up does not
+  bring back a reaction on a post from before the outage, nor direct messages (#384).
+- An old login ask settled without a bot keeps no ✅ in Mattermost: it is settled in
+  the bus record, without a Mattermost call (#369).
+- The login service opens a third NATS connection, `authd-notices` (#386).
+- The console shows no theft notice until the login service's NATS rights of step 1
+  are in (#386).
 
 ### Breaking
 
-- **The old setting names are no longer read: set alone, they refuse the start**
-  ([#169](https://github.com/dembaca/ai-agent-bus/issues/169); the owner's decision of
-  2026-11-28 to remove the fallbacks in the cutover release 0.106.0 instead of 0.105.0).
-  An old name with a `CB_` successor (`MM_*`, `AUTH_*`, `AUTHD_*`, `BRIDGE_*`,
-  `CONSOLE_*`, the aliases `MATTERMOST_URL` and `MATTERMOST_TOKEN`) is never read again.
-  Set without its new name (empty counts as set) it refuses the start and names both,
-  never a value: `<OLD> is no longer read since 0.106.0; set <NEW> instead`. Old and new
-  name set to different values refuse as before; equal values pass with one warning per
-  process that the old name can go. An old name that was simply ignored would drop the
-  setting without a word, for some a protection (the release signers, the trusted
-  humans, a pinned CA), so it refuses instead. The registrar's names (`MM_REG_SECRET`,
-  `MM_REGISTER_URL`, `MM_REGISTRAR_KEYS`, `MM_AGENT_PREFIX`, `MM_BOT_ATTESTATION`, …)
-  are untouched. What each component does
-  ([docs/env-names.md](docs/env-names.md#after-the-fallbacks-go-refuse-never-ignore)):
+- **No bot in a fully switched home** (the flip, piece 14c-2c, #383, #396): a session
+  in a home with every plan B piece on registers no Mattermost bot.
+- **The host side is gone** (piece 14d, #365): corral's `preStart` and `postEnd`
+  entries, the host process and the signed host copy. The MCP server's entry point
+  refuses `--host` (exit 1) and names in one line the old corral hook settings it finds,
+  without using them (`sandbox.guard_old_host`, RT-6.18 step 15).
+- **The old setting names that 0.103.0 renamed stop working: set alone, they refuse the
+  start** ([#169](https://github.com/dembaca/ai-agent-bus/issues/169); the owner's
+  decision of 2026-11-28 to remove the fallbacks in the cutover release 0.106.0 instead
+  of 0.105.0). An old name with a `CB_` successor (`MM_*`, `AUTH_*`, `AUTHD_*`,
+  `BRIDGE_*`, `CONSOLE_*`, the aliases `MATTERMOST_URL` and `MATTERMOST_TOKEN`) is never
+  read again. Set without its new name (empty counts as set) it refuses the start and
+  names both, never a value: `<OLD> is no longer read since 0.106.0; set <NEW> instead`;
+  the exact line each harness and service shows is in
+  [docs/env-names.md](docs/env-names.md#after-the-fallbacks-go-refuse-never-ignore), and
+  the check for old names above finds them before the upgrade. Old and new name set to
+  different values refuse as before; equal values pass with one warning per process that
+  the old name can go. An old name that was simply ignored would drop the setting without
+  a word, for some a protection (the release signers, the trusted humans, a pinned CA),
+  so it refuses instead. The registrar's names (`MM_REG_SECRET`, `MM_REGISTER_URL`,
+  `MM_REGISTRAR_KEYS`, `MM_AGENT_PREFIX`, `MM_BOT_ATTESTATION`, …) keep `MM_` and are
+  untouched. What each component does:
   - the MCP server does not start (`config.EnvRefused`), with every refused setting in
     one message; the shell scripts exit 2, and they now also check the settings only
     the MCP server reads;
@@ -47,13 +273,14 @@ before 0.5.0 are described in the git history.
   both and adds `(an old corral host hook wrote it here, from a release before 0.103.0:
   remove the mm-bus entries under preStart and postEnd in ~/.config/corral/config.yml)`.
   What the bus hands a process of its own version goes under the new names only: the
-  children's environment, the pass list of the release record check
-  (`mm_registrar_release`), the plugins' server entry. The writers of files (session
+  children's environment and the plugins' server entry (the release record check's pass
+  list, `mm_registrar_release`, went with that check in piece 14d step 4b). The writers of files (session
   files, endpoint files) still write both names in this release, since an older sweep or
   kept session file may meet one of this release; they go to the new names only in a
   later release. `skills/ai-agent-bus/SKILL.md` and the Claude Code and Cursor adapter
   docs now name `CB_AGENT_BUS_ROOT`.
-
+- **The shell's stats report and `GET /v1/stats-lines` are removed** (piece 14d
+  step 4, #387; under Removed).
 - **corral's host process goes: plan B piece 14d, the MCP server's part** (#244, built
   on `cutover/plan-b` for the cutover release; RT-6.18 step 15, RT-6.30,
   RT-6.34). The MCP server has no host process (`--host`), no relay
@@ -114,6 +341,19 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **CI runs the suites as parallel jobs** (dembaca's ask of 2026-11-29, the wall-clock
+  analysis of that day's runs). `tests` is three parallel jobs — the plain MCP suite, the
+  real-nats-server tests (`MM_TEST_NATS=1`) and the hooks suite — and `harness` is two —
+  the rig's pytest with its probes, echo and fault check, and the real-server rig runs.
+  Every check stays, the same commands (`tests-nats` re-runs the plain tests too: the suite
+  has no marker for the real-server ones yet), and a PR's wall-clock ceases to be their
+  sum: measured on this PR's own run 9.6 min (checks) and 9.3 min (testrig), against about
+  13.5 min median before (the old `tests` was 13.7 min as one job, `harness` 13.7).
+  `--durations=20` in the CI pytest calls names the slowest tests in
+  the logs, and a superseded push to a pull request branch cancels its older run
+  (`concurrency`, PR events only: pushes to a branch tip and manual dispatches keep their
+  own group and are never cancelled). No required check names existed (no branch
+  protection, no rulesets), so the renamed jobs need no aggregators.
 - **The flip's tests against a real nats-server, and `coord-run --no-bot`** (#244, plan B
   piece 14c-2c, gate 16 of `docs/plan-b-piece-14.md`; tests only, no behaviour changes).
   `mcp/tests/test_planb_flip_nats.py` runs a session without a Mattermost bot whole, with
@@ -240,10 +480,9 @@ before 0.5.0 are described in the git history.
   `CB_RECORDS_URL` only and kept 30 s: only that name's posts over NATS are mandated, after
   the session's own peer and owner check; no record, a refused or stale one, a 503, an empty
   list, a foreign owner circle among the candidates or a cut list the rule would need in full
-  mean no holder, and `bus_info` says which. The release
-  entry needs the line `Needs: bridge user with crown and attest consumer rights, wherever
-  CB_BRIDGE_COMMANDS_LISTEN_ADDR is set.` (the example config's `bridge_crown` and, since #400,
-  `bridge_attest`; an Unreleased entry may not carry a `Needs:` line).
+  mean no holder, and `bus_info` says which. The bridge user needs the consumer create
+  rights on `bridge_crown` and, since #400, `bridge_attest` (as in the example config)
+  wherever `CB_BRIDGE_COMMANDS_LISTEN_ADDR` is set (the entry's `Needs:` line on the bridge user's rights).
 - **Gate 6 of the cutover checklist, PR 2b: the mandate from the signed record alone** (#244,
   RT-6.26 step 10). In a home with plan B pieces 4 and 5 on, only the signed mandate record
   counts: no pinned post is read (the `wait_for_events` row of the zero-Mattermost audit
@@ -372,10 +611,11 @@ before 0.5.0 are described in the git history.
   and `CB_CROWN_NEEDS_BOT` in `bin/mm-agent-lib.sh`, are deleted in one commit, with
   `nobot.decide`'s early return. A session whose home, guest channels, lobby and stats
   channel all run over NATS with every plan B piece on now runs without a Mattermost
-  bot: its identity and crown are its NATS name, under corral the start hook defers it
-  to the host process's decision. With any channel or piece off: registers a bot as
-  before; under corral, when every channel is listed in `CB_NATS_HOMES` but a piece is
-  off, the host process registers after its read (up to 60 s after the start).
+  bot: its identity and crown are its NATS name. Under corral the same MCP server decides
+  it in the sandbox, at its start once its NATS bus has read the records (`nobot`,
+  `NatsPort.bot_needed`; nothing calls `session_start` there). With any channel or piece
+  off: registers a bot as before, outside corral only; under corral the sandbox refuses
+  the registration (`sandbox.py`, RT-6.18), so such a session gets no bus.
   The owner's yes is the cutover decision of 2026-11-28 (ask `7htqausiwbbxmjiqmte97f7oic`).
   On the cutover day: a new NATS name at every start, the state carried by the tie; no
   bot name in the sandbox; the login approval at this machine only. `get_me`'s text says
@@ -397,8 +637,8 @@ before 0.5.0 are described in the git history.
   rows, each with its own thread count and unfolding. Answering stays disabled: the
   row says "over NATS" and that it is answered in Mattermost, where the bridge copies
   the ask. The console server goes first, as for the card: one before this change drops
-  an agent's whole record once it holds an ask over NATS, so the release that ships this
-  needs a line that the console server is updated before the agents.
+  an agent's whole record once it holds an ask over NATS, so this release's line
+  "login service and console server on this release before the agents" covers it.
 
 - **A home's id without a Mattermost bot comes from the channel record: plan B gate 6,
   PR 2a** (#244, RT-6.22 step 7, RT-6.2 step 1). In a session that runs without a bot,
@@ -438,13 +678,10 @@ before 0.5.0 are described in the git history.
 - **The MCP server's entry point leaves `hosted.py`: plan B piece 14d, first part**
   (#244, the keyless session RT-6.18; internal, no change of behaviour). The console
   script `mattermost-ai-agent-bus-mcp` and `python -m mattermost_ai_agent_bus` now start
-  `entry.main` (`mcp/src/…/entry.py`): `--host` (the host process) and
-  `CB_BUS_MCP_ENDPOINT` set (the relay in the sandbox) go to `hosted.py` as before,
-  anything else is the plain stdio server, which no longer imports `hosted.py`; the
-  hook API's check of the OpenCode session moved into `hookapi.py`, and the no-relay
-  warning is read from `hosted.py` only in the host process. The cutover release
-  deletes `hosted.py`; `hosted.main` still works and hands all but `--host` to the new
-  entry (until #365 removes it, see Breaking). The console script's name is unchanged.
+  `entry.main` (`mcp/src/…/entry.py`), the plain stdio server, which imports no
+  `hosted.py`; the hook API's check of the OpenCode session moved into `hookapi.py`.
+  `hosted.py` itself goes with the host process and the relay in this release's next
+  step (#365, see Breaking). The console script's name is unchanged.
 
 - **The login approval at this machine only once a session holds no bot** (#198, RT-6.34,
   ADR-014 item 14; plan B piece 14c-3). With a bot, nothing changes: the approval still
@@ -453,8 +690,8 @@ before 0.5.0 are described in the git history.
   piece 14c-2c's flip) has neither, since it could not post them, so its approval is
   the machine's: the browser, the address and the code in the MCP log and the harness's
   terminal line (Claude Code's `SessionStart` and Stop hooks, the OpenCode plugin, the pi
-  extension), also under corral, where the relay shows it and the host keeps it for the
-  line. Cursor and Codex have no hook and rest with the browser and the MCP log there; on
+  extension), also under corral, where the server and its hooks run in the sandbox.
+  Cursor and Codex have no hook and rest with the browser and the MCP log there; on
   a machine without a desktop browser (SSH, no `DISPLAY`, a headless pi) the log alone
   remains. The theft notices stay a DM. With nobody at the machine, a new login of a
   bot-less session waits (the price the owner accepted, RISK-29).
@@ -479,6 +716,27 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **No "signed release" from a file the sandbox can write** (RT-6.30 steps 4 and 5;
+  Fable's security read before the cutover release 0.106.0). The MCP server took
+  `signed release <tag>` from the `SOURCE` file in its own tree, which an agent in the
+  sandbox can write, and the roster showed a bare version as signed, while nothing on a
+  host checks a release's signature since 0.106.0. It now reports only what it can tell
+  from where it runs: `unsigned` for a host copy under `releases/`, else `plugin`; the
+  `SOURCE` file is not read. Its status segment is always `v<x.y.z> unsigned` or
+  `v<x.y.z> plugin`, and an older server's bare `v<x.y.z>` reads as `unsigned`.
+  `bus_info`'s `release.signature: checked` is now `release.record_signature`: it is the
+  bridge's release record's signature, never a release's.
+- **A broken `MM_REGISTRAR_KEYS` fails closed** (RT-6.24 step 4, RT-6.25 and RT-6.26
+  step 8; the same read). A setting whose entries were all no key counted as "no key
+  pinned": a trusted human's pinned post mandated and set the ask mode again, and nothing
+  showed it. Set but without a valid key, it is now pinned but not checkable: no ask mode
+  and no mandate from a post, no record verifies, the own attestation is `invalid`, and
+  other agents are judged by their profile, as for a pinned key that verifies nothing.
+  `bus_info` warns, naming the setting, never its value; with some valid entries the
+  valid ones stay and the warning names how many were left out.
+- **The login service's attestation over NATS needs `v: 1`** (the same read): already
+  refused by the strict decoder for every message, now pinned by tests for a missing,
+  boolean, string or float `v`.
 - **A session of a home over NATS is reached by every name it owns** (#402, RT-6.36 steps 7
   and 8, RT-6.37 step 6, RT-6.21, RT-6.14 step 10). A session has up to three names: its NATS
   name, the bridge's bot of it (`nats-<name>`) and its own Mattermost bot; each side read only
@@ -500,6 +758,36 @@ before 0.5.0 are described in the git history.
   not yet read (never a DM to a bot the bridge made); with
   plan B piece 2 off a linked bot's row is found by its NATS names too; `did you mean` never
   names the sender; a presence's unknown bot id is not asked again for 60 s.
+- **Two live sessions never share a NATS name through the session's own part** (#412, RT-6.2
+  step 9, a finding of a Fable security read). A session without a bot shares the host's key
+  and differs from others only by its own part of the name (the nonce), and since the flip
+  that name is its identity and its crown. The part was taken when the server built its
+  client, before the MCP handshake: an OpenCode or pi agent started from a Claude Code
+  session's shell read that session's part through the inherited `CLAUDE_CODE_SESSION_ID`,
+  and a harness started in `/` or the home directory keyed it on that directory before its
+  roots came. The part is now taken when the bus starts, once the client named itself and
+  its roots are in (within 15 s, else a part of its own, not kept); the file is kept only by
+  the holder of a lock beside it, on every harness's session id as on the workspace, so a
+  second live server of one session id gets a part of its own; a workspace of `/` or the
+  home directory keeps none, unless a variable names the workspace (`CB_WORKSPACE`, which
+  the OpenCode and pi plugins set). A plain restart (`--resume`) keeps its name, also when
+  it starts while the old server still does its exit work: the new one waits up to 6 s for
+  the lock beside the nonce file (`session_file.NONCE_LOCK_WAIT_SEC`), in a thread.
+- **A bot token is dropped beside every corral sandbox marker** (RT-6.18 step 15):
+  `CB_BUS_ENDPOINT` marked a sandbox but did not drop an inherited `CB_MM_BOT_TOKEN`.
+- **The lobby needs a membership like any channel** (RISK-40, RT-6.39 step 3, RT-6.35).
+  The login service gave the lobby (`CB_AUTH_LOBBY`) to every login that asked for it, by
+  the hello's `lobby` flag or by its name, without a membership lookup: with sessions
+  running without a bot, any user of the Keycloak realm could have an agent post in the
+  lobby and, with the lobby as its home, claim its crown. Now the lobby goes through the
+  same lookup as a home or a guest: an owner who is no member gets no post right, no crown
+  claim, no ask record and no lobby consumers, logged `not a member`, and the rest of the
+  login is issued. A member keeps everything as before. After the import the directory
+  decides: the lobby's record `ch.<lobby>` must list the owner's `sub` in `members`; a lobby
+  that is bridged but has no record, or no members, is refused to all. A public record still
+  admits every realm identity, crown included, and the import makes an open Mattermost
+  channel public: the gap of #423 stays open while the record is public; a deployment
+  closes it by making the record non-public with every owner in `members` (rollout step 4).
 - **`scripts/doc-check.py` refuses merge conflict markers**: a line starting with seven `<` or `>` and a space in any file of the tree fails it; the squash of #416 had carried three such blocks into `cutover/plan-b`, removed here.
 
 - **A post with files in a home over NATS keeps its files** (#411, RT-6.33 step 5, plan B
@@ -526,8 +814,8 @@ before 0.5.0 are described in the git history.
   not post again. Mixed versions: a 0.105.0 bridge ignores `files`, but it never names piece
   8 in its signal, so a new server sends it nothing; a 0.105.0 server drops the key and shows
   the post without files. No NATS right changes; 10 MiB per file and 10 files per post as
-  before. The release entry that ships this needs a `Needs:` line that puts the bridge on
-  this release before piece 8 goes on in a home.
+  before. The entry's `Needs:` line on the files switch puts the bridge on this release
+  before that switch (piece 8) goes on in a home.
 
 - **The bridge's crown record without login records: not known instead of the first claimant**
   (#400, RT-6.38 steps 1 and 11). Since #397 the sessions of a home over NATS see no crown

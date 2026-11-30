@@ -200,6 +200,22 @@ Where each component shows it (built in 0.106.0):
   set alone or to a value other than its new name is reported once and no
   server is added.
 
+The lines exactly as they come, for one old name set alone (other names alike;
+several in the MCP server's message are joined by `; `). The MCP server does not start,
+so no bus tool answers in that session, `bus_info` included: the line is in the
+harness's log of its MCP servers, and in Claude Code also the hook's message.
+
+| Where | The line | Pinned by |
+|---|---|---|
+| Claude Code, in the terminal and the agent's context (the SessionStart hook) | `The AI agent bus is off in this session: MM_TRUSTED_HUMANS is no longer read since 0.106.0; set CB_TRUSTED_HUMANS instead. Its MCP server refuses to start until the setting is fixed; tell your human.` | `tests/hooks/test_env_names_shell.py`, `test_the_session_start_link_hook_says_why_the_bus_is_off` (its start and the reason) |
+| The MCP server, on stderr, exit 1 (Claude Code, OpenCode, pi, Cursor) | `ai-agent-bus: MM_TRUSTED_HUMANS is no longer read since 0.106.0; set CB_TRUSTED_HUMANS instead` | `mcp/tests/test_env_names.py`, `test_a_protective_setting_under_its_old_name_alone_refuses_the_start` (the reason and exit 1, not the prefix) |
+| OpenCode, once, no server added | `[ai-agent-bus] MM_AGENT_BUS_ROOT is no longer read since 0.106.0; set CB_AGENT_BUS_ROOT instead`; in a user `environment`, `[ai-agent-bus] MM_WORKSPACE is no longer read since 0.106.0; set CB_WORKSPACE instead` | `opencode/test/plugin.test.ts`, "an old MM_AGENT_BUS_ROOT alone starts no bus, and says why once" and "a user's environment with an old name alone, or differing, adds no server" |
+| pi, once, no server added | `[ai-agent-bus] MM_AGENT_BUS_ROOT is no longer read since 0.106.0; set CB_AGENT_BUS_ROOT instead` | `pi/test/extension.test.ts`, "an old MM_AGENT_BUS_ROOT alone registers no MCP server" (the reason, not the prefix) |
+| The login service, JSON on stdout, exit 2 | `{"time":"…","level":"ERROR","msg":"configuration","err":"AUTH_BRAKE_FILE is no longer read since 0.106.0; set CB_AUTH_BRAKE_FILE instead"}` | `services/auth/cmd/authd/main_test.go`, `TestRunRefusesAnOldNameAlone` (the reason and exit 2, not the record) |
+| `authd dir`, on stderr, exit 2 | `authd dir: AUTHD_DIR_CA_FILE is no longer read since 0.106.0; set CB_AUTHD_DIR_CA_FILE instead`, then `(authd dir -h shows the usage)` | `services/auth/internal/dircli/dircli_test.go`, `TestOldNamesRefuse` (the reason) |
+| The bridge, JSON on stderr, exit 1 | `{"time":"…","level":"ERROR","msg":"bridge: stopped","error":"BRIDGE_HOMES is no longer read since 0.106.0; set CB_BRIDGE_HOMES instead"}` | `services/bridge/internal/config/env_test.go`, `TestEveryOldNameAloneRefusesLoad` (the reason; the log record is not pinned) |
+| The console server, on stderr, exit 1 | `console: CONSOLE_PUBLIC_URL is no longer read since 0.106.0; set CB_CONSOLE_PUBLIC_URL instead` | `console/server/tests/test_config.py`, `test_an_old_name_alone_refuses_the_start` (the reason; the `console:` line is not pinned) |
+
 Two exceptions, both values the bus wrote and no person set:
 
 - **Internal values** (marked *internal* in the tables, `config.INTERNAL` and
@@ -225,8 +241,9 @@ Equal names there pass without a warning.
 These settings weaken a protection when an old name is ignored; they are the
 reason for the rule and its tests name each of them:
 
-- `MM_RELEASE_SIGNERS`: without it, and without a pinned signers file, an
-  update installs without a signature check.
+- `MM_RELEASE_SIGNERS`: up to 0.105.0, without it and without a pinned signers
+  file an update installed without a signature check; since 0.106.0 nothing
+  reads it (the installer went), but its old name still refuses.
 - `MM_TRUSTED_HUMANS`, `MM_TRUSTED_HUMAN_USER_IDS`, `MM_OWNER`,
   `MM_OWNER_USER_ID`, `MM_RESPONSIBLE_HUMAN`: who may approve; without them
   other rules decide who is trusted.
@@ -257,7 +274,8 @@ A list that knows only one spelling either lets the other one through (a
 deny or unset list) or drops it (an allow or pass list). So in 0.103.0
 **every such list carried both the old and the new name**, and a pattern
 that matches `MM_` names also matches `CB_` names. In the removal release
-the old names leave the pass lists (the `mm_registrar_release` pass list), but
+the old names leave the pass lists (the one there was, `mm_registrar_release`'s for
+the release record check, went with that check in plan B piece 14d), but
 stay in the deny and unset lists for as long as the refusal above lasts: a
 deny entry too many costs nothing. The old-to-new maps themselves
 (`config.RENAMED` in the MCP server, `CB_ENV_NAMES` in the shell, `RENAMED`
@@ -273,7 +291,6 @@ The lists, by the symbol or line that holds them:
 
 | List | Where | What it does |
 |---|---|---|
-| `mm_registrar_release` pass list | `bin/mm-agent-lib.sh`, function `mm_registrar_release` | `MM_REGISTRAR_KEYS`, `MM_REGISTER_URL`, `CB_MM_CHAT_URL` for the release record check (new names only since 0.106.0) |
 | `CB_ENV_NAMES` | `bin/mm-agent-lib.sh` | every setting the scripts and hooks read, each new name with its old ones, and since 0.106.0 also the settings only the MCP server reads, so the shell refuses their old names too; a test holds it to `RENAMED` in `config.py` |
 | `mm_load_env_file` | `bin/mm-agent-lib.sh` | the session file keys a script takes into its environment: either spelling read, exported under the new name only since 0.106.0 (`mm_env_set` unsets the old ones) |
 | `TRUSTED_VARS` | `mcp/src/mattermost_ai_agent_bus/owners.py` | the trust settings; read through the reading rule, new names only |
@@ -410,8 +427,8 @@ each component's pull request renames its own reads.
 | `MM_TRUSTED_HUMANS` | `CB_TRUSTED_HUMANS` | no | `attest.py`, `client.py`, `compose.py`, `login.py`, `natsbus.py`, `owners.py`, `permission.py`, `profile.py`, `server.py`; `bin/mm-agent-lib.sh`, `services/auth/internal/callout/service.go`, `services/auth/internal/directory/directory.go` | human names; the NATS side reads them too |
 | `MM_TYPING_SEC` | `CB_MM_TYPING_SEC` | yes | `server.py` | Mattermost's typing indicator |
 | `MM_WORKSPACE` | `CB_WORKSPACE` | no | `hookapi.py`, `session_file.py`; `bin/mm-agent-lib.sh` | |
-| `MM_RELEASE_SIGNERS` | `CB_RELEASE_SIGNERS` | no | `release.py`; `bin/mm-agent-lib.sh` | also in the hooks table |
-| `MM_RELEASE_URL` | `CB_RELEASE_URL` | no | `release.py`; `bin/mm-agent-lib.sh` | also in the hooks table |
+| `MM_RELEASE_SIGNERS` | `CB_RELEASE_SIGNERS` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `bin/mm-agent-lib.sh`) | also in the hooks table |
+| `MM_RELEASE_URL` | `CB_RELEASE_URL` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `bin/mm-agent-lib.sh`) | also in the hooks table |
 | `CB_RECORDS_URL` | `CB_RECORDS_URL` | no | `release.py` | new with plan B piece 14b (#244): no old spelling; the bridge's address for the signed records, where the release notice reads `GET …/register/v1/release` and checks the bridge's signature; unset: off, the host's release check as before. Since plan B gate 6 also where the ask mode, mandate and debug records are read (`…/register/v1/{modes,mandates,debug}/<channel id>`, RT-6.25 step 8, RT-6.26 step 8, RT-6.31 step 2; unset: the registrar's as before; set but refused: none read). The attestations stay the registrar's |
 | `CB_PLANB_TEST` | `CB_PLANB_TEST` | no | `planb.py` | new with #244: no old spelling; plan B pieces switched on for tests, read only while pytest runs a test |
 
@@ -449,8 +466,8 @@ piece 14d step 4a).
 | `MM_BUS_MAX_TIME` | `CB_BUS_MAX_TIME` | no | `bin/mm-agent-lib.sh`, `bin/mm-agent-poll.sh`, `bin/mm-agent-post.sh`, `bin/mm-agent-statusline.sh`, `hooks/stop-inbox-check.sh` | |
 | `MM_BUS_UPLOAD` | `CB_BUS_UPLOAD` | no | `bin/mm-agent-lib.sh`, `bin/mm-agent-post.sh` | internal; set by `bin/mm-agent-post.sh` |
 | `MM_LISTEN_POLL_SEC` | `CB_LISTEN_POLL_SEC` | no | `bin/mm-agent-listen.sh` | |
-| `MM_RELEASE_SIGNERS` | `CB_RELEASE_SIGNERS` | no | `release.py`; `bin/mm-agent-lib.sh` | |
-| `MM_RELEASE_URL` | `CB_RELEASE_URL` | no | `release.py`; `bin/mm-agent-lib.sh` | |
+| `MM_RELEASE_SIGNERS` | `CB_RELEASE_SIGNERS` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `bin/mm-agent-lib.sh`) | |
+| `MM_RELEASE_URL` | `CB_RELEASE_URL` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `bin/mm-agent-lib.sh`) | |
 | `MM_TEAM_ID` | `CB_MM_TEAM_ID` | yes | `bin/mm-agent-lib.sh`, `bin/mm-agent-sweep.sh`, `bin/mm-agent-unread.sh` | |
 
 #### Keys in the session files (18)

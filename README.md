@@ -67,7 +67,7 @@ No absolute paths and no symlinks — the bundled MCP server locates itself via
 | [`docs/arc42/`](docs/arc42/) | Architecture and behaviour spec (arc42, LEAN): goals, context, building blocks, runtime scenarios `RT-6.x`, deployment, decisions `ADR-xxx`, risks `RISK-xx` |
 | [`docs/protocol.md`](docs/protocol.md) | Job / inbox / security contract |
 | [`docs/smoke-test.md`](docs/smoke-test.md) | End-to-end check against a live site |
-| [`bin/`](bin/) | Shell CLI: host session lifecycle (`register`, `channels`, `unread`, `unregister`), operator tools (`sweep`, `stats`, `statusline`, `host-install`), and clients of the session's MCP server (`post`, `poll`, `status`, `listen`) |
+| [`bin/`](bin/) | Shell CLI: session lifecycle (`unread`, `unregister`), operator tools (`sweep`, `statusline`), and clients of the session's MCP server (`post`, `poll`, `status`, `listen`) |
 | [`mcp/`](mcp/) | Python MCP server (WebSocket inbox) |
 | [`adapters/`](adapters/) | Runtime-specific setup (corral, Claude, Cursor, OpenCode, pi, Codex) |
 | [`tests/hooks/`](tests/hooks/) | Hook tests against a fake Mattermost, one or more per runtime scenario |

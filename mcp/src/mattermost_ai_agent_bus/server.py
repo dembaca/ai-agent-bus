@@ -266,6 +266,10 @@ async def _nats_start() -> None:
         port = compose.nats_port_of(client)
         if port is not None:
             wire_nats(port)
+            # In a thread: the kept part waits for a predecessor's exit work to free its lock
+            # (session_file.NONCE_LOCK_WAIT_SEC, RT-6.2 step 9); the event loop must not sleep.
+            await asyncio.to_thread(port.settle_session, await _settle_session(),
+                                    session_file.NONCE_LOCK_WAIT_SEC)
         await compose.start_nats(client)
         # Plan B piece 14d (RT-6.18 step 13): the server decides at its start, since nobody calls
         # session_start for a corral session; session_start still decides when it comes first.
@@ -278,6 +282,26 @@ async def _nats_start() -> None:
         raise
     except Exception as exc:  # noqa: BLE001 — the session never waits for or dies of NATS
         log.warning("NATS bus not started: %s", type(exc).__name__)
+
+
+# How long the bus's start waits for the handshake to name the session (_settle_session); the
+# roots wait up to 10 s of it (_key_on_roots).
+SETTLE_SEC = 15.0
+
+
+async def _settle_session(timeout: float = SETTLE_SEC) -> bool:
+    """RT-6.2 step 9: whether the session the name's own part is kept for is known, waiting at
+    most `timeout`: the client named itself (_name_client drops a Claude session id it only
+    inherited), the initialized notification came and the roots it was asked for are in, as
+    _adopt waits. False: the bus gets a part of its own, kept nowhere."""
+    deadline = time.monotonic() + timeout
+    while not (_client_named and _handshake_done and not _roots_pending):
+        if time.monotonic() >= deadline:
+            log.info("the client did not finish its handshake in %.0f s: this session's NATS name "
+                     "gets a part of its own, not kept across a restart", timeout)
+            return False
+        await asyncio.sleep(0.05)
+    return True
 
 
 async def _final_stats_on_nats(timeout: float = 5.0) -> None:
@@ -660,6 +684,8 @@ _inbox: WebSocketInbox | None = None
 # The client named itself (initialize): only then is the session id in the
 # environment known to be this server's own (RT-6.10, _name_client).
 _client_named = False
+# The initialized notification was handled: a roots request, if any, is under way (_roots_pending).
+_handshake_done = False
 _adopt_tried = False
 # The client was asked for its roots and has not answered: the workspace, and
 # with it the bot to take over, is not known yet (RT-6.10 step 7).
@@ -955,6 +981,7 @@ async def _queued_rows(client: ChatPort) -> list[dict[str, Any]]:
 async def _note_client(ctx: Any, call_next: Any) -> Any:
     """The harness's name from the initialize handshake, for the stats (RT-6.9);
     once initialized, its workspace from roots/list (RT-6.17 step 2)."""
+    global _handshake_done
     try:
         if ctx.method == "initialize":
             info = (ctx.params or {}).get("clientInfo")
@@ -966,6 +993,7 @@ async def _note_client(ctx: Any, call_next: Any) -> Any:
                     _hook_api.note_client(name)
         elif ctx.method == "notifications/initialized":
             _learn_roots_soon(ctx.session)
+            _handshake_done = True
     except Exception as exc:  # noqa: BLE001 — the handshake goes on; rt from the environment
         log.info("client name not read: %s", exc)
     return await call_next(ctx)
@@ -1038,6 +1066,7 @@ try:
 except AttributeError as exc:  # another SDK: the stats fall back to the environment
     log.info("no middleware for the client name: %s", exc)
     _client_named = True
+    _handshake_done = True
 
 
 def _done_typing() -> None:
@@ -1178,7 +1207,7 @@ def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
         "lobby": client.channel_name,
         **({"over_nats": over} if (over := lease.nats_visibility()) else {}),
         "release": release.info(VERSION),
-        **_joined_warning(sandbox.old_host_warning()),
+        **_joined_warning(sandbox.old_host_warning(), attest.keys_warning()),
     }
     if identity.bot_less(client):
         out["nats_name"] = identity.nats_name(client) or None  # None: the NATS bus is not up yet
@@ -1222,7 +1251,7 @@ async def bus_info() -> str:
                 "settings into the session"),
             "release": release.info(VERSION),
             **_joined_warning(_hook_warning().get("warning", ""), *hookapi.start_notes(),
-                              sandbox.old_host_warning()),
+                              sandbox.old_host_warning(), attest.keys_warning()),
         })
     trusted = await client.trusted_humans()
     humans: list[dict[str, str | None]] = []
@@ -1241,7 +1270,7 @@ async def bus_info() -> str:
     unbound = (profile.unbound_warning(me.username) if own.status != attest.VALID
                and profile.unbound(await client.bot_description(me.id)) else "")
     # RT-6.18 step 15: the old corral host hooks still set their variables here.
-    warnings = [w for w in (unbound, *own.warnings, _hook_warning().get("warning", ""),
+    warnings = [w for w in (unbound, *own.warnings, attest.keys_warning(), _hook_warning().get("warning", ""),
                             sandbox.old_host_warning(), *lease.nats_notes(), *config.unknown_names()) if w]
     return _out("bus_info", {
         "version": VERSION,
@@ -1281,8 +1310,8 @@ async def bus_info() -> str:
         "permission_relay": RELAY,
         **({"update": {"installed": newer, "how": _restart_how()}}
            if (newer := _newer_installed()) else {}),
-        # RT-6.30: this version and its source, the newest release the bridge's
-        # record names (CB_RECORDS_URL) or the host's check passed.
+        # RT-6.30: this version and its source, and the newest release the
+        # bridge's signed record names (CB_RECORDS_URL).
         "release": release.info(VERSION),
         **({"warning": "; ".join(warnings)} if warnings else {}),
     })

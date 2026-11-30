@@ -43,22 +43,37 @@ def test_the_needs_grammar_is_one_text_in_lib_and_server():
     assert doc_check.needs_ok("MM_X set first.") and not doc_check.needs_ok("MM_X; rm")
 
 
-def test_the_source_of_this_tree(tmp_path):
-    """RT-6.30: `plugin` for a tree without SOURCE, `unsigned`
-    after --from or for a host copy's release without it, signed, unchecked."""
-    assert release.running(tmp_path) == ("plugin", "")
+def test_the_source_of_this_tree(monkeypatch, tmp_path):
+    """RT-6.30: `plugin` for the plugin tree or a checkout, `unsigned` for a host
+    copy under `releases/`; never `signed` or `release`: a SOURCE file, which an
+    agent in the sandbox can write, is not read (Fable's read before 0.106.0)."""
+    assert release.running(tmp_path) == "plugin"
     assert release.source_label(tmp_path) == "plugin"
     legacy = tmp_path / "releases" / "0.80.0-legacy"
     legacy.mkdir(parents=True)
     assert release.source_label(legacy) == "unsigned"
-    (tmp_path / "SOURCE").write_text("SOURCE=unsigned\nCOMMIT=abc\n")
-    assert release.source_label(tmp_path) == "unsigned"
-    (tmp_path / "SOURCE").write_text("SOURCE=release\nVERIFIED=no\nTAG=v1.2.3\n")
-    assert release.source_label(tmp_path) == "release v1.2.3 (signature not checked)"
-    (tmp_path / "SOURCE").write_text("SOURCE=signed\nTAG=v1.2.3\nSIGNER=SHA256:x\n")
-    assert release.source_label(tmp_path) == "signed release v1.2.3"
-    (tmp_path / "SOURCE").write_text("SOURCE=signed\nTAG=v1.2.3; rm\n")
-    assert release.source_label(tmp_path) == "unsigned"
+    for text in ("SOURCE=signed\nTAG=v1.2.3\nSIGNER=SHA256:x\n",
+                 "SOURCE=release\nVERIFIED=no\nTAG=v1.2.3\n", "SOURCE=unsigned\nCOMMIT=abc\n"):
+        for tree, kind in ((tmp_path, "plugin"), (legacy, "unsigned")):
+            (tree / "SOURCE").write_text(text)
+            assert release.running(tree) == kind and release.source_label(tree) == kind
+            monkeypatch.setattr(release, "ROOT", tree)
+            monkeypatch.delenv(release.RECORDS_ENV, raising=False)
+            info = release.info("1.2.3")
+            assert info["this"]["source"] == kind
+            assert "signed release" not in json.dumps(info)
+
+
+@pytest.mark.release_segment
+def test_a_source_file_claiming_a_signed_release_names_no_signature(monkeypatch, tmp_path):
+    """RT-6.30 steps 4 and 5: the server's own tree with SOURCE=signed gives
+    `plugin` in bus_info and a `plugin` segment in the status, never a bare version."""
+    (tmp_path / "SOURCE").write_text("SOURCE=signed\nTAG=v0.83.0\nSIGNER=SHA256:x\n")
+    monkeypatch.setattr(release, "ROOT", tmp_path)
+    monkeypatch.setattr(release, "VERSION", "0.83.0")
+    monkeypatch.delenv(release.RECORDS_ENV, raising=False)
+    assert release.info("0.83.0")["this"] == {"version": "0.83.0", "source": "plugin"}
+    assert release.segment() == "v0.83.0 plugin"
 
 
 @pytest.mark.release_segment
@@ -66,10 +81,10 @@ def test_the_version_segment_and_older_readers(monkeypatch):
     """RT-6.30: `v<x.y.z>` with `unchecked`/`unsigned`/`plugin`, last; older
     readers keep their status word, numbers and home."""
     monkeypatch.setattr(release, "VERSION", "0.83.0")
-    monkeypatch.setattr(release, "running", lambda root=None: ("plugin", ""))
+    monkeypatch.setattr(release, "running", lambda root=None: "plugin")
     assert release.segment() == "v0.83.0 plugin"
-    monkeypatch.setattr(release, "running", lambda root=None: ("signed", "v0.83.0"))
-    assert release.segment() == "v0.83.0"
+    monkeypatch.setattr(release, "running", lambda root=None: "unsigned")
+    assert release.segment() == "v0.83.0 unsigned"
     text = lease.status_text("working", "bus", ["ctx 62%"], "agents", version="v0.83.0 unchecked")
     assert text == "working · bus · ctx 62% · v0.83.0 unchecked · ~agents"
     assert usage.from_status(text) == {"ctx": 62.0} and lease.home_of(text) == "agents"
@@ -77,6 +92,8 @@ def test_the_version_segment_and_older_readers(monkeypatch):
     assert entry.status == "working" and entry.release == {"version": "0.83.0", "source": "unchecked"}
     assert release.from_status("working · v0.83.0 plugin · ~a") == {"version": "0.83.0", "source": "plugin"}
     assert release.from_status("working · v0.83 · ~a") == {}
+    # An older server's bare version claimed a signed release from its SOURCE file: unsigned.
+    assert release.from_status("working · v0.83.0 · ~a") == {"version": "0.83.0", "source": "unsigned"}
 
 
 def test_the_version_is_cut_before_the_label():
@@ -95,14 +112,18 @@ def test_the_version_is_cut_before_the_label():
 
 
 def test_the_roster_shows_versions():
-    """RT-6.30 (ADR-011 point 6): from the status, else the HELLO card."""
+    """RT-6.30 (ADR-011 point 6): from the status, else the HELLO card; a bare
+    version (an older server's signed claim) shows `unsigned`, never as signed."""
+    bare = lease.entry({"username": "agent-d", "text": "working · v0.83.0 · ~agents",
+                        "emoji": "hammer_and_wrench"})
     rows = [RosterEntry("agent-a", "working", release={"version": "0.83.0", "source": "plugin"}),
             RosterEntry("agent-b", "idle", release={"version": "0.83.0"}),
-            RosterEntry("agent-c", "bus")]
+            RosterEntry("agent-c", "bus"), bare]
     out = tasks.roster(rows, [], {})
     assert out[0]["version"] == "0.83.0" and out[0]["source"] == "plugin"
     assert out[1]["version"] == "0.83.0" and "source" not in out[1]
     assert "version" not in out[2]
+    assert out[3]["version"] == "0.83.0" and out[3]["source"] == "unsigned"
 
 
 def test_bus_info_carries_the_release(monkeypatch):

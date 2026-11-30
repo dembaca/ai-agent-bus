@@ -194,9 +194,9 @@ block() {
 }
 
 # A newer plugin is installed than this session runs (RT-6.2 step 8), or a
-# newer release passed the host's release check (RT-6.30, `release` in the
-# server's /v1/last-post answer: the server alone sees that check in a keyless
-# session; my_last_post runs before every go_idle): say each once per
+# newer release is named in the bridge's signed record (RT-6.30, `release` in
+# the server's /v1/last-post answer: only the server reads that record;
+# my_last_post runs before every go_idle): say each once per
 # version, in the banner the human sees when the turn ends. Prints the notes.
 update_note() {
   local newer uf notified rel_notified notes="" newest rline
