@@ -3522,7 +3522,11 @@ class NatsPort:
                 if found is not None:
                     return found
             # A known channel without the switch, or no piece-5 channel with the post: only the
-            # bridge's explicit "the thread is not in ~<channel>" reaches Mattermost here.
+            # bridge's explicit "the thread is not in ~<channel>" reaches Mattermost here — and a
+            # session without a bot has no Mattermost at all, so it reads an empty thread there
+            # (RT-6.18 step 13; #431's review).
+            if identity.bot_less(self):
+                return Thread(post_id)
             found = await self.inner.thread(post_id)
             if self._closed12 and any([await self._closed_channel(p.channel_id) for p in found.posts]):
                 return Thread(post_id)  # a closed channel's thread reads empty (piece 12)
@@ -3633,6 +3637,8 @@ class NatsPort:
                 found = await self._history_reactions_any(post_id)
                 if found is not None:
                     return found
+            if identity.bot_less(self):
+                return []  # no Mattermost without a bot, and no piece-5 channel holds the post
             if self._closed12 and await self._closed_channel(await self.inner.post_channel_id(post_id)):
                 return []  # a post of a closed channel has no reactions to read (piece 12)
             # A known channel without the switch, or no piece-5 channel with the post: only the
