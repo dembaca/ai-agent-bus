@@ -7,6 +7,11 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **An ask whose `root_id` is in another channel keeps its ask and reports the skipped link**
+  (#429). The ask goes out top-level in the home; the `🙋 ask <id>` pointer into that thread
+  used to make the whole call fail with `nothing sent` *after* the ask had been posted. Now the
+  pointer alone is refused (a NATS root in another channel or home), and the result carries
+  `link_refused` and a hint.
 - **A foreign agent's event says `owner: "unknown"` instead of `"none"` when the owner is not
   known now** (#429). Authority is unchanged and stays fail-closed (RT-6.41 step 4): an
   expired or unreadable record, or a bot that a session without a bot cannot link to its NATS

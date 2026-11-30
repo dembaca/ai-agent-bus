@@ -9,6 +9,7 @@ import pytest
 from mattermost_ai_agent_bus import a2a, asks, channel, server
 from mattermost_ai_agent_bus.client import post_of
 from mattermost_ai_agent_bus.model import Reaction
+from mattermost_ai_agent_bus.nats_port import NatsPortError
 from mattermost_ai_agent_bus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
 from fakes import FakeChat, FakeEvents, read_frames
@@ -685,6 +686,30 @@ async def test_an_ask_from_a_thread_stands_on_its_own_and_is_linked_there(monkey
     assert out["ask"] == ASK and out["linked_in"] == task
     assert asks.expired(BOT, ASK, time.time() + day, thread=True)
     assert not asks.expired(BOT, task, time.time() + day, thread=True)  # no ask lives there
+    assert asks.open_to(BOT, "dembaca") == [ASK]
+
+
+@pytest.mark.asyncio
+async def test_a_root_outside_the_home_keeps_the_ask_and_reports_the_link(monkeypatch):
+    """#429 point 1: a root the port refuses (a NATS post of another channel) must not turn a
+    posted ask into an error: the ask stands, only the link is skipped and said so."""
+    c = _Client()
+    monkeypatch.setattr(server, "_get_client", lambda: c)
+    real_post = c.post
+
+    async def post(message, **kw):
+        if kw.get("root_id"):
+            raise NatsPortError("a reply's root is a post of ~other, not of ~home: nothing sent")
+        return await real_post(message, **kw)
+
+    monkeypatch.setattr(c, "post", post)
+    task = "t" * 26
+    out = json.loads(await server.ask_human(need="Merge #61?", root_id=task))
+    assert out["ask"] == ASK  # the ask is out; no `posted` field on a posted ask
+    assert "nothing sent" in out["link_refused"]  # the link alone
+    assert "not a post of your home" in out["hint"]
+    assert out["hint"].startswith("the ask is posted top-level")
+    assert len(c.posted) == 1  # the ask alone: no link went out
     assert asks.open_to(BOT, "dembaca") == [ASK]
 
 

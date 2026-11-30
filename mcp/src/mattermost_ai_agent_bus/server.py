@@ -2656,8 +2656,14 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
             out["linked_in"] = root_id
             # RT-6.22: an ask from a guest thread keeps that thread the agent's.
             await _as_guest(client, me.id, await _guest_target(client, "", root_id), linked)
-        except Refused as exc:
+        except (Refused, NatsPortError) as exc:
+            # #429 point 1: the ask itself is posted; only the pointer into that thread was
+            # refused (a NATS root in another channel or home is no reply's root here). The
+            # result says so instead of failing an ask that went out.
             out["link_refused"] = str(exc)
+            out.setdefault("hint", (
+                f"the ask is posted top-level; the link into {root_id} was skipped — that root "
+                f"is not a post of your home: {exc}"))
     return out
 
 
