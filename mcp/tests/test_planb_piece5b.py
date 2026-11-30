@@ -655,6 +655,36 @@ async def test_an_unknown_post_id_falls_back_only_on_the_not_in_answer(
             await port.stop()
 
 
+@pytest.mark.parametrize("answer", ["not a channel of that agent",
+                                    "the agent's bot is not in home"])
+async def test_an_unknown_post_id_falls_back_on_a_channel_the_bridge_cannot_serve(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
+    """#431's review (e0c07f's medium): with guests and the lobby in the walk, a channel the
+    agent announced no membership of (`errNotChannel`) or one its bot is not in yet
+    (`agentbots.NotInChannel`) answers like "the thread is not in ~<channel>": the walk goes on
+    and returns None, never raising, so Mattermost is read for the id as before."""
+    port, inner = await _setup(rig, monkeypatch, [5])
+    unknown = "y" * 26
+    base = _now() * 1000
+    mine = post_of({"id": unknown, "channel_id": WORK, "user_id": UNBOUND,
+                    "message": "on Mattermost", "create_at": base - 1000})
+    inner.posts = [mine]
+    inner.reacts = {unknown: [Reaction(user_id=UNBOUND, post_id=unknown, emoji_name="+1")]}
+
+    def bridge(_payload: dict[str, Any]) -> Any:
+        return answer
+
+    async with Bridge(rig, bridge):
+        try:
+            thread = await port.thread(unknown)
+            assert [p.id for p in thread.posts] == [unknown]
+            reactions = await port.reactions(unknown)
+            assert [r.emoji_name for r in reactions] == ["+1"]
+            assert "thread" in inner.log and "reactions" in inner.log
+        finally:
+            await port.stop()
+
+
 async def test_an_unknown_post_id_raises_on_another_bridge_failure(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.42 step 11: any bridge failure other than "the thread is not in" raises; an

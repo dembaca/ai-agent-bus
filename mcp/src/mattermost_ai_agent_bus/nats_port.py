@@ -3460,8 +3460,13 @@ class NatsPort:
 
     @staticmethod
     def _thread_not_in(exc: BaseException, home: str) -> bool:
-        """The bridge's one answer for a post of another channel: fall back to Mattermost."""
-        return f"the thread is not in ~{home}" in str(exc)
+        """The bridge's answers for a channel that cannot serve this read — the thread is
+        another channel's, the agent's bot is not in it yet (`agentbots.NotInChannel`), or the
+        agent announced no membership of it (`errNotChannel`) — each means "not this one"."""
+        text = str(exc)
+        return (f"the thread is not in ~{home}" in text
+                or "not a channel of that agent" in text
+                or "the agent's bot is not in " in text)
 
     async def _history_thread_any(self, post_id: str) -> Thread | None:
         """The thread of a post id the session never read, from the piece-5 channel it belongs to:
