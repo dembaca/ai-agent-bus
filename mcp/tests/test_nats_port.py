@@ -126,6 +126,10 @@ class FakeNats:
         att = self.attestations.get(agent)
         return att if att is not None and att.exp > self.server_now else None
 
+    def attestation_known(self, agent: str) -> bool:
+        """As NatsBus.attestation_known: one was seen, fresh or not (#429 point 3)."""
+        return agent in self.attestations
+
     def records_on(self) -> bool:
         """As NatsBus.records_on: once any record was seen, never off again (expired or not)."""
         self.records_seen = getattr(self, "records_seen", False) or bool(self.attestations)

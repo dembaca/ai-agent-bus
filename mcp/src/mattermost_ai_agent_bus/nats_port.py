@@ -251,6 +251,7 @@ class BusLike(Protocol):
     def anchor_of(self, agent: str) -> str: ...
 
     def attestation_of(self, agent: str) -> Attestation | None: ...
+    def attestation_known(self, agent: str) -> bool: ...
     def records_on(self) -> bool: ...
 
     def presence_of(self, agent: str) -> str: ...
@@ -3754,6 +3755,35 @@ class NatsPort:
             # service writes none; it never comes back by an expiry (ADR-016).
             return ""
         return self._bus.owner_of(user_id)
+
+    async def owner_reason(self, user_id: str) -> str:
+        """Why no owner was read for `user_id` now (#429 point 3), for the event's
+        `owner_reason`: `record expired`, `no record`, or `no bot link without a bot`.
+        Display only: `agent_owner` alone decides, and it stays fail-closed."""
+        if is_person(user_id):
+            return "no agent"
+        bus = self._live()
+        if bus is None:
+            return "the bus is not readable now"
+        name = user_id
+        if not is_nats_user(user_id):
+            bots, known = self._known2({user_id})
+            if known and user_id in bots:
+                name = bots[user_id][0]  # a bridge bot: judged as its name
+            elif known:
+                return "no agent"
+            else:
+                # an agent's own bot (the mirror posts under it, RT-6.44): its link is the
+                # bot's status, which only a session with a bot can read
+                name = await self._linked_name(user_id)
+                if not name:
+                    if not any(bus.bot_of(n) == user_id for n in bus.presence_snapshot()):
+                        return "no bot link"
+                    return ("no bot link without a bot" if identity.bot_less(self)
+                            else "no bot link now")
+        if bus.attestation_of(name) is not None:
+            return ""  # a fresh record: foreign for another reason, never 'unknown'
+        return "record expired" if bus.attestation_known(name) else "no record"
 
     def _circle(self, agent: str) -> AttestedCircle | None:
         """The agent's circle by anchors: its fresh attestation, when the owner anchor in it is
