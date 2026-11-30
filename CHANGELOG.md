@@ -103,7 +103,9 @@ Rollout, in this order (the lab first, the cutover checklist's steps c and d):
    directory import; before any channel is switched, the lobby's directory record
    (`ch.agents`) lists every owner's `sub` in `members` (the import marks an open
    Mattermost channel public: if the record is public, the gap of #423 stays open until
-   #423 is decided; the lab leaves it public by the owner's word of 2026-11-30); every
+   #423 is decided; the lab leaves it public by the owner's word of 2026-11-30, while
+   any deployment may close the gap today by making it non-public with every owner in
+   `members`); every
    plan B piece on in every home's directory record (`authd dir planb`), and the smoke test for Claude Code, OpenCode and pi, under corral too.
 5. **The registrar's release record frozen** at 0.105.0, before the tag, so no old host
    copy's self-update (`--auto`, at a session's end) installs 0.106.0; then the integration branch
