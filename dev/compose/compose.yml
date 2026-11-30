@@ -1,0 +1,214 @@
+# The local stack for the smoke test (#439): Mattermost with PostgreSQL, NATS with
+# JetStream and the login service's auth callout, Keycloak with the test realm, and
+# the bus's own services — so an agent can run the smoke test's rows itself instead
+# of waiting for a lab deploy.
+#
+# Nothing in this directory holds a secret: `./seed.sh` writes `secrets/` (0600),
+# `nats/nats.conf` rendered from services/auth/nats-server.example.conf, and `.env`
+# with the generated passwords, and .gitignore keeps all three out of the tree.
+#
+#   ./seed.sh && docker compose up -d --build
+#
+# The images are pinned where the repository pins them and marked TODO where a tag
+# needs settling on the first run (see README.md, "Open until it runs").
+
+name: ai-agent-bus-dev
+
+services:
+  # --- Mattermost -----------------------------------------------------------
+  mm-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mattermost
+      POSTGRES_USER: mmuser
+      POSTGRES_PASSWORD: ${MM_DB_PASSWORD:?run ./seed.sh first}
+    volumes:
+      - mm-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mmuser -d mattermost"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  mattermost:
+    # TODO(first run): pin the Team Edition tag the stack is tested with.
+    image: mattermost/mattermost-team-edition:10
+    restart: unless-stopped
+    depends_on:
+      mm-db:
+        condition: service_healthy
+    environment:
+      MM_SQLSETTINGS_DRIVERNAME: postgres
+      MM_SQLSETTINGS_DATASOURCE: "postgres://mmuser:${MM_DB_PASSWORD}@mm-db:5432/mattermost?sslmode=disable&connect_timeout=10"
+      MM_SERVICESETTINGS_SITEURL: "${CB_MM_CHAT_URL:-http://localhost:8065}"
+      # mmctl inside the container, and the seeding's admin token (README).
+      MM_SERVICESETTINGS_ENABLELOCALMODE: "true"
+      # The bus registers bots and posts as them: both switches are needed.
+      MM_SERVICESETTINGS_ENABLEBOTACCOUNTCREATION: "true"
+      MM_SERVICESETTINGS_ENABLEUSERACCESSTOKENS: "true"
+      MM_TEAMSETTINGS_ENABLEOPENSERVER: "true"
+      MM_FILESETTINGS_DIRECTORY: /mattermost/data
+    ports:
+      - "8065:8065"
+    volumes:
+      - mm-data:/mattermost/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8065/api/v4/system/ping >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  # --- Keycloak, with the test realm ---------------------------------------
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4.2
+    restart: unless-stopped
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:?run ./seed.sh first}
+      KC_HOSTNAME_STRICT: "false"
+      KC_HTTP_ENABLED: "true"
+    volumes:
+      # alice and mallory, the bus's clients (agent-bus, agent-bus-short) and the
+      # approvers group — the realm the login service's tests use.
+      - ../../mcp/tests/keycloak/realm.json:/opt/keycloak/data/import/realm.json:ro
+    ports:
+      - "8081:8080"
+
+  # --- NATS, with the auth callout and JetStream ----------------------------
+  nats:
+    image: nats:2.15.3-alpine
+    restart: unless-stopped
+    command: ["-c", "/etc/nats/nats.conf"]
+    volumes:
+      # Rendered by ./seed.sh from services/auth/nats-server.example.conf: the
+      # static public keys and the certificate paths are filled in there.
+      - ./nats/nats.conf:/etc/nats/nats.conf:ro
+      - ./secrets:/run/secrets:ro
+      - nats-js:/data
+    ports:
+      - "4222:4222"
+      - "8222:8222"
+
+  # --- The bus's own services ----------------------------------------------
+  authd:
+    build:
+      context: ../../services/auth
+    restart: unless-stopped
+    depends_on:
+      nats:
+        condition: service_started
+      keycloak:
+        condition: service_started
+      mattermost:
+        condition: service_started
+    environment:
+      CB_AUTH_LISTEN_ADDR: ":8080"
+      CB_AUTH_NATS_URL: "tls://nats:4222"
+      CB_AUTH_JS_URL: "tls://nats:4222"
+      CB_AUTH_NATS_CA_FILE: /run/secrets/ca.pem
+      CB_AUTH_NATS_SEED_FILE: /run/secrets/callout-user.seed
+      CB_AUTH_ISSUER_SEED_FILE: /run/secrets/issuer.seed
+      CB_AUTH_XKEY_SEED_FILE: /run/secrets/xkey.seed
+      CB_AUTH_JS_SEED_FILE: /run/secrets/js-user.seed
+      CB_AUTH_ACCOUNT: BUS
+      CB_AUTH_LOBBY: agents
+      CB_AUTH_SUBJECT_PREFIX: bus
+      CB_AUTH_PRESENCE_PREFIX: presence
+      CB_AUTH_STATS_PREFIX: stats
+      CB_AUTH_KEYCLOAK_ISSUER: "http://keycloak:8080/realms/bus"
+      CB_AUTH_KEYCLOAK_JWKS_URL: "http://keycloak:8080/realms/bus/protocol/openid-connect/certs"
+      CB_AUTH_KEYCLOAK_CLIENT_ID: agent-bus
+      CB_AUTH_APPROVER_GROUP: approvers
+      CB_AUTH_MM_URL: "http://mattermost:8065"
+      CB_AUTH_MM_TEAM: agents
+      CB_AUTH_MM_TOKEN_FILE: /run/secrets/mm-admin.token
+      CB_AUTH_CONSOLE_CLIENT_ID: agent-bus-console
+      CB_AUTH_OPERATOR_GROUP: ops
+      CB_AUTH_LOG_LEVEL: debug
+    volumes:
+      - ./secrets:/run/secrets:ro
+    ports:
+      - "8080:8080"
+
+  bridge:
+    build:
+      context: ../../services/bridge
+    restart: unless-stopped
+    depends_on:
+      nats:
+        condition: service_started
+      mattermost:
+        condition: service_started
+    environment:
+      CB_BRIDGE_NATS_URL: "tls://nats:4222"
+      CB_BRIDGE_CA_FILE: /run/secrets/ca.pem
+      CB_BRIDGE_NATS_SEED_FILE: /run/secrets/bridge-user.seed
+      CB_BRIDGE_MM_URL: "http://mattermost:8065"
+      CB_BRIDGE_MM_ALLOW_HTTP: "1"
+      CB_BRIDGE_MM_TEAM: agents
+      CB_BRIDGE_MM_TOKEN_FILE: /run/secrets/mm-admin.token
+      CB_BRIDGE_HOMES: ai-agent-bus-dev
+      CB_BRIDGE_LISTEN_ADDR: ":8095"
+      CB_BRIDGE_COMMANDS_LISTEN_ADDR: ":8096"
+      CB_BRIDGE_COMMANDS_ALLOW_HTTP: "1"
+      CB_BRIDGE_SIGNING_KEY_FILE: /run/secrets/bridge-signing.key
+    volumes:
+      - ./secrets:/run/secrets:ro
+    ports:
+      - "8095:8095"
+      - "8096:8096"
+
+  console:
+    build:
+      context: ../..
+      dockerfile: console/server/Dockerfile
+      args:
+        VERSION: "dev"
+        REVISION: "local"
+    restart: unless-stopped
+    depends_on:
+      nats:
+        condition: service_started
+      keycloak:
+        condition: service_started
+    environment:
+      CB_CONSOLE_ADDR: ":8747"
+      CB_CONSOLE_PUBLIC_URL: "http://localhost:8747"
+      CB_CONSOLE_NATS_URL: "tls://nats:4222"
+      CB_CONSOLE_NATS_CA_FILE: /run/secrets/ca.pem
+      CB_CONSOLE_NATS_SEED_FILE: /run/secrets/console-user.seed
+      CB_CONSOLE_ISSUER: "http://keycloak:8080/realms/bus"
+      CB_CONSOLE_CLIENT_ID: agent-bus-console
+      CB_CONSOLE_OPERATOR_GROUP: ops
+      CB_CONSOLE_METRICS_NKEY_SEED_FILE: /run/secrets/console-metrics.seed
+    volumes:
+      - ./secrets:/run/secrets:ro
+    ports:
+      - "8747:8747"
+
+  # TODO(first run): the registrar has no published image in this repository.
+  # Either point this at the image the lab uses, or add a checkout and build it:
+  registrar:
+    image: ghcr.io/dembaca/mattermost-agent-registrar:latest
+    restart: unless-stopped
+    depends_on:
+      mattermost:
+        condition: service_started
+    environment:
+      MM_URL: "http://mattermost:8065"
+      MM_ADMIN_TOKEN_FILE: /run/secrets/mm-admin.token
+      MM_TEAM: agents
+      MM_REG_SECRET: ${MM_REG_SECRET:-}
+    volumes:
+      - ./secrets:/run/secrets:ro
+    ports:
+      - "8066:8066"
+    profiles: ["registrar"]  # not needed by the bot-less rows
+
+volumes:
+  mm-db:
+  mm-data:
+  nats-js:
