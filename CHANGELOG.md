@@ -25,6 +25,16 @@ turning into a top-level post. Nothing changes in what an agent may post or appr
 
 ### Fixed
 
+- **The bot-less login is quiet and says what it waits for (#427, 0.106.1).** A session with no
+  Mattermost bot no longer logs the DM step as "an earlier ask was not settled": the DM is
+  attempted only where a bot exists, and where it is missing the notifier says so in a way no
+  failure log and no "reached the human" count is made of it. The login's wait for another
+  process's store lock now ends after 30 s with an error that names the lock and the session's
+  next reconnect tries again; the login never refreshes or approves without it, except where the
+  store cannot lock at all. `login: ready` and the no-bot decision's reason are warnings,
+  so Claude Code's MCP log shows them, and `bus_info` says "waiting for the NATS login" while the
+  decision is open and the decision's own reason once it needs a bot, never the generic
+  "bot token required".
 - **The login service warns at its start while `CB_AUTH_LOBBY` is unset** (#428, way 2). The
   setting stays the operator's; unset, one `WARN` line names it and its effect — a session
   without a Mattermost bot gets no lobby over NATS and falls back to a bot. `services/auth`

@@ -382,6 +382,9 @@ async def test_in_a_corral_sandbox_the_server_decides_at_its_start(
     assert inner.registrar.calls == []
     # with a piece off the start decided too, and found a bot needed (none registered from inside)
     assert ("no-bot decision at the server's start: a bot is needed" in caplog.text) is (off is not None)
+    # #427 point 3: at warning, since Claude Code's MCP log keeps warnings and errors only
+    said = [r for r in caplog.records if r.getMessage().startswith("no-bot decision at the server's start")]
+    assert [r.levelno for r in said] == ([logging.WARNING] if off is not None else [])
 
 
 async def test_outside_a_sandbox_the_server_decides_at_its_start_too(

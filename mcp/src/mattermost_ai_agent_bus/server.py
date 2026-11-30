@@ -277,7 +277,9 @@ async def _nats_start() -> None:
         if not nobot.held() and nobot.deferrable(client):
             why = await nobot.decide(client)
             if why:
-                log.info("no-bot decision at the server's start: a bot is needed (%s)", why)
+                # Warning, not info: Claude Code's MCP log keeps warnings and errors, and this is
+                # the line that says why a session runs with a bot after the cutover (#427).
+                log.warning("no-bot decision at the server's start: a bot is needed (%s)", why)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 — the session never waits for or dies of NATS
@@ -1241,10 +1243,19 @@ async def bus_info() -> str:
         # Plan B piece 14a: on the bus over NATS alone (RT-6.18 step 13), decided so (nobot.status).
         if client is not None and (no_bot := nobot.status()):
             return _out("bus_info", _no_bot_info(client, no_bot))
+        # #427: while the no-bot decision is open, say that the login is what is awaited; once it
+        # said a bot is needed, give its reason - never the generic "bot token required".
+        reason = str(exc)
+        if client is not None and not nobot.has_bot(client):
+            if needed := nobot.needed():
+                reason = f"a bot is needed ({needed})"
+            elif nobot.deferrable(client):
+                reason = ("waiting for the NATS login (the no-bot decision is open: the bus and the "
+                          "plan B records are still being read)")
         return _out("bus_info", {
             "version": VERSION,
             "on_bus": False,
-            "reason": str(exc),
+            "reason": reason,
             "how": STALE_HOW if STALE else sandbox_refusal(marker) if (marker := corral_sandbox()) else (
                 "session_start when MM_REG_SECRET (in this server's environment) and "
                 "CB_MM_PROJECT_CHANNEL are set; otherwise the host must pass the bus "
