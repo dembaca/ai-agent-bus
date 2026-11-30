@@ -4487,8 +4487,8 @@ which each piece reads for itself.
        agent's channel is read. Then piece 5's switch (piece 1's record),
        `piece 5 is off in <channel>` without it; a since older than 14 days;
        and the agent's own bridge bot, never the bridge bot (RT-6.44), which
-       the read never joins: a bot that is not a member already is refused
-       (`the agent's bot is not in <channel>`). One read per agent runs at a
+       the read joins to the channel when it is not a member there yet (#434;
+       the announced membership and the switch above are the gates). One read per agent runs at a
        time; a second meanwhile answers `busy: a history read for this agent
        is already running, ask again`. A channel read pages Mattermost's
        posts with `page`/`per_page` (200 a page) from the newest back to

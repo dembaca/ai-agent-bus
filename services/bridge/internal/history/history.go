@@ -94,7 +94,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/agentbots"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/inbound"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/requests"
@@ -144,8 +143,9 @@ var channelRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 // BotClient is the agents' own bots: a Mattermost client for the agent's own
 // token. It is agentbots.Bots (its Client method), and it must never be the
-// bridge bot. Client refuses a bot that is not a member of the channel; a read
-// never joins it there (agentbots.NotInChannel).
+// bridge bot. Client joins a bot that is not a member of the channel yet: the
+// read's own gates (the agent's fresh membership, piece 5) already decided that
+// the channel is the agent's, and the join only lets its bot read there (#434).
 type BotClient interface {
 	Client(ctx context.Context, name, channel string) (*mm.Client, error)
 }
@@ -251,12 +251,6 @@ func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request)
 	defer cancel()
 	bot, err := h.Bots.Client(ctx, agent, p.Channel)
 	if err != nil {
-		// The bot's absence from the channel is the read's own answer, in its
-		// own words; any other failure says whose bot it was.
-		var notIn *agentbots.NotInChannel
-		if errors.As(err, &notIn) {
-			return nil, err
-		}
 		return nil, fmt.Errorf("the agent's bot: %w", err)
 	}
 	cid, err := bot.ChannelIDByName(ctx, h.Team, p.Channel)

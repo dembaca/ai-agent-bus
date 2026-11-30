@@ -731,42 +731,60 @@ func TestABotsReactionIsRemovedWhateverStateTheBotIsIn(t *testing.T) {
 	}
 }
 
-// ADR-014 phase 5 piece 5: Client is the agent's own bot, never joined to the
-// channel a read asks about - a read only happens where the bot is a member
-// already, and is refused otherwise. Bot (the posting path) keeps its join.
-func TestTheClientNeverJoinsTheChannel(t *testing.T) {
+// #434: a read joins the agent's bot to the channel when it is not a member
+// yet - the read's own gates decided the channel is the agent's - logs one INFO
+// line for the join, and does not join again on the next read. The posting path
+// (Bot) still joins without looking.
+func TestAReadJoinsTheBotsBotAndLogsItOnce(t *testing.T) {
 	f := newFake(t)
 	ctx := context.Background()
-	b := newBots(t, f, aliceAgent())
-	// not a member yet: the read is refused, in its own words, and nothing is joined
+	var buf strings.Builder
+	var mu sync.Mutex
+	log := slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return buf.Write(p)
+	}), nil))
+	adm, err := mattermost.New(mattermost.Config{URL: f.srv.URL, Token: "admin-token", Team: "team",
+		HideBotDM: true, TokenDescription: TokenDescription}, quiet())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &Bots{Admin: adm, Presence: aliceAgent(), Owners: aliceRecord(), Prefix: "bb-",
+		URL: f.srv.URL, Log: log}
+	if err := b.Check(ctx, "post-token"); err != nil {
+		t.Fatal(err)
+	}
+	// not a member yet: the read joins it, and that is logged once
 	c, err := b.Client(ctx, "agent-a", "guest")
-	var notIn *NotInChannel
-	if !errors.As(err, &notIn) || err.Error() != "the agent's bot is not in guest" || c != nil {
-		t.Fatalf("a read before the join: %v %v", c, err)
+	if err != nil || c == nil {
+		t.Fatalf("a read on a channel the bot is not in: %v %v", c, err)
 	}
 	f.mu.Lock()
 	joined := len(f.members["c-guest"])
 	f.mu.Unlock()
-	if joined != 0 {
-		t.Fatalf("the read joined the bot: %d", joined)
+	if joined != 1 {
+		t.Fatalf("the read joined %d times, want 1", joined)
 	}
-	// the posting path joins; the read then goes through without joining again
-	if b.Bot(ctx, "agent-a", "guest") == nil {
-		t.Fatal("the posting path joined no bot")
+	mu.Lock()
+	line := strings.Count(buf.String(), "joined the agent's bot to the channel for a read")
+	mu.Unlock()
+	if line != 1 {
+		t.Fatalf("the join was logged %d times, want 1:\n%s", line, buf.String())
 	}
-	c, err = b.Client(ctx, "agent-a", "guest")
-	if err != nil || c == nil {
-		t.Fatalf("client %v %v", c, err)
-	}
-	if _, err := c.Create(ctx, "c-guest", "hi", "", nil); err != nil {
+	// the next read finds the membership cached and joins nothing
+	if _, err := b.Client(ctx, "agent-a", "guest"); err != nil {
 		t.Fatal(err)
 	}
 	f.mu.Lock()
-	posted := f.posts[0]["user_id"]
 	joined = len(f.members["c-guest"])
 	f.mu.Unlock()
-	if posted != "bot1" || joined != 1 {
-		t.Fatalf("posted as %v, joined %d", posted, joined)
+	if joined != 1 {
+		t.Fatalf("a second read joined again: %d", joined)
+	}
+	// the posting path joins without a membership check, as before
+	if b.Bot(ctx, "agent-a", "other") == nil {
+		t.Fatal("the posting path joined no bot")
 	}
 
 	noOwner := newBotsOf(t, f, aliceAgent(), owners{})

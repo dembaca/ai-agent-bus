@@ -210,12 +210,6 @@ func (b *Bots) warnAdminPerson() {
 	}
 }
 
-// NotInChannel is a read's refusal: the agent's bot is not a member of the
-// channel named, and a read never joins it there (ADR-014 phase 5, piece 5).
-type NotInChannel struct{ Channel string }
-
-func (e *NotInChannel) Error() string { return "the agent's bot is not in " + e.Channel }
-
 // Bot returns a poster for name's own bot, joined to home, or nil: the
 // caller then posts with the bridge bot (RT-6.44).
 func (b *Bots) Bot(ctx context.Context, name, home string) mirror.Sink {
@@ -228,16 +222,20 @@ func (b *Bots) Bot(ctx context.Context, name, home string) mirror.Sink {
 
 // Client returns name's own bot as the client of its token, and the error why
 // it cannot be had: no account record binds its owner, an admin disabled it, a
-// mint failed, a failure before is still within the backoff, or the bot is not
-// a member of channel. It never joins the bot to channel and never falls back
-// to the bridge bot: a read in the agent's name has no other token, and joining
-// is the posting path's (Bot, mirror.Sink) alone (ADR-014 phase 5, RT-6.44).
+// mint failed, a failure before is still within the backoff, or the bot could
+// not be joined to channel. It joins the bot to channel when it is not a member
+// yet and caches that: the caller's gates (the agent's fresh membership and
+// piece 5, ADR-014 phase 5) decide whether the read may happen at all, and this
+// only makes sure the bot can read where the agent was granted the channel. It
+// never falls back to the bridge bot, since a read in the agent's name has no
+// other token (RT-6.44).
 func (b *Bots) Client(ctx context.Context, name, channel string) (*mm.Client, error) {
 	return b.client(ctx, name, channel, false)
 }
 
-// client is Bot and Client: join true joins the bot to channel and caches it;
-// false checks the membership and never joins.
+// client is Bot and Client: join true joins the bot to channel without looking
+// first; false checks the membership and joins only when the bot is missing,
+// so a read does not ask Mattermost for a join it already has.
 func (b *Bots) client(ctx context.Context, name, channel string, join bool) (*mm.Client, error) {
 	if !b.CanHave(name) {
 		// before any lookup: Mattermost finds usernames regardless of case, so
@@ -304,8 +302,16 @@ func (b *Bots) client(ctx context.Context, name, channel string, join bool) (*mm
 		case err != nil:
 			return nil, b.fail(e, name, fmt.Errorf("membership of %s: %w", channel, err))
 		case !member:
-			// no backoff: the bot may be added to the channel at any time
-			return nil, &NotInChannel{Channel: channel}
+			// A read joins the bot where the agent was granted the channel: the
+			// caller has already checked the agent's fresh membership and piece 5
+			// on it, so the join widens nothing it may post (RT-6.44, #434). No
+			// backoff on a failed join: it must not hold back the posting path.
+			if err := b.Admin.JoinChannels(ctx, e.agent, []string{channel}); err != nil {
+				return nil, fmt.Errorf("join %s for a read: %w", channel, err)
+			}
+			e.joined[channel] = true
+			b.Log.Info("agentbots: joined the agent's bot to the channel for a read",
+				"agent", name, "channel", channel)
 		}
 	}
 	e.failed = time.Time{}

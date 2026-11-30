@@ -3,6 +3,17 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+### Changed
+
+- **The bridge joins an agent's bot to a channel on a read (#434).** A session without a
+  Mattermost bot now reads a guest channel's or the lobby's people from its first read there,
+  instead of only after its first post in that channel: the bridge joins the agent's bot where
+  the agent's announced membership and piece 5 already say the channel is the agent's, logs one
+  INFO line per join and caches it. The join is the read's last gate, so a failed join changes
+  nothing else (it sets no posting backoff), and it never widens what an agent may post.
+
 ## 0.106.0
 
 Needs: every channel on nats with every piece on, bridge and login service on this release, new names set.

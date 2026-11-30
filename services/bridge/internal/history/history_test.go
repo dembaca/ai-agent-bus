@@ -3,6 +3,7 @@ package history
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -15,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/agentbots"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/inbound"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/presence"
@@ -888,14 +888,14 @@ func (b *blockingBots) Client(context.Context, string, string) (*mm.Client, erro
 	return b.client, nil
 }
 
-// A read never joins the agent's bot to the channel: a bot that is not a
-// member is refused in the piece's own words, not wrapped.
-func TestTheBotsAbsenceFromTheChannelIsTheReadsAnswer(t *testing.T) {
+// A bot that cannot be had, or joined, is the read's error in the bridge's own
+// words, and no Mattermost read follows it (#434: the join lives in agentbots).
+func TestAFailedBotIsTheReadsError(t *testing.T) {
 	r := newRig(t, 5)
-	r.bots.err = &agentbots.NotInChannel{Channel: channel}
+	r.bots.err = errors.New("join home for a read: denied")
 	_, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, r.now.UnixMilli()))
-	if err == nil || err.Error() != "the agent's bot is not in home" {
-		t.Fatalf("a bot outside the channel: %v", err)
+	if err == nil || err.Error() != "the agent's bot: join home for a read: denied" {
+		t.Fatalf("a bot that could not be joined: %v", err)
 	}
 	if calls := r.mm.seen(); len(calls) != 0 {
 		t.Fatalf("Mattermost was read: %v", calls)

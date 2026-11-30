@@ -71,7 +71,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/agentbots"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/inbound"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/requests"
@@ -349,12 +348,6 @@ func (h *Handler) firstPart(brief, ctx context.Context, agent string, p payload)
 	}
 	bot, err := h.Bots.Client(brief, agent, p.Channel)
 	if err != nil {
-		// The bot's absence from the channel is the upload's own answer, in
-		// its own words; any other failure says whose bot it was.
-		var notIn *agentbots.NotInChannel
-		if errors.As(err, &notIn) {
-			return nil, err
-		}
 		return nil, fmt.Errorf("the agent's bot: %w", err)
 	}
 	cid, err := bot.ChannelIDByName(brief, h.Team, p.Channel)
@@ -530,10 +523,6 @@ func (h *Handler) get(ctx context.Context, agent string, p payload) ([]requests.
 	defer cancel()
 	bot, err := h.Bots.Client(ctx, agent, p.Channel)
 	if err != nil {
-		var notIn *agentbots.NotInChannel
-		if errors.As(err, &notIn) {
-			return nil, err
-		}
 		return nil, fmt.Errorf("the agent's bot: %w", err)
 	}
 	cid, err := bot.ChannelIDByName(ctx, h.Team, p.Channel)
