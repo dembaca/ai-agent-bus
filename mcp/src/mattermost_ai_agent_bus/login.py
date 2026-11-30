@@ -81,7 +81,8 @@ MAX_CAUSE_CHARS = 120  # the error text a cooldown reports, on one line
 # these are ever reported: anything else says "failed".
 COOLDOWN_WHY = ("was declined", "expired", "was refused", "lacked the realm role", "failed")
 LOCK_POLL_SEC = 0.2
-# How long the login waits for another process's store lock before it goes on without it (#427).
+# How long the login waits for another process's store lock before it stops with an error and the
+# next reconnect tries again; a store that cannot lock at all goes on, as before (#427).
 LOCK_WAIT_SEC = 30.0
 NKEY_ENV = "CB_LOGIN_NKEY"
 
