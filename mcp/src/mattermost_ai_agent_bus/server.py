@@ -540,8 +540,22 @@ ArgModelBase.model_config["extra"] = "forbid"
 _SECRETISH = re.compile(
     r"(?i)(?:token|secret|password|passwd|pwd|credential|session|authorization|auth|cookie"
     r"|bearer|basic|mmauth|enrollment|sig|code|key|seed|jwt)"
-    r"|[A-Za-z0-9+/=_-]{20,}"
     r"|://[^\s/@]+@")
+# A run of characters that can carry a key, but not an id: the bus's own ids are a Mattermost
+# id (26 lower-case letters and digits), a NATS name (`nats-` and its hash) or a NATS post id
+# (`n1:<channel>:<n>`, which the run never holds whole because of its colons). #429 point 2:
+# a plain NotFound was hidden because the post id in it looked like a credential.
+_RUN = re.compile(r"[A-Za-z0-9+/=_-]{20,}")
+_IDRUN = re.compile(r"[a-z0-9]{26}|nats-[a-z0-9]{24,26}")
+
+
+def _secretish(text: str) -> bool:
+    """Whether a message may carry a credential (RT-6.11 step 1): a word that names one, a
+    userinfo URL, or a run that is no id. An id is shown with its message: a 26-character
+    lower-case run is a Mattermost id or a NATS hash, never a key that would also match it."""
+    if _SECRETISH.search(text):
+        return True
+    return any(not _IDRUN.fullmatch(m.group(0)) for m in _RUN.finditer(text))
 CAUSE_MAX = 300  # one bounded line: an error answer is read by an agent, not a log
 
 
@@ -564,7 +578,7 @@ def _cause_text(cause: BaseException) -> str:
     if http is not None:
         return http
     text = " ".join(str(cause).split())
-    if _SECRETISH.search(text):
+    if _secretish(text):
         return f"{name} (details hidden: the message may carry a credential)"
     body = f"{name}: {text}" if text else name
     return body[:CAUSE_MAX] + ("…" if len(body) > CAUSE_MAX else "")
@@ -592,8 +606,8 @@ def _http_cause(cause: BaseException) -> str | None:
         return None
     method = str(getattr(request, "method", "") or "")
     reason = str(getattr(response, "reason_phrase", "") or "")
-    if _SECRETISH.search(method) or _SECRETISH.search(path) or _SECRETISH.search(unquote(path)) \
-            or _SECRETISH.search(reason):
+    if _secretish(method) or _secretish(path) or _secretish(unquote(path)) \
+            or _secretish(reason):
         line = f"{type(cause).__name__} {status} {scheme}://{host}"
     else:
         line = " ".join(f"{type(cause).__name__} {status} {reason} ({method} {scheme}://{host}{path})".split())

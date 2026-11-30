@@ -7,6 +7,10 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **A reply without a `channel_id` goes into the root's own channel** (#429 point 7). A reply
+  into a guest channel's or the lobby's thread, posted without `channel_id`, was refused as
+  "a post of ~<guest>, not of ~<home>" although the tool promises the root's channel and
+  0.105.0 did it. It now goes there; naming another channel than the root's still fails.
 - **An ask whose `root_id` is in another channel keeps its ask and reports the skipped link**
   (#429). The ask goes out top-level in the home; the `🙋 ask <id>` pointer into that thread
   used to make the whole call fail with `nothing sent` *after* the ask had been posted. Now the

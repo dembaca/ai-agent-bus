@@ -622,14 +622,16 @@ async def test_sending_a_reply_needs_a_nats_post_of_the_same_channel() -> None:
     await arrive(port, "other", ALICE, 11, Message("post", "elsewhere"))
     reply = await port.post("ok", root_id="n1:home:10")
     assert reply.root_id == "n1:home:10" and fake.sent[-1][3] == 10
-    with pytest.raises(NatsPortError, match="nothing sent"):
-        await port.post("no", root_id="n1:other:11")  # a NATS post of another channel
+    # #429 point 7: without a channel_id the reply goes to the root's own channel (a guest
+    # here), not into the home; naming another channel than the root's is still refused.
+    guest = await port.post("there", root_id="n1:other:11")
+    assert guest.root_id == "n1:other:11" and fake.sent[-1][3] == 11
     with pytest.raises(NatsPortError, match="nothing sent"):
         await port.post("no", channel_id=OTHER, root_id="n1:home:10")
-    assert len(fake.sent) == 1 and inner.posted == []
+    assert len(fake.sent) == 2 and inner.posted == []
     # a Mattermost root (a person's thread) is no NATS reply: it goes to Mattermost
     await port.post("to a person", root_id=WORK)
-    assert len(fake.sent) == 1 and inner.posted[-1]["message"] == "to a person"
+    assert len(fake.sent) == 2 and inner.posted[-1]["message"] == "to a person"
     inner.posted.clear()
     # a NATS root in a channel that is not a NATS home is no reply there
     plain, pinner, _ = make()

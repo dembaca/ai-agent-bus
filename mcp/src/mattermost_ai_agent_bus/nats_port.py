@@ -1957,6 +1957,11 @@ class NatsPort:
                    file_ids: Sequence[str] = ()) -> Post:
         cid = await self._home_or(channel_id)
         name = await self.nats_name(cid)
+        if channel_id is None and root_id and (got := parse_post_id(root_id)) is not None \
+                and got[0] in (self._ids or {}) and got[0] != name:
+            # #429 point 7: a reply belongs to the thread's own channel, a guest or the lobby,
+            # not to the home the caller left out — the tool says so, and 0.105.0 did it.
+            name, cid = got[0], (self._ids or {})[got[0]]
         if cid in self._closed_ids:
             raise NatsPortError("this channel runs over NATS (plan B piece 12), but the channel record of "
                                 "the login service holds no id for it: not reachable, nothing sent")
