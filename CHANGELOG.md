@@ -44,7 +44,8 @@ before 0.5.0 are described in the git history.
   name, still makes the agent foreign and its TASK a request, never a task. Only the label
   changed: the event carries `owner: "unknown"` and an `owner_reason` — `record expired`,
   `no record`, or `no bot link without a bot` — where it used to say `"none"`, which read as
-  "has no owner". The MCP instructions and the skill say so, and RT-6.41 step 4 with them.
+  "has no owner". The skill says so (the instructions no longer call a foreign agent
+  "another owner's agent"), and RT-6.41 step 4 with them.
 
 ### Changed
 

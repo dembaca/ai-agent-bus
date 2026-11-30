@@ -471,10 +471,9 @@ _INSTRUCTION_BUDGET = {
     # + 90 each (+ 100 host-managed), RT-6.34: a 'Bus warning' line on a copied login key is the human's, no task.
     # The host process, the relay and the host's "bus off" variant went with the cutover's
     # host side (plan B piece 14d); a corral sandbox is a variant of its own.
-    # + 60 each, RT-6.41 step 4 (#429): a foreign agent's `owner` is `unknown` with an `owner_reason`.
-    "self-registering": (2940, 3280, 3420),   # (1860, 2128, 2267)
-    "host-managed": (2750, 3090, 3230),       # (1680, 1948, 2087); + get_file (RT-6.23)
-    "sandbox": (2830, 3170, 3310),            # session_start refuses inside, RT-6.18
+    "self-registering": (2850, 3200, 3350),   # (1860, 2128, 2267)
+    "host-managed": (2690, 3020, 3170),       # (1680, 1948, 2087); + get_file (RT-6.23)
+    "sandbox": (2740, 3080, 3220),            # session_start refuses inside, RT-6.18
 }
 
 
@@ -507,7 +506,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # again in #407's merge of cutover/plan-b: the old setting names refused (#169) on top.
 # #411 (PR 414): SKILL.md names what a post with files over NATS answers (files_attached,
 # files_refused; copy_pending, copy_error: do not post again).
-_MODEL_TEXT_SHA256 = "97f1ccc3824134a39140a49a6045e24d814ced2a02fcd5eb1c90b189ab67eb0d"
+_MODEL_TEXT_SHA256 = "eb08c609ed66b1074d803137e0563c7a1f819d8d3bbe6862c41bfda722c07237"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
