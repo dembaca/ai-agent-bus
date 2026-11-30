@@ -3,9 +3,7 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
-## 0.107.0
-
-Needs: console server on this release before the agents.
+## Unreleased
 
 ### Added
 
@@ -29,7 +27,10 @@ Needs: console server on this release before the agents.
   session gets an answer is the console's answer endpoint, which waits for the bridge's
   note under the ask's Mattermost copy. A console server before this
   release refuses an ask record with `cut`: update it before the agents. `SKILL.md` and the
-  MCP instructions say so in one sentence each.
+  MCP instructions say so in one sentence each. **Deployment:** a console server on this
+  release is needed before the agents — one older than it drops a whole ask record that
+  carries `cut`, so an agent's open asks vanish from the console (the release entry carries
+  this as a `Needs:` line).
 
 ## 0.106.0
 
