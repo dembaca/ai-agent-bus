@@ -44,7 +44,8 @@ Mattermost has in that channel (a person's post, an ask, a BYE), sorted by time,
 `member_channels` gives a home's newest NATS post beside Mattermost's. What came while the
 session was away comes back over the bus at its next connection (`since`); what fell
 out of the memory does not. A reply whose root is a post
-of another channel is dropped; one whose root is not known is a top-level post; a
+of another channel is dropped; one whose root is not in the memory keeps that root's id in
+its own channel (RT-6.22 step 7, #430), so it stays in its thread; a
 reaction to a post not known is ignored. Reactions are kept by (post, emoji,
 sender); an unreaction removes the reaction of its own sender only.
 
@@ -1246,8 +1247,10 @@ class NatsPort:
     async def _people_read(self, name: str | None,
                            read: Callable[[], Awaitable[list[Post]]]) -> list[Post]:
         """Mattermost's read of a channel, merged with its NATS posts in a home (people's
-        posts, until plan B piece 5). A guest or the lobby over NATS (piece 12) is not read on
-        Mattermost at all: its reads hold its NATS posts alone (RT-6.22 step 7)."""
+        posts, until plan B piece 5). A guest or the lobby over NATS (piece 12) is never read on
+        Mattermost: with piece 5 on there its people come from the bridge's history as in a home
+        (`_piece5`, RT-6.22 step 7, RT-6.42 step 11) and this read is not reached; with piece 5
+        off there its reads hold the NATS posts alone."""
         if name is not None and name not in self._homes:
             return []
         return await read()
@@ -1282,8 +1285,10 @@ class NatsPort:
 
     def _piece5(self, channel: str) -> bool:
         """Whether `channel`'s people's reads come from the bridge (plan B piece 5, RT-6.42 step
-        11). Off before the switches are read, as for every piece: Mattermost's reads then."""
-        return channel in self._homes and self._switch_known() and planb.on(5, channel)
+        11): a home, or a guest or the lobby over NATS (piece 12, RT-6.22 step 7), read as a
+        home is (#430). Off before the switches are read, as for every piece: Mattermost's reads
+        then (none for a guest or the lobby over NATS)."""
+        return channel in self._channels() and self._switch_known() and planb.on(5, channel)
 
     def _note_mm(self, post_id: str, channel: str) -> None:
         """Keep a Mattermost post id's channel (a name, or a DM's id no home has), so its
@@ -1818,8 +1823,8 @@ class NatsPort:
 
     def _note_mattermost(self, event: ChatEvent) -> None:
         """A post or reaction that stays on Mattermost: keep its channel, so its thread and
-        reactions skip the bridge (piece 5 reads only a home's people). A DM channel has no
-        home name; its id is kept, which is equally no piece-5 home."""
+        reactions skip the bridge (piece 5 reads only the people of a channel over NATS). A DM
+        channel has no name; its id is kept, which is equally no piece-5 channel."""
         if isinstance(event, PostEvent):
             post_id, channel_id = event.post.id, event.post.channel_id
         elif isinstance(event, ReactionEvent):
@@ -2342,10 +2347,12 @@ class NatsPort:
                             ev.sender, ch, at)
                 return
             if at is None:
-                log.info("nats: the root of post %d in ~%s is not known: a top-level post",
-                         ev.stream_seq, ch)
-            else:
-                root = post_id(ch, m.root)
+                # A root from before this session's memory (a guest's consumer starts at new
+                # posts, RT-6.22 step 7): the reply stays in its thread by the id the root has in
+                # this channel (#430), never a top-level post.
+                log.debug("nats: the root of post %d in ~%s is not in the memory: kept by its id",
+                          ev.stream_seq, ch)
+            root = post_id(ch, m.root)
         elif m.mm_root is not None and ch != DM_SINCE and self._piece7(ch):
             # Plan B piece 7 (RT-6.42 step 13): an agent's reply in a person's Mattermost thread;
             # with the piece off it reads as before, top-level. The id is the sender's word, not
@@ -3447,8 +3454,9 @@ class NatsPort:
         return Thread(root, order=tuple(p.id for p in posts), posts=tuple(posts))
 
     def _piece5_homes(self) -> list[str]:
-        """The homes whose people read through the bridge now (piece 5 on, switch known)."""
-        return [home for home in self._homes if self._piece5(home)]
+        """The channels whose people read through the bridge now (piece 5 on, switch known):
+        the homes, then the guests and the lobby over NATS (piece 12, #430)."""
+        return [ch for ch in self._channels() if self._piece5(ch)]
 
     @staticmethod
     def _thread_not_in(exc: BaseException, home: str) -> bool:
@@ -3456,10 +3464,10 @@ class NatsPort:
         return f"the thread is not in ~{home}" in str(exc)
 
     async def _history_thread_any(self, post_id: str) -> Thread | None:
-        """The thread of a post id the session never read, from the piece-5 home it belongs to:
+        """The thread of a post id the session never read, from the piece-5 channel it belongs to:
         each such home is asked (the bridge's request needs a channel). Only the bridge's
         "the thread is not in ~<channel>" means "not this one"; any other failure raises, never
-        Mattermost's read. None means no piece-5 home has the post."""
+        Mattermost's read. None means no piece-5 channel has the post."""
         for home in self._piece5_homes():
             try:
                 return await self._history_thread_at(home, post_id)
@@ -3470,8 +3478,8 @@ class NatsPort:
         return None
 
     async def _history_reactions_any(self, post_id: str) -> list[Reaction] | None:
-        """`_history_reactions` for a post id the session never read, from the piece-5 home it
-        belongs to; None when no piece-5 home has it, a failure raises as in `_history_thread_any`."""
+        """`_history_reactions` for a post id the session never read, from the piece-5 channel it
+        belongs to; None when no piece-5 channel has it, a failure raises as in `_history_thread_any`."""
         for home in self._piece5_homes():
             try:
                 thread = await self._history_thread_at(home, post_id)
@@ -3503,12 +3511,12 @@ class NatsPort:
                 if self._piece5(channel):
                     return await self._history_thread(channel, post_id)
             else:
-                # The id names no channel: ask each piece-5 home first (the bridge's request
+                # The id names no channel: ask each piece-5 channel first (the bridge's request
                 # needs one). None means no such home has it; any other failure raised above.
                 found = await self._history_thread_any(post_id)
                 if found is not None:
                     return found
-            # A known channel without the switch, or no piece-5 home with the post: only the
+            # A known channel without the switch, or no piece-5 channel with the post: only the
             # bridge's explicit "the thread is not in ~<channel>" reaches Mattermost here.
             found = await self.inner.thread(post_id)
             if self._closed12 and any([await self._closed_channel(p.channel_id) for p in found.posts]):
@@ -3616,13 +3624,13 @@ class NatsPort:
                 if self._piece5(channel):
                     return await self._history_reactions(channel, post_id)
             else:
-                # The id names no channel: ask each piece-5 home first, as `thread` does.
+                # The id names no channel: ask each piece-5 channel first, as `thread` does.
                 found = await self._history_reactions_any(post_id)
                 if found is not None:
                     return found
             if self._closed12 and await self._closed_channel(await self.inner.post_channel_id(post_id)):
                 return []  # a post of a closed channel has no reactions to read (piece 12)
-            # A known channel without the switch, or no piece-5 home with the post: only the
+            # A known channel without the switch, or no piece-5 channel with the post: only the
             # bridge's explicit "the thread is not in ~<channel>" reaches Mattermost here.
             return await self.inner.reactions(post_id)
         ch, seq = got

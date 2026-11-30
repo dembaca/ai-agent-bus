@@ -603,9 +603,10 @@ async def test_the_memory_is_bounded_per_channel_and_the_oldest_go() -> None:
     assert 1 not in port._where and 2 not in port._where and 1 not in port._reacts
     with pytest.raises(NotFound):
         await port.thread("n1:home:1")
-    # a reply to a post that went: its root is not known, it is a top-level post
+    # a reply to a post that went: its root is not in the memory, it stays in that thread by
+    # the id (RT-6.22 step 7, #430)
     await arrive(port, "home", BOB, 200, Message("post", "late reply", root=1))
-    assert (await port.channel_posts(WORK))[0].root_id == ""
+    assert (await port.channel_posts(WORK))[0].root_id == "n1:home:1"
 
 
 # --- root and ref ----------------------------------------------------------------------------------------
@@ -664,11 +665,12 @@ async def test_a_post_whose_root_is_in_another_channel_is_dropped_and_logged_wit
     await events.open()
     with caplog.at_level(logging.INFO):
         await arrive(port, "home", BOB, 12, Message("post", "SECRET-TEXT", root=11))
-        await arrive(port, "home", BOB, 13, Message("post", "top", root=999))  # unknown: top-level
+        # unknown: kept in its thread by the id it names here (RT-6.22 step 7, #430)
+        await arrive(port, "home", BOB, 13, Message("post", "top", root=999))
     assert "SECRET-TEXT" not in caplog.text and "its root is in ~other" in caplog.text
     assert [p.message for p in await port.channel_posts(WORK)] == ["top"]
     (top,) = await port.channel_posts(WORK)
-    assert top.root_id == "" and top.id == "n1:home:13"
+    assert top.root_id == "n1:home:999" and top.id == "n1:home:13"
     assert (await events.events().__anext__()).post.id == "n1:home:13"  # the dropped one never was an event
 
 
