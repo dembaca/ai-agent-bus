@@ -78,7 +78,8 @@ def test_stats_report_reads_the_channel_with_the_bots_session(monkeypatch):
 # agent's thread is that agent's, not the crown's (RT-6.6 step 5).
 # RT-6.34: + 100 for the instructions' line that a 'Bus warning' about a copied login key is the
 # human's and no task (13,478 measured with push, trusted humans and a NATS home).
-STATIC_BOUND = 13_500
+STATIC_BOUND = 13_650  # #429: + 60 for the `unknown`/`owner_reason` label in the instructions and the
+# wait_for_events doc (measured 13,613 with push, trusted humans and a NATS home).
 
 
 def static_text_in(env_overrides: dict[str, str]) -> int:
