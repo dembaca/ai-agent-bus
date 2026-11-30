@@ -488,11 +488,11 @@ class Login:
     @contextlib.asynccontextmanager
     async def _file_lock(self, entry: str) -> AsyncIterator[None]:
         """The store's lock for this token's entry (flock for a HostFile), taken
-        without blocking the event loop. Without a lock (the store cannot lock), the login goes
-        on; after LOCK_WAIT_SEC of another process holding it, a LoginError names the held lock
-        and the login stops: an approval that waits for the device (it holds the lock for
-        `expires_in`) or a stopped server makes the lock wait, and the login never refreshes or
-        approves without it (#427)."""
+        without blocking the event loop. When the store itself cannot lock (`try_lock` raises
+        `KeyStoreError` or `OSError`: there is no lock to take), the login goes on as before;
+        when another process holds the lock for LOCK_WAIT_SEC, a LoginError names it and the login
+        stops — an approval that waits for the device (it holds the lock for `expires_in`) or a
+        stopped server makes the wait, and the session's next NATS reconnect tries again (#427)."""
         handle: object | None = None
         deadline = time.monotonic() + LOCK_WAIT_SEC
         try:
@@ -503,7 +503,7 @@ class Login:
                     raise LoginError(
                         f"the store's lock for {entry} is held by another process of this user "
                         f"after {LOCK_WAIT_SEC:.0f} s (an approval waiting for the device, or a "
-                        f"server that did not end); the login stops, a later start retries")
+                        f"server that did not end); the login stops, the next reconnect tries again")
                 await asyncio.sleep(LOCK_POLL_SEC)
         except (keystore.KeyStoreError, OSError) as exc:
             log.warning("login: the store's lock is not taken (%s)", type(exc).__name__)

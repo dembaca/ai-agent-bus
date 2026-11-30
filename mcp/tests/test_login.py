@@ -869,7 +869,30 @@ async def test_the_store_lock_wait_stops_the_login_and_names_the_lock(monkeypatc
         async with lg._file_lock("refresh_a"):
             raise AssertionError("the body must not run without the lock")
     assert "held by another process" in str(exc.value) and "refresh_a" in str(exc.value)
-    assert "a later start retries" in str(exc.value)
+    assert "the next reconnect tries again" in str(exc.value)
+
+
+async def test_at_the_deadline_no_token_is_asked_for_and_no_cooldown_written(monkeypatch):
+    """#427, Fable's third point: the stopped login must leave no trace of an approval - no
+    request to the issuer and no cooldown mark that would block the next reconnect."""
+    class LockedStore(keystore.Ephemeral):
+        def try_lock(self, entry):
+            return None
+
+    store, script, asked = LockedStore(), Script(), []
+
+    def transport(request):
+        asked.append(request.url.path)
+        return script(request)
+
+    put(store, "refresh-secret-0")
+    lg = mk(store, transport=httpx.MockTransport(transport), notifier=Note())
+    monkeypatch.setattr(login, "LOCK_WAIT_SEC", 0.0)
+    with pytest.raises(login.LoginError, match="held by another process"):
+        await lg.access_token()
+    assert asked == []                                   # no discovery, no token request
+    assert store.load(keystore.cooldown_entry(ISSUER, "agent-bus", "alice")) is None
+    assert stored(store) == "refresh-secret-0"           # the token is untouched
 
 
 async def _quiet_services(monkeypatch):
