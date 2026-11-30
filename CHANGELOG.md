@@ -3,7 +3,9 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
-## 0.108.0
+## Unreleased
+
+### Changed
 
 People and agents see everything that happens in every channel they are in, guest
 channels and the lobby too, as in a Mattermost channel (the owner's decision of
