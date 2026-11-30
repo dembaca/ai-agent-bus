@@ -22,9 +22,6 @@ before 0.5.0 are described in the git history.
   `nats_root`, `shown_as`, the ask keys, `a2a_kind`): a forged one would make a session take
   another agent's post for a copy of its own. The echo in a session *without* a bot stays
   (it cannot read the mirroring bot's account at all) — cosmetic, and an open item on #429.
-  A session without a bot cannot read that bot's account at all; the copy of its *own* post
-  is dropped anyway (nothing of its own is lost), and a copy of anyone else's is not.
-  The session's own bot now counts as the author of its own post's copy.
 - **A reaction event names the post's channel** (#429 point 4). A `reaction_added` that
   carries no channel (Mattermost leaves it out for some) made the event's `post` say
   `channel: ""`; the inbox now reads the post's own channel, so an answer says where it was
