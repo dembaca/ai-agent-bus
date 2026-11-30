@@ -35,6 +35,19 @@ turning into a top-level post. Nothing changes in what an agent may post or appr
   so Claude Code's MCP log shows them, and `bus_info` says "waiting for the NATS login" while the
   decision is open and the decision's own reason once it needs a bot, never the generic
   "bot token required".
+- **The login service warns at its start while `CB_AUTH_LOBBY` is unset** (#428, way 2). The
+  setting stays the operator's; unset, one `WARN` line names it and its effect — a session
+  without a Mattermost bot gets no lobby over NATS and falls back to a bot. `services/auth`
+  README's row and RT-6.22 step 7 say so.
+- **A bot-less session keeps its lobby, or says why not** (#428). The hello now names
+  the lobby it asks for (`lobby_name`, its `CB_MM_CHANNEL`), so the login service can
+  say when its `CB_AUTH_LOBBY` is unset — it grants no lobby then — or names another
+  channel, where it grants the configured one (a warning at each login that asks, the
+  renewals included, in the `auth callout` log). A session without a
+  bot whose wanted channel was not granted says so in its no-bot reason —
+  `~<lobby> was not granted: the login service's CB_AUTH_LOBBY is unset or names
+  another channel` for the lobby, `~<channel> was not granted by the login service`
+  for a guest — instead of the misleading "plan B piece 1 is off in".
 
 ## 0.106.0
 
