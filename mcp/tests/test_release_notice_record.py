@@ -1,7 +1,8 @@
 """The release notice from the bridge's signed record (RT-6.30, plan B piece 14b).
 
-With `CB_RECORDS_URL` unset nothing changes: release.env, as before. With it set,
-`GET <address>/register/v1/release` is the only source: the bridge's compact JWS
+With `CB_RECORDS_URL` unset there is no notice (the host's release.env went with
+the host side, plan B piece 14d). With it set, `GET <address>/register/v1/release`
+is the only source: the bridge's compact JWS
 is checked fail-closed against the pinned keys, and an unknown kid, a bad
 signature, an expired record, a malformed answer, a non-loopback `http` address,
 a redirect or a failed request gives no notice — never the file's.
@@ -20,7 +21,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from mattermost_ai_agent_bus import attest, hookapi, release, selfupdate
+from mattermost_ai_agent_bus import attest, hookapi, release
 
 from test_ask_mode_signed import _b64, _key, _sign, _x
 
@@ -76,7 +77,7 @@ async def test_a_signed_record_gives_the_notice_and_the_banner(monkeypatch):
     assert out["this"]["version"] == "1.3.0"
     assert out["record"] == "read" and out["newest"] == "1.4.0"
     assert out["step"] == "minor" and out["breaking"] is False
-    assert out["signature"] == "checked" and out["checked_at"].endswith("Z")
+    assert out["record_signature"] == "checked" and "signature" not in out and out["checked_at"].endswith("Z")
     assert out["notice"] == "release v1.4.0 is out (minor; record signed)"
     assert "marketplace" in out["note"] and "self-update" not in out["note"]
     # The banner is for this server's own version, whatever the test runs on,
@@ -191,17 +192,11 @@ async def test_only_a_read_of_the_record_address_is_made(monkeypatch):
 
 
 async def test_a_failed_request_gives_no_notice_and_never_the_file(monkeypatch, tmp_path):
-    """RT-6.30, 14b: the record configured and failing is no notice, never
-    today's release.env (fail-closed), while unset keeps that path exactly."""
-    d = tmp_path / "state"
-    d.mkdir()
-    (d / release.STATE_FILE).write_text(
-        "NEWEST=1.4.0\nVERIFIED=yes\nCHECKED_AT=1762950000\nENTRY=1.4.0 breaking\n"
-        "NEEDS=1.4.0 MM_X set\n")
-    monkeypatch.setattr(release, "state_dir", lambda: d)
-    old = release.info("1.3.0")
-    assert old["newest"] == "1.4.0" and old["notice"] == (
-        "release v1.4.0 is out (minor, Breaking; needs: MM_X set; signature checked)")
+    """RT-6.30, 14b: the record configured and failing is no notice (fail-closed);
+    unset is no notice and no read at all."""
+    monkeypatch.delenv(release.RECORDS_ENV, raising=False)
+    assert "notice" not in release.info("1.3.0")
+    await asyncio.wait_for(release.check_loop(), 0.05)  # returns at once: nothing to read
 
     monkeypatch.setenv(release.RECORDS_ENV, URL)
 
@@ -253,13 +248,9 @@ async def test_a_cached_record_past_its_hour_is_none(monkeypatch):
 async def test_the_host_check_never_runs_with_the_record(monkeypatch):
     monkeypatch.setenv(release.RECORDS_ENV, URL)
 
-    def due(*args: object, **kwargs: object) -> bool:
-        raise AssertionError("the host's check ran with the record configured")
-
     async def read(**kwargs: object) -> tuple[None, str]:
         return None, ""
 
-    monkeypatch.setattr(release, "due", due)
     monkeypatch.setattr(release, "refresh_record", read)
     with pytest.raises(TimeoutError):
         await asyncio.wait_for(release.check_loop(), 0.05)
@@ -281,11 +272,11 @@ async def test_an_answer_over_the_cap_gives_no_notice(monkeypatch):
     monkeypatch.setenv(release.RECORDS_ENV, URL)
 
     def big(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, content=b"{" + b" " * selfupdate.RECORD_MAX + b"}")
+        return httpx.Response(200, content=b"{" + b" " * release.RECORD_MAX + b"}")
 
     await release.refresh_record(transport=httpx.MockTransport(big))
     out = release.info("1.3.0")
-    assert "notice" not in out and f"answer over {selfupdate.RECORD_MAX} bytes" in out["record"]
+    assert "notice" not in out and f"answer over {release.RECORD_MAX} bytes" in out["record"]
 
 
 async def test_a_read_that_times_out_gives_no_notice(monkeypatch):
@@ -305,7 +296,7 @@ async def test_the_whole_read_is_bounded_not_only_each_phase(monkeypatch):
     """RT-6.30 error handling: past five seconds there is no notice, however
     slowly the answer drips (asyncio.wait_for around the read, review of #312)."""
     monkeypatch.setenv(release.RECORDS_ENV, URL)
-    monkeypatch.setattr(selfupdate, "TIMEOUT", 0.05)
+    monkeypatch.setattr(release, "TIMEOUT", 0.05)
 
     def slow(request: httpx.Request) -> httpx.Response:
         time.sleep(0.5)
@@ -399,9 +390,9 @@ async def test_the_record_is_read_again_every_record_every(monkeypatch):
 
 def test_a_dripping_answer_ends_the_read_itself(monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.30 step 5, review of #312: the whole read is bounded inside
-    `selfupdate.fetch`, so the worker thread `release.py` waits on ends at the
+    `release.fetch`, so the worker thread `refresh_record` waits on ends at the
     deadline as well - each chunk arrives well within the per-phase timeout."""
-    monkeypatch.setattr(selfupdate, "TIMEOUT", 0.05)
+    monkeypatch.setattr(release, "TIMEOUT", 0.05)
 
     def drip(request: httpx.Request) -> httpx.Response:
         def chunks() -> Iterator[bytes]:
@@ -411,7 +402,7 @@ def test_a_dripping_answer_ends_the_read_itself(monkeypatch: pytest.MonkeyPatch)
         return httpx.Response(200, content=chunks())
 
     started = time.monotonic()
-    with pytest.raises(selfupdate.Failed) as err:
-        selfupdate.fetch(URL + "/release", transport=httpx.MockTransport(drip), environ={})
+    with pytest.raises(release.Failed) as err:
+        release.fetch(URL + "/release", transport=httpx.MockTransport(drip), environ={})
     assert "not read within 0.05 s" in str(err.value)
     assert time.monotonic() - started < 0.5

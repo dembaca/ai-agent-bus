@@ -130,8 +130,11 @@ type Mirror struct {
 	Switches  Switches
 	People    People
 	Directory Directory
-	people    personCache
-	mentions  mentionLimit
+	// Plan B piece 8 (files.go): the copies of the posts, for the sender's
+	// copy request; nil records none.
+	Copies   *Copies
+	people   personCache
+	mentions mentionLimit
 }
 
 // Handle mirrors one message; sender is the subject's last token, seq the
@@ -175,6 +178,10 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 			}
 		}
 		if !ok {
+			if msg.Kind == message.Post {
+				m.Copies.Record(m.Home, seq, Copy{Sender: sender, Attached: []string{},
+					Refused: refuseAll(msg.Files, WhyNotMirrored)})
+			}
 			return m.save(ctx, seq, Post{})
 		}
 		mmTarget = t
@@ -217,14 +224,26 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		if cards != nil {
 			props["attachments"] = cards
 		}
+		// Plan B piece 8 (files.go): the files go only with the sender's own
+		// bot, which uploaded them; the bridge bot never posts one.
+		attached, refusedFiles := []string{}, []RefusedFile(nil)
 		create := func(root string) (string, error) {
 			if own := m.own(ctx, sender); own != nil {
 				// The agent's own bot shows who wrote it: no attribution line.
-				pid, err := own.Create(ctx, cid, Cut(DefuseMentionsExcept(unmark(msg.Text), keep)), root, props)
+				text := Cut(DefuseMentionsExcept(unmark(msg.Text), keep))
+				if len(msg.Files) > 0 {
+					pid, in, out, err := m.copyFiles(ctx, own, sender, cid, text, root, props, msg.Files)
+					if err == nil {
+						attached, refusedFiles = in, out
+					}
+					return pid, err
+				}
+				pid, err := own.Create(ctx, cid, text, root, props)
 				m.failed(sender, err)
 				return pid, err
 			}
-			return m.Sink.Create(ctx, cid, attribution(shown, msg.Text, keep), root, props)
+			refusedFiles = refuseAll(msg.Files, WhyNoBot)
+			return m.Sink.Create(ctx, cid, attribution(shown, msg.Text, keep)+notAttached(refusedFiles), root, props)
 		}
 		pid, err := create(root)
 		var refused *Refused
@@ -241,9 +260,17 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 			pid, err = create("")
 		}
 		if err != nil {
+			if errors.As(err, &refused) {
+				// skipped by the reader for good: the copy op reports it
+				m.Copies.Record(m.Home, seq, Copy{Sender: sender, Attached: []string{},
+					Refused: refuseAll(msg.Files, WhyRefused)})
+			}
 			return err
 		}
 		p = Post{ID: pid, RootID: root}
+		// Recorded before the position moves, so a copy request that sees
+		// the position past it finds its entry (internal/files).
+		m.Copies.Record(m.Home, seq, Copy{Sender: sender, PostID: pid, Attached: attached, Refused: refusedFiles})
 	case message.Reaction, message.Unreaction:
 		if msg.MMRef != "" {
 			// Plan B piece 7: counted under the Mattermost id; the map keeps no way

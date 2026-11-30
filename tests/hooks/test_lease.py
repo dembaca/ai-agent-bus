@@ -25,9 +25,9 @@ def live_crown(run) -> None:
 def server_env(mm, run) -> dict[str, str]:
     """The environment the MCP server of this session runs with."""
     return {"PATH": os.environ["PATH"], "HOME": str(run.state_dir.parents[1]),
-            "XDG_STATE_HOME": str(run.state_dir.parent), "MM_CHAT_URL": mm.url,
-            "MM_BOT_TOKEN": "bot-token-for-tests", "MM_BOT_USER_ID": ME, "MM_TEAM_ID": TEAM,
-            "MM_CHANNEL_ID": CHANNEL}
+            "XDG_STATE_HOME": str(run.state_dir.parent), "CB_MM_CHAT_URL": mm.url,
+            "CB_MM_BOT_TOKEN": "bot-token-for-tests", "CB_MM_BOT_USER_ID": ME, "CB_MM_TEAM_ID": TEAM,
+            "CB_MM_CHANNEL_ID": CHANNEL}
 
 
 def test_without_a_server_every_status_is_a_plain_lease(mm, run):
@@ -45,7 +45,7 @@ def test_without_a_server_the_status_names_the_home(mm, run):
     writes (lease.homed): the project channel is the home; past 100
     characters the label is cut, never the home. Counted in characters, also
     under a C locale, where bash counts the bytes of " · "."""
-    assert run(STATUS, "working", "l" * 200, fd_token=True, MM_PROJECT_CHANNEL="team-a",
+    assert run(STATUS, "working", "l" * 200, fd_token=True, CB_MM_PROJECT_CHANNEL="team-a",
                LC_ALL="C", LANG="C").code == 0
     text = mm.custom_status()["text"]
     assert len(text) == 100 and text.endswith(" · ~team-a")
@@ -77,8 +77,8 @@ def test_a_failed_hand_over_writes_nothing(mm, run, monkeypatch, failure):
 
     monkeypatch.setattr(lease, "set_status", set_status)
     with hook_api(server_env(mm, run)) as bus:
-        r = run(STATUS, "working", "proj", MM_BUS_MAX_TIME="1", fd_token=True, **bus)
-        by_hand = run(STATUS, "working", "proj", MM_BUS_MAX_TIME="1", bus=None, **bus)
+        r = run(STATUS, "working", "proj", CB_BUS_MAX_TIME="1", fd_token=True, **bus)
+        by_hand = run(STATUS, "working", "proj", CB_BUS_MAX_TIME="1", bus=None, **bus)
         time.sleep(1)  # the slow route ends before the server closes
     assert r.code == 0 and by_hand.code == 1 and "mm-bus:" in by_hand.stderr
     assert not [w for w in mm.writes if w[0] in ("PUT", "DELETE")]
@@ -105,9 +105,9 @@ def test_another_sessions_server_is_not_asked(mm, run):
     writes its own bot's status itself."""
     live_crown(run)
     with hook_api(server_env(mm, run)) as bus:
-        r = run(STATUS, "working", "proj", MM_BOT_USER_ID="z" * 26, bus=None, **bus)
+        r = run(STATUS, "working", "proj", CB_MM_BOT_USER_ID="z" * 26, bus=None, **bus)
         assert r.code == 1 and "another bot" in r.stderr and mm.writes == []
-        run(STATUS, "working", "proj", MM_BOT_USER_ID=ME, fd_token=True,
+        run(STATUS, "working", "proj", CB_MM_BOT_USER_ID=ME, fd_token=True,
             MM_BUS_KEY="wrong-key", MM_BUS_ENDPOINT=bus["MM_BUS_ENDPOINT"])
     assert mm.custom_status()["emoji"] == "crown"  # written directly, the lease's crown
 

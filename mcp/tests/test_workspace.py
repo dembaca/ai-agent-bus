@@ -3,7 +3,6 @@
 process (docs/arc42/06-runtime-view.md)."""
 
 import asyncio
-import errno
 from types import SimpleNamespace
 
 import pytest
@@ -99,10 +98,6 @@ def test_a_symlinked_state_dir_is_fine_off_the_host(tmp_path, monkeypatch):
     (real / "x" / "mm-agent-bus").symlink_to(real)
     session_file.write_private(session_file.state_dir() / "a.env", "A=1\n")
     assert (real / "a.env").read_text() == "A=1\n"
-    monkeypatch.setattr(session_file, "_hosted_dir", session_file.state_dir())
-    with pytest.raises(OSError) as exc:
-        session_file.write_private(session_file.state_dir() / "b.env", "B=1\n")
-    assert exc.value.errno == errno.ELOOP
 
 
 async def test_no_take_over_before_the_roots_name_the_workspace(monkeypatch):

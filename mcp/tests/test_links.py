@@ -221,7 +221,7 @@ def _adapter(monkeypatch, posts):
     # The bus's own-post bookkeeping is no part of these tests (#255: it lives in
     # compose.Remembered, which client_from_env wraps the adapter in); a bare
     # adapter posts without it.
-    monkeypatch.setenv("MM_BOT_USER_ID", "b" * 26)
+    monkeypatch.setenv("CB_MM_BOT_USER_ID", "b" * 26)
     c = MattermostAdapter(base_url="https://mm.example", token="t")
     c._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     return c, sent, reads

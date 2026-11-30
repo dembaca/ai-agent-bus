@@ -23,7 +23,7 @@ pytest-of-*/
 .coverage
 htmlcov/
 
-# Node (the plugins' type packages): never in a host copy (RT-6.28)
+# Node (the plugins' type packages): never in a host copy
 node_modules/
 
 # OS / editor

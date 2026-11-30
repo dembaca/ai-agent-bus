@@ -367,7 +367,7 @@ func unit(t *testing.T, xkey nkeys.KeyPair) (*Service, nkeys.KeyPair, *testrealm
 	issuer, _ := nkeys.CreateAccount()
 	r := testrealm.New(t)
 	chat := testrealm.NewChat("alice")
-	chat.Channels["alice"] = []string{"home"}
+	chat.Channels["alice"] = []string{"home", "lobby"} // the lobby needs a membership too
 	s, err := New(Config{Account: "BUS", Lobby: "lobby"}.WithDefaults(), issuer, xkey, r.Verifier(chat), chat, nil,
 		slog.New(slog.DiscardHandler))
 	if err != nil {
@@ -493,6 +493,7 @@ func (r *recordingChannels) Memberships(ctx context.Context, u string, chs []str
 	return r.Channels.Memberships(ctx, u, chs)
 }
 
+// The lobby is asked about like any channel (RT-6.41): it needs a membership.
 func TestOnlyValidChannelNamesReachTheChat(t *testing.T) {
 	rec := &recordingChannels{}
 	l := newLabWith(t, func(c Channels) Channels { rec.Channels = c; return rec }, 0)
@@ -506,7 +507,7 @@ func TestOnlyValidChannelNamesReachTheChat(t *testing.T) {
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
 	for _, ch := range rec.asked {
-		if checkToken(ch) != nil || ch == "lobby" {
+		if checkToken(ch) != nil {
 			t.Errorf("asked the chat about %q", ch)
 		}
 	}

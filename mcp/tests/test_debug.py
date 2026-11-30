@@ -40,7 +40,7 @@ class _Chat(_Homes):
     """_Homes with DMs named as Mattermost names them (`<id>__<id>`), and what
     bus_info reads of the adapter beside the port."""
 
-    trusted_source = "MM_TRUSTED_HUMANS"
+    trusted_source = "CB_TRUSTED_HUMANS"
     channel_name = "agents"
     project_channel_name = ""
     guest_join_failures: dict[str, str] = {}
@@ -340,7 +340,7 @@ async def test_a_dm_shows_only_what_the_other_side_may_see(chat, partner, shown)
 async def test_no_key_signature_token_or_argument_value_shows(chat, monkeypatch):
     """RT-6.31 step 4: names and lengths of arguments only; a secret's key shows
     its length; the record, its signature and any token never."""
-    monkeypatch.setenv("MM_PROPS_PREFIX", "bridge_")
+    monkeypatch.setenv("CB_PROPS_PREFIX", "bridge_")
     token = record()
     chat.debug_records[WORK] = token
     secret = "s3cr3t-value-0123456789"
@@ -438,7 +438,7 @@ async def test_an_ask_card_keeps_its_attachment_with_debug_after_it(chat):
 async def test_the_cuts(chat, monkeypatch):
     """RT-6.31 steps 5 and 6: the attachment at 4,000 characters, props cut
     first and the other lines kept; props in the agent's view at 1,000."""
-    monkeypatch.setenv("MM_PROPS_PREFIX", "bridge_")
+    monkeypatch.setenv("CB_PROPS_PREFIX", "bridge_")
     big = {f"bridge_k{i}": "y" * 400 for i in range(30)}
     question = _post(HUMAN, "@agent-me why?", pid="q" * 26)
     question = type(question)(**{**question.__dict__, "props": big})

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import io
 import json
 import logging
 import os
@@ -20,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fakes import BOT, FakeChat
 
-from mattermost_ai_agent_bus import a2a, attest, hosted, owners, server, session_file
+from mattermost_ai_agent_bus import a2a, attest, owners, server, session_file
 from mattermost_ai_agent_bus.client import MattermostAdapter, SessionInfo, post_of
 from mattermost_ai_agent_bus.model import NoAttestationEndpoint
 
@@ -40,8 +39,8 @@ def _own_config(monkeypatch):
     """The session's own settings and the keys of its files come from each
     test, never from the shell: a Claude Code session's id or workspace
     decides which session file is read (RT-6.10, RT-6.17 step 2)."""
-    for name in ("MM_RESPONSIBLE_HUMAN", "MM_TRUSTED_HUMANS", "MM_TRUSTED_HUMAN_USER_IDS",
-                 "MM_OWNER", "MM_OWNER_USER_ID", "MM_AGENT_KIND", "MM_CHANNEL_PUSH",
+    for name in ("CB_RESPONSIBLE_HUMAN", "CB_TRUSTED_HUMANS", "CB_MM_TRUSTED_HUMAN_USER_IDS",
+                 "CB_OWNER", "CB_MM_OWNER_USER_ID", "CB_AGENT_KIND", "MM_CHANNEL_PUSH",
                  "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDE_PROJECT_DIR", "CLAUDECODE"):
         monkeypatch.delenv(name, raising=False)
 
@@ -109,6 +108,22 @@ def test_pinned_keys_by_kid_and_bad_entries_ignored(caplog):
     assert list(keys) == ["Vkdap1RjR0wChd9d"]
     assert "entry 2 is no base64url Ed25519 public key" in caplog.text
     assert attest.pinned("") == {}
+
+
+def test_a_broken_setting_is_pinned_but_not_checkable():
+    """RT-6.24 step 4: a non-empty MM_REGISTRAR_KEYS without a valid key counts as
+    pinned (`configured`), verifies nothing, and warns by name, never by value; with
+    some valid entries the valid ones stay and the rest are warned about."""
+    broken = f"not-a-key,{_b64(b'short')}"
+    assert attest.pinned(broken) == {} and attest.configured(broken)
+    assert not attest.configured("") and not attest.configured(" , ")
+    warning = attest.keys_warning(broken)
+    assert attest.KEYS_ENV in warning and "no valid key" in warning and "not-a-key" not in warning
+    mixed = f"{_x(_key())},not-a-key"
+    assert list(attest.pinned(mixed)) == ["Vkdap1RjR0wChd9d"]
+    assert attest.keys_warning(mixed) == f"{attest.KEYS_ENV}: 1 entry is no key and is ignored; fix the setting"
+    assert "2 entries are no key" in attest.keys_warning(f"{_x(_key())},bad1,bad2")
+    assert attest.keys_warning(_x(_key())) == "" and attest.keys_warning("") == ""
 
 
 @pytest.mark.parametrize("change, why", [
@@ -190,7 +205,7 @@ def test_a_payload_that_is_no_object_or_has_duplicate_keys():
 
 # --- the own session (steps 1-3) --------------------------------------------------
 
-ENV = {"MM_RESPONSIBLE_HUMAN": "alice", "MM_TRUSTED_HUMANS": "alice,bob"}
+ENV = {"CB_RESPONSIBLE_HUMAN": "alice", "CB_TRUSTED_HUMANS": "alice,bob"}
 
 
 def _own(tok, environ=None, keys=None, **kw):
@@ -211,11 +226,18 @@ def test_own_status_words():
     assert "invalid (expired)" in bad.warnings[0]
 
 
+def test_own_with_a_broken_setting_is_invalid_not_unverified(monkeypatch):
+    """RT-6.24 step 2: keys set but none valid verify nothing: `invalid`, not published."""
+    monkeypatch.setenv(attest.KEYS_ENV, "not-a-key")
+    own = attest.check_own(token(), bot_id=VBOT, username=VNAME, environ=ENV, now=NOW)
+    assert own.label == "invalid (no pinned key)" and not own.publish
+
+
 def test_own_mismatch_warns_and_the_env_stays():
     """Step 2: responsible, trusted and kind against the configuration; only
     warnings, nothing changes the session's own settings."""
-    env = {"MM_RESPONSIBLE_HUMAN": "carol", "MM_TRUSTED_HUMANS": "carol,alice,dave",
-           "MM_AGENT_KIND": "autonomous"}
+    env = {"CB_RESPONSIBLE_HUMAN": "carol", "CB_TRUSTED_HUMANS": "carol,alice,dave",
+           "CB_AGENT_KIND": "autonomous"}
     w = " | ".join(_own(token(), environ=env).warnings)
     assert "names @alice as responsible, this session @carol" in w
     assert "trusts @bob, whom this session does not trust" in w
@@ -226,7 +248,7 @@ def test_own_mismatch_warns_and_the_env_stays():
     secret = " | ".join(_own(token(via="secret")).warnings)
     assert "registered with the shared secret (attestation via secret)" in secret
     assert "only where Mattermost's native owner agrees" in secret
-    placeholder = {"MM_TRUSTED_HUMANS": "${MM_TRUSTED_HUMANS}", "MM_RESPONSIBLE_HUMAN": "alice"}
+    placeholder = {"CB_TRUSTED_HUMANS": "${MM_TRUSTED_HUMANS}", "CB_RESPONSIBLE_HUMAN": "alice"}
     assert attest.own_config(placeholder) == ("alice", [], "session")
 
 
@@ -382,7 +404,7 @@ async def test_session_start_takes_the_attestation_and_compares_it(monkeypatch):
     """RT-6.10 with an attestation: it reaches the environment and the session
     file; a valid one replaces the profile read-back in the warning."""
     monkeypatch.setenv("MM_REGISTRAR_KEYS", _x(_key()))
-    monkeypatch.setenv("MM_TRUSTED_HUMANS", "dave")
+    monkeypatch.setenv("CB_TRUSTED_HUMANS", "dave")
     monkeypatch.setattr(attest.time, "time", lambda: NOW)
     tok = _mine()
     c = _registrar({"username": "agent-me", "user_id": SELF, "bot_token": "t", "attestation": tok})
@@ -409,7 +431,7 @@ def test_adopt_takes_the_attestation_from_the_session_file(monkeypatch, tmp_path
     else:
         workspace = tmp_path / "work"
         workspace.mkdir()
-        monkeypatch.setenv("MM_WORKSPACE", str(workspace))
+        monkeypatch.setenv("CB_WORKSPACE", str(workspace))
     tok = _mine()
     session_file.write(SessionInfo(url="https://mm.example", name="proj", username="agent-me",
                                    user_id=SELF, bot_token="t", attestation=tok), "team", "agents")
@@ -427,18 +449,10 @@ def test_adopt_takes_the_attestation_from_the_session_file(monkeypatch, tmp_path
     assert attest.ENV not in session_file.parse(session_file.session_file_path())
 
 
-def test_the_host_process_takes_the_attestation_and_the_keys():
-    """RT-6.18 start line: both are bus settings and reach the host process."""
-    tok = _mine()
-    line = json.dumps({"key": "k" * 64, "env": {attest.ENV: tok, "MM_REGISTRAR_KEYS": _x(_key())}})
-    _, env = hosted.read_start(io.BytesIO(line.encode() + b"\n"))
-    assert set(env) == {attest.ENV, "MM_REGISTRAR_KEYS"} and _digest(env[attest.ENV]) == _digest(tok)
-
-
 # --- bus_info and the HELLO card (steps 2, 4) --------------------------------------
 
 class _Chat(FakeChat):
-    trusted_source = "MM_TRUSTED_HUMANS"
+    trusted_source = "CB_TRUSTED_HUMANS"
 
 
 async def test_bus_info_names_the_attestation(monkeypatch):
@@ -446,7 +460,7 @@ async def test_bus_info_names_the_attestation(monkeypatch):
     monkeypatch.setattr(server, "_get_client", lambda: chat)
     monkeypatch.setattr(server.lease, "crown_held", lambda uid: False)
     monkeypatch.setattr(attest.time, "time", lambda: NOW)
-    monkeypatch.setenv("MM_TRUSTED_HUMANS", "alice,bob")
+    monkeypatch.setenv("CB_TRUSTED_HUMANS", "alice,bob")
     out = json.loads(await server.bus_info())
     assert out["attestation"] == "none" and "unbound" in out["warning"]
     monkeypatch.setenv(attest.ENV, _mine())
@@ -566,9 +580,45 @@ async def test_no_pinned_keys_change_nothing(monkeypatch):
     assert owners._noted == set()
 
 
+async def test_a_broken_setting_judges_by_the_profile_as_a_key_that_verifies_nothing(
+        monkeypatch, caplog):
+    """RT-6.24 step 5: with MM_REGISTRAR_KEYS set but no valid key the attestation is
+    read and verifies against no key, so even a good one makes no owner: the profile
+    decides, as for a pinned key that verifies nothing, logged once."""
+    monkeypatch.setenv(attest.KEYS_ENV, "not-a-key")
+    monkeypatch.setattr(attest.time, "time", lambda: NOW)
+    caplog.set_level(logging.WARNING)
+    chat = _chat(_theirs())
+    agent = await owners.read(chat, AGENT)
+    assert agent == owners.parse(CAROLS) and not agent.attested
+    assert await owners.foreign(chat, {AGENT}) == {AGENT: "carol"}
+    assert caplog.text.count("no pinned key: its profile decides") == 1
+
+
+async def test_bus_info_warns_about_a_broken_setting(monkeypatch):
+    """RT-6.24 step 4: bus_info names the setting, never its value."""
+    chat = _Chat(trusted={"a" * 26: "alice"}, descriptions={SELF: "for @alice · trusts @alice"})
+    monkeypatch.setattr(server, "_get_client", lambda: chat)
+    monkeypatch.setattr(server.lease, "crown_held", lambda uid: False)
+    monkeypatch.setenv(attest.KEYS_ENV, "not-a-key")
+    out = json.loads(await server.bus_info())
+    assert f"{attest.KEYS_ENV} holds no valid key" in out["warning"] and "not-a-key" not in out["warning"]
+    monkeypatch.setenv(attest.KEYS_ENV, _x(_key()))
+    out = json.loads(await server.bus_info())
+    assert attest.KEYS_ENV not in out.get("warning", "")
+
+
 async def test_the_roster_marks_attested_agents(pinned):
     chat = _chat(_theirs())
     rows = [type("Row", (), {"user_id": AGENT, "username": "agent-p"})()]
     out = await server._owners_of(chat, rows)
     assert out["agent-p"] == {"owner": "alice", "trusts": ["alice", "bob"], "foreign": None,
                               "attested": True}
+
+
+def test_the_reason_texts_say_no_valid_key_not_not_pinned():
+    """RT-6.24: under a broken MM_REGISTRAR_KEYS the reasons name the setting as holding no
+    valid key, never as unpinned."""
+    from mattermost_ai_agent_bus import debug, mandate
+    for text in (debug.NO_KEYS, mandate.NO_KEYS, mandate.OTHER_HOME):
+        assert "no valid" in text and "not pinned" not in text and "pinned (" not in text

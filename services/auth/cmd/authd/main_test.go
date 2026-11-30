@@ -86,6 +86,24 @@ func TestRunRefusesInvalidConfiguration(t *testing.T) {
 	}
 }
 
+// An old name set without its new one (docs/env-names.md, "After the
+// fallbacks go"): the start exits 2 and names both, never the value. The
+// emergency brake's file is one whose loss would switch a protection off.
+func TestRunRefusesAnOldNameAlone(t *testing.T) {
+	lookup := envname.Map(map[string]string{"AUTH_BRAKE_FILE": "/run/a-secret-brake"})
+
+	var code int
+	out := captureStdout(t, func() { code = run(lookup) })
+
+	if code != exitConfigError {
+		t.Fatalf("run = %d, want %d", code, exitConfigError)
+	}
+	if !strings.Contains(out, "AUTH_BRAKE_FILE is no longer read since 0.106.0; set CB_AUTH_BRAKE_FILE instead") ||
+		strings.Contains(out, "a-secret-brake") {
+		t.Fatalf("want the refusal naming both and no value: %q", out)
+	}
+}
+
 // Both names of one setting set to different values: the start exits 2, the
 // message names both names and shows neither value.
 func TestRunRefusesDisagreeingNames(t *testing.T) {

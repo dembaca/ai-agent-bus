@@ -9,11 +9,11 @@ import subprocess
 import time
 
 from conftest import CHANNEL, ME, PROJECT, ROOT, TEAM, VSEG, hook_api
-from mattermost_ai_agent_bus import login as login_mod
+from mattermost_ai_agent_bus import hookapi, login as login_mod
 
 STOP = "hooks/stop-inbox-check.sh"
 PROMPT = "hooks/turn-status.sh"
-IN_PROJECT = {"MM_PROJECT_CHANNEL_ID": PROJECT}
+IN_PROJECT = {"CB_MM_PROJECT_CHANNEL_ID": PROJECT}
 
 
 def turn_state(run) -> dict[str, int]:
@@ -67,7 +67,7 @@ def test_signoff_requested_once_per_turn(mm, run):
 def test_coordinators_signoff_counts_with_its_crown(mm, run):
     """RT-6.2 step 2, RT-6.6: the 👑 before a coordinator's IDLE is no new post."""
     mm.own_post("👑 IDLE · done: x · next: y")
-    assert run(STOP, MM_LISTEN_SEC="0").passed
+    assert run(STOP, CB_LISTEN_SEC="0").passed
 
 
 def test_signoff_from_a_server_without_signed_off(mm, run, monkeypatch):
@@ -82,13 +82,13 @@ def test_signoff_from_a_server_without_signed_off(mm, run, monkeypatch):
 
     monkeypatch.setitem(hookapi._ROUTES, ("GET", "/v1/last-post"), old_last_post)
     mm.own_post("👑 IDLE · done: x · next: y")
-    assert run(STOP, MM_LISTEN_SEC="0").passed
+    assert run(STOP, CB_LISTEN_SEC="0").passed
     mm.own_post("PROGRESS · still going")
-    r = run(STOP, MM_LISTEN_SEC="0")
+    r = run(STOP, CB_LISTEN_SEC="0")
     assert r.blocked and "IDLE" in r.reason
     # RT-6.14 step 2: since 0.65.4 the word is in backticks.
     mm.own_post("👑 `IDLE` · done: x\n\nnext: y")
-    assert run(STOP, MM_LISTEN_SEC="0").passed
+    assert run(STOP, CB_LISTEN_SEC="0").passed
 
 
 def test_no_window_after_a_bye_in_backticks(mm, run):
@@ -163,7 +163,7 @@ def test_own_last_post_comes_from_the_file_not_the_channel(mm, run):
     that says nothing usable, the channel is read as before."""
     mm.own_post("HELLO working on x")
     last_post(run, "IDLE · done: x")
-    assert run(STOP, MM_LISTEN_SEC="0").passed
+    assert run(STOP, CB_LISTEN_SEC="0").passed
     mm.posts.clear()
     last_post(run, "PROGRESS · still going")
     r = run(STOP)
@@ -334,11 +334,11 @@ def test_signoff_and_listen_show_a_banner(mm, run):
 def test_own_answer_opens_fresh_window_without_second_signoff(mm, run):
     """RT-6.2 step 5: an answer on the bus restarts the window; no second IDLE."""
     mm.own_post("IDLE done x", 1000)
-    run(STOP, MM_LISTEN_SEC="60", **IN_PROJECT)
+    run(STOP, CB_LISTEN_SEC="60", **IN_PROJECT)
     now = int(time.time())
     set_window(run, SINCE=now - 100, UNTIL=now + 10, STARTED=now, ENDED="event")
     mm.own_post("ACK will do")
-    r = run(STOP, MM_LISTEN_SEC="60", **IN_PROJECT)
+    r = run(STOP, CB_LISTEN_SEC="60", **IN_PROJECT)
     assert r.blocked and until_in(r.reason) - now in range(58, 62)
 
 
@@ -364,11 +364,11 @@ def test_window_over_goes_idle(mm, run):
 
 
 def test_no_window_after_bye_or_when_off_or_without_project(mm, run):
-    """RT-6.2 step 3: BYE, MM_LISTEN_SEC=0 and no project channel skip the window."""
+    """RT-6.2 step 3: BYE, CB_LISTEN_SEC=0 and no project channel skip the window."""
     mm.own_post("BYE done", 1000)
     assert run(STOP, **IN_PROJECT).passed
     mm.own_post("IDLE done", 2000)
-    assert run(STOP, MM_LISTEN_SEC="0", **IN_PROJECT).passed
+    assert run(STOP, CB_LISTEN_SEC="0", **IN_PROJECT).passed
     assert run(STOP).passed
 
 
@@ -390,7 +390,7 @@ def test_listener_wakes_on_a_dm(mm, run):
     """RT-6.2 step 4: the listener exits on a message and says what to do."""
     mm.unread_dm(1)
     until = int(time.time()) + 30
-    r = run(LISTEN, "--until", str(until), MM_LISTEN_POLL_SEC="1", **IN_PROJECT)
+    r = run(LISTEN, "--until", str(until), CB_LISTEN_POLL_SEC="1", **IN_PROJECT)
     assert r.code == 0 and "wait_for_events(timeout_sec=1)" in r.stdout
     assert window(run)["ENDED"] == "event" and window(run)["UNTIL"] == str(until)
 
@@ -405,8 +405,8 @@ def other_post(mm, message, root_id="", user_id=OTHER, age_s=0, props=None):
 
 
 def listen(run, window=4, **env):
-    return run(LISTEN, "--until", str(int(time.time()) + window), MM_LISTEN_POLL_SEC="1",
-               MM_BOT_USERNAME="agent-test", **IN_PROJECT, **env)
+    return run(LISTEN, "--until", str(int(time.time()) + window), CB_LISTEN_POLL_SEC="1",
+               CB_MM_BOT_USERNAME="agent-test", **IN_PROJECT, **env)
 
 
 def test_listener_ignores_posts_not_for_it(mm, run):
@@ -468,30 +468,30 @@ def test_drain_notices_a_post_to_all_agents(mm, run):
     other_post(mm, "main is red, hold merges", props=TO_ALL)
     # Not the project channel here (the bot was only added to it): wait_for_events
     # cannot collect the post, so the drain does not wait for it (0.50.0).
-    assert run(STOP, MM_LISTEN_SEC="0").passed
+    assert run(STOP, CB_LISTEN_SEC="0").passed
     r = run(STOP, **IN_PROJECT)  # the project channel: watched
     assert r.blocked and "1 unread message(s)" in r.reason
     mm.posts = []
     other_post(mm, "main is red")
     other_post(mm, "IDLE · done", props=TO_ALL, user_id=ME)
     other_post(mm, "odd", props={"a2a": "all"})
-    assert run(STOP, MM_LISTEN_SEC="0", **IN_PROJECT).passed
+    assert run(STOP, CB_LISTEN_SEC="0", **IN_PROJECT).passed
     mm.posts = []
     other_post(mm, "main is red", props=TO_ALL)
     mark = run.state_dir / f"read-{ME}.env"
     mark.parent.mkdir(parents=True, exist_ok=True)
     mark.write_text(f"{PROJECT} {'x' * 26} {int(time.time() * 1000) + 60_000}\n")
-    assert run(STOP, MM_LISTEN_SEC="0", **IN_PROJECT).passed  # handled since
+    assert run(STOP, CB_LISTEN_SEC="0", **IN_PROJECT).passed  # handled since
     mark.unlink()
     mm.members, mm.channels = [], []
     unread_channel(mm, unread=False)
-    assert run(STOP, MM_LISTEN_SEC="0", **IN_PROJECT).passed  # no unread post: not even looked at
+    assert run(STOP, CB_LISTEN_SEC="0", **IN_PROJECT).passed  # no unread post: not even looked at
     mm.members, mm.channels = [], []
     unread_channel(mm)
     gate_file = run.state_dir / f"gate-{ME}.env"
     gate_file.parent.mkdir(parents=True, exist_ok=True)
     gate_file.write_text(f"GATED={mm.posts[0]['id']} {int(time.time())}\n")
-    assert run(STOP, MM_LISTEN_SEC="0", **IN_PROJECT).passed
+    assert run(STOP, CB_LISTEN_SEC="0", **IN_PROJECT).passed
 
 
 FYI = {"a2a": {"v": 1, "kind": "done", "intent": "fyi"}}
@@ -533,7 +533,7 @@ def test_listener_holds_an_agents_fyi_post(mm, run):
     assert "for you" not in listen(run, window=3).stdout
     mm.posts = list(base)
     other_post(mm, "IDLE · done: x", props=FYI)
-    r = listen(run, window=10, MM_LISTEN_DIGEST_SEC="1")
+    r = listen(run, window=10, CB_LISTEN_DIGEST_SEC="1")
     assert "1 post(s)" in r.stdout and "1 of them fyi" in r.stdout
 
 
@@ -546,7 +546,7 @@ def test_listener_passes_an_agents_context_line(mm, run):
     d.mkdir(parents=True, exist_ok=True)
     (d / f"coord-{ME}.env").write_text(f"CROWN_UNTIL={int(time.time()) + 600}\n")
     other_post(mm, "ctx 86% · compaction soon", props=line)
-    r = listen(run, window=3, MM_LISTEN_DIGEST_SEC="1")
+    r = listen(run, window=3, CB_LISTEN_DIGEST_SEC="1")
     assert "for you" not in r.stdout and "post(s)" not in r.stdout
     mm.posts = []
     other_post(mm, "ctx 86% · compaction soon", props=line, user_id=PERSON)
@@ -575,7 +575,7 @@ def test_trusted_humans_plain_post_is_for_the_coordinator(mm, run):
     """RT-6.2 step 4, RT-6.6: a human's post without a mention does not wake a
     member; the coordinator, which sees every post, routes it."""
     other_post(mm, "fyi", user_id="h" * 26)
-    assert "nothing new" in listen(run, MM_TRUSTED_HUMAN_USER_IDS="h" * 26).stdout
+    assert "nothing new" in listen(run, CB_MM_TRUSTED_HUMAN_USER_IDS="h" * 26).stdout
 
 
 def test_listener_skips_posts_the_server_gated(mm, run):
@@ -693,13 +693,13 @@ def test_listener_digest_for_the_rest(mm, run):
     other_post(mm, "status of the build", age_s=0)
     # The post is dated 2 s ahead (see other_post), so the digest is due at ~3 s;
     # a window well past that keeps the test independent of machine load.
-    r = listen(run, window=10, MM_LISTEN_DIGEST_SEC="1")
+    r = listen(run, window=10, CB_LISTEN_DIGEST_SEC="1")
     assert "digest" in r.stdout and "none addressed to you" in r.stdout
     assert window(run)["ENDED"] == "event"
 
 
 def test_listener_ends_with_the_window(mm, run):
-    r = run(LISTEN, "--until", str(int(time.time()) + 1), MM_LISTEN_POLL_SEC="1", **IN_PROJECT)
+    r = run(LISTEN, "--until", str(int(time.time()) + 1), CB_LISTEN_POLL_SEC="1", **IN_PROJECT)
     assert r.code == 0 and "nothing new" in r.stdout
     assert window(run)["ENDED"] == "over"
 
@@ -722,9 +722,9 @@ def test_stopped_listener_ends_cleanly(mm, run, tmp_path):
     """RT-6.3 step 1: stopped by the prompt hook, the listener exits 0, so the
     runtime does not list it as failed, and leaves the window file alone."""
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path),
-           "XDG_STATE_HOME": str(tmp_path / "state"), "MM_CHAT_URL": mm.url,
-           "MM_BOT_TOKEN": "bot-token-for-tests", "MM_BOT_USER_ID": ME, "MM_TEAM_ID": TEAM,
-           "MM_CHANNEL_ID": CHANNEL, "MM_LISTEN_POLL_SEC": "1", **IN_PROJECT}
+           "XDG_STATE_HOME": str(tmp_path / "state"), "CB_MM_CHAT_URL": mm.url,
+           "CB_MM_BOT_TOKEN": "bot-token-for-tests", "CB_MM_BOT_USER_ID": ME, "CB_MM_TEAM_ID": TEAM,
+           "CB_MM_CHANNEL_ID": CHANNEL, "CB_LISTEN_POLL_SEC": "1", **IN_PROJECT}
     with hook_api(env) as bus:
         p = subprocess.Popen(["bash", str(ROOT / LISTEN), "--until", str(int(time.time()) + 30)],
                              env=env | bus, stdout=subprocess.PIPE, text=True)
@@ -759,7 +759,7 @@ def test_listening_status_expires_with_window(mm, run):
     and within one lease when nobody renews it."""
     fmt = "%Y-%m-%dT%H:%M:%SZ"
     mm.own_post("IDLE done x", 1000)
-    r = run(STOP, MM_LISTEN_SEC="300", **IN_PROJECT)
+    r = run(STOP, CB_LISTEN_SEC="300", **IN_PROJECT)
     assert time.strftime(fmt, time.gmtime(until_in(r.reason))) == mm.custom_status()["expires_at"]
     (run.state_dir / f"listen-{ME}.env").unlink()   # next turn: a fresh default window
     r = run(STOP, **IN_PROJECT)
@@ -770,14 +770,14 @@ def test_listening_status_expires_with_window(mm, run):
 
 def test_bus_unreachable_never_blocks(run):
     """RT-6.4: Mattermost unreachable → every hook exits 0."""
-    dead = {"MM_CHAT_URL": "http://127.0.0.1:9", "MM_PROJECT_CHANNEL_ID": PROJECT}
+    dead = {"CB_MM_CHAT_URL": "http://127.0.0.1:9", "CB_MM_PROJECT_CHANNEL_ID": PROJECT}
     assert run(STOP, **dead).passed
     assert run(PROMPT, **dead).code == 0
 
 
 def test_no_token_never_blocks(run):
     """RT-6.4: no bus configured → no opinion."""
-    assert run(STOP, MM_BOT_TOKEN=None).passed
+    assert run(STOP, CB_MM_BOT_TOKEN=None).passed
 
 
 ASK = "q" * 26
@@ -792,11 +792,11 @@ def test_listener_wakes_for_a_reaction_to_an_open_ask(mm, run):
         f"ASK={ASK} {int(time.time())}\nSEEN={ASK}:{HUMAN}:eyes\n")
     mm.reactions[ASK] = [{"user_id": HUMAN, "post_id": ASK, "emoji_name": "eyes"},
                          {"user_id": ME, "post_id": ASK, "emoji_name": "white_check_mark"}]
-    quiet = run(LISTEN, "--until", str(int(time.time()) + 3), MM_LISTEN_POLL_SEC="1",
+    quiet = run(LISTEN, "--until", str(int(time.time()) + 3), CB_LISTEN_POLL_SEC="1",
                 **IN_PROJECT)
     assert window(run)["ENDED"] == "over", quiet.stdout  # seen and own: nothing new
     mm.reactions[ASK].append({"user_id": HUMAN, "post_id": ASK, "emoji_name": "+1"})
-    r = run(LISTEN, "--until", str(int(time.time()) + 30), MM_LISTEN_POLL_SEC="1",
+    r = run(LISTEN, "--until", str(int(time.time()) + 30), CB_LISTEN_POLL_SEC="1",
             **IN_PROJECT)
     assert r.code == 0 and "1 reaction(s) to your ask(s)" in r.stdout
     assert "resolve_ask" in r.stdout and window(run)["ENDED"] == "event"
@@ -852,18 +852,18 @@ def test_no_signoff_while_nothing_changed_since_the_idle(mm, run):
     event delivered since (DELIVERED, ownpost.py) or an own post that is no
     sign-off asks for one again; with no sign-off yet it asks too."""
     last_post(run, "IDLE · done: x")
-    assert run(STOP, MM_LISTEN_SEC="0").passed
-    assert run(STOP, MM_LISTEN_SEC="0").passed  # the next turn alike
+    assert run(STOP, CB_LISTEN_SEC="0").passed
+    assert run(STOP, CB_LISTEN_SEC="0").passed  # the next turn alike
     f = run.state_dir / f"last-{ME}.env"
     f.write_text(f.read_text() + "DELIVERED=1\n")
-    r = run(STOP, MM_LISTEN_SEC="0")
+    r = run(STOP, CB_LISTEN_SEC="0")
     assert r.blocked and "posted or were sent something on the bus since your last IDLE" in r.reason
     run.state_dir.joinpath(f"turn-{ME}.env").unlink()
     last_post(run, "ACK · on it")
-    assert run(STOP, MM_LISTEN_SEC="0").blocked
+    assert run(STOP, CB_LISTEN_SEC="0").blocked
     run.state_dir.joinpath(f"turn-{ME}.env").unlink()
     last_post(run, "HELLO @agent-test")
-    assert run(STOP, MM_LISTEN_SEC="0").blocked
+    assert run(STOP, CB_LISTEN_SEC="0").blocked
 
 
 # --- RT-6.2 step 2: a bus post without an answer in its thread ---------------
@@ -885,11 +885,11 @@ def test_an_unanswered_post_blocks_the_turn_end_once(mm, run):
     goes through, the post stays open but blocks no more."""
     last_post(run, "IDLE · done: x")
     unanswered(run)
-    r = run(STOP, MM_LISTEN_SEC="0")
+    r = run(STOP, CB_LISTEN_SEC="0")
     assert r.blocked and f"~proj post {ASKED} by dembaca" in r.reason
     assert "reply_in_thread" in r.reason and "the bus does not see your terminal" in r.reason
     assert r.banner.startswith("\U0001F4AC Answering on Mattermost: 1 post(s)")
-    assert run(STOP, MM_LISTEN_SEC="0").passed
+    assert run(STOP, CB_LISTEN_SEC="0").passed
     assert " 1\n" in (run.state_dir / f"unanswered-{ME}.env").read_text()  # reminded, still open
 
 
@@ -905,7 +905,7 @@ def test_an_answer_that_cannot_be_marked_does_not_block(mm, run, monkeypatch):
     monkeypatch.setitem(hookapi._ROUTES, ("POST", "/v1/reminded"), broken)
     last_post(run, "IDLE · done: x")
     unanswered(run)
-    assert run(STOP, MM_LISTEN_SEC="0").passed
+    assert run(STOP, CB_LISTEN_SEC="0").passed
     assert (run.state_dir / f"unanswered-{ME}.env").read_text().endswith(" 0\n")
 
 
@@ -914,11 +914,11 @@ def test_answer_and_signoff_share_one_block(mm, run):
     then the sign-off; one banner line each. Then nothing blocks again."""
     last_post(run, "PROGRESS · working")
     unanswered(run, "d" * 26, "d" * 26, "e" * 26, "DM", "dembaca", dm=1)
-    r = run(STOP, MM_LISTEN_SEC="0")
+    r = run(STOP, CB_LISTEN_SEC="0")
     assert r.blocked
     assert r.reason.index(f"DM post {'d' * 26} by dembaca") < r.reason.index("Then: Before this turn ends")
     assert r.banner.splitlines()[0].startswith("\U0001F4AC") and "Signing off" in r.banner.splitlines()[1]
-    assert run(STOP, MM_LISTEN_SEC="0").passed
+    assert run(STOP, CB_LISTEN_SEC="0").passed
 
 
 def test_an_answer_in_the_thread_clears_it(mm, run):
@@ -929,9 +929,9 @@ def test_an_answer_in_the_thread_clears_it(mm, run):
     unanswered(run, root_id="r" * 26)
     assert run("bin/mm-agent-post.sh", PROJECT, "Yes, merged.", "r" * 26, **IN_PROJECT).code == 0
     assert not (run.state_dir / f"unanswered-{ME}.env").exists()
-    r = run(STOP, MM_LISTEN_SEC="0")
+    r = run(STOP, CB_LISTEN_SEC="0")
     assert r.blocked and "no answer in its thread" not in r.reason and "\U0001F4AC" not in r.banner
-    assert run(STOP, MM_LISTEN_SEC="0").passed
+    assert run(STOP, CB_LISTEN_SEC="0").passed
 
 
 def test_an_fyi_post_waits_for_no_answer(mm, run, monkeypatch):
@@ -959,7 +959,7 @@ def test_an_fyi_post_waits_for_no_answer(mm, run, monkeypatch):
         [{"kind": "mention", "from_agent": True, "intent": "fyi", "post": {"channel": "proj", "author": "agent-b"}},
          {"kind": "mention", "post": {"channel": "proj", "author": "dembaca"}}]))
     last_post(run, "IDLE · done: x")
-    r = run(STOP, MM_LISTEN_SEC="0")
+    r = run(STOP, CB_LISTEN_SEC="0")
     assert r.blocked and f"~proj post {'m' * 26} by dembaca" in r.reason and "f" * 26 not in r.reason
 
 
@@ -1021,3 +1021,31 @@ def test_the_early_exit_with_a_listener_shows_nothing_and_marks_nothing(mm, run,
         sleeper.kill()
     assert r.passed and r.stdout.strip() == ""
     assert waiting.shown_calls == 0
+
+
+# --- the release line in the turn-end banner ---------------------------------------
+
+def test_the_release_line_once_per_version(mm, run, monkeypatch):
+    """RT-6.2 step 8, RT-6.30 steps 4 and 5: the server's record line reaches the
+    banner with the human's marketplace, once per version, not again."""
+    mm.own_post("IDLE nothing to do")
+    monkeypatch.setattr(hookapi, "_release", lambda: {"release": {
+        "newest": "0.107.0", "source": "record",
+        "line": "release v0.107.0 is out (minor, Breaking; record signed)"}})
+    r = run(STOP)
+    assert "release v0.107.0 is out" in r.banner, r.banner
+    assert "a human installs it through the harness's marketplace" in r.banner
+    r = run(STOP)
+    assert "release v0.107.0 is out" not in r.banner, r.banner
+
+
+def test_an_older_newest_is_no_install_hint(mm, run, monkeypatch):
+    """RT-6.30 step 6: a record whose newest is older than this session is shown as
+    it came, without the marketplace line."""
+    mm.own_post("IDLE nothing to do")
+    monkeypatch.setattr(hookapi, "_release", lambda: {"release": {
+        "newest": "0.104.0", "older": True, "source": "record",
+        "line": "the release record names v0.104.0 as newest, older than this build"}})
+    r = run(STOP)
+    assert "names v0.104.0 as newest" in r.banner, r.banner
+    assert "marketplace" not in r.banner

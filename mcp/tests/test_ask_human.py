@@ -36,7 +36,7 @@ def title_of(posted):
 
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
-    for v in ("MM_RESPONSIBLE_HUMAN", "MM_AGENT_KIND"):
+    for v in ("CB_RESPONSIBLE_HUMAN", "CB_AGENT_KIND"):
         monkeypatch.delenv(v, raising=False)
     monkeypatch.setattr(server.lease, "crown_held", lambda uid: False)
 
@@ -740,8 +740,8 @@ def _answers():
 @pytest.fixture
 def stats_state(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    monkeypatch.setenv("MM_BOT_USER_ID", BOT)
-    monkeypatch.delenv("MM_STATS_CHANNEL", raising=False)
+    monkeypatch.setenv("CB_MM_BOT_USER_ID", BOT)
+    monkeypatch.delenv("CB_MM_STATS_CHANNEL", raising=False)
 
 
 @pytest.mark.asyncio

@@ -117,7 +117,7 @@ async def test_a_mode_change_on_the_heartbeat_writes_once(holder, monkeypatch):
     c.header = TODAY
     _no_mandate()
     await lease.header_tick(c, BOT)
-    monkeypatch.setenv("MM_ASK_ROUTE", "coordinator")
+    monkeypatch.setenv("CB_ASK_ROUTE", "coordinator")
     for _ in range(3):
         await lease.header_tick(c, BOT)
     assert c.writes == [f"{TODAY} · asks → {CROWN} first"] and c.reads == 2
@@ -127,7 +127,7 @@ async def test_a_non_holder_never_writes(holder, monkeypatch):
     """RT-6.6 step 7: only the home's crown holder writes the header."""
     holder["now"] = False
     c = _Chat()
-    monkeypatch.setenv("MM_ASK_ROUTE", "coordinator")
+    monkeypatch.setenv("CB_ASK_ROUTE", "coordinator")
     _mandate()
     await lease.header_tick(c, BOT)
     assert c.writes == [] and c.reads == 0
@@ -202,7 +202,7 @@ async def test_a_refused_header_is_tried_again_only_on_a_change(holder, monkeypa
     await lease.header_tick(c, BOT)
     await lease.header_tick(c, BOT)
     assert c.reads == 1
-    monkeypatch.setenv("MM_ASK_ROUTE", "coordinator")
+    monkeypatch.setenv("CB_ASK_ROUTE", "coordinator")
     await lease.header_tick(c, BOT)
     assert c.reads == 2
 
@@ -222,7 +222,7 @@ async def test_a_transient_failure_is_tried_again_at_the_next_heartbeat(holder, 
         await real(channel_id, header)
 
     monkeypatch.setattr(c, "set_channel_header", flaky)
-    monkeypatch.setenv("MM_ASK_ROUTE", "coordinator")
+    monkeypatch.setenv("CB_ASK_ROUTE", "coordinator")
     _no_mandate()
     await lease.header_tick(c, BOT)
     assert c.writes == []
@@ -240,7 +240,7 @@ async def test_a_change_without_the_crown_is_written_when_it_is_regained(holder,
     _no_mandate()
     await lease.header_tick(c, BOT)
     holder["now"] = False
-    monkeypatch.setenv("MM_ASK_ROUTE", "coordinator")
+    monkeypatch.setenv("CB_ASK_ROUTE", "coordinator")
     await lease.header_tick(c, BOT)
     assert c.writes == [] and c.reads == 1
     holder["now"] = True
