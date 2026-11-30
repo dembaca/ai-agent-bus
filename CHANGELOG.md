@@ -7,6 +7,10 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **The login service warns at its start while `CB_AUTH_LOBBY` is unset** (#428, way 2). The
+  setting stays the operator's; unset, one `WARN` line names it and its effect — a session
+  without a Mattermost bot gets no lobby over NATS and falls back to a bot. `services/auth`
+  README's row and RT-6.22 step 7 say so.
 - **A bot-less session keeps its lobby, or says why not** (#428). The hello now names
   the lobby it asks for (`lobby_name`, its `CB_MM_CHANNEL`), so the login service can
   say when its `CB_AUTH_LOBBY` is unset — it grants no lobby then — or names another

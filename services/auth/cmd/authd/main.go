@@ -73,6 +73,11 @@ func run(lookup envname.Lookup) int {
 		Level: cfg.LogLevel,
 	}))
 	logger.Info("starting", "service", "authd", "version", httpserver.Version)
+	if withCallout {
+		// #428 way 2: the operator's CB_AUTH_LOBBY stays the setting; unset, the start says
+		// what that costs (a session without a bot gets no lobby and falls back to a bot).
+		app.WarnLobbyUnset(callout, logger)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	// Release the handler as soon as the stop begins, not when it ends: a
