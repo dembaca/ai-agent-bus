@@ -72,6 +72,7 @@ class FakeNats:
         self.prefixes: dict[str, str] = {}  # channel -> the bot prefix its signal named (RT-6.36 step 4)
         self.accounts: dict[str, str] = {}  # Mattermost account -> anchor
         self.approvers: set[str] = set()  # anchors with a fresh approver record
+        self.cuts: set[str] = set()  # asks its last published record marked cut (RT-6.11 step 8)
         # Plan B piece 3: dm_source is what use_bus sets (the home's switch, read for this
         # agent's own presence); `dms` are the agents whose presence says their home runs
         # agent DMs over NATS.
@@ -148,6 +149,9 @@ class FakeNats:
 
     def approver(self, anchor: str) -> bool:
         return anchor in self.approvers
+
+    def card_cut(self, ask: str) -> bool:
+        return ask in self.cuts
 
     def bound_accounts(self) -> dict[str, str]:
         return {a: x for a, x in self.accounts.items() if x != "-"}

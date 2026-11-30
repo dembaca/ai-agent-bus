@@ -3,6 +3,35 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+### Added
+
+- **Answering an ask from the operator console, the MCP server's side** (#285, RT-6.11
+  step 8, RT-6.42 step 14; the owner's go on the design, ask n1:ai-agent-bus-dev:2341). A
+  person's answer to an ask over NATS comes on `<bus>.ans.<home>.<anchor>` under their own
+  NATS credential, with the body `{"v":1,"kind":"answer","ask","choice","card"}`
+  (`docs/protocol.md`). The MCP server decodes it strictly (no unknown key, the author from
+  the subject's anchor, never the body, at most 1024 bytes) and takes it only for an open
+  ask of its own session (its own post at the ask's time, as after a restart), with the
+  SHA-256 of the ask's card as the session posted it (`natsbus.ask_card_sha256`, the one
+  definition the console server is to reuse) and a choice the chat offers on that ask (go
+  or no, A to D). An ask whose wording the record does not carry whole (a part over its
+  bound, or its card or answers shed to fit) is marked `cut` in the ask record and takes no
+  console answer: the person answers in the chat. It then is the reaction that choice stands
+  for, with `via: console`, judged by the same rules: trusted anchors, `not_approver`,
+  `expired` after 24 h, and a second answer with the same reaction name counts once; `via`
+  itself approves nothing. Anything else is dropped and logged with its reason and home
+  alone, once a minute. The login service's publish right and the people consumer's filter
+  `<bus>.ans.<channel>.*` came with its side (#410, below), so what is left before a
+  session gets an answer is the console's answer endpoint, which waits for the bridge's
+  note under the ask's Mattermost copy. A console server before this
+  release refuses an ask record with `cut`: update it before the agents. `SKILL.md` and the
+  MCP instructions say so in one sentence each. **Deployment:** a console server on this
+  release is needed before the agents — one older than it drops a whole ask record that
+  carries `cut`, so an agent's open asks vanish from the console (the release entry carries
+  this as a `Needs:` line).
+
 ## 0.106.0
 
 Needs: every channel on nats with every piece on, bridge and login service on this release, new names set.

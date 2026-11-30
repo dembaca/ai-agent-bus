@@ -5171,7 +5171,11 @@ server is in Python, reusing `tasks.py` and `stats.py`, with Go as the
 fallback (open point 6), and an operator sees the public channels, the
 channels of their own agents and those of agents that trust them directly,
 never transitively, an agent's guest channels reading only (open point 3
-and point 4, in place of the whole tenant this proposal first recommended). Until the bus has its own channel directory, the login service
+and point 4, in place of the whole tenant this proposal first recommended).
+The console server pins the MCP package it reads with (the
+`mattermost-ai-agent-bus` entry of `console/server/uv.lock`, editable from `mcp/`), so a
+console image and the agents it reads ship in step: 0.107.0 carries a person's answer
+from the console (#392). Until the bus has its own channel directory, the login service
 takes membership for that from Mattermost behind a replaceable interface: a
 temporary exception to "no dependency on Mattermost". What this proposal
 did not verify is listed in point 13. The rest of stage 1 (a NATS
