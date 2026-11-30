@@ -7,6 +7,11 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **The "(claude under corral)" relay notice is named as an old release's** (#429). The
+  notice is not 0.106.0's: it comes from a host process of a release before the cutover,
+  still started by corral's old `preStart`/`postEnd` entries, and it labels the session
+  under corral and "plugin missing" although 0.106.0 serves it as without corral. `adapters/
+  corral.md` says so where the leftover entries are described; removing the block stops it.
 - **`bus_info` of a session without a bot says `crown`** (#429 point 6). The runbook's "Crown
   election" row reads `bus_info.crown`, and a bot-less session answered without the field; it
   now says `~<home>` while it holds the crown under its NATS name, else `false`.
