@@ -16,7 +16,8 @@ before 0.5.0 are described in the git history.
   fact is kept in the bridge's bucket, so a person who removes the bot is respected: the read —
   and, after a restart, a post — then refuses with `removed from ~<channel> by a person; ask them
   to add the bot again`. A record that cannot be read refuses rather than counting as never
-  joined, and the sweep drops a swept bot's joins with it. A failed join is throttled 30 s per
+  joined; the mark is written before the join and dropped again when it fails, and it stays with a
+  bot the sweep disabled, so a removal stands until a person adds the bot again. A failed join is throttled 30 s per
   agent and channel, sets no posting backoff, and the join never widens what an agent may post.
   A bot that was a member without a record of the bridge's own join is joined once more after a
   removal.

@@ -333,14 +333,15 @@ func TestTheJoinRecordPerAgentAndChannel(t *testing.T) {
 	if err := kv.MarkJoined(ctx, "agent.name", "guest"); err == nil {
 		t.Fatal("a dotted name was written as a key")
 	}
-	// the sweep disabled the bot: its joins go with it
-	if err := kv.ClearJoined(ctx, "agentname"); err != nil {
+	// only a failed join's own mark goes; the other channels keep theirs
+	if err := kv.UnmarkJoined(ctx, "agentname", "guest"); err != nil {
 		t.Fatal(err)
 	}
-	for _, ch := range []string{"guest", "other"} {
-		if joined, err := kv.Joined(ctx, "agentname", ch); err != nil || joined {
-			t.Fatalf("after the clear, %s: %v %v", ch, joined, err)
-		}
+	if joined, err := kv.Joined(ctx, "agentname", "guest"); err != nil || joined {
+		t.Fatalf("after the unmark: %v %v", joined, err)
+	}
+	if joined, err := kv.Joined(ctx, "agentname", "other"); err != nil || !joined {
+		t.Fatalf("the other channel's mark went too: %v %v", joined, err)
 	}
 }
 

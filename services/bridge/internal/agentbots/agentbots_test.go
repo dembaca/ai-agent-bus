@@ -837,17 +837,13 @@ func (j *fakeJoins) MarkJoined(_ context.Context, name, channel string) error {
 	return nil
 }
 
-func (j *fakeJoins) ClearJoined(_ context.Context, name string) error {
+func (j *fakeJoins) UnmarkJoined(_ context.Context, name, channel string) error {
 	if j.err != nil {
 		return j.err
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	for k := range j.m {
-		if strings.HasPrefix(k, "j."+name+".") {
-			delete(j.m, k)
-		}
-	}
+	delete(j.m, "j."+name+"."+channel)
 	return nil
 }
 

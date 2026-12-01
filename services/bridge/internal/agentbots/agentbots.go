@@ -85,7 +85,7 @@ type Presence interface {
 type Joins interface {
 	Joined(ctx context.Context, name, channel string) (bool, error)
 	MarkJoined(ctx context.Context, name, channel string) error
-	ClearJoined(ctx context.Context, name string) error
+	UnmarkJoined(ctx context.Context, name, channel string) error
 }
 
 // Owners is the login service's account records read the other way round
@@ -327,12 +327,14 @@ func (b *Bots) client(ctx context.Context, name, channel string, join bool) (*mm
 				return nil, fmt.Errorf("removed from ~%s by a person; ask them to add the bot again", channel)
 			}
 		}
-		private, err := b.Admin.JoinChannel(ctx, e.agent, channel)
-		if err != nil {
-			return nil, b.fail(e, name, fmt.Errorf("join %s: %w", channel, err))
-		}
+		// The mark first: a process that dies after the join keeps it (#434).
 		e.joined[channel] = true
 		b.markJoined(ctx, name, channel)
+		private, err := b.Admin.JoinChannel(ctx, e.agent, channel)
+		if err != nil {
+			b.unmarkJoined(ctx, e, name, channel)
+			return nil, b.fail(e, name, fmt.Errorf("join %s: %w", channel, err))
+		}
 		b.logJoin(name, channel, private)
 	} else {
 		member, err := b.Admin.MemberOf(ctx, e.agent, channel)
@@ -354,15 +356,17 @@ func (b *Bots) client(ctx context.Context, name, channel string, join bool) (*mm
 				return nil, fmt.Errorf("the join of ~%s failed before; trying again in %s",
 					channel, until.Sub(b.now()).Round(time.Second).String())
 			}
+			// The mark first: a process that dies after the join keeps it (#434).
+			e.joined[channel] = true
+			b.markJoined(ctx, name, channel)
 			private, err := b.Admin.JoinChannel(ctx, e.agent, channel)
 			if err != nil {
+				b.unmarkJoined(ctx, e, name, channel)
 				// No posting backoff: a read's failed join must not hold a post back.
 				e.joinFailed[channel] = b.now().Add(b.joinBackoff())
 				return nil, fmt.Errorf("join %s for a read: %w", channel, err)
 			}
 			delete(e.joinFailed, channel)
-			e.joined[channel] = true
-			b.markJoined(ctx, name, channel)
 			b.logJoin(name, channel, private)
 		}
 	}
@@ -399,14 +403,17 @@ func (b *Bots) markJoined(ctx context.Context, name, channel string) {
 	}
 }
 
-// forgetJoins drops a bot's join record with the bot the sweep disabled (#434);
-// a failure is logged, and the next bot's first read may join afresh.
-func (b *Bots) forgetJoins(ctx context.Context, name string) {
+// unmarkJoined drops the mark of a join that failed after the mark was written,
+// so the next read may try again (#434); the in-memory mark goes in any case,
+// since the join did not happen.
+func (b *Bots) unmarkJoined(ctx context.Context, e *entry, name, channel string) {
+	delete(e.joined, channel)
 	if b.Joins == nil {
 		return
 	}
-	if err := b.Joins.ClearJoined(ctx, name); err != nil {
-		b.Log.Warn("agentbots: the swept bot's join record is not cleared", "agent", name, "error", err)
+	if err := b.Joins.UnmarkJoined(ctx, name, channel); err != nil {
+		b.Log.Warn("agentbots: the mark of a failed join is not dropped",
+			"agent", name, "channel", channel, "error", err)
 	}
 }
 

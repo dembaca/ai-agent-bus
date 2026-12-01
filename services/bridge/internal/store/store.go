@@ -18,7 +18,6 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -179,26 +178,14 @@ func (s *KV) MarkJoined(ctx context.Context, name, channel string) error {
 	return err
 }
 
-// ClearJoined forgets every join of a bot that went (the sweep disabled it), so
-// its next bot does not start with a removal on its record (#434).
-func (s *KV) ClearJoined(ctx context.Context, name string) error {
-	if !validKey(name) {
+// UnmarkJoined drops one join mark, for a join that failed after its mark was
+// written (#434); the product of a bot that went keeps its marks, so a
+// person's removal stands until a person adds the bot again.
+func (s *KV) UnmarkJoined(ctx context.Context, name, channel string) error {
+	if !validKey(name) || !validKey(channel) {
 		return nil
 	}
-	keys, err := s.kv.Keys(ctx)
-	if err != nil {
-		return err
-	}
-	prefix := "j." + name + "."
-	for _, k := range keys {
-		if !strings.HasPrefix(k, prefix) {
-			continue
-		}
-		if err := s.kv.Delete(ctx, k); err != nil {
-			return err
-		}
-	}
-	return nil
+	return s.kv.Delete(ctx, "j."+name+"."+channel)
 }
 
 // Watermark is the newest `create_at` (ms) of a person's post or reaction this

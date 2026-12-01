@@ -383,11 +383,15 @@ func (m *Adapter) JoinChannel(ctx context.Context, a core.Agent, name string) (b
 		return false, err
 	}
 	// The team first: a fresh bot is in no team, and Mattermost refuses a channel
-	// add for a user outside the team. Already a member is no error.
-	_ = m.do(ctx, http.MethodPost, "/api/v4/teams/"+t.ID+"/members", map[string]string{
+	// add for a user outside the team. Already a member is no error, but a real
+	// failure is logged, so a refused join has its cause in the log (#434).
+	if err := m.do(ctx, http.MethodPost, "/api/v4/teams/"+t.ID+"/members", map[string]string{
 		"team_id": t.ID,
 		"user_id": a.ID,
-	}, m.Cfg.Token, nil)
+	}, m.Cfg.Token, nil); err != nil && m.Log != nil {
+		m.Log.Warn("mattermost: the bot is not added to the team before the channel join",
+			"bot", a.Username, "error", err)
+	}
 	var ch channel
 	if err := m.do(ctx, http.MethodGet, "/api/v4/teams/"+t.ID+"/channels/name/"+url.PathEscape(name), nil, m.Cfg.Token, &ch); err != nil {
 		return false, fmt.Errorf("channel %q: %w", name, err)
