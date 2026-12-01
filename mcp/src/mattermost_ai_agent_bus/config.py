@@ -131,14 +131,14 @@ INTERNAL = frozenset({
 # scripts' own variables, the tests): never reported as unknown. tests/hooks/
 # test_env_names.py pins that every name that page lists is known here or by prefix.
 OTHER_PREFIXES = ("CB_AUTH_", "CB_AUTHD_", "CB_BRIDGE_", "CB_CONSOLE_", "CB_TEST_", "CB_TESTRIG_", "CB_MM_TEST_",
-                  "CB_REL_", "CB_ENV_", "CB_BUS_")
+                  "CB_ENV_", "CB_BUS_")
 OTHER = frozenset({
     "CB_AGENT_BUS_ROOT", "CB_NATS_SERVER", "CB_PLANB_TEST", "CB_SESSION_NONCE", "CB_COPIED_FROM", "CB_STATE_KEY",
     "CB_TIE", "CB_TAKEN_BY", "CB_TAKING", "CB_MOVING", "CB_APPENDING", "CB_APPENDED", "CB_ANSWER",
     "CB_AUTO_FILE", "CB_AUTO_LOG", "CB_CREDS_FROM_FD", "CB_CROWN", "CB_CROWN_UNTIL",
     "CB_HOLD_FILE",
     "CB_HOOK_INPUT", "CB_INBOX", "CB_LISTENING", "CB_MM_API_BODY", "CB_MM_API_STATUS",
-    "CB_SIGNERS_FILE", "CB_SIGNERS_MAX", "CB_SIGNOFF", "CB_UPDATE", "CB_WITHDRAWN_FILE",
+    "CB_SIGNOFF", "CB_UPDATE",
 })
 
 
