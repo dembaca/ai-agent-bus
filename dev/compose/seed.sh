@@ -85,9 +85,15 @@ if [ ! -f "$SECRETS/bridge-signing.key" ]; then
 fi
 
 # --- a local CA and the NATS server's certificate ---------------------------
+# With the extensions a strict verifier asks for (Python 3.13's default
+# VERIFY_X509_STRICT refuses a server certificate without an Authority Key
+# Identifier: "Missing Authority Key Identifier").
 if [ ! -f "$SECRETS/ca.pem" ]; then
     openssl req -x509 -newkey rsa:2048 -nodes -days 30 \
         -subj "/CN=ai-agent-bus-dev CA" \
+        -addext "basicConstraints=critical,CA:TRUE" \
+        -addext "keyUsage=critical,keyCertSign,cRLSign" \
+        -addext "subjectKeyIdentifier=hash" \
         -keyout "$SECRETS/ca-key.pem" -out "$SECRETS/ca.pem" >/dev/null 2>&1
 fi
 if [ ! -f "$SECRETS/server.pem" ]; then
@@ -97,6 +103,10 @@ if [ ! -f "$SECRETS/server.pem" ]; then
     cat > "$SECRETS/server.ext" <<'EXT'
 subjectAltName=DNS:nats,DNS:localhost,IP:127.0.0.1
 extendedKeyUsage=serverAuth
+keyUsage=critical,digitalSignature,keyEncipherment
+basicConstraints=critical,CA:FALSE
+subjectKeyIdentifier=hash
+authorityKeyIdentifier=keyid,issuer
 EXT
     openssl x509 -req -days 30 -in "$SECRETS/server.csr" \
         -CA "$SECRETS/ca.pem" -CAkey "$SECRETS/ca-key.pem" -CAcreateserial \
@@ -256,7 +266,9 @@ seed_directory() {
         ./dir.sh import 2>&1 | grep -v '^approve' >&2
     fi
     quiet ./dir.sh confirm alice
-    for c in "$HOME_CHANNEL" bgl-infra agents; do
+    # Every channel a session is in, the stats channel too: only then does a
+    # session hold no Mattermost bot (plan B piece 14a).
+    for c in "$HOME_CHANNEL" bgl-infra agents agents-stats; do
         ./dir.sh planb "$c" 1,2,3,4,5,6,7,8,9,10,11,12,13 2>&1 | grep -v '^approve' >&2
     done
 }
