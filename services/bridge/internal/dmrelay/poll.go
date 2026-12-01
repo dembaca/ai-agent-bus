@@ -101,9 +101,21 @@ func (h *Handler) pollOne(ctx context.Context, k rkey, r *relay) error {
 		if cur == nil {
 			return errors.New("the agent's own bot is not available now")
 		}
-		if id, err := cur.Me(ctx); err != nil || id != bot {
+		id, err := cur.Me(ctx)
+		if err != nil {
+			return fmt.Errorf("the agent's own bot was not read: %w", err) // the next poll tries again
+		}
+		if bot == "" {
+			// the relay could not read its bot's id when it posted: learn it now
 			h.mu.Lock()
-			delete(h.relays, k)
+			r.bot = id
+			h.mu.Unlock()
+		} else if id != bot {
+			h.mu.Lock()
+			// only this very relay, unless a relay renewed it meanwhile with the new bot
+			if h.relays[k] == r && r.bot == bot {
+				delete(h.relays, k)
+			}
 			h.mu.Unlock()
 			h.Log.Info("dmrelay: the agent's own bot changed; its relays end", "agent", k.agent)
 			return nil
