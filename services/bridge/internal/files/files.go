@@ -9,8 +9,8 @@
 // body under the scaffold's 1 MiB bound for the kind "file"), and the bridge
 // answers every part with {"ok":true,"part":<i>}, the last with
 // {"file_id","name","size"} once it uploaded the whole with the agent's own
-// bot (agentbots.Client refuses a bot not in the channel and never joins
-// it there, RT-6.44).
+// bot (agentbots.Client joins a bot that is not in the channel yet, once per
+// channel and never again after a person removed it, RT-6.44, #434).
 //
 // A download (the get op) is one request; the bridge answers in parts, the
 // runner numbering them 1..n and marking the last: part 1 is the file's

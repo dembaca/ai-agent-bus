@@ -424,6 +424,10 @@ func TestTheReadsBoundsAreRefused(t *testing.T) {
 		!strings.Contains(err.Error(), "older than 336h") {
 		t.Fatalf("an old since: %v", err)
 	}
+	// #434: the join is the last gate, so an out-of-window read joins nothing
+	if len(r.bots.called) != 0 {
+		t.Fatalf("an out-of-window read asked for a bot: %v", r.bots.called)
+	}
 	if _, err := r.ask(t, fmt.Sprintf(`{"channel":%q}`, channel)); err == nil ||
 		!strings.Contains(err.Error(), "needs since or a thread") {
 		t.Fatalf("no since: %v", err)
@@ -593,6 +597,10 @@ func TestNoBotRefusesTheRead(t *testing.T) {
 	if _, err := r3.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, r3.now.UnixMilli())); err == nil ||
 		!strings.Contains(err.Error(), "not read yet") {
 		t.Fatalf("unread records: %v", err)
+	}
+	// #434: the join comes after CaughtUp, so a read before the records asks it nothing
+	if len(r3.bots.called) != 0 {
+		t.Fatalf("a read before the records asked for a bot: %v", r3.bots.called)
 	}
 }
 
