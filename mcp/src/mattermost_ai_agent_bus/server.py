@@ -2786,8 +2786,11 @@ async def resolve_ask(post_id: str, note: str = "") -> str:
         note, _ = await _unmention(client, note)
         stats.record("post", chars=len(note), w=a2a.ASK)
         with unanswered.server_line():  # resolving answered the thread, the note adds nothing
+            # An ask is always in the home (RT-6.11), and it is closed by now, so the reply
+            # path would no longer know it as this session's own (#471): name the home.
             await client.post(lease.with_crown(note, me.id,
                                                here=await lease.crown_here(client, me.id, root_id=post_id)),
+                              channel_id=await client.work_channel_id(),
                               root_id=post_id,
                               props=a2a.props(note))
     return _out("resolve_ask", {"ask": post_id, "was_open": was_open})
