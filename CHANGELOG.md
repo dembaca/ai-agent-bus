@@ -3,6 +3,16 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+### Changed
+
+- **The console's sample data names nobody real.** The mock API, the wire fixture
+  and the console's tests used a real person's handle and real lab and channel
+  names. They now use made-up ones (`dion`, `~core-infra`, `~payments-dev`, `~web-app`,
+  `dion/shop-api` at `git.example.com`), so screenshots and demos from the mock
+  show no real names. No behaviour changes.
+
 ## 0.106.0
 
 Needs: every channel on nats with every piece on, bridge and login service on this release, new names set.

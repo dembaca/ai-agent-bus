@@ -19,7 +19,7 @@ function card(name: string, state: AgentState | string, extra: Partial<AgentCard
   return {
     name, displayName: name, statedName: "", nameShared: false, home: "~bus-dev", guests: [], state: state as AgentState,
     crown: false, harness: "claude-code", model: "opus", task: "", role: "member",
-    for: "dembaca", autonomous: false, trusts: [], capabilities: [], project: "ai-agent-bus",
+    for: "dion", autonomous: false, trusts: [], capabilities: [], project: "ai-agent-bus",
     branch: "main", pr: null, ctx: null, limits: null, version: "0.103.0",
     openAsks: 0, asksForOperator: 0, helloAt: 0, lastPostAt: null, helloPostId: "",
     tasks: [], ...extra,
@@ -27,7 +27,7 @@ function card(name: string, state: AgentState | string, extra: Partial<AgentCard
 }
 
 describe("an agent's name (#199)", () => {
-  const nats = "oudzj4bhpl62iahctur5s5sf4"
+  const nats = "lt4o2y33mef6cbqsc5gf6qgcc"
 
   it("is the name its presence states, the bus id only for the title", () => {
     const c = card(nats, "working", { displayName: "agent-himalia-772844", statedName: "agent-himalia-772844" })
