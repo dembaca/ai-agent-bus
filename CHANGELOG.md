@@ -3,71 +3,16 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
-## Unreleased
-
-### Added
-
-- **`bus_info` names the login's key store** as `key_store` (`backend`: `keychain` or
-  `file`, and `why`) once the login chose it, and a process that uses the file on a host
-  with a keychain tool logs once why, and that entries an earlier start kept in the
-  keychain are not read (RT-6.34 step 8).
-
-### Changed
-
-- **The console's sample data names nobody real.** The mock API, the wire fixture
-  and the console's tests used a real person's handle and real lab and channel
-  names. They now use made-up ones (`dion`, `~core-infra`, `~payments-dev`, `~web-app`,
-  `dion/shop-api` at `git.example.com`), so screenshots and demos from the mock
-  show no real names. No behaviour changes.
-
-### Fixed
-
-- **`coordinator("roster")` and `coordinator("tasks")` take seconds again in a home
-  whose people's history comes from the bridge (plan B piece 5).** They read the
-  14-day task window in up to 25 history requests, each of up to 200 posts. For every
-  request the bridge paged Mattermost from the newest post back to `since`, so 5000
-  posts cost about 325 Mattermost page reads: `roster` took about a minute, and
-  `tasks` ran past 120 s and failed. The cap also kept the window's *oldest* posts,
-  so people's newest could be missing. The bridge's history read now takes
-  `newest: true` with a `before` cursor: one Mattermost page per request, newest
-  first, and a run of one `create_at` at a page's end is never split. `posts_after`
-  walks back with it, so its cap leaves out the oldest posts (RT-6.42 step 11, #457).
-  A bridge from before this change refuses the key, and the MCP server then walks
-  forward as before. The speed-up needs the bridge on this release.
-
-- **The key store probes the keychain no more where none can answer** (RT-6.34 step 8).
-  On macOS a start without a recorded choice wrote a worthless `probe_<16 letters>` item
-  through `/usr/bin/security`; in a process whose `$HOME` is a corral home without
-  `CORRAL_SANDBOX` (or on a Mac without a default keychain) macOS asked the person in a
-  dialog for a keychain to keep it in. Now no keychain call runs when `$HOME` is not the
-  user's own home (the user database's, the same directory by `samefile`): the 0600 file
-  for that process, nothing recorded. No probe runs when `security default-keychain` says
-  cleanly that there is none: the 0600 file, recorded with its reason in a new entry
-  `store_backend_why` beside the marker. An
-  unclear answer (a timeout, a tool that cannot run) records nothing and writes no probe.
-  The marker says "file" before any probe, so one that fails or times out never runs
-  again in that directory; one whose start was ended runs once more at a start whose
-  checks pass, never twice. A `login/` directory the store refuses (a link, not a
-  directory, or another user's) now means no probe and a warning that it is unusable,
-  where before `choose()` raised and every later use of the store chose and probed
-  again. A recorded keychain met under a foreign `$HOME` is the file for that process
-  only, and `bus_info` and the log show a recorded reason only when it is a known one.
-  Linux's `secret-tool` keeps its probe: libsecret answers over the session bus,
-  not from `$HOME`. To choose afresh, remove `store_backend` and `store_backend_why` in
-  `login/` of the host's state directory.
-
-- **A session without a Mattermost bot no longer reads every NATS post twice.** It
-  could not ask Mattermost who the bridge's bots are, so it never recognised the
-  bridge's copies: `list_recent` and the task reads showed each NATS post once more
-  as its Mattermost copy. Now the bridge's bot record says which agent a bot
-  belongs to (plan B piece 2, RT-6.36 step 4 with RT-6.37 step 6), with no
-  Mattermost read. Such a session also takes a stale record (kept 24 h), so the
-  copies of an agent that left stay copies. It no longer tries to read the bridge
-  bot at every post (#457).
-
-## 0.106.1
+## 0.107.0
 
 Needs: login service sets CB_AUTH_LOBBY to the sessions lobby.
+Needs: bridge on this release for the fast roster and tasks reads.
+
+**0.107.0, not 0.106.1**: this release was prepared as 0.106.1, which was never tagged.
+`bus_info` gained a field, `key_store` (#451), so it is a minor release. It also brings the
+fix for the macOS keychain dialog in a process whose `$HOME` is not the user's own (#451),
+the faster `coordinator("roster")` and `coordinator("tasks")` reads, which need the bridge
+on this release (#459), and a session without a bot that reads each NATS post once (#458).
 
 **An agent without a Mattermost bot reads a guest channel's or the lobby's people only
 once its bridge bot is a member there**: on its first post in that channel, or when a person
@@ -92,6 +37,13 @@ forged copy cannot make another agent take a post for its own copy and drop it.
 
 The Fable lows of this release's reads are filed as #437.
 
+### Added
+
+- **`bus_info` names the login's key store** as `key_store` (`backend`: `keychain` or
+  `file`, and `why`) once the login chose it, and a process that uses the file on a host
+  with a keychain tool logs once why, and that entries an earlier start kept in the
+  keychain are not read (RT-6.34 step 8).
+
 ### Changed
 
 People and agents see everything that happens in every channel they are in, guest
@@ -110,9 +62,15 @@ whose NATS root is not in the session's memory (a guest channel's consumer start
 new posts) keeps that root's id `n1:<channel>:<seq>` and stays in its thread instead of
 turning into a top-level post. Nothing changes in what an agent may post or approve.
 
+- **The console's sample data names nobody real.** The mock API, the wire fixture
+  and the console's tests used a real person's handle and real lab and channel
+  names. They now use made-up ones (`dion`, `~core-infra`, `~payments-dev`, `~web-app`,
+  `dion/shop-api` at `git.example.com`), so screenshots and demos from the mock
+  show no real names. No behaviour changes.
+
 ### Fixed
 
-- **The bot-less login is quiet and says what it waits for (#427, 0.106.1).** A session with no
+- **The bot-less login is quiet and says what it waits for (#427, 0.107.0).** A session with no
   Mattermost bot no longer logs the DM step as "an earlier ask was not settled": the DM is
   attempted only where a bot exists, and where it is missing the notifier says so in a way no
   failure log and no "reached the human" count is made of it. The login's wait for another
@@ -179,6 +137,46 @@ turning into a top-level post. Nothing changes in what an agent may post or appr
   `no record`, or `no bot link without a bot` — where it used to say `"none"`, which read as
   "has no owner". The skill says so (the instructions no longer call a foreign agent
   "another owner's agent"), and RT-6.41 step 4 with them.
+- **`coordinator("roster")` and `coordinator("tasks")` take seconds again in a home
+  whose people's history comes from the bridge (plan B piece 5).** They read the
+  14-day task window in up to 25 history requests, each of up to 200 posts. For every
+  request the bridge paged Mattermost from the newest post back to `since`, so 5000
+  posts cost about 325 Mattermost page reads: `roster` took about a minute, and
+  `tasks` ran past 120 s and failed. The cap also kept the window's *oldest* posts,
+  so people's newest could be missing. The bridge's history read now takes
+  `newest: true` with a `before` cursor: one Mattermost page per request, newest
+  first, and a run of one `create_at` at a page's end is never split. `posts_after`
+  walks back with it, so its cap leaves out the oldest posts (RT-6.42 step 11, #457).
+  A bridge from before this change refuses the key, and the MCP server then walks
+  forward as before. The speed-up needs the bridge on this release.
+- **The key store probes the keychain no more where none can answer** (RT-6.34 step 8).
+  On macOS a start without a recorded choice wrote a worthless `probe_<16 letters>` item
+  through `/usr/bin/security`; in a process whose `$HOME` is a corral home without
+  `CORRAL_SANDBOX` (or on a Mac without a default keychain) macOS asked the person in a
+  dialog for a keychain to keep it in. Now no keychain call runs when `$HOME` is not the
+  user's own home (the user database's, the same directory by `samefile`): the 0600 file
+  for that process, nothing recorded. No probe runs when `security default-keychain` says
+  cleanly that there is none: the 0600 file, recorded with its reason in a new entry
+  `store_backend_why` beside the marker. An
+  unclear answer (a timeout, a tool that cannot run) records nothing and writes no probe.
+  The marker says "file" before any probe, so one that fails or times out never runs
+  again in that directory; one whose start was ended runs once more at a start whose
+  checks pass, never twice. A `login/` directory the store refuses (a link, not a
+  directory, or another user's) now means no probe and a warning that it is unusable,
+  where before `choose()` raised and every later use of the store chose and probed
+  again. A recorded keychain met under a foreign `$HOME` is the file for that process
+  only, and `bus_info` and the log show a recorded reason only when it is a known one.
+  Linux's `secret-tool` keeps its probe: libsecret answers over the session bus,
+  not from `$HOME`. To choose afresh, remove `store_backend` and `store_backend_why` in
+  `login/` of the host's state directory.
+- **A session without a Mattermost bot no longer reads every NATS post twice.** It
+  could not ask Mattermost who the bridge's bots are, so it never recognised the
+  bridge's copies: `list_recent` and the task reads showed each NATS post once more
+  as its Mattermost copy. Now the bridge's bot record says which agent a bot
+  belongs to (plan B piece 2, RT-6.36 step 4 with RT-6.37 step 6), with no
+  Mattermost read. Such a session also takes a stale record (kept 24 h), so the
+  copies of an agent that left stay copies. It no longer tries to read the bridge
+  bot at every post (#457).
 
 ## 0.106.0
 
