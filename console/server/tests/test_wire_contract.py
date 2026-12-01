@@ -41,11 +41,11 @@ def fleet_scenario():
     # `encode_presence(status, bot id, bot username, card)` as `NatsBus` sends
     # it each heartbeat (the card: the HELLO's harness, model, task, branch, the
     # open asks and the last post's time, RT-6.37), membership and crown `encode_claim`.
-    agent = agent_name("dembaca", NKEY_PUBLIC)
+    agent = agent_name("dion", NKEY_PUBLIC)
     assert agent == FIXTURE["card"]["name"]
     rows = [
         # presence: online, the owner token names the owner, the body the bot
-        (f"presence.{owner_token('dembaca')}.{agent}",
+        (f"presence.{owner_token('dion')}.{agent}",
          encode_presence("online", BOT_ID, FIXTURE["card"]["displayName"], PresenceCard(
              harness=FIXTURE["card"]["harness"], model=FIXTURE["card"]["model"],
              task=FIXTURE["card"]["task"], branch=FIXTURE["card"]["branch"],
@@ -57,7 +57,7 @@ def fleet_scenario():
          ack(2, 2, 1763980770.0)),
         # a guest channel's membership beside the home: the login service writes one
         # for every granted channel (RT-6.37, RT-6.16)
-        (f"presence.member.bgl-infra.{agent}", encode_claim(),
+        (f"presence.member.core-infra.{agent}", encode_claim(),
          ack(6, 6, 1763980795.0)),
         # a crown claim on dev
         (f"presence.crown.dev.{agent}", encode_claim(),
@@ -66,8 +66,8 @@ def fleet_scenario():
         # writes it (services/auth/internal/callout/attest.go, the record type)
         (f"presence.attest.{agent}.v1",
          json.dumps({"v": 1, "agent": agent, "home": "dev",
-                     "owner": {"anchor": "dembaca", "name": "dembaca"},
-                     "trusted": [{"anchor": "dembaca", "name": "dembaca"}],
+                     "owner": {"anchor": "dion", "name": "dion"},
+                     "trusted": [{"anchor": "dion", "name": "dion"}],
                      "cut": False, "iat": 1, "exp": 1763990000}).encode(),
          ack(4, 4, 1763980790.0)),
     ]
@@ -77,9 +77,9 @@ def fleet_scenario():
 
 
 def test_the_card_the_fixture_states(fleet_scenario) -> None:
-    # the operator's own agent (the attestation names dembaca as owner): its card
+    # the operator's own agent (the attestation names dion as owner): its card
     # carries the last post, which another owner's operator never sees (#201)
-    cards = fleet_scenario.cards("dembaca")
+    cards = fleet_scenario.cards("dion")
     assert cards == [FIXTURE["card"]]
     assert fleet_scenario.cards("someone-else")[0]["lastPostAt"] is None
 
@@ -90,7 +90,7 @@ def test_a_guest_channel_is_no_home(fleet_scenario) -> None:
     every other membership is a guest channel, never guessed as one of the home's."""
     agent = FIXTURE["card"]["name"]
     assert (fleet_scenario.home_of(agent), fleet_scenario.guests_of(agent)) == (
-        "dev", ["bgl-infra"])
+        "dev", ["core-infra"])
     assert fleet_scenario.home_of("nobody") == "" and fleet_scenario.guests_of("nobody") == []
     # an ask record's subject names the home: beside a membership it wins over the
     # alphabet (a channel the agent is no member of is no home, test_fleet.py)
@@ -102,7 +102,7 @@ def test_a_guest_channel_is_no_home(fleet_scenario) -> None:
     assert fleet_scenario.on_delivery(f"presence.ask.home.{agent}", record,
                                       ack(7, 7, 1763980800.0), "PRESENCE", "console")
     assert (fleet_scenario.home_of(agent), fleet_scenario.guests_of(agent)) == (
-        "home", ["bgl-infra", "dev"])
+        "home", ["core-infra", "dev"])
 
 
 def test_the_events_the_fixture_states(fleet_scenario) -> None:
@@ -139,7 +139,7 @@ def test_the_last_post_follows_the_anchor_that_arrives_after_the_snapshot(fleet_
     stream = console._stream(token=None)
     (first,) = stream.first["cards"]
     assert first["lastPostAt"] is None
-    view.reader = SimpleNamespace(anchor="dembaca")  # type: ignore[assignment]
+    view.reader = SimpleNamespace(anchor="dion")  # type: ignore[assignment]
     wave = stream.snapshot()
     assert wave == [{"type": "card", "card": FIXTURE["card"]}]
     assert wave[0]["card"]["lastPostAt"] == FIXTURE["card"]["lastPostAt"]
@@ -176,7 +176,7 @@ def test_the_ask_row_the_fixture_states(fleet_scenario) -> None:
     ask, mine = FIXTURE["ask"], FIXTURE["askForMe"]
     card = mine["card"]
     record = encode_ask_record([OpenAsk(
-        mm=ask["id"], kind=ask["kind"], human="dembaca", title=ask["need"], asked=ask["at"] // 1000,
+        mm=ask["id"], kind=ask["kind"], human="dion", title=ask["need"], asked=ask["at"] // 1000,
         context=card["context"], recommendation=card["recommendation"], where=card["where"],
         decision=card["decision"], answers=tuple(card["answers"]), chosen=card["chosen"] or "")],
         1763980800)
@@ -186,7 +186,7 @@ def test_the_ask_row_the_fixture_states(fleet_scenario) -> None:
     assert fleet_scenario.asks() == [ask]
     assert all("card" not in r for r in fleet_scenario.asks("someone-else"))
     # the asked human, whom the agent's attestation names: the whole card
-    assert fleet_scenario.asks("dembaca") == [mine]
+    assert fleet_scenario.asks("dion") == [mine]
 
 
 def test_the_ask_over_nats_row_the_fixture_states(fleet_scenario) -> None:
@@ -199,12 +199,12 @@ def test_the_ask_over_nats_row_the_fixture_states(fleet_scenario) -> None:
     assert set(nats) == set(mine) and set(nats["card"]) == set(mine["card"])
     card = nats["card"]
     record = encode_ask_record([OpenAsk(
-        mm=nats["id"], kind=nats["kind"], human="dembaca", title=nats["need"],
+        mm=nats["id"], kind=nats["kind"], human="dion", title=nats["need"],
         asked=nats["at"] // 1000, answered=nats["end"] == "answered", context=card["context"],
         answers=tuple(card["answers"]), chosen=card["chosen"])], 1763980800, home=nats["home"])
     assert fleet_scenario.on_delivery(f"presence.ask.{nats['home']}.{nats['by']}", record,
                                       ack(5, 5, 1763980800.0), "PRESENCE", "console")
-    assert fleet_scenario.asks("dembaca") == [nats]
+    assert fleet_scenario.asks("dion") == [nats]
     # the same rule as a Mattermost ask: no card before the anchor, or for a stranger
     assert fleet_scenario.asks() == [{k: v for k, v in nats.items() if k != "card"}
                                      | {"for_me": None, "may_answer": None}]
@@ -316,8 +316,8 @@ def test_the_groups_the_fixture_states(fleet_scenario) -> None:
     browser's types take as they are."""
     from console_server import groups
     f = fleet_scenario
-    got = groups.groups(f.cards("dembaca"), f.asks("dembaca"), [], by="home", scope="mine",
-                        own=f.own("dembaca"), own_or_trusted=f.own_or_trusted("dembaca"))
+    got = groups.groups(f.cards("dion"), f.asks("dion"), [], by="home", scope="mine",
+                        own=f.own("dion"), own_or_trusted=f.own_or_trusted("dion"))
     assert got == FIXTURE["groups"]
 
 
@@ -329,10 +329,10 @@ def test_the_graph_the_fixture_states(fleet_scenario) -> None:
     from console_server import groups
     from console_server.fleet import person_id
     f = fleet_scenario
-    allowed = groups.scope_agents("mine", f.own("dembaca"), f.own_or_trusted("dembaca"))
-    got = json.dumps(f.graph("dembaca", allowed))
-    assert person_id("dembaca") in got and got.count("dembaca") == 1  # the label only
-    assert json.loads(got.replace(person_id("dembaca"), "person:5f2b9c0d41e7a3b86c10")) == FIXTURE["graph"]
+    allowed = groups.scope_agents("mine", f.own("dion"), f.own_or_trusted("dion"))
+    got = json.dumps(f.graph("dion", allowed))
+    assert person_id("dion") in got and got.count("dion") == 1  # the label only
+    assert json.loads(got.replace(person_id("dion"), "person:5f2b9c0d41e7a3b86c10")) == FIXTURE["graph"]
     # another operator's "mine" holds none of it: no node, not even the channels
     other = groups.scope_agents("mine", f.own("carol"), f.own_or_trusted("carol"))
     assert f.graph("carol", other) == {"nodes": [], "edges": []}
@@ -364,8 +364,8 @@ def test_the_theft_notice_row_the_fixture_states() -> None:
     rec = {"v": 1, "key": want["id"], "kind": want["kind"], "verdict": want["verdict"],
            "agent": want["agent"], "iat": want["at"] // 1000, "exp": want["exp"] // 1000,
            "state": "open"}
-    owner = notices.anchor_key(owner_token("dembaca"))
+    owner = notices.anchor_key(owner_token("dion"))
     ack_ = f"$JS.ACK.{notices.STREAM}.console.1.1.1.{int((want['at'] / 1000 + 10) * 1e9)}.0"
     assert f.on_notice(f"$KV.{notices.BUCKET}.{owner}.{want['id']}", json.dumps(rec).encode(), None,
                        ack_, "console")
-    assert f.notices(owner_token("dembaca")) == [want]
+    assert f.notices(owner_token("dion")) == [want]
