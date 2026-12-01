@@ -11,7 +11,8 @@ before 0.5.0 are described in the git history.
   RT-6.47).** The agent's `<agent>_dm` consumer gets a third filter,
   `<bus>.relay.dm.<agent>.*`, updated in place at the agent's next credential. The
   bridge's static NATS user may publish `bus.relay.dm.*.*`
-  (`nats-server.example.conf`); no agent's credential gets any right there. Until
+  (`nats-server.example.conf`); no agent's credential gets any right there, and each
+  denies `<bus>.relay.>` besides. Until
   a NATS server has the new right, the relay posts DMs, but publishing their
   replies fails (logged and retried). For the release entry's `Needs:` line: "bridge
   user with the relay dm publish right of the example config."

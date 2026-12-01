@@ -327,6 +327,19 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 					t.Errorf("the bridge's rights lack %s: %+v", want, u.Permissions.Publish.Allow)
 				}
 			}
+			// Its rights on the bus itself, exactly: the people's subjects of its
+			// homes, a person's DM to one agent and the DM relay's replies
+			// (#460, RT-6.47), none wider (no bus.relay.>, no bus.dm.>, no bus.>).
+			var busRights []string
+			for _, r := range u.Permissions.Publish.Allow {
+				if strings.HasPrefix(r, "bus.") {
+					busRights = append(busRights, r)
+				}
+			}
+			slices.Sort(busRights)
+			if want := []string{"bus.hu.dm.*.*", "bus.hu.home.*", "bus.relay.dm.*.*"}; !slices.Equal(busRights, want) {
+				t.Errorf("the bridge's rights on the bus are %v, want exactly %v", busRights, want)
+			}
 			// The request answer's subject, exactly once (ADR-014 phase 5).
 			if n := strings.Count(pub, "deliver.*.req.*"); n != 1 {
 				t.Errorf("the bridge's request answer right appears %d times: %+v", n, u.Permissions.Publish.Allow)
