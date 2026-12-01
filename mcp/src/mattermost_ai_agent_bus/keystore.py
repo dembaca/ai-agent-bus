@@ -34,7 +34,6 @@ import fcntl
 import hashlib
 import logging
 import os
-import pwd
 import re
 import secrets
 import stat
@@ -554,7 +553,9 @@ _OK, _NONE, _UNKNOWN = "ok", "none", "unknown"
 
 
 def _user_home() -> str:
-    """The home directory the user database names for this user (not `$HOME`)."""
+    """The home directory the user database names for this user (not `$HOME`).
+    `pwd` is POSIX only: imported here, so the module still loads on Windows."""
+    import pwd
     return pwd.getpwuid(os.getuid()).pw_dir
 
 
