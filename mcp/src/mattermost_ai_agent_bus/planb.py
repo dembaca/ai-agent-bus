@@ -79,7 +79,7 @@ def _test_pieces() -> frozenset[int]:
             n = int(part)
         except ValueError:
             n = 0
-        if 1 <= n <= MAX_PIECE:
+        if 1 <= n <= MAX_PIECE and n != 14:  # 14 is the registration sequence, no switch (#447)
             out.add(n)
         else:
             _warn_once(f"bad:{part}", "%s: %r is not a piece number from 1 to %d; ignored",
@@ -89,7 +89,8 @@ def _test_pieces() -> frozenset[int]:
 
 def on(piece: int, channel: str) -> bool:
     """True when `piece` is switched on for `channel`."""
-    if not isinstance(piece, int) or isinstance(piece, bool) or not 1 <= piece <= MAX_PIECE:
+    if (not isinstance(piece, int) or isinstance(piece, bool) or not 1 <= piece <= MAX_PIECE
+            or piece == 14):  # 14 is the registration sequence, no switch (#447)
         return False
     if piece in _test_pieces():
         return True
