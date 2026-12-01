@@ -495,8 +495,9 @@ async def test_an_older_records_missing_home_keeps_the_claim_and_ones_own_row(
 async def test_without_a_bot_the_bridges_copy_is_told_by_its_bot_record(monkeypatch: pytest.MonkeyPatch) -> None:
     """#457, RT-6.36 step 4 with RT-6.37 step 6: a session without a Mattermost bot cannot ask
     Mattermost who a bot is, so the bridge's copy of a NATS post was read as a post of its own
-    and every NATS post came back twice. The bridge's fresh bot record names the bot: its copy
-    is dropped, another sender's bot hides nothing, and Mattermost is never asked."""
+    and every NATS post came back twice. The bridge's bot record names the bot: its copy is
+    dropped, also once the record is stale (the agent left), another sender's bot hides
+    nothing, and Mattermost is never asked."""
     from mattermost_ai_agent_bus import nobot
 
     port, bus, inner = await _world(monkeypatch)
@@ -504,7 +505,10 @@ async def test_without_a_bot_the_bridges_copy_is_told_by_its_bot_record(monkeypa
     monkeypatch.setattr(nobot, "_held", "no Mattermost bot in this session")
     port._bridge_bot = "bridge-bot"  # CB_MM_BRIDGE_BOT set: without a token it is not read either
 
+    asked: list[str] = []
+
     async def no_token(*a: Any, **kw: Any) -> Any:
+        asked.append("bots_named")
         raise RuntimeError("no bot")
     inner.bots_named = no_token  # type: ignore[method-assign]  # the adapter without a token
     await port._on_event(natsbus.Event("home", AGENT_A, 10, T0, natsbus.Message("post", "hello")))
@@ -517,4 +521,9 @@ async def test_without_a_bot_the_bridges_copy_is_told_by_its_bot_record(monkeypa
     assert await port.mirrored(copy) and not await port.mirrored(forged)
     ids = [p.id for p in await port.list_recent(channel_id=WORK)]
     assert "c" * 26 not in ids and {"n1:home:10", "n1:home:11", "f" * 26} <= set(ids)
-    assert "bots_named" not in inner.reads
+    # agent-a left: its record runs out (3 min), its copies stay copies
+    await _presence(bus, "z" * 25, 90, T0 + 600)
+    assert port._bots2() == {}
+    assert await port.mirrored(copy) and not await port.mirrored(forged)
+    assert "c" * 26 not in [p.id for p in await port.list_recent(channel_id=WORK)]
+    assert asked == [] and "bots_named" not in inner.reads

@@ -280,6 +280,8 @@ class BusLike(Protocol):
 
     def bot_records(self) -> dict[str, natsbus.BotRecord]: ...
 
+    def recorded_agent(self, bot_id: str) -> natsbus.BotRecord | None: ...
+
     def card_of(self, agent: str) -> natsbus.PresenceCard: ...
 
     def member_names(self, channel: str) -> list[str]: ...
@@ -1661,13 +1663,21 @@ class NatsPort:
 
         Plan B piece 2 (RT-6.37 step 6): an id the bridge's fresh bot record or the login
         service's account record knows (_known2) is judged by them alone, with no Mattermost
-        read; a session without a bot has no other way to tell a copy (#457)."""
+        read. A session without a bot has no other way to tell a copy (#457): it asks no
+        Mattermost, and for an id no fresh record knows it takes the bridge's record of that bot
+        id even when stale (`recorded_agent`, kept 24 h): the copies of an agent that left stay
+        copies, and a stale record grants nothing else."""
         prefix = self._bot_prefix(home)
         if not prefix or not user_id or not senders:
             return False
         bots, known = self._known2({user_id})
         if known:
             return user_id in bots and bots[user_id][0] in senders
+        if identity.bot_less(self):
+            bus = self._live()
+            rec = bus.recorded_agent(user_id) if bus is not None else None
+            return (rec is not None and rec.agent in senders
+                    and (rec.username or "").lower() == f"{prefix}{rec.agent}".lower())
         names = {f"{prefix}{s}".lower() for s in senders}
         try:
             found = await self.inner.bots_named(names)
