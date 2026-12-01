@@ -622,7 +622,17 @@ async def test_an_unknown_root_past_the_channels_sequence_stays_top_level(
     by_message = {p.message: p for p in await port.channel_posts(WORK)}
     assert by_message["older root"].root_id == "n1:home:9"
     assert by_message["future root"].root_id == ""
-    assert "above the last sequence" in caplog.text
+    assert "is not before it" in caplog.text
+
+
+async def test_the_first_message_in_a_channel_keeps_its_thread() -> None:
+    """#437's review: a real root is always a lower sequence than its reply, so the bound
+    holds for the first message a session gets in a channel too — a guest's consumer starts at
+    new posts, and its first message is often a person's reply (#430)."""
+    port, _, _ = make(homes=("home", "other"))
+    await arrive(port, "other", ALICE, 11, Message("post", "first here", root=1))
+    (post,) = await port.channel_posts(OTHER)
+    assert post.root_id == "n1:other:1"
 
 
 # --- root and ref ----------------------------------------------------------------------------------------

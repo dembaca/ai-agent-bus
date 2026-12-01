@@ -695,11 +695,10 @@ async def test_an_unknown_post_id_falls_back_only_on_the_not_this_channel_code(
             await port.stop()
 
 
-async def test_an_unknown_post_id_raises_when_the_answer_has_no_code(
+async def test_an_unknown_post_id_falls_back_on_an_old_bridges_words(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.42 step 11: the words alone are no answer - an error without the code raises,
-    even one that reads like "not this channel", so a reworded or forged text falls into no
-    Mattermost read."""
+    """#437's review: a bridge before this release sends no code, so its three texts still
+    answer - one release of compatibility, then the code alone."""
     port, inner = await _setup(rig, monkeypatch, [5])
     unknown = "y" * 26
 
@@ -708,9 +707,28 @@ async def test_an_unknown_post_id_raises_when_the_answer_has_no_code(
 
     async with Bridge(rig, bridge):
         try:
-            with pytest.raises(RequestError, match="not in"):
+            thread = await port.thread(unknown)
+            assert thread.posts == ()  # Mattermost's, as before (the fake holds no post)
+            assert "thread" in inner.log  # it fell back, it did not raise
+        finally:
+            await port.stop()
+
+
+async def test_an_unknown_post_id_raises_when_the_answer_is_no_not_this_channel(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.42 step 11: a text that is none of the three, and no code, raises - a reworded or
+    forged text falls into no Mattermost read."""
+    port, inner = await _setup(rig, monkeypatch, [5])
+    unknown = "y" * 26
+
+    def bridge(_payload: dict[str, Any]) -> Any:
+        return "the bridge is busy, ask again"
+
+    async with Bridge(rig, bridge):
+        try:
+            with pytest.raises(RequestError, match="busy"):
                 await port.thread(unknown)
-            with pytest.raises(RequestError, match="not in"):
+            with pytest.raises(RequestError, match="busy"):
                 await port.reactions(unknown)
             assert inner.log == []  # never Mattermost
         finally:

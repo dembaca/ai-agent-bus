@@ -2343,17 +2343,17 @@ class NatsPort:
                 return
             if at is not None:
                 root = post_id(ch, m.root)
-            elif m.root <= self._highest.get(ch, -1):
+            elif m.root < ev.stream_seq:
                 # A root from before this session's memory (a guest's consumer starts at new
-                # posts, RT-6.22 step 7): the reply stays in its thread by the root's id in
-                # this channel (#430), never a top-level post - but only while the channel's
-                # stream has reached that sequence. One above the highest sequence seen names
-                # no post yet and would later sit under whatever takes that number (#437).
+                # posts, RT-6.22 step 7): the reply stays in its thread by the root's id in this
+                # channel (#430). A real root is always a lower sequence than its reply, so this
+                # holds for the first message a session gets in a channel too, and a root at or
+                # above the reply's own sequence names no earlier post (#437's review).
                 log.debug("nats: the root of post %d in ~%s is not in the memory: kept by its id",
                           ev.stream_seq, ch)
                 root = post_id(ch, m.root)
             else:
-                log.info("nats: the root of post %d in ~%s is above the last sequence: a top-level post",
+                log.info("nats: the root of post %d in ~%s is not before it: a top-level post",
                          ev.stream_seq, ch)
         elif m.mm_root is not None and ch != DM_SINCE and self._piece7(ch):
             # Plan B piece 7 (RT-6.42 step 13): an agent's reply in a person's Mattermost thread;
@@ -3461,10 +3461,16 @@ class NatsPort:
 
     @staticmethod
     def _thread_not_in(exc: BaseException) -> bool:
-        """The bridge's "not this channel" answers: its code, never its words, says one of
-        them (the thread lies elsewhere, the agent's bot is not a member, the agent announced
-        no membership of the channel). Any other failure is no such answer."""
-        return getattr(exc, "code", "") == "not_this_channel"
+        """The bridge's "not this channel" answers: its code says one of them (the thread lies
+        elsewhere, the agent's bot is not a member, the agent announced no membership of the
+        channel), never its words. While a bridge from before this release is still met, its
+        three texts answer too — one release, then the code alone (#437's review: an old bridge
+        sends none, and a session must not raise where it once fell back)."""
+        if getattr(exc, "code", "") == "not_this_channel":
+            return True
+        text = str(exc)
+        return ("the thread is not in ~" in text or "not a channel of that agent" in text
+                or "the agent's bot is not in " in text)
 
     async def _history_thread_any(self, post_id: str) -> Thread | None:
         """The thread of a post id the session never read, from the piece-5 home it belongs to:
