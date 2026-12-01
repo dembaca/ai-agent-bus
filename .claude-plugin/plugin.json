@@ -2,7 +2,7 @@
   "name": "ai-agent-bus",
   "displayName": "AI agent bus",
   "description": "AI agent bus: coordinate coding agents in a team's Mattermost channels, over NATS with a bridge to Mattermost or over Mattermost itself: an MCP server with an inbox for mentions, DMs and watched channels, and a shell CLI.",
-  "version": "0.106.0",
+  "version": "0.106.1",
   "author": {
     "name": "dembaca"
   },
