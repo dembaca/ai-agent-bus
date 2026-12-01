@@ -371,6 +371,47 @@ async def test_a_whole_window_is_read_newest_first_one_page_per_request(
         await port.stop()
 
 
+async def test_an_older_bridge_after_the_first_page_and_one_milliseconds_order(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#459 cross-review L5 and L6: an older bridge that refuses `newest` on a later page (a
+    mixed rollout) still leads to the forward walk, not to nothing; and posts of one
+    millisecond keep the order the forward walk gives them."""
+    port, _inner = await _setup(rig, monkeypatch, [5])
+    base = _now() * 1000
+    p1 = _post(P1, anchor="", create_at=base)
+    p2 = _post(P2, anchor="", create_at=base + 1000)
+    p3 = _post(P3, anchor="", create_at=base + 1000)  # p2 and p3 share one millisecond
+    calls: list[str] = []
+
+    def mixed(payload: dict[str, Any]) -> Any:
+        if "newest" in payload:
+            if payload.get("before"):  # the second page reaches an older bridge
+                calls.append("refused")
+                return 'the history read\'s payload: json: unknown field "newest"'
+            calls.append("newest")
+            out = _result([p3, p2], more=True)  # newest first
+            out["before"] = P2
+            return out
+        calls.append("forward")
+        return _result([p1, p2, p3])  # oldest first, as the forward walk reads them
+
+    def same_ms(payload: dict[str, Any]) -> Any:
+        assert payload.get("newest") is True
+        return _result([p3, p2, p1])  # newest first; p3 and p2 of one millisecond
+
+    try:
+        async with Bridge(rig, mixed):
+            got = await port.posts_after(base - 2500, channel_id=WORK)
+            assert calls[:2] == ["newest", "refused"] and "forward" in calls
+            assert [p.id for p in got] == [P1, P2, P3]
+        port._no_newest_at = None  # the newest read is asked again
+        async with Bridge(rig, same_ms):
+            got = await port.posts_after(base - 2500, channel_id=WORK)
+            assert [p.id for p in got] == [P1, P2, P3]  # p2 before p3, as forward
+    finally:
+        await port.stop()
+
+
 async def test_a_failed_request_reads_nothing_and_never_mattermost(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.42 step 11: an answer with an error (or one that does not hold together) gives

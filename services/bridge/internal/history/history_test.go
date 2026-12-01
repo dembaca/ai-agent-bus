@@ -1140,3 +1140,53 @@ func TestANewestPageOfDroppedPostsStillMovesTheCursor(t *testing.T) {
 		t.Fatalf("below the dropped page: %d posts, more %v", len(second.Posts), second.More)
 	}
 }
+
+// #457, #459 cross-review L4: a newest read whose answer the byte bound cuts
+// keeps the newest posts in whole runs, names the oldest one it kept as
+// `before`, and the next request returns the rest: none read twice, none lost.
+func TestANewestReadCutByBytesGoesOnBelowTheOldestKept(t *testing.T) {
+	r := newRig(t, 5)
+	base := r.now.Add(-12 * time.Hour).UnixMilli()
+	big := strings.Repeat("x", 15000)
+	for i := 0; i < 60; i++ {
+		p := post(pid(i), "u-alice", base+int64(i))
+		p["message"] = big
+		r.mm.posts[cid] = append(r.mm.posts[cid], p)
+	}
+	seen := map[string]bool{}
+	before := ""
+	for req := 1; req <= 5; req++ {
+		payload := fmt.Sprintf(`{"channel":%q,"since":%d,"newest":true}`, channel, base)
+		if before != "" {
+			payload = fmt.Sprintf(`{"channel":%q,"since":%d,"newest":true,"before":%q}`, channel, base, before)
+		}
+		replies, err := r.ask(t, payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts := results(t, replies)
+		var oldest string
+		for _, p := range parts {
+			for _, post := range p.Posts {
+				if seen[post.ID] {
+					t.Fatalf("request %d: %s twice", req, post.ID)
+				}
+				seen[post.ID] = true
+				oldest = post.ID
+			}
+		}
+		last := parts[len(parts)-1]
+		if req == 1 {
+			if !last.More || last.Before != oldest || len(seen) >= 60 {
+				t.Fatalf("the cut answer: more %v, before %q, oldest kept %q, %d posts", last.More, last.Before, oldest, len(seen))
+			}
+		}
+		if !last.More {
+			break
+		}
+		before = last.Before
+	}
+	if len(seen) != 60 {
+		t.Fatalf("read %d of 60 posts", len(seen))
+	}
+}

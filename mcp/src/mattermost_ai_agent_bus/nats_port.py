@@ -189,7 +189,9 @@ HISTORY_MARGIN_MS = 60_000  # inside that bound, so the bridge's clock never ref
 # page per request (#457); an older bridge refuses the key, and the read walks forward as before
 # until it is asked again after HISTORY_NEWEST_RETRY_SEC.
 HISTORY_NEWEST_RETRY_SEC = 3600.0
-_NO_NEWEST = 'unknown field "newest"'  # an older bridge's strict decode refuses the key
+# An older bridge's strict decode refuses the key: Go's `json: unknown field "newest"`, matched
+# by its two parts so a rewording of either side of the message still falls back.
+_NO_NEWEST = ("unknown field", '"newest"')
 REPLAY_TRIES = 3  # how often the replay of one outage is asked of the bridge at most (RT-6.42 step 12)
 REPLAY_SEEN_MAX = 5000  # people's events the replay remembers by count, not time (RT-6.42 step 12)
 MM_CHANNEL_MAX = 10_000  # Mattermost post ids whose channel is kept for thread and reactions
@@ -3358,7 +3360,7 @@ class NatsPort:
                 try:
                     last, got = await self._history(channel, since=since, newest=True, before=before)
                 except Exception as exc:  # noqa: BLE001 — an older bridge, or the read failed
-                    if _NO_NEWEST in str(exc):  # at any page: old and new bridges may answer in turn
+                    if all(part in str(exc) for part in _NO_NEWEST):  # at any page: old and new bridges may answer in turn
                         self._no_newest_at = time.monotonic()
                         log.info("nats: the bridge does not read ~%s newest first yet: it walks forward",
                                  channel)

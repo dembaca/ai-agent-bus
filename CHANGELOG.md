@@ -9,7 +9,7 @@ before 0.5.0 are described in the git history.
 
 - **`coordinator("roster")` and `coordinator("tasks")` take seconds again in a home
   whose people's history comes from the bridge (plan B piece 5).** They read the
-  14-day task window in up to 25 history requests of 200 posts each. For every
+  14-day task window in up to 25 history requests, each of up to 200 posts. For every
   request the bridge paged Mattermost from the newest post back to `since`, so 5000
   posts cost about 325 Mattermost page reads: `roster` took about a minute, and
   `tasks` ran past 120 s and failed. The cap also kept the window's *oldest* posts,
