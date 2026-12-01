@@ -683,16 +683,17 @@ def test_no_approval_path_passes_a_posts_time() -> None:
 
     owners_at = {p.name: n for p in sorted(root.glob("*.py"))
                  if (n := len(calls(p, ("read", "known", "foreign"))))}
-    # only the gate's pass-through (fed by the task rows' read-back judgement)
-    assert owners_at == {"gate.py": 1}, owners_at
+    # only the gate's pass-through (fed by the task rows) and the replayed-event read
+    assert owners_at == {"gate.py": 1, "server.py": 1}, owners_at
     # the port's own reads take it only where owners.py forwards it (plus the port's forwarding)
     assert calls(root / "owners.py", ("agent_owner", "attested_circle")) == [
         "agent_owner", "attested_circle"], "owners.read must pass at= to both"
     # and the call that feeds the gate is the task rows' only
     server = (root / "server.py").read_text(encoding="utf-8")
-    # the only caller that feeds a time into the gate is the task rows' read-back judgement
+    # the two read-back judgements: the task rows (through the gate) and a replayed event
     assert server.count("gate.author_classes(") == 2  # the signature's use in _tasks and the call
     assert "gate.author_classes(\n                client, roots, at=" in server
+    assert "at=when or None" in server  # _event_items, only for `replayed` events
 
 
 async def test_a_bot_less_session_links_a_bot_by_its_record_alone(

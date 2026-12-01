@@ -3120,7 +3120,12 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
             agents = await client.agents({p.user_id for p in posts} - {""})
     except Exception as exc:  # noqa: BLE001 — unknown: nobody counts as an agent
         log.info("could not tell agents from others: %s", exc)
-    foreign = await owners.foreign(client, agents) if posts and await gate.active(client) else {}
+    # A replayed event (a person's or an agent's post read back after an outage, RT-6.42 step 12)
+    # is judged by the record that covered its time (#438); a live event keeps the fresh rule.
+    when = {e.post.user_id: e.post.create_at / 1000 for e in events
+            if e.kind not in OWN_EVENTS and getattr(e, "replayed", False)}
+    foreign = (await owners.foreign(client, agents, at=when or None)
+               if posts and await gate.active(client) else {})
     roots = await _roots_from_trusted(
         client, {e.post.root_id for e in events
                  if e.kind not in OWN_EVENTS and e.post.user_id in foreign and e.post.root_id},

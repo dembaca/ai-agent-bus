@@ -613,7 +613,7 @@ class NatsPort:
         self._notice_recent: dict[tuple[str, str, str], float] = {}  # (kind, id, verdict) -> monotonic
         self._ambiguous: set[str] = set()  # link tags that fit more than one fresh name (RT-6.37)
         self._no_bot: dict[str, float] = {}
-        # Bots a session without one could not link, logged once each (#438).
+        # A bot a session without one could not link, logged once each (#438).
         self._nobot_link_logged: set[str] = set()  # bot id -> monotonic: a presence's bot Mattermost lacks (bot_rows)
         self._own_missing = False  # plan B piece 4: the missing own attestation was logged
         self._crown_unread = ""  # who lacks a usable record while the crown is unknown, logged (#397)
@@ -3981,8 +3981,8 @@ class NatsPort:
             # logged once per bot, never a guess - and never the presence's `bot` field alone.
             if user_id not in self._nobot_link_logged:
                 self._nobot_link_logged.add(user_id)
-                log.info("nats: no fresh bot record names this bot; a session without a bot "
-                         "cannot read its status (%s): no link", user_id)
+                log.info("nats: a session without a bot links no bot without a fresh record "
+                         "(%s): no link", user_id)
             return ""
         if not any(bus.bot_of(n) == user_id and bus.presence_of(n) != "offline"
                    for n in bus.presence_snapshot()):
