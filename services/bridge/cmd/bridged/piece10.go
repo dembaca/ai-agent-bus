@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/agentbots"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/dmrelay"
@@ -41,3 +42,22 @@ func (r relayBots) Own(ctx context.Context, agent string) dmrelay.Poster {
 }
 
 var _ dmrelay.Poster = (*mm.Client)(nil)
+
+// adminOwners reads a bot's native owner with the admin token for the DM
+// relay's owner check (dmrelay.CheckedOwner): the owner's username, lower
+// case, only for an active person; ok false for anything it cannot say.
+type adminOwners struct{ c *mm.Client }
+
+func (a adminOwners) NativeOwner(ctx context.Context, botID string) (string, bool) {
+	ownerID, err := a.c.BotOwner(ctx, botID)
+	if err != nil {
+		return "", false
+	}
+	u, err := a.c.GetUser(ctx, ownerID)
+	if err != nil || u.IsBot || u.Deactivated || u.Username == "" {
+		return "", false
+	}
+	return strings.ToLower(u.Username), true
+}
+
+var _ dmrelay.Owners = adminOwners{}

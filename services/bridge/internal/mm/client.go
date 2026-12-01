@@ -234,6 +234,23 @@ func (c *Client) UserByName(ctx context.Context, username string) (User, error) 
 		Guest: slices.Contains(strings.Fields(raw.Roles), "system_guest"), Description: raw.BotDescription}, nil
 }
 
+// BotOwner reads a bot's owner as Mattermost keeps it (`owner_id` of
+// /api/v4/bots/<id>): the account that created or took over the bot. Reading
+// another's bot needs `read_others_bots`, which the admin token has (the DM
+// relay's owner check, #460).
+func (c *Client) BotOwner(ctx context.Context, botID string) (string, error) {
+	var raw struct {
+		OwnerID string `json:"owner_id"`
+	}
+	if err := c.do(ctx, "GET", "/api/v4/bots/"+url.PathEscape(botID), nil, &raw); err != nil {
+		return "", fmt.Errorf("mattermost: bot %q: %w", botID, err)
+	}
+	if raw.OwnerID == "" {
+		return "", fmt.Errorf("mattermost: bot %q names no owner", botID)
+	}
+	return raw.OwnerID, nil
+}
+
 // ErrNoSuchUser is UserByName's answer for a name Mattermost does not know.
 var ErrNoSuchUser = errors.New("no such user")
 

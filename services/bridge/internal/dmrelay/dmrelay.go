@@ -23,11 +23,15 @@
 //
 //	{"v": 1, "mm": "<post id>", "root": "<root id or "">", "text": "<message>",
 //	 "files": <count>, "at": <create_at ms>, "from": "<recipient's username>",
-//	 "description": "<its bot description, as the registrar bound it>", "cut": <bool>}
+//	 "description": "<its bot description>", "owner": "<checked owner or "">", "cut": <bool>}
 //
-// The description is read again before each poll that carries something and
-// carried as read, so the MCP server judges the bot's owner with its own rule
-// (profile.owner, ADR-003) and a rebound bot is never judged by its old owner.
+// The recipient is read again before each poll that carries something. Its
+// `owner` is stated only as checked (CheckedOwner): the human Mattermost keeps
+// as the bot's owner, read with the admin token, and only where the
+// description's `for @…` agrees with it, as the MCP server's own check does on
+// the Mattermost path (owners.decide, ADR-003); "" for anything else, so
+// whoever may edit a description cannot name an owner by it. The description
+// is carried as read (the trusted list a checked owner's agent states).
 // Any other author in the channel, the sender's own bot included, is not
 // carried. A reply over MaxReply bytes is cut and marked `cut`, so it stays
 // under the BUS stream's 64 KiB a message.
@@ -68,6 +72,10 @@ const (
 	// PerAgent and Total bound the direct channels polled at once.
 	PerAgent = 64
 	Total    = 1024
+	// PerTick bounds one agent's channels read in one tick of the poll: the
+	// rest stay due for the next, so one agent's many channels never hold up
+	// every other agent's replies.
+	PerTick = 4
 	// Lifetime is how long after the agent's last relay into a channel the
 	// replies there are carried.
 	Lifetime = 24 * time.Hour
@@ -89,6 +97,7 @@ var usernameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 // Poster is what the relay does in Mattermost as the agent's own bot
 // (mm.Client).
 type Poster interface {
+	Me(ctx context.Context) (string, error)
 	UserByName(ctx context.Context, username string) (mm.User, error)
 	DirectChannel(ctx context.Context, otherUserID string) (string, error)
 	Create(ctx context.Context, channelID, text, rootID string, props map[string]any) (string, error)
@@ -101,6 +110,13 @@ type Bots interface {
 	Own(ctx context.Context, agent string) Poster
 }
 
+// Owners reads a bot's owner as Mattermost keeps it: the human's username,
+// lower case, ok false when it cannot be read or is no person (a bot, a
+// deactivated account, a plugin). The admin token reads it.
+type Owners interface {
+	NativeOwner(ctx context.Context, botID string) (username string, ok bool)
+}
+
 // Publisher publishes and returns once the server took the message
 // (inbound.Confirmed).
 type Publisher interface {
@@ -111,6 +127,7 @@ type Publisher interface {
 type Handler struct {
 	Log         *slog.Logger
 	Bots        Bots   // nil: every request is refused (no agents' own bots)
+	Owners      Owners // nil: no reply names an owner (each is foreign to the MCP server)
 	BridgeBotID string // the bridge bot's user id: never a recipient
 	BotMarker   string // agentbots.Marker: a bot whose description starts with it is never a recipient
 	PropsPrefix string // the bus's props prefix: the only props a DM carries
@@ -130,6 +147,8 @@ type rkey struct{ agent, dm string }
 
 type relay struct {
 	poster           Poster
+	bot              string // the agent's own bot's id the channel was opened with
+	pending          bool   // reserved by room, not posted yet
 	other, otherName string
 	since            int64 // ms: the poll reads from here on; it moves with what was carried
 	last, next       time.Time
@@ -232,11 +251,15 @@ func (h *Handler) relay(ctx context.Context, agent, to, body string,
 		return "", "", fmt.Errorf("the direct channel: %w", err)
 	}
 	k := rkey{agent, dm}
-	if err := h.room(k); err != nil {
+	reserved, err := h.room(k)
+	if err != nil {
 		return "", "", err
 	}
 	post, err = poster.Create(ctx, dm, body, "", props)
 	if err != nil {
+		if reserved {
+			h.release(k)
+		}
 		return "", "", fmt.Errorf("the post: %w", err)
 	}
 	createAt := h.now().Add(-clockSlack).UnixMilli()
@@ -247,7 +270,8 @@ func (h *Handler) relay(ctx context.Context, agent, to, body string,
 		// bridge's clock less a minute bounds the poll instead.
 		h.warn("time "+agent, "dmrelay: the DM's time was not read; polling from the bridge's clock", "error", err)
 	}
-	h.register(k, poster, u, post, createAt)
+	bot, _ := poster.Me(ctx)
+	h.register(k, poster, bot, u, post, createAt)
 	h.Log.Info("dmrelay: a DM was relayed", "agent", agent, "to", to, "post", post)
 	return post, dm, nil
 }
@@ -379,10 +403,18 @@ func (h *Handler) settle(k dkey, d *done, post, dm string, err error) {
 func (h *Handler) rate(agent string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.rates == nil || len(h.rates) > 1024 {
+	now := h.now()
+	if h.rates == nil {
 		h.rates = map[string][]time.Time{}
 	}
-	now := h.now()
+	if len(h.rates) > 1024 {
+		// only the agents whose window is over go: no other agent's count is lost
+		for a, ts := range h.rates {
+			if len(ts) == 0 || now.Sub(ts[len(ts)-1]) >= rateWindow {
+				delete(h.rates, a)
+			}
+		}
+	}
 	var kept []time.Time
 	for _, t := range h.rates[agent] {
 		if now.Sub(t) < rateWindow {
@@ -397,14 +429,16 @@ func (h *Handler) rate(agent string) error {
 	return nil
 }
 
-// room says whether one more channel may be polled for the agent; a channel
-// polled already always may.
-func (h *Handler) room(k rkey) error {
+// room takes a slot for the channel before anything is posted, within the
+// bounds; a channel polled already always may. reserved says a new slot was
+// taken (release gives it back when the post fails), so concurrent requests
+// of one agent cannot pass PerAgent or Total.
+func (h *Handler) room(k rkey) (reserved bool, err error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.expireLocked()
 	if _, ok := h.relays[k]; ok {
-		return nil
+		return false, nil
 	}
 	n := 0
 	for o := range h.relays {
@@ -414,15 +448,28 @@ func (h *Handler) room(k rkey) error {
 	}
 	switch {
 	case n >= PerAgent:
-		return errors.New("too many open DM channels of this agent")
+		return false, errors.New("too many open DM channels of this agent")
 	case len(h.relays) >= Total:
-		return errors.New("too many open DM channels")
+		return false, errors.New("too many open DM channels")
 	}
-	return nil
+	if h.relays == nil {
+		h.relays = map[rkey]*relay{}
+	}
+	h.relays[k] = &relay{pending: true, last: h.now(), seen: map[string]int64{}}
+	return true, nil
+}
+
+// release gives back a slot room reserved for a post that failed.
+func (h *Handler) release(k rkey) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if r := h.relays[k]; r != nil && r.pending {
+		delete(h.relays, k)
+	}
 }
 
 // register starts or renews the poll of the channel.
-func (h *Handler) register(k rkey, poster Poster, u mm.User, post string, createAt int64) {
+func (h *Handler) register(k rkey, poster Poster, bot string, u mm.User, post string, createAt int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.relays == nil {
@@ -430,11 +477,11 @@ func (h *Handler) register(k rkey, poster Poster, u mm.User, post string, create
 	}
 	now := h.now()
 	r := h.relays[k]
-	if r == nil {
+	if r == nil || r.pending {
 		r = &relay{since: createAt, seen: map[string]int64{}}
 		h.relays[k] = r
 	}
-	r.poster, r.other, r.otherName = poster, u.ID, u.Username
+	r.poster, r.bot, r.other, r.otherName = poster, bot, u.ID, u.Username
 	r.last, r.next = now, now
 	r.seen[post] = createAt
 }
@@ -454,4 +501,41 @@ func bounded(s string, max int) string {
 		return s
 	}
 	return string([]rune(s)[:max])
+}
+
+// forRE finds `for @<name>` in a bot description, lower case ("" without
+// one): the registrar's binding (ADR-003), as the MCP server's profile.owner
+// reads it.
+var forRE = regexp.MustCompile(`(?:^|·)\s*for @([^\s·,]+)`)
+
+// unboundRE marks a bot the registrar holds unbound to any person.
+var unboundRE = regexp.MustCompile(`(?:^|·)\s*unbound\s*(?:·|$)`)
+
+// CheckedOwner is a relayed bot's owner as the MCP server's own check would
+// take it on the Mattermost path (owners.decide), but stricter: the native
+// owner must be readable. "" when it is not, when the description says the
+// registrar holds the bot unbound, when `for @` names someone else, or when
+// the registrar wrote the description and names nobody.
+func CheckedOwner(description, native string, ok bool) string {
+	if !ok || native == "" {
+		return ""
+	}
+	native = strings.ToLower(native)
+	if unboundRE.MatchString(description) {
+		return ""
+	}
+	claimed := ""
+	if m := forRE.FindStringSubmatch(description); m != nil {
+		claimed = strings.ToLower(m[1])
+		if !usernameRE.MatchString(claimed) {
+			return ""
+		}
+	}
+	switch {
+	case claimed != "" && claimed != native:
+		return ""
+	case claimed == "" && strings.Contains(description, "via agent-registrar"):
+		return ""
+	}
+	return native
 }
