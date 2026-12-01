@@ -506,7 +506,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # again in #407's merge of cutover/plan-b: the old setting names refused (#169) on top.
 # #411 (PR 414): SKILL.md names what a post with files over NATS answers (files_attached,
 # files_refused; copy_pending, copy_error: do not post again).
-_MODEL_TEXT_SHA256 = "be7555a48a8bc70eeda5f126a0c012f34b2ce930df7ba2b90fcc3942b70ce933"
+# #460 (PR 465): SKILL.md names a DM without a bot (over NATS or through the bridge, an
+# offline recipient, a replayed DM to check), RT-6.47.
+_MODEL_TEXT_SHA256 = "4d8803e3e9b78aaeab2f495ea696f237b3430c19ba07f2984985f9bd5022eeff"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
