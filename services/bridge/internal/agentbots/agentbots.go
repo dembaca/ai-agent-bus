@@ -219,7 +219,7 @@ func (e *NotInChannel) Error() string { return "the agent's bot is not in " + e.
 // Bot returns a poster for name's own bot, joined to home, or nil: the
 // caller then posts with the bridge bot (RT-6.44).
 func (b *Bots) Bot(ctx context.Context, name, home string) mirror.Sink {
-	c, err := b.client(ctx, name, home, true)
+	c, err := b.client(ctx, name, home, joinChannel)
 	if err != nil {
 		return nil
 	}
@@ -233,12 +233,34 @@ func (b *Bots) Bot(ctx context.Context, name, home string) mirror.Sink {
 // to the bridge bot: a read in the agent's name has no other token, and joining
 // is the posting path's (Bot, mirror.Sink) alone (ADR-014 phase 5, RT-6.44).
 func (b *Bots) Client(ctx context.Context, name, channel string) (*mm.Client, error) {
-	return b.client(ctx, name, channel, false)
+	return b.client(ctx, name, channel, checkChannel)
 }
 
-// client is Bot and Client: join true joins the bot to channel and caches it;
-// false checks the membership and never joins.
-func (b *Bots) client(ctx context.Context, name, channel string, join bool) (*mm.Client, error) {
+// Own returns name's own bot with no channel step: neither joined nor checked
+// anywhere, for a DM it opens itself (the DM relay, #460). nil while it has
+// none; never the bridge bot.
+func (b *Bots) Own(ctx context.Context, name string) *mm.Client {
+	c, err := b.client(ctx, name, "", noChannel)
+	if err != nil {
+		return nil
+	}
+	return c
+}
+
+// step is what client does with the channel: join it (Bot), check the
+// membership and never join (Client), or nothing at all (Own).
+type step int
+
+const (
+	joinChannel step = iota
+	checkChannel
+	noChannel
+)
+
+// client is Bot, Client and Own, by the step: an empty channel is never taken
+// as "no step", so a caller's empty channel still fails the membership check.
+func (b *Bots) client(ctx context.Context, name, channel string, how step) (*mm.Client, error) {
+	join := how == joinChannel
 	if !b.CanHave(name) {
 		// before any lookup: Mattermost finds usernames regardless of case, so
 		// "Agent-A" must never reach the bot of "agent-a"
@@ -293,12 +315,12 @@ func (b *Bots) client(ctx context.Context, name, channel string, join bool) (*mm
 		e.agent, e.owner, e.client = a, owner, mm.New(b.URL, tok).As(a.ID)
 		b.announce(name, &a, owner)
 	}
-	if join {
+	if how == joinChannel {
 		if err := b.Admin.JoinChannels(ctx, e.agent, []string{channel}); err != nil {
 			return nil, b.fail(e, name, fmt.Errorf("join %s: %w", channel, err))
 		}
 		e.joined[channel] = true
-	} else {
+	} else if how == checkChannel {
 		member, err := b.Admin.MemberOf(ctx, e.agent, channel)
 		switch {
 		case err != nil:

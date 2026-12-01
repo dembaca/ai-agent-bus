@@ -28,6 +28,7 @@ import (
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/agentbots"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/commands"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/config"
+	"github.com/dembaca/ai-agent-bus/services/bridge/internal/dmrelay"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/files"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/history"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/inbound"
@@ -170,6 +171,27 @@ func run(log *slog.Logger) error {
 		}
 		handlers["file"] = fh.Piece
 		fileCopies = true
+		// The DM relay (#460, RT-6.47): a session without a Mattermost bot DMs an
+		// agent that reads no NATS DM lane through its OWN bridge-made bot, never
+		// the bridge bot; the recipient bot's replies come back on
+		// <bus>.relay.dm.<agent>.<user id>. Without the agents' own bots every
+		// relay is refused.
+		relay := &dmrelay.Handler{Log: log, BotMarker: agentbots.Marker, PropsPrefix: cfg.Prefix,
+			Publisher: inbound.Confirmed{NC: nc}, BusPrefix: cfg.BusPrefix}
+		if bots != nil {
+			relay.Bots = relayBots{bots}
+		}
+		if me, err := client.Me(ctx); err == nil {
+			relay.BridgeBotID = me
+		} else {
+			log.Warn("bridge: the bridge bot's id was not read; the DM relay cannot refuse it as a recipient", "error", err)
+		}
+		handlers["dm"] = relay.Piece
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			relay.Run(ctx)
+		}()
 		rq := &requests.Handler{Log: log, Prefix: cfg.ReqPrefix, Handlers: handlers}
 		h.requests = rq
 		wg.Add(1)

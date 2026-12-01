@@ -1,0 +1,183 @@
+package dmrelay
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
+)
+
+// Reply is one carried post on <bus>.relay.dm.<agent>.<recipient's user id>.
+type Reply struct {
+	V           int    `json:"v"`
+	MM          string `json:"mm"`
+	Root        string `json:"root"`
+	Text        string `json:"text"`
+	Files       int    `json:"files"`
+	At          int64  `json:"at"`
+	From        string `json:"from"`
+	Description string `json:"description"`
+	Cut         bool   `json:"cut,omitempty"`
+}
+
+// Run polls the relayed channels until ctx ends. One channel's failure is
+// logged (throttled) and retried at its next poll; it never stops the loop.
+func (h *Handler) Run(ctx context.Context) {
+	tick := h.Tick
+	if tick == 0 {
+		tick = time.Second
+	}
+	t := time.NewTicker(tick)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			h.Poll(ctx)
+		}
+	}
+}
+
+// interval is how long after a poll the next one is due: FastEvery in the
+// FastFor after the last relay, then SlowEvery.
+func interval(last, now time.Time) time.Duration {
+	if now.Sub(last) < FastFor {
+		return FastEvery
+	}
+	return SlowEvery
+}
+
+type due struct {
+	k rkey
+	r *relay
+}
+
+// Poll polls each channel that is due, once.
+func (h *Handler) Poll(ctx context.Context) {
+	now := h.now()
+	h.mu.Lock()
+	h.expireLocked()
+	var list []due
+	for k, r := range h.relays {
+		if now.Before(r.next) {
+			continue
+		}
+		r.next = now.Add(interval(r.last, now))
+		list = append(list, due{k, r})
+	}
+	h.mu.Unlock()
+	for _, d := range list {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := h.pollOne(ctx, d.k, d.r); err != nil && ctx.Err() == nil {
+			h.warn("poll "+d.k.agent+"/"+d.k.dm, "dmrelay: a DM channel's replies were not carried; retrying",
+				"agent", d.k.agent, "error", err)
+		}
+	}
+}
+
+// pollOne carries the recipient bot's new posts in one channel. The
+// recipient is read again before anything is carried, so its description is
+// today's; then the read's lower bound moves to the newest post carried, and
+// the seen ids below it are dropped.
+func (h *Handler) pollOne(ctx context.Context, k rkey, r *relay) error {
+	h.mu.Lock()
+	poster, other, name, since := r.poster, r.other, r.otherName, r.since
+	h.mu.Unlock()
+	posts, err := poster.PostsSince(ctx, k.dm, since)
+	if err != nil {
+		return err
+	}
+	var todo []mm.Post
+	for _, post := range posts {
+		if h.carries(r, post, other, since) {
+			todo = append(todo, post)
+		}
+	}
+	if len(todo) == 0 {
+		return nil
+	}
+	u, err := poster.UserByName(ctx, name)
+	if err != nil {
+		return fmt.Errorf("the recipient was not read again: %w", err)
+	}
+	if u.ID != other {
+		// the name now names another account: nothing of the old one is carried
+		// under the new one's description
+		return fmt.Errorf("@%s is another account now", name)
+	}
+	subject := h.BusPrefix + ".relay.dm." + k.agent + "." + other
+	desc := bounded(u.Description, MaxDescription)
+	newest := since
+	for _, post := range todo {
+		data, err := encode(post, name, desc)
+		if err != nil {
+			return err
+		}
+		if err := h.Publisher.Publish(subject, data); err != nil {
+			return err // not marked: the next poll carries it
+		}
+		h.mu.Lock()
+		r.seen[post.ID] = post.CreateAt
+		h.mu.Unlock()
+		newest = max(newest, post.CreateAt)
+		h.Log.Info("dmrelay: a reply was carried", "agent", k.agent, "post", post.ID, "subject", subject)
+	}
+	h.mu.Lock()
+	if newest > r.since {
+		// inclusive: a later post of the same millisecond is still read, and seen
+		// keeps the carried ones of it
+		r.since = newest
+		for id, at := range r.seen {
+			if at < newest {
+				delete(r.seen, id)
+			}
+		}
+	}
+	h.mu.Unlock()
+	return nil
+}
+
+// encode is one reply's JSON, without HTML escaping, its text cut to keep the
+// whole under MaxReply bytes (`cut` then).
+func encode(post mm.Post, name, desc string) ([]byte, error) {
+	rep := Reply{V: 1, MM: post.ID, Root: post.RootID, Text: post.Message, Files: post.FileCount,
+		At: post.CreateAt, From: name, Description: desc}
+	for {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(rep); err != nil {
+			return nil, err
+		}
+		if buf.Len() <= MaxReply || rep.Text == "" {
+			return bytes.TrimRight(buf.Bytes(), "\n"), nil
+		}
+		runes := []rune(rep.Text)
+		rep.Text, rep.Cut = string(runes[:len(runes)*3/4]), true
+	}
+}
+
+// carries says whether a post of the channel is the recipient bot's own new,
+// ordinary post: never the sender's bot's, a third author's, a deleted or
+// system post, a webhook's, or one carried before.
+func (h *Handler) carries(r *relay, post mm.Post, other string, since int64) bool {
+	if post.UserID != other || post.CreateAt < since || post.DeleteAt != 0 || post.Type != "" {
+		return false
+	}
+	if _, ok := post.Props["from_webhook"]; ok {
+		return false
+	}
+	if _, ok := post.Props["override_username"]; ok {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	_, seen := r.seen[post.ID]
+	return !seen
+}
