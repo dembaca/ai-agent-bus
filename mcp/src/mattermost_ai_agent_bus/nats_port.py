@@ -251,6 +251,7 @@ class BusLike(Protocol):
     def anchor_of(self, agent: str) -> str: ...
 
     def attestation_of(self, agent: str) -> Attestation | None: ...
+    def attestation_known(self, agent: str) -> bool: ...
     def records_on(self) -> bool: ...
 
     def presence_of(self, agent: str) -> str: ...
@@ -1671,7 +1672,14 @@ class NatsPort:
     async def _agent_bot(self, user_id: str, home: str, senders: AbstractSet[str]) -> bool:
         """Whether `user_id` is the bot account `<bot prefix><sender>` of one of these NATS
         senders: only bot accounts count (bots_named leaves people out), so a person who took
-        such a name is never one. A failed read counts as none (kept)."""
+        such a name is never one. A failed read counts as none (kept). RT-6.44: with agent
+        bots on, the mirror posts this session's own post under the session's own bot, so
+        that bot is the copy's author for this session's own NATS name (#429 point 5)."""
+        bus = self._live()
+        if bus is not None and user_id and senders and bus.name in senders:
+            mine = identity.key_now(self)
+            if mine and user_id == mine:
+                return True  # the session's own bot: the own post's copy (RT-6.44)
         prefix = self._bot_prefix(home)
         if not prefix or not user_id or not senders:
             return False
@@ -1713,7 +1721,7 @@ class NatsPort:
         bridge = await self._bridge()
         if bridge and user_id == bridge:
             return True
-        sender = self._sender_of(home, seq) if self._bot_prefix(home) else None
+        sender = self._sender_of(home, seq)
         if sender is not None:
             return await self._agent_bot(user_id, home, {sender})
         bus = self._live()
@@ -1967,6 +1975,11 @@ class NatsPort:
                    file_ids: Sequence[str] = ()) -> Post:
         cid = await self._home_or(channel_id)
         name = await self.nats_name(cid)
+        if channel_id is None and root_id and (got := parse_post_id(root_id)) is not None \
+                and got[0] in (self._ids or {}) and got[0] != name:
+            # #429 point 7: a reply belongs to the thread's own channel, a guest or the lobby,
+            # not to the home the caller left out — the tool says so, and 0.105.0 did it.
+            name, cid = got[0], (self._ids or {})[got[0]]
         if cid in self._closed_ids:
             raise NatsPortError("this channel runs over NATS (plan B piece 12), but the channel record of "
                                 "the login service holds no id for it: not reachable, nothing sent")
@@ -3765,6 +3778,35 @@ class NatsPort:
             # service writes none; it never comes back by an expiry (ADR-016).
             return ""
         return self._bus.owner_of(user_id)
+
+    async def owner_reason(self, user_id: str) -> str:
+        """Why no owner was read for `user_id` now (#429 point 3), for the event's
+        `owner_reason`: `record expired`, `no record`, or `no bot link without a bot`.
+        Display only: `agent_owner` alone decides, and it stays fail-closed."""
+        if is_person(user_id):
+            return "no agent"
+        bus = self._live()
+        if bus is None:
+            return "the bus is not readable now"
+        name = user_id
+        if not is_nats_user(user_id):
+            bots, known = self._known2({user_id})
+            if known and user_id in bots:
+                name = bots[user_id][0]  # a bridge bot: judged as its name
+            elif known:
+                return "no agent"
+            else:
+                # an agent's own bot (the mirror posts under it, RT-6.44): its link is the
+                # bot's status, which only a session with a bot can read
+                name = await self._linked_name(user_id)
+                if not name:
+                    if not any(bus.bot_of(n) == user_id for n in bus.presence_snapshot()):
+                        return "no bot link"
+                    return ("no bot link without a bot" if identity.bot_less(self)
+                            else "no bot link now")
+        if bus.attestation_of(name) is not None:
+            return ""  # a fresh record: foreign for another reason, never 'unknown'
+        return "record expired" if bus.attestation_known(name) else "no record"
 
     def _circle(self, agent: str) -> AttestedCircle | None:
         """The agent's circle by anchors: its fresh attestation, when the owner anchor in it is

@@ -2542,6 +2542,11 @@ class NatsBus:
             return None
         return seen[2]
 
+    def attestation_known(self, agent: str) -> bool:
+        """Whether an attestation of the agent was seen in this process at all, fresh or not
+        (#429 point 3: tells `record expired` from `no record` in the event's owner label)."""
+        return self._attest.get(agent) is not None
+
     def home_of(self, agent: str) -> str | None:
         """The home the agent's attestation states (RT-6.41, #255): a channel token, '' when the
         record states no home (a hello that named none), None when the record states none at all

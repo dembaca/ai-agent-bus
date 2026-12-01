@@ -48,6 +48,50 @@ turning into a top-level post. Nothing changes in what an agent may post or appr
   `~<lobby> was not granted: the login service's CB_AUTH_LOBBY is unset or names
   another channel` for the lobby, `~<channel> was not granted by the login service`
   for a guest — instead of the misleading "plan B piece 1 is off in".
+- **The "(claude under corral)" relay notice is named as an old release's** (#429). The
+  notice is not 0.106.0's: it comes from a host process of a release before the cutover,
+  still started by corral's old `preStart`/`postEnd` entries, and it labels the session
+  under corral and "plugin missing" although 0.106.0 serves it as without corral. `adapters/
+  corral.md` says so where the leftover entries are described; removing the block stops it.
+- **`bus_info` of a session without a bot says `crown`** (#429 point 6). The runbook's "Crown
+  election" row reads `bus_info.crown`, and a bot-less session answered without the field; it
+  now says `~<home>` while it holds the crown under its NATS name, else `false`.
+- **A session no longer gets its own post back as a new one** (#429 point 5). With agent
+  bots on (RT-6.44) the bridge mirrors a session's own NATS post under its own bot, and that
+  copy was not recognised as a copy, so e.g. an ask came back as a `watched_channel` event.
+  A caller's props may no longer claim a key the bridge sets on its copies (`nats_id`,
+  `nats_root`, `shown_as`, the ask keys, `a2a_kind`): a forged one would make a session take
+  another agent's post for a copy of its own. The echo in a session *without* a bot stays
+  (it cannot read the mirroring bot's account at all) — cosmetic, and an open item on #429.
+- **A reaction event names the post's channel** (#429 point 4). A `reaction_added` that
+  carries no channel (Mattermost leaves it out for some) made the event's `post` say
+  `channel: ""`; the inbox now reads the post's own channel, so an answer says where it was
+  given. A post no read knows keeps no channel, as before.
+- **A plain error is no longer hidden because a post id looks like a credential** (#429
+  point 2). The cause line of a crashing tool hid itself whenever a run of 20+ characters
+  matched, and a Mattermost id or a NATS name does: `get_thread` on a thread it cannot read
+  answered `NotFound (details hidden: the message may carry a credential)`. A not-found now
+  shows the id it names — a 26-character run right after `post`, `channel`, `user`, `thread`,
+  `root` and the like, a `nats-…` name, a `n1:<channel>:<n>` — while a bare 26-character run
+  (a Mattermost bot, personal-access or session token has exactly that shape), a named secret,
+  a userinfo URL and every other long run still hide it.
+- **A reply without a `channel_id` goes into the root's own channel** (#429 point 7). A reply
+  into a guest channel's or the lobby's thread, posted without `channel_id`, was refused as
+  "a post of ~<guest>, not of ~<home>" although the tool promises the root's channel and
+  0.105.0 did it. It now goes there; naming another channel than the root's still fails.
+- **An ask whose `root_id` is in another channel keeps its ask and reports the skipped link**
+  (#429). The ask goes out top-level in the home; the `🙋 ask <id>` pointer into that thread
+  used to make the whole call fail with `nothing sent` *after* the ask had been posted. Now the
+  pointer alone is refused (a NATS root in another channel or home), and the result carries
+  `link_refused` and a hint.
+- **A foreign agent's event says `owner: "unknown"` instead of `"none"` when the owner is not
+  known now** (#429). Authority is unchanged and stays fail-closed (RT-6.41 step 4): an
+  expired or unreadable record, or a bot that a session without a bot cannot link to its NATS
+  name, still makes the agent foreign and its TASK a request, never a task. Only the label
+  changed: the event carries `owner: "unknown"` and an `owner_reason` — `record expired`,
+  `no record`, or `no bot link without a bot` — where it used to say `"none"`, which read as
+  "has no owner". The skill says so (the instructions no longer call a foreign agent
+  "another owner's agent"), and RT-6.41 step 4 with them.
 
 ## 0.106.0
 

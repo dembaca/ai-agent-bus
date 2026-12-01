@@ -296,18 +296,29 @@ def system_key() -> str:
 USER_PROPS_MAX = 2000  # serialised characters
 
 
+# The keys the bridge sets on its copies (`services/bridge/internal/mirror`): a caller may not
+# claim one. A forged `<prefix>nats_id` would make a session take another agent's post for a copy
+# of its own and drop it, or re-root a person's reply onto its ask (#441's Fable read).
+BRIDGE_KEYS = frozenset({"nats_id", "nats_root", "shown_as", "ask_card", "ask_answers", "ask_to",
+                         "a2a_kind"})
+
+
 def user_props(raw: object) -> tuple[dict[str, Any], str]:
     """The caller's props and "", or {} and why they are refused: not an
-    object, a key without the prefix (or the bus's own `<prefix>system`), or too long."""
+    object, a key without the prefix, the bus's own `<prefix>system` or a key the bridge
+    sets on its copies (`BRIDGE_KEYS`), or too long."""
     if raw is None or raw == {}:
         return {}, ""
     if not isinstance(raw, Mapping):
         return {}, "props must be an object"
     prefix, system = user_prefix(), system_key()
-    bad = sorted(str(k) for k in raw if not str(k).startswith(prefix) or k == system)
+    bad = sorted(str(k) for k in raw
+                 if not str(k).startswith(prefix) or k == system
+                 or str(k)[len(prefix):] in BRIDGE_KEYS)
     if bad:
         return {}, (f"props: only keys starting with {prefix} are allowed, and {system} "
-                    f"is the bus's own (refused: {', '.join(bad)})")
+                    f"is the bus's own; so are the keys the bridge sets on copies "
+                    f"({', '.join(sorted(BRIDGE_KEYS))}) (refused: {', '.join(bad)})")
     try:
         size = len(json.dumps(raw, ensure_ascii=False))
     except (TypeError, ValueError):

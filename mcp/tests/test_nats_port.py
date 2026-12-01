@@ -126,6 +126,10 @@ class FakeNats:
         att = self.attestations.get(agent)
         return att if att is not None and att.exp > self.server_now else None
 
+    def attestation_known(self, agent: str) -> bool:
+        """As NatsBus.attestation_known: one was seen, fresh or not (#429 point 3)."""
+        return agent in self.attestations
+
     def records_on(self) -> bool:
         """As NatsBus.records_on: once any record was seen, never off again (expired or not)."""
         self.records_seen = getattr(self, "records_seen", False) or bool(self.attestations)
@@ -618,14 +622,16 @@ async def test_sending_a_reply_needs_a_nats_post_of_the_same_channel() -> None:
     await arrive(port, "other", ALICE, 11, Message("post", "elsewhere"))
     reply = await port.post("ok", root_id="n1:home:10")
     assert reply.root_id == "n1:home:10" and fake.sent[-1][3] == 10
-    with pytest.raises(NatsPortError, match="nothing sent"):
-        await port.post("no", root_id="n1:other:11")  # a NATS post of another channel
+    # #429 point 7: without a channel_id the reply goes to the root's own channel (a guest
+    # here), not into the home; naming another channel than the root's is still refused.
+    guest = await port.post("there", root_id="n1:other:11")
+    assert guest.root_id == "n1:other:11" and fake.sent[-1][3] == 11
     with pytest.raises(NatsPortError, match="nothing sent"):
         await port.post("no", channel_id=OTHER, root_id="n1:home:10")
-    assert len(fake.sent) == 1 and inner.posted == []
+    assert len(fake.sent) == 2 and inner.posted == []
     # a Mattermost root (a person's thread) is no NATS reply: it goes to Mattermost
     await port.post("to a person", root_id=WORK)
-    assert len(fake.sent) == 1 and inner.posted[-1]["message"] == "to a person"
+    assert len(fake.sent) == 2 and inner.posted[-1]["message"] == "to a person"
     inner.posted.clear()
     # a NATS root in a channel that is not a NATS home is no reply there
     plain, pinner, _ = make()
@@ -1573,6 +1579,19 @@ async def test_the_bridges_copies_are_dropped_from_the_reads_of_the_nats_home() 
     assert await port.mirrored(next(p for p in await inner.channel_posts(WORK) if p.id == "c" * 26))
     # a Mattermost root's thread is Mattermost's, copies and all
     assert [p.message for p in (await port.thread("c" * 26)).posts] == ["**agent-alice**\ncopy"]
+
+
+async def test_the_sessions_own_post_comes_back_under_its_own_bot_as_a_copy() -> None:
+    """#429 point 5: with agent bots on (RT-6.44) the mirror posts this session's own post
+    under its own bot, not the bridge bot: that copy is still a copy and no event."""
+    port, inner = bridged()
+    sent = await port.post("mine")
+    home = sent.id.split(":")[1]
+    inner.arrive({"id": "c" * 26, "user_id": BOT, "message": "mine",
+                  "props": {"x_nats_id": sent.id}})
+    copy = next(p for p in await inner.channel_posts(WORK) if p.id == "c" * 26)
+    assert copy.user_id == BOT and await port.mirrored(copy)
+    assert home == "home"
 
 
 async def test_without_a_bridge_bot_nothing_is_dropped() -> None:
