@@ -2320,10 +2320,18 @@ class NatsPort:
         (#470): with piece 7 on in more than one of the session's channels, the one the session
         saw the post in, else the one whose bridge read finds its thread; `name` (the home) when
         only one channel can take it, or the session saw the post in a channel that does not
-        (the old path decides); None when no read finds it: the bridge would drop the reply."""
+        (the old path decides); None when no read finds it: the bridge would drop the reply.
+
+        Unchanged as before #470: a session with a bot whose home runs no piece 7 keeps its
+        Mattermost path (Mattermost puts the reply into the root's thread), and the session's own
+        open ask, which is in the home also after a restart, needs no lookup."""
         replying = [ch for ch in self._channels() if ch in (self._ids or {}) and self._piece7(ch)]
         if len(replying) < 2:
             return name
+        if not self._piece7(name) and not identity.bot_less(self):
+            return name  # the Mattermost path, as before
+        if self._own_ask(post_id):
+            return name  # the reminder, the resolve note and the ask's link after a restart
         seen = self._mm_where.get(post_id, self._mm_post_channel.get(post_id))
         if seen is not None:
             return seen if seen in replying else name

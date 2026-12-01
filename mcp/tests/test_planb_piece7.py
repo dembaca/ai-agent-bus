@@ -427,3 +427,32 @@ async def test_on_a_reply_to_a_persons_post_no_read_finds_is_refused(monkeypatch
     solo, _, solo_fake = _world(monkeypatch)
     await solo.post("on it", root_id=GUEST_POST)
     assert [m[1] for m in _sent(solo_fake, "post_mm")] == ["home"]
+
+
+async def test_on_a_reply_to_the_sessions_own_ask_after_a_restart_goes_home(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """#471 review finding 2: the session's own open ask is in the home also after a restart
+    (the reminder, the resolve note, the ask's link): no lookup, no refusal, the home."""
+    port, inner, fake = _guest(monkeypatch)
+    own = "a" * 26
+
+    class _Ask:
+        mm = own
+
+    monkeypatch.setattr(port, "_asks", lambda: [_Ask()])
+    await port.post("reminder", root_id=own)
+    assert [(m[1], m[3]) for m in _sent(fake, "post_mm")] == [("home", own)]
+    assert inner.mm_calls == []
+
+
+async def test_on_a_session_with_a_bot_and_no_piece_7_in_its_home_keeps_its_mattermost_path(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """#471 review finding 1: with piece 7 off in the home but on in two other channels, a
+    session with a bot replies to a never-seen person's post on Mattermost as before (Mattermost
+    puts it into the root's thread), never refused and never over NATS."""
+    port, inner, fake = _world(monkeypatch, homes=("home", "guest", "lobby"))
+    port._ids = {"home": WORK, "guest": GUEST_ID, "lobby": "l" * 26}
+    monkeypatch.setattr(port, "_piece7", lambda ch: ch != "home")
+    await port.post("on it", root_id=GUEST_POST)
+    assert _sent(fake, "post_mm") == []
+    assert inner.mm_calls, "the reply took the Mattermost path"
