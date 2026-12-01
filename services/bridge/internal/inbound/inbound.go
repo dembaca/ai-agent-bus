@@ -341,6 +341,14 @@ func (b *Bridge) pieces(home string) []int {
 	return on
 }
 
+// filesOn says whether a post of the home may carry its files' ids instead of
+// their count (RT-6.42 step 2, RT-6.33 step 5): only while the signal names
+// piece 8 for the home, so an older host, whose strict decoder knows only the
+// count, never reads a list.
+func (b *Bridge) filesOn(home string) bool {
+	return b.FileCopies && b.Switches != nil && b.Switches.On(8, home)
+}
+
 // liveSlack is how far behind Mattermost's clock a connected home's watermark
 // moves without a carried event: what the socket handed out but the bridge
 // has not taken yet stays after it.
@@ -496,12 +504,16 @@ type post struct {
 	id, user, root, kind, text string
 	props                      map[string]any
 	files                      int
+	// fileIDs are the files' Mattermost ids, from a live frame only (the
+	// catch-up's read keeps their count, RT-6.42 step 2).
+	fileIDs                    []string
 	createAt, editAt, deleteAt int64
 }
 
 func fromLive(p *mmws.Posted) post {
 	return post{id: p.PostID, user: p.UserID, root: p.RootID, kind: p.Type, text: p.Message,
-		props: p.Props, files: p.FileCount, createAt: p.CreateAt, editAt: p.EditAt, deleteAt: p.DeleteAt}
+		props: p.Props, files: p.FileCount, fileIDs: p.FileIDs,
+		createAt: p.CreateAt, editAt: p.EditAt, deleteAt: p.DeleteAt}
 }
 
 func fromREST(p mm.Post) post {
@@ -565,6 +577,10 @@ func (b *Bridge) post(ctx context.Context, h *home, p post, caught bool, lower i
 		return nil
 	}
 	body := PostBody{Text: p.text, Name: u.Username, MM: p.id, MMRoot: p.root, Files: p.files}
+	if len(p.fileIDs) > 0 && b.filesOn(h.name) {
+		// the files themselves, while the home's piece 8 lets a host read them
+		body.Files = p.fileIDs
+	}
 	if p.root != "" {
 		seq, ok, err := b.Store.Seq(ctx, h.name, p.root)
 		if err != nil {

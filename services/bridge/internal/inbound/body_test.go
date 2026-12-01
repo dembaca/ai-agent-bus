@@ -2,6 +2,7 @@ package inbound
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -26,6 +27,78 @@ func TestALongTextIsCutToFitAndMarked(t *testing.T) {
 		if len(raw) > MaxBody || !body.Cut || utf8.RuneCountInString(body.Text) > MaxText || body.Text == "" {
 			t.Fatalf("%d bytes, cut %v, %d runes", len(raw), body.Cut, utf8.RuneCountInString(body.Text))
 		}
+	}
+}
+
+// RT-6.42 step 2, RT-6.33 step 5, plan B piece 8: a body's `files` are the
+// files' Mattermost ids, at most MaxFiles of them and only ids; a count keeps
+// the shape an older host reads.
+func TestAPostsFilesAreTheIDsAndAreBounded(t *testing.T) {
+	ids := make([]string, MaxFiles+2)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("%026d", i+1)
+	}
+	type wire struct {
+		Files json.RawMessage `json:"files"`
+	}
+	decode := func(raw []byte) wire {
+		t.Helper()
+		var w wire
+		if err := json.Unmarshal(raw, &w); err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	raw, err := EncodePost(PostBody{Text: "see", Name: "alice", MM: ids[0], Files: ids})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	if err := json.Unmarshal(decode(raw).Files, &got); err != nil || len(got) != MaxFiles {
+		t.Fatalf("%v %v", got, err)
+	}
+	// a value that is no Mattermost id is left out, and a repeated one named once
+	raw, err = EncodePost(PostBody{Text: "see", Name: "alice", MM: ids[0],
+		Files: []string{ids[0], "short", strings.Repeat("A", 26), ids[1], ids[0]}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(decode(raw).Files, &got); err != nil || len(got) != 2 || got[1] != ids[1] {
+		t.Fatalf("%v %v", got, err)
+	}
+	raw, err = EncodePost(PostBody{Text: "see", Name: "alice", MM: ids[0], Files: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := json.Unmarshal(decode(raw).Files, &count); err != nil || count != 2 {
+		t.Fatalf("%d %v", count, err)
+	}
+}
+
+// RT-6.42 step 2: a text cut to fit keeps a long list of ids, and the body fits
+// the stream's 64 KiB.
+func TestALongTextIsCutWithTheFileIDs(t *testing.T) {
+	ids := make([]string, MaxFiles)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("%026d", i+1)
+	}
+	raw, err := EncodePost(PostBody{Text: strings.Repeat("x", 20000), Name: "alice",
+		MM: ids[0], Files: ids})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body struct {
+		Text  string   `json:"text"`
+		Files []string `json:"files"`
+		Cut   bool     `json:"cut"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) > MaxBody || !body.Cut || len(body.Files) != MaxFiles || body.Text == "" {
+		t.Fatalf("%d bytes, cut %v, %d files, %d runes", len(raw), body.Cut, len(body.Files),
+			utf8.RuneCountInString(body.Text))
 	}
 }
 

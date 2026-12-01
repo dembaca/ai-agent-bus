@@ -275,7 +275,7 @@ The three bodies, format v1:
 ```json
 {"v": 1, "kind": "post", "text": "go ahead", "name": "dembaca",
  "mm": "q1w2e3r4t5y6u7i8o9p0a1s2d3", "mm_root": "z9x8c7v6b5n4m3l2k1j0h9g8f7",
- "root": 4711, "files": 0}
+ "root": 4711, "files": ["f1l3i2d3q4w5e6r7t8y9u0i1o2"]}
 {"v": 1, "kind": "reaction", "emoji": "+1", "name": "dembaca",
  "mm": "q1w2e3r4t5y6u7i8o9p0a1s2d3", "ref": 4712}
 {"v": 1, "kind": "unreaction", "emoji": "+1", "name": "dembaca",
@@ -291,13 +291,14 @@ The three bodies, format v1:
 | `text` | post | The post's text, may be empty |
 | `mm_root` | post | The Mattermost id of the thread's root, only in a thread |
 | `root` | post | The root's stream sequence, when the root is on NATS |
-| `files` | post | How many files the post holds; they stay on Mattermost |
+| `files` | post | The files the post carries: their count, or, while plan B piece 8 is on for the home (the bridge's signal names the piece) and its file handler is wired, their Mattermost ids — a list of at most 10, each 26 characters of `[a-z0-9]`, none twice. The files stay on Mattermost; a session fetches one by id over its file request (RT-6.23). With the piece off the count is what a host before the list reads |
 | `cut` | post | `true` when the text was cut: at 16 000 characters, and further until the body fits the stream's 64 KiB |
 | `emoji` | reaction, unreaction | The emoji's name |
 | `ref` | reaction, unreaction | The reacted post's stream sequence, when it is on NATS (an ask on Mattermost has none; one over NATS, plan B piece 6, has) |
 
 There is no `props`: a decoder refuses a `<bus>.hu` body that carries one, an
-unknown or duplicate key, an unknown kind or a malformed id. Edits and deletes are not
+unknown or duplicate key, an unknown kind or a malformed id, and a `files` list over
+10, an entry that is no file id, or one named twice. Edits and deletes are not
 carried.
 
 ## Over NATS: an agent's reply or reaction to a person's post

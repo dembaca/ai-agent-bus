@@ -3,6 +3,23 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+### Added
+
+- **A person's attached file reaches a session without a Mattermost bot** (#430, plan B
+  gate 3; RT-6.42 step 2, RT-6.23 step 2). While plan B piece 8 is on for a home and the
+  bridge's file handler is wired, the bridge's people's post on `<bus>.hu` names the
+  Mattermost ids of the files the post carries (at most 10, each a Mattermost id) instead
+  of their count. The session keeps them with the post's channel, so `get_file` takes the
+  existing file request over the bridge: the bridge reads the file with that session's own
+  bot, and the answer's author and account record stay the trust judgement
+  (`NatsPort._file_author`). With the piece off the body keeps its count, byte for byte,
+  so a host whose strict decoder knows only the count reads it as before. Files of a DM
+  and an id no seen post named are refused as they were. The `get` op, the bridge's
+  `internal/files` and the NATS rights are unchanged. The history read (plan B piece 5)
+  still carries only `file_count`.
+
 ## 0.106.0
 
 Needs: every channel on nats with every piece on, bridge and login service on this release, new names set.

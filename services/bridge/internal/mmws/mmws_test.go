@@ -306,10 +306,11 @@ func TestEventsTyped(t *testing.T) {
 		Type:      "custom_card",
 		Props:     map[string]any{"fromusername": "dembaca"},
 		FileCount: 2,
+		FileIDs:   []string{"file1", "file2"},
 		CreateAt:  1000, UpdateAt: 1000, EditAt: 0, DeleteAt: 0,
 		Message: "go ahead",
 	}
-	// Props and FileCount hold maps: a DeepEqual, not a plain compare.
+	// Props and FileIDs hold slices or maps: a DeepEqual, not a plain compare.
 	if !reflect.DeepEqual(*post, wantPost) {
 		t.Errorf("got post %+v, want %+v", *post, wantPost)
 	}

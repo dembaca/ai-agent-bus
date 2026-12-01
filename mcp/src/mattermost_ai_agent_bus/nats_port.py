@@ -2839,7 +2839,7 @@ class NatsPort:
             self._judge(("post", m.mm), ev.anchor)
             self._people_at[ch] = max(self._people_at.get(ch, 0), ms)
             post = self.inner.with_links(self._person_post(ev, cid))
-            if m.files:
+            if m.files or m.file_count:
                 post = await self._with_files(post)
             if parse_post_id(post.root_id) and self._piece6(ch):
                 # Plan B piece 6 (RT-6.11): a reply in the thread of an agent's NATS post (an ask's)
@@ -2962,9 +2962,10 @@ class NatsPort:
         return out
 
     async def _with_files(self, post: Post) -> Post:
-        """A person's files stay on Mattermost (point 18): read by the post's Mattermost id,
-        so get_file fetches them; without them on a failed read (logged). With piece 5 on for
-        the post's channel, no Mattermost read: the count in the raw post stays."""
+        """A person's files stay on Mattermost (point 18) unless the body names their ids
+        (plan B piece 8): read by the post's Mattermost id, so get_file fetches them; without
+        them on a failed read (logged). With piece 5 on for the post's channel, no Mattermost
+        read: the ids the body named stay, else the count in the raw post."""
         channel = self._mm_post_channel.get(post.id)
         if channel is not None and self._piece5(channel):
             return post
@@ -2979,7 +2980,9 @@ class NatsPort:
     def _person_post(self, ev: natsbus.PersonEvent, channel_id: str) -> Post:
         """A person's post as a read gives it: its Mattermost id, its root (the NATS post
         `root` names when it is in the memory, else `mm_root`), author person_id(anchor),
-        no props (the body has none), the server's time."""
+        no props (the body has none), the server's time, and the files the body names by
+        their Mattermost ids (plan B piece 8, RT-6.42 step 2), kept with their channel so
+        get_file takes the bridge."""
         m, ch = ev.message, ev.where
         root = ""
         if m.root is not None and self._on_nats(ch, m.root):
@@ -2989,13 +2992,20 @@ class NatsPort:
         raw: dict[str, Any] = {"id": m.mm, "channel_id": channel_id, "root_id": root,
                                "user_id": person_id(ev.anchor), "create_at": int(ev.time * 1000),
                                "message": m.text, "props": {}}
-        if m.files:
-            raw["file_count"] = m.files  # the files stay on Mattermost
+        ids = tuple(FileInfo(id=i) for i in m.files)
+        if ids:
+            raw["file_count"] = len(ids)  # the files stay on Mattermost, by their ids
+            # with_links rebuilds the post from raw (client.files_of reads file_ids)
+            raw["file_ids"] = list(m.files)
+            files.saw(ids, channel_id)  # RT-6.23: the channel get_file reads them in
+        elif m.file_count:
+            raw["file_count"] = m.file_count  # an older bridge names only the count
         if m.cut:
             raw["cut"] = True
         return Post(id=m.mm, channel_id=channel_id, root_id=root, user_id=raw["user_id"],
                     create_at=raw["create_at"], message=m.text, kind=a2a.kind_of(raw),
-                    pr=a2a.pr_of(raw), branch=a2a.branch_of(raw), raw=MappingProxyType(raw))
+                    pr=a2a.pr_of(raw), branch=a2a.branch_of(raw), files=ids,
+                    raw=MappingProxyType(raw))
 
     async def trusted_humans(self) -> dict[str, str]:
         """The adapter's, and a person over NATS by each anchor of this session's own fresh

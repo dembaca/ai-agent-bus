@@ -322,7 +322,8 @@ func now() int64 { return time.Now().UnixMilli() }
 
 func alicePost(id string, at int64) *mmws.Posted {
 	return &mmws.Posted{PostID: id, UserID: aliceID, ChannelID: cid, Message: "go ahead",
-		CreateAt: at, UpdateAt: at, Props: map[string]any{"x_task": "t1", "from_bot": "true"}, FileCount: 2}
+		CreateAt: at, UpdateAt: at, Props: map[string]any{"x_task": "t1", "from_bot": "true"},
+		FileCount: 2, FileIDs: []string{pid(8), pid(9)}}
 }
 
 // RT-6.42 steps 2 to 5: a person's post goes out once, on the home's subject
@@ -350,6 +351,32 @@ func TestAPersonsPostGoesOutOnceUnderTheAnchor(t *testing.T) {
 	}
 	r.send(p) // the same post again (a live event and the catch-up's read)
 	r.none(t)
+}
+
+// RT-6.42 step 2, RT-6.33 step 5, plan B piece 8: a person's post names its
+// files' Mattermost ids while the piece is on for the home and its file handler
+// is wired (as the signal names it); otherwise only the count, so an older
+// host's strict decoder never meets a list.
+func TestAPersonsFileIDsGoOutOnlyWhilePiece8IsOn(t *testing.T) {
+	for _, tc := range []struct {
+		on, handler bool
+		want        any
+	}{
+		{true, true, []any{pid(8), pid(9)}},
+		{true, false, 2.0},
+		{false, true, 2.0},
+		{false, false, 2.0},
+	} {
+		r := newRigWith(t, nil, func(b *Bridge) {
+			b.Switches, b.FileCopies = allOn{8: tc.on}, tc.handler
+		})
+		r.connect(1)
+		r.send(alicePost(pid(1), now()))
+		_, body := r.next(t)
+		if got := fmt.Sprint(body["files"]); got != fmt.Sprint(tc.want) {
+			t.Fatalf("piece 8 %v, handler %v: files %v, want %v", tc.on, tc.handler, got, tc.want)
+		}
+	}
 }
 
 func equal(a, b map[string]any) bool {

@@ -208,6 +208,31 @@ def _bot_less_chat(cls: type) -> FakeChat:
 
 
 @pytest.mark.asyncio
+async def test_a_bot_less_session_reads_a_file_a_persons_post_named(monkeypatch):
+    """RT-6.23 step 2, plan B gate 3: a file id a person's post named, in a channel whose
+    piece 8 is on, is served over the bridge: no Mattermost call at all."""
+    from mattermost_ai_agent_bus import nobot
+
+    class _Serving(FakeChat):
+        async def file_info(self, file_id: str) -> FileInfo:
+            raise AssertionError("no Mattermost call without a bot")
+
+        async def fetch_file(self, file_id: str):
+            return files.Fetched({"id": file_id, "name": "plan.txt", "from_trusted_human": True})
+
+    fid = "q" * 26
+    files._seen.pop(fid, None)
+    files.saw([FileInfo(id=fid)], "c1")  # what a person's post over NATS harvested
+    try:
+        out = await _get(monkeypatch, _bot_less_chat(_Serving), fid)
+    finally:
+        nobot.reset()
+        files._seen.pop(fid, None)
+    meta = json.loads(out[0])
+    assert meta["name"] == "plan.txt" and meta["from_trusted_human"] is True
+
+
+@pytest.mark.asyncio
 async def test_a_bot_less_session_refuses_a_seen_file_nats_does_not_serve(monkeypatch):
     """RT-6.23 error handling, plan B gate 3: a seen file whose channel does not serve files
     over NATS (piece 8 off, or a DM) is refused without a bot, no Mattermost call."""
