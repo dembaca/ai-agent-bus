@@ -25,7 +25,7 @@ docker compose ps    # wait until mattermost, keycloak and nats are healthy
 `secrets/` and `nats/nats.conf` are generated and gitignored.
 
 Ports on the host: Mattermost `8065`, Keycloak `8081` (realm `bus`), NATS `4222`
-and its monitor `8222`, the login service `8080`, the bridge `8095` (commands
+and its monitor `8222`, the login service `8090` (`CB_DEV_AUTHD_PORT`), the bridge `8095` (commands
 `8096`), the console `8747`.
 
 ## What the stack runs

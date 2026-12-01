@@ -33,7 +33,9 @@ services:
 
   mattermost:
     # TODO(first run): pin the Team Edition tag the stack is tested with.
-    image: mattermost/mattermost-team-edition:10
+    image: mattermost/mattermost-team-edition:12.1.1
+    # Team Edition ships amd64 only: on an arm64 Mac Docker Desktop emulates it.
+    platform: linux/amd64
     restart: unless-stopped
     depends_on:
       mm-db:
@@ -54,7 +56,8 @@ services:
     volumes:
       - mm-data:/mattermost/data
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:8065/api/v4/system/ping >/dev/null"]
+      # The image has no shell and no curl: mmctl over the local socket.
+      test: ["CMD", "mmctl", "--local", "system", "status"]
       interval: 10s
       timeout: 5s
       retries: 30
@@ -68,7 +71,11 @@ services:
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:?run ./seed.sh first}
-      KC_HOSTNAME_STRICT: "false"
+      # One issuer for every caller (README, open item 7): tokens always say
+      # http://localhost:8081/realms/bus, the address the hosts' device login uses,
+      # while services in the network fetch keys over keycloak:8080.
+      KC_HOSTNAME: "http://localhost:8081"
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
       KC_HTTP_ENABLED: "true"
     volumes:
       # alice and mallory, the bus's clients (agent-bus, agent-bus-short) and the
@@ -93,11 +100,30 @@ services:
       - "8222:8222"
 
   # --- The bus's own services ----------------------------------------------
+  # The network namespace the login service and the console share: they accept
+  # plain http only on a loopback host, so this proxy puts Mattermost on
+  # localhost:8065 and Keycloak on localhost:8081 for them (loopback.Caddyfile).
+  # Their host ports are published here, since they have no network of their own.
+  loopback:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    command: ["caddy", "run", "--adapter", "caddyfile", "--config", "/etc/caddy/Caddyfile"]
+    volumes:
+      - ./loopback.Caddyfile:/etc/caddy/Caddyfile:ro
+    ports:
+      # 8080 on the host is often taken (a local nginx, another dev server).
+      - "${CB_DEV_AUTHD_PORT:-8090}:8080"   # authd
+      - "8443:8443"                         # authd's admin API (authd dir)
+      - "8747:8747"                         # console
+
   authd:
     build:
       context: ../../services/auth
     restart: unless-stopped
+    network_mode: "service:loopback"
     depends_on:
+      loopback:
+        condition: service_started
       nats:
         condition: service_started
       keycloak:
@@ -118,20 +144,26 @@ services:
       CB_AUTH_SUBJECT_PREFIX: bus
       CB_AUTH_PRESENCE_PREFIX: presence
       CB_AUTH_STATS_PREFIX: stats
-      CB_AUTH_KEYCLOAK_ISSUER: "http://keycloak:8080/realms/bus"
-      CB_AUTH_KEYCLOAK_JWKS_URL: "http://keycloak:8080/realms/bus/protocol/openid-connect/certs"
+      CB_AUTH_KEYCLOAK_ISSUER: "http://localhost:8081/realms/bus"
+      CB_AUTH_KEYCLOAK_JWKS_URL: "http://localhost:8081/realms/bus/protocol/openid-connect/certs"
       CB_AUTH_KEYCLOAK_CLIENT_ID: agent-bus
       CB_AUTH_APPROVER_GROUP: approvers
-      CB_AUTH_MM_URL: "http://mattermost:8065"
+      CB_AUTH_MM_URL: "http://localhost:8065"
       CB_AUTH_MM_TEAM: agents
       CB_AUTH_MM_TOKEN_FILE: /run/secrets/mm-admin.token
       CB_AUTH_CONSOLE_CLIENT_ID: agent-bus-console
-      CB_AUTH_OPERATOR_GROUP: ops
+      # A full path: the console client's group mapper writes it so (seed.sh
+      # makes the group and the client in the realm).
+      CB_AUTH_OPERATOR_GROUP: /ops
       CB_AUTH_LOG_LEVEL: debug
+      # The directory's admin API (RT-6.40) for `authd dir` from the host, with
+      # the NATS server's certificate (its names include localhost).
+      CB_AUTH_ADMIN_LISTEN_ADDR: ":8443"
+      CB_AUTH_ADMIN_TLS_CERT_FILE: /run/secrets/server.pem
+      CB_AUTH_ADMIN_TLS_KEY_FILE: /run/secrets/server-key.pem
+      CB_AUTH_DIRECTORY_ADMIN_GROUP: approvers
     volumes:
       - ./secrets:/run/secrets:ro
-    ports:
-      - "8080:8080"
 
   bridge:
     build:
@@ -149,11 +181,18 @@ services:
       CB_BRIDGE_MM_URL: "http://mattermost:8065"
       CB_BRIDGE_MM_ALLOW_HTTP: "true"
       CB_BRIDGE_MM_TEAM: agents
-      CB_BRIDGE_MM_TOKEN_FILE: /run/secrets/mm-admin.token
+      # The bridge's own bot posts; the admin account manages the agents' bots
+      # and answers the slash commands' lookups (a bot cannot create bots).
+      CB_BRIDGE_MM_TOKEN_FILE: /run/secrets/bridge-mm.token
+      CB_BRIDGE_MM_ADMIN_TOKEN_FILE: /run/secrets/mm-admin.token
+      CB_BRIDGE_MM_BOT_PREFIX: agent-
       CB_BRIDGE_HOMES: ai-agent-bus-dev
       CB_BRIDGE_LISTEN_ADDR: ":8095"
-      CB_BRIDGE_COMMANDS_LISTEN_ADDR: ":8096"
-      CB_BRIDGE_COMMANDS_ALLOW_HTTP: "true"
+      # The slash commands (/agent-*) need Mattermost's command tokens
+      # (CB_BRIDGE_*_COMMAND_TOKEN_FILE); no smoke row uses them, so their
+      # listener is off until one does (README, open list):
+      # CB_BRIDGE_COMMANDS_LISTEN_ADDR: ":8096"
+      # CB_BRIDGE_COMMANDS_ALLOW_HTTP: "true"
       CB_BRIDGE_SIGNING_KEY_FILE: /run/secrets/bridge-signing.key
     volumes:
       - ./secrets:/run/secrets:ro
@@ -169,25 +208,26 @@ services:
         VERSION: "dev"
         REVISION: "local"
     restart: unless-stopped
+    network_mode: "service:loopback"
     depends_on:
+      loopback:
+        condition: service_started
       nats:
         condition: service_started
       keycloak:
         condition: service_started
     environment:
-      CB_CONSOLE_ADDR: ":8747"
+      CB_CONSOLE_ADDR: "0.0.0.0:8747"
       CB_CONSOLE_PUBLIC_URL: "http://localhost:8747"
       CB_CONSOLE_NATS_URL: "tls://nats:4222"
       CB_CONSOLE_NATS_CA_FILE: /run/secrets/ca.pem
-      CB_CONSOLE_NATS_SEED_FILE: /run/secrets/console-user.seed
-      CB_CONSOLE_ISSUER: "http://keycloak:8080/realms/bus"
+      CB_CONSOLE_ISSUER: "http://localhost:8081/realms/bus"
       CB_CONSOLE_CLIENT_ID: agent-bus-console
       CB_CONSOLE_OPERATOR_GROUP: ops
-      CB_CONSOLE_METRICS_NKEY_SEED_FILE: /run/secrets/console-metrics.seed
+      # The unattended metrics page (CB_CONSOLE_METRICS_*) needs a scrape token
+      # beside the nkey seed: off until a row needs it (README, open item 9).
     volumes:
       - ./secrets:/run/secrets:ro
-    ports:
-      - "8747:8747"
 
   # TODO(first run): the registrar has no published image in this repository.
   # Either point this at the image the lab uses, or add a checkout and build it:
