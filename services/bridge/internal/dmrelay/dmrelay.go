@@ -270,7 +270,12 @@ func (h *Handler) relay(ctx context.Context, agent, to, body string,
 		// bridge's clock less a minute bounds the poll instead.
 		h.warn("time "+agent, "dmrelay: the DM's time was not read; polling from the bridge's clock", "error", err)
 	}
-	bot, _ := poster.Me(ctx)
+	// the bot's id ends the relay when the agent's own bot changes; one not read now is
+	// learnt at the first poll (pollOne), never taken as a change
+	bot, err := poster.Me(ctx)
+	if err != nil {
+		bot = ""
+	}
 	h.register(k, poster, bot, u, post, createAt)
 	h.Log.Info("dmrelay: a DM was relayed", "agent", agent, "to", to, "post", post)
 	return post, dm, nil

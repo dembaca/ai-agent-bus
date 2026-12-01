@@ -43,6 +43,7 @@ type fake struct {
 	failGet bool
 	created []map[string]any
 	me      string // the bot's id; own when empty
+	failMe  bool
 }
 
 func newFake() *fake {
@@ -61,6 +62,9 @@ func newFake() *fake {
 func (f *fake) Me(context.Context) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failMe {
+		return "", errors.New("down")
+	}
 	if f.me == "" {
 		return own, nil
 	}
@@ -573,5 +577,38 @@ func TestOneAgentsChannelsArePolledAFewATick(t *testing.T) {
 	h.mu.Unlock()
 	if due != 3 {
 		t.Fatalf("%d channels still due after one tick, want 3", due)
+	}
+}
+
+// #461 delta read: the bot's id not read at the post is learnt at the first
+// poll, never taken as a changed bot; a failed read later only skips a poll.
+func TestABotIDNotReadAtThePostIsLearntAtThePoll(t *testing.T) {
+	h, f, p, now := rig(t)
+	f.failMe = true
+	if _, err := ask(h, reqID, `{"to":"lab-agent","text":"x"}`); err != nil {
+		t.Fatal(err)
+	}
+	f.reply(lab, "answer", nil)
+	h.Poll(context.Background()) // still down: nothing carried, the relay stays
+	h.mu.Lock()
+	n := len(h.relays)
+	h.mu.Unlock()
+	if n != 1 || len(p.msgs) != 0 {
+		t.Fatalf("%d relays, %d carried", n, len(p.msgs))
+	}
+	f.mu.Lock()
+	f.failMe = false
+	f.mu.Unlock()
+	*now = now.Add(FastEvery)
+	h.Poll(context.Background())
+	h.mu.Lock()
+	r := h.relays[rkey{agent, dmID}]
+	bot := ""
+	if r != nil {
+		bot = r.bot
+	}
+	h.mu.Unlock()
+	if bot != own || len(p.msgs) != 1 {
+		t.Fatalf("bot %q, %d carried", bot, len(p.msgs))
 	}
 }
