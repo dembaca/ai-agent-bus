@@ -29,7 +29,7 @@ from console_server.telemetry import route_bucket
 
 NOW = 1764061800.0
 NKEY = "UDXU4RCSJNZOIQHZNWXHXORDPRTGNJAHAHFRGZNEEJCPQTT2M7NFCNF4"
-A = agent_name("dembaca", NKEY)
+A = agent_name("dion", NKEY)
 
 SETTINGS = config.Settings(public_url="http://127.0.0.1:8747",
                           login_off=True, nats_url="")
@@ -181,12 +181,12 @@ def _reading(count=None) -> View:
     decoders refused. `count` is the process counter (#158)."""
     view = View("presence", "stats", count=count)
     view.reader = SimpleNamespace(state="reading", anchor=None)  # a live reading
-    record = encode_ask_record([OpenAsk("m" * 26, "approval", "dembaca", "?",
+    record = encode_ask_record([OpenAsk("m" * 26, "approval", "dion", "?",
                                         int(NOW) - 30)], int(NOW))
     rows = [
-        (f"presence.dembaca.{A}", encode_presence("online", "", "",
+        (f"presence.dion.{A}", encode_presence("online", "", "",
          PresenceCard(harness="opencode", model="GLM", task="review", asks=0)), NOW),
-        ("presence.dembaca.agent-b", encode_presence("away", "", ""), NOW),
+        ("presence.dion.agent-b", encode_presence("away", "", ""), NOW),
         (f"presence.ask.dev.{A}", record, NOW),
     ]
     for i, (subject, data, at) in enumerate(rows, 1):

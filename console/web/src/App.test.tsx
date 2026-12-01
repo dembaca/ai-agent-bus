@@ -33,7 +33,7 @@ describe("the shell", () => {
   it("logs out with a POST form, never a link (RT-6.43 step 9)", () => {
     const html = renderToStaticMarkup(
       <TopBar view="agents" setView={() => {}} openAsks={2} forMe={1} conn="live"
-        operator="dembaca" theme="light" onToggleTheme={() => {}} />)
+        operator="dion" theme="light" onToggleTheme={() => {}} />)
     expect(html).toMatch(/<form method="post" action="\/logout"[^>]*><button type="submit"/)
     expect(html).not.toMatch(/<a [^>]*logout/)
     expect(html).toContain("topbar__badge--for-me")
