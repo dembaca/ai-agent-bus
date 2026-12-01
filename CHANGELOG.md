@@ -7,6 +7,16 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **The bridge relays a DM to an agent without a NATS DM lane (#460 part 1,
+  RT-6.47).** A session without a Mattermost bot asks on `<req>.dm.<agent>`, and the
+  bridge posts the DM with the sender's own bridge-made bot (never the bridge bot) to
+  the recipient's bot. For 24 h it carries that bot's replies back on
+  `<bus>.relay.dm.<agent>.<user id>`, with its bot description and the owner the
+  bridge checked against the one Mattermost keeps. People, the bridge
+  bot and the bridge's agent bots are refused. The relay needs the bridge's NATS
+  user to publish `<bus>.relay.dm.>` and the login service's third filter on
+  `<agent>_dm` (#460 part 2). The MCP server's use of it is #460 part 3.
+
 - **`bus_info` names the login's key store** as `key_store` (`backend`: `keychain` or
   `file`, and `why`) once the login chose it, and a process that uses the file on a host
   with a keychain tool logs once why, and that entries an earlier start kept in the

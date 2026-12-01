@@ -146,6 +146,9 @@ type User struct {
 	// token; for another both are empty, and no account is bound.
 	Deactivated, Guest    bool
 	AuthService, AuthData string
+	// Set by UserByName only: a bot's description, which the registrar binds
+	// (ADR-003); "" for a person or a bot without one.
+	Description string
 }
 
 // Members lists a channel's members: the bots' usernames and status texts.
@@ -202,6 +205,54 @@ func (c *Client) GetUser(ctx context.Context, userID string) (User, error) {
 		Guest: slices.Contains(strings.Fields(raw.Roles), "system_guest"), AuthService: raw.AuthService,
 		AuthData: raw.AuthData}, nil
 }
+
+// UserByName reads one user by username, as GetUser by id, with a bot's
+// description (its user object's bot_description). An unknown name is
+// ErrNoSuchUser, so a caller tells it from a failed read (the DM relay,
+// #460).
+func (c *Client) UserByName(ctx context.Context, username string) (User, error) {
+	var raw struct {
+		ID             string `json:"id"`
+		Username       string `json:"username"`
+		IsBot          bool   `json:"is_bot"`
+		DeleteAt       int64  `json:"delete_at"`
+		Roles          string `json:"roles"`
+		BotDescription string `json:"bot_description"`
+	}
+	path := "/api/v4/users/username/" + url.PathEscape(username)
+	if err := c.do(ctx, "GET", path, nil, &raw); err != nil {
+		var st *StatusError
+		if errors.As(err, &st) && st.Status == http.StatusNotFound {
+			return User{}, fmt.Errorf("mattermost: no user %q: %w", username, ErrNoSuchUser)
+		}
+		return User{}, fmt.Errorf("mattermost: user %q: %w", username, err)
+	}
+	if raw.ID == "" {
+		return User{}, fmt.Errorf("mattermost: no user %q: %w", username, ErrNoSuchUser)
+	}
+	return User{ID: raw.ID, Username: raw.Username, IsBot: raw.IsBot, Deactivated: raw.DeleteAt != 0,
+		Guest: slices.Contains(strings.Fields(raw.Roles), "system_guest"), Description: raw.BotDescription}, nil
+}
+
+// BotOwner reads a bot's owner as Mattermost keeps it (`owner_id` of
+// /api/v4/bots/<id>): the account that created or took over the bot. Reading
+// another's bot needs `read_others_bots`, which the admin token has (the DM
+// relay's owner check, #460).
+func (c *Client) BotOwner(ctx context.Context, botID string) (string, error) {
+	var raw struct {
+		OwnerID string `json:"owner_id"`
+	}
+	if err := c.do(ctx, "GET", "/api/v4/bots/"+url.PathEscape(botID), nil, &raw); err != nil {
+		return "", fmt.Errorf("mattermost: bot %q: %w", botID, err)
+	}
+	if raw.OwnerID == "" {
+		return "", fmt.Errorf("mattermost: bot %q names no owner", botID)
+	}
+	return raw.OwnerID, nil
+}
+
+// ErrNoSuchUser is UserByName's answer for a name Mattermost does not know.
+var ErrNoSuchUser = errors.New("no such user")
 
 // errNoUser is GetUser's answer for a body that names no user.
 var errNoUser = errors.New("no user in the answer")
