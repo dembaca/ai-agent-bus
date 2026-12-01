@@ -194,7 +194,8 @@ async def test_a_bot_less_session_refuses_a_file_no_seen_post_named(monkeypatch)
     finally:
         nobot.reset()
     assert json.loads(out[0])["refused"] == (
-        f"file {TXT} was not named by a post this session saw; "
+        f"file {TXT} was not named by a post this session saw (a post that carries only a "
+        "file count names no ids: plan B piece 15 is off in its home, or the bridge is older); "
         "a session without a bot reads no Mattermost file")
 
 

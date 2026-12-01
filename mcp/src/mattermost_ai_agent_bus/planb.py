@@ -1,6 +1,7 @@
 """Plan B's switches (ADR-014 phase 5, RT-6.39 step 5).
 
-A switch is one per plan B piece (1 to 13) and channel, off by default. An administrator sets
+A switch is one per plan B piece (1 to 15; 14, "registration ends", has none) and channel, off
+by default. An administrator sets
 it in the channel directory; the login service writes the pieces that are on for a channel on
 the presence stream, `<presence>.planb.<channel>.v1`, at each credential. A running NatsBus
 attaches its reading of those records as the source; `on` asks it. `known` says whether that
@@ -26,7 +27,9 @@ from . import config
 
 log = logging.getLogger(__name__)
 
-MAX_PIECE = 13  # piece 14, "registration ends", is no switch
+MAX_PIECE = 15  # plan B's highest switch: 14, "registration ends", has none; 15 gates the
+# file ids on a person's post (RT-6.42 step 2). The flip's "every piece on" stays 1 to 13
+# (nobot.ALL_PIECES): a home holds no bot whether or not 15 is on.
 TEST_ENV = "CB_PLANB_TEST"
 
 _source: Callable[[str], frozenset[int]] | None = None

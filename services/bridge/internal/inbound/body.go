@@ -34,11 +34,10 @@ type PostBody struct {
 	MM     string `json:"mm"`
 	MMRoot string `json:"mm_root,omitempty"`
 	Root   uint64 `json:"root,omitempty"`
-	// Files is the post's file count, or, while plan B piece 8 is on for the
-	// home (the same gate the signal names the piece by), the Mattermost ids of
-	// the files it carries (RT-6.42 step 2, RT-6.33 step 5): a host counts a
-	// list, and an older host's strict decoder refuses one, so the list never
-	// goes out while the piece is off.
+	// Files is the post's file count, or, while plan B piece 15 is on for the
+	// home, the Mattermost ids of the files it carries (RT-6.42 step 2, RT-6.33
+	// step 5): a host counts a list, while an older host's strict decoder
+	// refuses one, so the bridge sends the list only under that switch.
 	Files any  `json:"files"`
 	Cut   bool `json:"cut,omitempty"`
 }
@@ -65,14 +64,10 @@ func marshal(v any) ([]byte, error) {
 	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
-// carriedFiles narrows a body's files to what a host reads: ids that are
-// Mattermost ids, at most MaxFiles of them, none twice, in Mattermost's order
-// (RT-6.33 step 5). A count stays a count.
-func carriedFiles(v any) any {
-	ids, ok := v.([]string)
-	if !ok {
-		return v
-	}
+// carriedFiles keeps the file ids a host may read: ids that are Mattermost
+// ids, at most MaxFiles of them, none twice, in Mattermost's order (RT-6.33
+// step 5). A post whose ids all fail this keeps its count (inbound.post).
+func carriedFiles(ids []string) []string {
 	out := make([]string, 0, min(len(ids), MaxFiles))
 	seen := make(map[string]bool, len(out))
 	for _, id := range ids {
@@ -92,7 +87,9 @@ func carriedFiles(v any) any {
 // MaxBody, and marks a cut.
 func EncodePost(b PostBody) ([]byte, error) {
 	b.V, b.Kind = 1, "post"
-	b.Files = carriedFiles(b.Files)
+	if ids, ok := b.Files.([]string); ok {
+		b.Files = carriedFiles(ids)
+	}
 	if !utf8.ValidString(b.Text) {
 		b.Text = strings.ToValidUTF8(b.Text, "�")
 	}

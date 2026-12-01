@@ -810,8 +810,10 @@ async def _(a: Audit) -> None:
     post names its own ids, so an id none named is a DM's or one nobody posted (#430)."""
     out = await server.get_file(file_id=OTHER_FILE_ID)
     refused = json.loads(out[0])["refused"]
-    assert refused == (f"file {OTHER_FILE_ID} was not named by a post this session saw; "
-                       "a session without a bot reads no Mattermost file")
+    assert refused == (f"file {OTHER_FILE_ID} was not named by a post this session saw (a "
+                       "post that carries only a file count names no ids: plan B piece 15 is "
+                       "off in its home, or the bridge is older); a session without a bot reads "
+                       "no Mattermost file")
 
 
 @row("attach_to_dm")

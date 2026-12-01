@@ -7,18 +7,18 @@ import (
 )
 
 // RT-6.39 step 5: an administrator switches plan B pieces on per channel; the
-// directory keeps 1 to 13, sorted, each once, and refuses anything else.
-func TestPlanBPiecesAreOneToThirteenEachOnce(t *testing.T) {
+// directory keeps 1 to 15, sorted, each once, and refuses anything else.
+func TestPlanBPiecesAreOneToFifteenEachOnce(t *testing.T) {
 	s, _ := open(t)
-	rev, err := s.PutChannel(ctx(t), Channel{Name: "home", PlanB: []int{13, 1, 6}}, 0)
+	rev, err := s.PutChannel(ctx(t), Channel{Name: "home", PlanB: []int{15, 1, 6}}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	c, _, _, err := s.Channel(ctx(t), "home")
-	if err != nil || !slices.Equal(c.PlanB, []int{1, 6, 13}) {
+	if err != nil || !slices.Equal(c.PlanB, []int{1, 6, 15}) {
 		t.Fatalf("stored %v, %v", c.PlanB, err)
 	}
-	for _, bad := range [][]int{{0}, {14}, {-1}, {3, 3}, {1, 2, 14}} {
+	for _, bad := range [][]int{{0}, {16}, {-1}, {3, 3}, {1, 2, 16}} {
 		if _, err := s.PutChannel(ctx(t), Channel{Name: "home", PlanB: bad}, rev); !errors.Is(err, ErrBadPiece) {
 			t.Errorf("%v: %v", bad, err)
 		}
@@ -48,7 +48,7 @@ func TestPlanBReadsTheStoredListAndPiecesDropsTheInvalid(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Written around PutChannel, as by hand.
-	if _, err := s.kv.Put(ctx(t), channelPrefix+"odd", []byte(`{"name":"odd","owner":"","public":false,"planb":[2,14,0,2]}`)); err != nil {
+	if _, err := s.kv.Put(ctx(t), channelPrefix+"odd", []byte(`{"name":"odd","owner":"","public":false,"planb":[2,16,0,2]}`)); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.PlanB(ctx(t), []string{"some", "none", "odd", "unknown", "Bad.Name"})
@@ -59,7 +59,7 @@ func TestPlanBReadsTheStoredListAndPiecesDropsTheInvalid(t *testing.T) {
 		t.Errorf("read %v", got)
 	}
 	valid, dropped := Pieces(got["odd"])
-	if !slices.Equal(valid, []int{2}) || !slices.Equal(dropped, []int{14, 0, 2}) {
+	if !slices.Equal(valid, []int{2}) || !slices.Equal(dropped, []int{16, 0, 2}) {
 		t.Errorf("odd: valid %v dropped %v", valid, dropped)
 	}
 	if valid, dropped := Pieces(nil); valid != nil || dropped != nil {

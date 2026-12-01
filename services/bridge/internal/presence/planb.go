@@ -21,8 +21,8 @@ import (
 // record is two republish periods old, has every piece off.
 
 // MaxPiece is the highest plan B piece with a switch (14, registration ends,
-// has none).
-const MaxPiece = 13
+// has none; 15 gates the file ids on a person's post, RT-6.42 step 2).
+const MaxPiece = 15
 
 // channelRE is a channel's token on the bus, as the directory keeps it.
 var channelRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
@@ -69,7 +69,7 @@ func DecodePlanB(data []byte, channel string) ([]int, error) {
 	slices.Sort(out)
 	for i, n := range out {
 		if n < 1 || n > MaxPiece || (i > 0 && out[i-1] == n) {
-			return nil, errors.New("plan B record: a piece outside 1 to 13, or twice")
+			return nil, errors.New("plan B record: a piece outside 1 to 15, or twice")
 		}
 	}
 	if len(out) == 0 {

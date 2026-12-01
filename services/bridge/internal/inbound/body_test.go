@@ -30,7 +30,7 @@ func TestALongTextIsCutToFitAndMarked(t *testing.T) {
 	}
 }
 
-// RT-6.42 step 2, RT-6.33 step 5, plan B piece 8: a body's `files` are the
+// RT-6.42 step 2, RT-6.33 step 5, plan B piece 15: a body's `files` are the
 // files' Mattermost ids, at most MaxFiles of them and only ids; a count keeps
 // the shape an older host reads.
 func TestAPostsFilesAreTheIDsAndAreBounded(t *testing.T) {

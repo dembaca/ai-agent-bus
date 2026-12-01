@@ -1031,7 +1031,7 @@ class PersonMessage:
     text: str = ""
     mm_root: str | None = None  # post: the Mattermost id of the thread's root
     root: int | None = None  # post: the root's stream sequence, when it is on NATS
-    # post: the Mattermost ids of its files (plan B piece 8, at most MAX_FILES distinct
+    # post: the Mattermost ids of its files (plan B piece 15, at most MAX_FILES distinct
     # ones) while the bridge carries them; empty with the count below.
     files: tuple[str, ...] = ()
     file_count: int = 0  # post: how many files it holds, from a body that names only the count
@@ -1055,7 +1055,7 @@ def _mm_id(v: object, what: str) -> str:
 def decode_person(data: bytes) -> PersonMessage:
     """Strict (RT-6.42 step 9): a `<bus>.hu` body of format v1 with exactly the fields of its
     kind, no `props`, well-formed ids; anything else raises MessageError. A post's `files` is
-    its file count, or, while the bridge carries them (plan B piece 8, RT-6.42 step 2), the
+    its file count, or, while the bridge carries them (plan B piece 15, RT-6.42 step 2), the
     Mattermost ids of its files: at most MAX_FILES, each one a file id, none twice."""
     obj = _obj(data)
     kind = obj.get("kind")

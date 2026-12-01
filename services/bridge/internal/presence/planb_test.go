@@ -45,7 +45,7 @@ func TestTheBridgeReadsAChannelsPlanBPiecesAfterEveryRestart(t *testing.T) {
 	// written before the bridge is up: deliver all replays them
 	mustPublish(t, nc, "presence.planb.home.v1", `{"v":1,"channel":"home","pieces":[1,3]}`)
 	mustPublish(t, nc, "presence.planb.none.v1", `{"v":1,"channel":"none","pieces":[]}`)
-	mustPublish(t, nc, "presence.planb.odd.v1", `{"v":1,"channel":"odd","pieces":[2,14]}`)
+	mustPublish(t, nc, "presence.planb.odd.v1", `{"v":1,"channel":"odd","pieces":[2,16]}`)
 
 	start := func() (*Switches, *PlanBReader, func()) {
 		sw := &Switches{}
@@ -187,12 +187,12 @@ func TestAPlanBRecordNotRenewedCountsAsOff(t *testing.T) {
 }
 
 func TestDecodePlanBIsStrict(t *testing.T) {
-	if got, err := DecodePlanB([]byte(`{"v":1,"channel":"home","pieces":[13,1]}`), "home"); err != nil || !slices.Equal(got, []int{1, 13}) {
+	if got, err := DecodePlanB([]byte(`{"v":1,"channel":"home","pieces":[15,1]}`), "home"); err != nil || !slices.Equal(got, []int{1, 15}) {
 		t.Fatalf("%v %v", got, err)
 	}
 	for _, bad := range []string{
 		`{"v":1,"channel":"home","pieces":[0]}`,
-		`{"v":1,"channel":"home","pieces":[14]}`,
+		`{"v":1,"channel":"home","pieces":[16]}`,
 		`{"v":1,"channel":"home","pieces":[2,2]}`,
 		`{"v":1,"channel":"home","pieces":[true]}`,
 		`{"v":1,"channel":"home","pieces":["1"]}`,

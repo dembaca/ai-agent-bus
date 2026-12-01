@@ -96,6 +96,17 @@ def test_every_channel_with_every_piece_on_needs_no_bot() -> None:
     assert port.bot_needed() == ""
 
 
+def test_the_flip_asks_for_pieces_one_to_thirteen_not_the_file_list() -> None:
+    """RT-6.18 step 13: the flip's "every piece on" is pieces 1 to 13 (nobot.ALL_PIECES),
+    deliberately not planb.MAX_PIECE, which also counts 15, the file ids' switch (RT-6.42 step
+    2): a home with 1 to 13 on and 15 off still holds no bot."""
+    assert nobot.ALL_PIECES == frozenset(range(1, 14))
+    assert 15 not in nobot.ALL_PIECES
+    bus = Bus()  # pieces 1 to 13 on; 14 and 15 off
+    port, _, _ = _port(bus)
+    assert port.bot_needed() == ""
+
+
 def test_the_crown_no_longer_needs_the_bot() -> None:
     """RT-6.6 step 13, RT-6.38 step 10, RT-6.18 step 13: the flip (plan B piece 14c-2c) deleted
     the constant that kept every session registering for the crown, and its reason."""

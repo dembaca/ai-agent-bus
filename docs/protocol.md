@@ -291,7 +291,7 @@ The three bodies, format v1:
 | `text` | post | The post's text, may be empty |
 | `mm_root` | post | The Mattermost id of the thread's root, only in a thread |
 | `root` | post | The root's stream sequence, when the root is on NATS |
-| `files` | post | The files the post carries: their count, or, while plan B piece 8 is on for the home (the bridge's signal names the piece) and its file handler is wired, their Mattermost ids — a list of at most 10, each 26 characters of `[a-z0-9]`, none twice. The files stay on Mattermost; a session fetches one by id over its file request (RT-6.23). With the piece off the count is what a host before the list reads |
+| `files` | post | The files the post carries: their count, or, while plan B piece 15 is on for the home and its file handler is wired, their Mattermost ids — a list of at most 10, each 26 characters of `[a-z0-9]`, none twice. The files stay on Mattermost; a session fetches one by id over its file request (RT-6.23). With the piece off the count is what a host before the list reads |
 | `cut` | post | `true` when the text was cut: at 16 000 characters, and further until the body fits the stream's 64 KiB |
 | `emoji` | reaction, unreaction | The emoji's name |
 | `ref` | reaction, unreaction | The reacted post's stream sequence, when it is on NATS (an ask on Mattermost has none; one over NATS, plan B piece 6, has) |
@@ -299,7 +299,9 @@ The three bodies, format v1:
 There is no `props`: a decoder refuses a `<bus>.hu` body that carries one, an
 unknown or duplicate key, an unknown kind or a malformed id, and a `files` list over
 10, an entry that is no file id, or one named twice. Edits and deletes are not
-carried.
+carried. An operator switches piece 15 on in a home only once every host there runs
+the release that reads a list: an older host refuses the field and drops the whole
+post, its text included.
 
 ## Over NATS: an agent's reply or reaction to a person's post
 

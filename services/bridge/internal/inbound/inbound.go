@@ -341,12 +341,14 @@ func (b *Bridge) pieces(home string) []int {
 	return on
 }
 
-// filesOn says whether a post of the home may carry its files' ids instead of
-// their count (RT-6.42 step 2, RT-6.33 step 5): only while the signal names
-// piece 8 for the home, so an older host, whose strict decoder knows only the
-// count, never reads a list.
-func (b *Bridge) filesOn(home string) bool {
-	return b.FileCopies && b.Switches != nil && b.Switches.On(8, home)
+// carriesFileIDs says whether a post of the home may carry its files' ids
+// instead of their count (RT-6.42 step 2): only while plan B piece 15 is on
+// there, which an operator switches on only once every host of the home runs
+// the release that reads a list. An older host's strict decoder refuses one and
+// would drop the whole post, its text included. Piece 8 stays the get op's own
+// gate (RT-6.23); the ids ride this one.
+func (b *Bridge) carriesFileIDs(home string) bool {
+	return b.FileCopies && b.Switches != nil && b.Switches.On(15, home)
 }
 
 // liveSlack is how far behind Mattermost's clock a connected home's watermark
@@ -577,9 +579,12 @@ func (b *Bridge) post(ctx context.Context, h *home, p post, caught bool, lower i
 		return nil
 	}
 	body := PostBody{Text: p.text, Name: u.Username, MM: p.id, MMRoot: p.root, Files: p.files}
-	if len(p.fileIDs) > 0 && b.filesOn(h.name) {
-		// the files themselves, while the home's piece 8 lets a host read them
-		body.Files = p.fileIDs
+	if b.carriesFileIDs(h.name) {
+		// the files themselves, only with an id a host can use: all malformed
+		// keeps the count, never an empty list
+		if ids := carriedFiles(p.fileIDs); len(ids) > 0 {
+			body.Files = ids
+		}
 	}
 	if p.root != "" {
 		seq, ok, err := b.Store.Seq(ctx, h.name, p.root)

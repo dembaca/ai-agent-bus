@@ -353,11 +353,11 @@ func TestAPersonsPostGoesOutOnceUnderTheAnchor(t *testing.T) {
 	r.none(t)
 }
 
-// RT-6.42 step 2, RT-6.33 step 5, plan B piece 8: a person's post names its
+// RT-6.42 step 2, RT-6.33 step 5, plan B piece 15: a person's post names its
 // files' Mattermost ids while the piece is on for the home and its file handler
-// is wired (as the signal names it); otherwise only the count, so an older
-// host's strict decoder never meets a list.
-func TestAPersonsFileIDsGoOutOnlyWhilePiece8IsOn(t *testing.T) {
+// is wired; otherwise only the count, even for a post that has files, so an
+// older host's strict decoder (the 0.106.0 one) never meets a list.
+func TestAPersonsFileIDsGoOutOnlyWhilePiece15IsOn(t *testing.T) {
 	for _, tc := range []struct {
 		on, handler bool
 		want        any
@@ -368,14 +368,28 @@ func TestAPersonsFileIDsGoOutOnlyWhilePiece8IsOn(t *testing.T) {
 		{false, false, 2.0},
 	} {
 		r := newRigWith(t, nil, func(b *Bridge) {
-			b.Switches, b.FileCopies = allOn{8: tc.on}, tc.handler
+			b.Switches, b.FileCopies = allOn{15: tc.on}, tc.handler
 		})
 		r.connect(1)
 		r.send(alicePost(pid(1), now()))
 		_, body := r.next(t)
 		if got := fmt.Sprint(body["files"]); got != fmt.Sprint(tc.want) {
-			t.Fatalf("piece 8 %v, handler %v: files %v, want %v", tc.on, tc.handler, got, tc.want)
+			t.Fatalf("piece 15 %v, handler %v: files %v, want %v", tc.on, tc.handler, got, tc.want)
 		}
+	}
+}
+
+// RT-6.42 step 2: an id no host could read never replaces the count, and the
+// body never names an empty list.
+func TestAPersonsMalformedFileIDsKeepTheCount(t *testing.T) {
+	r := newRigWith(t, nil, func(b *Bridge) { b.Switches, b.FileCopies = allOn{15: true}, true })
+	r.connect(1)
+	p := alicePost(pid(1), now())
+	p.FileIDs = []string{"short", strings.Repeat("A", 26)}
+	r.send(p)
+	_, body := r.next(t)
+	if got := fmt.Sprint(body["files"]); got != fmt.Sprint(2.0) {
+		t.Fatalf("files %v, want the count 2", got)
 	}
 }
 

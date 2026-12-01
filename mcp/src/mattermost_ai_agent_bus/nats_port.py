@@ -874,8 +874,9 @@ class NatsPort:
     def bot_needed(self) -> str:
         """Plan B piece 14a (RT-6.18 step 13, RT-6.10 step 8): '' when this session needs no
         Mattermost bot, else why it does. None is needed only when every channel of the session -
-        the home, each guest, the lobby - runs over NATS on this bus with every plan B piece on
-        (1 to 13) in its record, and the stats channel is off or its STATS go over NATS (piece
+        the home, each guest, the lobby - runs over NATS on this bus with every piece of the
+        flip on (1 to 13, `nobot.ALL_PIECES`; later switches such as 15, the file ids, do not
+        count) in its record, and the stats channel is off or its STATS go over NATS (piece
         13 of the home, plan B question 2). Read from the login service's records as this bus
         holds them (`planb_pieces`: a stale record reads as none), never from the environment;
         only once the bus is up, connected and has read the presence replay (synced), else
@@ -2963,7 +2964,7 @@ class NatsPort:
 
     async def _with_files(self, post: Post) -> Post:
         """A person's files stay on Mattermost (point 18) unless the body names their ids
-        (plan B piece 8): read by the post's Mattermost id, so get_file fetches them; without
+        (plan B piece 15): read by the post's Mattermost id, so get_file fetches them; without
         them on a failed read (logged). With piece 5 on for the post's channel, no Mattermost
         read: the ids the body named stay, else the count in the raw post."""
         channel = self._mm_post_channel.get(post.id)
@@ -2981,7 +2982,7 @@ class NatsPort:
         """A person's post as a read gives it: its Mattermost id, its root (the NATS post
         `root` names when it is in the memory, else `mm_root`), author person_id(anchor),
         no props (the body has none), the server's time, and the files the body names by
-        their Mattermost ids (plan B piece 8, RT-6.42 step 2), kept with their channel so
+        their Mattermost ids (plan B piece 15, RT-6.42 step 2), kept with their channel so
         get_file takes the bridge."""
         m, ch = ev.message, ev.where
         root = ""

@@ -8,17 +8,21 @@ before 0.5.0 are described in the git history.
 ### Added
 
 - **A person's attached file reaches a session without a Mattermost bot** (#430, plan B
-  gate 3; RT-6.42 step 2, RT-6.23 step 2). While plan B piece 8 is on for a home and the
+  gate 3; RT-6.42 step 2, RT-6.23 step 2). While plan B piece 15 is on for a home and the
   bridge's file handler is wired, the bridge's people's post on `<bus>.hu` names the
   Mattermost ids of the files the post carries (at most 10, each a Mattermost id) instead
   of their count. The session keeps them with the post's channel, so `get_file` takes the
   existing file request over the bridge: the bridge reads the file with that session's own
   bot, and the answer's author and account record stay the trust judgement
   (`NatsPort._file_author`). With the piece off the body keeps its count, byte for byte,
-  so a host whose strict decoder knows only the count reads it as before. Files of a DM
-  and an id no seen post named are refused as they were. The `get` op, the bridge's
-  `internal/files` and the NATS rights are unchanged. The history read (plan B piece 5)
-  still carries only `file_count`.
+  a post with files included, so a host whose strict decoder knows only the count reads it
+  as before. Files of a DM and an id no seen post named are refused as they were, and an id
+  the bridge could not use keeps the count too. The `get` op, the bridge's `internal/files`
+  and the NATS rights are unchanged, and the history read (plan B piece 5) still carries
+  only `file_count`. Piece 15 is no part of the flip: a home holds no bot with pieces 1 to
+  13 on (`nobot.ALL_PIECES`). **Hosts first, then the piece:** switch piece 15 on in a home
+  only once every host there runs the release that reads a list, since a host before it
+  refuses the field and would drop every person's post with a file, its text included.
 
 ## 0.106.0
 
