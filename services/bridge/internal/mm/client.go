@@ -472,6 +472,69 @@ func (c *Client) ChannelPage(ctx context.Context, channelID string, page, perPag
 	return list.posts(), nil
 }
 
+// ChannelPageBefore reads one page of a channel's posts, newest first: the
+// newest perPage posts (PageSize at most) older than the post `before`, or the
+// channel's newest with before "". The posts come sorted by create_at
+// ascending, as ChannelPage's. Mattermost compares create_at strictly
+// (sqlstore getPostsAround), so a post with the same create_at as `before` is
+// not in the answer: a caller that pages on keeps the run at the page's old
+// end out of its cursor (history.newestRead). One request whatever the
+// channel's size, so a walk back costs one page per page (#457).
+func (c *Client) ChannelPageBefore(ctx context.Context, channelID, before string, perPage int) ([]Post, error) {
+	if perPage <= 0 || perPage > PageSize {
+		perPage = PageSize
+	}
+	path := "/api/v4/channels/" + url.PathEscape(channelID) + "/posts?per_page=" + strconv.Itoa(perPage)
+	if before != "" {
+		path += "&before=" + url.QueryEscape(before)
+	}
+	var list postList
+	if err := c.doLimit(ctx, "GET", path, nil, &list, catchUpCap); err != nil {
+		return nil, fmt.Errorf("mattermost: channel %q: %w", channelID, err)
+	}
+	return list.posts(), nil
+}
+
+// NewestRead reads one page of a channel's window from since on, from its
+// newest post back (#457): the newest `limit` posts (PageSize at most) below
+// the post `before` ("" for the channel's newest), those created before since
+// left out, ascending. more says posts at or after since remain below the
+// page, and next is the post the following page reads below. A full page's
+// oldest run of one create_at may go on below it, and Mattermost's `before`
+// is strict, so that run is left to the next page whole: next is the oldest
+// post above it. A page that is one run alone (200 posts in one millisecond)
+// goes on below its oldest post.
+func (c *Client) NewestRead(ctx context.Context, channelID string, since int64, before string,
+	limit int) (posts []Post, next string, more bool, err error) {
+	if limit <= 0 || limit > PageSize {
+		limit = PageSize
+	}
+	page, err := c.ChannelPageBefore(ctx, channelID, before, limit)
+	if err != nil {
+		return nil, "", false, err
+	}
+	reached := len(page) < limit
+	keep := make([]Post, 0, len(page))
+	for _, post := range page {
+		if post.CreateAt < since {
+			reached = true // the page's older part: nothing of the window
+			continue
+		}
+		keep = append(keep, post)
+	}
+	if reached || len(keep) == 0 {
+		return keep, "", false, nil
+	}
+	run := 1
+	for run < len(keep) && keep[run].CreateAt == keep[0].CreateAt {
+		run++
+	}
+	if run == len(keep) {
+		return keep, keep[0].ID, true, nil
+	}
+	return keep[run:], keep[run].ID, true, nil
+}
+
 // PostsFrom reads a channel's posts created at or after since, oldest first,
 // at most limit of them; more says posts at or after since remain past those.
 // A run of posts with one create_at is carried whole, over the limit, so the
