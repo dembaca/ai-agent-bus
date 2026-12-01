@@ -721,9 +721,40 @@ def test_a_home_that_is_not_the_users_own_means_the_file_without_any_keychain_ca
     own = tmp_path / "Users" / "u"
     corral_home = own / ".cache" / "corral" / "home-0a1979dd"
     corral_home.mkdir(parents=True)
-    s = keystore.choose({"HOME": str(corral_home)}, runner=_never, user_home=lambda: str(own), **MAC)
+    s, why = keystore._choose({"HOME": str(corral_home)}, runner=_never, user_home=lambda: str(own), **MAC)
+    assert isinstance(s, keystore.HostFile) and why == keystore.FOREIGN_HOME
+    # nothing recorded: a state directory shared with the user's own home is not pinned
+    assert not state.joinpath(*MARKER).exists() and not state.joinpath(*WHY).exists()
+
+
+def test_a_foreign_home_leaves_the_one_more_probe_after_an_ended_start(state, tmp_path):
+    with pytest.raises(KeyboardInterrupt):
+        keystore.choose({}, runner=_killed(state, []), **MAC)
+    s = keystore.choose({"HOME": str(tmp_path / "corral-home")}, runner=_never,
+                        user_home=lambda: str(tmp_path), **MAC)
     assert isinstance(s, keystore.HostFile)
-    assert state.joinpath(*MARKER).read_text() == "file"
+    assert state.joinpath(*WHY).read_text() == keystore.PROBE_INTERRUPTED
+    assert isinstance(keystore.choose({}, runner=FakeCli(), **MAC), keystore.MacKeychain)
+
+
+def test_a_recorded_reason_of_unknown_text_shows_as_recorded(state, monkeypatch, caplog):
+    """RT-6.34 step 8: bus_info and the log never echo what the reason file holds."""
+    d = state / "mm-agent-bus" / "login"
+    keystore.HostFile(d).save(keystore.BACKEND_ENTRY, "file")
+    keystore.HostFile(d).save(keystore.WHY_ENTRY, "SECRETISH text")
+    monkeypatch.setattr(keystore, "_file_warned", False)
+    with caplog.at_level("WARNING"):
+        s, why = keystore._choose({}, runner=_never, **MAC)
+    assert isinstance(s, keystore.HostFile) and why == "recorded"
+    assert "SECRETISH" not in caplog.text and "(chosen at an earlier start)" in caplog.text
+
+
+def test_an_unclear_answer_after_an_ended_start_still_takes_a_keychain_that_holds_the_seed(state):
+    with pytest.raises(KeyboardInterrupt):
+        keystore.choose({}, runner=_killed(state, []), **MAC)
+    runner = _answering(0, raises="security: timed out", seed=True)
+    assert isinstance(keystore.choose({}, runner=runner, **MAC), keystore.MacKeychain)
+    assert state.joinpath(*MARKER).read_text() == "keychain" and not state.joinpath(*WHY).exists()
 
 
 def test_the_users_own_home_through_a_link_still_probes(state, tmp_path):
@@ -772,8 +803,12 @@ def test_a_marker_not_rewritten_after_a_passed_probe_keeps_the_keychain_for_this
         s = keystore.choose({}, runner=FakeCli(), **MAC)
     assert isinstance(s, keystore.MacKeychain)
     assert "the choice was not rewritten" in caplog.text
+    # on disk the probe stays open: the next start probes again and records the keychain
     assert state.joinpath(*MARKER).read_text() == "file"
-    assert state.joinpath(*WHY).read_text() == keystore.MARKER_NOT_REWRITTEN
+    assert state.joinpath(*WHY).read_text() == keystore.PROBE_INTERRUPTED
+    monkeypatch.setattr(keystore.HostFile, "save", real_save)
+    assert isinstance(keystore.choose({}, runner=FakeCli(), **MAC), keystore.MacKeychain)
+    assert state.joinpath(*MARKER).read_text() == "keychain"
 
 
 def test_the_file_on_a_host_with_a_keychain_tool_is_warned_once_per_process(state, monkeypatch, caplog):

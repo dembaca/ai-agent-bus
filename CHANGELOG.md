@@ -19,9 +19,10 @@ before 0.5.0 are described in the git history.
   through `/usr/bin/security`; in a process whose `$HOME` is a corral home without
   `CORRAL_SANDBOX` (or on a Mac without a default keychain) macOS asked the person in a
   dialog for a keychain to keep it in. Now no keychain call runs when `$HOME` is not the
-  user's own home (the user database's, the same directory by `samefile`), and no probe
-  when `security default-keychain` says cleanly that there is none: the 0600 file,
-  recorded with its reason in a new entry `store_backend_why` beside the marker. An
+  user's own home (the user database's, the same directory by `samefile`): the 0600 file
+  for that process, nothing recorded. No probe runs when `security default-keychain` says
+  cleanly that there is none: the 0600 file, recorded with its reason in a new entry
+  `store_backend_why` beside the marker. An
   unclear answer (a timeout, a tool that cannot run) records nothing and writes no probe.
   The marker says "file" before any probe, so one that fails or times out never runs
   again in that directory; one whose start was ended runs once more at a start whose
@@ -29,7 +30,8 @@ before 0.5.0 are described in the git history.
   directory, or another user's) now means no probe and a warning that it is unusable,
   where before `choose()` raised and every later use of the store chose and probed
   again. A recorded keychain met under a foreign `$HOME` is the file for that process
-  only. Linux's `secret-tool` keeps its probe: libsecret answers over the session bus,
+  only, and `bus_info` and the log show a recorded reason only when it is a known one.
+  Linux's `secret-tool` keeps its probe: libsecret answers over the session bus,
   not from `$HOME`. To choose afresh, remove `store_backend` and `store_backend_why` in
   `login/` of the host's state directory.
 

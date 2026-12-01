@@ -546,7 +546,10 @@ PROBE_FAILED = "probe failed"
 FOREIGN_HOME = "foreign home"
 NO_DEFAULT_KEYCHAIN = "no default keychain"
 NO_TOOL = "no keychain tool"
-MARKER_NOT_REWRITTEN = "keychain answered, marker not rewritten"
+MARKER_NOT_REWRITTEN = "keychain answered, marker not rewritten"  # this process only, never on disk
+# What a recorded reason may say; anything else read from WHY_ENTRY shows as "recorded",
+# so neither bus_info nor the log ever echoes the file's content.
+_KNOWN_WHY = frozenset({PROBE_INTERRUPTED, PROBE_RETRIED, PROBE_FAILED, NO_DEFAULT_KEYCHAIN, NO_TOOL})
 _OK, _NONE, _UNKNOWN = "ok", "none", "unknown"
 
 
@@ -658,7 +661,8 @@ def _warn_file_once(directory: Path, why: str) -> None:
         return
     _file_warned = True
     log.warning("key store: the login uses the 0600 file in %s although this host has a keychain "
-                "tool (%s); entries an earlier start kept in the keychain are not read", directory, why)
+                "tool (%s); entries an earlier start kept in the keychain are not read", directory,
+                "chosen at an earlier start" if why == "recorded" else why)
 
 
 def _load_quiet(files: HostFile, name: str) -> str | None:
@@ -694,13 +698,14 @@ def _choose_recorded(files: HostFile, candidate: _Keychain | None,
             candidate.timeout = OP_TIMEOUT
             return candidate, ""
         if recorded == _FILE and why != PROBE_INTERRUPTED:
-            return files, why or "recorded"
+            return files, why if why in _KNOWN_WHY else "recorded"
         retry = recorded == _FILE  # the start before ended during its probe
         if candidate is None:
             _record(files, _FILE, NO_TOOL)
             return files, NO_TOOL
         if checks.foreign():
-            _record(files, _FILE, FOREIGN_HOME)
+            # Nothing recorded: a state directory shared with the user's own $HOME is not
+            # pinned to the file, and its one more probe after an ended start stays.
             return files, FOREIGN_HOME
         verdict, detail = checks.default_keychain()
         if verdict == _NONE:
@@ -711,15 +716,15 @@ def _choose_recorded(files: HostFile, candidate: _Keychain | None,
             # Maybe passing: no write probe, nothing recorded from it; the read-only look
             # may still decide, else the next start tries again.
             log.info("key store: the default keychain is not known (%s), no write probe", detail)
-            if not retry:
-                try:
-                    if candidate.exists(NKEY_SEED):
-                        candidate.timeout = OP_TIMEOUT
-                        files.save(BACKEND_ENTRY, _KEYCHAIN)
-                        files.delete(WHY_ENTRY)
-                        return candidate, ""
-                except KeyStoreError:
-                    pass
+            try:
+                seeded = candidate.exists(NKEY_SEED)
+            except KeyStoreError:
+                seeded = False
+            if seeded:
+                candidate.timeout = OP_TIMEOUT
+                files.save(BACKEND_ENTRY, _KEYCHAIN)
+                _drop_why(files)
+                return candidate, ""
             return files, f"default keychain not known ({detail}), nothing recorded"
         # The file first: a probe that fails or hangs leaves it, and one whose start is
         # ended (macOS showing a dialog) leaves PROBE_INTERRUPTED for one more try.
@@ -731,19 +736,25 @@ def _choose_recorded(files: HostFile, candidate: _Keychain | None,
         try:
             files.save(BACKEND_ENTRY, _KEYCHAIN)
         except (OSError, KeyStoreError) as exc:
+            # PROBE_INTERRUPTED again: the next start probes, finds the seed the login
+            # keeps there by then with the read-only look, and records the keychain.
             log.warning("key store: the keychain answered but the choice was not rewritten (%s): "
-                        "this process uses the keychain, a later start the 0600 file",
+                        "this process uses the keychain, the next start probes again",
                         type(exc).__name__)
             try:
-                files.save(WHY_ENTRY, MARKER_NOT_REWRITTEN)
+                files.save(WHY_ENTRY, PROBE_INTERRUPTED)
             except (OSError, KeyStoreError):
                 pass
             return candidate, MARKER_NOT_REWRITTEN
-        try:
-            files.delete(WHY_ENTRY)
-        except (OSError, KeyStoreError):
-            pass
+        _drop_why(files)
         return candidate, ""
+
+
+def _drop_why(files: HostFile) -> None:
+    try:
+        files.delete(WHY_ENTRY)
+    except (OSError, KeyStoreError):
+        pass
 
 
 _chosen: KeyStore | None = None
