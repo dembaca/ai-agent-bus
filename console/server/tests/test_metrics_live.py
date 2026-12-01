@@ -131,10 +131,10 @@ async def test_live_deliveries_feed_both_books(live_nats, tmp_path) -> None:
         await asyncio.wait_for(svc.subscribed.wait(), 10)
 
         NKEY = "UDXU4RCSJNZOIQHZNWXHXORDPRTGNJAHAHFRGZNEEJCPQTT2M7NFCNF4"
-        name = agent_name("dembaca", NKEY)
+        name = agent_name("dion", NKEY)
         # the second claim after the subscription (a last-per-subject
         # consumer delivers each subject's newest on subscribe)
-        await js.publish(f"presence.dembaca.{name}", encode_presence("online", "", ""))
+        await js.publish(f"presence.dion.{name}", encode_presence("online", "", ""))
         await js.publish(f"stats.{name}", mcp_stats.nats_body(LINE | {"tok": LINE["tok"] | SPLIT}))
         for _ in range(100):
             if view.fleet.cards() and view.stats_lines >= 1:
