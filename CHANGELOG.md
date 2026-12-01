@@ -14,7 +14,9 @@ before 0.5.0 are described in the git history.
   posts into the DM with the sender's own bot and carries the answer back
   (`<bus>.relay.dm.<agent>.<user id>`). `post_message(to=…)` answers `over` with `nats`,
   `relay` or `mattermost`, and a NATS DM to an agent that is offline says
-  `recipient offline: read when it returns` (RT-6.36 step 7, RT-6.47, #460).
+  `recipient offline: read when it returns` (RT-6.36 step 7, RT-6.47, #460). A relayed
+  bot's owner is only the one the bridge checked against Mattermost's, never its
+  description alone, and a DM read back after a restart comes marked `replayed`.
 
 - **The login service carries the DM relay's replies to the agent (#460 part 2,
   RT-6.47).** The agent's `<agent>_dm` consumer gets a third filter,

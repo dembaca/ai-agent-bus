@@ -2478,27 +2478,83 @@ async def test_a_relayed_dm_comes_from_the_bot_the_bridge_names(
     assert await port.username(bot) == "bob-bot"
 
 
-async def test_a_relayed_bots_owner_is_the_one_its_description_names(
+async def test_a_relayed_bots_owner_is_only_the_one_the_bridge_checked(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.47, #460 section 3: a relayed DM's bot is judged by the description the bridge read
-    (the registrar's, ADR-003), so a peer's DM through the relay is no longer foreign; a bot
-    whose description names no owner stays foreign (''), and the description is the bot's own."""
-    port, _, _ = make()
+    """RT-6.47, #465 cross-review: a relayed DM's bot is judged by the owner the bridge checked
+    against the one Mattermost keeps (`owner`), never by its description alone: a description
+    naming a peer's owner with no checked owner stays foreign (''), an edited description
+    makes nobody a peer. The bot counts as an agent with no Mattermost read (gate)."""
+    port, inner, _ = make()
     events = NatsEvents(port)
     await events.open()
     desc = "Agent of the shop team · for @dion · trusts @dion, @carol"
     await port._on_relay_dm(natsbus.RelayEvent(
         natsbus.DM_SINCE, BOT_B, "bob-bot", desc, "p" * 26, "hello", 0, 1_800_000_000_000,
-        False, 23, 1_800_000_000.0))
+        False, 23, 1_800_000_000.0, "dion"))
     assert await port.agent_owner(BOT_B) == "dion"
     assert await port.bot_description(BOT_B) == desc
     agent = await owners.read(port, BOT_B)
     assert agent is not None and agent.owner == "dion" and agent.trusts == {"dion", "carol"}
     other = "o" * 26
     await port._on_relay_dm(natsbus.RelayEvent(
-        natsbus.DM_SINCE, other, "eve-bot", "no owner here", "q" * 26, "hi", 0,
-        1_800_000_000_000, False, 24, 1_800_000_000.0))
-    assert await port.agent_owner(other) == ""  # names no owner: foreign
+        natsbus.DM_SINCE, other, "eve-bot", desc, "q" * 26, "hi", 0,
+        1_800_000_000_000, False, 24, 1_800_000_000.0))  # no checked owner (an older bridge)
+    assert await port.agent_owner(other) == ""  # the description alone names nobody
+    asked: list[set[str]] = []
+    orig = inner.agents
+
+    async def agents(ids: set[str]) -> set[str]:
+        asked.append(set(ids))
+        return await orig(ids)
+    monkeypatch.setattr(inner, "agents", agents)
+    assert await port.agents({BOT_B, other}) == {BOT_B, other}
+    assert asked == []  # no Mattermost read for a relayed bot
+    post = Post(id="p" * 26, channel_id="", root_id="", user_id=BOT_B, create_at=1,
+                message="hello")
+    assert await gate.author_classes(port, [post]) == [gate.AGENT]
+    assert asked == []
+
+
+async def test_a_dm_from_before_the_session_is_marked_replayed() -> None:
+    """#460 section 2, #465 cross-review: a DM written while the session was away, read back
+    by the `@dm` read mark after a restart, arrives marked `replayed`; a live one does not."""
+    port, _, _ = make()
+    events = NatsEvents(port)
+    await events.open()
+    old = port._born_ms / 1000 - 60
+    await port._on_event(Event(natsbus.DM_SINCE, NAME_A, 31, old, Message("post", "`TASK` · old")))
+    await port._on_event(Event(natsbus.DM_SINCE, NAME_A, 32, time.time(), Message("post", "new")))
+    first = events._queue.get_nowait()  # type: ignore[union-attr]
+    second = events._queue.get_nowait()  # type: ignore[union-attr]
+    assert isinstance(first, PostEvent) and first.replayed
+    assert isinstance(second, PostEvent) and not second.replayed
+
+
+async def test_a_relay_refuses_an_ask_a_bridge_agent_bot_and_says_no_relay_yet(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.36 step 7, #465 cross-review: an ask is for a person, never relayed; a bridge
+    agent bot's agent is on NATS without a lane, so the relay is no way to it; and a bridge
+    without the kind says so in plain words."""
+    from mattermost_ai_agent_bus import requests
+
+    sent: list[Any] = []
+
+    async def not_built(bus: Any, kind: str, payload: Any = None, **kw: Any) -> Any:
+        sent.append(payload)
+        raise requests.RequestError("not built")
+
+    monkeypatch.setattr(requests, "request", not_built)
+    monkeypatch.setattr(identity, "bot_less", lambda client: True)
+    port, _, fake = make()
+    assert fake is not None
+    with pytest.raises(ValueError, match="ask_human"):
+        await port.dm_relay("bob-bot", "🙋 may I merge?")
+    fake.prefixes["home"] = "mm-"
+    with pytest.raises(ValueError, match="reads no DM lane"):
+        await port.dm_relay("mm-" + NAME_A, "hello")
+    assert sent == []
+    with pytest.raises(ValueError, match="no DM relay on this bridge yet"):
+        await port.dm_relay("bob-bot", "hello")
 
 
 async def test_a_relayed_dm_without_a_name_shows_the_bot_id(

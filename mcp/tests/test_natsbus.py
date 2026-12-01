@@ -3211,3 +3211,15 @@ def test_the_name_has_no_prefix_by_default() -> None:
     """#274: the bus's own name is the hash alone, as the login service issues it."""
     bus, _ = _unit_bus()
     assert len(bus.name) == natsbus.NAME_HASH_LEN and "-" not in bus.name and bus.agent_ok(bus.name)
+
+
+def test_a_relayed_dms_owner_is_a_username_or_none() -> None:
+    """RT-6.47, #465 cross-review: `owner` is the owner the bridge checked, lower case; an
+    older bridge states none (''), and anything that is no username refuses the body."""
+    base = {"v": 1, "mm": "p" * 26, "text": "hi", "files": 0, "at": 1, "from": "bob-bot"}
+    got = natsbus.decode_relay(json.dumps({**base, "owner": "Dion"}).encode(), "b" * 26, "@dm", 1, 1.0)
+    assert got.owner == "dion"
+    assert natsbus.decode_relay(json.dumps(base).encode(), "b" * 26, "@dm", 1, 1.0).owner == ""
+    for bad in ("a b", "@x", 7):
+        with pytest.raises(natsbus.MessageError):
+            natsbus.decode_relay(json.dumps({**base, "owner": bad}).encode(), "b" * 26, "@dm", 1, 1.0)

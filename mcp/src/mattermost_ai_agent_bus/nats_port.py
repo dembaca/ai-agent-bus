@@ -131,7 +131,7 @@ from functools import partial
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
-from . import a2a, config, files, identity, lease, natsbus, natsfiles, owners, planb, profile, session_file
+from . import a2a, config, files, identity, lease, natsbus, natsfiles, owners, planb, session_file
 from . import requests as bridge_requests
 from .events import ChatEvent, EventSource, EventStream, MembershipEvent, PostEvent, ReactionEvent
 from .ids import _ID, NATS_POST, dm_seq
@@ -649,6 +649,7 @@ class NatsPort:
         # and the bot description the bridge stated, for the owner's rule
         self._relay_names: dict[str, str] = {}
         self._relay_descriptions: dict[str, str] = {}
+        self._relay_owners: dict[str, str] = {}  # bot id -> the owner the bridge checked (RT-6.47)
         self._people_ids: dict[str, str] = {}  # channel name -> Mattermost id, for the bus's channels
         self._people_miss: dict[str, float] = {}  # channel name -> monotonic time its id was not readable
         self._switched: set[str] = set()  # channels whose people came over NATS at the last look
@@ -2209,12 +2210,15 @@ class NatsPort:
         with the bot `to` names, under the agent's own bridge bot. Its answer is the
         recipient's Mattermost username, '' when this session holds a bot and sends as before.
 
-        The request is `<req>.dm.<agent>` with `op`, `to`, `text` and the `x_` props; the bridge
-        refuses a person (`ask people with ask_human`), a bot that is not an agent's, and a
-        bridge that has no relay yet (`no DM relay on this bridge yet`). Its answer names the
-        post and the direct channel it wrote (`{"post": <id>, "channel": <id>}`), not the
-        recipient, so the caller's answer repeats the name it gave. Answers '' without a bus or
-        a connected one, and raises RequestError when the bridge refused or did not answer:
+        The request is `<req>.dm.<agent>` with exactly `to`, `text` and the prefixed props (the
+        bridge refuses any other key); the bridge refuses a person (`ask people with
+        ask_human`), the bridge bot and its own agent bots. Before asking, an ask is refused
+        here (it is for a person, RT-6.36 step 7), and so is a bridge agent bot, whose agent is
+        on NATS without a DM lane (an older release). A bridge without the kind answers `not
+        built`, said as `no DM relay on this bridge yet`. Its answer names the post and the
+        direct channel it wrote (`{"post": <id>, "channel": <id>}`), not the recipient, so the
+        caller's answer repeats the name it gave. Answers '' without a bus or a connected one;
+        a refusal raises ValueError in plain words, a bridge that did not answer RequestError:
         nothing falls back to Mattermost."""
         if not identity.bot_less(self):
             return ""  # this session has a bot: the Mattermost DM is its own path
@@ -2224,10 +2228,20 @@ class NatsPort:
         from . import requests
 
         username = to.strip().lstrip("@").lower()
-        result = await requests.request(bus, "dm",  # type: ignore[arg-type]
-                                        {"to": username,
-                                         "text": message,
-                                         "props": wire_props(props, self._s.props_prefix)})
+        if a2a.kind_of({"props": props or {}, "message": message}) == a2a.ASK:
+            raise ValueError("an ask is for a person: use ask_human")
+        if name := self.bridge_part(username):
+            raise ValueError(f"@{username} is the bridge's bot of {name}, which reads no DM lane "
+                             "yet (a release before #460): mention it in its home")
+        try:
+            result = await requests.request(bus, "dm",  # type: ignore[arg-type]
+                                            {"to": username,
+                                             "text": message,
+                                             "props": wire_props(props, self._s.props_prefix)})
+        except requests.RequestError as exc:
+            if "not built" in str(exc):
+                raise ValueError("no DM relay on this bridge yet") from exc
+            raise
         post = result.get("post") if isinstance(result, dict) else None
         if not isinstance(post, str) or not _ID.fullmatch(post):
             raise NatsPortError("the bridge's answer to a DM names no Mattermost post")
@@ -2500,7 +2514,10 @@ class NatsPort:
             entry[1].set_result(post)
         self._tell(PostEvent(post=self.inner.with_links(post),
                              channel_type="D" if ch == DM_SINCE else None,  # a DM: no channel
-                             edited=False))
+                             edited=False,
+                             # a DM written before this session started, read back by the `@dm`
+                             # read mark after a restart (#460): an old TASK is to check, not do
+                             replayed=ch == DM_SINCE and post.create_at < self._born_ms))
 
     def _on_reaction(self, ev: Event, channel_id: str) -> None:
         m, ch = ev.message, ev.where
@@ -3880,13 +3897,19 @@ class NatsPort:
         # NATS name, a person's account is none; Mattermost answers for the rest (_known2)
         bots, known = self._known2(rest)
         rest -= known
-        return (known & set(bots)) | (await self.inner.agents(rest) if rest else set()) | nats
+        # RT-6.47: a bot whose DM the bridge relayed is an agent's bot, no Mattermost read (a
+        # session without a bot cannot ask; gate.author_classes asks for every event)
+        relayed = {i for i in rest if i in self._relay_descriptions}
+        rest -= relayed
+        return (known & set(bots)) | relayed | (await self.inner.agents(rest) if rest else set()) | nats
 
     async def agent_owner(self, user_id: str) -> str | None:
-        # A bot whose DM the bridge relayed (RT-6.47): its owner is the one its registrar-bound
-        # description names, as the bridge read it (ADR-003); '' (foreign) without one.
-        if (desc := self._relay_descriptions.get(user_id)) is not None:
-            return profile.owner(desc)
+        # A bot whose DM the bridge relayed (RT-6.47): its owner is the one the bridge checked
+        # against the owner Mattermost keeps (dmrelay.CheckedOwner, as owners.decide does on
+        # the Mattermost path), never the description alone; '' (foreign) when the bridge names
+        # none, an older bridge included.
+        if user_id in self._relay_descriptions:
+            return self._relay_owners.get(user_id, "")
         # A NATS sender's owner is the one its presence proves (RT-6.37), else "" (an
         # owner that is none), which is foreign for the peer split (owners.read); not
         # None, which is "not readable" (also foreign, ADR-016, but logged as an outage).
@@ -4432,15 +4455,18 @@ class NatsPort:
         """A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47):
         it reaches the agent as a DM from that bot, whose username the bridge states in `from`
         (a bot-less session cannot read it from Mattermost), and is answered with a DM back.
-        The bot's description is kept beside the name: the owner's rule reads it, and an agent
-        whose owner it does not name stays foreign."""
+        The bot's description and the owner the bridge checked are kept beside the name: the
+        owner's rule takes only the checked owner, so an agent the bridge names none for stays
+        foreign."""
         if ev.name:
             self._relay_names[ev.bot] = ev.name
             self._relay_descriptions[ev.bot] = ev.description
+            self._relay_owners[ev.bot] = ev.owner
             while len(self._relay_names) > RELAY_NAMES_MAX:
                 gone = next(iter(self._relay_names))
                 self._relay_names.pop(gone)
                 self._relay_descriptions.pop(gone, None)
+                self._relay_owners.pop(gone, None)
         if ev.cut:
             log.info("nats: a relayed direct message was cut by the bridge at its bound")
         await self._on_event(Event(ev.where, ev.bot, ev.stream_seq, ev.time,

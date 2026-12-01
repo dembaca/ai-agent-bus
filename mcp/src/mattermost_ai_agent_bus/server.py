@@ -465,7 +465,8 @@ def _instructions() -> str:
         + ("When bus_info shows over_nats, your home runs over NATS; it says whether people see "
            "its posts in Mattermost (only through a bridge's copies); reach them with ask_human "
            "(RT-6.36). A post's shown_as is its "
-           "NATS sender's bot, to show and to DM (to=), never an identity. "
+           "NATS sender's bot, to show and to DM (to=), never an identity. Without a bot, a DM "
+           "goes over NATS or through the bridge with your own bot (RT-6.47). "
            if compose.nats_homes_from_env() else "")
         + ("The bot was handed to this server and the channels are set: post and reply "
            "directly. " if HOST_MANAGED else
