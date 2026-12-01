@@ -3,6 +3,19 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+### Added
+
+- **The bridge relays a DM to an agent without a NATS DM lane (#460 part 1,
+  RT-6.46).** A session without a Mattermost bot asks on `<req>.dm.<agent>`, and the
+  bridge posts the DM with the sender's own bridge-made bot (never the bridge bot) to
+  the recipient's bot. For 24 h it carries that bot's replies back on
+  `<bus>.relay.dm.<agent>.<user id>`, with its bot description. People, the bridge
+  bot and the bridge's agent bots are refused. The relay needs the bridge's NATS
+  user to publish `<bus>.relay.dm.>` and the login service's third filter on
+  `<agent>_dm` (#460 part 2). The MCP server's use of it is #460 part 3.
+
 ## 0.106.0
 
 Needs: every channel on nats with every piece on, bridge and login service on this release, new names set.

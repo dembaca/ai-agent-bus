@@ -774,3 +774,31 @@ func TestTheClientNeverJoinsTheChannel(t *testing.T) {
 		t.Fatalf("without an owner: %v %v", c, err)
 	}
 }
+
+// #460, RT-6.46: Own is the agent's own bot with no channel step - neither
+// joined anywhere nor checked - for the DM relay, which opens its DM itself;
+// nil without an owner, never the bridge bot.
+func TestOwnTakesNoChannelStep(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	b := newBots(t, f, aliceAgent())
+	c := b.Own(ctx, "agent-a")
+	if c == nil {
+		t.Fatal("no own bot")
+	}
+	f.mu.Lock()
+	joined := 0
+	for _, m := range f.members {
+		joined += len(m)
+	}
+	f.mu.Unlock()
+	if joined != 0 {
+		t.Fatalf("Own joined the bot somewhere: %d", joined)
+	}
+	if id, err := c.Me(ctx); err != nil || id != "bot1" {
+		t.Fatalf("the own bot is %q %v", id, err)
+	}
+	if newBotsOf(t, f, aliceAgent(), owners{}).Own(ctx, "agent-a") != nil {
+		t.Fatal("an own bot without an owner")
+	}
+}

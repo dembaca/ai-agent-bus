@@ -1,0 +1,343 @@
+package dmrelay
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
+	"github.com/dembaca/ai-agent-bus/services/bridge/internal/requests"
+)
+
+// RT-6.46 (#460): the DM relay posts with the sender's own bot into the direct
+// channel with a bot, and carries that bot's replies back over NATS.
+
+const (
+	agent   = "ktzejh6qp7ff22dl4fabkrxxz"
+	own     = "ownbot00000000000000000001" // the sender's own bridge-made bot
+	lab     = "labbot00000000000000000001"
+	alice   = "alice000000000000000000001"
+	bridge  = "bridge00000000000000000001"
+	dmID    = "dm00000000000000000000000a"
+	reqID   = "0123456789abcdef0123456789abcdef"
+	reqID2  = "fedcba9876543210fedcba9876543210"
+	labDesc = "Agent of alice. owner: @alice trusts: @alice"
+)
+
+var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+// fake is the sender's own bot in a fake Mattermost.
+type fake struct {
+	mu      sync.Mutex
+	users   map[string]mm.User // by username
+	posts   []mm.Post
+	clock   int64
+	failGet bool
+	created []map[string]any
+}
+
+func newFake() *fake {
+	return &fake{clock: 1_000_000, users: map[string]mm.User{
+		"lab-agent":   {ID: lab, Username: "lab-agent", IsBot: true, Description: labDesc},
+		"alice":       {ID: alice, Username: "alice"},
+		"bridge":      {ID: bridge, Username: "bridge", IsBot: true},
+		"gone-bot":    {ID: "gone00000000000000000000001", Username: "gone-bot", IsBot: true, Deactivated: true},
+		"agent-other": {ID: "agbot0000000000000000000001", Username: "agent-other", IsBot: true},
+	}}
+}
+
+func (f *fake) UserByName(_ context.Context, name string) (mm.User, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u, ok := f.users[name]
+	if !ok {
+		return mm.User{}, fmt.Errorf("x: %w", mm.ErrNoSuchUser)
+	}
+	return u, nil
+}
+
+func (f *fake) DirectChannel(_ context.Context, other string) (string, error) {
+	if other == "" {
+		return "", errors.New("no user")
+	}
+	return dmID, nil
+}
+
+func (f *fake) Create(_ context.Context, ch, text, root string, props map[string]any) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.clock += 1000
+	id := fmt.Sprintf("post%022d", len(f.posts))
+	f.posts = append(f.posts, mm.Post{ID: id, UserID: own, ChannelID: ch, RootID: root, Message: text,
+		CreateAt: f.clock, Props: props})
+	f.created = append(f.created, map[string]any{"text": text, "props": props})
+	return id, nil
+}
+
+func (f *fake) PostByID(_ context.Context, id string) (mm.Post, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failGet {
+		return mm.Post{}, errors.New("down")
+	}
+	for _, p := range f.posts {
+		if p.ID == id {
+			return p, nil
+		}
+	}
+	return mm.Post{}, errors.New("no post")
+}
+
+func (f *fake) PostsSince(_ context.Context, _ string, since int64) ([]mm.Post, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []mm.Post
+	for _, p := range f.posts {
+		if p.CreateAt >= since {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// reply is the recipient's (or anyone's) post in the DM.
+func (f *fake) reply(user, text string, mut func(*mm.Post)) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.clock += 1000
+	p := mm.Post{ID: fmt.Sprintf("rply%022d", len(f.posts)), UserID: user, ChannelID: dmID, Message: text,
+		CreateAt: f.clock}
+	if mut != nil {
+		mut(&p)
+	}
+	f.posts = append(f.posts, p)
+	return p.ID
+}
+
+type bots struct{ p Poster }
+
+func (b bots) Own(context.Context, string) Poster { return b.p }
+
+type pub struct {
+	mu   sync.Mutex
+	msgs []struct {
+		subject string
+		data    []byte
+	}
+	fail bool
+}
+
+func (p *pub) Publish(subject string, data []byte) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.fail {
+		return errors.New("nats down")
+	}
+	p.msgs = append(p.msgs, struct {
+		subject string
+		data    []byte
+	}{subject, data})
+	return nil
+}
+
+func rig(t *testing.T) (*Handler, *fake, *pub, *time.Time) {
+	t.Helper()
+	f, p := newFake(), &pub{}
+	now := time.Unix(10_000, 0)
+	h := &Handler{Log: quiet, Bots: bots{f}, BridgeBotID: bridge, BotPrefix: "agent-", PropsPrefix: "x_",
+		Publisher: p, BusPrefix: "bus", Now: func() time.Time { return now }}
+	return h, f, p, &now
+}
+
+func ask(h *Handler, id, payload string) ([]requests.Reply, error) {
+	return h.Piece(context.Background(), agent, requests.Request{V: 1, Request: id, Kind: "dm",
+		Payload: json.RawMessage(payload)})
+}
+
+func TestADMIsPostedWithTheSendersOwnBotAndItsReplyCarried(t *testing.T) {
+	h, f, p, now := rig(t)
+	replies, err := ask(h, reqID, `{"to":"@Lab-Agent","text":"go for #459? @channel","props":{"x_kind":"go"}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		V       int    `json:"v"`
+		Post    string `json:"post"`
+		Channel string `json:"channel"`
+	}
+	if err := json.Unmarshal(replies[0].Result, &got); err != nil || got.Post == "" || got.Channel != dmID {
+		t.Fatalf("the answer: %s %v", replies[0].Result, err)
+	}
+	if len(f.created) != 1 || strings.Contains(f.created[0]["text"].(string), "@channel") ||
+		f.created[0]["props"].(map[string]any)["x_kind"] != "go" {
+		t.Fatalf("the post: %+v", f.created)
+	}
+	// the recipient answers; a third author and the sender's own bot are not carried
+	r1 := f.reply(lab, "go", nil)
+	f.reply(alice, "not mine to carry", nil)
+	f.reply(own, "the sender's own", nil)
+	f.reply(lab, "system", func(p *mm.Post) { p.Type = "system_join_channel" })
+	f.reply(lab, "hook", func(p *mm.Post) { p.Props = map[string]any{"from_webhook": "true"} })
+	h.Poll(context.Background())
+	if len(p.msgs) != 1 || p.msgs[0].subject != "bus.relay.dm."+agent+"."+lab {
+		t.Fatalf("carried: %+v", p.msgs)
+	}
+	var rep Reply
+	if err := json.Unmarshal(p.msgs[0].data, &rep); err != nil || rep.MM != r1 || rep.Text != "go" ||
+		rep.From != "lab-agent" || rep.Description != labDesc || rep.V != 1 {
+		t.Fatalf("the reply: %+v %v", rep, err)
+	}
+	// carried once, also at the next poll
+	*now = now.Add(FastEvery)
+	h.Poll(context.Background())
+	if len(p.msgs) != 1 {
+		t.Fatalf("carried twice: %d", len(p.msgs))
+	}
+	// after Lifetime with no relay, the channel is no longer polled
+	f.reply(lab, "late", nil)
+	*now = now.Add(Lifetime)
+	h.Poll(context.Background())
+	if len(p.msgs) != 1 {
+		t.Fatalf("carried after the lifetime: %d", len(p.msgs))
+	}
+}
+
+func TestTheSameRequestIDPostsOnce(t *testing.T) {
+	h, f, _, _ := rig(t)
+	a, err := ask(h, reqID, `{"to":"lab-agent","text":"hi"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := ask(h, reqID, `{"to":"lab-agent","text":"hi"}`)
+	if err != nil || string(a[0].Result) != string(b[0].Result) || len(f.created) != 1 {
+		t.Fatalf("a resend posted again: %d posts, %v", len(f.created), err)
+	}
+	if _, err := ask(h, reqID2, `{"to":"lab-agent","text":"hi"}`); err != nil || len(f.created) != 2 {
+		t.Fatalf("a new request: %v", err)
+	}
+}
+
+func TestTheRecipientMustBeAnotherBot(t *testing.T) {
+	h, f, _, _ := rig(t)
+	for payload, want := range map[string]string{
+		`{"to":"alice","text":"x"}`:       "a person: ask people with ask_human",
+		`{"to":"bridge","text":"x"}`:      "the bridge bot reads no DMs",
+		`{"to":"agent-other","text":"x"}`: "DM that agent by its NATS name",
+		`{"to":"gone-bot","text":"x"}`:    "deactivated",
+		`{"to":"nobody","text":"x"}`:      "no Mattermost user @nobody",
+	} {
+		if _, err := ask(h, reqID, payload); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s: %v, want %q", payload, err, want)
+		}
+	}
+	if len(f.created) != 0 {
+		t.Fatalf("posted: %+v", f.created)
+	}
+}
+
+func TestWithoutAnOwnBotNothingIsPosted(t *testing.T) {
+	h, _, _, _ := rig(t)
+	h.Bots = bots{nil}
+	if _, err := ask(h, reqID, `{"to":"lab-agent","text":"x"}`); err == nil ||
+		!strings.Contains(err.Error(), "no Mattermost bot of your own") {
+		t.Fatalf("no own bot: %v", err)
+	}
+	h.Bots = nil
+	if _, err := ask(h, reqID, `{"to":"lab-agent","text":"x"}`); err == nil {
+		t.Fatal("no bots at all: posted")
+	}
+}
+
+func TestThePayloadsBoundsAreRefused(t *testing.T) {
+	h, f, _, _ := rig(t)
+	long := strings.Repeat("a", MaxText+1)
+	for _, payload := range []string{
+		`{"to":"lab-agent","text":"x","extra":1}`,
+		`{"to":"lab-agent","text":"x"} {}`,
+		`{"to":"lab agent","text":"x"}`,
+		`{"to":"lab-agent","text":"   "}`,
+		`{"to":"lab-agent","text":"` + long + `"}`,
+		`{"to":"lab-agent","text":"x","props":{"kind":"go"}}`,
+		`{"to":"lab-agent","text":"x","props":{"x_nats_id":"n1:home:1"}}`,
+		`{"to":"lab-agent","text":"x","props":{"x_list":[1]}}`,
+		`{"to":"lab-agent","text":"x","props":{"x_big":"` + strings.Repeat("b", 2100) + `"}}`,
+	} {
+		if _, err := ask(h, reqID, payload); err == nil {
+			t.Fatalf("not refused: %.80s", payload)
+		}
+	}
+	if len(f.created) != 0 {
+		t.Fatalf("posted: %d", len(f.created))
+	}
+}
+
+func TestTheRateAndTheOpenChannelsAreBounded(t *testing.T) {
+	h, _, _, now := rig(t)
+	for i := 0; i < PerMinute; i++ {
+		if _, err := ask(h, fmt.Sprintf("%032d", i), `{"to":"lab-agent","text":"x"}`); err != nil {
+			t.Fatalf("DM %d: %v", i, err)
+		}
+	}
+	if _, err := ask(h, fmt.Sprintf("%032d", 99), `{"to":"lab-agent","text":"x"}`); err == nil ||
+		!strings.Contains(err.Error(), "try again in a minute") {
+		t.Fatalf("over the rate: %v", err)
+	}
+	*now = now.Add(time.Minute)
+	if _, err := ask(h, fmt.Sprintf("%032d", 100), `{"to":"lab-agent","text":"x"}`); err != nil {
+		t.Fatalf("a minute later: %v", err)
+	}
+	// one channel however many DMs; a new one is refused past PerAgent
+	h.mu.Lock()
+	if len(h.relays) != 1 {
+		t.Fatalf("channels: %d", len(h.relays))
+	}
+	for i := 0; i < PerAgent; i++ {
+		h.relays[rkey{agent, fmt.Sprintf("other%d", i)}] = &relay{last: *now, seen: map[string]bool{}}
+	}
+	h.mu.Unlock()
+	if err := h.room(rkey{agent, "one-more"}); err == nil {
+		t.Fatal("a channel past PerAgent was allowed")
+	}
+	if err := h.room(rkey{agent, dmID}); err != nil {
+		t.Fatalf("the channel polled already: %v", err)
+	}
+}
+
+func TestAFailedPublishIsCarriedAtTheNextPoll(t *testing.T) {
+	h, f, p, now := rig(t)
+	if _, err := ask(h, reqID, `{"to":"lab-agent","text":"x"}`); err != nil {
+		t.Fatal(err)
+	}
+	f.reply(lab, "answer", nil)
+	p.fail = true
+	h.Poll(context.Background())
+	p.fail = false
+	*now = now.Add(FastEvery)
+	h.Poll(context.Background())
+	if len(p.msgs) != 1 {
+		t.Fatalf("carried %d times, want once after the failure", len(p.msgs))
+	}
+}
+
+func TestAnUnreadPostTimeStillPollsFromTheBridgesClock(t *testing.T) {
+	h, f, p, _ := rig(t)
+	f.failGet = true
+	if _, err := ask(h, reqID, `{"to":"lab-agent","text":"x"}`); err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	r := h.relays[rkey{agent, dmID}]
+	since := r.since
+	h.mu.Unlock()
+	if since != h.now().Add(-clockSlack).UnixMilli() {
+		t.Fatalf("since %d", since)
+	}
+	_ = p
+}

@@ -236,8 +236,20 @@ func (b *Bots) Client(ctx context.Context, name, channel string) (*mm.Client, er
 	return b.client(ctx, name, channel, false)
 }
 
-// client is Bot and Client: join true joins the bot to channel and caches it;
-// false checks the membership and never joins.
+// Own returns name's own bot with no channel step: neither joined nor checked
+// anywhere, for a DM it opens itself (the DM relay, #460). nil while it has
+// none; never the bridge bot.
+func (b *Bots) Own(ctx context.Context, name string) *mm.Client {
+	c, err := b.client(ctx, name, "", false)
+	if err != nil {
+		return nil
+	}
+	return c
+}
+
+// client is Bot, Client and Own: join true joins the bot to channel and caches
+// it; false checks the membership and never joins; channel "" with join false
+// (Own) takes no channel step at all.
 func (b *Bots) client(ctx context.Context, name, channel string, join bool) (*mm.Client, error) {
 	if !b.CanHave(name) {
 		// before any lookup: Mattermost finds usernames regardless of case, so
@@ -293,12 +305,12 @@ func (b *Bots) client(ctx context.Context, name, channel string, join bool) (*mm
 		e.agent, e.owner, e.client = a, owner, mm.New(b.URL, tok).As(a.ID)
 		b.announce(name, &a, owner)
 	}
-	if join {
+	if join && channel != "" {
 		if err := b.Admin.JoinChannels(ctx, e.agent, []string{channel}); err != nil {
 			return nil, b.fail(e, name, fmt.Errorf("join %s: %w", channel, err))
 		}
 		e.joined[channel] = true
-	} else {
+	} else if channel != "" {
 		member, err := b.Admin.MemberOf(ctx, e.agent, channel)
 		switch {
 		case err != nil:
