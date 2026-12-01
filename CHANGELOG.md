@@ -22,6 +22,19 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **`coordinator("roster")` and `coordinator("tasks")` take seconds again in a home
+  whose people's history comes from the bridge (plan B piece 5).** They read the
+  14-day task window in up to 25 history requests, each of up to 200 posts. For every
+  request the bridge paged Mattermost from the newest post back to `since`, so 5000
+  posts cost about 325 Mattermost page reads: `roster` took about a minute, and
+  `tasks` ran past 120 s and failed. The cap also kept the window's *oldest* posts,
+  so people's newest could be missing. The bridge's history read now takes
+  `newest: true` with a `before` cursor: one Mattermost page per request, newest
+  first, and a run of one `create_at` at a page's end is never split. `posts_after`
+  walks back with it, so its cap leaves out the oldest posts (RT-6.42 step 11, #457).
+  A bridge from before this change refuses the key, and the MCP server then walks
+  forward as before. The speed-up needs the bridge on this release.
+
 - **The key store probes the keychain no more where none can answer** (RT-6.34 step 8).
   On macOS a start without a recorded choice wrote a worthless `probe_<16 letters>` item
   through `/usr/bin/security`; in a process whose `$HOME` is a corral home without

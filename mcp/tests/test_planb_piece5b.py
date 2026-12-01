@@ -208,7 +208,8 @@ async def test_with_the_switch_on_the_reads_come_from_the_bridge_and_no_mattermo
             assert [r.user_id for r in reactions] == ["hu:bob-anchor"]
             assert inner.log == []  # not one Mattermost read for ~home
             assert all(payload["channel"] == HOME for payload in fake.asked)
-            assert all(set(payload) == {"channel", "since", "limit"} for payload in fake.asked
+            # posts_after's whole window adds `newest` (#457), its first page no cursor
+            assert all(set(payload) - {"newest"} == {"channel", "since", "limit"} for payload in fake.asked
                        if "thread" not in payload)
             threads = [payload for payload in fake.asked if "thread" in payload]
             assert threads and all(payload["thread"] == P1 and "since" not in payload
@@ -283,6 +284,8 @@ async def test_a_channel_read_walks_next_while_more_and_dedupes(
         return _result([p2, p3])  # p2 again: the boundary of an exclusive cursor
 
     def endless(payload: dict[str, Any]) -> Any:
+        if "newest" in payload:  # a bridge before #457 decodes strictly: posts_after walks forward
+            return 'the history read\'s payload: json: unknown field "newest"'
         at = payload["since"] + 1
         return _result([_post(P1, anchor="", create_at=at)], more=True, next_ms=at + 1)
 
@@ -296,17 +299,115 @@ async def test_a_channel_read_walks_next_while_more_and_dedupes(
             with caplog.at_level(logging.WARNING, logger="mattermost_ai_agent_bus.nats_port"):
                 got = await port.posts_after(10, channel_id=WORK, max_pages=5)
             assert [p.id for p in got] == [P1]  # deduped across the five pages
-            assert len(fake.asked) == 5
+            assert fake.asked[0].get("newest") is True and len(fake.asked) == 1 + 5  # refused, then forward
             assert "oldest window, not the newest" in caplog.text and "~home" in caplog.text
 
         async with Bridge(rig, endless) as fake:
             await port.posts_after(10, channel_id=WORK, max_pages=7)
-            assert len(fake.asked) == 7  # the caller's max_pages, not HISTORY_PAGES
+            assert len(fake.asked) == 7  # the caller's max_pages, not HISTORY_PAGES; not asked newest again
+            assert not any("newest" in q for q in fake.asked)
 
         async with Bridge(rig, lambda _p: _result([p1, p2, p3])) as fake:
             newest = await port.list_recent(channel_id=WORK, per_page=2)
             assert [p.id for p in newest] == [P2, P3]  # the newest N, oldest first
             assert fake.asked and fake.asked[0]["limit"] == 2
+    finally:
+        await port.stop()
+
+
+async def test_a_whole_window_is_read_newest_first_one_page_per_request(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture) -> None:
+    """#457, RT-6.42 step 11: posts_after (the task and roster window) reads from the newest
+    post back with the bridge's `before` cursor, one Mattermost page per request; the page cap
+    leaves out the oldest posts, not people's newest; an older bridge that refuses the key is
+    asked again after HISTORY_NEWEST_RETRY_SEC."""
+    from mattermost_ai_agent_bus import nats_port
+
+    port, _inner = await _setup(rig, monkeypatch, [5])
+    base = _now() * 1000
+    p1 = _post(P1, anchor="", create_at=base)
+    p2 = _post(P2, anchor="", create_at=base + 1000)
+    p3 = _post(P3, anchor="", create_at=base + 2000)
+
+    def back(payload: dict[str, Any]) -> Any:
+        assert payload.get("newest") is True and "next" not in payload
+        page = {"": ([p3], P3), P3: ([p2, p1], P1), P1: ([], "")}[payload.get("before", "")]
+        out = _result([dict(p) for p in reversed(page[0])], more=bool(page[1]))  # newest first
+        if page[1]:
+            out["before"] = page[1]
+        return out
+
+    try:
+        async with Bridge(rig, back) as fake:
+            got = await port.posts_after(base - 2500, channel_id=WORK)
+            assert [p.id for p in got] == [P1, P2, P3]  # oldest first, as before
+            assert [q.get("before", "") for q in fake.asked] == ["", P3, P1]
+
+        pages: list[str] = []
+
+        def capped(payload: dict[str, Any]) -> Any:
+            pages.append(payload.get("before", ""))
+            i = len(pages)
+            pid = f"{i:026d}"
+            out = _result([_post(pid, anchor="", create_at=base + 10_000 - i)], more=True)
+            out["before"] = pid
+            return out
+
+        async with Bridge(rig, capped) as fake:
+            with caplog.at_level(logging.WARNING, logger="mattermost_ai_agent_bus.nats_port"):
+                got = await port.posts_after(base - 2500, channel_id=WORK, max_pages=3)
+            assert len(fake.asked) == 3 and [p.id for p in got] == [f"{i:026d}" for i in (3, 2, 1)]
+            assert "its oldest posts are left out" in caplog.text  # the newest three are kept
+
+        async with Bridge(rig, lambda _p: 'the history read\'s payload: json: unknown field "newest"') as fake:
+            assert await port.posts_after(base - 2500, channel_id=WORK, max_pages=2) == []
+            assert fake.asked[0].get("newest") is True and "newest" not in fake.asked[-1]
+        monkeypatch.setattr(nats_port, "HISTORY_NEWEST_RETRY_SEC", 0.0)
+        async with Bridge(rig, back) as fake:
+            assert [p.id for p in await port.posts_after(base - 2500, channel_id=WORK)] == [P1, P2, P3]
+            assert fake.asked[0].get("newest") is True
+    finally:
+        await port.stop()
+
+
+async def test_an_older_bridge_after_the_first_page_and_one_milliseconds_order(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#459 cross-review L5 and L6: an older bridge that refuses `newest` on a later page (a
+    mixed rollout) still leads to the forward walk, not to nothing; and posts of one
+    millisecond keep the order the forward walk gives them."""
+    port, _inner = await _setup(rig, monkeypatch, [5])
+    base = _now() * 1000
+    p1 = _post(P1, anchor="", create_at=base)
+    p2 = _post(P2, anchor="", create_at=base + 1000)
+    p3 = _post(P3, anchor="", create_at=base + 1000)  # p2 and p3 share one millisecond
+    calls: list[str] = []
+
+    def mixed(payload: dict[str, Any]) -> Any:
+        if "newest" in payload:
+            if payload.get("before"):  # the second page reaches an older bridge
+                calls.append("refused")
+                return 'the history read\'s payload: json: unknown field "newest"'
+            calls.append("newest")
+            out = _result([p3, p2], more=True)  # newest first
+            out["before"] = P2
+            return out
+        calls.append("forward")
+        return _result([p1, p2, p3])  # oldest first, as the forward walk reads them
+
+    def same_ms(payload: dict[str, Any]) -> Any:
+        assert payload.get("newest") is True
+        return _result([p3, p2, p1])  # newest first; p3 and p2 of one millisecond
+
+    try:
+        async with Bridge(rig, mixed):
+            got = await port.posts_after(base - 2500, channel_id=WORK)
+            assert calls[:2] == ["newest", "refused"] and "forward" in calls
+            assert [p.id for p in got] == [P1, P2, P3]
+        port._no_newest_at = None  # the newest read is asked again
+        async with Bridge(rig, same_ms):
+            got = await port.posts_after(base - 2500, channel_id=WORK)
+            assert [p.id for p in got] == [P1, P2, P3]  # p2 before p3, as forward
     finally:
         await port.stop()
 

@@ -185,6 +185,13 @@ HISTORY_LIMIT = 200  # the bridge's most posts one answer part carries (history.
 HISTORY_PAGES = 5  # how many pages one read walks at most
 HISTORY_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000  # the bridge reads back 14 days at most
 HISTORY_MARGIN_MS = 60_000  # inside that bound, so the bridge's clock never refuses the first read
+# A whole window (posts_after: the task and roster reads) is read newest first, one Mattermost
+# page per request (#457); an older bridge refuses the key, and the read walks forward as before
+# until it is asked again after HISTORY_NEWEST_RETRY_SEC.
+HISTORY_NEWEST_RETRY_SEC = 3600.0
+# An older bridge's strict decode refuses the key: Go's `json: unknown field "newest"`, matched
+# by its two parts so a rewording of either side of the message still falls back.
+_NO_NEWEST = ("unknown field", '"newest"')
 REPLAY_TRIES = 3  # how often the replay of one outage is asked of the bridge at most (RT-6.42 step 12)
 REPLAY_SEEN_MAX = 5000  # people's events the replay remembers by count, not time (RT-6.42 step 12)
 MM_CHANNEL_MAX = 10_000  # Mattermost post ids whose channel is kept for thread and reactions
@@ -602,6 +609,7 @@ class NatsPort:
         self._closed_ids: set[str] = set()
         self._resolving = asyncio.Lock()
         self._history_lock = asyncio.Lock()  # one history request at a time: the bridge answers busy to two
+        self._no_newest_at: float | None = None  # when an older bridge refused the newest read (#457)
         self._posts: dict[str, OrderedDict[int, Post]] = {}  # channel -> seq -> post
         self._where: dict[int, str] = {}  # seq -> channel (stream sequences are global)
         self._reacts: dict[int, dict[tuple[str, str], int]] = {}  # seq -> (emoji, sender) -> ms
@@ -3113,11 +3121,13 @@ class NatsPort:
         return bound
 
     async def _history(self, channel: str, *, since: int | None = None, thread: str = "",
-                       limit: int = HISTORY_LIMIT) -> tuple[Mapping[str, Any] | None, list[Any]]:
+                       limit: int = HISTORY_LIMIT, newest: bool = False,
+                       before: str = "") -> tuple[Mapping[str, Any] | None, list[Any]]:
         """One history request, its parts collected: the last result and every part's posts.
 
         `since` is a channel read's lower bound, `thread` a Mattermost post id's thread; the
-        bridge refuses both together. One request runs at a time (the bridge answers `busy` to
+        bridge refuses both together. `newest` reads the channel's window from its newest post
+        back, one Mattermost page, `before` its cursor (#457). One request runs at a time (the bridge answers `busy` to
         a second read). A failed or malformed answer raises, which the reads turn into nothing:
         never Mattermost for a channel whose people are on the bus.
         """
@@ -3129,6 +3139,10 @@ class NatsPort:
             payload["thread"] = thread
         else:
             payload["since"] = int(since or 0)
+            if newest:
+                payload["newest"] = True
+                if before:
+                    payload["before"] = before
         payload["limit"] = max(1, min(int(limit), HISTORY_LIMIT))
         async with self._history_lock:
             answer = await bridge_requests.request(cast(NatsBus, bus), "history", payload)
@@ -3323,6 +3337,72 @@ class NatsPort:
             key = (reaction.emoji_name, reaction.user_id)
             if key in bucket or len(bucket) < MAX_REACTIONS:
                 bucket[key] = reaction.create_at
+
+    async def _history_back(self, channel: str, *, since_ms: int | None,
+                            pages: int) -> list[Post] | None:
+        """A channel's people's posts of the window from `since_ms` on, read from the newest
+        post back (#457), oldest first: each request is one Mattermost page on the bridge, and
+        the page cap leaves out the OLDEST posts, never people's newest. At most `pages` pages,
+        deduped by post id; a failed or malformed answer is nothing, never Mattermost's posts.
+        None when the bridge is older and refuses the newest read: the caller walks forward
+        (`_history_posts`), and the newest read is asked again after
+        HISTORY_NEWEST_RETRY_SEC."""
+        if (self._no_newest_at is not None
+                and time.monotonic() - self._no_newest_at < HISTORY_NEWEST_RETRY_SEC):
+            return None
+        since = self._history_since(since_ms)
+        raws: list[Mapping[str, Any]] = []
+        seen: set[str] = set()
+        before = ""
+        more_left = False
+        try:
+            for page in range(max(0, pages)):
+                try:
+                    last, got = await self._history(channel, since=since, newest=True, before=before)
+                except Exception as exc:  # noqa: BLE001 — an older bridge, or the read failed
+                    if all(part in str(exc) for part in _NO_NEWEST):  # at any page: old and new bridges may answer in turn
+                        self._no_newest_at = time.monotonic()
+                        log.info("nats: the bridge does not read ~%s newest first yet: it walks forward",
+                                 channel)
+                        return None
+                    raise
+                if last is None:
+                    break
+                for raw in got:
+                    pid = raw.get("id") if isinstance(raw, Mapping) else None
+                    if isinstance(pid, str) and pid and pid not in seen:
+                        seen.add(pid)
+                        raws.append(raw)
+                if last.get("more") is not True:
+                    break
+                nxt = last.get("before")
+                if not isinstance(nxt, str) or not _ID.fullmatch(nxt) or nxt == before:
+                    log.warning("nats: the history read of ~%s says more but names no cursor", channel)
+                    break
+                before = nxt
+                if page + 1 >= max(0, pages):
+                    more_left = True
+        except Exception as exc:  # noqa: BLE001 — the read is empty, never Mattermost
+            log.warning("nats: the history read of ~%s failed (%s): nothing read",
+                        channel, str(exc)[:200])
+            return []
+        self._no_newest_at = None
+        if more_left:
+            log.warning("nats: the history read of ~%s stopped at %d pages: its oldest posts are left "
+                        "out", channel, pages)
+        raws.reverse()  # newest first as read: reversed, a stable sort keeps one millisecond's order
+        raws.sort(key=lambda raw: at if isinstance(at := raw.get("create_at"), int) else 0)
+        try:
+            copies = await self._history_copies(channel, raws)
+            posts = [post for post in (self._history_post(channel, raw, copies) for raw in raws)
+                     if post is not None]
+        except Exception as exc:  # noqa: BLE001 — a malformed answer maps to nothing
+            log.warning("nats: the history read of ~%s did not map (%s): nothing read",
+                        channel, str(exc)[:200])
+            return []
+        if since_ms is not None and since_ms > 0:
+            posts = [post for post in posts if post.create_at >= since_ms]  # since, as Mattermost's
+        return posts
 
     async def _history_posts(self, channel: str, *, since_ms: int | None, per_page: int | None,
                              pages: int = HISTORY_PAGES) -> list[Post]:
@@ -3618,8 +3698,10 @@ class NatsPort:
             return []
         name = await self.nats_name(cid)
         if name is not None and self._piece5(name):
-            mm = await self._history_posts(name, since_ms=since_ms, per_page=None,
-                                           pages=max(0, max_pages))
+            # the whole window, newest first (#457); an older bridge: forward, as before
+            got = await self._history_back(name, since_ms=since_ms, pages=max(0, max_pages))
+            mm = got if got is not None else await self._history_posts(
+                name, since_ms=since_ms, per_page=None, pages=max(0, max_pages))
         else:
             mm = await self._people_read(name, lambda: self.inner.posts_after(
                 since_ms, channel_id=channel_id, max_pages=max_pages))
