@@ -3,6 +3,22 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+### Changed
+
+- **The leftover names and code of the host side (#426).** The Keycloak workflow's path
+  filters no longer list `hosted.py` (gone since #365); `mm_release_kind`, the release and
+  session-file helpers that nothing called since the installer, the release check and the
+  shell's registration clients went (`mm_release_withdrawn`, `mm_release_latest`,
+  `mm_release_target`, `mm_release_notice`, `mm_release_needs_ok`, `mm_release_newer`,
+  `mm_release_newest`, `mm_emit_session_exports`, `mm_write_session_file`,
+  `mm_warn_profile_trusted`), with the shell's copy of the `Needs:` grammar and the one date
+  helper the notice used. `mm-agent-sweep.sh` keeps removing the files a host process of a
+  release before 0.106.0 left (`CB_BUS_HOST_PID`, `*.host.json`, `*.host.log`,
+  `hosted/<session>/`), and its comment now says that, claiming no host process for a
+  0.106.0 session. No behaviour changes.
+
 ## 0.106.0
 
 Needs: every channel on nats with every piece on, bridge and login service on this release, new names set.

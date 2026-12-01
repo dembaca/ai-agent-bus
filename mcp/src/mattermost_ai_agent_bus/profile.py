@@ -5,8 +5,7 @@ description (``trusts @a, @b``), but not necessarily all of them: it caps the
 list and keeps human accounts only. The bus trusts everyone in
 CB_TRUSTED_HUMANS, so the profile can under-report whom the agent trusts. The
 bus assumes nothing about the registrar's cap: it compares what the profile
-actually carries. bin/mm-agent-lib.sh (mm_warn_profile_trusted) does the same
-for host sessions.
+actually carries.
 
 The same description names the bot's owner (``for @owner``): whose agent it
 is, which ADR-001 compares with whom this session trusts (owners.py). Nothing

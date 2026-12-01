@@ -200,6 +200,7 @@ mm_creds_from_fds() {
   done
   if [[ "$from_fd" -eq 1 ]]; then
     export -n CB_MM_BOT_TOKEN MM_BOT_TOKEN MATTERMOST_TOKEN MM_REG_SECRET
+    # shellcheck disable=SC2034  # read by the scripts that source this lib (mm-agent-status.sh)
     CB_CREDS_FROM_FD=1
   fi
   return 0
@@ -832,39 +833,6 @@ mm_stat() {
   return 0
 }
 
-# After a registration (RT-6.8): does the profile the registrar wrote carry every
-# trusted name sent? It may write only part of the list (it caps it, and keeps
-# human accounts only), while the bus trusts all of it. Reads the description
-# from the bot's own user object (bot_description), else /bots/<id>; when
-# neither is readable there is nothing to compare and it stays silent. Warns on
-# stderr, never fails. Same as mcp/.../profile.py. Also warns when the bot is
-# unbound (registered with the shared secret): no owner split (RT-6.16 step 1).
-# mm_warn_profile_trusted <bot user id> <bot username> <name>...
-mm_warn_profile_trusted() {
-  local uid="$1" bot="$2" n desc="" got=0 listed missing=""
-  shift 2
-  if mm_api GET "/api/v4/users/${uid}" && [[ "$CB_MM_API_STATUS" == "200" ]] &&
-    jq -e 'has("bot_description")' >/dev/null 2>&1 <<<"$CB_MM_API_BODY"; then
-    desc="$(jq -r '.bot_description // ""' <<<"$CB_MM_API_BODY")" got=1
-  elif mm_api GET "/api/v4/bots/${uid}" && [[ "$CB_MM_API_STATUS" == "200" ]] &&
-    jq -e 'has("description")' >/dev/null 2>&1 <<<"$CB_MM_API_BODY"; then
-    desc="$(jq -r '.description // ""' <<<"$CB_MM_API_BODY")" got=1
-  fi
-  [[ "$got" -eq 1 ]] || return 0
-  case " · ${desc} · " in
-    *" · unbound · "*)
-      echo "mm-bus: WARNING: @${bot} is unbound (registered with the shared secret): no owner split, and other owners' agents treat it as foreign; for a bound bot put an enrollment token (/agent-token create) into MM_REG_SECRET" >&2 ;;
-  esac
-  [[ $# -gt 0 ]] || return 0
-  listed="$(sed -n 's/.*trusts @\([^·]*\).*/\1/p' <<<"$desc" | tr 'A-Z ' 'a-z,' | sed 's/,@/,/g')"
-  for n in "$@"; do
-    [[ ",${listed//,,/,}," == *",$(tr 'A-Z' 'a-z' <<<"$n"),"* ]] || missing+="${missing:+, }$n"
-  done
-  [[ -z "$missing" ]] ||
-    echo "mm-bus: WARNING: the profile of @${bot} lacks some of the $# trusted names (${missing}), but the bus trusts all of them: the registrar likely writes only part of the list (its maxTrusted), human accounts only" >&2
-  return 0
-}
-
 # Newest version of the ai-agent-bus Claude Code plugin installed on
 # this machine: the host's own Claude config and every corral private home.
 # For a version notice only (arc42 §7.1): a sandbox can write the corral homes,
@@ -921,182 +889,9 @@ mm_tree_version() {
   printf '%s\n' "${v:-?}"
 }
 
-# What kind of host copy a release tree is (ADR-011): "signed release
-# v<x.y.z>" when the installer marked it SOURCE=signed after verifying its tag,
-# "release v<x.y.z> (signature not checked)" for SOURCE=release (installed
-# without CB_RELEASE_SIGNERS), else "unsigned" (from a clone, or from before
-# 0.81.0). For notices only.
-mm_release_kind() {
-  local s tag
-  s="$(mm_read_file "$1/SOURCE" 4096)" || s=""
-  tag="$(sed -n 's/^TAG=//p' <<<"$s" | head -n1)"
-  if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    printf 'unsigned\n'
-  elif [[ $'\n'"$s"$'\n' == *$'\n'SOURCE=signed$'\n'* ]]; then
-    printf 'signed release %s\n' "$tag"
-  elif [[ $'\n'"$s"$'\n' == *$'\n'SOURCE=release$'\n'* ]]; then
-    printf 'release %s (signature not checked)\n' "$tag"
-  else
-    printf 'unsigned\n'
-  fi
-}
-
-# --- release tags (ADR-011, RT-6.30) ---------------------------------------------
-# Shared by the installer (--release) and the release check: the pinned keys,
-# the repository, the tools, git's clean environment and the checks of a tag.
-# On a failure each sets CB_REL_ERR (a message that echoes no argument) and
-# returns 1.
-
-
-# mm_release_withdrawn <x.y.z> <file>: prints the version whose CHANGELOG
-# withdrew x.y.z (NEWEST) and succeeds when <file> lists it as WITHDRAWN. The
-# installer reads the copy the release check writes beside releases/
-# (release-withdrawn.env, RT-6.30 step 4), not release.env in the state
-# directory, which XDG_STATE_HOME could move. A missing, symlinked or
-# malformed file withdraws nothing. No network (decision (5) of 2026-11-12).
-mm_release_withdrawn() {
-  local want="$1" file="$2" text k v newest="" hit=0
-  [[ "$want" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
-  [[ -f "$file" && ! -L "$file" ]] || return 1
-  text="$(mm_read_file "$file" 65536)" || return 1
-  while IFS='=' read -r k v; do
-    case "$k" in
-      NEWEST) [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && newest="$v" ;;
-      WITHDRAWN) [[ "$v" == "$want" ]] && hit=1 ;;
-    esac
-  done <<<"$text"
-  if [[ "$hit" -eq 0 || -z "$newest" ]] || ! mm_version_newer "$want" "$newest"; then return 1; fi
-  printf '%s\n' "$newest"
-}
-
-# mm_release_latest <file>: the newest TAG that <file> (release-withdrawn.env,
-# RT-6.30 step 4) lists and does not list as WITHDRAWN: what `latest` in the
-# registrar's record stands for (RT-6.30 step 4). The TAG lines are the tags
-# the release check listed and tried, whether they passed its check or not:
-# the installer's signature check decides, and a newest tag that fails it is
-# a refusal, never a reason to take an older one. Fails when there is none (no
-# file, a symlink, a file from a check before 0.87.0, every tag withdrawn).
-mm_release_latest() {
-  local file="$1" text k v tags="" gone="" t
-  [[ -f "$file" && ! -L "$file" ]] || return 1
-  text="$(mm_read_file "$file" 65536)" || return 1
-  while IFS='=' read -r k v; do
-    [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
-    case "$k" in
-      TAG) tags+="$v"$'\n' ;;
-      WITHDRAWN) gone+="$v"$'\n' ;;
-    esac
-  done <<<"$text"
-  while IFS= read -r t; do
-    [[ -n "$t" ]] || continue
-    if ! grep -qxF "$t" <<<"$gone"; then printf '%s\n' "$t"; return 0; fi
-  done < <(printf '%s' "$tags" | sort -t. -k1,1nr -k2,2nr -k3,3nr)
-  return 1
-}
-
-# mm_release_target <named> <file>: the TARGET of release-auto.env for the
-# version the registrar's record names: x.y.z as it is; for `latest`,
-# `latest (v<x.y.z>)` with mm_release_latest's tag, or `latest` while none is
-# known (RT-6.30 steps 4 and 6).
-mm_release_target() {
-  local t
-  if [[ "$1" != latest ]]; then printf '%s\n' "$1"
-  elif t="$(mm_release_latest "$2")"; then printf 'latest (v%s)\n' "$t"
-  else printf 'latest\n'; fi
-}
-
-# The Needs: line of a CHANGELOG entry (ADR-011 point 3, RT-6.30) says what a
-# release needs first, and it reaches every agent's context: only variable
-# names (CB_* or MM_*), versions (x.y.z) and lowercase words of at most 15 letters,
-# each with an optional `,` or `.`, one space between, at most 120 characters.
-# The same text as NEEDS_PATTERN in mcp/src/…/release.py, which
-# scripts/doc-check.py reads; a test compares the two.
-CB_NEEDS_RE='^((CB|MM)_[A-Z0-9_]+|[0-9]+\.[0-9]+\.[0-9]+|[a-z]{1,15})[,.]?( ((CB|MM)_[A-Z0-9_]+|[0-9]+\.[0-9]+\.[0-9]+|[a-z]{1,15})[,.]?)*$'
-mm_release_needs_ok() {
-  [[ -n "$1" && ${#1} -le 120 && "$1" =~ $CB_NEEDS_RE ]]
-}
-
-# mm_release_notice <version> [state dir]: one line about the newest release
-# the host's release check verified (RT-6.30), for a host copy or server of
-# <version>, from release.env in the state directory (default mm_state_dir),
-# which only that check writes; fails when there is nothing to say (no check
-# yet, nothing newer, nothing withdrawn). Every field is checked again here.
-# The same text as release.py's line(), which bus_info and the turn-end banner use.
-mm_release_notice() {
-  local have="$1" dir="${2:-$(mm_state_dir)}" text k v ver rest newest="" verified="" step
-  local breaking=0 needs="" withdrawn=0 out="" checked="" when=""
-  [[ "$have" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
-  newest="$(mm_release_newest "$dir")" || return 1
-  text="$(mm_read_file "$dir/release.env" 65536)" || return 1
-  while IFS='=' read -r k v; do
-    case "$k" in
-      VERIFIED) [[ "$v" == yes || "$v" == no ]] && verified="$v" ;;
-      CHECKED_AT) [[ "$v" =~ ^[1-9][0-9]{0,9}$ ]] && checked="$v" ;;
-    esac
-  done <<<"$text"
-  [[ -n "$newest" && -n "$verified" ]] || return 1
-  while IFS='=' read -r k v; do
-    ver="${v%% *}" rest="${v#* }"
-    [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
-    case "$k" in
-      ENTRY)
-        if mm_version_newer "$have" "$ver" && ! mm_version_newer "$newest" "$ver" && [[ "$rest" == breaking ]]; then
-          breaking=1
-        fi ;;
-      NEEDS)
-        if mm_version_newer "$have" "$ver" && ! mm_version_newer "$newest" "$ver" && [[ "$v" == *" "* ]] &&
-           mm_release_needs_ok "$rest" && [[ "; $needs; " != *"; $rest; "* ]]; then
-          needs="${needs:+$needs; }$rest"
-        fi ;;
-      WITHDRAWN) [[ "$v" == "$have" ]] && withdrawn=1 ;;
-    esac
-  done <<<"$text"
-  if [[ "$withdrawn" -eq 1 ]]; then
-    out="this host's ${have} is withdrawn (CHANGELOG of v${newest})"
-  fi
-  if mm_version_newer "$have" "$newest"; then
-    if [[ "${newest%%.*}" != "${have%%.*}" ]]; then step="major"
-    elif [[ "$(cut -d. -f2 <<<"$newest")" != "$(cut -d. -f2 <<<"$have")" ]]; then step="minor"
-    else step="patch"; fi
-    [[ "$breaking" -eq 0 ]] || step+=", Breaking"
-    [[ -z "$needs" ]] || step+="; needs: $needs"
-    if [[ "$verified" == yes ]]; then step+="; signature checked"; else step+="; signature not checked"; fi
-    out="${out:+$out; }release v${newest} is out (${step})"
-  elif mm_version_newer "$newest" "$have"; then
-    # Never a step back: the check may just not have run since this version.
-    [[ -z "$checked" ]] || when="$(mm_epoch_utc_short "$checked")" || when=""
-    out="${out:+$out; }the release check${when:+ of $when} found v${newest} as newest, older than ${have}: not run since, or the repository is frozen or rewound"
-  fi
-  [[ -n "$out" ]] || return 1
-  printf '%s\n' "$out"
-}
-
-# mm_release_newer <version> [state dir]: the host's release check found a
-# release newer than <version> (RT-6.30), so a notice may name the installer
-# for it; an older newest is never one to install.
-mm_release_newer() {
-  local newest
-  newest="$(mm_release_newest "${2:-$(mm_state_dir)}")" && mm_version_newer "$1" "$newest"
-}
-
-# mm_release_newest <state dir>: NEWEST of release.env, the last valid line,
-# read as mm_release_notice reads it.
-mm_release_newest() {
-  local k v newest="" text
-  [[ -f "$1/release.env" && ! -L "$1/release.env" ]] || return 1
-  text="$(mm_read_file "$1/release.env" 65536)" || return 1
-  while IFS='=' read -r k v; do
-    [[ "$k" == NEWEST && "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && newest="$v"
-  done <<<"$text"
-  [[ -n "$newest" ]] && printf '%s\n' "$newest"
-}
-
 # Epoch seconds → RFC 3339 UTC / local HH:MM, on GNU and BSD date alike.
 mm_epoch_rfc3339() {
   date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ
-}
-mm_epoch_utc_short() {
-  date -u -d "@$1" '+%Y-%m-%d %H:%MZ' 2>/dev/null || date -u -r "$1" '+%Y-%m-%d %H:%MZ'
 }
 mm_epoch_hhmm() {
   date -d "@$1" +%H:%M 2>/dev/null || date -r "$1" +%H:%M
@@ -1118,57 +913,6 @@ mm_channel_push() {
     return
   fi
   f="$(mm_bot_state_file channel "$(mm_state_key "${1:-}")")" && [[ -f "$f" ]]
-}
-
-# Lines for eval. With credentials from an fd (the corral host hooks) the token
-# lines are plain assignments: the caller keeps the token in a variable that
-# no process it starts inherits (arc42 §7.3). For the shell CLI they export.
-mm_emit_session_exports() {
-  local x=export n v
-  [[ "${CB_CREDS_FROM_FD:-0}" != 1 ]] || x=""
-  # Each value under its new name only, the old names unset (#169, since 0.106.0).
-  printf 'unset MM_CHAT_URL MATTERMOST_URL MM_BOT_USERNAME MM_BOT_USER_ID MM_BOT_TOKEN MATTERMOST_TOKEN MM_AGENT_SESSION_FILE\n'
-  printf 'export CB_MM_CHAT_URL=%q\n' "${CB_MM_CHAT_URL:-}"
-  printf 'export MM_REG_BOT_NAME=%q\n' "${MM_REG_BOT_NAME:-}"
-  for n in USERNAME USER_ID; do
-    v="CB_MM_BOT_${n}"
-    printf 'export CB_MM_BOT_%s=%q\n' "$n" "${!v:-}"
-  done
-  printf 'export MM_AGENT_PREFIX=%q\n' "$(mm_agent_prefix)"
-  printf '%sCB_MM_BOT_TOKEN=%q\n' "${x:+$x }" "${CB_MM_BOT_TOKEN:-}"
-  v="$(mm_session_file)"
-  printf 'export CB_AGENT_SESSION_FILE=%q\n' "$v"
-  # The registrar's signed owner claim (RT-6.24), only when it sent one.
-  [[ -z "${MM_BOT_ATTESTATION:-}" ]] || printf 'export MM_BOT_ATTESTATION=%q\n' "$MM_BOT_ATTESTATION"
-}
-
-mm_write_session_file() {
-  local f
-  f="$(mm_session_file)" || return 1
-  umask 077
-  mkdir -p "$(dirname "$f")"
-  cat >"$f" <<EOF
-# ephemeral session — do not commit
-CB_MM_CHAT_URL=${CB_MM_CHAT_URL:-}
-MM_CHAT_URL=${CB_MM_CHAT_URL:-}
-MM_REG_BOT_NAME=${MM_REG_BOT_NAME:-}
-CB_MM_BOT_USERNAME=${CB_MM_BOT_USERNAME:-}
-MM_BOT_USERNAME=${CB_MM_BOT_USERNAME:-}
-MM_AGENT_PREFIX=$(mm_agent_prefix)
-CB_MM_BOT_USER_ID=${CB_MM_BOT_USER_ID:-}
-MM_BOT_USER_ID=${CB_MM_BOT_USER_ID:-}
-${MM_BOT_ATTESTATION:+MM_BOT_ATTESTATION=${MM_BOT_ATTESTATION}}
-CB_MM_BOT_TOKEN=${CB_MM_BOT_TOKEN:-}
-MM_BOT_TOKEN=${CB_MM_BOT_TOKEN:-}
-MATTERMOST_URL=${CB_MM_CHAT_URL:-}
-MATTERMOST_TOKEN=${CB_MM_BOT_TOKEN:-}
-CB_MM_TEAM=${CB_MM_TEAM:-}
-MM_TEAM=${CB_MM_TEAM:-}
-CB_MM_CHANNEL=${CB_MM_CHANNEL:-}
-MM_CHANNEL=${CB_MM_CHANNEL:-}
-${CB_MM_PROJECT_CHANNEL:+CB_MM_PROJECT_CHANNEL=${CB_MM_PROJECT_CHANNEL}}
-${CB_MM_PROJECT_CHANNEL:+MM_PROJECT_CHANNEL=${CB_MM_PROJECT_CHANNEL}}
-EOF
 }
 
 # --- a bot kept for `claude --continue` (RT-6.10) ------------------------------

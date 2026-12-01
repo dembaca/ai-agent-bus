@@ -60,9 +60,8 @@ _HTTP_URL = re.compile(r"^(https?)://([A-Za-z0-9.:\[\]-]+)(/[A-Za-z0-9._~%+-]*)*
 # The Needs: grammar (ADR-011 point 3, CLAUDE.md "Releasing"): `CB_*` and
 # `MM_*` names (the old ones while their fallbacks and the registrar's names
 # last, docs/env-names.md "The Needs: rule"), versions x.y.z and lowercase words of at most 15 letters, each with an
-# optional `,` or `.`, one space between, at most NEEDS_MAX characters. The
-# same text as CB_NEEDS_RE in bin/mm-agent-lib.sh; scripts/doc-check.py reads
-# both from here.
+# optional `,` or `.`, one space between, at most NEEDS_MAX characters.
+# scripts/doc-check.py reads the pattern and the limit from here.
 NEEDS_PATTERN = r"^((CB|MM)_[A-Z0-9_]+|[0-9]+\.[0-9]+\.[0-9]+|[a-z]{1,15})[,.]?( ((CB|MM)_[A-Z0-9_]+|[0-9]+\.[0-9]+\.[0-9]+|[a-z]{1,15})[,.]?)*$"
 NEEDS_MAX = 120
 _NEEDS = re.compile(NEEDS_PATTERN)
