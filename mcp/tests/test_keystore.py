@@ -189,10 +189,13 @@ class FakeCli:
     The value a store hands over must arrive on stdin only: the tests check
     each recorded argv against it."""
 
-    def __init__(self, *, mac_i_takes: bool = True) -> None:
+    def __init__(self, *, mac_i_takes: bool = True, default_keychain: bytes | None = None) -> None:
         self.items: dict[tuple[str, str], bytes] = {}
         self.calls: list[tuple[list[str], bytes | None, float]] = []
         self.mac_i_takes = mac_i_takes
+        # what `security default-keychain` prints; None: a login keychain
+        self.default_keychain = (b'    "/Users/u/Library/Keychains/login.keychain-db"\n'
+                                 if default_keychain is None else default_keychain)
 
     def __call__(self, argv, stdin, timeout):
         argv = list(argv)
@@ -207,6 +210,8 @@ class FakeCli:
         return args[args.index(flag) + 1]
 
     def _mac(self, args, stdin):
+        if args == ["default-keychain"]:
+            return keystore.Ran(0 if self.default_keychain else 1, self.default_keychain, b"")
         if args == ["-i"]:
             words = stdin.decode().split()
             assert words[0] == "add-generic-password" and "-U" in words
@@ -435,9 +440,11 @@ def test_choose_reads_first_and_takes_a_keychain_that_holds_the_seed(state):
     cli.items[(keystore.SERVICE, keystore.NKEY_SEED)] = _encoded("SUAMKEYSEED").encode()
     s = keystore.choose({}, runner=cli, **MAC)
     assert isinstance(s, keystore.MacKeychain) and s.timeout == keystore.OP_TIMEOUT
-    assert [c[0] for c in cli.calls] == [["/usr/bin/security", "find-generic-password", "-s",
+    assert [c[0] for c in cli.calls] == [["/usr/bin/security", "default-keychain"],
+                                         ["/usr/bin/security", "find-generic-password", "-s",
                                           keystore.SERVICE, "-a", "nkey_seed"]]  # no -w, no write
-    assert all(t == keystore.PROBE_TIMEOUT for _, _, t in cli.calls)
+    assert cli.calls[0][2] == keystore.DEFAULT_KEYCHAIN_TIMEOUT
+    assert all(t == keystore.PROBE_TIMEOUT for _, _, t in cli.calls[1:])
     assert (state / "mm-agent-bus" / "login" / "store_backend").read_text() == "keychain"
 
 
@@ -445,7 +452,7 @@ def test_choose_writes_a_probe_of_its_own_name_only_when_there_is_nothing_to_rea
     cli = FakeCli()
     s = keystore.choose({}, runner=cli, **MAC)
     assert isinstance(s, keystore.MacKeychain)
-    assert cli.calls[0][0][1:] == ["find-generic-password", "-s", keystore.SERVICE, "-a", "nkey_seed"]
+    assert cli.calls[1][0][1:] == ["find-generic-password", "-s", keystore.SERVICE, "-a", "nkey_seed"]
     assert cli.items == {}  # the probe entry is gone
     probes = {argv[argv.index("-a") + 1] for argv, _, _ in cli.calls if "-a" in argv}
     probes |= {stdin.decode().split()[5] for argv, stdin, _ in cli.calls if argv[-1] == "-i"}
@@ -563,6 +570,104 @@ def test_without_corral_the_keychain_locks_in_the_one_host_state_dir(state):
     h = k.try_lock("refresh_a")
     assert h is not None and other.try_lock("refresh_a") is None
     k.unlock(h)
+
+
+MARKER = ("mm-agent-bus", "login", "store_backend")
+
+
+def _never(*a):
+    raise AssertionError("no keychain call may run")
+
+
+@pytest.mark.parametrize("failure", ["refused", "timed out"])
+def test_a_failed_or_timed_out_probe_is_recorded_and_never_repeated(state, failure):
+    """RT-6.34 step 8: the probe's write fails (read back wrong) or hangs past its
+    timeout; the file is chosen, recorded, and the next start probes nothing."""
+    if failure == "refused":
+        cli = FakeCli(mac_i_takes=False)
+    else:
+        inner = FakeCli()
+
+        def cli(argv, stdin, timeout):
+            if list(argv)[1:] == ["-i"]:
+                raise keystore.KeyStoreError("security: timed out")  # what run() raises
+            return inner(argv, stdin, timeout)
+    assert isinstance(keystore.choose({}, runner=cli, **MAC), keystore.HostFile)
+    assert state.joinpath(*MARKER).read_text() == "file"
+    assert isinstance(keystore.choose({}, runner=_never, **MAC), keystore.HostFile)
+
+
+def test_the_marker_says_file_before_the_probe_writes_so_a_killed_start_never_probes_again(state):
+    """RT-6.34 step 8: the client ends the server while macOS shows a dialog over the
+    probe's write: the file was recorded before it, so no later start probes."""
+    seen = []
+
+    def killed(argv, stdin, timeout):
+        if list(argv)[1:] == ["-i"]:
+            seen.append(state.joinpath(*MARKER).read_text())
+            raise KeyboardInterrupt  # the process dies here
+        return FakeCli()(argv, stdin, timeout)
+    with pytest.raises(KeyboardInterrupt):
+        keystore.choose({}, runner=killed, **MAC)
+    assert seen == ["file"]
+    assert isinstance(keystore.choose({}, runner=_never, **MAC), keystore.HostFile)
+
+
+def test_a_marker_the_store_refuses_to_write_means_the_file_and_no_probe(state, caplog):
+    """RT-6.34 step 8: before, a KeyStoreError from the marker left choose() raising,
+    and every later use of the store chose (and probed) again."""
+    real = state / "elsewhere"
+    real.mkdir(parents=True, mode=0o700)
+    (state / "mm-agent-bus").mkdir()
+    (state / "mm-agent-bus" / "login").symlink_to(real)
+    with caplog.at_level("WARNING"):
+        s = keystore.choose({}, runner=_never, **MAC)
+    assert isinstance(s, keystore.HostFile)
+    assert "the choice cannot be recorded (KeyStoreError)" in caplog.text
+
+
+@pytest.mark.parametrize("printed", [b"", b"security: SecKeychainCopyDefault: A default keychain could not be found.\n"])
+def test_no_default_keychain_means_the_file_without_a_probe(state, printed, caplog):
+    """RT-6.34 step 8: `security default-keychain` names none: no probe, whose write
+    would make macOS ask for a keychain; the file, recorded."""
+    cli = FakeCli(default_keychain=printed)
+    with caplog.at_level("INFO"):
+        s = keystore.choose({}, runner=cli, **MAC)
+    assert isinstance(s, keystore.HostFile)
+    assert [c[0][1:] for c in cli.calls] == [["default-keychain"]]
+    assert state.joinpath(*MARKER).read_text() == "file"
+    assert "no default keychain" in caplog.text
+    assert isinstance(keystore.choose({}, runner=_never, **MAC), keystore.HostFile)
+
+
+def test_a_home_that_is_not_the_users_own_means_the_file_without_any_keychain_call(state, tmp_path):
+    """RT-6.34 step 8: `$HOME` a corral home (`~/.cache/corral/home-*`) in a process that
+    lacks CORRAL_SANDBOX: no keychain call at all, the file, recorded."""
+    own = tmp_path / "Users" / "u"
+    corral_home = own / ".cache" / "corral" / "home-0a1979dd"
+    corral_home.mkdir(parents=True)
+    s = keystore.choose({"HOME": str(corral_home)}, runner=_never, user_home=lambda: str(own), **MAC)
+    assert isinstance(s, keystore.HostFile)
+    assert state.joinpath(*MARKER).read_text() == "file"
+
+
+def test_the_users_own_home_through_a_link_still_probes(state, tmp_path):
+    own = tmp_path / "home"
+    own.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(own)
+    s = keystore.choose({"HOME": str(link)}, runner=FakeCli(), user_home=lambda: str(own), **MAC)
+    assert isinstance(s, keystore.MacKeychain)
+    assert state.joinpath(*MARKER).read_text() == "keychain"
+
+
+def test_a_foreign_home_keeps_the_linux_secret_service_probe(state, tmp_path):
+    """RT-6.34 step 8: libsecret answers over the session bus, not from `$HOME`:
+    the check is macOS's only."""
+    s = keystore.choose({"HOME": str(tmp_path / "other")}, platform="linux", runner=FakeCli(),
+                        find_tool=_tools(secret_tool="/usr/bin/secret-tool"),
+                        user_home=lambda: str(tmp_path / "own"))
+    assert isinstance(s, keystore.SecretTool)
 
 
 def test_default_chooses_once_per_process(tmp_path, monkeypatch):

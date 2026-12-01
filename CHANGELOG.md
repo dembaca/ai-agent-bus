@@ -3,6 +3,23 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+### Fixed
+
+- **The key store probes the keychain no more where none can answer** (RT-6.34 step 8).
+  On macOS a start without a recorded choice wrote a worthless `probe_<16 letters>` item
+  through `/usr/bin/security`; in a process whose `$HOME` is a corral home without
+  `CORRAL_SANDBOX` (or on a Mac without a default keychain) macOS asked the person in a
+  dialog for a keychain to keep it in, again at every such start. Now no probe runs when
+  `$HOME` is not the user's own home (the user database's, both resolved) or
+  `security default-keychain` names none (2 s at most): the 0600 file, recorded. The
+  marker says "file" before any probe runs, so one that fails, times out or whose process
+  is ended while the dialog waits never runs again in that directory; a marker the store
+  refuses to write (a link in its place) now means the file without a probe, where before
+  `choose()` raised and every later use of the store chose and probed again. Linux's
+  `secret-tool` keeps its probe: libsecret answers over the session bus, not from `$HOME`.
+
 ## 0.106.0
 
 Needs: every channel on nats with every piece on, bridge and login service on this release, new names set.

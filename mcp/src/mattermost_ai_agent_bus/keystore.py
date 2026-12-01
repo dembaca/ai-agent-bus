@@ -12,7 +12,10 @@ entry under the service `SERVICE`, account = the entry name.
 always the 0600 file in the sandbox's own home. Else the choice of the host's
 first start, kept in a marker beside the file store: the system keychain where
 one answers a read (or, with nothing to read, a write) probe within
-`PROBE_TIMEOUT`, else the 0600 file in the host's state directory. Every store
+`PROBE_TIMEOUT`, else the 0600 file in the host's state directory. The marker
+says "file" before the probe runs, so a probe that fails, hangs or is killed
+never runs again there; on macOS no probe runs where no keychain can answer
+(no default keychain, or `$HOME` not the user's own home). Every store
 locks with flock on lock files in its 0700 directory, a keychain having no
 locks, so sessions on one host renew one at a time. `migrate_from` moves the
 entries of an earlier store into the chosen one.
@@ -30,6 +33,7 @@ import fcntl
 import hashlib
 import logging
 import os
+import pwd
 import re
 import secrets
 import stat
@@ -54,6 +58,8 @@ SERVICE = "mm-agent-bus-login"
 # a sandbox that denies the Mach lookup) is killed and counts as an error.
 OP_TIMEOUT = 10.0
 PROBE_TIMEOUT = 3.0
+# How long `security default-keychain` may take before the choice (RT-6.34 step 8).
+DEFAULT_KEYCHAIN_TIMEOUT = 2.0
 _NAME_RE = re.compile(r"^[a-z_]{1,40}$")
 
 
@@ -528,33 +534,71 @@ def _choice_lock(directory: Path) -> Iterator[None]:
         os.close(fd)
 
 
+def _user_home() -> str:
+    """The home directory the user database names for this user (not `$HOME`)."""
+    return pwd.getpwuid(os.getuid()).pw_dir
+
+
+def _no_mac_keychain(environ: Mapping[str, str] | None, tool: str, runner: Runner,
+                     user_home: Callable[[], str]) -> str:
+    """Why no macOS keychain can answer here, without a probe, or '' (RT-6.34 step 8).
+    A `$HOME` other than the user's own (a corral home, `~/.cache/corral/home-*`)
+    has no keychain search list, and a probe's write there makes macOS ask the person
+    for a keychain in a dialog; so does one without a default keychain."""
+    env = os.environ if environ is None else environ
+    home = env.get("HOME", "")
+    if home:
+        try:
+            own = user_home()
+        except (KeyError, OSError):
+            own = ""
+        if own and os.path.realpath(home) != os.path.realpath(own):
+            return "$HOME is not this user's own home"
+    try:
+        r = runner([tool, "default-keychain"], None, DEFAULT_KEYCHAIN_TIMEOUT)
+    except KeyStoreError as exc:
+        return f"no default keychain ({exc})"
+    if r.code != 0 or b'"' not in r.out:
+        return f"no default keychain (exit {r.code})"
+    return ""
+
+
 def choose(environ: Mapping[str, str] | None = None, *, platform: str = sys.platform,
            runner: Runner = run, find_tool: Callable[[str], str | None] = _find_tool,
-           probe_timeout: float = PROBE_TIMEOUT) -> KeyStore:
+           probe_timeout: float = PROBE_TIMEOUT,
+           user_home: Callable[[], str] = _user_home) -> KeyStore:
     """Under corral the 0600 file in the sandbox's home, never a keychain
     (#154 decision 10). Else what the marker in `store_directory()` recorded;
     at the first start the system keychain if it answers within
-    `probe_timeout`, else the 0600 file, and the marker records it. When the
-    lock or the marker cannot be written (OSError), the 0600 file in that
-    directory, unrecorded, with a warning: never an exception."""
+    `probe_timeout`, else the 0600 file, and the marker records it. On macOS
+    no probe runs where no keychain can answer (`_no_mac_keychain`): the file,
+    recorded. The marker says "file" before any probe, so a probe that fails,
+    times out or whose process is killed never runs again in that directory
+    (RT-6.34 step 8). When the lock or the marker cannot be written (OSError,
+    KeyStoreError), the 0600 file in that directory, unrecorded, with a warning
+    and without a probe: never an exception."""
     directory = store_directory(environ)
     files = HostFile(directory)
     if under_corral(environ):
         return files
     candidate: _Keychain | None = None
+    no_keychain: Callable[[], str] = lambda: ""  # noqa: E731
     if platform == "darwin" and (tool := find_tool("security")):
         candidate = MacKeychain(directory, tool, runner=runner, timeout=probe_timeout)
+        mac_tool = tool
+        no_keychain = lambda: _no_mac_keychain(environ, mac_tool, runner, user_home)  # noqa: E731
     elif platform.startswith("linux") and (tool := find_tool("secret-tool")):
         candidate = SecretTool(directory, tool, runner=runner, timeout=probe_timeout)
     try:
-        return _choose_recorded(directory, files, candidate)
-    except OSError as exc:
+        return _choose_recorded(directory, files, candidate, no_keychain)
+    except (OSError, KeyStoreError) as exc:
         log.warning("key store: the choice cannot be recorded (%s), using the 0600 file without it",
                     type(exc).__name__)
         return files
 
 
-def _choose_recorded(directory: Path, files: HostFile, candidate: _Keychain | None) -> KeyStore:
+def _choose_recorded(directory: Path, files: HostFile, candidate: _Keychain | None,
+                     no_keychain: Callable[[], str]) -> KeyStore:
     with _choice_lock(directory):
         try:
             recorded = files.load(BACKEND_ENTRY)
@@ -569,12 +613,21 @@ def _choose_recorded(directory: Path, files: HostFile, candidate: _Keychain | No
                 return files
             candidate.timeout = OP_TIMEOUT
             return candidate
-        chosen: KeyStore = files
-        if candidate is not None and _usable(candidate):
-            candidate.timeout = OP_TIMEOUT
-            chosen = candidate
-        files.save(BACKEND_ENTRY, _KEYCHAIN if chosen is candidate else _FILE)
-        return chosen
+        # The file first: a probe that fails, hangs or is killed (the client ends the
+        # server while macOS shows a dialog) leaves it, and nothing probes here again.
+        # When it cannot be written, choose() takes the file without any probe.
+        files.save(BACKEND_ENTRY, _FILE)
+        if candidate is None:
+            return files
+        why = no_keychain()
+        if why:
+            log.info("key store: %s, using the 0600 file without a keychain probe", why)
+            return files
+        if not _usable(candidate):
+            return files
+        candidate.timeout = OP_TIMEOUT
+        files.save(BACKEND_ENTRY, _KEYCHAIN)
+        return candidate
 
 
 _chosen: KeyStore | None = None
