@@ -2012,7 +2012,7 @@ async def _dm_agent(client: ChatPort, to: str) -> str:
 
 async def _dm_relay(client: ChatPort, to: str, message: str,
                     props: dict[str, Any] | None) -> str:
-    """A direct message through the bridge, with this session's own bot (RT-6.46): the
+    """A direct message through the bridge, with this session's own bot (RT-6.47): the
     recipient's Mattermost username when the bridge sent it, '' when this session holds a bot
     and needs no relay. Only the port of a NATS home has `dm_relay`; its refusals raise."""
     send = getattr(client, "dm_relay", None)
@@ -2107,10 +2107,10 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
             call=_changed(debug.call_line("post_message", notes, **given), notes))
     dm_sent = await _dm_send(client, dm_to, body, props_final) if nats_dm else ""
     dm_agent = ""  # the NATS name a DM that stays on Mattermost answers
-    relayed = ""  # the recipient's username when the bridge sent the DM (RT-6.46)
+    relayed = ""  # the recipient's username when the bridge sent the DM (RT-6.47)
     if nats_dm and not dm_sent:
         # No NATS lane: a session without a Mattermost path of its own sends through the bridge
-        # with its own bot (RT-6.46). A refusal is the bridge's, in its own words.
+        # with its own bot (RT-6.47). A refusal is the bridge's, in its own words.
         try:
             relayed = await _dm_relay(client, dm_to, body, props_final)
         except NatsBusError as exc:  # the bridge's own words, a refusal or no answer
@@ -2118,7 +2118,7 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
         except ValueError as exc:
             return _refusal(str(exc))
     if relayed:
-        # Through the bridge (RT-6.46): a Mattermost DM posted by the bridge with this agent's
+        # Through the bridge (RT-6.47): a Mattermost DM posted by the bridge with this agent's
         # own bot. It has no NATS id either, so the answer names the recipient's username.
         stats.record("post", chars=len(message), w=_post_word(message))
         back = await _dm_agent(client, relayed)

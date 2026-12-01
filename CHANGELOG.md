@@ -14,7 +14,7 @@ before 0.5.0 are described in the git history.
   posts into the DM with the sender's own bot and carries the answer back
   (`<bus>.relay.dm.<agent>.<bot id>`). `post_message(to=…)` answers `over` with `nats`,
   `relay` or `mattermost`, and a NATS DM to an agent that is offline says
-  `recipient offline: read when it returns` (RT-6.36 step 7, RT-6.46, #460).
+  `recipient offline: read when it returns` (RT-6.36 step 7, RT-6.47, #460).
 
 ## 0.106.0
 

@@ -2396,7 +2396,7 @@ async def test_the_presence_states_the_dm_lane_and_only_a_true_counts() -> None:
 
 async def test_a_dm_relay_is_for_a_session_without_a_bot_only(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.46: with a bot of its own a session DMs on Mattermost; without one the bridge sends
+    """RT-6.47: with a bot of its own a session DMs on Mattermost; without one the bridge sends
     with the agent's own bot, and the answer names the recipient's username."""
     from mattermost_ai_agent_bus import requests
 
@@ -2404,7 +2404,7 @@ async def test_a_dm_relay_is_for_a_session_without_a_bot_only(
 
     async def fake_request(bus: Any, kind: str, payload: Any = None, **kw: Any) -> Any:
         sent.append({"kind": kind, **payload})
-        return {"sent": True, "to": "bob-bot"}
+        return {"post": "p" * 26, "channel": "d" * 26}
 
     monkeypatch.setattr(requests, "request", fake_request)
     port, _, _ = make()
@@ -2456,40 +2456,42 @@ async def test_a_dm_to_a_person_an_unknown_name_an_ask_or_a_thread_stays_on_matt
 
 async def test_a_relayed_dm_comes_from_the_bot_the_bridge_names(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.46: a DM the bridge relayed from another agent's Mattermost bot reaches the agent as
-    a DM from that bot, and the bridge's username for it is the one the agent shows and answers
-    (a session without a bot cannot read it from Mattermost)."""
+    """RT-6.47: a DM the bridge relayed from another agent's Mattermost bot reaches the agent as
+    a DM from that bot, and the bridge's `from` is the name the agent shows and answers (a
+    session without a bot cannot read it from Mattermost)."""
     _dm_switch(monkeypatch, on=False)  # the lane is read whatever the switch says
     port, _, _ = make()
     events = NatsEvents(port)
     await events.open()
     bot = BOT_B
-    await port._on_relay_dm(natsbus.RelayEvent(natsbus.DM_SINCE, bot, "bob-bot", "dembaca", 21,
-                                               1_800_000_000.0, Message("post", "hello")))
+    await port._on_relay_dm(natsbus.RelayEvent(
+        natsbus.DM_SINCE, bot, "bob-bot", "bus bridge copies of bob", "p" * 26, "hello", 0,
+        1_800_000_000_000, False, 21, 1_800_000_000.0))
     got = events._queue.get_nowait()  # type: ignore[union-attr]
     assert isinstance(got, PostEvent)
     assert (got.channel_type, got.post.channel_id, got.post.user_id) == ("D", "", bot)
-    assert got.post.message == "hello"
+    assert got.post.message == "hello" and got.post.id == "n1:@dm:21"
     assert await port.usernames({bot}) == {bot: "bob-bot"}
     assert await port.username(bot) == "bob-bot"
 
 
 async def test_a_relayed_dm_without_a_name_shows_the_bot_id(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.46: the name is the bridge's word, never a body's guess; without a valid one the DM
+    """RT-6.47: the name is the bridge's word, never a body's guess; without a valid one the DM
     still arrives, under its bot id."""
     port, _, _ = make()
     events = NatsEvents(port)
     await events.open()
-    await port._on_relay_dm(natsbus.RelayEvent(natsbus.DM_SINCE, BOT_B, "", "", 22,
-                                               1_800_000_000.0, Message("post", "hello")))
+    await port._on_relay_dm(natsbus.RelayEvent(
+        natsbus.DM_SINCE, BOT_B, "", "", "p" * 26, "hello", 0, 1_800_000_000_000, False, 22,
+        1_800_000_000.0))
     got = events._queue.get_nowait()  # type: ignore[union-attr]
     assert isinstance(got, PostEvent) and got.post.user_id == BOT_B
     assert await port.usernames({BOT_B}) != {BOT_B: ""}  # nothing empty was recorded
 
 
 async def test_unit_a_relayed_dm_on_the_dm_consumer_reaches_the_relay_strictly() -> None:
-    """RT-6.46: `<bus>.relay.dm.<name>.<bot id>` on `<name>_dm`, the bot the subject's last token;
+    """RT-6.47: `<bus>.relay.dm.<name>.<bot id>` on `<name>_dm`, the bot the subject's last token;
     its `name` and `owner` come from the body; another agent's lane, a repeat and a malformed body
     are dropped, and the cursor passes them."""
     from test_planb_piece10 import _reply
@@ -2497,14 +2499,15 @@ async def test_unit_a_relayed_dm_on_the_dm_consumer_reaches_the_relay_strictly()
     bus, _ = _unit_bus()
     got: list[natsbus.RelayEvent] = []
     bus.on_relay_dm = got.append
-    body = json.dumps({"v": 1, "kind": "post", "text": "hello", "name": "bob-bot",
-                       "owner": "dembaca"}).encode()
+    body = json.dumps({"v": 1, "mm": "p" * 26, "root": "", "text": "hello", "files": 0,
+                       "at": 1_800_000_000_000, "from": "bob-bot",
+                       "description": "bus bridge copies of bob"}).encode()
     await bus._on_deliver("@dm", f"bus.relay.dm.{bus.name}.{BOT_B}", _reply(bus, "@dm", 5, 1), body)
     await bus._on_deliver("@dm", f"bus.relay.dm.{bus.name}.{BOT_B}", _reply(bus, "@dm", 5, 2), body)
     await bus._on_deliver("@dm", f"bus.relay.dm.other-agent.{BOT_B}", _reply(bus, "@dm", 6, 3), body)
     await bus._on_deliver("@dm", f"bus.relay.dm.{bus.name}.{BOT_B}", _reply(bus, "@dm", 7, 4), b"not json")
-    assert [(e.bot, e.name, e.owner, e.message.text, e.stream_seq) for e in got] == [
-        (BOT_B, "bob-bot", "dembaca", "hello", 5)]
+    assert [(e.bot, e.name, e.post, e.text, e.at, e.stream_seq) for e in got] == [
+        (BOT_B, "bob-bot", "p" * 26, "hello", 1_800_000_000_000, 5)]
     assert bus._last_seq["@dm"] == 7
 
 
@@ -2538,7 +2541,7 @@ async def test_post_message_names_an_offline_recipient_in_its_answer(
 
 async def test_post_message_through_the_bridge_answers_with_the_relay(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.46: a session with no Mattermost path sends through the bridge with its own bot,
+    """RT-6.47: a session with no Mattermost path sends through the bridge with its own bot,
     and the answer says so; the bridge's refusal is the tool's, in its words."""
     from mattermost_ai_agent_bus.requests import RequestError
 

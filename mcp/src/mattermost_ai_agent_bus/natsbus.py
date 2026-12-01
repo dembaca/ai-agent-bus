@@ -663,6 +663,38 @@ def decode_presence_dm_lane(data: bytes) -> bool:
 
 
 
+RELAY_TEXT_MAX = 16383  # Mattermost's post limit; the bridge cuts at 48 KiB and says `cut`
+RELAY_DESCRIPTION_MAX = 1024  # the bot description as the registrar bound it (ADR-003)
+
+
+def decode_relay(data: bytes, bot: str, where: str, stream_seq: int, time: float) -> RelayEvent:
+    """The bridge's relayed DM (RT-6.47 step 4), strict: `v` 1, `mm` a Mattermost post id, `text`
+    a string within Mattermost's limit (the bridge cuts longer text and says `cut`), `files` a
+    count, `at` the post's create time in ms, `from` a username and `description` a bot
+    description within its bound, both optional (an older bridge states none, and the agent then
+    knows no name). Anything else raises MessageError, whose text never holds the content."""
+    obj = _obj(data)
+    if obj.get("v") != 1:
+        raise MessageError("not a relayed direct message of format v1")
+    mm, text = obj.get("mm"), obj.get("text", "")
+    files, at = obj.get("files", 0), obj.get("at", 0)
+    name, description = obj.get("from", ""), obj.get("description", "")
+    if not (isinstance(mm, str) and BOT_RE.fullmatch(mm)):
+        raise MessageError("mm is not a Mattermost post id")
+    if not isinstance(text, str) or len(text) > RELAY_TEXT_MAX or not _wellformed(text):
+        raise MessageError("text is not a well-formed post")
+    if not (isinstance(files, int) and not isinstance(files, bool) and 0 <= files <= MAX_FILES):
+        raise MessageError("files is not a count of files")
+    if not (isinstance(at, int) and not isinstance(at, bool) and at >= 0):
+        raise MessageError("at is not a time")
+    if not isinstance(name, str) or (name and not USERNAME_RE.fullmatch(name)):
+        raise MessageError("from is not a username")
+    if not isinstance(description, str) or len(description) > RELAY_DESCRIPTION_MAX:
+        raise MessageError("description is too long")
+    return RelayEvent(where, bot, name, description, mm, text, files, at,
+                      obj.get("cut") is True, stream_seq, time)
+
+
 def link_tag(name: str) -> str:
     """The 16 characters of the hash part of an agent name that the roster status shows
     (RT-6.37); '' for a name shorter than the hash part (NAME_HASH_LEN characters)."""
@@ -1572,7 +1604,7 @@ class Event:
     stream_seq: int
     time: float  # the server's timestamp, seconds since the epoch
     message: Message
-    # RT-6.46: this DM was relayed by the bridge from a Mattermost bot, so `sender` is that
+    # RT-6.47: this DM was relayed by the bridge from a Mattermost bot, so `sender` is that
     # bot's Mattermost user id, not a NATS name (only a relayed DM ever sets this).
     relay: bool = False
 
@@ -1590,17 +1622,22 @@ class PersonEvent:
 
 @dataclass(frozen=True)
 class RelayEvent:
-    """A direct message the bridge relayed from another agent's Mattermost bot (RT-6.46), from
+    """A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47), from
     `<bus>.relay.dm.<name>.<Mattermost user id>`: the sender is that bot (a Mattermost user id,
-    never a NATS name), named for the agent to answer it."""
+    never a NATS name), named for the agent to answer it. The body is the bridge's own
+    (RT-6.47 step 4: `{"v":1,"mm","root","text","files","at","from","description"}`)."""
 
     where: str  # DM_SINCE: a relayed DM has no channel either
     bot: str  # the sender's Mattermost user id (the subject's last token)
-    name: str  # its username, as the bridge states it
-    owner: str  # the agent's owner when the bridge states one, else ''
+    name: str  # `from`: its username, as the bridge states it
+    description: str  # its bot description as the registrar bound it, for the owner's rule
+    post: str  # `mm`: the Mattermost post id of the DM
+    text: str
+    files: int  # how many files the post has (a session without a bot reads none)
+    at: int  # `at`: the post's Mattermost create time, ms
+    cut: bool  # the bridge cut the text at 48 KiB
     stream_seq: int
     time: float  # the server's timestamp, seconds since the epoch
-    message: Message
 
 
 class LoginLike(Protocol):
@@ -1687,7 +1724,7 @@ class NatsBus:
         self.on_person_gap: Callable[[str], None] | None = None  # a gap on a person's consumer (RT-6.42)
         # A person's direct message to this agent (plan B piece 10, RT-6.13): `where` is DM_SINCE.
         self.on_person_dm: PersonCallback | None = None
-        # A direct message the bridge relayed from another agent's Mattermost bot (RT-6.46):
+        # A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47):
         # `where` is DM_SINCE and the sender is that bot, not a NATS name.
         self.on_relay_dm: RelayCallback | None = None
         self._heartbeat_sec = heartbeat_sec
@@ -2840,7 +2877,7 @@ class NatsBus:
             await self._on_person_dm_deliver(tokens, ack, data, gap)
             return
         if where == DM_SINCE and tokens[:4] == [self._s.bus, "relay", "dm", self.name]:
-            # RT-6.46: another agent's DM, relayed by the bridge from that agent's Mattermost
+            # RT-6.47: another agent's DM, relayed by the bridge from that agent's Mattermost
             # bot on the DM consumer's third filter, `<bus>.relay.dm.<name>.<bot id>`.
             await self._on_relay_dm_deliver(tokens, ack, data, gap)
             return
@@ -2924,10 +2961,11 @@ class NatsBus:
         return handle
 
     async def _on_relay_dm_deliver(self, tokens: list[str], ack: Any, data: bytes, gap: bool) -> None:
-        """A direct message the bridge relayed from another agent's Mattermost bot (RT-6.46),
+        """A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47),
         from `<bus>.relay.dm.<name>.<bot id>`: the sender is that bot, the subject's last token,
-        never the body's. The body is a message of format v1 (`decode`, strict) whose `name` and
-        `owner` state who the bot is. It shares the DM consumer's sequence with the agent DMs and
+        never the body's. The body is the bridge's own (`decode_relay`, strict), with its `from`
+        and the bot `description` the registrar bound. It shares the DM consumer's sequence with
+        the agent DMs and
         a person's DMs: a gap is the DMs' gap, a repeat after a restart from `since` is dropped,
         and it is handed like a DM so the cursor (and the read mark) passes it."""
         at = int(ack.time * 1000)
@@ -2943,21 +2981,14 @@ class NatsBus:
         if ack.stream_seq <= self._last_seq.get(DM_SINCE, 0):
             return  # a repeat after a restart from `since`
         try:
-            message = decode(data, self._s.props_prefix)
-            obj = _obj(data)
+            event = decode_relay(data, bot, DM_SINCE, ack.stream_seq, ack.time)
         except MessageError as exc:
             log.warning("nats bus: dropped a malformed relayed direct message (seq %d): %s",
                         ack.stream_seq, exc)
             self._handed(DM_SINCE, ack.stream_seq, at)
             return
-        name = obj.get("name")
-        owner = obj.get("owner")
         callback = self.on_relay_dm
         if callback is not None:
-            event = RelayEvent(DM_SINCE, bot,
-                               name if isinstance(name, str) and USERNAME_RE.fullmatch(name) else "",
-                               owner if isinstance(owner, str) and 0 < len(owner) <= 64 else "",
-                               ack.stream_seq, ack.time, message)
             try:
                 res = callback(event)
                 if inspect.isawaitable(res):
