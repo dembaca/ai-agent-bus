@@ -131,7 +131,7 @@ from functools import partial
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
-from . import a2a, config, files, identity, lease, natsbus, natsfiles, owners, planb, session_file
+from . import a2a, config, files, identity, lease, natsbus, natsfiles, owners, planb, profile, session_file
 from . import requests as bridge_requests
 from .events import ChatEvent, EventSource, EventStream, MembershipEvent, PostEvent, ReactionEvent
 from .ids import _ID, NATS_POST, dm_seq
@@ -2197,7 +2197,7 @@ class NatsPort:
 
         username = to.strip().lstrip("@").lower()
         result = await requests.request(bus, "dm",  # type: ignore[arg-type]
-                                        {"op": "send", "to": username,
+                                        {"to": username,
                                          "text": message,
                                          "props": wire_props(props, self._s.props_prefix)})
         post = result.get("post") if isinstance(result, dict) else None
@@ -3781,6 +3781,10 @@ class NatsPort:
         return (known & set(bots)) | (await self.inner.agents(rest) if rest else set()) | nats
 
     async def agent_owner(self, user_id: str) -> str | None:
+        # A bot whose DM the bridge relayed (RT-6.47): its owner is the one its registrar-bound
+        # description names, as the bridge read it (ADR-003); '' (foreign) without one.
+        if (desc := self._relay_descriptions.get(user_id)) is not None:
+            return profile.owner(desc)
         # A NATS sender's owner is the one its presence proves (RT-6.37), else "" (an
         # owner that is none), which is foreign for the peer split (owners.read); not
         # None, which is "not readable" (also foreign, ADR-016, but logged as an outage).
@@ -4054,6 +4058,8 @@ class NatsPort:
         return self.linked([{"id": user_id, "text": text}]).get(user_id, "")
 
     async def bot_description(self, user_id: str) -> str | None:
+        if (desc := self._relay_descriptions.get(user_id)) is not None:
+            return desc  # a relayed bot's, as the bridge read it (RT-6.47)
         # plan B piece 4: never a bot's description, nor the registrar's attestation of it
         return (None if is_nats_user(user_id) or is_person(user_id) or self._piece4()
                 else await self.inner.bot_description(user_id))

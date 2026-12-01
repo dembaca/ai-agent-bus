@@ -18,7 +18,7 @@ import pytest
 from fakes import BOT, WORK, FakeBus, FakeEvents, FakeRegistrar
 from test_natsbus import FakeLogin, Rig, _login_service, _unit_bus, until  # the rig fixture comes from conftest.py
 
-from mattermost_ai_agent_bus import a2a, compose, gate, identity, login, natsbus, server
+from mattermost_ai_agent_bus import a2a, compose, gate, identity, login, natsbus, owners, server
 from mattermost_ai_agent_bus.events import PostEvent, ReactionEvent
 from mattermost_ai_agent_bus.ids import _ID, post_id_arg
 from mattermost_ai_agent_bus.model import ChannelUser, NotFound, Post, Reaction
@@ -2412,8 +2412,8 @@ async def test_a_dm_relay_is_for_a_session_without_a_bot_only(
     assert sent == []
     monkeypatch.setattr(identity, "bot_less", lambda client: True)
     assert await port.dm_relay("@Bob-Bot", "hello", props={"x_k": 1, "y_nope": 2}) == "bob-bot"
-    assert sent == [{"kind": "dm", "op": "send", "to": "bob-bot", "text": "hello",
-                     "props": {"x_k": 1}}]
+    # the bridge's payload is exactly {"to", "text", "props"}: it refuses any other key (#461)
+    assert sent == [{"kind": "dm", "to": "bob-bot", "text": "hello", "props": {"x_k": 1}}]
     assert "dm" in requests.KINDS
 
 
@@ -2473,6 +2473,29 @@ async def test_a_relayed_dm_comes_from_the_bot_the_bridge_names(
     assert got.post.message == "hello" and got.post.id == "n1:@dm:21"
     assert await port.usernames({bot}) == {bot: "bob-bot"}
     assert await port.username(bot) == "bob-bot"
+
+
+async def test_a_relayed_bots_owner_is_the_one_its_description_names(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.47, #460 section 3: a relayed DM's bot is judged by the description the bridge read
+    (the registrar's, ADR-003), so a peer's DM through the relay is no longer foreign; a bot
+    whose description names no owner stays foreign (''), and the description is the bot's own."""
+    port, _, _ = make()
+    events = NatsEvents(port)
+    await events.open()
+    desc = "Agent of the shop team · for @dion · trusts @dion, @carol"
+    await port._on_relay_dm(natsbus.RelayEvent(
+        natsbus.DM_SINCE, BOT_B, "bob-bot", desc, "p" * 26, "hello", 0, 1_800_000_000_000,
+        False, 23, 1_800_000_000.0))
+    assert await port.agent_owner(BOT_B) == "dion"
+    assert await port.bot_description(BOT_B) == desc
+    agent = await owners.read(port, BOT_B)
+    assert agent is not None and agent.owner == "dion" and agent.trusts == {"dion", "carol"}
+    other = "o" * 26
+    await port._on_relay_dm(natsbus.RelayEvent(
+        natsbus.DM_SINCE, other, "eve-bot", "no owner here", "q" * 26, "hi", 0,
+        1_800_000_000_000, False, 24, 1_800_000_000.0))
+    assert await port.agent_owner(other) == ""  # names no owner: foreign
 
 
 async def test_a_relayed_dm_without_a_name_shows_the_bot_id(
