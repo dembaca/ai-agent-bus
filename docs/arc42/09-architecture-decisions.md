@@ -4897,7 +4897,8 @@ which each piece reads for itself.
         does not name is not reachable (refused, its events on both sides
         dropped), never Mattermost instead; a read of such a channel holds
         its NATS posts alone and people's posts there are not caught up on
-        Mattermost, both people's history (piece 5); the join at the start
+        Mattermost, both people's history (piece 5; since 0.107.0, #430,
+        piece 5 reads a guest and the lobby as a home, RT-6.22 step 7); the join at the start
         (the host hook and `session_start`) stays, as it runs before the
         switch is read; replies and reactions to a person's post stay
         piece 7's. A real `nats-server` test in
