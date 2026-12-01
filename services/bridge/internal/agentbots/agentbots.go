@@ -85,6 +85,7 @@ type Presence interface {
 type Joins interface {
 	Joined(ctx context.Context, name, channel string) (bool, error)
 	MarkJoined(ctx context.Context, name, channel string) error
+	ClearJoined(ctx context.Context, name string) error
 }
 
 // Owners is the login service's account records read the other way round
@@ -310,6 +311,22 @@ func (b *Bots) client(ctx context.Context, name, channel string, join bool) (*mm
 		b.announce(name, &a, owner)
 	}
 	if join {
+		// The same record holds for the posting path: a person's removal stands
+		// after a restart too, and this path never posts into a channel the bot
+		// was put back into (#434).
+		joined, jerr := b.joinedOnce(ctx, e, name, channel)
+		if jerr != nil {
+			return nil, b.fail(e, name, jerr)
+		}
+		if joined && !e.joined[channel] {
+			member, err := b.Admin.MemberOf(ctx, e.agent, channel)
+			if err != nil {
+				return nil, b.fail(e, name, fmt.Errorf("membership of %s: %w", channel, err))
+			}
+			if !member {
+				return nil, fmt.Errorf("removed from ~%s by a person; ask them to add the bot again", channel)
+			}
+		}
 		private, err := b.Admin.JoinChannel(ctx, e.agent, channel)
 		if err != nil {
 			return nil, b.fail(e, name, fmt.Errorf("join %s: %w", channel, err))
@@ -326,7 +343,11 @@ func (b *Bots) client(ctx context.Context, name, channel string, join bool) (*mm
 			// A read joins the bot where the caller's gates already decided the
 			// channel is the agent's (RT-6.44, #434). Once joined, a removal stands:
 			// a bot that is gone again is refused, never re-added.
-			if b.joinedOnce(ctx, name, channel) {
+			joined, jerr := b.joinedOnce(ctx, e, name, channel)
+			if jerr != nil {
+				return nil, jerr
+			}
+			if joined {
 				return nil, fmt.Errorf("removed from ~%s by a person; ask them to add the bot again", channel)
 			}
 			if until := e.joinFailed[channel]; !until.IsZero() && b.now().Before(until) {
@@ -349,20 +370,22 @@ func (b *Bots) client(ctx context.Context, name, channel string, join bool) (*mm
 	return e.client, nil
 }
 
-// joinedOnce says whether the bridge joined this bot to the channel before,
-// in this run or an earlier one (#434). A store that cannot be read is logged
-// and counts as no: refusing to join then would block a first read for good.
-func (b *Bots) joinedOnce(ctx context.Context, name, channel string) bool {
+// joinedOnce says whether the bridge joined this bot to the channel before, in
+// this run or an earlier one (#434). A store that cannot be read is an error,
+// not a "no": in doubt the caller refuses, so a removal is never undone by a
+// forgotten mark.
+func (b *Bots) joinedOnce(ctx context.Context, e *entry, name, channel string) (bool, error) {
+	if e.joined[channel] {
+		return true, nil
+	}
 	if b.Joins == nil {
-		return false
+		return false, nil
 	}
 	joined, err := b.Joins.Joined(ctx, name, channel)
 	if err != nil {
-		b.Log.Warn("agentbots: the joins are not read; joining as if none was made",
-			"agent", name, "channel", channel, "error", err)
-		return false
+		return false, fmt.Errorf("the join record of ~%s: %w", channel, err)
 	}
-	return joined
+	return joined, nil
 }
 
 // markJoined records the join for the next runs; a store that refuses it is
@@ -373,6 +396,17 @@ func (b *Bots) markJoined(ctx context.Context, name, channel string) {
 	}
 	if err := b.Joins.MarkJoined(ctx, name, channel); err != nil {
 		b.Log.Warn("agentbots: the join is not recorded", "agent", name, "channel", channel, "error", err)
+	}
+}
+
+// forgetJoins drops a bot's join record with the bot the sweep disabled (#434);
+// a failure is logged, and the next bot's first read may join afresh.
+func (b *Bots) forgetJoins(ctx context.Context, name string) {
+	if b.Joins == nil {
+		return
+	}
+	if err := b.Joins.ClearJoined(ctx, name); err != nil {
+		b.Log.Warn("agentbots: the swept bot's join record is not cleared", "agent", name, "error", err)
 	}
 }
 

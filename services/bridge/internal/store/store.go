@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -176,6 +177,28 @@ func (s *KV) MarkJoined(ctx context.Context, name, channel string) error {
 	}
 	_, err := s.kv.Put(ctx, "j."+name+"."+channel, []byte("1"))
 	return err
+}
+
+// ClearJoined forgets every join of a bot that went (the sweep disabled it), so
+// its next bot does not start with a removal on its record (#434).
+func (s *KV) ClearJoined(ctx context.Context, name string) error {
+	if !validKey(name) {
+		return nil
+	}
+	keys, err := s.kv.Keys(ctx)
+	if err != nil {
+		return err
+	}
+	prefix := "j." + name + "."
+	for _, k := range keys {
+		if !strings.HasPrefix(k, prefix) {
+			continue
+		}
+		if err := s.kv.Delete(ctx, k); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Watermark is the newest `create_at` (ms) of a person's post or reaction this

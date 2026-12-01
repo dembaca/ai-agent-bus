@@ -4489,7 +4489,8 @@ which each piece reads for itself.
        and the agent's own bridge bot, never the bridge bot (RT-6.44), which
        the read joins to the channel when it is not a member there yet: once
        per agent and channel, kept in the bridge's bucket so a person's removal
-       stands (the read then refuses), with one INFO line naming the channel and
+       stands (the read, and after a restart a post, then refuse; a record that
+       cannot be read refuses too), with one INFO line naming the channel and
        whether it is private (the announced membership and the switch above are
        the gates, #434). One read per agent runs at a
        time; a second meanwhile answers `busy: a history read for this agent

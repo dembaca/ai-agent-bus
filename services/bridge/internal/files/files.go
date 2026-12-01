@@ -150,8 +150,8 @@ var sumRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // BotClient is the agents' own bots: a Mattermost client for the agent's own
 // token. It is agentbots.Bots (its Client method), and it must never be the
-// bridge bot. Client refuses a bot that is not a member of the channel; a
-// transfer never joins it there (agentbots.NotInChannel).
+// bridge bot. Client joins a bot that is not in the channel yet, once per
+// agent and channel, and refuses after a person removed it (#434).
 type BotClient interface {
 	Client(ctx context.Context, name, channel string) (*mm.Client, error)
 }

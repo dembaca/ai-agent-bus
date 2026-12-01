@@ -31,6 +31,7 @@ type fakeMM struct {
 	tokens  map[string][]map[string]any
 	byToken map[string]string // token -> user id
 	members map[string][]string
+	team    map[string]bool // the users Mattermost has in the team
 	created int
 	revoked []string
 	posts   []map[string]any
@@ -50,6 +51,7 @@ type fakeMM struct {
 func newFake(t *testing.T) *fakeMM {
 	f := &fakeMM{users: map[string]map[string]any{}, bots: map[string]map[string]any{},
 		tokens: map[string][]map[string]any{}, byToken: map[string]string{}, members: map[string][]string{},
+		team:      map[string]bool{},
 		reactions: map[string]bool{}, private: map[string]bool{}, noChannel: map[string]bool{}}
 	f.users["admin"] = map[string]any{"id": "admin", "username": "bus-admin", "is_bot": false, "roles": "system_user system_admin"}
 	f.users["poster"] = map[string]any{"id": "poster", "username": "bridge", "is_bot": true, "roles": "system_user"}
@@ -209,6 +211,7 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 	case key == "GET teams/name/team":
 		out(map[string]any{"id": "tid"})
 	case key == "POST teams/tid/members":
+		f.team[body["user_id"].(string)] = true
 		out(map[string]any{})
 	case r.Method == "GET" && len(p) == 5 && p[2] == "channels" && p[3] == "name":
 		if f.noChannel[p[4]] {
@@ -221,7 +224,12 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		out(map[string]any{"id": "c-" + p[4], "type": typ})
 	case r.Method == "POST" && len(p) == 3 && p[0] == "channels" && p[2] == "members":
-		f.members[p[1]] = append(f.members[p[1]], body["user_id"].(string))
+		uid, _ := body["user_id"].(string)
+		if !f.team[uid] { // Mattermost refuses a channel add for a user outside the team
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		f.members[p[1]] = append(f.members[p[1]], uid)
 		out(map[string]any{})
 	case r.Method == "GET" && len(p) == 4 && p[0] == "channels" && p[2] == "members":
 		if !slices.Contains(f.members[p[1]], p[3]) {
@@ -829,6 +837,20 @@ func (j *fakeJoins) MarkJoined(_ context.Context, name, channel string) error {
 	return nil
 }
 
+func (j *fakeJoins) ClearJoined(_ context.Context, name string) error {
+	if j.err != nil {
+		return j.err
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for k := range j.m {
+		if strings.HasPrefix(k, "j."+name+".") {
+			delete(j.m, k)
+		}
+	}
+	return nil
+}
+
 // #434, the crown's decision: a person who removes the bot from a channel sees
 // the removal stand - the bridge refuses the read and never joins again, also
 // after a restart (the mark is where the bridge's state is).
@@ -927,5 +949,74 @@ func TestAJoinLogsWhetherTheChannelIsPrivate(t *testing.T) {
 	defer mu.Unlock()
 	if !strings.Contains(buf.String(), "private=true") {
 		t.Fatalf("the join's line does not say private:\n%s", buf.String())
+	}
+}
+
+// #434: the posting path asks the record too - after a restart, a person's
+// removal keeps the bridge from posting under the bot as well as from reading.
+func TestARemovedBotIsNotUsedForAPostAfterARestart(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	joins := &fakeJoins{m: map[string]bool{}}
+	b := newBots(t, f, aliceAgent())
+	b.Joins = joins
+	if _, err := b.Client(ctx, "agent-a", "guest"); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.members["c-guest"] = nil // a person removed it
+	f.mu.Unlock()
+	restarted := newBots(t, f, aliceAgent())
+	restarted.Joins = joins
+	if s := restarted.Bot(ctx, "agent-a", "guest"); s != nil {
+		t.Fatal("a removed bot posts again after a restart")
+	}
+	f.mu.Lock()
+	joined := len(f.members["c-guest"])
+	f.mu.Unlock()
+	if joined != 0 {
+		t.Fatalf("the removed bot was joined again: %d", joined)
+	}
+}
+
+// #434: a join record that cannot be read is an error, never a "never joined":
+// the read and the post both refuse rather than undo a removal.
+func TestAJoinRecordThatCannotBeReadRefuses(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	b := newBots(t, f, aliceAgent())
+	b.Joins = &fakeJoins{m: map[string]bool{}, err: errors.New("bits lost")}
+	if _, err := b.Client(ctx, "agent-a", "guest"); err == nil ||
+		!strings.Contains(err.Error(), "the join record of ~guest: bits lost") {
+		t.Fatalf("a read with an unreadable record: %v", err)
+	}
+	if _, err := b.Client(ctx, "agent-a", "home"); err == nil {
+		t.Fatal("the client itself is fine; the record is not")
+	}
+	if s := b.Bot(ctx, "agent-a", "home"); s != nil {
+		t.Fatal("a post went out with an unreadable record")
+	}
+}
+
+// #434: a MarkJoined that fails keeps this run's mark, so a removal inside the
+// run still stands.
+func TestAFailedMarkStillRemembersTheJoinInThisRun(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	joins := &fakeJoins{m: map[string]bool{}}
+	b := newBots(t, f, aliceAgent())
+	b.Joins = joins
+	if _, err := b.Client(ctx, "agent-a", "guest"); err != nil {
+		t.Fatal(err)
+	}
+	joins.mu.Lock()
+	joins.err = errors.New("the bucket is full")
+	joins.mu.Unlock()
+	f.mu.Lock()
+	f.members["c-guest"] = nil
+	f.mu.Unlock()
+	if _, err := b.Client(ctx, "agent-a", "guest"); err == nil ||
+		!strings.Contains(err.Error(), "removed from ~guest") {
+		t.Fatalf("a removal after a failed mark: %v", err)
 	}
 }

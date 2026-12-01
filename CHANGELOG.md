@@ -12,11 +12,14 @@ before 0.5.0 are described in the git history.
   instead of only after its first post in that channel: the bridge joins the agent's bot where
   the read's own gates already say the channel is the agent's (the announced membership and
   piece 5 for the history read, piece 8 for the file paths), and one INFO line names the channel
-  and whether it is private. The join is made once per agent and channel and the fact is kept in
-  the bridge's bucket, so a person who removes the bot is respected: the read then refuses with
-  `removed from ~<channel> by a person; ask them to add the bot again`, also across a restart. A
-  failed join is throttled 30 s per agent and channel, sets no posting backoff, and the join
-  never widens what an agent may post.
+  and whether it is private. The join is made once per agent and channel, the team first, and the
+  fact is kept in the bridge's bucket, so a person who removes the bot is respected: the read —
+  and, after a restart, a post — then refuses with `removed from ~<channel> by a person; ask them
+  to add the bot again`. A record that cannot be read refuses rather than counting as never
+  joined, and the sweep drops a swept bot's joins with it. A failed join is throttled 30 s per
+  agent and channel, sets no posting backoff, and the join never widens what an agent may post.
+  A bot that was a member without a record of the bridge's own join is joined once more after a
+  removal.
 
 ## 0.106.0
 
