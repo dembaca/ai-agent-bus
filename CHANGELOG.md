@@ -124,6 +124,10 @@ turning into a top-level post. Nothing changes in what an agent may post or appr
   into a guest channel's or the lobby's thread, posted without `channel_id`, was refused as
   "a post of ~<guest>, not of ~<home>" although the tool promises the root's channel and
   0.105.0 did it. It now goes there; naming another channel than the root's still fails.
+- **A reply to a person's post in a guest channel or the lobby stays in that thread** (#470).
+  Without `channel_id` it went to the home, where the bridge dropped it: the tool reported a
+  post, nobody saw it. It now goes to the channel the session saw the post in, else the one
+  whose bridge read finds the thread; when none does, the tool fails naming `channel_id`.
 - **An ask whose `root_id` is in another channel keeps its ask and reports the skipped link**
   (#429). The ask goes out top-level in the home; the `🙋 ask <id>` pointer into that thread
   used to make the whole call fail with `nothing sent` *after* the ask had been posted. Now the

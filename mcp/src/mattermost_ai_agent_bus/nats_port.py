@@ -2008,6 +2008,20 @@ class NatsPort:
             # #429 point 7: a reply belongs to the thread's own channel, a guest or the lobby,
             # not to the home the caller left out — the tool says so, and 0.105.0 did it.
             name, cid = got[0], (self._ids or {})[got[0]]
+        elif channel_id is None and root_id and name is not None and parse_post_id(root_id) is None \
+                and _ID.fullmatch(root_id):
+            # #429 point 7 for a person's post (#470): its thread is in the channel the post is in,
+            # which the Mattermost id does not name; the bridge drops a reply naming another one.
+            where = await self._mm_root_channel(root_id, name)
+            if where is None:
+                # Neither the id nor a word like "session" in the text: either hides a tool's
+                # error whole as a possible credential (server._cause_text).
+                raise NatsPortError(
+                    "the channel of the root post is not known here (the post was seen in none of "
+                    "your channels, and the bridge's read found it in none): pass channel_id, the "
+                    "~name of the post's channel; nothing sent")
+            if where != name:
+                name, cid = where, (self._ids or {})[where]
         if cid in self._closed_ids:
             raise NatsPortError("this channel runs over NATS (plan B piece 12), but the channel record of "
                                 "the login service holds no id for it: not reachable, nothing sent")
@@ -2300,6 +2314,29 @@ class NatsPort:
         session never saw it (its own ask from before the switch is there). The bridge checks the
         post is in the channel the reaction names, and refuses it otherwise (RT-6.42 step 13)."""
         return self._mm_where.get(post_id, self._s.home)
+
+    async def _mm_root_channel(self, post_id: str, name: str) -> str | None:
+        """The NATS channel a reply without channel_id to the Mattermost post `post_id` goes to
+        (#470): with piece 7 on in more than one of the session's channels, the one the session
+        saw the post in, else the one whose bridge read finds its thread; `name` (the home) when
+        only one channel can take it, or the session saw the post in a channel that does not
+        (the old path decides); None when no read finds it: the bridge would drop the reply."""
+        replying = [ch for ch in self._channels() if ch in (self._ids or {}) and self._piece7(ch)]
+        if len(replying) < 2:
+            return name
+        seen = self._mm_where.get(post_id, self._mm_post_channel.get(post_id))
+        if seen is not None:
+            return seen if seen in replying else name
+        for ch in self._piece5_homes():
+            try:
+                await self._history_thread_at(ch, post_id)
+            except Exception as exc:  # noqa: BLE001 — not this channel, or this read cannot tell
+                if not (isinstance(exc, bridge_requests.RequestError) and self._thread_not_in(exc, ch)):
+                    log.info("nats: where the post %s is was not read in ~%s (%s)", post_id, ch,
+                             str(exc)[:200])
+                continue
+            return ch if ch in replying else name
+        return None
 
     def _mm_seen_in(self, post_id: str, channel: str) -> bool:
         """Whether the session saw the Mattermost post in `channel` (plan B piece 7)."""

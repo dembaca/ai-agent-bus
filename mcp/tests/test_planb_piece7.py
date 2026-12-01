@@ -25,6 +25,7 @@ from test_natsbus import Rig, _api, _consumer_specs, until
 from test_planb_piece6 import Recording, Records, _att
 
 from mattermost_ai_agent_bus import a2a, asks, natsbus, planb, server
+from mattermost_ai_agent_bus import requests as bridge_requests
 from mattermost_ai_agent_bus.events import PostEvent, ReactionEvent
 from mattermost_ai_agent_bus.nats_port import NatsEvents, NatsPort, NatsPortError, parse_post_id
 from mattermost_ai_agent_bus.natsbus import Event, Message, MessageError, NatsSettings, decode, encode
@@ -45,7 +46,8 @@ class Carrier(Records):
         return self.pieces if channel in self.carries else frozenset()
 
 
-def _world(monkeypatch: pytest.MonkeyPatch, on: str = "7") -> tuple[NatsPort, Recording, Carrier]:
+def _world(monkeypatch: pytest.MonkeyPatch, on: str = "7",
+           homes: tuple[str, ...] = ("home",)) -> tuple[NatsPort, Recording, Carrier]:
     if on:
         monkeypatch.setenv(planb.TEST_ENV, on)
     else:
@@ -53,7 +55,7 @@ def _world(monkeypatch: pytest.MonkeyPatch, on: str = "7") -> tuple[NatsPort, Re
     inner = Recording(FakeRegistrar(), trusted={HUMAN: "dembaca"}, names={HUMAN: "dembaca"})
     inner.registrar.session = inner.registrar.info
     inner.work_channel_name = "home"
-    port = NatsPort(inner, _settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
+    port = NatsPort(inner, _settings(), homes, echo_wait=0.5)  # type: ignore[arg-type]
     fake = Carrier(port)
     fake.carries = {"home"}
     fake.pieces = frozenset(int(n) for n in on.split(",")) if on else frozenset()
@@ -351,3 +353,77 @@ async def test_against_a_real_server_a_reply_and_a_reaction_go_out_naming_the_pe
         await sub.unsubscribe()
         await port.stop()
     await asyncio.sleep(0)
+
+
+# --- #470: a reply to a person's post in a guest channel or the lobby ------------------------------
+
+GUEST_ID = "g" * 26  # the guest channel's Mattermost id
+GUEST_POST = "p" * 26  # a person's post in the guest channel
+
+
+def _guest(monkeypatch: pytest.MonkeyPatch, on: str = "7") -> tuple[NatsPort, Recording, Carrier]:
+    # a second channel over NATS (a guest or the lobby reads and writes as a home, #430)
+    port, inner, fake = _world(monkeypatch, on=on, homes=("home", "guest"))
+    port._ids = {"home": WORK, "guest": GUEST_ID}
+    fake.carries = {"home", "guest"}
+    fake.switched.add("guest")
+    return port, inner, fake
+
+
+async def test_on_a_reply_to_a_persons_post_seen_in_a_guest_goes_there(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#470 (the root's own channel, #429 point 7, for a person's post): the session saw the post
+    in the guest channel, so the reply without channel_id names it there, not in the home, where
+    the bridge would drop it (target.go)."""
+    port, inner, fake = _guest(monkeypatch)
+    port._saw_mm(GUEST_POST, "guest")
+    await port.post("on it", root_id=GUEST_POST)
+    assert [(m[1], m[3]) for m in _sent(fake, "post_mm")] == [("guest", GUEST_POST)]
+    # a channel_id names the channel as before; a post seen in the home stays there
+    port._saw_mm(PERSON_POST, "home")
+    await port.post("here", root_id=PERSON_POST)
+    await port.post("named", root_id=GUEST_POST, channel_id=WORK)
+    assert [m[1] for m in _sent(fake, "post_mm")] == ["guest", "home", "home"]
+    assert inner.mm_calls == []
+
+
+async def test_on_a_reply_to_a_persons_post_never_seen_asks_the_bridge_where(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """#470: a post the session never saw (posted before it started) is looked up by the bridge's
+    thread read, channel by channel; "the thread is not in ~home" means the next one."""
+    port, _, fake = _guest(monkeypatch, on="5,7")
+    asked: list[str] = []
+    where = {GUEST_POST: "guest", PERSON_POST: "home"}
+
+    async def thread_at(channel: str, post_id: str) -> Any:
+        asked.append(channel)
+        if where[post_id] != channel:
+            raise bridge_requests.RequestError(f"the thread is not in ~{channel}")
+        return None
+
+    monkeypatch.setattr(port, "_history_thread_at", thread_at)
+    await port.post("on it", root_id=GUEST_POST)
+    await port.post("and here", root_id=PERSON_POST)
+    assert sorted(asked) == ["guest", "guest", "home"]  # each channel until the one that has it
+    assert [(m[1], m[3]) for m in _sent(fake, "post_mm")] == [("guest", GUEST_POST), ("home", PERSON_POST)]
+
+
+async def test_on_a_reply_to_a_persons_post_no_read_finds_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#470: never the home silently. Without a read that finds the post (piece 5 off, the read
+    failing, or in no channel) the reply is refused, naming channel_id, and nothing is sent."""
+    port, inner, fake = _guest(monkeypatch)
+    with pytest.raises(NatsPortError, match="pass channel_id.*nothing sent") as refused:
+        await port.post("on it", root_id=GUEST_POST)
+    assert "pass channel_id" in server._cause_text(refused.value)  # the tool's error shows it, not hidden
+    port, inner, fake = _guest(monkeypatch, on="5,7")
+
+    async def failing(channel: str, post_id: str) -> Any:
+        raise bridge_requests.RequestError("no account record binds the agent's owner")
+
+    monkeypatch.setattr(port, "_history_thread_at", failing)
+    with pytest.raises(NatsPortError, match="pass channel_id"):
+        await port.post("on it", root_id=GUEST_POST)
+    assert fake.sent == [] and inner.mm_calls == []
+    # with one channel taking replies over NATS there is nothing to choose: the home, as before
+    solo, _, solo_fake = _world(monkeypatch)
+    await solo.post("on it", root_id=GUEST_POST)
+    assert [m[1] for m in _sent(solo_fake, "post_mm")] == ["home"]
