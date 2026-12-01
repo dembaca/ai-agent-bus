@@ -42,6 +42,7 @@ type fake struct {
 	clock   int64
 	failGet bool
 	created []map[string]any
+	me      string // the bot's id; own when empty
 }
 
 func newFake() *fake {
@@ -55,6 +56,15 @@ func newFake() *fake {
 		"agent-lab": {ID: "labreg000000000000000000001", Username: "agent-lab", IsBot: true,
 			Description: "owner: @alice"}, // a registrar bot whose name shares the prefix
 	}}
+}
+
+func (f *fake) Me(context.Context) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.me == "" {
+		return own, nil
+	}
+	return f.me, nil
 }
 
 func (f *fake) UserByName(_ context.Context, name string) (mm.User, error) {
@@ -393,10 +403,10 @@ func TestTheRateAndTheOpenChannelsAreBounded(t *testing.T) {
 		h.relays[rkey{agent, fmt.Sprintf("other%d", i)}] = &relay{last: *now, seen: map[string]int64{}}
 	}
 	h.mu.Unlock()
-	if err := h.room(rkey{agent, "one-more"}); err == nil {
+	if _, err := h.room(rkey{agent, "one-more"}); err == nil {
 		t.Fatal("a channel past PerAgent was allowed")
 	}
-	if err := h.room(rkey{agent, dmID}); err != nil {
+	if _, err := h.room(rkey{agent, dmID}); err != nil {
 		t.Fatalf("the channel polled already: %v", err)
 	}
 }
@@ -431,4 +441,137 @@ func TestAnUnreadPostTimeStillPollsFromTheBridgesClock(t *testing.T) {
 		t.Fatalf("since %d", since)
 	}
 	_ = p
+}
+
+type owners map[string]string // bot id -> native owner username
+
+func (o owners) NativeOwner(_ context.Context, bot string) (string, bool) {
+	n, ok := o[bot]
+	return n, ok
+}
+
+// #461 cross-review: the reply states an owner only as checked against the
+// bot's native owner, the rule of the MCP server's owners.decide, stricter.
+func TestCheckedOwner(t *testing.T) {
+	for _, c := range []struct {
+		desc, native string
+		ok           bool
+		want         string
+	}{
+		{"Agent · for @Alice · trusts @alice", "alice", true, "alice"},
+		{"Agent · for @alice · trusts @alice", "Alice", true, "alice"},
+		{"Agent · for @mallory · trusts @mallory", "alice", true, ""}, // the description disagrees
+		{"Agent · for @alice", "", false, ""},                         // not readable: none
+		{"Agent · for @alice", "alice", false, ""},
+		{"Agent · unbound · via agent-registrar", "registrar", true, ""},
+		{"Agent · via agent-registrar", "registrar", true, ""}, // the registrar's own account
+		{"a bot a person made", "bob", true, "bob"},            // no for @, not the registrar's
+		{"Agent · for @al ice", "al", true, "al"},
+	} {
+		if got := CheckedOwner(c.desc, c.native, c.ok); got != c.want {
+			t.Errorf("CheckedOwner(%q, %q, %v) = %q, want %q", c.desc, c.native, c.ok, got, c.want)
+		}
+	}
+}
+
+func TestARepliesOwnerIsTheCheckedOne(t *testing.T) {
+	h, f, p, now := rig(t)
+	h.Owners = owners{lab: "alice"}
+	f.users["lab-agent"] = mm.User{ID: lab, Username: "lab-agent", IsBot: true,
+		Description: "Agent · for @alice · trusts @alice"}
+	if _, err := ask(h, reqID, `{"to":"lab-agent","text":"x"}`); err != nil {
+		t.Fatal(err)
+	}
+	f.reply(lab, "one", nil)
+	h.Poll(context.Background())
+	// the description is edited to name another owner: no owner at all
+	f.mu.Lock()
+	f.users["lab-agent"] = mm.User{ID: lab, Username: "lab-agent", IsBot: true,
+		Description: "Agent · for @mallory · trusts @mallory"}
+	f.mu.Unlock()
+	f.reply(lab, "two", nil)
+	*now = now.Add(FastEvery)
+	h.Poll(context.Background())
+	var one, two Reply
+	if len(p.msgs) != 2 || json.Unmarshal(p.msgs[0].data, &one) != nil || json.Unmarshal(p.msgs[1].data, &two) != nil {
+		t.Fatalf("replies: %d", len(p.msgs))
+	}
+	if one.Owner != "alice" || two.Owner != "" {
+		t.Fatalf("owners %q then %q", one.Owner, two.Owner)
+	}
+	h.Owners = nil // without the admin token's read: no owner
+	f.reply(lab, "three", nil)
+	*now = now.Add(FastEvery)
+	h.Poll(context.Background())
+	var three Reply
+	if len(p.msgs) != 3 || json.Unmarshal(p.msgs[2].data, &three) != nil || three.Owner != "" {
+		t.Fatalf("without Owners: %+v", three)
+	}
+}
+
+// #461 cross-review: the relay takes the agent's own bot again at each poll and
+// ends when that bot changed (the owner's account record moved).
+func TestTheRelayEndsWhenTheAgentsBotChanged(t *testing.T) {
+	h, f, p, now := rig(t)
+	if _, err := ask(h, reqID, `{"to":"lab-agent","text":"x"}`); err != nil {
+		t.Fatal(err)
+	}
+	f.reply(lab, "answer", nil)
+	f.mu.Lock()
+	f.me = "otherbot000000000000000001"
+	f.mu.Unlock()
+	h.Poll(context.Background())
+	h.mu.Lock()
+	left := len(h.relays)
+	h.mu.Unlock()
+	if len(p.msgs) != 0 || left != 0 {
+		t.Fatalf("carried %d with another bot, %d relays left", len(p.msgs), left)
+	}
+	_ = now
+}
+
+// #461 cross-review: room reserves the slot before the post, so requests of
+// one agent cannot pass PerAgent; a failed post gives it back.
+func TestTheChannelSlotIsReservedBeforeThePost(t *testing.T) {
+	h, _, _, now := rig(t)
+	h.mu.Lock()
+	h.relays = map[rkey]*relay{}
+	for i := 0; i < PerAgent-1; i++ {
+		h.relays[rkey{agent, fmt.Sprintf("other%d", i)}] = &relay{last: *now, seen: map[string]int64{}}
+	}
+	h.mu.Unlock()
+	if ok, err := h.room(rkey{agent, "a"}); !ok || err != nil {
+		t.Fatalf("the last slot: %v %v", ok, err)
+	}
+	if _, err := h.room(rkey{agent, "b"}); err == nil {
+		t.Fatal("a second request passed the bound while the first was posting")
+	}
+	h.release(rkey{agent, "a"})
+	if ok, err := h.room(rkey{agent, "b"}); !ok || err != nil {
+		t.Fatalf("after the release: %v %v", ok, err)
+	}
+}
+
+// #461 cross-review: one agent's channels take at most PerTick reads a tick.
+func TestOneAgentsChannelsArePolledAFewATick(t *testing.T) {
+	h, f, _, now := rig(t)
+	h.mu.Lock()
+	h.relays = map[rkey]*relay{}
+	for i := 0; i < PerTick+3; i++ {
+		h.relays[rkey{agent, fmt.Sprintf("dm%d", i)}] = &relay{poster: f, bot: own, other: lab,
+			otherName: "lab-agent", last: *now, next: *now, seen: map[string]int64{}}
+	}
+	h.mu.Unlock()
+	h.Poll(context.Background())
+	h.mu.Lock()
+	due := 0
+	for _, r := range h.relays {
+		if !now.Before(r.next) {
+			due++
+		}
+	}
+	h.mu.Unlock()
+	if due != 3 {
+		t.Fatalf("%d channels still due after one tick, want 3", due)
+	}
 }

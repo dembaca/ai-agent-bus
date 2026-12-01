@@ -234,6 +234,23 @@ func (c *Client) UserByName(ctx context.Context, username string) (User, error) 
 		Guest: slices.Contains(strings.Fields(raw.Roles), "system_guest"), Description: raw.BotDescription}, nil
 }
 
+// BotOwner reads a bot's owner as Mattermost keeps it (`owner_id` of
+// /api/v4/bots/<id>): the account that created or took over the bot. Reading
+// another's bot needs `read_others_bots`, which the admin token has (the DM
+// relay's owner check, #460).
+func (c *Client) BotOwner(ctx context.Context, botID string) (string, error) {
+	var raw struct {
+		OwnerID string `json:"owner_id"`
+	}
+	if err := c.do(ctx, "GET", "/api/v4/bots/"+url.PathEscape(botID), nil, &raw); err != nil {
+		return "", fmt.Errorf("mattermost: bot %q: %w", botID, err)
+	}
+	if raw.OwnerID == "" {
+		return "", fmt.Errorf("mattermost: bot %q names no owner", botID)
+	}
+	return raw.OwnerID, nil
+}
+
 // ErrNoSuchUser is UserByName's answer for a name Mattermost does not know.
 var ErrNoSuchUser = errors.New("no such user")
 
@@ -504,6 +521,71 @@ func (c *Client) ChannelPage(ctx context.Context, channelID string, page, perPag
 		return nil, fmt.Errorf("mattermost: channel %q: %w", channelID, err)
 	}
 	return list.posts(), nil
+}
+
+// ChannelPageBefore reads one page of a channel's posts, newest first: the
+// newest perPage posts (PageSize at most) older than the post `before`, or the
+// channel's newest with before "". The posts come sorted by create_at
+// ascending, as ChannelPage's. Mattermost compares create_at strictly
+// (sqlstore getPostsAround), so a post with the same create_at as `before` is
+// not in the answer: a caller that pages on keeps the run at the page's old
+// end out of its cursor (NewestRead). One request whatever the
+// channel's size, so a walk back costs one page per page (#457).
+func (c *Client) ChannelPageBefore(ctx context.Context, channelID, before string, perPage int) ([]Post, error) {
+	if perPage <= 0 || perPage > PageSize {
+		perPage = PageSize
+	}
+	path := "/api/v4/channels/" + url.PathEscape(channelID) + "/posts?per_page=" + strconv.Itoa(perPage)
+	if before != "" {
+		path += "&before=" + url.QueryEscape(before)
+	}
+	var list postList
+	if err := c.doLimit(ctx, "GET", path, nil, &list, catchUpCap); err != nil {
+		return nil, fmt.Errorf("mattermost: channel %q: %w", channelID, err)
+	}
+	return list.posts(), nil
+}
+
+// NewestRead reads one page of a channel's window from since on, from its
+// newest post back (#457): the newest `limit` posts (PageSize at most) below
+// the post `before` ("" for the channel's newest), those created before since
+// left out, ascending. more says posts at or after since remain below the
+// page, and next is the post the following page reads below. A full page's
+// oldest run of one create_at may go on below it, and Mattermost's `before`
+// is strict, so that run is left to the next page whole: next is the oldest
+// post above it. A page that is one run alone (200 posts in one millisecond)
+// goes on below its oldest post, and the rest of that run is not read. An
+// empty page ends the read: so does a cursor post removed for good meanwhile
+// (a retention job), which leaves the older posts unread.
+func (c *Client) NewestRead(ctx context.Context, channelID string, since int64, before string,
+	limit int) (posts []Post, next string, more bool, err error) {
+	if limit <= 0 || limit > PageSize {
+		limit = PageSize
+	}
+	page, err := c.ChannelPageBefore(ctx, channelID, before, limit)
+	if err != nil {
+		return nil, "", false, err
+	}
+	reached := len(page) < limit
+	keep := make([]Post, 0, len(page))
+	for _, post := range page {
+		if post.CreateAt < since {
+			reached = true // the page's older part: nothing of the window
+			continue
+		}
+		keep = append(keep, post)
+	}
+	if reached || len(keep) == 0 {
+		return keep, "", false, nil
+	}
+	run := 1
+	for run < len(keep) && keep[run].CreateAt == keep[0].CreateAt {
+		run++
+	}
+	if run == len(keep) {
+		return keep, keep[0].ID, true, nil
+	}
+	return keep[run:], keep[run].ID, true, nil
 }
 
 // PostsFrom reads a channel's posts created at or after since, oldest first,

@@ -181,6 +181,11 @@ func run(log *slog.Logger) error {
 		if bots != nil {
 			relay.Bots = relayBots{bots}
 		}
+		if cfg.AdminToken != "" {
+			// a reply names its bot's owner only as checked against the owner
+			// Mattermost keeps, which only the admin token reads (#461 review)
+			relay.Owners = adminOwners{mm.New(cfg.MMURL, cfg.AdminToken)}
+		}
 		if me, err := client.Me(ctx); err == nil {
 			relay.BridgeBotID = me
 		} else {
