@@ -101,21 +101,29 @@ type Json = Record<string, any>
 // opencode/plugin/mattermost-agent-bus.ts and pi/mattermost-agent-bus.ts
 // (pi/test/ compares them; RT-6.20 step 2, RT-6.27 step 2).
 
-// The CB_ names (docs/env-names.md, #169): the reading rule of the bus's page.
-// The new name first; the old one when only it is set, with one deprecation
-// warning per process (none for the relay's internal values, none in a keyless
-// sandbox, whose host hook wrote the old names); an unexpanded ${NAME} counts as
-// unset; an empty value counts as set, so an empty new name never falls back;
-// two names with different values are an EnvConflict naming both, never a value,
+// The CB_ names (docs/env-names.md, #169): the reading rule of the bus's page,
+// after its fallbacks went in REMOVAL ("refuse, never ignore"). A person's
+// setting is read under its new name only: its old name set without the new one
+// is an EnvRefused naming both, never a value, and the plugin does not start the
+// bus; both set to the same value pass with one warning per process that the old
+// name can go (none in a keyless sandbox, whose host hook wrote them). The
+// relay's internal values, which the host hook writes, still take the old name
+// when only it is set, without a warning: a value the bus wrote itself is no
+// setting a person could lose. An unexpanded ${NAME} counts as unset; an empty
+// value counts as set, so an empty new name never falls back; two names with
+// different values are an EnvConflict naming both, never a value. Either is
 // reported once per process (the plugin then behaves as without a bus). A file
 // the bus wrote keeps the last line of either spelling, nothing refuses.
 const PLACEHOLDER = /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/
 const warned = new Set<string>()
 const conflictsWarned = new Set<string>()
+export const REMOVAL = "0.106.0"
 
 export class EnvConflict extends Error {}
+// An old name set without its new one: refused, never ignored.
+export class EnvRefused extends EnvConflict {}
 
-export function envFirst(env: Env, names: readonly string[], warn = true): string {
+export function envFirst(env: Env, names: readonly string[], internal = false): string {
   const found = names
     .map((n) => [n, env[n]] as const)
     .filter(([, v]) => v !== undefined && !PLACEHOLDER.test(v as string))
@@ -125,17 +133,22 @@ export function envFirst(env: Env, names: readonly string[], warn = true): strin
                           `set only ${names[0]}`)
   }
   const [from, value] = found[0]
-  if (warn && from !== names[0] && !keyless(env) && !warned.has(from)) {
-    warned.add(from)
-    console.warn(`[${SERVER}] ${from} is deprecated; set ${names[0]} instead ` +
-                 `(the old name goes in a later release)`)
+  if (internal) return value as string
+  if (from !== names[0]) {
+    throw new EnvRefused(`${from} is no longer read since ${REMOVAL}; set ${names[0]} instead`)
+  }
+  for (const [old] of found.slice(1)) {
+    if (keyless(env) || warned.has(old)) continue
+    warned.add(old)
+    console.warn(`[${SERVER}] ${old} is no longer read since ${REMOVAL} and can go: ` +
+                 `${names[0]} holds the same value`)
   }
   return value as string
 }
 
-// The relay's values, which the host hook sets: never a deprecation warning.
+// The relay's values, which the host hook sets: the old name still read, never a warning.
 export function relayEnv(env: Env, names: readonly string[]): string {
-  return envFirst(env, names, false)
+  return envFirst(env, names, true)
 }
 
 // A keyless sandbox: the host hook started the session's server and wrote the
@@ -270,7 +283,7 @@ export function presenceQueue(send: (state: string) => Promise<unknown>): (state
 
 // The MCP server's Python environment (RT-6.20 step 1, RT-6.27 step 1): uv
 // keeps a project's in <project>/.venv, which a read-only tree refuses (a
-// corral read grant on a checkout, or the host copy, RT-6.28), so it goes into
+// corral read grant on a checkout, or the host copy), so it goes into
 // the user's cache, one per tree (by its real path: one per release of the
 // host copy). The tree stays untouched: with --locked uv only reads uv.lock,
 // and the project goes in as an editable install that points at its sources.
@@ -640,9 +653,11 @@ export class Meter {
 }
 // ---- end of the token split ----
 
-// The bus checkout: CB_AGENT_BUS_ROOT (the old MM_ name still read), or the
-// checkout this file really lies in (pi/; a symlink into ~/.pi/agent/extensions/
-// resolves).
+// The bus checkout: CB_AGENT_BUS_ROOT, or the checkout this file really lies in
+// (pi/; a symlink into ~/.pi/agent/extensions/ resolves). A conflict is reported
+// once and the own checkout counts; the old MM_AGENT_BUS_ROOT alone is refused,
+// reported once, and yields none: no MCP server, no bus (docs/env-names.md,
+// "refuse, never ignore").
 export function busRoot(env: Env, here: string): string | null {
   let configured = ""
   try {
@@ -650,6 +665,7 @@ export function busRoot(env: Env, here: string): string | null {
   } catch (e) {
     if (!(e instanceof EnvConflict)) throw e
     reportConflict(e)
+    if (e instanceof EnvRefused) return null
   }
   for (const dir of [configured, dirname(dirname(real(here) || here))]) {
     if (dir && existsSync(join(dir, "mcp", "pyproject.toml"))) return dir
@@ -696,11 +712,9 @@ export function mcpConfig(root: string, workspace: string, env: Env = {}, sessio
   return {
     command: "uv",
     args: ["run", "--locked", "--project", join(root, "mcp"), "mattermost-ai-agent-bus-mcp"],
-    // The two settings go under both names, so a child of either version reads
-    // them (#169); the server reads CB_ first.
+    // The two settings under their new names only (#169).
     env: { CLAUDE_CODE_SESSION_ID: "", CLAUDE_PROJECT_DIR: "", PI_SESSION_ID: session,
-           CB_CHANNEL_PUSH: "0", MM_CHANNEL_PUSH: "0",
-           CB_WORKSPACE: workspace, MM_WORKSPACE: workspace,
+           CB_CHANNEL_PUSH: "0", CB_WORKSPACE: workspace,
            UV_PROJECT_ENVIRONMENT: venvDir(env, root), ...(secret ? { MM_REG_SECRET: secret } : {}) },
     cwd: workspace,
     exposure: "direct" as const,

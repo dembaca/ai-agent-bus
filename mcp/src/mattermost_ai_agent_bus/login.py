@@ -17,9 +17,7 @@ nothing. It delivers
 The MCP server the plugin starts over stdio logs in itself, with and without
 corral (the one operating model, #154, the ADR-014 amendment of 2026-11-26): its
 store is `keystore.default()` (the system keychain, else a 0600 file; under
-corral that file is in the sandbox's own home). In a keyless corral session
-(RT-6.18) that server is the relay in the sandbox: it holds the login, and the
-host process asks it for access tokens over a login channel (login_relay.py).
+corral that file is in the sandbox's own home).
 
 After every approval and every refresh the token's issuer and client are
 checked and its `preferred_username` must be the session's responsible human
@@ -50,7 +48,7 @@ import os
 import re
 import threading
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 from urllib.parse import SplitResult, urlsplit
@@ -88,8 +86,41 @@ NKEY_ENV = "CB_LOGIN_NKEY"
 
 def shared_key() -> bool:
     """True when every session of this host uses one NATS key (`CB_LOGIN_NKEY=host`,
-    decision 10): the agent's name then carries the session's own part (#163)."""
-    return env(NKEY_ENV, "ephemeral").strip().lower() == "host"
+    decision 10, or its default for a session that may run without a bot): the agent's name
+    then carries the session's own part (#163)."""
+    return nkey_store() == "host"
+
+
+def botless_expected(environ: Mapping[str, str] | None = None) -> bool:
+    """Whether this session may run without a Mattermost bot, read from its settings alone,
+    before any login: no bot token handed in, and its home, every guest channel and the lobby
+    listed in CB_NATS_HOMES (the pre-filter of nobot.deferrable; the decision itself needs the
+    login and comes later, nobot.decide)."""
+    from . import compose
+
+    if env("CB_MM_BOT_TOKEN", environ=environ).strip():
+        return False
+    # CB_MM_PROJECT_CHANNEL as client.channel_list reads it (comma-separated, a leading ~
+    # dropped; the adapter is the composition root's alone, test_adapter_boundary)
+    project = (n.strip().lstrip("~").strip() for n in env("CB_MM_PROJECT_CHANNEL", environ=environ).split(","))
+    chans = [*(n for n in project if n), env("CB_MM_CHANNEL", "agents", environ=environ).strip().lstrip("~")]
+    names = [c.lower() for c in chans if c]
+    listed = compose.nats_homes_from_env(environ)
+    return bool(names) and all(c in listed for c in names)
+
+
+def nkey_store(environ: Mapping[str, str] | None = None) -> str:
+    """Where the NATS user key lives: CB_LOGIN_NKEY when set (`ephemeral` or `host`, lower
+    case; anything else is returned as given and refused by settings_from_env). Unset: `host`
+    for a session that may run without a bot (botless_expected), so a restart keeps its NATS
+    name and the state keyed by it (RT-6.34 step 7; the owner's go of 2026-11-29); `ephemeral`
+    otherwise, as before: a session with a bot keys its state by the bot."""
+    raw = env(NKEY_ENV, environ=environ).strip().lower()
+    if raw:
+        return raw
+    return "host" if botless_expected(environ) else "ephemeral"
+
+
 NKEY_STORES = ("ephemeral", "host")
 
 
@@ -234,7 +265,7 @@ def settings_from_env() -> Settings | None:
         if not issuer or not client:
             raise ConfigError("CB_LOGIN_ISSUER and CB_LOGIN_CLIENT_ID must both be set")
         check_url(issuer, "CB_LOGIN_ISSUER")
-        store = env(NKEY_ENV, "ephemeral").strip().lower()
+        store = nkey_store()
         if store not in NKEY_STORES:
             raise ConfigError(f"{NKEY_ENV} must be one of: {', '.join(NKEY_STORES)}")
     except ConfigError as exc:
@@ -357,7 +388,7 @@ class Login:
     def nkey(self) -> NKey:
         """The host's NATS user key: loaded from its store (`CB_LOGIN_NKEY=host`)
         or new for this process. The seed stays here."""
-        with self._nkey_guard:  # one key, whichever thread asks first (export_seed, _io)
+        with self._nkey_guard:  # one key, whichever thread asks first
             if self._nkey is None:
                 seed: str | None = None
                 try:
@@ -384,14 +415,6 @@ class Login:
             return bytes(kp.sign(nonce))
 
         return NKey(public_key=bytes(kp.public_key).decode("ascii"), sign=sign)
-
-    def export_seed(self) -> str:
-        """The nkey's seed, for the login channel to the host process of a keyless
-        corral session only (login_relay.py), which signs the NATS nonce there.
-        Never logged, never in an exception."""
-        self.nkey()
-        assert self._nkey is not None
-        return bytes(self._nkey.seed).decode("ascii")
 
     # --- the access token -----------------------------------------------------
     async def access_token(self) -> str:
@@ -937,12 +960,10 @@ def _int(value: object, default: int) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else default
 
 
-# --- the running login: one per process, started by the server or the host process ---
+# --- the running login: one per process, started by the server ---
 
 class Running(Protocol):
-    """What the adapter needs of the running login: this process's own (`Login`)
-    or, in the host process of a keyless corral session, the sandbox's
-    (`login_relay.RelayedLogin`)."""
+    """What the adapter needs of the running login (`Login`)."""
 
     settings: Settings
 
@@ -992,29 +1013,6 @@ def start(get_client: Callable[[], Awaitable[ChatPort | None]]) -> asyncio.Task[
     # Outside corral an earlier version's token and key move over once (#154);
     # under corral the host's state directory is not reachable.
     _current = Login(settings, store=default_store(), notifier=notifier, migrate=not corral_sandbox())
-    _task = asyncio.create_task(_current.run())
-    return _task
-
-
-def start_relayed(get_client: Callable[[], Awaitable[ChatPort | None]]) -> asyncio.Task[None] | None:
-    """The host process of a keyless corral session (RT-6.18): no login of its
-    own and no store on the host; the relay in the sandbox holds the login and
-    hands this process access tokens (login_relay.py, #154). This process still
-    DMs the human the approval the sandbox shows. None when the login is off."""
-    global _current, _task
-    if _current is not None:
-        return _task
-    settings = settings_from_env()
-    if settings is None:
-        return None
-    from . import nobot
-    from .login_notice import DMNotifier
-    from .login_relay import RelayedLogin
-
-    # With a bot the host DMs the approval the relay shows; a session without one has no DM
-    # and no ask, only the relay's own display and the host's terminal line (piece 14c-3).
-    notifier = None if nobot.held() else DMNotifier(get_client, owners.responsible_human)
-    _current = RelayedLogin(settings, notifier=notifier)
     _task = asyncio.create_task(_current.run())
     return _task
 

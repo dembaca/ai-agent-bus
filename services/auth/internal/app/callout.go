@@ -84,9 +84,10 @@ type Settings struct {
 	StatsChannel string
 }
 
-// LoadSettings reads the callout's settings, by their CB_AUTH_ names with the
-// old AUTH_ names as a fallback (envname, docs/env-names.md). It reports false
-// when CB_AUTH_NATS_URL is not set: the service then runs without the callout.
+// LoadSettings reads the callout's settings by their CB_AUTH_ names; an old
+// AUTH_ name set without its new name refuses (envname, docs/env-names.md).
+// It reports false when CB_AUTH_NATS_URL is not set: the service then runs
+// without the callout.
 // Two names of one setting with different values refuse, with or without it.
 func LoadSettings(env *envname.Env) (Settings, bool, error) {
 	if err := env.Check(envname.Service()...); err != nil {

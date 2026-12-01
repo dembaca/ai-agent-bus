@@ -60,7 +60,7 @@ class _Inbox:
 
 @pytest.fixture
 def bus(monkeypatch):
-    for v in ("MM_RESPONSIBLE_HUMAN", "MM_AGENT_KIND", "MM_ASK_ROUTE", "MM_ASK_ROUTE_WAIT_MIN"):
+    for v in ("CB_RESPONSIBLE_HUMAN", "CB_AGENT_KIND", "CB_ASK_ROUTE", "CB_ASK_ROUTE_WAIT_MIN"):
         monkeypatch.delenv(v, raising=False)
     askroute._looked.clear()
     monkeypatch.setattr(lease, "crown_held", lambda uid: False)
@@ -210,7 +210,7 @@ async def test_the_next_ask_is_routed_when_it_is_posted(bus, monkeypatch):
     first = await _ask(need="Merge #61?")
     out = await _ask(need="Which order, A or B?", kind="question")
     assert out["queued"] is True and "route" not in out
-    monkeypatch.setenv("MM_ASK_ROUTE", "coordinator")
+    monkeypatch.setenv("CB_ASK_ROUTE", "coordinator")
     await server.resolve_ask(first["ask"])
     assert bus.posted[1]["message"].startswith("\u2753 @agent-coord")
     assert asks.questions(BOT)[bus.ids()[1]].startswith("dembaca ")
@@ -223,12 +223,12 @@ async def test_a_question_queued_for_the_crown_goes_to_the_human_when_the_mode_i
     async def holder(client, channel_id):
         return "agent-coord"
     monkeypatch.setattr(lease, "coordinator_of", holder)
-    monkeypatch.setenv("MM_ASK_ROUTE", "coordinator")
+    monkeypatch.setenv("CB_ASK_ROUTE", "coordinator")
     first = await _ask(need="Which order, A or B?", kind="question")
     assert first["route"] == "coordinator"
     out = await _ask(need="Which name, A or B?", kind="question")
     assert out["queued"] is True and out["behind"] == first["ask"]
-    monkeypatch.delenv("MM_ASK_ROUTE")
+    monkeypatch.delenv("CB_ASK_ROUTE")
     await server.resolve_ask(first["ask"])
     assert bus.posted[1]["message"].startswith("\U0001F64B @dembaca")
 
@@ -426,7 +426,7 @@ async def test_a_changed_route_on_the_heartbeat_still_waits_behind_an_open_ask(b
     async def holder(client, channel_id):
         return "agent-coord"
     monkeypatch.setattr(lease, "coordinator_of", holder)
-    monkeypatch.setenv("MM_ASK_ROUTE", "coordinator")
+    monkeypatch.setenv("CB_ASK_ROUTE", "coordinator")
     first = await _ask(need="Merge #61?")
     asks.enqueue(BOT, "dembaca", _entry(need="Which order, A or B?", kind="question"))
     crown = await _ask(need="Which name, A or B?", kind="question")  # open to the 👑
@@ -452,7 +452,7 @@ async def test_ask_closers_are_checked_when_trusted_humans_cannot_be_resolved(bu
     """ADR-016, RT-6.16: MM_TRUSTED_HUMANS configured, the lookup resolved
     none (an outage): coordinator("tasks") and the overview still sort the
     closers of an ask into peer and foreign, never "nobody is trusted, skip"."""
-    monkeypatch.setenv("MM_TRUSTED_HUMANS", "dembaca")
+    monkeypatch.setenv("CB_TRUSTED_HUMANS", "dembaca")
     bus.trusted = {}
     seen = []
 

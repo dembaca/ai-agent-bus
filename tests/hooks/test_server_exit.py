@@ -23,8 +23,8 @@ PY = ROOT / "mcp" / ".venv" / "bin" / "python"
 
 def _env(mm, tmp_path: Path, **extra: str) -> dict[str, str]:
     return {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
-            "MM_CHAT_URL": mm.url, "MM_BOT_TOKEN": "bot-token-for-tests", "MM_BOT_USER_ID": ME,
-            "MM_TEAM_ID": TEAM, "MM_CHANNEL_ID": CHANNEL, "MM_CHANNEL_PUSH": "0", **extra}
+            "CB_MM_CHAT_URL": mm.url, "CB_MM_BOT_TOKEN": "bot-token-for-tests", "CB_MM_BOT_USER_ID": ME,
+            "CB_MM_TEAM_ID": TEAM, "CB_MM_CHANNEL_ID": CHANNEL, "MM_CHANNEL_PUSH": "0", **extra}
 
 
 def _project(tmp_path: Path) -> Path:

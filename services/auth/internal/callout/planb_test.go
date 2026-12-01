@@ -55,7 +55,7 @@ func TestACredentialWritesThePlanBPiecesOfEachGrantedChannel(t *testing.T) {
 	l := newLab(t)
 	f := &fakeAttester{}
 	l.svc.SetPlanB(planBMap{"some": {3, 1}, "odd": {2, 14, 0, 2}, "secret": {5}}, f)
-	l.chat.Channels["alice"] = []string{"home", "some", "odd"}
+	l.chat.Channels["alice"] = []string{"home", "some", "odd", "lobby"}
 	if _, err := l.connect("alice", l.realm.Token("alice", nil),
 		Hello{Home: "home", Guests: []string{"some", "odd", "secret"}, Lobby: true}, nil); err != nil {
 		t.Fatal(err)

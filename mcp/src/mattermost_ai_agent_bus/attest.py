@@ -12,8 +12,8 @@ caller's claim) and ``iat`` / ``exp`` in unix seconds. The ``kid`` is the first
 16 characters of base64url(sha256(raw public key)).
 
 The keys are pinned in ``MM_REGISTRAR_KEYS`` (base64url raw public keys,
-comma-separated), never fetched at runtime: ``bin/mm-agent-registrar-keys.sh``
-shows the registrar's for the operator to compare out of band. Without a
+comma-separated), never fetched at runtime: the operator reads the registrar's
+at ``…/register/v1/keys`` by hand and compares them out of band. Without a
 pinned key nothing here changes what the bus does.
 
 ``verify`` is strict: whatever is malformed gives no claim and a reason,
@@ -72,15 +72,14 @@ DEBUG_TYP = "mm-agent-debug+jwt"
 CROWN_TYP = "mm-agent-crown2+jwt"
 CROWN_LIFE_SEC = 120
 CROWN_MAX_CANDIDATES = 16  # the bridge's presence.MaxCandidates and core.MaxCrownCandidates
-# The registrar's signed release record (RT-6.32, ADR-011 phase 3): the
-# release keys it offers and the version hosts update themselves to: a fixed
-# v<x.y.z>, or RELEASE_LATEST, the newest release tag the host's release check
-# knows that is not withdrawn (the owner's decision of 2026-11-13).
+# The signed release record (RT-6.30, ADR-011 phase 3), the bridge's since
+# plan B: the release keys it offers and the version it names, a fixed
+# v<x.y.z> or RELEASE_LATEST. Since 0.106.0 it feeds the release notice only;
+# nothing updates itself from it.
 RELEASE_TYP = "mm-agent-release+jwt"
 RELEASE_LATEST = "latest"
 RELEASE_SIGNERS_MAX = 16
-# One release key line, as mm_release_parse_keys in bin/mm-agent-lib.sh reads
-# it: an Ed25519 type, its base64, an optional comment.
+# One release key line: an Ed25519 type, its base64, an optional comment.
 RELEASE_KEY = re.compile(r"(ssh-ed25519|sk-ssh-ed25519@openssh\.com)[ \t]+([A-Za-z0-9+/]+={0,2})([ \t].*)?")
 # A record's version, x.y.z, each number at most six digits: the notice
 # compares versions as ints (release._key), and a signed record must not name a
@@ -93,7 +92,7 @@ KINDS = ("session", "autonomous")
 # Clock skew allowed between the registrar and this host, both ways: a claim
 # counts until exp + SKEW_SEC and from iat - SKEW_SEC.
 SKEW_SEC = 60
-# Longer is no attestation (the host process takes values up to 8192, hosted.py).
+# Longer is no attestation.
 MAX_LEN = 8192
 _SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
 _HANDLE = re.compile(r"[A-Za-z0-9._-]{1,64}")
@@ -144,8 +143,10 @@ def kid_of(raw: bytes) -> str:
 
 
 @functools.lru_cache(maxsize=4)
-def _keys(value: str) -> Mapping[str, Ed25519PublicKey]:
+def _parse(value: str) -> tuple[Mapping[str, Ed25519PublicKey], int]:
+    """The keys by kid and the number of entries that are no key."""
     out: dict[str, Ed25519PublicKey] = {}
+    bad = 0
     for n, item in enumerate((i.strip() for i in value.split(",")), 1):
         if not item:
             continue
@@ -153,18 +154,45 @@ def _keys(value: str) -> Mapping[str, Ed25519PublicKey]:
         if raw is None or len(raw) != 32:
             log.warning("%s: entry %d is no base64url Ed25519 public key (32 bytes): ignored",
                         KEYS_ENV, n)
+            bad += 1
             continue
         try:
             out[kid_of(raw)] = Ed25519PublicKey.from_public_bytes(raw)
         except ValueError:
             log.warning("%s: entry %d is no Ed25519 public key: ignored", KEYS_ENV, n)
-    return MappingProxyType(out)
+            bad += 1
+    return MappingProxyType(out), bad
+
+
+def _setting(value: str | None) -> str:
+    return os.environ.get(KEYS_ENV, "") if value is None else value
 
 
 def pinned(value: str | None = None) -> Mapping[str, Ed25519PublicKey]:
     """The pinned registrar keys by kid: MM_REGISTRAR_KEYS (or `value`);
     entries that are no key are left out, with a warning."""
-    return _keys(os.environ.get(KEYS_ENV, "") if value is None else value)
+    return _parse(_setting(value))[0]
+
+
+def configured(value: str | None = None) -> bool:
+    """Whether MM_REGISTRAR_KEYS (or `value`) names any entry, a key or not.
+    A setting whose entries are all broken is pinned but not checkable: the
+    signed-record paths ask this, never `pinned()`, so they fail closed, as
+    with a pinned key that verifies nothing (RT-6.24 step 4)."""
+    return any(i.strip() for i in _setting(value).split(","))
+
+
+def keys_warning(value: str | None = None) -> str:
+    """bus_info's warning about entries of MM_REGISTRAR_KEYS that are no key;
+    names the setting, never its value. '' when every entry is one."""
+    keys, bad = _parse(_setting(value))
+    if not bad:
+        return ""
+    if not keys:
+        return (f"{KEYS_ENV} holds no valid key: no signed record (ask mode, mandate, "
+                "debug, release, attestation) is verified; fix the setting")
+    return (f"{KEYS_ENV}: 1 entry is no key and is ignored; fix the setting" if bad == 1
+            else f"{KEYS_ENV}: {bad} entries are no key and are ignored; fix the setting")
 
 
 def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -564,7 +592,7 @@ def verify_debug(token: object, keys: Mapping[str, Ed25519PublicKey], *, channel
     return record, why
 
 
-# --- the release record (RT-6.32, ADR-011 phase 3) ------------------------------
+# --- the release record (RT-6.30, ADR-011 phase 3) ------------------------------
 
 @dataclass(frozen=True)
 class ReleaseRecord:
@@ -587,7 +615,7 @@ class ReleaseRecord:
 
 def release_key(line: object) -> str | None:
     """`<type> <base64>` of one release key line when it is one: the shape of
-    mm_release_parse_keys, and a base64 that decodes to an SSH key blob of
+    RELEASE_KEY, and a base64 that decodes to an SSH key blob of
     that type, re-encoded in standard base64 so one key has one spelling. None
     otherwise. `set_at_ms` of the record is the registrar's start time and keys
     nothing here."""
@@ -636,7 +664,7 @@ def _release_needs(value: object) -> tuple[str, ...] | None:
 def _release_record(payload: Mapping[str, Any], kid: str) -> ReleaseRecord | str:
     """The record's claims, typed; why not when one is missing or malformed:
     a non-empty list of distinct release keys, an optional `v<x.y.z>` or
-    `latest` (that lowercase word exactly, RT-6.32 step 2), and the optional
+    `latest` (that lowercase word exactly, RT-6.30 step 2), and the optional
     notice claims of plan B piece 14b (`needs`, `withdrawn`, `breaking`), each
     strict when present."""
     signers, version, set_at = payload.get("signers"), payload.get("version"), _int(payload.get("set_at_ms"))
@@ -667,7 +695,7 @@ def _release_record(payload: Mapping[str, Any], kid: str) -> ReleaseRecord | str
 
 def verify_release(token: object, keys: Mapping[str, Ed25519PublicKey],
                    now: float | None = None) -> tuple[ReleaseRecord | None, str]:
-    """The registrar's release record when it is sound (RT-6.32 step 2): a
+    """The registrar's release record when it is sound (RT-6.30 step 2): a
     pinned key signed it, EdDSA and the release type (any other record is
     refused here), not expired and issued not later than now with SKEW_SEC,
     and its claims in shape. Else (None, why). Never raises."""
@@ -764,8 +792,10 @@ def check_own(token: str, *, bot_id: str, username: str,
     authoritative here: a difference is only a warning (issue #83)."""
     if not token:
         return Own(NONE)
+    # A setting with entries but no valid key verifies nothing: invalid, not unverified.
+    broken = keys is None and configured()
     keys = pinned() if keys is None else keys
-    if not keys:
+    if not keys and not broken:
         payload = _unverified_payload(token)
         mine = (payload is not None and payload.get("bot_id") == bot_id
                 and payload.get("username") == username)

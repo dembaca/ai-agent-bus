@@ -89,11 +89,13 @@ _SEEN_MAX = 4096
 
 def saw(fs: Sequence[FileInfo], channel_id: str) -> None:
     """Note the channel of the files a post carries; without this, a file id
-    takes today's path (the session cannot tell its channel)."""
+    takes today's path (the session cannot tell its channel). The first post
+    that names an id keeps it: any sender may name any id, so a later post
+    naming another's file never moves it (the bridge checks the channel)."""
     if not channel_id:
         return
     for f in fs:
-        if f.id:
+        if f.id and f.id not in _seen:
             _seen[f.id] = channel_id
     while len(_seen) > _SEEN_MAX:
         del _seen[next(iter(_seen))]

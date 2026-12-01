@@ -2,9 +2,9 @@
 
 Post props, custom status and crown, unread counters and the profile the
 registrar wrote are Mattermost's. Only the modules in ALLOWED read or write
-them, and only client.py talks HTTP (and selfupdate.py, whose fetch the
-release notice uses for the bridge's record when CB_RECORDS_URL is set:
-RT-6.30, RT-6.32); the rest of the server gets bus types
+them, and only client.py talks HTTP (and release.py, which reads the
+bridge's release record when CB_RECORDS_URL is set: RT-6.30); the rest of
+the server gets bus types
 (model.py), a post as a Post that client.post_of built.
 
 The modules in PORT_MODULES talk to the chat through port.ChatPort only: they
@@ -25,8 +25,7 @@ ALLOWED = {
     "client.py": "the Mattermost adapter: REST, unread counters, profile, Mattermost's own props",
     "a2a.py": "the bus's props: agent_card and a2a, written and read back",
     "lease.py": "custom status, crown and roster: the lease, read and written through client.py",
-    "selfupdate.py": "the registrar's release record over HTTP, read on the host by the installer and the "
-                     "release check, never by the server (RT-6.32)",
+    "release.py": "the bridge's signed release record over HTTP, no chat carrier (RT-6.30)",
     "natsbus.py": "the NATS transport: its own message format v1 has a props object, no Mattermost carrier "
                   "(ADR-014 point 16)",
     "nats_port.py": "the NATS adapter: the bus's note (a2a) as the flat props of message format v1 and "
@@ -390,7 +389,7 @@ def imports_module(source: str, name: str) -> bool:
 # The entry points (arc42 §5.2): they drive the bus through ChatPort,
 # RegistrationPort and the EventSource, and compose.py builds what stands
 # behind them; the whole server runs on stand-ins (test_server_on_fakes).
-ENTRY_POINTS = ("entry.py", "server.py", "hosted.py", "hookapi.py", "websocket_inbox.py")
+ENTRY_POINTS = ("entry.py", "server.py", "hookapi.py", "websocket_inbox.py")
 
 
 def test_the_entry_points_import_no_adapter():

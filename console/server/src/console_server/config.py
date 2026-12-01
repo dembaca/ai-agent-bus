@@ -13,9 +13,45 @@ log = logging.getLogger("console")
 _PLACEHOLDER_RE = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*\}$")
 _WARNED: set[str] = set()
 
+# The release that stopped reading the old names (docs/env-names.md, the
+# reading rule's rule 4).
+REMOVAL = "0.106.0"
+# The console's old names and their new ones (docs/env-names.md, table "The
+# console"): no longer read, and refused when set (`_old_names`).
+RENAMED: dict[str, str] = {old: "CB_" + old for old in (
+    "CONSOLE_ADDR", "CONSOLE_CLIENT_ID", "CONSOLE_ISSUER", "CONSOLE_LOGIN_OFF",
+    "CONSOLE_NATS_CA_FILE", "CONSOLE_NATS_SEED_FILE", "CONSOLE_NATS_URL",
+    "CONSOLE_OPERATOR_GROUP", "CONSOLE_PRESENCE_STREAM",
+    "CONSOLE_METRICS_LISTEN_ADDR", "CONSOLE_METRICS_NKEY_SEED_FILE",
+    "CONSOLE_METRICS_TOKEN_FILE", "CONSOLE_PRESENCE_SUBJECT",
+    "CONSOLE_PUBLIC_URL", "CONSOLE_SESSION_SEC", "CONSOLE_STATS_STREAM",
+    "CONSOLE_STATS_SUBJECT", "CONSOLE_TOKEN_ALGS", "CONSOLE_WEB_DIR",
+)}
+
 
 class ConfigError(Exception):
     """A setting is missing or wrong: the server does not start."""
+
+
+def _old_names() -> None:
+    """docs/env-names.md, "After the fallbacks go: refuse, never ignore":
+    an old name is never read. Set without its new name it refuses the start
+    and names both; both set with different values refuse as before (compared
+    as given, unstripped; empty counts as set); equal values pass with one
+    warning per process that the old name can go. Names only, never a value."""
+    for old, new in RENAMED.items():
+        if old not in os.environ:
+            continue
+        if new not in os.environ:
+            raise ConfigError(f"{old} is no longer read since {REMOVAL};"
+                              f" set {new} instead")
+        if os.environ[new] != os.environ[old]:
+            raise ConfigError(f"{new} and {old} are both set and"
+                              " differ (values are never shown)")
+        if old not in _WARNED:
+            _WARNED.add(old)                  # once per process
+            log.warning("console: %s is no longer read since %s and can go:"
+                        " %s holds the same value", old, REMOVAL, new)
 
 
 def _url(value: str, name: str) -> str:
@@ -74,43 +110,24 @@ class Settings:
 def find() -> Settings:
     """From the environment; absent optional settings become their
     defaults, required ones raise ``ConfigError`` with their names."""
+    _old_names()
+
     def given(name: str) -> str:
-        """The reading rule of docs/env-names.md (0.103.0): the new
-        `CB_CONSOLE_…` first; else the old `CONSOLE_…` with one deprecation
-        warning per process that names the new one; both set with different
-        values refuses (never a secret's value). Empty counts as set and the
-        values are compared as they are given (unstripped), while the value
-        returned is stripped, as this service always read it. A value that is
-        exactly an unexpanded `${CB_CONSOLE_…}` refuses: the console has no
-        plugin manifest that would expand it, and read as unset it would
-        silently drop the setting (a pinned CA file, say) — the rule the Go
-        services follow, not the MCP server's."""
-        def _value(var: str) -> str | None:
-            if var not in os.environ:
-                return None
-            value = os.environ[var]
-            if _PLACEHOLDER_RE.match(value):
-                raise ConfigError(f"{var} holds an unexpanded ${{...}}"
-                                  " placeholder: set it to a value or unset it")
-            return value
+        """A `CB_CONSOLE_…` setting, stripped, as this service always read
+        it; "" when unset. A value that is exactly an unexpanded `${NAME}`
+        refuses: the console has no plugin manifest that would expand it,
+        and read as unset it would silently drop the setting (a pinned CA
+        file, say) — the rule the Go services follow, not the MCP server's.
+        The old names were refused before (`_old_names`)."""
+        if name not in os.environ:
+            return ""
+        value = os.environ[name]
+        if _PLACEHOLDER_RE.match(value):
+            raise ConfigError(f"{name} holds an unexpanded ${{...}}"
+                              " placeholder: set it to a value or unset it")
+        return value.strip()
 
-        new_name = "CB_CONSOLE_" + name[len("CONSOLE_"):]
-        new_value = _value(new_name)
-        old_value = _value(name)
-        if new_value is not None:
-            if old_value is not None and new_value != old_value:
-                raise ConfigError(f"{new_name} and {name} are both set and"
-                                  " differ (values are never shown)")
-            return new_value.strip()
-        if old_value is not None:
-            if name not in _WARNED:
-                _WARNED.add(name)             # once per process
-                log.warning("console: the setting %s is deprecated,"
-                            " use %s", name, new_name)
-            return old_value.strip()
-        return ""
-
-    listen = given("CONSOLE_ADDR")
+    listen = given("CB_CONSOLE_ADDR")
     host, port = "127.0.0.1", 8747
     if listen:
         if ":" not in listen:
@@ -124,7 +141,7 @@ def find() -> Settings:
     # the unattended page's listener of its own (#158): loopback by
     # default; the owner's ask, not the operators' network unless named
     mhost, mport = "127.0.0.1", 8748
-    if listen_addr := given("CONSOLE_METRICS_LISTEN_ADDR"):
+    if listen_addr := given("CB_CONSOLE_METRICS_LISTEN_ADDR"):
         if ":" not in listen_addr:
             raise ConfigError("CB_CONSOLE_METRICS_LISTEN_ADDR: host:port")
         mh, _, mp = listen_addr.rpartition(":")
@@ -133,25 +150,25 @@ def find() -> Settings:
             raise ConfigError("CB_CONSOLE_METRICS_LISTEN_ADDR: host:port")
         mport = int(mp)
     settings = Settings(
-        public_url=_required(given, "CONSOLE_PUBLIC_URL", "CB_CONSOLE_PUBLIC_URL"),
-        issuer=given("CONSOLE_ISSUER"),
-        client_id=given("CONSOLE_CLIENT_ID"),
-        operator_group=given("CONSOLE_OPERATOR_GROUP"),
-        login_off=(given("CONSOLE_LOGIN_OFF") == "1"),
-        token_algs=tuple(a.strip() for a in given("CONSOLE_TOKEN_ALGS").split(",") if a.strip())
+        public_url=_required(given, "CB_CONSOLE_PUBLIC_URL"),
+        issuer=given("CB_CONSOLE_ISSUER"),
+        client_id=given("CB_CONSOLE_CLIENT_ID"),
+        operator_group=given("CB_CONSOLE_OPERATOR_GROUP"),
+        login_off=(given("CB_CONSOLE_LOGIN_OFF") == "1"),
+        token_algs=tuple(a.strip() for a in given("CB_CONSOLE_TOKEN_ALGS").split(",") if a.strip())
         or ("RS256",),
-        session_sec=float(given("CONSOLE_SESSION_SEC") or 8 * 3600),
+        session_sec=float(given("CB_CONSOLE_SESSION_SEC") or 8 * 3600),
         listen_host=host,
         listen_port=port,
-        nats_url=given("CONSOLE_NATS_URL"),
-        nats_ca_file=given("CONSOLE_NATS_CA_FILE"),
-        presence_subject=given("CONSOLE_PRESENCE_SUBJECT") or "presence",
-        presence_stream=given("CONSOLE_PRESENCE_STREAM") or "PRESENCE",
-        stats_subject=given("CONSOLE_STATS_SUBJECT") or "stats",
-        stats_stream=given("CONSOLE_STATS_STREAM") or "STATS",
-        web_dir=given("CONSOLE_WEB_DIR"),
-        metrics_nkey_file=given("CONSOLE_METRICS_NKEY_SEED_FILE"),
-        metrics_token_file=given("CONSOLE_METRICS_TOKEN_FILE"),
+        nats_url=given("CB_CONSOLE_NATS_URL"),
+        nats_ca_file=given("CB_CONSOLE_NATS_CA_FILE"),
+        presence_subject=given("CB_CONSOLE_PRESENCE_SUBJECT") or "presence",
+        presence_stream=given("CB_CONSOLE_PRESENCE_STREAM") or "PRESENCE",
+        stats_subject=given("CB_CONSOLE_STATS_SUBJECT") or "stats",
+        stats_stream=given("CB_CONSOLE_STATS_STREAM") or "STATS",
+        web_dir=given("CB_CONSOLE_WEB_DIR"),
+        metrics_nkey_file=given("CB_CONSOLE_METRICS_NKEY_SEED_FILE"),
+        metrics_token_file=given("CB_CONSOLE_METRICS_TOKEN_FILE"),
         metrics_listen_host=mhost,
         metrics_listen_port=mport,
     )
@@ -160,7 +177,7 @@ def find() -> Settings:
         # it refuses to start, exactly like every other pairing here
         raise ConfigError("CB_CONSOLE_METRICS_NKEY_SEED_FILE and"
                           " CB_CONSOLE_METRICS_TOKEN_FILE: both or neither")
-    if given("CONSOLE_NATS_SEED_FILE"):
+    if given("CB_CONSOLE_NATS_SEED_FILE"):
         # the static account is gone (RT-6.43): a leftover setting points at a
         # secret that must go too, so the start refuses; the file is never read
         raise ConfigError("CB_CONSOLE_NATS_SEED_FILE: the console's static NATS"
@@ -171,11 +188,11 @@ def find() -> Settings:
     return _https(settings)
 
 
-def _required(given: Callable[[str], str], name: str, new_name: str = "") -> str:
+def _required(given: Callable[[str], str], name: str) -> str:
     value = given(name)
     if not value:
-        raise ConfigError(f"{new_name or name} is required")
-    return _url(value, new_name or name)
+        raise ConfigError(f"{name} is required")
+    return _url(value, name)
 
 
 def _check(s: Settings) -> None:

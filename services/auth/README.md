@@ -38,17 +38,18 @@ Read from the environment only. Nothing secret belongs in the repository, and
 no default carries a credential. Unknown variables are ignored, so one
 environment can serve several services.
 
-**Names (0.103.0).** Every name carries the `CB_` prefix
+**Names (0.106.0).** Every name carries the `CB_` prefix
 ([docs/env-names.md](../../docs/env-names.md)). The old names without it
-(`AUTH_…`, `AUTHD_…`, and `AUTH_MATTERMOST_URL`, `AUTH_MATTERMOST_TEAM`,
-`AUTH_MATTERMOST_TOKEN_FILE` for the three `CB_AUTH_MM_…` names) are
-deprecated: until the removal release (0.106.0) the service
-reads an old name when its new name is unset and logs one warning per process.
-Both names set to different values refuse the start and name both; equal values
-pass, with a warning that the old name can go. Empty counts as set; a value
-that is exactly an unexpanded `${NAME}` placeholder refuses the start, naming
-the variable (no manifest fills it in here). From the
-removal release on, an old name set without its new name refuses the start.
+(`AUTH_…`, `AUTHD_…`, `MM_STATS_CHANNEL`, and `AUTH_MATTERMOST_URL`,
+`AUTH_MATTERMOST_TEAM`, `AUTH_MATTERMOST_TOKEN_FILE` for the three
+`CB_AUTH_MM_…` names) are no longer read since 0.106.0. An old name set
+without its new name refuses the start (authd: exits non-zero) and names
+both, `AUTH_BRAKE_FILE is no longer read since 0.106.0; set CB_AUTH_BRAKE_FILE
+instead`, never a value; ignored, it would drop a protection without a word.
+Both names set to different values refuse the start too; equal values pass,
+with a warning that the old name can go. Empty counts as set; a value that is
+exactly an unexpanded `${NAME}` placeholder refuses the start, naming the
+variable (no manifest fills it in here).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -92,7 +93,7 @@ cannot be used end to end until both change.
 | `CB_AUTH_PLAIN_REQUESTS` | unset | `allow` instead of an xkey: the server sends requests unencrypted. An explicit opt-out, for a test server only |
 | `CB_AUTH_NATS_CA_FILE`, `CB_AUTH_NATS_CERT_FILE`, `CB_AUTH_NATS_KEY_FILE` | unset | the CA for the server's TLS certificate (unset: the system's), and a client certificate with its key if the server asks for one |
 | `CB_AUTH_ACCOUNT` | — | the tenant's account the agents land in |
-| `CB_AUTH_LOBBY` | unset | the lobby's channel name |
+| `CB_AUTH_LOBBY` | unset | the lobby's channel name; granted only to its members, like any channel |
 | `CB_AUTH_SUBJECT_PREFIX`, `CB_AUTH_PRESENCE_PREFIX`, `CB_AUTH_STATS_PREFIX`, `CB_AUTH_GOALS_PREFIX`, `CB_AUTH_NAME_PREFIX` | `bus`, `presence`, `stats`, `goals`, empty | subject prefix of channels and direct messages, of presence and crown claims, of the agents' `STATS` lines (stream `STATS`, RT-6.43) and of the homes' goal records (stream `GOALS`, RT-6.46; they must all differ, and none may be `deliver` or `_INBOX`), the start of agent names (none by default, #274: the bridge's `CB_BRIDGE_MM_BOT_PREFIX` makes the Mattermost bot's name; if set, a letter or digit first, and the MCP server's `name_prefix` must be the same) |
 | `CB_AUTH_JS_SEED_FILE`, `CB_AUTH_JS_URL` | —, `CB_AUTH_NATS_URL` | file with the user nkey seed of the service's own user in the tenant account, the only one with JetStream API rights, and its server; required with `CB_AUTH_NATS_URL`: the service makes the streams and every agent's consumers (RT-6.35) and does not start without them. That user needs only (`TestTheDocumentedMinimalRightsSuffice`): publish `$JS.API.STREAM.CREATE.<S>`, `$JS.API.STREAM.INFO.<S>`, `$JS.API.CONSUMER.*.<S>` and `$JS.API.CONSUMER.*.<S>.>` for `<S>` = `BUS`, `PRESENCE`; `$JS.API.STREAM.CREATE.STATS` and `$JS.API.STREAM.INFO.STATS` for the `STATS` lines (RT-6.43), and `$JS.API.CONSUMER.*.STATS` and `$JS.API.CONSUMER.*.STATS.>` for the operators' consumers on them; `$JS.API.STREAM.CREATE.GOALS`, `$JS.API.STREAM.INFO.GOALS`, `$JS.API.CONSUMER.*.GOALS` and `$JS.API.CONSUMER.*.GOALS.>` for the homes' goal records (RT-6.46), which no agent publishes, and `<presence>.person.*.v1` for each console login's own record (RT-6.43); for the channel directory (RT-6.39), which also holds the trust index an operator's consumers are filtered by (RT-6.43), `$JS.API.INFO`, `$JS.API.STREAM.CREATE.KV_BUS_DIRECTORY`, `$JS.API.STREAM.INFO.KV_BUS_DIRECTORY`, `$JS.API.DIRECT.GET.KV_BUS_DIRECTORY.>`, `$KV.BUS_DIRECTORY.>`, and for its key listings `$JS.API.CONSUMER.CREATE.KV_BUS_DIRECTORY.>` and `$JS.API.CONSUMER.DELETE.KV_BUS_DIRECTORY.*` (with another `CB_AUTH_DIRECTORY_BUCKET`, its name in place of `BUS_DIRECTORY`); for the attestations (RT-6.41) `$JS.API.STREAM.MSG.GET.PRESENCE` and `<presence>.attest.*.v1`; for the account records of people (RT-6.42) `<presence>.account.mattermost.*.v1`; for plan B's switches per channel (RT-6.39 step 5) `<presence>.planb.*.v1`, without which every piece stays off on the hosts (the login is not refused); for the STATS history (RT-6.45) `$JS.API.STREAM.UPDATE.STATS` (the in-place update of an existing stream's limits) and `<stats>.import.*` (the import's lines on `<stats>.import.<bot>`), granted before an upgrade starts the service, or the start stops with an error that names the update right; for the theft notices the console shows until their owner confirms them (RT-6.34) `$JS.API.STREAM.CREATE.KV_BUS_NOTICES`, `$JS.API.STREAM.INFO.KV_BUS_NOTICES`, `$JS.API.DIRECT.GET.KV_BUS_NOTICES.>`, `$KV.BUS_NOTICES.>`, `$JS.API.CONSUMER.*.KV_BUS_NOTICES` and `$JS.API.CONSUMER.*.KV_BUS_NOTICES.>` (its bucket and each console login's consumer on it), granted before an upgrade starts the service; without them, or without an answer from JetStream, the service starts with the console's theft notices off, logs `theft notices for the console are off: <reason>; trying again` at most every five minutes, tries again in the background, at the latest every minute, and takes the bucket once they are granted, without a restart; meanwhile the agents' notices on PRESENCE go on, the skipped writes are counted, and a person logs in without the notices consumer, which their next login makes (RT-6.35 step 6); an existing bucket with unsafe settings found at the first try still stops the start, while one found only by a later try (JetStream gave the first no answer within five seconds) keeps the console's theft notices off, is never opened and is logged as an error, at once and then at most every five minutes; subscribe `_INBOX.>` and `notice.confirm.*.*` (the owners' "Seen", which the service takes and answers none; a subscription the server refuses keeps the console's theft notices off as a missing bucket right does, since no "Seen" would be taken). The service opens a third connection, `authd-notices`, as this user for those confirmations, beside `authd` (the callout's user) and `authd-js` (this user): a NATS server that limits connections per user or account must allow one more; no new right is needed |
 | `CB_MM_STATS_CHANNEL` (also `MM_STATS_CHANNEL`) | `agents-stats` | the stats channel the STATS import reads (`authd dir stats-import`, RT-6.45), the sessions' own setting read the same way: `off`, `none`, `0`, `false` or empty turn the import off |
@@ -311,9 +312,17 @@ the emergency brake does not hold everyone; the token check (above),
 including the name binding; the brake does not hold this owner. Then it grants
 the channels: the home and up to 16 guest channels the human is a member of in
 Mattermost (one user lookup per request, channel ids kept for a minute), and
-the lobby if asked for by the flag or by its name. The channels in the request
-are a wish: an invalid name, a 17th guest channel or one the human is no
-member of is logged with its reason, and the agent gets the others. A lookup
+the lobby (`CB_AUTH_LOBBY`), asked for by the flag or by its name, by the same
+lookup and the same rule: a human who is no member of it gets no lobby at all,
+no post right, no crown claim, no ask record and no lobby consumers. After the
+import the lookup is the directory's (RT-6.39 step 3), so the lobby's record
+`ch.<lobby>` must list the human's `sub` in `members` (a public record
+admits every realm identity, crown included, and the import makes an open
+Mattermost channel public); a lobby the directory holds no record of is
+refused like any unknown channel. The
+channels in the request are a wish: an invalid name, a 17th guest channel or
+one the human is no member of is logged with its reason (`not a member`), and
+the agent gets the others. A lookup
 that fails or runs out of time refuses the whole login: a partial credential
 would look whole. Up to 32 requests are answered at once.
 
@@ -486,11 +495,12 @@ server knows one issuer at a time.
   How a receiver learns the
   sender's owner (ADR-001's foreign agents) is an open design question for
   the protocol layer.
-- **A restart is a new agent:** the name follows from the host's nkey, which
-  the host process makes anew at each start, so a restarted session gets a
-  new name and, once consumers exist, a new durable consumer. ADR-014 expects
-  an agent to keep its inbox across restarts; how (a host key kept on disk,
-  or a name the owner's session keeps) is a question with the owner.
+- **A restart is a new agent with a bot:** the name follows from the host's
+  nkey, which a session with a bot makes anew at each start (`CB_LOGIN_NKEY`
+  defaults to `ephemeral` there), so a restarted session gets a new name and,
+  once consumers exist, a new durable consumer. A session without a bot keeps
+  its key on disk by default (`host`, #412) and the session's own part of the
+  name, so a restart keeps its name (RT-6.34 steps 1 and 7).
 - **Memberships are asked all at once,** one lookup per channel in parallel,
   for at most 17 channels (home and 16 guests), within the request's
   deadline.

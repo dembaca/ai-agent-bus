@@ -1,4 +1,4 @@
-// Package release serves the release record (RT-6.32, #151 step 4): the
+// Package release serves the release record (RT-6.30, #151 step 4): the
 // registrar's route `GET /register/v1/release`, the same compact JWS, signed
 // with the bridge's own key (step 3) — the registrar's key is never copied.
 //

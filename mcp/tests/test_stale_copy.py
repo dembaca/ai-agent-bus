@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from mattermost_ai_agent_bus import server, session_file
+from mattermost_ai_agent_bus import server
 
 KEY = "ai-agent-bus@ai-agent-bus"
 
@@ -35,7 +35,6 @@ def _registry(home, **keys):
 def home(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("CLAUDE_PLUGIN_ROOT", raising=False)
-    monkeypatch.setattr(session_file, "hosted", lambda: False)
     return tmp_path
 
 
@@ -151,14 +150,6 @@ def test_no_installed_version_means_no_check(home, tmp_path, caplog):
     tree = _plugin(tmp_path / "broken", "0.71.6")
     (tree / ".claude-plugin" / "plugin.json").write_text("{")
     assert server._stale_reason(_code(tree), "0.1.0") == ""
-
-
-def test_the_host_side_of_a_keyless_session_is_left_to_prestart(home, monkeypatch):
-    """RT-6.18 step 1: the host process reads no installed_plugins.json, which the sandbox can write."""
-    old, installed = _cache(home, "0.42.2"), _cache(home, "0.71.6")
-    _registry(home, **{KEY: [("user", installed)]})
-    monkeypatch.setattr(session_file, "hosted", lambda: True)
-    assert server._stale_reason(_code(old), "0.42.2") == ""
 
 
 STALE = "stale: this server is 0.42.2 from /x/cache/0.42.2; installed is 0.71.6"

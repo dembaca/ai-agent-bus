@@ -76,7 +76,7 @@ class _Client(FakeChat):
 
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
-    for v in ("MM_ASK_ROUTE", "MM_ASK_ROUTE_WAIT_MIN"):
+    for v in ("CB_ASK_ROUTE", "CB_ASK_ROUTE_WAIT_MIN"):
         monkeypatch.delenv(v, raising=False)
     for kept in (askroute._looked, askroute._warned, askroute._fetched, askroute._noted):
         kept.clear()
@@ -200,6 +200,19 @@ async def test_with_keys_only_the_signed_record_counts(pinned):
     assert await askroute.mode(c, BOT) == ("coordinator", "registrar")
     kept = _kept()
     assert "SOURCE=registrar" in kept and "AT=3000" in kept and "SET_BY=dembaca" in kept
+
+
+async def test_a_broken_setting_fails_closed(monkeypatch):
+    """RT-6.25 step 8: MM_REGISTRAR_KEYS set but without a valid key is pinned but not
+    checkable: a trusted human's post sets no mode, and the record verifies nothing."""
+    monkeypatch.setenv(attest.KEYS_ENV, "not-a-key")
+    assert askroute.signed()
+    c = _Client(posts=[_switch()])
+    c.mode_records[WORK] = record(set_at=3000)
+    assert await askroute.observe(c, _switch(at=2000), BOT) is True  # to no agent's model
+    assert await askroute.mode(c, BOT) == ("direct", "env")
+    await askroute.refresh(c, BOT, WORK)
+    assert await askroute.mode(c, BOT) == ("direct", "env") and c.calls == []
 
 
 async def test_a_stored_phase_1_switch_is_ignored_once_keys_are_pinned(monkeypatch):
@@ -365,7 +378,7 @@ async def test_a_record_kept_without_a_crown_is_confirmed_by_the_next_holder(pin
 
 async def test_bus_info_shows_the_signed_source(pinned, monkeypatch):
     class _Info(_Client):
-        trusted_source = "MM_TRUSTED_HUMANS"
+        trusted_source = "CB_TRUSTED_HUMANS"
         channel_name = "agents"
 
         async def username(self, uid):

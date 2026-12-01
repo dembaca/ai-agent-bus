@@ -281,7 +281,8 @@ func (c *cl) personClaims(t *testing.T, key nkeys.KeyPair) *natsjwt.UserClaims {
 // a hello names it as its home.
 func TestARealAgentLoginGivesTheRightOnItsHomeOnly(t *testing.T) {
 	c, dir := answerLab(t)
-	c.setup() // bob is a member of home and secret
+	c.setup()                                                        // bob is a member of home and secret
+	c.chat.Channels["bob"] = append(c.chat.Channels["bob"], "lobby") // and of the lobby, so it is granted
 	c.svc.SetTrust(trustMap{"ann": "ann.k"})
 	ix := &directory.TrustIndex{Store: dir, Log: slogTo(c.logs)}
 	c.svc.SetTrustIndex(ix)

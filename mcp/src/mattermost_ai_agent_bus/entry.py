@@ -1,37 +1,31 @@
 """The plugin's MCP entry point: the console script and ``python -m``.
 
-Every harness starts the bus here. Two cases are the keyless corral session's
-(RT-6.18) and go to hosted.py: ``--host`` (the host process preStart starts) and
-CB_BUS_MCP_ENDPOINT set (the relay in the sandbox). Anything else is the plain
-stdio server (server.py), which then never imports hosted.py (plan B piece 14d
-deletes it in the cutover release).
+Every harness starts the bus here, with and without corral: the plain stdio
+server (server.py), which holds the NATS login itself (RT-6.34). The host
+process and the relay of the keyless corral session are gone with the cutover
+(plan B piece 14d); what the old host hooks still put into the environment
+earns one line and is not used (sandbox.guard_old_host, RT-6.18 step 15).
 """
 
 from __future__ import annotations
 
-import os
 import sys
 
-from . import config
-
-# Set in the sandbox by the corral start hook: the host process's MCP endpoint.
-ENDPOINT_ENV = "CB_BUS_MCP_ENDPOINT"
+from . import config, sandbox
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Host process, relay, or plain stdio server."""
+    """The plain stdio server; ``--host`` (the old preStart's host process) is refused."""
     args = sys.argv[1:] if argv is None else list(argv)
     if args[:1] == ["--host"]:
-        from . import hosted
-        hosted.main(args)
-        return
+        sys.exit(fail("--host is gone with the cutover: old corral host hooks still start "
+                      "this server on the host; " + sandbox.OLD_HOST_FIX))
     try:  # two names of one setting that disagree refuse the start (docs/env-names.md)
         config.check()
     except config.EnvConflict as exc:
         sys.exit(fail(str(exc)))
-    if config.env(ENDPOINT_ENV).strip():
-        from . import hosted
-        sys.exit(hosted.relay(os.environ))
+    if line := sandbox.guard_old_host():
+        print(f"ai-agent-bus: {line}", file=sys.stderr, flush=True)
     serve()
 
 

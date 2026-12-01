@@ -76,7 +76,7 @@ async def test_the_tools_refuse_a_bad_id(bad, monkeypatch):
 async def test_the_hook_api_answers_400_before_any_request(monkeypatch):
     seen: list[str] = []
     client = _client(seen)
-    monkeypatch.setenv("MM_PROJECT_CHANNEL_ID", "../users/me")
+    monkeypatch.setenv("CB_MM_PROJECT_CHANNEL_ID", "../users/me")
 
     async def get():
         return client

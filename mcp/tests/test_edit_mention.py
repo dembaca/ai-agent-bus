@@ -18,11 +18,11 @@ HOUR_MS = 3_600_000
 
 @pytest.fixture
 def bus(monkeypatch):
-    for var in ("MM_TRUSTED_HUMANS", "MM_TRUSTED_HUMAN_USER_IDS", "MM_OWNER", "MM_OWNER_USER_ID"):
+    for var in ("CB_TRUSTED_HUMANS", "CB_MM_TRUSTED_HUMAN_USER_IDS", "CB_OWNER", "CB_MM_OWNER_USER_ID"):
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("MM_TRUSTED_HUMAN_USER_IDS", HUMAN)
-    monkeypatch.setenv("MM_TRUSTED_HUMANS", "dembaca")
-    monkeypatch.setenv("MM_BOT_USER_ID", ME)
+    monkeypatch.setenv("CB_MM_TRUSTED_HUMAN_USER_IDS", HUMAN)
+    monkeypatch.setenv("CB_TRUSTED_HUMANS", "dembaca")
+    monkeypatch.setenv("CB_MM_BOT_USER_ID", ME)
     b = Bus(monkeypatch)
     monkeypatch.setattr(server, "_get_client", lambda: b.client)
     monkeypatch.setattr(server, "_get_inbox", lambda: b.inbox)

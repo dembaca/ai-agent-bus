@@ -28,7 +28,6 @@ import logging
 import os
 import re
 import stat
-import sys
 import tempfile
 import time
 from collections.abc import Callable, Mapping
@@ -76,66 +75,16 @@ class SessionInfo:
             {"CB_MM_BOT_USERNAME": self.username, "MM_REG_BOT_NAME": self.name})
 
 
-# The state directory the host process chose for its session (RT-6.18): set,
-# this process is the host side of a keyless corral session.
-_hosted_dir: Path | None = None
-
-
-def use_hosted_dir(path: Path) -> Path:
-    """Make ``path`` this process's state directory for good (RT-6.18).
-
-    The host process of a keyless session keeps its per-bot files there, never
-    in a directory the sandbox names: HOME and XDG_STATE_HOME of the session
-    are the agent's. Created 0700; refused unless it is a real directory of
-    this user that nobody else may write.
-    """
-    global _hosted_dir
-    if not path.is_absolute():
-        raise ValueError(f"not an absolute path: {path}")
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    ensure_private_dir(path.parent)
-    try:
-        path.mkdir(mode=0o700)
-    except FileExistsError:
-        pass
-    ensure_private_dir(path)
-    _hosted_dir = path
-    return path
-
-
-def hosted() -> bool:
-    """This process is the host side of a keyless session (RT-6.18)."""
-    return _hosted_dir is not None
-
-
-# A transcript larger than this is not read at all (RT-6.18, RT-6.9).
+# A transcript larger than this is not read at all (RT-6.9).
 TRANSCRIPT_MAX = 64 << 20
 
 
-def claude_projects() -> str:
-    """The real path of ~/.claude/projects, where Claude Code keeps transcripts."""
-    return os.path.realpath(Path.home() / ".claude" / "projects")
-
-
-def _fd_path(fd: int) -> str | None:
-    """The path an open fd really names, or None where it cannot be told."""
-    try:
-        if sys.platform == "darwin":
-            buf = fcntl.fcntl(fd, getattr(fcntl, "F_GETPATH", 50), bytes(1024))
-            return os.fsdecode(buf.split(b"\0", 1)[0]) or None
-        return os.readlink(f"/proc/self/fd/{fd}")
-    except (OSError, ValueError):
-        return None
-
-
 def read_transcript(path: str | os.PathLike[str]) -> str | None:
-    """A transcript's text, or None when it may not or cannot be read (RT-6.18).
+    """A transcript's text, or None when it may not or cannot be read (RT-6.9).
 
     The path came from the agent's side. Never through a symlink in its last
     part, never a FIFO or device (opened non-blocking, a regular file only),
-    nothing over TRANSCRIPT_MAX. In the host process of a keyless session the
-    opened file must still lie under the host's ~/.claude/projects/: a
-    directory swapped for a symlink after a path check is caught here.
+    nothing over TRANSCRIPT_MAX.
     """
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -145,10 +94,6 @@ def read_transcript(path: str | os.PathLike[str]) -> str | None:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_size > TRANSCRIPT_MAX:
             return None
-        if hosted():
-            real = _fd_path(fd)
-            if not real or not real.startswith(claude_projects() + os.sep):
-                return None
         chunks: list[bytes] = []
         size = 0
         while size <= TRANSCRIPT_MAX:
@@ -167,36 +112,20 @@ def read_transcript(path: str | os.PathLike[str]) -> str | None:
 
 
 def state_dir() -> Path:
-    if _hosted_dir is not None:
-        return _hosted_dir
     return host_state_dir()
 
 
 def host_state_dir() -> Path:
     """The host's state directory, shared by every server of this user: the
-    session files, and the release check's release.env (RT-6.30). For the host
-    process of a keyless session the one preStart chose, its own state
-    directory being `<it>/hosted/<key>` (RT-6.18)."""
-    if _hosted_dir is not None:
-        return _hosted_dir.parent.parent
+    session files and the endpoint files."""
     base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
     return Path(base) / "mm-agent-bus"
-
-
-def corral_session_file() -> Path | None:
-    """The corral session file of this host process: `<host state dir>/<key>.env`, beside its
-    own state directory `<host state dir>/hosted/<key>/`, the 0600 file preStart wrote and
-    postEnd and mm-agent-sweep.sh read (RT-6.18). Never in a sandbox: the host's state
-    directory. None outside a keyless session's host process."""
-    if _hosted_dir is None:
-        return None
-    return _hosted_dir.parent.parent / f"{_hosted_dir.name}.env"
 
 
 # The workspace the client named in roots/list, when the environment names none.
 _roots_dir: str | None = None
 # Where the workspace may come from, before roots and cwd (RT-6.17 step 2).
-# Read through config.env, which takes MM_WORKSPACE for CB_WORKSPACE (docs/env-names.md).
+# Read through config.env, which refuses MM_WORKSPACE set alone since 0.106.0 (docs/env-names.md).
 WORKSPACE_VARS = ("CLAUDE_PROJECT_DIR", "CB_WORKSPACE")
 
 
@@ -207,10 +136,6 @@ def workspace() -> tuple[str, str]:
     directory (cwd; OpenCode starts its servers there). Resolved, so a shell
     that walks up from its real directory meets the same name. Must match
     mm_bus_file in bin/mm-agent-lib.sh (RT-6.17 step 2)."""
-    if _hosted_dir is not None:
-        # The sandbox's directory, from the relay's handshake: a name only,
-        # never resolved, opened or entered on the host (RT-6.18).
-        return os.path.normpath(os.environ.get("CLAUDE_PROJECT_DIR") or "/"), "hosted"
     for var in WORKSPACE_VARS:
         value = config.env(var).strip()
         if value:
@@ -232,7 +157,7 @@ def unkeyed() -> str:
     """The directory the endpoint file is not keyed on, or '': without a
     session id the working directory or the client's root, when it is / or
     the home directory (or above it). A variable that names it is taken."""
-    if session_id() or _hosted_dir is not None:
+    if session_id():
         return ""
     path, source = workspace()
     return path if source in ("cwd", "roots") and too_broad(path) else ""
@@ -280,11 +205,7 @@ def ensure_private_dir(path: Path) -> None:
 def _state_parent(path: Path) -> Path:
     d = path.parent
     d.mkdir(parents=True, exist_ok=True, mode=0o700)
-    # The host process keeps its files where the host hook chose: nothing from
-    # a sandbox may redirect them (RT-6.18). Elsewhere the state dir is the
-    # user's own and may be a symlink (a dotfiles setup).
-    if hosted() and os.path.islink(d):
-        raise OSError(errno.ELOOP, "state directory is a symlink", str(d))
+    # The state dir is the user's own and may be a symlink (a dotfiles setup).
     if os.path.islink(path):
         raise OSError(errno.ELOOP, "state file is a symlink", str(path))
     return d
@@ -311,7 +232,7 @@ def write_private(path: Path, text: str) -> None:
 def append_private(path: Path, text: str, create: bool = True) -> None:
     """Append to a state file, 0600, never through a symlink (O_NOFOLLOW). With `create=False`
     a file that is not there is not created (FileNotFoundError): a file another process removed
-    must not come back holding only this text (nobot.record_token)."""
+    must not come back holding only this text."""
     _state_parent(path)
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | (os.O_CREAT if create else 0) | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "a") as fh:
@@ -654,20 +575,31 @@ _refused = ""
 LOCK_RETRIES = 3
 LOCK_RETRY_SEC = 0.05
 
+# How long a start that keeps its part waits for the lock beside its nonce file (_hold_nonce,
+# nonce(wait=...)): an MCP reconnect or a quick `--resume` starts the new server while the old
+# one still does its exit work (its BYE and last STATS part on NATS, up to about 5 s), and the
+# new one must not get a new name for that overlap. Waited in a thread (server._nats_start).
+NONCE_LOCK_WAIT_SEC = 6.0
 
-def _flock(fd: int) -> bool:
+
+def _flock(fd: int, wait: float = 0.0) -> bool:
     """LOCK_EX | LOCK_NB on `fd`, tried again LOCK_RETRIES times LOCK_RETRY_SEC apart while
-    another holds it: True when taken, False while held. Other errors raise OSError."""
-    for attempt in range(LOCK_RETRIES + 1):
+    another holds it, and LOCK_RETRY_SEC apart until `wait` seconds have passed: True when
+    taken, False while held. Other errors raise OSError. It sleeps: a `wait` belongs in a
+    thread, never in the event loop."""
+    deadline = time.monotonic() + wait
+    attempt = 0
+    while True:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return True
         except OSError as exc:
             if exc.errno not in (errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES):
                 raise
-        if attempt < LOCK_RETRIES:
-            time.sleep(LOCK_RETRY_SEC)
-    return False
+        attempt += 1
+        if attempt > LOCK_RETRIES and time.monotonic() >= deadline:
+            return False
+        time.sleep(LOCK_RETRY_SEC)
 
 
 def _hold_key(name: str) -> str:
@@ -786,6 +718,43 @@ def _hold_tie() -> bool:
         return False
     _tie_fd = fd
     return True
+
+
+# The tie lock a probe (_tie_free) holds until nonce() has adopted by the rename, then closes.
+_probe_fd: int | None = None
+
+
+def _tie_free() -> bool:
+    """Whether no other live server holds this workspace's tie lock: this process holds it, or
+    a probe gets it, held only until nonce()'s rename is done (_end_probe), so a bot-less
+    sibling starting meanwhile waits and finds the file gone. Never keeps the lock beyond that
+    and never sets tie_refused: for a server with a bot (#412), which must not block a later
+    bot-less sibling nor lose its own CB_TIE."""
+    global _probe_fd
+    if _tie_fd is not None:
+        return True
+    path = state_dir() / f"tie-{tie().partition(':')[2]}.lock"
+    try:
+        _state_parent(path)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except OSError:
+        return False
+    try:
+        held = _flock(fd)
+    except OSError:
+        held = False
+    if not held:
+        os.close(fd)
+        return False
+    _probe_fd = fd
+    return True
+
+
+def _end_probe() -> None:
+    global _probe_fd
+    if _probe_fd is not None:
+        os.close(_probe_fd)
+        _probe_fd = None
 
 
 def tie_refused() -> str:
@@ -1020,7 +989,8 @@ def _being_taken(name: str) -> bool:
 def _copy_source(bot_id: str, name: str) -> tuple[str | None, list[int]]:
     """The key whose kept state the latch copies to `name` (RT-6.2 step 9), and the lock fds
     it holds for that. Decided by the owner (#328): the state carries over across a restart
-    for every harness, CB_LOGIN_NKEY stays ephemeral (every process a new name). So: the
+    for every harness, CB_LOGIN_NKEY is ephemeral there
+    by default (every process a new name; host without a bot since #412). So: the
     newest predecessor (_candidates) whose lock this process can take (_claim: its process is
     gone), checked again under that lock for a CB_TAKEN_BY another start wrote meanwhile, its
     own unfinished takeover finished first (_finish); a predecessor still running is passed
@@ -1148,14 +1118,79 @@ def _keep_nonce(path: Path, value: str) -> None:
                                             "gets a new name", type(exc).__name__)
 
 
-def nonce() -> str:
+# The open lock files <nonce file>.lock this process holds for its whole run (a session id's
+# tie): a second live server of the same session id makes its own part, not kept.
+_nonce_fds: dict[str, int] = {}
+
+
+def _hold_nonce(path: Path, *, hold: bool, wait: float = 0.0) -> bool:
+    """Take the lock beside the nonce file `path` (flock, _flock): for the rest of the process
+    (hold, waiting up to `wait` seconds for a predecessor's exit work), else as a probe
+    released by _end_probe after the rename, never waiting. False while another live process
+    holds it, or when it cannot be made (fail-safe: no lock, no kept part)."""
+    global _probe_fd
+    lock = path.with_suffix(".lock")
+    if str(lock) in _nonce_fds:
+        return True
+    try:
+        _state_parent(lock)
+        fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except OSError:
+        return False
+    try:
+        held = _flock(fd, wait if hold else 0.0)
+    except OSError:
+        held = False
+    if not held:
+        os.close(fd)
+        return False
+    if hold:
+        _nonce_fds[str(lock)] = fd
+    else:
+        _end_probe()
+        _probe_fd = fd
+    return True
+
+
+def fresh_nonce() -> str:
+    """A part of the name of its own, kept nowhere: a restart gets a new name."""
+    return base64.b32encode(os.urandom(16)).decode().lower().rstrip("=")
+
+
+def _unbound_nonce_path(*, hold: bool = True, wait: float = 0.0) -> Path | None:
+    """Where a server without a bot id keeps its part: keyed on the harness's session id
+    (session_tie: Claude Code's as keyed_path, OpenCode's and pi's of their own), and then
+    only for the holder of the lock beside the nonce file (_hold_nonce); with no session id,
+    on the workspace, and then only for the holder of its tie lock (_hold_tie), never on a
+    workspace too broad to key (unkeyed: / or the home directory). So two live servers never
+    share a part. None: a second live server, or no workspace to key, which gets a part of
+    its own that is not kept (#412). hold=False (a server with a bot adopting its earlier
+    part) keeps no lock and marks nothing refused: it only probes the lock (_tie_free,
+    _hold_nonce), so a session with a bot never holds it. Read only once the client named
+    itself and its roots came (server._settle_session, RT-6.2 step 9). `wait`: how long the
+    lock beside a session id's nonce file is waited for (NONCE_LOCK_WAIT_SEC)."""
+    harness, _ = session_tie()
+    if harness == "workspace":
+        if unkeyed():
+            return None
+        held = _hold_tie() if hold else _tie_free()
+        return keyed_path("nonce") if held else None
+    path = keyed_path("nonce") if harness == "claude" else state_dir() / f"nonce-{tie().replace(':', '-')}.env"
+    return path if _hold_nonce(path, hold=hold, wait=wait) else None
+
+
+def nonce(*, wait: float = 0.0) -> str:
     """The session's own part of the agent name (#163, RT-6.36): 16 random bytes as
     26 lower-case base32 characters, made once and kept per bot
-    (`nonce-<uid>.env`), so a resumed session (`--resume`, `--continue`) and a
-    restarted server keep their name while two live sessions — which have two
-    bots — never share one. A server that registered late takes the part its
-    earlier start kept under the session's key, so its name does not change once
-    more."""
+    (`nonce-<uid>.env`), or without a bot id per session (_unbound_nonce_path), so a
+    resumed session (`--resume`, `--continue`) and a restarted server keep their name
+    while two live sessions never share one: two with bots have two bots, two without
+    have two session ids or, in one workspace without any, one tie lock (since #412 a
+    session without a bot shares the host key by default, CB_LOGIN_NKEY). A server
+    that registered late takes the part its earlier start kept under the session's
+    key, so its name does not change once more. `wait`: how long a server without a bot
+    waits for the lock beside its session's nonce file (_hold_nonce); it sleeps, so a wait
+    is for a thread (NatsPort.settle_session from server._nats_start)."""
     uid = config.value(read(), "CB_MM_BOT_USER_ID")
     if uid:
         path = state_dir() / f"nonce-{uid}.env"
@@ -1165,22 +1200,28 @@ def nonce() -> str:
         # earlier start kept. The rename takes the keyed file away, so only one
         # bot can adopt it; a second one makes its own (two live sessions never
         # share a name).
-        keyed = keyed_path("nonce")
+        keyed = _unbound_nonce_path(hold=False)
         try:
             # Claim it by the rename first, then read: two bots racing get one
             # winner, and the loser's rename finds nothing and makes its own part.
-            os.replace(keyed, path)
+            if keyed is not None:
+                os.replace(keyed, path)
         except FileNotFoundError:
             pass
         except OSError:
             pass  # an unusable keyed file: a new part is made below
+        finally:
+            _end_probe()  # the probe's lock, held across the rename
         if value := _nonce_in(path):
             return value
     else:
-        path = keyed_path("nonce")
+        unbound = _unbound_nonce_path(wait=wait)
+        if unbound is None:  # a second live server, or no workspace to key: its own part, not kept
+            return fresh_nonce()
+        path = unbound
         if value := _nonce_in(path):
             return value
-    value = base64.b32encode(os.urandom(16)).decode().lower().rstrip("=")
+    value = fresh_nonce()
     _keep_nonce(path, value)
     return value
 
@@ -1264,9 +1305,9 @@ def keep_sec() -> float:
 
 
 def keyed_on_workspace() -> bool:
-    """No session id, no keyless session, and a workspace below the home
-    directory: the file is this workspace's (RT-6.17 step 2)."""
-    return not session_id() and not hosted() and not unkeyed()
+    """No session id and a workspace below the home directory: the file is
+    this workspace's (RT-6.17 step 2)."""
+    return not session_id() and not unkeyed()
 
 
 def ended_at(data: Mapping[str, str]) -> float | None:

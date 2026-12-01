@@ -36,19 +36,74 @@ func TestUnset(t *testing.T) {
 	}
 }
 
-func TestOldNameOnlyWarnsOnce(t *testing.T) {
-	e, r := newEnv(map[string]string{"AUTH_MATTERMOST_URL": "https://chat.example"})
-	for range 3 {
-		v, ok, err := e.Get("CB_AUTH_MM_URL")
-		if err != nil || !ok || v != "https://chat.example" {
-			t.Fatalf("got %q %v %v", v, ok, err)
+// refusal is the one wording of an old name set without its new one
+// (docs/env-names.md, "After the fallbacks go: refuse, never ignore").
+func refusal(old, name string) string {
+	return old + " is no longer read since 0.106.0; set " + name + " instead"
+}
+
+// Since 0.106.0 an old name is never read: set without its new name, every
+// one of them refuses, naming both and never its value, and Check reports it.
+func TestEveryOldNameAloneRefuses(t *testing.T) {
+	n := 0
+	for name, olds := range renamed {
+		for _, old := range olds {
+			n++
+			e, r := newEnv(map[string]string{old: "/run/a-secret-value"})
+			v, ok, err := e.Get(name)
+			if err == nil || err.Error() != refusal(old, name) || v != "" || !ok {
+				t.Errorf("%s alone: got %q %v %v, want %q", old, v, ok, err, refusal(old, name))
+			}
+			if err := e.Check(Service()...); name != "CB_AUTHD_DIR_API" && name != "CB_AUTHD_DIR_CA_FILE" &&
+				(err == nil || !strings.Contains(err.Error(), refusal(old, name))) {
+				t.Errorf("%s alone: Check(Service()) = %v", old, err)
+			}
+			if err := e.Check(Authd()...); strings.HasPrefix(name, "CB_AUTHD_") &&
+				(err == nil || !strings.Contains(err.Error(), refusal(old, name))) {
+				t.Errorf("%s alone: Check(Authd()) = %v", old, err)
+			}
+			if err != nil && strings.Contains(err.Error(), "a-secret-value") || len(r.lines) != 0 {
+				t.Errorf("%s alone: a value in the error, or warnings %q", old, r.lines)
+			}
 		}
 	}
-	if err := e.Check(Service()...); err != nil {
-		t.Fatal(err)
+	if n != 48 {
+		t.Fatalf("%d old names refuse, want 48 (49 settings, one new since the rename)", n)
 	}
-	if len(r.lines) != 1 || !strings.Contains(r.lines[0], "CB_AUTH_MM_URL") || !strings.Contains(r.lines[0], "AUTH_MATTERMOST_URL") {
-		t.Fatalf("want one warning naming both names, got %q", r.lines)
+}
+
+// The protective settings of docs/env-names.md: ignored, each would switch a
+// protection off (a pinned CA, the emergency brake, the directory guard, who
+// may approve or operate, the audience, the name binding). Each one alone
+// refuses with its new name; beside an equal new name it passes with one
+// warning that it can go.
+func TestTheProtectiveOldNamesRefuse(t *testing.T) {
+	for old, name := range map[string]string{
+		"AUTH_NATS_CA_FILE":          "CB_AUTH_NATS_CA_FILE",
+		"AUTHD_DIR_CA_FILE":          "CB_AUTHD_DIR_CA_FILE",
+		"AUTH_BRAKE_FILE":            "CB_AUTH_BRAKE_FILE",
+		"AUTH_DIRECTORY_IMPORTED":    "CB_AUTH_DIRECTORY_IMPORTED",
+		"AUTH_APPROVER_GROUP":        "CB_AUTH_APPROVER_GROUP",
+		"AUTH_OPERATOR_GROUP":        "CB_AUTH_OPERATOR_GROUP",
+		"AUTH_DIRECTORY_ADMIN_GROUP": "CB_AUTH_DIRECTORY_ADMIN_GROUP",
+		"AUTH_KEYCLOAK_AUDIENCE":     "CB_AUTH_KEYCLOAK_AUDIENCE",
+		"AUTH_NAME_BINDING":          "CB_AUTH_NAME_BINDING",
+	} {
+		if got := Old(name); len(got) != 1 || got[0] != old {
+			t.Errorf("%s: old names %v, want %s", name, got, old)
+		}
+		e, _ := newEnv(map[string]string{old: "x"})
+		if _, _, err := e.Get(name); err == nil || err.Error() != refusal(old, name) {
+			t.Errorf("%s alone: %v", old, err)
+		}
+		e, r := newEnv(map[string]string{old: "x", name: "x"})
+		if v, _, err := e.Get(name); err != nil || v != "x" || len(r.lines) != 1 || !strings.Contains(r.lines[0], old) {
+			t.Errorf("%s beside an equal %s: %q %v, warnings %q", old, name, v, err, r.lines)
+		}
+		e, _ = newEnv(map[string]string{old: "x", name: "y"})
+		if _, _, err := e.Get(name); err == nil || !strings.Contains(err.Error(), name+" and "+old) {
+			t.Errorf("%s beside a different %s: %v", old, name, err)
+		}
 	}
 }
 
@@ -87,14 +142,15 @@ func TestEmptyCountsAsSet(t *testing.T) {
 		t.Fatal("an empty new name next to a set old one was not a disagreement")
 	}
 	e, _ = newEnv(map[string]string{"AUTH_APPROVER_GROUP": ""})
-	if _, ok, err := e.Get("CB_AUTH_APPROVER_GROUP"); err != nil || !ok {
-		t.Fatalf("an empty old name is set: %v %v", ok, err)
+	if _, ok, err := e.Get("CB_AUTH_APPROVER_GROUP"); err == nil || !ok ||
+		err.Error() != refusal("AUTH_APPROVER_GROUP", "CB_AUTH_APPROVER_GROUP") {
+		t.Fatalf("an empty old name is set, and alone it refuses: %v %v", ok, err)
 	}
 }
 
 // The Go services have no plugin manifest: a value that is exactly ${NAME}
 // is a deployment mistake and refuses, naming the variable, under the new
-// name and under the old one, never falling back past it.
+// name and under the old one.
 func TestUnexpandedPlaceholderRefuses(t *testing.T) {
 	for _, m := range []map[string]string{
 		{"CB_AUTH_NATS_CA_FILE": "${CB_AUTH_NATS_CA_FILE}", "AUTH_NATS_CA_FILE": "/run/ca"},
@@ -157,28 +213,19 @@ func TestValueNeedsAPassingCheck(t *testing.T) {
 func TestAliasesMustAllAgree(t *testing.T) {
 	renamed["CB_TEST_ALIAS"] = []string{"TEST_ALIAS", "TEST_ALIAS_OLDEST"}
 	defer delete(renamed, "CB_TEST_ALIAS")
-	e, r := newEnv(map[string]string{"TEST_ALIAS": "x", "TEST_ALIAS_OLDEST": "x"})
+	e, r := newEnv(map[string]string{"CB_TEST_ALIAS": "x", "TEST_ALIAS": "x", "TEST_ALIAS_OLDEST": "x"})
 	if v, _, err := e.Get("CB_TEST_ALIAS"); err != nil || v != "x" || len(r.lines) != 2 {
 		t.Fatalf("got %q %v, warnings %q", v, err, r.lines)
+	}
+	// Without the new name every old one that is set refuses, even when they agree.
+	e, _ = newEnv(map[string]string{"TEST_ALIAS": "x", "TEST_ALIAS_OLDEST": "x"})
+	if _, _, err := e.Get("CB_TEST_ALIAS"); err == nil ||
+		err.Error() != refusal("TEST_ALIAS", "CB_TEST_ALIAS")+"\n"+refusal("TEST_ALIAS_OLDEST", "CB_TEST_ALIAS") {
+		t.Fatalf("want a refusal of each old name, got %v", err)
 	}
 	e, _ = newEnv(map[string]string{"CB_TEST_ALIAS": "x", "TEST_ALIAS_OLDEST": "y"})
 	if _, _, err := e.Get("CB_TEST_ALIAS"); err == nil || !strings.Contains(err.Error(), "TEST_ALIAS_OLDEST") {
 		t.Fatalf("want a disagreement naming the oldest alias, got %v", err)
-	}
-}
-
-// The removal release flips one switch: an old name alone then refuses.
-func TestRemovalReleaseRefusesAnOldNameAlone(t *testing.T) {
-	e, _ := newEnv(map[string]string{"AUTH_DIRECTORY_IMPORTED": "true"})
-	e.refuseOld = true
-	if _, _, err := e.Get("CB_AUTH_DIRECTORY_IMPORTED"); err == nil ||
-		!strings.Contains(err.Error(), "CB_AUTH_DIRECTORY_IMPORTED") || !strings.HasPrefix(err.Error(), "AUTH_DIRECTORY_IMPORTED ") {
-		t.Fatalf("want a refusal naming both names, got %v", err)
-	}
-	e, _ = newEnv(map[string]string{"AUTH_DIRECTORY_IMPORTED": "true", "CB_AUTH_DIRECTORY_IMPORTED": "true"})
-	e.refuseOld = true
-	if _, _, err := e.Get("CB_AUTH_DIRECTORY_IMPORTED"); err != nil {
-		t.Fatalf("equal values still pass: %v", err)
 	}
 }
 

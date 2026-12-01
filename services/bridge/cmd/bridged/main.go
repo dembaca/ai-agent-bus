@@ -94,6 +94,10 @@ func run(log *slog.Logger) error {
 	h := &health{}
 	var wg sync.WaitGroup
 	permissionDMs := false // set once the permission handler is wired (plan B piece 10)
+	fileCopies := false    // set once the file handler is wired (plan B piece 8)
+	// Plan B piece 8 (RT-6.33, #411): the copies of the posts with files, written
+	// by the homes' mirrors and read by the file request's copy op.
+	copies := &mirror.Copies{}
 	// Plan B's switches per channel, as the login service writes them from the channel
 	// directory (RT-6.39 step 5), through the bridge's own consumer bridge_planb made at
 	// every start: the mirror reads piece 6 (asks, RT-6.11) and piece 7 (replies and
@@ -161,7 +165,7 @@ func run(log *slog.Logger) error {
 		}
 		handlers["history"] = hist.Piece
 		fh := &files.Handler{Log: log, Team: cfg.MMTeam, Presence: snapshot,
-			Switches: planb, People: accounts}
+			Switches: planb, People: accounts, Copies: copies, Positions: kv, Homes: cfg.Homes}
 		if bots != nil {
 			fh.Bots = bots
 		}
@@ -174,6 +178,7 @@ func run(log *slog.Logger) error {
 		gw := &goal.Writer{Homes: cfg.Homes, Claims: claims, Presence: snapshot,
 			Prefix: cfg.GoalsPrefix, Publisher: goal.NATS{NC: nc}}
 		handlers["goal"] = gw.Piece
+		fileCopies = true
 		rq := &requests.Handler{Log: log, Prefix: cfg.ReqPrefix, Handlers: handlers}
 		h.requests = rq
 		wg.Add(1)
@@ -221,7 +226,7 @@ func run(log *slog.Logger) error {
 		lk := &links.Resolver{Presence: snapshot, Roster: roster{client: client, cid: cid},
 			Window: 90 * time.Second, TTL: 30 * time.Second}
 		mr := &mirror.Mirror{Home: home, Prefix: cfg.Prefix, Log: log, Sink: client, Store: kv, Links: lk,
-			Switches: planb, People: client, Directory: accounts, Targets: client}
+			Switches: planb, People: client, Directory: accounts, Targets: client, Copies: copies}
 		if bots != nil {
 			mr.Bots = bots
 		}
@@ -279,6 +284,7 @@ func run(log *slog.Logger) error {
 	// The signal names piece 10 (RT-6.13) while its switch is on, once the
 	// permission handler above is wired.
 	in.PermissionDMs = permissionDMs
+	in.FileCopies = fileCopies
 	if bots != nil {
 		in.BotPrefix = cfg.BotPrefix
 	}
@@ -360,7 +366,7 @@ func run(log *slog.Logger) error {
 	crowns, goals := cmds != nil, cfg.ReqPrefix != ""
 	(&crownClaims{claims: claims, deliver: cfg.Deliver + ".crown", log: log,
 		want: func() bool { return crowns || goals || p9.on() }}).run(ctx, &wg, nc)
-	// The release record (RT-6.32, #151 step 4): the registrar's route is always
+	// The release record (RT-6.30, #151 step 4): the registrar's route is always
 	// answered, with the registrar's exact 404 while no release is set — a host
 	// treats it as normal, and an absent route would count as a failed read. The
 	// record itself is signed with the same key.

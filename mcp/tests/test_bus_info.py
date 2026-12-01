@@ -7,7 +7,7 @@ from mattermost_ai_agent_bus import server
 
 
 def test_off_the_bus(monkeypatch):
-    for var in ("MM_CHAT_URL", "MATTERMOST_URL", "MM_BOT_TOKEN", "MATTERMOST_TOKEN"):
+    for var in ("CB_MM_CHAT_URL", "CB_MM_CHAT_URL", "CB_MM_BOT_TOKEN", "CB_MM_BOT_TOKEN"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(server, "_client", None)
     out = json.loads(asyncio.run(server.bus_info()))

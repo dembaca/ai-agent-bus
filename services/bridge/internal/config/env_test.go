@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 )
 
 // mapEnv is an Env over a map: a key that is present is set, also when empty.
@@ -28,9 +27,10 @@ func namesBoth(s, newName, oldName string) bool {
 	return strings.Contains(s, newName) && strings.Contains(strings.ReplaceAll(s, newName, ""), oldName)
 }
 
-// The reading rule of docs/env-names.md: the new name first, else the old
-// one with one deprecation warning naming the new name; both set and
-// different refuse, naming both and no value; both equal pass with a warning.
+// The reading rule of docs/env-names.md since 0.106.0: only the new name is
+// read; the old one alone refuses, naming both and no value; both set and
+// different refuse, naming both and no value; both equal pass with a warning
+// that the old name can go.
 func TestTheReadingRule(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -40,15 +40,15 @@ func TestTheReadingRule(t *testing.T) {
 		warns int
 	}{
 		{"new only", map[string]string{"CB_BRIDGE_X": "a"}, "a", false, 0},
-		{"old only", map[string]string{"BRIDGE_X": "a"}, "a", false, 1},
+		{"old only", map[string]string{"BRIDGE_X": "a"}, "", true, 0},
 		{"neither", map[string]string{}, "", false, 0},
 		{"both equal", map[string]string{"CB_BRIDGE_X": "a", "BRIDGE_X": "a"}, "a", false, 1},
 		{"both different", map[string]string{"CB_BRIDGE_X": "s3cr3t-new", "BRIDGE_X": "s3cr3t-old"}, "", true, 0},
-		{"old only, secret-looking", map[string]string{"BRIDGE_X": "s3cr3t-old"}, "s3cr3t-old", false, 1},
+		{"old only, secret-looking", map[string]string{"BRIDGE_X": "s3cr3t-old"}, "", true, 0},
 		{"both equal, secret-looking", map[string]string{"CB_BRIDGE_X": "s3cr3t", "BRIDGE_X": "s3cr3t"}, "s3cr3t", false, 1},
 		{"new empty is set, old unset", map[string]string{"CB_BRIDGE_X": ""}, "", false, 0},
 		{"new empty is set, never falls back", map[string]string{"CB_BRIDGE_X": "", "BRIDGE_X": "a"}, "", true, 0},
-		{"old empty is set", map[string]string{"BRIDGE_X": ""}, "", false, 1},
+		{"old empty is set, and refuses", map[string]string{"BRIDGE_X": ""}, "", true, 0},
 		{"both empty", map[string]string{"CB_BRIDGE_X": "", "BRIDGE_X": ""}, "", false, 1},
 	} {
 		var w warnings
@@ -80,7 +80,7 @@ func TestTheReadingRule(t *testing.T) {
 }
 
 // A setting that was never renamed gets its own name twice: one read, and no
-// deprecation warning about itself.
+// warning about itself.
 func TestANameWithoutAnOldOneIsReadOnce(t *testing.T) {
 	var w warnings
 	looks := 0
@@ -90,11 +90,11 @@ func TestANameWithoutAnOldOneIsReadOnce(t *testing.T) {
 	}
 }
 
-// One deprecation warning per old name and process (one Env), however often
-// the name is read.
-func TestTheDeprecationWarningComesOnce(t *testing.T) {
+// One warning per old name and process (one Env), however often the name is
+// read beside its equal new name.
+func TestTheOldNameWarningComesOnce(t *testing.T) {
 	var w warnings
-	e := mapEnv(map[string]string{"BRIDGE_X": "a", "BRIDGE_Y": "b"}, w.warn)
+	e := mapEnv(map[string]string{"BRIDGE_X": "a", "CB_BRIDGE_X": "a", "BRIDGE_Y": "b", "CB_BRIDGE_Y": "b"}, w.warn)
 	for range 3 {
 		if _, err := e.Get("CB_BRIDGE_X", "BRIDGE_X"); err != nil {
 			t.Fatal(err)
@@ -108,38 +108,40 @@ func TestTheDeprecationWarningComesOnce(t *testing.T) {
 	}
 }
 
-// In 0.103.0 a deployment that still sets the old names starts as before:
-// every one of the 20 is read, each with its warning.
-func TestTheOldNamesStillWork(t *testing.T) {
-	var w warnings
-	c, err := Load(mapEnv(map[string]string{
-		"BRIDGE_NATS_URL": "tls://nats.example:4222", "BRIDGE_NATS_SEED_FILE": "/run/seed",
-		"BRIDGE_CA_FILE": "/run/ca", "BRIDGE_MM_URL": "http://chat.example/",
-		"BRIDGE_MM_ALLOW_HTTP": "true", "BRIDGE_MM_TOKEN_FILE": "/run/token",
-		"BRIDGE_MM_TEAM": "ai-agents", "BRIDGE_HOMES": "a, b", "BRIDGE_PROPS_PREFIX": "abc_",
-		"BRIDGE_KV_BUCKET": "KV", "BRIDGE_SEEN_BUCKET": "SEEN", "BRIDGE_STREAM": "S",
-		"BRIDGE_BUS_PREFIX": "b2", "BRIDGE_REQ_PREFIX": "rq", "BRIDGE_GOALS_PREFIX": "goals", "BRIDGE_DELIVER": "d.b", "BRIDGE_INBOX": "_INBOX_b",
-		"BRIDGE_LISTEN_ADDR": ":1", "BRIDGE_MM_ADMIN_TOKEN_FILE": "/run/admin",
-		"BRIDGE_BOT_PREFIX": "bb-", "BRIDGE_HIDE_BOT_DM": "false",
-	}, w.warn))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := Config{NATSURL: "tls://nats.example:4222", SeedFile: "/run/seed", CAFile: "/run/ca",
-		MMURL: "http://chat.example", MMAllowHTTP: true, MMPlainHTTP: true, MMToken: "/run/token",
-		MMTeam: "ai-agents", Homes: []string{"a", "b"}, Prefix: "abc_", KVBucket: "KV", SeenBucket: "SEEN",
-		Listen: ":1", NATSStream: "S", BusPrefix: "b2", ReqPrefix: "rq", GoalsPrefix: "goals", Deliver: "d.b", Inbox: "_INBOX_b",
-		AdminToken: "/run/admin", BotPrefix: "bb-", HideBotDM: false,
-		RecordsBucket: "BUS_BRIDGE_RECORDS", BotKeep: 24 * time.Hour}
-	if !reflect.DeepEqual(c, want) {
-		t.Fatalf("got %+v\nwant %+v", c, want)
-	}
-	if len(w) != 21 {
-		t.Fatalf("%d warnings, want 21: %q", len(w), w)
-	}
-	for _, n := range []string{"CB_BRIDGE_MM_BOT_PREFIX", "CB_BRIDGE_MM_HIDE_BOT_DM"} {
-		if !strings.Contains(strings.Join(w, "\n"), n) {
-			t.Errorf("no warning names %s", n)
+// refusal is the one wording of an old name set without its new one
+// (docs/env-names.md, "After the fallbacks go: refuse, never ignore").
+func refusal(oldName, newName string) string {
+	return oldName + " is no longer read since 0.106.0; set " + newName + " instead"
+}
+
+// Since 0.106.0 a deployment that still sets an old name without its new
+// one does not start: every one of the 21 refuses Load, naming both and no
+// value, also beside an environment that loads under the new names.
+func TestEveryOldNameAloneRefusesLoad(t *testing.T) {
+	for oldName, newName := range map[string]string{
+		"BRIDGE_NATS_URL": "CB_BRIDGE_NATS_URL", "BRIDGE_NATS_SEED_FILE": "CB_BRIDGE_NATS_SEED_FILE",
+		"BRIDGE_CA_FILE": "CB_BRIDGE_CA_FILE", "BRIDGE_MM_URL": "CB_BRIDGE_MM_URL",
+		"BRIDGE_MM_ALLOW_HTTP": "CB_BRIDGE_MM_ALLOW_HTTP", "BRIDGE_MM_TOKEN_FILE": "CB_BRIDGE_MM_TOKEN_FILE",
+		"BRIDGE_MM_TEAM": "CB_BRIDGE_MM_TEAM", "BRIDGE_HOMES": "CB_BRIDGE_HOMES", "BRIDGE_PROPS_PREFIX": "CB_BRIDGE_PROPS_PREFIX",
+		"BRIDGE_KV_BUCKET": "CB_BRIDGE_KV_BUCKET", "BRIDGE_SEEN_BUCKET": "CB_BRIDGE_SEEN_BUCKET", "BRIDGE_STREAM": "CB_BRIDGE_STREAM",
+		"BRIDGE_BUS_PREFIX": "CB_BRIDGE_BUS_PREFIX", "BRIDGE_REQ_PREFIX": "CB_BRIDGE_REQ_PREFIX", "BRIDGE_GOALS_PREFIX": "CB_BRIDGE_GOALS_PREFIX", "BRIDGE_DELIVER": "CB_BRIDGE_DELIVER",
+		"BRIDGE_INBOX": "CB_BRIDGE_INBOX", "BRIDGE_LISTEN_ADDR": "CB_BRIDGE_LISTEN_ADDR",
+		"BRIDGE_MM_ADMIN_TOKEN_FILE": "CB_BRIDGE_MM_ADMIN_TOKEN_FILE",
+		"BRIDGE_BOT_PREFIX":          "CB_BRIDGE_MM_BOT_PREFIX", "BRIDGE_HIDE_BOT_DM": "CB_BRIDGE_MM_HIDE_BOT_DM",
+	} {
+		for _, env := range []map[string]string{{}, loadable()} {
+			if _, ok := env[newName]; ok {
+				delete(env, newName) // the case of both set has its own tests
+			}
+			env[oldName] = "s3cr3t-value"
+			var w warnings
+			_, err := Load(mapEnv(env, w.warn))
+			if err == nil || !strings.Contains(err.Error(), refusal(oldName, newName)) || strings.Contains(err.Error(), "s3cr3t") {
+				t.Errorf("%s alone: %v", oldName, err)
+			}
+			if len(w) != 0 {
+				t.Errorf("%s alone: warnings %q", oldName, w)
+			}
 		}
 	}
 }
@@ -168,7 +170,7 @@ func TestLoadRefusesNamesThatDisagree(t *testing.T) {
 
 // The bridge has no plugin manifest: a value that is exactly ${NAME} is a
 // deployment mistake and refuses, naming the variable, under the new name
-// and under the old one, never falling back past it.
+// and under the old one.
 func TestAnUnexpandedPlaceholderRefuses(t *testing.T) {
 	for _, tc := range []struct {
 		env map[string]string
@@ -195,36 +197,20 @@ func TestAnUnexpandedPlaceholderRefuses(t *testing.T) {
 	}
 }
 
-// The removal release flips oldNamesRemoved, which NewEnv copies into
-// refuseOld: an old name alone then refuses, naming both names; the new name
-// alone, or both equal, still pass.
-func TestTheRemovalReleaseRefusesAnOldNameAlone(t *testing.T) {
-	if e := NewEnv(nil, nil); e.refuseOld != oldNamesRemoved {
-		t.Fatal("NewEnv does not copy oldNamesRemoved")
+// The pinned CA (BRIDGE_CA_FILE, a protective setting of docs/env-names.md):
+// ignored, the system roots would count. Alone it refuses with the exact
+// wording, naming both and no value; beside an equal new name it passes with
+// one warning that the old name can go.
+func TestTheOldCAFileNameAloneRefuses(t *testing.T) {
+	v, err := mapEnv(map[string]string{"BRIDGE_CA_FILE": "/run/ca.pem"}, nil).Get("CB_BRIDGE_CA_FILE", "BRIDGE_CA_FILE")
+	if err == nil || v != "" || err.Error() != refusal("BRIDGE_CA_FILE", "CB_BRIDGE_CA_FILE") {
+		t.Fatalf("want %q, got %q, %v", refusal("BRIDGE_CA_FILE", "CB_BRIDGE_CA_FILE"), v, err)
 	}
-	e := mapEnv(map[string]string{"BRIDGE_BOT_PREFIX": "bb-"}, nil)
-	e.refuseOld = true
-	v, err := e.Get("CB_BRIDGE_MM_BOT_PREFIX", "BRIDGE_BOT_PREFIX")
-	if err == nil || v != "" || !strings.HasPrefix(err.Error(), "BRIDGE_BOT_PREFIX ") ||
-		!namesBoth(err.Error(), "CB_BRIDGE_MM_BOT_PREFIX", "BRIDGE_BOT_PREFIX") || strings.Contains(err.Error(), "bb-") {
-		t.Fatalf("want a refusal naming both names and no value, got %q, %v", v, err)
-	}
-	for _, tc := range []struct {
-		env   map[string]string
-		warns int
-	}{
-		{map[string]string{"CB_BRIDGE_MM_BOT_PREFIX": "bb-"}, 0},
-		{map[string]string{"CB_BRIDGE_MM_BOT_PREFIX": "bb-", "BRIDGE_BOT_PREFIX": "bb-"}, 1},
-	} {
-		var w warnings
-		e := mapEnv(tc.env, w.warn)
-		e.refuseOld = true
-		if v, err := e.Get("CB_BRIDGE_MM_BOT_PREFIX", "BRIDGE_BOT_PREFIX"); err != nil || v != "bb-" {
-			t.Errorf("%v: got %q, %v", tc.env, v, err)
-		}
-		if len(w) != tc.warns {
-			t.Errorf("%v: %d warnings, want %d (both equal still warns that the old name can go): %q", tc.env, len(w), tc.warns, w)
-		}
+	var w warnings
+	v, err = mapEnv(map[string]string{"BRIDGE_CA_FILE": "/run/ca.pem", "CB_BRIDGE_CA_FILE": "/run/ca.pem"}, w.warn).
+		Get("CB_BRIDGE_CA_FILE", "BRIDGE_CA_FILE")
+	if err != nil || v != "/run/ca.pem" || len(w) != 1 || !strings.Contains(w[0], "can go") {
+		t.Fatalf("both equal: %q, %v, warnings %q", v, err, w)
 	}
 }
 
