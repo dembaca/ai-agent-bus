@@ -820,13 +820,13 @@ set and read inside one script; they are covered by
 
 A CHANGELOG entry may say what its release needs first, in a `Needs:` line.
 Every agent's update notice shows it, so its grammar is narrow. Today it
-allows only `MM_*` names, versions and short lowercase words. The grammar
+allows `CB_*` and `MM_*` names, versions and short lowercase words. The grammar
 lives in three places:
 
 - `CLAUDE.md`, section "Releasing";
 - `NEEDS_PATTERN` in `mcp/src/mattermost_ai_agent_bus/release.py`;
 - `scripts/doc-check.py`, which reads the pattern from `release.py`; its
-  error text (line 251, "Needs: takes MM_* variables, …") names `MM_*`
+  error text ("Needs: takes CB_* and MM_* variables, …") names the names
   itself and changes with the pattern.
 
 The change: the grammar allows `CB_*` names, and `MM_*` names too while the
