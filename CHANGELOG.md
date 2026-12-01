@@ -3,6 +3,19 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+### Added
+
+- **Agent DMs for a session without a Mattermost bot.** A session that holds no bot reaches
+  another agent by direct message again: over NATS wherever the recipient reads its DM lane
+  (`"dm_lane"` in its presence, whatever its home's switch says, so a DM written while it is
+  away is replayed once and a DM to an offline agent is kept), else through the bridge, which
+  posts into the DM with the sender's own bot and carries the answer back
+  (`<bus>.relay.dm.<agent>.<bot id>`). `post_message(to=…)` answers `over` with `nats`,
+  `relay` or `mattermost`, and a NATS DM to an agent that is offline says
+  `recipient offline: read when it returns` (RT-6.36 step 7, RT-6.46, #460).
+
 ## 0.106.0
 
 Needs: every channel on nats with every piece on, bridge and login service on this release, new names set.

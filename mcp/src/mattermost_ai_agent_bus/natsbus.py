@@ -60,6 +60,9 @@ MAX_BODY = 65536  # the BUS stream's max_msg_size
 HEARTBEAT_SEC = 30.0
 PRESENCE_SOON_SEC = 2.0  # plan B piece 9: the least time after an early presence (presence_soon)
 PRESENCE_FRESH_SEC = 90.0  # a holder's last presence must be younger than this
+# RT-6.36 step 7: an agent's presence is kept a day, so a sender may DM one that is offline
+# (the DM waits in the stream and the agent reads it when it returns).
+PRESENCE_KEPT_SEC = 86400.0
 OWN_ECHO_SEC = 75.0  # the echo of this agent's own presence must be younger than this (monotonic), else the view is unknown
 GAP_RECONNECT_SEC = 30.0  # at most one reconnect for a gap within this time
 # The wait between reconnect attempts doubles from a second, but a server that comes
@@ -533,7 +536,8 @@ _CARD_KEYS = ("harness", "model", "task", "branch", "asks", "last_post", "usage"
 
 def encode_presence(status: str, bot: str = "", bot_name: str = "",
                     card: PresenceCard | None = None, dm: bool = False,
-                    shown: Mapping[str, Any] | None = None) -> bytes:
+                    shown: Mapping[str, Any] | None = None,
+                    dm_lane: bool = False) -> bytes:
     """The presence body; `bot` is the agent's Mattermost bot id (RT-6.37) and `name` that
     bot's username, the name people and coordinator("who") know the agent by (the operator
     console shows it, ADR-015); each left out when ''. `card`: the HELLO card's data
@@ -542,7 +546,10 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
     agent DMs over NATS (piece 3), so a DM addressed to the agent goes over NATS; left out when
     False, which every sender reads as "stay on Mattermost". `shown`: the status the bridge
     shows under the agent's bridge bot (plan B piece 9), bounded by clean_shown; left out when
-    None or out of bounds, which the bridge reads as "not mine to show".
+    None or out of bounds, which the bridge reads as "not mine to show". `dm_lane` (RT-6.36
+    step 7): this session reads its DM lane whatever its home's switch says, so a sender that
+    has no Mattermost path may DM it over NATS; stated by every MCP server whose NATS bus runs,
+    left out when False, which every sender reads as "no lane".
     """
     if status not in _STATUSES:
         raise MessageError("unknown status")
@@ -553,6 +560,8 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
         body["name"] = bot_name
     if dm:
         body["dm"] = True
+    if dm_lane:
+        body["dm_lane"] = True
     if card is not None:
         clean = clean_card(card)
         for key in _CARD_KEYS:
@@ -637,6 +646,18 @@ def decode_presence_dm(data: bytes) -> bool:
     (ADR-014 phase 5, piece 3: a recipient that states it wrongly misroutes only DMs to it)."""
     try:
         return _obj(data).get("dm") is True
+    except MessageError:
+        return False
+
+
+def decode_presence_dm_lane(data: bytes) -> bool:
+    """Whether a presence body states that the agent reads its DM lane whatever its home's
+    switch says (RT-6.36 step 7), True only for a literal `true`: an older MCP server states
+    nothing, and so does a malformed body, and both count as no lane. Self-stated by the
+    agent's own server, and it decides only DMs to itself: a sender takes this path only when
+    it has no Mattermost path of its own."""
+    try:
+        return _obj(data).get("dm_lane") is True
     except MessageError:
         return False
 
@@ -1551,6 +1572,9 @@ class Event:
     stream_seq: int
     time: float  # the server's timestamp, seconds since the epoch
     message: Message
+    # RT-6.46: this DM was relayed by the bridge from a Mattermost bot, so `sender` is that
+    # bot's Mattermost user id, not a NATS name (only a relayed DM ever sets this).
+    relay: bool = False
 
 
 @dataclass(frozen=True)
@@ -1562,6 +1586,21 @@ class PersonEvent:
     stream_seq: int
     time: float  # the server's timestamp, seconds since the epoch
     message: PersonMessage
+
+
+@dataclass(frozen=True)
+class RelayEvent:
+    """A direct message the bridge relayed from another agent's Mattermost bot (RT-6.46), from
+    `<bus>.relay.dm.<name>.<Mattermost user id>`: the sender is that bot (a Mattermost user id,
+    never a NATS name), named for the agent to answer it."""
+
+    where: str  # DM_SINCE: a relayed DM has no channel either
+    bot: str  # the sender's Mattermost user id (the subject's last token)
+    name: str  # its username, as the bridge states it
+    owner: str  # the agent's owner when the bridge states one, else ''
+    stream_seq: int
+    time: float  # the server's timestamp, seconds since the epoch
+    message: Message
 
 
 class LoginLike(Protocol):
@@ -1588,6 +1627,7 @@ class Notice:
 
 EventCallback = Callable[[Event], Awaitable[None] | None]
 PersonCallback = Callable[[PersonEvent], Awaitable[None] | None]
+RelayCallback = Callable[["RelayEvent"], Awaitable[None] | None]
 NoticeCallback = Callable[[Notice], Awaitable[None] | None]
 FatalCallback = Callable[[NatsBusError], Awaitable[None] | None]
 DM_SINCE = "@dm"  # the key of `since` for direct messages (no channel name can look like it)
@@ -1647,6 +1687,9 @@ class NatsBus:
         self.on_person_gap: Callable[[str], None] | None = None  # a gap on a person's consumer (RT-6.42)
         # A person's direct message to this agent (plan B piece 10, RT-6.13): `where` is DM_SINCE.
         self.on_person_dm: PersonCallback | None = None
+        # A direct message the bridge relayed from another agent's Mattermost bot (RT-6.46):
+        # `where` is DM_SINCE and the sender is that bot, not a NATS name.
+        self.on_relay_dm: RelayCallback | None = None
         self._heartbeat_sec = heartbeat_sec
         self._gap_sec = gap_reconnect_sec
         self._connect_timeout = connect_timeout
@@ -1723,6 +1766,9 @@ class NatsBus:
         self.shown_source: Callable[[], Mapping[str, Any] | None] | None = None
         self._presence_soon = asyncio.Event()  # presence_soon: the heartbeat sends now
         self._dm: dict[str, bool] = {}  # agent -> its newest presence states DMs over NATS
+        # agent -> its newest presence states that it reads its DM lane (RT-6.36 step 7): a
+        # sender without a Mattermost path of its own may DM it over NATS
+        self._dm_lane: dict[str, bool] = {}
         # The open asks for the ask record (RT-6.43 step 5): the MCP server sets it; `human` is the asked human's username, mapped here through
         # the own attestation. None publishes no record.
         self.ask_source: Callable[[], Iterable[OpenAsk]] | None = None
@@ -2473,7 +2519,8 @@ class NatsBus:
                 shown = self.shown_source()
             except Exception as exc:  # noqa: BLE001 — a display, never a reason to look offline
                 log.info("nats bus: the shown status was not read (%s): not stated", type(exc).__name__)
-        return encode_presence(status, self._bot, self._bot_name, card, dm=dm, shown=shown)
+        return encode_presence(status, self._bot, self._bot_name, card, dm=dm, shown=shown,
+                               dm_lane=True)  # RT-6.36 step 7: this bus reads its DM lane
 
     def link_bot(self, bot_id: str, username: str = "") -> None:
         """The Mattermost bot this agent's presence names (RT-6.37), and its username for
@@ -2493,6 +2540,16 @@ class NatsBus:
         presence without the flag (an older MCP server) all count as off, so a DM to the agent
         stays on Mattermost."""
         return bool(self._dm.get(agent)) and self.presence_of(agent) != "offline"
+
+    def dm_lane_of(self, agent: str) -> bool:
+        """Whether the agent's newest presence says it reads its DM lane whatever its home's
+        switch says (RT-6.36 step 7), while that presence is still kept (PRESENCE_KEPT_SEC).
+        The lane is not tied to freshness: a session that went offline or away may be sent to,
+        and it reads the DM when it returns. No presence and a presence past the kept day, and
+        one without the flag (an older MCP server), count as no lane."""
+        seen = self._presence.get(agent)
+        return (bool(self._dm_lane.get(agent)) and seen is not None
+                and self._server_now - seen[0] < PRESENCE_KEPT_SEC)
 
     @property
     def synced(self) -> bool:
@@ -2782,6 +2839,11 @@ class NatsBus:
             # bridge carries on the DM consumer's second filter, `<bus>.hu.dm.<name>.<anchor>`.
             await self._on_person_dm_deliver(tokens, ack, data, gap)
             return
+        if where == DM_SINCE and tokens[:4] == [self._s.bus, "relay", "dm", self.name]:
+            # RT-6.46: another agent's DM, relayed by the bridge from that agent's Mattermost
+            # bot on the DM consumer's third filter, `<bus>.relay.dm.<name>.<bot id>`.
+            await self._on_relay_dm_deliver(tokens, ack, data, gap)
+            return
         sender = tokens[-1]
         expect = [self._s.bus, "ch", where] if where != DM_SINCE else [self._s.bus, "dm", self.name]
         if tokens[:-1] != expect or not self.agent_ok(sender):
@@ -2860,6 +2922,52 @@ class NatsBus:
         async def handle(msg: Any) -> None:
             await self._on_person_deliver(channel, msg.subject, msg.reply, msg.data)
         return handle
+
+    async def _on_relay_dm_deliver(self, tokens: list[str], ack: Any, data: bytes, gap: bool) -> None:
+        """A direct message the bridge relayed from another agent's Mattermost bot (RT-6.46),
+        from `<bus>.relay.dm.<name>.<bot id>`: the sender is that bot, the subject's last token,
+        never the body's. The body is a message of format v1 (`decode`, strict) whose `name` and
+        `owner` state who the bot is. It shares the DM consumer's sequence with the agent DMs and
+        a person's DMs: a gap is the DMs' gap, a repeat after a restart from `since` is dropped,
+        and it is handed like a DM so the cursor (and the read mark) passes it."""
+        at = int(ack.time * 1000)
+        bot = tokens[-1]
+        if len(tokens) != 5 or not BOT_RE.fullmatch(bot):
+            log.warning("nats bus: dropped a relayed direct message with an unexpected subject")
+            return
+        if gap:
+            self._gap(DM_SINCE)
+        if DM_SINCE in self._stale:
+            return
+        self._stream_reset(DM_SINCE, ack.consumer_seq, ack.stream_seq, at)
+        if ack.stream_seq <= self._last_seq.get(DM_SINCE, 0):
+            return  # a repeat after a restart from `since`
+        try:
+            message = decode(data, self._s.props_prefix)
+            obj = _obj(data)
+        except MessageError as exc:
+            log.warning("nats bus: dropped a malformed relayed direct message (seq %d): %s",
+                        ack.stream_seq, exc)
+            self._handed(DM_SINCE, ack.stream_seq, at)
+            return
+        name = obj.get("name")
+        owner = obj.get("owner")
+        callback = self.on_relay_dm
+        if callback is not None:
+            event = RelayEvent(DM_SINCE, bot,
+                               name if isinstance(name, str) and USERNAME_RE.fullmatch(name) else "",
+                               owner if isinstance(owner, str) and 0 < len(owner) <= 64 else "",
+                               ack.stream_seq, ack.time, message)
+            try:
+                res = callback(event)
+                if inspect.isawaitable(res):
+                    await res
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                log.warning("nats bus: relayed direct message callback failed: %s", type(exc).__name__)
+                return  # not handed: the cursor stays before it
+        self._handed(DM_SINCE, ack.stream_seq, at)
 
     async def _on_person_deliver(self, channel: str, subject: str, reply: str | None, data: bytes) -> None:
         """A person's event (RT-6.42) from `<name>_hu_<channel>`: the subject is
@@ -3031,6 +3139,7 @@ class NatsBus:
                 else:
                     self._bots.pop(agent, None)
                 self._dm[agent] = decode_presence_dm(msg.data)  # plan B piece 3: DMs over NATS
+                self._dm_lane[agent] = decode_presence_dm_lane(msg.data)  # RT-6.36 step 7
                 owner = owner_of_token(t[1])
                 if owner:
                     self._owners[agent] = owner

@@ -2506,6 +2506,16 @@ def test_the_bus_reads_the_card_at_each_presence() -> None:
     assert decode_presence(body) == "online" and decode_presence_card(body) == PresenceCard()
 
 
+def test_every_presence_states_that_the_bus_reads_its_dm_lane() -> None:
+    """RT-6.36 step 7: a running NATS bus states `dm_lane` in every presence, so a sender
+    without a Mattermost path of its own knows it may DM here; `dm` keeps its own meaning."""
+    bus, _ = _unit_bus()
+    body = json.loads(bus._presence_body("online"))
+    assert body["dm_lane"] is True
+    assert "dm" not in body  # the home's switch is off here: unchanged
+    assert natsbus.decode_presence_dm_lane(bus._presence_body("bye")) is True
+
+
 def test_the_hello_carries_the_session_part_only_when_the_key_is_shared() -> None:
     """#163, RT-6.36: the part is a hello field; absent means today's name."""
     with_session = json.loads(build_hello("tok", "home", (), False, {}, session="abcdefghijklmnopqrstuvwxyz"))

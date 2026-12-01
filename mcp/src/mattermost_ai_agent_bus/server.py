@@ -37,6 +37,7 @@ from .homes import guest_ids
 from .ids import InvalidId, dm_seq, mm_id, mm_name, post_id_arg
 from .model import Answer, Mark, Post, Refused
 from .nats_port import NatsPortError
+from .natsbus import NatsBusError
 from .port import ChatPort
 from .registration import RegistrationPort
 from . import sandbox
@@ -2009,6 +2010,24 @@ async def _dm_agent(client: ChatPort, to: str) -> str:
     return str(await look(to) or "") if look is not None else ""
 
 
+async def _dm_relay(client: ChatPort, to: str, message: str,
+                    props: dict[str, Any] | None) -> str:
+    """A direct message through the bridge, with this session's own bot (RT-6.46): the
+    recipient's Mattermost username when the bridge sent it, '' when this session holds a bot
+    and needs no relay. Only the port of a NATS home has `dm_relay`; its refusals raise."""
+    send = getattr(client, "dm_relay", None)
+    if send is None:
+        return ""
+    return str(await send(to, message, props=props) or "")
+
+
+async def _dm_away(client: ChatPort, name: str) -> bool:
+    """Whether a NATS agent a DM went to is offline (RT-6.36 step 7): the message waits in the
+    stream and it reads it when it returns. Only a port with a NATS side can tell."""
+    look = getattr(client, "dm_away", None)
+    return bool(await look(name)) if look is not None else False
+
+
 async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "",
                       root_id: str = "", to: str = "", kind: str = "", *,
                       channel_name: str = "", props: dict[str, Any] | None = None,
@@ -2088,6 +2107,29 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
             call=_changed(debug.call_line("post_message", notes, **given), notes))
     dm_sent = await _dm_send(client, dm_to, body, props_final) if nats_dm else ""
     dm_agent = ""  # the NATS name a DM that stays on Mattermost answers
+    relayed = ""  # the recipient's username when the bridge sent the DM (RT-6.46)
+    if nats_dm and not dm_sent:
+        # No NATS lane: a session without a Mattermost path of its own sends through the bridge
+        # with its own bot (RT-6.46). A refusal is the bridge's, in its own words.
+        try:
+            relayed = await _dm_relay(client, dm_to, body, props_final)
+        except NatsBusError as exc:  # the bridge's own words, a refusal or no answer
+            return _refusal(str(exc))
+        except ValueError as exc:
+            return _refusal(str(exc))
+    if relayed:
+        # Through the bridge (RT-6.46): a Mattermost DM posted by the bridge with this agent's
+        # own bot. It has no NATS id either, so the answer names the recipient's username.
+        stats.record("post", chars=len(message), w=_post_word(message))
+        back = await _dm_agent(client, relayed)
+        if back:
+            try:
+                unanswered.answered_dm(uid, back)  # RT-6.2 step 2: the same agent answered
+            except Exception as exc:  # noqa: BLE001 — bookkeeping never fails a post
+                log.info("the open direct messages were not cleared: %s", type(exc).__name__)
+        return {"posted": True, "over": "relay", "to": relayed,
+                "message": "the direct message is on its way through the bridge, from this "
+                           "agent's own bot"}
     if dm_sent:
         # A direct message over NATS (plan B piece 3): no Mattermost post exists, so the
         # answer names the agent it went to and nothing to read has an id. A DM back to the
@@ -2097,8 +2139,10 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
         except Exception as exc:  # noqa: BLE001 — bookkeeping never fails a post
             log.info("the open direct messages were not cleared: %s", type(exc).__name__)
         stats.record("post", chars=len(message), w=_post_word(message))
+        note = ("; recipient offline: read when it returns" if await _dm_away(client, dm_sent)
+                else "")
         return {"posted": True, "over": "nats", "to": dm_sent,
-                "message": "the direct message is on its way over NATS"}
+                "message": f"the direct message is on its way over NATS{note}"}
     if nats_dm:
         # The port kept the DM for Mattermost (its home's switch is off, the recipient states
         # none, or it is a person or an unknown name): its channel, and the refusal of a person
