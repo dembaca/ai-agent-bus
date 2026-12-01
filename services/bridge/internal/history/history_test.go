@@ -1109,3 +1109,34 @@ func TestANewestReadsBoundsAreRefused(t *testing.T) {
 		t.Fatalf("a refused read asked Mattermost: %v", r.mm.asked())
 	}
 }
+
+// #457: a newest page whose posts are all dropped (system posts) still names
+// its cursor with more, so the walk goes on below it.
+func TestANewestPageOfDroppedPostsStillMovesTheCursor(t *testing.T) {
+	r := newRig(t, 5)
+	base := r.now.Add(-12 * time.Hour).UnixMilli()
+	for i := 0; i < 300; i++ {
+		p := post(pid(i), "u-alice", base+int64(i))
+		if i >= 100 {
+			p["type"] = "system_join_channel"
+		}
+		r.mm.posts[cid] = append(r.mm.posts[cid], p)
+	}
+	replies, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d,"newest":true}`, channel, base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := results(t, replies)
+	last := first[len(first)-1]
+	if len(first) != 1 || len(last.Posts) != 0 || !last.More || last.Before != pid(101) {
+		t.Fatalf("an all-dropped page: %+v", last)
+	}
+	replies, err = r.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d,"newest":true,"before":%q}`, channel, base, last.Before))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := results(t, replies)[0]
+	if len(second.Posts) != 100 || second.More || second.Posts[0].ID != pid(99) {
+		t.Fatalf("below the dropped page: %d posts, more %v", len(second.Posts), second.More)
+	}
+}

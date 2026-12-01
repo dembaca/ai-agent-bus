@@ -3338,7 +3338,7 @@ class NatsPort:
                 try:
                     last, got = await self._history(channel, since=since, newest=True, before=before)
                 except Exception as exc:  # noqa: BLE001 — an older bridge, or the read failed
-                    if page == 0 and _NO_NEWEST in str(exc):
+                    if _NO_NEWEST in str(exc):  # at any page: old and new bridges may answer in turn
                         self._no_newest_at = time.monotonic()
                         log.info("nats: the bridge does not read ~%s newest first yet: it walks forward",
                                  channel)
@@ -3366,8 +3366,9 @@ class NatsPort:
             return []
         self._no_newest_at = None
         if more_left:
-            log.info("nats: the history read of ~%s stopped at %d pages: its oldest posts are left out",
-                     channel, pages)
+            log.warning("nats: the history read of ~%s stopped at %d pages: its oldest posts are left "
+                        "out", channel, pages)
+        raws.reverse()  # newest first as read: reversed, a stable sort keeps one millisecond's order
         raws.sort(key=lambda raw: at if isinstance(at := raw.get("create_at"), int) else 0)
         try:
             copies = await self._history_copies(channel, raws)

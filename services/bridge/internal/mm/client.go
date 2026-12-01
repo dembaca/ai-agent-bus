@@ -478,7 +478,7 @@ func (c *Client) ChannelPage(ctx context.Context, channelID string, page, perPag
 // ascending, as ChannelPage's. Mattermost compares create_at strictly
 // (sqlstore getPostsAround), so a post with the same create_at as `before` is
 // not in the answer: a caller that pages on keeps the run at the page's old
-// end out of its cursor (history.newestRead). One request whatever the
+// end out of its cursor (NewestRead). One request whatever the
 // channel's size, so a walk back costs one page per page (#457).
 func (c *Client) ChannelPageBefore(ctx context.Context, channelID, before string, perPage int) ([]Post, error) {
 	if perPage <= 0 || perPage > PageSize {
@@ -503,7 +503,9 @@ func (c *Client) ChannelPageBefore(ctx context.Context, channelID, before string
 // oldest run of one create_at may go on below it, and Mattermost's `before`
 // is strict, so that run is left to the next page whole: next is the oldest
 // post above it. A page that is one run alone (200 posts in one millisecond)
-// goes on below its oldest post.
+// goes on below its oldest post, and the rest of that run is not read. An
+// empty page ends the read: so does a cursor post removed for good meanwhile
+// (a retention job), which leaves the older posts unread.
 func (c *Client) NewestRead(ctx context.Context, channelID string, since int64, before string,
 	limit int) (posts []Post, next string, more bool, err error) {
 	if limit <= 0 || limit > PageSize {

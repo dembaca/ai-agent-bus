@@ -355,7 +355,7 @@ async def test_a_whole_window_is_read_newest_first_one_page_per_request(
             return out
 
         async with Bridge(rig, capped) as fake:
-            with caplog.at_level(logging.INFO, logger="mattermost_ai_agent_bus.nats_port"):
+            with caplog.at_level(logging.WARNING, logger="mattermost_ai_agent_bus.nats_port"):
                 got = await port.posts_after(base - 2500, channel_id=WORK, max_pages=3)
             assert len(fake.asked) == 3 and [p.id for p in got] == [f"{i:026d}" for i in (3, 2, 1)]
             assert "its oldest posts are left out" in caplog.text  # the newest three are kept
