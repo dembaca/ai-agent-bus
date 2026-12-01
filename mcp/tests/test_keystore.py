@@ -211,7 +211,7 @@ class FakeCli:
 
     def _mac(self, args, stdin):
         if args == ["default-keychain"]:
-            return keystore.Ran(0 if self.default_keychain else 1, self.default_keychain, b"")
+            return keystore.Ran(0, self.default_keychain, b"")  # b"": none, cleanly
         if args == ["-i"]:
             words = stdin.decode().split()
             assert words[0] == "add-generic-password" and "-U" in words
@@ -489,6 +489,8 @@ def test_choose_without_a_keychain_takes_the_file(state, platform, tools):
 
 def test_choose_falls_back_to_the_file_when_the_keychain_is_denied(state, caplog):
     def denied(argv, stdin, timeout):
+        if list(argv)[1:] == ["default-keychain"]:
+            return keystore.Ran(0, b'    "/Users/u/Library/Keychains/login.keychain-db"\n')
         return keystore.Ran(1, b"", b"Mach lookup denied")
     with caplog.at_level("INFO"):
         s = keystore.choose({}, runner=denied, **MAC)
@@ -511,6 +513,8 @@ def test_choose_falls_back_within_the_probe_timeout_when_the_keychain_hangs(stat
 
 def test_the_first_choice_sticks_so_sessions_never_split(state):
     def denied(argv, stdin, timeout):
+        if list(argv)[1:] == ["default-keychain"]:
+            return keystore.Ran(0, b'    "/Users/u/Library/Keychains/login.keychain-db"\n')
         return keystore.Ran(1)
     assert isinstance(keystore.choose({}, runner=denied, **MAC), keystore.HostFile)
     # the keychain answers at the next start: the host stays with the file
@@ -597,20 +601,45 @@ def test_a_failed_or_timed_out_probe_is_recorded_and_never_repeated(state, failu
     assert isinstance(keystore.choose({}, runner=_never, **MAC), keystore.HostFile)
 
 
-def test_the_marker_says_file_before_the_probe_writes_so_a_killed_start_never_probes_again(state):
-    """RT-6.34 step 8: the client ends the server while macOS shows a dialog over the
-    probe's write: the file was recorded before it, so no later start probes."""
-    seen = []
+WHY = ("mm-agent-bus", "login", "store_backend_why")
 
-    def killed(argv, stdin, timeout):
+
+def _killed(state, seen):
+    def runner(argv, stdin, timeout):
         if list(argv)[1:] == ["-i"]:
-            seen.append(state.joinpath(*MARKER).read_text())
+            seen.append((state.joinpath(*MARKER).read_text(), state.joinpath(*WHY).read_text()))
             raise KeyboardInterrupt  # the process dies here
         return FakeCli()(argv, stdin, timeout)
+    return runner
+
+
+def test_a_start_ended_during_its_probe_is_probed_once_more_and_never_twice(state):
+    """RT-6.34 step 8: the client ends the server while the probe writes (a restart,
+    Ctrl-C, macOS asking): the file was recorded before it, with the reason; the next
+    start whose checks pass probes once more, and a second end leaves the file for good."""
+    seen = []
     with pytest.raises(KeyboardInterrupt):
-        keystore.choose({}, runner=killed, **MAC)
-    assert seen == ["file"]
+        keystore.choose({}, runner=_killed(state, seen), **MAC)
+    with pytest.raises(KeyboardInterrupt):
+        keystore.choose({}, runner=_killed(state, seen), **MAC)
+    assert seen == [("file", keystore.PROBE_INTERRUPTED), ("file", keystore.PROBE_RETRIED)]
     assert isinstance(keystore.choose({}, runner=_never, **MAC), keystore.HostFile)
+
+
+def test_the_probe_once_more_after_an_ended_start_can_choose_the_keychain(state):
+    with pytest.raises(KeyboardInterrupt):
+        keystore.choose({}, runner=_killed(state, []), **MAC)
+    assert isinstance(keystore.choose({}, runner=FakeCli(), **MAC), keystore.MacKeychain)
+    assert state.joinpath(*MARKER).read_text() == "keychain" and not state.joinpath(*WHY).exists()
+
+
+def test_no_probe_once_more_where_no_keychain_can_answer(state):
+    with pytest.raises(KeyboardInterrupt):
+        keystore.choose({}, runner=_killed(state, []), **MAC)
+    cli = FakeCli(default_keychain=b"")
+    assert isinstance(keystore.choose({}, runner=cli, **MAC), keystore.HostFile)
+    assert [c[0][1:] for c in cli.calls] == [["default-keychain"]]
+    assert state.joinpath(*WHY).read_text() == keystore.NO_DEFAULT_KEYCHAIN
 
 
 def test_a_marker_the_store_refuses_to_write_means_the_file_and_no_probe(state, caplog):
@@ -623,21 +652,67 @@ def test_a_marker_the_store_refuses_to_write_means_the_file_and_no_probe(state, 
     with caplog.at_level("WARNING"):
         s = keystore.choose({}, runner=_never, **MAC)
     assert isinstance(s, keystore.HostFile)
-    assert "the choice cannot be recorded (KeyStoreError)" in caplog.text
+    assert "the login directory is unusable" in caplog.text
+    with pytest.raises(keystore.KeyStoreError):  # fail closed: the store refuses as well
+        s.save("refresh_a", SECRET)
+    with pytest.raises(keystore.KeyStoreError):
+        s.load("refresh_a")
 
 
-@pytest.mark.parametrize("printed", [b"", b"security: SecKeychainCopyDefault: A default keychain could not be found.\n"])
-def test_no_default_keychain_means_the_file_without_a_probe(state, printed, caplog):
-    """RT-6.34 step 8: `security default-keychain` names none: no probe, whose write
-    would make macOS ask for a keychain; the file, recorded."""
-    cli = FakeCli(default_keychain=printed)
+def _answering(code, out=b"", err=b"", raises=None, seed=False):
+    """FakeCli, with `security default-keychain` answering as given."""
+    cli = FakeCli()
+    if seed:
+        cli.items[(keystore.SERVICE, keystore.NKEY_SEED)] = _encoded("SUAMKEYSEED").encode()
+
+    def runner(argv, stdin, timeout):
+        if list(argv)[1:] == ["default-keychain"]:
+            cli.calls.append((list(argv), stdin, timeout))
+            if raises:
+                raise keystore.KeyStoreError(raises)
+            return keystore.Ran(code, out, err)
+        return cli(argv, stdin, timeout)
+    runner.cli = cli
+    return runner
+
+
+@pytest.mark.parametrize("answer", [
+    (0, b"", b""),
+    (50, b"", b"security: SecKeychainCopyDefault: A default keychain could not be found.\n"),
+])
+def test_no_default_keychain_means_the_file_without_a_probe(state, answer, caplog):
+    """RT-6.34 step 8: `security default-keychain` says cleanly there is none: no probe,
+    whose write would make macOS ask for a keychain; the file, recorded."""
+    runner = _answering(*answer)
     with caplog.at_level("INFO"):
-        s = keystore.choose({}, runner=cli, **MAC)
+        s = keystore.choose({}, runner=runner, **MAC)
     assert isinstance(s, keystore.HostFile)
-    assert [c[0][1:] for c in cli.calls] == [["default-keychain"]]
+    assert [c[0][1:] for c in runner.cli.calls] == [["default-keychain"]]
     assert state.joinpath(*MARKER).read_text() == "file"
+    assert state.joinpath(*WHY).read_text() == keystore.NO_DEFAULT_KEYCHAIN
     assert "no default keychain" in caplog.text
     assert isinstance(keystore.choose({}, runner=_never, **MAC), keystore.HostFile)
+
+
+@pytest.mark.parametrize("answer", [dict(code=0, raises="security: timed out"),
+                                    dict(code=0, raises="security: cannot run"),
+                                    dict(code=1, err=b"some other failure")])
+def test_an_unclear_default_keychain_answer_records_nothing_and_writes_no_probe(state, answer):
+    """RT-6.34 step 8: a timeout or another failure may pass: no write probe, nothing
+    recorded from it, so the next start asks again."""
+    runner = _answering(**answer)
+    assert isinstance(keystore.choose({}, runner=runner, **MAC), keystore.HostFile)
+    assert [c[0][1] for c in runner.cli.calls] == ["default-keychain", "find-generic-password"]
+    assert not state.joinpath(*MARKER).exists()
+    again = _answering(0, b'    "/Users/u/Library/Keychains/login.keychain-db"\n')
+    assert isinstance(keystore.choose({}, runner=again, **MAC), keystore.MacKeychain)
+
+
+def test_an_unclear_default_keychain_answer_still_takes_a_keychain_that_holds_the_seed(state):
+    runner = _answering(0, raises="security: timed out", seed=True)
+    assert isinstance(keystore.choose({}, runner=runner, **MAC), keystore.MacKeychain)
+    assert state.joinpath(*MARKER).read_text() == "keychain"
+    assert not any(c[0][1:] == ["-i"] for c in runner.cli.calls)
 
 
 def test_a_home_that_is_not_the_users_own_means_the_file_without_any_keychain_call(state, tmp_path):
@@ -661,6 +736,71 @@ def test_the_users_own_home_through_a_link_still_probes(state, tmp_path):
     assert state.joinpath(*MARKER).read_text() == "keychain"
 
 
+def test_one_home_in_another_letter_case_is_the_users_own(state, tmp_path):
+    """RT-6.34 step 8: two spellings of one directory (letter case here, the
+    /System/Volumes/Data firmlink alike) are the same home: samefile, not strings."""
+    own = tmp_path / "Home"
+    own.mkdir()
+    other = tmp_path / "hOME"
+    if not other.exists():
+        pytest.skip("a case-sensitive file system")
+    s = keystore.choose({"HOME": str(other)}, runner=FakeCli(), user_home=lambda: str(own), **MAC)
+    assert isinstance(s, keystore.MacKeychain)
+
+
+def test_a_recorded_keychain_under_a_foreign_home_takes_the_file_for_this_process_only(state, tmp_path, caplog):
+    """RT-6.34 step 8: a state directory shared with another $HOME (one XDG_STATE_HOME):
+    that process uses the file, with a warning; the host's marker stays."""
+    assert isinstance(keystore.choose({}, runner=FakeCli(), **MAC), keystore.MacKeychain)
+    with caplog.at_level("WARNING"):
+        s = keystore.choose({"HOME": str(tmp_path / "corral-home")}, runner=_never,
+                            user_home=lambda: str(tmp_path), **MAC)
+    assert isinstance(s, keystore.HostFile)
+    assert "the recorded keychain choice stays" in caplog.text
+    assert state.joinpath(*MARKER).read_text() == "keychain"
+
+
+def test_a_marker_not_rewritten_after_a_passed_probe_keeps_the_keychain_for_this_process(state, monkeypatch, caplog):
+    real_save = keystore.HostFile.save
+
+    def save(self, name, value):
+        if name == keystore.BACKEND_ENTRY and value == "keychain":
+            raise OSError(28, "No space left on device")
+        real_save(self, name, value)
+    monkeypatch.setattr(keystore.HostFile, "save", save)
+    with caplog.at_level("WARNING"):
+        s = keystore.choose({}, runner=FakeCli(), **MAC)
+    assert isinstance(s, keystore.MacKeychain)
+    assert "the choice was not rewritten" in caplog.text
+    assert state.joinpath(*MARKER).read_text() == "file"
+    assert state.joinpath(*WHY).read_text() == keystore.MARKER_NOT_REWRITTEN
+
+
+def test_the_file_on_a_host_with_a_keychain_tool_is_warned_once_per_process(state, monkeypatch, caplog):
+    monkeypatch.setattr(keystore, "_file_warned", False)
+    with caplog.at_level("WARNING"):
+        keystore.choose({}, runner=FakeCli(mac_i_takes=False), **MAC)
+        keystore.choose({}, runner=_never, **MAC)
+    lines = [r.getMessage() for r in caplog.records if "although this host has a keychain tool" in r.getMessage()]
+    assert len(lines) == 1
+    assert keystore.PROBE_FAILED in lines[0] and "are not read" in lines[0]
+
+
+def test_bus_info_names_the_key_store_and_why(state, monkeypatch):
+    """RT-6.34 step 8: bus_info's key_store, once the login chose its store."""
+    import asyncio
+    import json
+
+    from mattermost_ai_agent_bus import server
+    monkeypatch.setattr(server, "_client", None)
+    assert "key_store" not in json.loads(asyncio.run(server.bus_info()))
+    monkeypatch.setattr(keystore, "_chosen", None)
+    monkeypatch.setattr(keystore, "_choose", lambda: (keystore.HostFile(state), keystore.FOREIGN_HOME))
+    keystore.default()
+    out = json.loads(asyncio.run(server.bus_info()))
+    assert out["key_store"] == {"backend": "file", "why": keystore.FOREIGN_HOME}
+
+
 def test_a_foreign_home_keeps_the_linux_secret_service_probe(state, tmp_path):
     """RT-6.34 step 8: libsecret answers over the session bus, not from `$HOME`:
     the check is macOS's only."""
@@ -673,9 +813,10 @@ def test_a_foreign_home_keeps_the_linux_secret_service_probe(state, tmp_path):
 def test_default_chooses_once_per_process(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(keystore, "_chosen", None)
-    monkeypatch.setattr(keystore, "choose", lambda: calls.append(1) or keystore.HostFile(tmp_path))
+    monkeypatch.setattr(keystore, "_choose", lambda: (calls.append(1) or keystore.HostFile(tmp_path), "x"))
     first = keystore.default()
     assert keystore.default() is first and calls == [1]
+    assert keystore.info() == {"backend": "file", "why": "x"}
 
 
 # migration of an earlier store

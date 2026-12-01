@@ -27,7 +27,7 @@ from pydantic import ValidationError
 from . import config
 from . import (
     __version__, a2a, askroute, asks, attach, attest, channel, compose, debug, departed, files, gate, hookapi,
-    lease, life, login, mandate, overhead,
+    keystore, lease, life, login, mandate, overhead,
     owners, ownpost, permission,
     identity, natsbus, nobot, profile, receipt, release, remind, session_file, slim, stall, stats, tasks, unanswered, unread, usage,
 )
@@ -1207,6 +1207,8 @@ def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
         "lobby": client.channel_name,
         **({"over_nats": over} if (over := lease.nats_visibility()) else {}),
         "release": release.info(VERSION),
+        # RT-6.34 step 8: the login's store and why it is the file, once the login chose one.
+        **({"key_store": ks} if (ks := keystore.info()) else {}),
         **_joined_warning(sandbox.old_host_warning(), attest.keys_warning()),
     }
     if identity.bot_less(client):
@@ -1250,6 +1252,7 @@ async def bus_info() -> str:
                 "CB_MM_PROJECT_CHANNEL are set; otherwise the host must pass the bus "
                 "settings into the session"),
             "release": release.info(VERSION),
+            **({"key_store": ks} if (ks := keystore.info()) else {}),  # RT-6.34 step 8
             **_joined_warning(_hook_warning().get("warning", ""), *hookapi.start_notes(),
                               sandbox.old_host_warning(), attest.keys_warning()),
         })
@@ -1308,6 +1311,8 @@ async def bus_info() -> str:
         # RT-6.26 step 9: the guest channels this coordinator watches under a mandate.
         **({"mandate_holds": holds} if (holds := await mandate.holds(client, me.id)) else {}),
         "permission_relay": RELAY,
+        # RT-6.34 step 8: the login's store and why it is the file, once the login chose one.
+        **({"key_store": ks} if (ks := keystore.info()) else {}),
         **({"update": {"installed": newer, "how": _restart_how()}}
            if (newer := _newer_installed()) else {}),
         # RT-6.30: this version and its source, and the newest release the

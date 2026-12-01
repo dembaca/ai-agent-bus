@@ -13,9 +13,10 @@ always the 0600 file in the sandbox's own home. Else the choice of the host's
 first start, kept in a marker beside the file store: the system keychain where
 one answers a read (or, with nothing to read, a write) probe within
 `PROBE_TIMEOUT`, else the 0600 file in the host's state directory. The marker
-says "file" before the probe runs, so a probe that fails, hangs or is killed
-never runs again there; on macOS no probe runs where no keychain can answer
-(no default keychain, or `$HOME` not the user's own home). Every store
+says "file" before the probe runs, so a probe that fails or hangs never runs
+again there (one whose start was ended runs once more), and a second entry says
+why the file (`info()`, for bus_info); on macOS no probe runs where no keychain
+can answer (no default keychain, or `$HOME` not the user's own home). Every store
 locks with flock on lock files in its 0700 directory, a keychain having no
 locks, so sessions on one host renew one at a time. `migrate_from` moves the
 entries of an earlier store into the chosen one.
@@ -534,114 +535,241 @@ def _choice_lock(directory: Path) -> Iterator[None]:
         os.close(fd)
 
 
+# Why the host's login uses the file, kept in WHY_ENTRY beside the marker (RT-6.34
+# step 8). PROBE_INTERRUPTED is written before a probe and replaced by its outcome:
+# found at a start, the start before ended during its probe, and the next one with
+# a usable keychain probes once more (PROBE_RETRIED before it, so never twice).
+WHY_ENTRY = "store_backend_why"
+PROBE_INTERRUPTED = "probe interrupted"
+PROBE_RETRIED = "probe interrupted twice"
+PROBE_FAILED = "probe failed"
+FOREIGN_HOME = "foreign home"
+NO_DEFAULT_KEYCHAIN = "no default keychain"
+NO_TOOL = "no keychain tool"
+MARKER_NOT_REWRITTEN = "keychain answered, marker not rewritten"
+_OK, _NONE, _UNKNOWN = "ok", "none", "unknown"
+
+
 def _user_home() -> str:
     """The home directory the user database names for this user (not `$HOME`)."""
     return pwd.getpwuid(os.getuid()).pw_dir
 
 
-def _no_mac_keychain(environ: Mapping[str, str] | None, tool: str, runner: Runner,
-                     user_home: Callable[[], str]) -> str:
-    """Why no macOS keychain can answer here, without a probe, or '' (RT-6.34 step 8).
-    A `$HOME` other than the user's own (a corral home, `~/.cache/corral/home-*`)
-    has no keychain search list, and a probe's write there makes macOS ask the person
-    for a keychain in a dialog; so does one without a default keychain."""
+def _foreign_home(environ: Mapping[str, str] | None, user_home: Callable[[], str]) -> bool:
+    """`$HOME` is another directory than the user's own (a corral home,
+    `~/.cache/corral/home-*`): macOS has no keychain search list there, and a probe's
+    write makes it ask the person for a keychain in a dialog. One directory under two
+    spellings (letter case, `/System/Volumes/Data/Users/…`) is the same home."""
     env = os.environ if environ is None else environ
     home = env.get("HOME", "")
-    if home:
-        try:
-            own = user_home()
-        except (KeyError, OSError):
-            own = ""
-        if own and os.path.realpath(home) != os.path.realpath(own):
-            return "$HOME is not this user's own home"
+    if not home:
+        return False
+    try:
+        own = user_home()
+    except (KeyError, OSError):
+        return False
+    return bool(own) and not _same_dir(Path(home), Path(own))
+
+
+def _default_keychain(tool: str, runner: Runner) -> tuple[str, str]:
+    """What `security default-keychain` says: _OK (it names one), _NONE (a clean answer
+    that there is none) or _UNKNOWN (it timed out, could not run or failed otherwise),
+    with a detail for the log."""
     try:
         r = runner([tool, "default-keychain"], None, DEFAULT_KEYCHAIN_TIMEOUT)
     except KeyStoreError as exc:
-        return f"no default keychain ({exc})"
-    if r.code != 0 or b'"' not in r.out:
-        return f"no default keychain (exit {r.code})"
-    return ""
+        return _UNKNOWN, str(exc)
+    if r.code == 0:
+        return (_OK, "") if b'"' in r.out else (_NONE, "")
+    if b"could not be found" in r.out + r.err:
+        return _NONE, ""
+    return _UNKNOWN, f"exit {r.code}"
+
+
+@dataclass(frozen=True)
+class _Checks:
+    """The checks before a probe; on Linux none (libsecret answers over the session
+    bus, not from `$HOME`)."""
+    foreign: Callable[[], bool] = lambda: False
+    default_keychain: Callable[[], tuple[str, str]] = lambda: (_OK, "")
 
 
 def choose(environ: Mapping[str, str] | None = None, *, platform: str = sys.platform,
            runner: Runner = run, find_tool: Callable[[str], str | None] = _find_tool,
            probe_timeout: float = PROBE_TIMEOUT,
            user_home: Callable[[], str] = _user_home) -> KeyStore:
-    """Under corral the 0600 file in the sandbox's home, never a keychain
-    (#154 decision 10). Else what the marker in `store_directory()` recorded;
-    at the first start the system keychain if it answers within
-    `probe_timeout`, else the 0600 file, and the marker records it. On macOS
-    no probe runs where no keychain can answer (`_no_mac_keychain`): the file,
-    recorded. The marker says "file" before any probe, so a probe that fails,
-    times out or whose process is killed never runs again in that directory
-    (RT-6.34 step 8). When the lock or the marker cannot be written (OSError,
-    KeyStoreError), the 0600 file in that directory, unrecorded, with a warning
-    and without a probe: never an exception."""
+    """The store alone of `_choose`."""
+    return _choose(environ, platform=platform, runner=runner, find_tool=find_tool,
+                   probe_timeout=probe_timeout, user_home=user_home)[0]
+
+
+def _choose(environ: Mapping[str, str] | None = None, *, platform: str = sys.platform,
+            runner: Runner = run, find_tool: Callable[[str], str | None] = _find_tool,
+            probe_timeout: float = PROBE_TIMEOUT,
+            user_home: Callable[[], str] = _user_home) -> tuple[KeyStore, str]:
+    """The store and why it is the file ('' for a keychain), RT-6.34 step 8.
+
+    Under corral the 0600 file in the sandbox's home, never a keychain (#154
+    decision 10). Else what the marker in `store_directory()` recorded; at the first
+    start the system keychain if it answers within `probe_timeout`, else the 0600
+    file, and the marker records it with its reason (WHY_ENTRY). On macOS no probe
+    runs where no keychain can answer: `$HOME` not the user's own, or
+    `security default-keychain` naming none. The marker says "file" before any
+    probe, so one that fails or times out never runs again in that directory; one
+    whose process was ended is tried once more at a start whose checks pass. When
+    the lock or the marker cannot be written, the 0600 file of that directory,
+    unrecorded, with a warning and without a probe: never an exception."""
     directory = store_directory(environ)
     files = HostFile(directory)
     if under_corral(environ):
-        return files
+        return files, "corral sandbox"
     candidate: _Keychain | None = None
-    no_keychain: Callable[[], str] = lambda: ""  # noqa: E731
+    checks = _Checks()
     if platform == "darwin" and (tool := find_tool("security")):
         candidate = MacKeychain(directory, tool, runner=runner, timeout=probe_timeout)
         mac_tool = tool
-        no_keychain = lambda: _no_mac_keychain(environ, mac_tool, runner, user_home)  # noqa: E731
+        checks = _Checks(foreign=lambda: _foreign_home(environ, user_home),
+                         default_keychain=lambda: _default_keychain(mac_tool, runner))
     elif platform.startswith("linux") and (tool := find_tool("secret-tool")):
         candidate = SecretTool(directory, tool, runner=runner, timeout=probe_timeout)
+    store: KeyStore
     try:
-        return _choose_recorded(directory, files, candidate, no_keychain)
-    except (OSError, KeyStoreError) as exc:
+        store, why = _choose_recorded(files, candidate, checks)
+    except OSError as exc:
         log.warning("key store: the choice cannot be recorded (%s), using the 0600 file without it",
                     type(exc).__name__)
-        return files
+        store, why = files, "choice not recorded"
+    except KeyStoreError as exc:
+        # _check_dir: login/ is a link, not a directory, or another user's. The file
+        # store refuses every read and write there too: fail closed, no probe.
+        log.warning("key store: the login directory is unusable (%s): the login keeps nothing", exc)
+        store, why = files, "login directory unusable"
+    if store is files and candidate is not None:
+        _warn_file_once(directory, why)
+    return store, why
 
 
-def _choose_recorded(directory: Path, files: HostFile, candidate: _Keychain | None,
-                     no_keychain: Callable[[], str]) -> KeyStore:
-    with _choice_lock(directory):
-        try:
-            recorded = files.load(BACKEND_ENTRY)
-        except KeyStoreError as exc:
-            log.warning("key store: choice marker refused (%s), choosing again", exc)
-            recorded = None
-        if recorded == _FILE:
-            return files
+_file_warned = False
+
+
+def _warn_file_once(directory: Path, why: str) -> None:
+    global _file_warned
+    if _file_warned:
+        return
+    _file_warned = True
+    log.warning("key store: the login uses the 0600 file in %s although this host has a keychain "
+                "tool (%s); entries an earlier start kept in the keychain are not read", directory, why)
+
+
+def _load_quiet(files: HostFile, name: str) -> str | None:
+    try:
+        return files.load(name)
+    except KeyStoreError as exc:
+        log.warning("key store: %s refused (%s), choosing again", name, exc)
+        return None
+
+
+def _record(files: HostFile, backend: str, why: str) -> None:
+    """The reason first: a start ended between the two writes leaves no marker, and
+    the next one chooses again."""
+    files.save(WHY_ENTRY, why)
+    files.save(BACKEND_ENTRY, backend)
+
+
+def _choose_recorded(files: HostFile, candidate: _Keychain | None,
+                     checks: _Checks) -> tuple[KeyStore, str]:
+    with _choice_lock(files.directory):
+        recorded = _load_quiet(files, BACKEND_ENTRY)
+        why = (_load_quiet(files, WHY_ENTRY) or "") if recorded else ""
         if recorded == _KEYCHAIN:
             if candidate is None:
                 log.warning("key store: the keychain chosen earlier is gone, using the 0600 file")
-                return files
+                return files, "the keychain chosen earlier is gone"
+            if checks.foreign():
+                # A state directory shared by another $HOME: this process only, the host's
+                # choice stays as it is.
+                log.warning("key store: $HOME is not this user's own home, so this process uses "
+                            "the 0600 file; the recorded keychain choice stays")
+                return files, FOREIGN_HOME
             candidate.timeout = OP_TIMEOUT
-            return candidate
-        # The file first: a probe that fails, hangs or is killed (the client ends the
-        # server while macOS shows a dialog) leaves it, and nothing probes here again.
-        # When it cannot be written, choose() takes the file without any probe.
-        files.save(BACKEND_ENTRY, _FILE)
+            return candidate, ""
+        if recorded == _FILE and why != PROBE_INTERRUPTED:
+            return files, why or "recorded"
+        retry = recorded == _FILE  # the start before ended during its probe
         if candidate is None:
-            return files
-        why = no_keychain()
-        if why:
-            log.info("key store: %s, using the 0600 file without a keychain probe", why)
-            return files
+            _record(files, _FILE, NO_TOOL)
+            return files, NO_TOOL
+        if checks.foreign():
+            _record(files, _FILE, FOREIGN_HOME)
+            return files, FOREIGN_HOME
+        verdict, detail = checks.default_keychain()
+        if verdict == _NONE:
+            _record(files, _FILE, NO_DEFAULT_KEYCHAIN)
+            log.info("key store: %s, using the 0600 file without a keychain probe", NO_DEFAULT_KEYCHAIN)
+            return files, NO_DEFAULT_KEYCHAIN
+        if verdict == _UNKNOWN:
+            # Maybe passing: no write probe, nothing recorded from it; the read-only look
+            # may still decide, else the next start tries again.
+            log.info("key store: the default keychain is not known (%s), no write probe", detail)
+            if not retry:
+                try:
+                    if candidate.exists(NKEY_SEED):
+                        candidate.timeout = OP_TIMEOUT
+                        files.save(BACKEND_ENTRY, _KEYCHAIN)
+                        files.delete(WHY_ENTRY)
+                        return candidate, ""
+                except KeyStoreError:
+                    pass
+            return files, f"default keychain not known ({detail}), nothing recorded"
+        # The file first: a probe that fails or hangs leaves it, and one whose start is
+        # ended (macOS showing a dialog) leaves PROBE_INTERRUPTED for one more try.
+        _record(files, _FILE, PROBE_RETRIED if retry else PROBE_INTERRUPTED)
         if not _usable(candidate):
-            return files
+            _record(files, _FILE, PROBE_FAILED)
+            return files, PROBE_FAILED
         candidate.timeout = OP_TIMEOUT
-        files.save(BACKEND_ENTRY, _KEYCHAIN)
-        return candidate
+        try:
+            files.save(BACKEND_ENTRY, _KEYCHAIN)
+        except (OSError, KeyStoreError) as exc:
+            log.warning("key store: the keychain answered but the choice was not rewritten (%s): "
+                        "this process uses the keychain, a later start the 0600 file",
+                        type(exc).__name__)
+            try:
+                files.save(WHY_ENTRY, MARKER_NOT_REWRITTEN)
+            except (OSError, KeyStoreError):
+                pass
+            return candidate, MARKER_NOT_REWRITTEN
+        try:
+            files.delete(WHY_ENTRY)
+        except (OSError, KeyStoreError):
+            pass
+        return candidate, ""
 
 
 _chosen: KeyStore | None = None
+_chosen_info: dict[str, str] | None = None
 _chosen_lock = threading.Lock()
 
 
 def default() -> KeyStore:
     """The store the login keeps its refresh token, cooldown and nkey seed in:
     chosen on the first call of a process, the same store after."""
-    global _chosen
+    global _chosen, _chosen_info
     with _chosen_lock:
         if _chosen is None:
-            _chosen = choose()
+            _chosen, why = _choose()
+            _chosen_info = {"backend": _backend(_chosen), "why": why}
         return _chosen
+
+
+def _backend(store: KeyStore) -> str:
+    return "keychain" if isinstance(store, _Keychain) else "file" if isinstance(store, HostFile) else "memory"
+
+
+def info() -> dict[str, str] | None:
+    """For bus_info: the login's store (`keychain` or `file`) and why it is the file
+    ('' for a keychain); None until the login chose one in this process."""
+    return dict(_chosen_info) if _chosen_info is not None else None
 
 
 def _unwrap(store: KeyStore) -> object:

@@ -5,20 +5,33 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+### Added
+
+- **`bus_info` names the login's key store** as `key_store` (`backend`: `keychain` or
+  `file`, and `why`) once the login chose it, and a process that uses the file on a host
+  with a keychain tool logs once why, and that entries an earlier start kept in the
+  keychain are not read (RT-6.34 step 8).
+
 ### Fixed
 
 - **The key store probes the keychain no more where none can answer** (RT-6.34 step 8).
   On macOS a start without a recorded choice wrote a worthless `probe_<16 letters>` item
   through `/usr/bin/security`; in a process whose `$HOME` is a corral home without
   `CORRAL_SANDBOX` (or on a Mac without a default keychain) macOS asked the person in a
-  dialog for a keychain to keep it in, again at every such start. Now no probe runs when
-  `$HOME` is not the user's own home (the user database's, both resolved) or
-  `security default-keychain` names none (2 s at most): the 0600 file, recorded. The
-  marker says "file" before any probe runs, so one that fails, times out or whose process
-  is ended while the dialog waits never runs again in that directory; a marker the store
-  refuses to write (a link in its place) now means the file without a probe, where before
-  `choose()` raised and every later use of the store chose and probed again. Linux's
-  `secret-tool` keeps its probe: libsecret answers over the session bus, not from `$HOME`.
+  dialog for a keychain to keep it in. Now no keychain call runs when `$HOME` is not the
+  user's own home (the user database's, the same directory by `samefile`), and no probe
+  when `security default-keychain` says cleanly that there is none: the 0600 file,
+  recorded with its reason in a new entry `store_backend_why` beside the marker. An
+  unclear answer (a timeout, a tool that cannot run) records nothing and writes no probe.
+  The marker says "file" before any probe, so one that fails or times out never runs
+  again in that directory; one whose start was ended runs once more at a start whose
+  checks pass, never twice. A `login/` directory the store refuses (a link, not a
+  directory, or another user's) now means no probe and a warning that it is unusable,
+  where before `choose()` raised and every later use of the store chose and probed
+  again. A recorded keychain met under a foreign `$HOME` is the file for that process
+  only. Linux's `secret-tool` keeps its probe: libsecret answers over the session bus,
+  not from `$HOME`. To choose afresh, remove `store_backend` and `store_backend_why` in
+  `login/` of the host's state directory.
 
 ## 0.106.0
 
