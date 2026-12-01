@@ -93,8 +93,8 @@ A session registers a bot only with `CB_MM_PROJECT_CHANNEL` set (then always), o
 `MM_REGISTER=always`; a quick question elsewhere stays off the bus.
 **Which terminal is which agent?** `bin/mm-agent-statusline.sh` prints the
 session's bot name (`👑 @agent-…` while it coordinates; a session without a
-Mattermost bot shows its NATS name) for Claude Code's status line. Claude Code runs only one status line command, so call it from
-yours with the session JSON on stdin, e.g. in `~/.claude/statusline.sh`:
+Mattermost bot shows its NATS name) for Claude Code's status line. Claude Code
+runs only one status line command, so call it from yours with the session JSON on stdin, e.g. in `~/.claude/statusline.sh`:
 
 ```bash
 input="$(cat)"
