@@ -75,13 +75,15 @@ async def active(client: ChatPort) -> bool:
     return bool(await client.trusted_humans())
 
 
-async def author_classes(client: ChatPort, posts: Sequence[Post]) -> list[str]:
+async def author_classes(client: ChatPort, posts: Sequence[Post], *,
+                         at: Mapping[str, float] | None = None) -> list[str]:
     """The class of each post's author; raises when the accounts cannot be
     read. Whether an agent is foreign never raises: in doubt, it is foreign
-    (ADR-016, after owners.OWNER_GRACE_SEC)."""
+    (ADR-016, after owners.OWNER_GRACE_SEC). `at` maps an author to its post's
+    time for posts read from history (#438); a live post passes none."""
     trusted = await client.trusted_humans()
     agents = await client.agents({p.user_id for p in posts} - {""})
-    foreign = await owners.foreign(client, agents)
+    foreign = await owners.foreign(client, agents, at=at)
     return [author_class(p, trusted, agents, foreign) for p in posts]
 
 

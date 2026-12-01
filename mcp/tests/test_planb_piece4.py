@@ -660,27 +660,39 @@ async def test_a_read_back_post_is_judged_by_the_record_that_covered_its_time(
 
 
 def test_no_approval_path_passes_a_posts_time() -> None:
-    """#438: `at` is the history read's, never an approval's - pinned over the sources, so a
-    later call cannot quietly judge an approval by a past record (RT-6.41 step 4)."""
+    """#438: a post's time reaches only the read-back judgement - `gate.author_classes` from the
+    task rows, and the port/owners forwarding - never an approval's `owners.read`/`foreign`.
+    Pinned over the sources, so a later call cannot quietly judge an approval by a past record
+    (RT-6.41 step 4)."""
     import ast
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1] / "src" / "mattermost_ai_agent_bus"
-    allowed = {"server.py": 2}  # the two coordinator task reads: read-back posts
-    found: dict[str, int] = {}
-    for path in sorted(root.glob("*.py")):
+    def calls(path: Path, funcs: tuple[str, ...]) -> list[str]:
         tree = ast.parse(path.read_text(encoding="utf-8"))
+        with_at: list[str] = []
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
             fn = node.func
-            if not isinstance(fn, ast.Attribute) or fn.attr not in ("read", "known", "foreign"):
-                continue
-            if not (isinstance(fn.value, ast.Name) and fn.value.id in ("owners", "owner_mod")):
+            if not isinstance(fn, ast.Attribute) or fn.attr not in funcs:
                 continue
             if any(k.arg == "at" for k in node.keywords):
-                found[path.name] = found.get(path.name, 0) + 1
-    assert found == allowed, f"owners.* with at= outside the history reads: {found}"
+                with_at.append(fn.attr)
+        return with_at
+
+    owners_at = {p.name: n for p in sorted(root.glob("*.py"))
+                 if (n := len(calls(p, ("read", "known", "foreign"))))}
+    # only the gate's pass-through (fed by the task rows' read-back judgement)
+    assert owners_at == {"gate.py": 1}, owners_at
+    # the port's own reads take it only where owners.py forwards it (plus the port's forwarding)
+    assert calls(root / "owners.py", ("agent_owner", "attested_circle")) == [
+        "agent_owner", "attested_circle"], "owners.read must pass at= to both"
+    # and the call that feeds the gate is the task rows' only
+    server = (root / "server.py").read_text(encoding="utf-8")
+    # the only caller that feeds a time into the gate is the task rows' read-back judgement
+    assert server.count("gate.author_classes(") == 2  # the signature's use in _tasks and the call
+    assert "gate.author_classes(\n                client, roots, at=" in server
 
 
 async def test_a_bot_less_session_links_a_bot_by_its_record_alone(

@@ -73,10 +73,10 @@ class _Client:
     async def bot_description(self, user_id):
         return ""
 
-    async def agent_owner(self, user_id):
+    async def agent_owner(self, user_id, *, at: float | None = None):
         return ""
 
-    async def attested_circle(self, user_id):
+    async def attested_circle(self, user_id, *, at: float | None = None):
         return None
 
     async def own_anchors(self):

@@ -253,6 +253,8 @@ async def known(client: ChatPort, user_id: str, *, at: float | None = None) -> O
     now = monotonic()
     agent = await read(client, user_id, at=at)
     if agent is not None:
+        if at is not None:  # a history judgement never feeds the live grace cache (#438)
+            return agent
         _last.pop(user_id, None)
         _last[user_id] = (now, agent)
         while len(_last) > _LAST_MAX:

@@ -510,7 +510,7 @@ async def test_event_items_sort_agents_when_trusted_humans_cannot_be_looked_up(b
     still sorted into peer or foreign (it carries `foreign`), never skipped."""
     _lookup_fails(bus, monkeypatch, 503)
 
-    async def foreign(client, ids):
+    async def foreign(client, ids, *, at=None):
         return {AGENT: "carol"} if AGENT in set(ids) else {}
 
     monkeypatch.setattr(server.owners, "foreign", foreign)
