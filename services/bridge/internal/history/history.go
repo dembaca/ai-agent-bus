@@ -131,9 +131,31 @@ const (
 // posts than the client takes in one answer.
 var errRunTooLarge = errors.New("too large: the posts of one millisecond are more than an answer may carry")
 
+// NotThisChannel is the answer's code for every way the bridge says "this read
+// is not this channel's": the agent announced no membership of it, its bot is
+// not a member, or the thread lies elsewhere. The MCP server matches the code,
+// never the words, to move on to the next channel (RT-6.42 step 11).
+const NotThisChannel = agentbots.NotThisChannelCode
+
 // errNotChannel is the answer for a channel the agent did not announce a
 // membership of. It names neither the channel's switch nor its posts.
-var errNotChannel = errors.New("not a channel of that agent")
+var errNotChannel = codedErr(NotThisChannel, errors.New("not a channel of that agent"))
+
+// coded is an answer whose case has a machine-readable code beside its text:
+// the scaffold publishes both (requests.Coder), so a caller that must tell
+// "not this channel" from another refusal does not read the words. It wraps
+// the error, so errors.Is and errors.As still find it.
+type coded struct {
+	err  error
+	code string
+}
+
+func (e *coded) Error() string { return e.err.Error() }
+func (e *coded) Unwrap() error { return e.err }
+func (e *coded) Code() string  { return e.code }
+
+// codedErr names err's case with code for the answer.
+func codedErr(code string, err error) error { return &coded{err: err, code: code} }
 
 // errBusy is the answer to a second read from an agent whose first one still
 // runs: one read per agent at a time bounds the bridge's Mattermost work.
@@ -336,7 +358,7 @@ func (h *Handler) threadRead(ctx context.Context, bot *mm.Client, cid, channel, 
 			var refused *mm.StatusError
 			if first && errors.As(err, &refused) &&
 				(refused.Status == http.StatusForbidden || refused.Status == http.StatusNotFound) {
-				return "", nil, false, fmt.Errorf("the thread is not in ~%s", channel)
+				return "", nil, false, codedErr(NotThisChannel, fmt.Errorf("the thread is not in ~%s", channel))
 			}
 			return "", nil, false, err
 		}
@@ -354,7 +376,7 @@ func (h *Handler) threadRead(ctx context.Context, bot *mm.Client, cid, channel, 
 			seen[post.ID] = true
 			fresh++
 			if post.ChannelID != cid {
-				return "", nil, false, fmt.Errorf("the thread is not in ~%s", channel)
+				return "", nil, false, codedErr(NotThisChannel, fmt.Errorf("the thread is not in ~%s", channel))
 			}
 			if first {
 				// The thread is the root's, also when a reply's id was asked.

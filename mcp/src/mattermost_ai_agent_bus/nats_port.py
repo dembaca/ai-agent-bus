@@ -2341,11 +2341,20 @@ class NatsPort:
                 log.warning("nats: dropped a post of %s in ~%s: its root is in ~%s",
                             ev.sender, ch, at)
                 return
-            if at is None:
-                log.info("nats: the root of post %d in ~%s is not known: a top-level post",
-                         ev.stream_seq, ch)
-            else:
+            if at is not None:
                 root = post_id(ch, m.root)
+            elif m.root <= self._highest.get(ch, -1):
+                # A root from before this session's memory (a guest's consumer starts at new
+                # posts, RT-6.22 step 7): the reply stays in its thread by the root's id in
+                # this channel (#430), never a top-level post - but only while the channel's
+                # stream has reached that sequence. One above the highest sequence seen names
+                # no post yet and would later sit under whatever takes that number (#437).
+                log.debug("nats: the root of post %d in ~%s is not in the memory: kept by its id",
+                          ev.stream_seq, ch)
+                root = post_id(ch, m.root)
+            else:
+                log.info("nats: the root of post %d in ~%s is above the last sequence: a top-level post",
+                         ev.stream_seq, ch)
         elif m.mm_root is not None and ch != DM_SINCE and self._piece7(ch):
             # Plan B piece 7 (RT-6.42 step 13): an agent's reply in a person's Mattermost thread;
             # with the piece off it reads as before, top-level. The id is the sender's word, not
@@ -3451,20 +3460,23 @@ class NatsPort:
         return [home for home in self._homes if self._piece5(home)]
 
     @staticmethod
-    def _thread_not_in(exc: BaseException, home: str) -> bool:
-        """The bridge's one answer for a post of another channel: fall back to Mattermost."""
-        return f"the thread is not in ~{home}" in str(exc)
+    def _thread_not_in(exc: BaseException) -> bool:
+        """The bridge's "not this channel" answers: its code, never its words, says one of
+        them (the thread lies elsewhere, the agent's bot is not a member, the agent announced
+        no membership of the channel). Any other failure is no such answer."""
+        return getattr(exc, "code", "") == "not_this_channel"
 
     async def _history_thread_any(self, post_id: str) -> Thread | None:
         """The thread of a post id the session never read, from the piece-5 home it belongs to:
-        each such home is asked (the bridge's request needs a channel). Only the bridge's
-        "the thread is not in ~<channel>" means "not this one"; any other failure raises, never
-        Mattermost's read. None means no piece-5 home has the post."""
+        each such home is asked (the bridge's request needs a channel). Only an answer coded
+        `not_this_channel` means "not this one" - whether the thread lies elsewhere, the agent's
+        bot is not a member, or the agent announced no membership of the channel; any other
+        failure raises, never Mattermost's read. None means no piece-5 home has the post."""
         for home in self._piece5_homes():
             try:
                 return await self._history_thread_at(home, post_id)
             except bridge_requests.RequestError as exc:
-                if self._thread_not_in(exc, home):
+                if self._thread_not_in(exc):
                     continue
                 raise
         return None
@@ -3476,7 +3488,7 @@ class NatsPort:
             try:
                 thread = await self._history_thread_at(home, post_id)
             except bridge_requests.RequestError as exc:
-                if self._thread_not_in(exc, home):
+                if self._thread_not_in(exc):
                     continue
                 raise
             return [reaction for post in thread.posts if post.id == post_id
@@ -3509,7 +3521,7 @@ class NatsPort:
                 if found is not None:
                     return found
             # A known channel without the switch, or no piece-5 home with the post: only the
-            # bridge's explicit "the thread is not in ~<channel>" reaches Mattermost here.
+            # bridge's answer coded not_this_channel reaches Mattermost here.
             found = await self.inner.thread(post_id)
             if self._closed12 and any([await self._closed_channel(p.channel_id) for p in found.posts]):
                 return Thread(post_id)  # a closed channel's thread reads empty (piece 12)
@@ -3623,7 +3635,7 @@ class NatsPort:
             if self._closed12 and await self._closed_channel(await self.inner.post_channel_id(post_id)):
                 return []  # a post of a closed channel has no reactions to read (piece 12)
             # A known channel without the switch, or no piece-5 home with the post: only the
-            # bridge's explicit "the thread is not in ~<channel>" reaches Mattermost here.
+            # bridge's answer coded not_this_channel reaches Mattermost here.
             return await self.inner.reactions(post_id)
         ch, seq = got
         self._home(ch)

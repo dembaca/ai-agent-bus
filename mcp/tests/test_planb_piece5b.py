@@ -26,6 +26,7 @@ from fakes import WORK, FakeBus, FakeRegistrar
 from test_natsbus import Rig, _login_service
 
 from mattermost_ai_agent_bus import a2a, planb
+from mattermost_ai_agent_bus import requests as bridge_requests
 from mattermost_ai_agent_bus.client import post_of
 from mattermost_ai_agent_bus.events import PostEvent, ReactionEvent
 from mattermost_ai_agent_bus.model import ChannelUser, Post, Reaction
@@ -108,6 +109,14 @@ def _result(posts: list[dict[str, Any]], *, thread: str = "", more: bool = False
     return out
 
 
+class Refused:
+    """The bridge's error answer: its words, and the code naming the case when it has one
+    (requests.py's `RequestError.code`, RT-6.42 step 11)."""
+
+    def __init__(self, text: str, code: str = "") -> None:
+        self.text, self.code = text, code
+
+
 class Bridge:
     """The bridge's side of the history request, on the rig's admin connection."""
 
@@ -124,7 +133,11 @@ class Bridge:
             if inspect.isawaitable(out):
                 out = await out
             envelope: dict[str, Any] = {"v": 1, "request": body["request"], "kind": "history"}
-            if isinstance(out, str):  # an error, in the bridge's words
+            if isinstance(out, Refused):  # an error with its code, in the bridge's words
+                envelope["error"] = out.text
+                if out.code:
+                    envelope["code"] = out.code
+            elif isinstance(out, str):  # an error, in the bridge's words
                 envelope["error"] = out
             else:
                 envelope["result"] = out
@@ -140,6 +153,27 @@ class Bridge:
     async def __aexit__(self, *exc: Any) -> None:
         if self.sub is not None:
             await self.sub.unsubscribe()
+
+
+def test_the_answers_code_reaches_the_error_and_nothing_else_does() -> None:
+    """RT-6.42 step 11: the answer's `code` is carried on the raised RequestError; an answer
+    without one, or with a value that is no code token, carries none, so a caller falls back
+    to raising rather than taking the words for a code."""
+    request_id = "abcdef0123456789"
+
+    def answer(**kw: Any) -> bytes:
+        return json.dumps({"v": 1, "request": request_id, "kind": "history", **kw}).encode()
+
+    with pytest.raises(RequestError) as got:
+        bridge_requests._decode_answer(answer(error="not this one", code="not_this_channel"),
+                                       request_id, "history")
+    assert got.value.code == "not_this_channel" and str(got.value) == "not this one"
+    with pytest.raises(RequestError) as uncoded:
+        bridge_requests._decode_answer(answer(error="not built"), request_id, "history")
+    assert uncoded.value.code == ""
+    with pytest.raises(RequestError) as garbled:
+        bridge_requests._decode_answer(answer(error="x", code="Not This Channel"), request_id, "history")
+    assert garbled.value.code == ""
 
 
 async def _setup(rig: Rig, monkeypatch: pytest.MonkeyPatch, pieces: list[int], *,
@@ -629,10 +663,16 @@ async def test_an_unknown_post_id_asks_the_bridge_before_mattermost(
             await port.stop()
 
 
-async def test_an_unknown_post_id_falls_back_only_on_the_not_in_answer(
-        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.42 step 11: only the bridge's explicit "the thread is not in ~<channel>" sends an
-    unknown id to Mattermost, once every piece-5 home has said so."""
+@pytest.mark.parametrize("text", [
+    "the thread is not in ~home",
+    "not a channel of that agent",
+    "the agent's bot is not in home",
+])
+async def test_an_unknown_post_id_falls_back_only_on_the_not_this_channel_code(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    """RT-6.42 step 11: only the bridge's answer coded `not_this_channel` sends an unknown id
+    to Mattermost, once every piece-5 home has said so - whichever of its three cases the
+    answer is, and by the code, never by the words."""
     port, inner = await _setup(rig, monkeypatch, [5])
     unknown = "x" * 26
     base = _now() * 1000
@@ -642,7 +682,7 @@ async def test_an_unknown_post_id_falls_back_only_on_the_not_in_answer(
     inner.reacts = {unknown: [Reaction(user_id=UNBOUND, post_id=unknown, emoji_name="+1")]}
 
     def bridge(_payload: dict[str, Any]) -> Any:
-        return "the thread is not in ~home"
+        return Refused(text, code="not_this_channel")
 
     async with Bridge(rig, bridge):
         try:
@@ -655,9 +695,51 @@ async def test_an_unknown_post_id_falls_back_only_on_the_not_in_answer(
             await port.stop()
 
 
+async def test_an_unknown_post_id_raises_when_the_answer_has_no_code(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.42 step 11: the words alone are no answer - an error without the code raises,
+    even one that reads like "not this channel", so a reworded or forged text falls into no
+    Mattermost read."""
+    port, inner = await _setup(rig, monkeypatch, [5])
+    unknown = "y" * 26
+
+    def bridge(_payload: dict[str, Any]) -> Any:
+        return "the thread is not in ~home"
+
+    async with Bridge(rig, bridge):
+        try:
+            with pytest.raises(RequestError, match="not in"):
+                await port.thread(unknown)
+            with pytest.raises(RequestError, match="not in"):
+                await port.reactions(unknown)
+            assert inner.log == []  # never Mattermost
+        finally:
+            await port.stop()
+
+
+async def test_an_unknown_post_id_raises_on_another_code(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.42 step 11: only the one code falls back; any other code, such as a busy bridge,
+    raises, never Mattermost's read."""
+    port, inner = await _setup(rig, monkeypatch, [5])
+    unknown = "z" * 26
+
+    def bridge(_payload: dict[str, Any]) -> Any:
+        return Refused("busy: a history read for this agent is already running, ask again",
+                       code="busy")
+
+    async with Bridge(rig, bridge):
+        try:
+            with pytest.raises(RequestError, match="busy"):
+                await port.thread(unknown)
+            assert inner.log == []  # never Mattermost
+        finally:
+            await port.stop()
+
+
 async def test_an_unknown_post_id_raises_on_another_bridge_failure(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.42 step 11: any bridge failure other than "the thread is not in" raises; an
+    """RT-6.42 step 11: any bridge failure other than a `not_this_channel` code raises; an
     unknown id is never quietly read on Mattermost instead."""
     port, inner = await _setup(rig, monkeypatch, [5])
     unknown = "w" * 26

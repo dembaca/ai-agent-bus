@@ -603,9 +603,26 @@ async def test_the_memory_is_bounded_per_channel_and_the_oldest_go() -> None:
     assert 1 not in port._where and 2 not in port._where and 1 not in port._reacts
     with pytest.raises(NotFound):
         await port.thread("n1:home:1")
-    # a reply to a post that went: its root is not known, it is a top-level post
+    # a reply to a post that went: its root is not in the memory, it stays in that thread by
+    # the id while the channel has numbered it (RT-6.22 step 7, #430)
     await arrive(port, "home", BOB, 200, Message("post", "late reply", root=1))
-    assert (await port.channel_posts(WORK))[0].root_id == ""
+    assert (await port.channel_posts(WORK))[0].root_id == "n1:home:1"
+
+
+async def test_an_unknown_root_past_the_channels_sequence_stays_top_level(
+        caplog: pytest.LogCaptureFixture) -> None:
+    """#437: a root the memory lacks is kept only while the channel's stream has reached it
+    (RT-6.22 step 7); one above the highest sequence seen names no post yet, so the reply is
+    top-level rather than sitting under whatever takes that number later."""
+    port, _, _ = make()
+    await arrive(port, "home", ALICE, 10, Message("post", "root"))
+    with caplog.at_level(logging.INFO):
+        await arrive(port, "home", BOB, 11, Message("post", "older root", root=9))  # at or below: kept
+        await arrive(port, "home", BOB, 12, Message("post", "future root", root=99))  # above: not kept
+    by_message = {p.message: p for p in await port.channel_posts(WORK)}
+    assert by_message["older root"].root_id == "n1:home:9"
+    assert by_message["future root"].root_id == ""
+    assert "above the last sequence" in caplog.text
 
 
 # --- root and ref ----------------------------------------------------------------------------------------

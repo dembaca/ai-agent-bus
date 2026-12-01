@@ -4488,7 +4488,11 @@ which each piece reads for itself.
        `piece 5 is off in <channel>` without it; a since older than 14 days;
        and the agent's own bridge bot, never the bridge bot (RT-6.44), which
        the read never joins: a bot that is not a member already is refused
-       (`the agent's bot is not in <channel>`). One read per agent runs at a
+       (`the agent's bot is not in <channel>`). Each of those three answers
+       - no announced membership, no bot in the channel, the thread in
+       another channel - carries the code `not_this_channel` in its answer,
+       so the session matches the code, never the words, which a reword
+       would break. One read per agent runs at a
        time; a second meanwhile answers `busy: a history read for this agent
        is already running, ask again`. A channel read pages Mattermost's
        posts with `page`/`per_page` (200 a page) from the newest back to
@@ -4496,7 +4500,8 @@ which each piece reads for itself.
        in no set order, and keeps the oldest `limit` posts from `since` on,
        so `next` walks forward; a window of more than 20,000 posts is
        refused, not answered in part. A thread read pages the root's thread
-       too, past the posts it drops, and refuses one in another channel. The
+       too, past the posts it drops, and refuses one in another channel,
+       coded `not_this_channel` alike. The
        answer's result is `{"v":1,"channel","channel_id",
        "thread","posts"}`; each post is Mattermost's fields the reads
        use (`create_at`, `update_at`, `edit_at`, `delete_at` among them),
