@@ -47,7 +47,7 @@ def sign(private, head: dict, payload: dict) -> str:
 
 def token(private, kid="kid-1", alg="RS256", iss="https://kc/realms/x",
           aud="console", azp="console", exp=None, groups=("operators",),
-          username="dembaca") -> str:
+          username="dion") -> str:
     now = time.time()
     head = {"alg": alg, "kid": kid, "typ": "Bearer"}
     payload = {"iss": iss, "aud": aud, "azp": azp,
@@ -70,7 +70,7 @@ async def test_a_good_token_names_the_operator() -> None:
     keyring._fetched_at = time.monotonic()
     operator = await auth.verify(SETTINGS, ENDPOINTS, keyring,
                                  token(private))
-    assert operator.username == "dembaca"
+    assert operator.username == "dion"
     assert operator.display == "Dem Bac"
     assert operator.groups == ("operators",)
 
@@ -216,7 +216,7 @@ async def test_discovery_reads_the_end_session_endpoint() -> None:
 def test_a_sessions_id_token_goes_with_it() -> None:
     from console_server.auth import Operator
     sessions = Sessions()
-    operator = Operator(username="dembaca", display="d", groups=("operators",))
+    operator = Operator(username="dion", display="d", groups=("operators",))
     value = sessions.issue(operator, ttl=3600, id_token="the-id-token")
     assert "the-id-token" not in repr(sessions)
     assert sessions.drop(value) == "the-id-token"
@@ -245,7 +245,7 @@ def test_a_sessions_id_token_goes_with_it() -> None:
 def test_sessions_hash_the_token_in_memory() -> None:
     from console_server.auth import Operator
     sessions = Sessions()
-    operator = Operator(username="dembaca", display="d", groups=("operators",))
+    operator = Operator(username="dion", display="d", groups=("operators",))
     value = sessions.issue(operator, ttl=3600)
     unknown = sessions.issue(operator, ttl=3600)
     assert sessions.get(value) == operator
@@ -268,7 +268,7 @@ async def test_the_group_match_is_exact_and_the_full_path_works() -> None:
                            operator_group="/operators")
     operator = await auth.verify(full, ENDPOINTS, keyring,
                                  token(private, groups=("/operators",)))
-    assert operator.username == "dembaca"
+    assert operator.username == "dion"
     with pytest.raises(auth.Refused):
         await auth.verify(full, ENDPOINTS, keyring,
                          token(private, groups=("operators",)))

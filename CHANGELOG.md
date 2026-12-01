@@ -5,6 +5,21 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+### Added
+
+- **`bus_info` names the login's key store** as `key_store` (`backend`: `keychain` or
+  `file`, and `why`) once the login chose it, and a process that uses the file on a host
+  with a keychain tool logs once why, and that entries an earlier start kept in the
+  keychain are not read (RT-6.34 step 8).
+
+### Changed
+
+- **The console's sample data names nobody real.** The mock API, the wire fixture
+  and the console's tests used a real person's handle and real lab and channel
+  names. They now use made-up ones (`dion`, `~core-infra`, `~payments-dev`, `~web-app`,
+  `dion/shop-api` at `git.example.com`), so screenshots and demos from the mock
+  show no real names. No behaviour changes.
+
 ### Fixed
 
 - **`coordinator("roster")` and `coordinator("tasks")` take seconds again in a home
@@ -19,6 +34,27 @@ before 0.5.0 are described in the git history.
   walks back with it, so its cap leaves out the oldest posts (RT-6.42 step 11, #457).
   A bridge from before this change refuses the key, and the MCP server then walks
   forward as before. The speed-up needs the bridge on this release.
+
+- **The key store probes the keychain no more where none can answer** (RT-6.34 step 8).
+  On macOS a start without a recorded choice wrote a worthless `probe_<16 letters>` item
+  through `/usr/bin/security`; in a process whose `$HOME` is a corral home without
+  `CORRAL_SANDBOX` (or on a Mac without a default keychain) macOS asked the person in a
+  dialog for a keychain to keep it in. Now no keychain call runs when `$HOME` is not the
+  user's own home (the user database's, the same directory by `samefile`): the 0600 file
+  for that process, nothing recorded. No probe runs when `security default-keychain` says
+  cleanly that there is none: the 0600 file, recorded with its reason in a new entry
+  `store_backend_why` beside the marker. An
+  unclear answer (a timeout, a tool that cannot run) records nothing and writes no probe.
+  The marker says "file" before any probe, so one that fails or times out never runs
+  again in that directory; one whose start was ended runs once more at a start whose
+  checks pass, never twice. A `login/` directory the store refuses (a link, not a
+  directory, or another user's) now means no probe and a warning that it is unusable,
+  where before `choose()` raised and every later use of the store chose and probed
+  again. A recorded keychain met under a foreign `$HOME` is the file for that process
+  only, and `bus_info` and the log show a recorded reason only when it is a known one.
+  Linux's `secret-tool` keeps its probe: libsecret answers over the session bus,
+  not from `$HOME`. To choose afresh, remove `store_backend` and `store_backend_why` in
+  `login/` of the host's state directory.
 
 - **A session without a Mattermost bot no longer reads every NATS post twice.** It
   could not ask Mattermost who the bridge's bots are, so it never recognised the
