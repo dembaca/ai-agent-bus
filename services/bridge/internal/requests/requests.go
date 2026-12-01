@@ -23,10 +23,10 @@ import (
 )
 
 // kindOK says whether kind is one of the scaffold's: the history read, file
-// parts, the header line and a tool permission prompt's DM (ADR-014 phase 5,
-// plan B piece 10, RT-6.13).
+// parts, the header line, a tool permission prompt's DM (ADR-014 phase 5,
+// plan B piece 10, RT-6.13) and the DM relay (#460, RT-6.47).
 func kindOK(kind string) bool {
-	return kind == "history" || kind == "file" || kind == "header" || kind == "permission"
+	return kind == "history" || kind == "file" || kind == "header" || kind == "permission" || kind == "dm"
 }
 
 // agentRE is an agent name as the bus writes it: the subject's last token, the
@@ -498,7 +498,7 @@ func (h *Handler) subject(subject string) (agent, kind string, err error) {
 	}
 	kind, agent = tokens[1], tokens[2]
 	if !kindOK(kind) {
-		return "", "", fmt.Errorf("kind %q is not history, file, header or permission", kind)
+		return "", "", fmt.Errorf("kind %q is not history, file, header, permission or dm", kind)
 	}
 	if !agentRE.MatchString(agent) {
 		return "", "", fmt.Errorf("agent %q is no agent name", agent)

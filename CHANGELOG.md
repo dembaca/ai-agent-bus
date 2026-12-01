@@ -3,6 +3,30 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+### Added
+
+- **The login service carries the DM relay's replies to the agent (#460 part 2,
+  RT-6.47).** The agent's `<agent>_dm` consumer gets a third filter,
+  `<bus>.relay.dm.<agent>.*`, updated in place at the agent's next credential. The
+  bridge's static NATS user may publish `bus.relay.dm.*.*`
+  (`nats-server.example.conf`); no agent's credential gets any right there, and each
+  denies `<bus>.relay.>` besides. Until
+  a NATS server has the new right, the relay posts DMs, but publishing their
+  replies fails (logged and retried). For the release entry's `Needs:` line: "bridge
+  user with the relay dm publish right of the example config."
+
+- **The bridge relays a DM to an agent without a NATS DM lane (#460 part 1,
+  RT-6.47).** A session without a Mattermost bot asks on `<req>.dm.<agent>`, and the
+  bridge posts the DM with the sender's own bridge-made bot (never the bridge bot) to
+  the recipient's bot. For 24 h it carries that bot's replies back on
+  `<bus>.relay.dm.<agent>.<user id>`, with its bot description and the owner the
+  bridge checked against the one Mattermost keeps. People, the bridge
+  bot and the bridge's agent bots are refused. The relay needs the bridge's NATS
+  user to publish `<bus>.relay.dm.>` and the login service's third filter on
+  `<agent>_dm` (#460 part 2). The MCP server's use of it is #460 part 3.
+
 ## 0.107.0
 
 Needs: login service sets CB_AUTH_LOBBY to the sessions lobby.
