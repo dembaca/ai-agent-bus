@@ -527,3 +527,32 @@ async def test_without_a_bot_the_bridges_copy_is_told_by_its_bot_record(monkeypa
     assert await port.mirrored(copy) and not await port.mirrored(forged)
     assert "c" * 26 not in [p.id for p in await port.list_recent(channel_id=WORK)]
     assert asked == [] and "bots_named" not in inner.reads
+
+
+async def test_without_a_bot_a_bot_record_without_its_owners_account_still_tells_the_copy(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """#458 cross-review: a bot record whose owner's account record is missing (no owned_link,
+    so not in _known2) still names the bridge's copy for a session without a bot, by the
+    record of that bot id; Mattermost is not asked, and another sender's bot hides nothing."""
+    from mattermost_ai_agent_bus import nobot
+
+    port, bus, inner = await _world(monkeypatch, records=False)
+    inner.token, inner.registrar.session = None, None
+    monkeypatch.setattr(nobot, "_held", "no Mattermost bot in this session")
+    asked: list[str] = []
+
+    async def no_token(*a: Any, **kw: Any) -> Any:
+        asked.append("bots_named")
+        raise RuntimeError("no bot")
+    inner.bots_named = no_token  # type: ignore[method-assign]
+    await _record(bus, AGENT_A, 40, T0)  # the bridge's record, but no account record binds alice
+    assert port._bots2() == {}  # not owned_link's: _known2 does not know BOT_A
+    await port._on_event(natsbus.Event("home", AGENT_A, 10, T0, natsbus.Message("post", "hello")))
+    await port._on_event(natsbus.Event("home", AGENT_B, 11, T0, natsbus.Message("post", "from b")))
+    inner.clock = int(T0 * 1000) + 5_000
+    copy = inner.arrive({"id": "c" * 26, "user_id": BOT_A, "message": "hello",
+                         "props": {"x_nats_id": "n1:home:10"}}).post
+    forged = inner.arrive({"id": "f" * 26, "user_id": BOT_A, "message": "not a's",
+                           "props": {"x_nats_id": "n1:home:11"}}).post
+    assert await port.mirrored(copy) and not await port.mirrored(forged)
+    assert asked == [] and "bots_named" not in inner.reads

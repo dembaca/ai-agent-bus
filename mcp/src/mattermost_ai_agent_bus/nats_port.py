@@ -1665,8 +1665,9 @@ class NatsPort:
         service's account record knows (_known2) is judged by them alone, with no Mattermost
         read. A session without a bot has no other way to tell a copy (#457): it asks no
         Mattermost, and for an id no fresh record knows it takes the bridge's record of that bot
-        id even when stale (`recorded_agent`, kept 24 h): the copies of an agent that left stay
-        copies, and a stale record grants nothing else."""
+        id even when stale, or not owned_link's (`recorded_agent`; the bus keeps every record
+        natsbus.MAX_AGE_SEC): the copies of an agent that left, or whose owner's account record
+        is missing, stay copies, and such a record grants nothing else."""
         prefix = self._bot_prefix(home)
         if not prefix or not user_id or not senders:
             return False
