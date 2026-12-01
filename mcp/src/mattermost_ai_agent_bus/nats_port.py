@@ -2324,14 +2324,15 @@ class NatsPort:
 
         Unchanged as before #470: a session with a bot whose home runs no piece 7 keeps its
         Mattermost path (Mattermost puts the reply into the root's thread), and the session's own
-        open ask, which is in the home also after a restart, needs no lookup."""
+        open ask, which is in the home also after a restart, needs no lookup (its reminder;
+        resolve_ask's note, posted once the ask is closed, names the home itself)."""
         replying = [ch for ch in self._channels() if ch in (self._ids or {}) and self._piece7(ch)]
         if len(replying) < 2:
             return name
         if not self._piece7(name) and not identity.bot_less(self):
             return name  # the Mattermost path, as before
         if self._own_ask(post_id):
-            return name  # the reminder, the resolve note and the ask's link after a restart
+            return name  # the reminder of an open ask after a restart (the resolve note names the home)
         seen = self._mm_where.get(post_id, self._mm_post_channel.get(post_id))
         if seen is not None:
             return seen if seen in replying else name

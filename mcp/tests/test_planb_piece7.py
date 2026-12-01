@@ -456,3 +456,15 @@ async def test_on_a_session_with_a_bot_and_no_piece_7_in_its_home_keeps_its_matt
     await port.post("on it", root_id=GUEST_POST)
     assert _sent(fake, "post_mm") == []
     assert inner.mm_calls, "the reply took the Mattermost path"
+
+
+async def test_on_resolve_asks_note_goes_home_with_two_replying_channels(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#471 delta read: resolve_ask closes the ask before it posts the note, so the reply path no
+    longer knows it as the session's own; the note names the home, and is never refused there
+    (piece 5 off, two channels taking replies)."""
+    port, inner, fake = _guest(monkeypatch, on="6,7")
+    asks.add(BOT, OLD_ASK, "dembaca", OLD_ASK, title="old")
+    out = json.loads(await server.resolve_ask(OLD_ASK, note="done, thanks"))
+    assert out["was_open"] is True
+    assert [(s[1], s[3]) for s in _sent(fake, "post_mm")] == [("home", OLD_ASK)]
+    assert inner.mm_calls == []
