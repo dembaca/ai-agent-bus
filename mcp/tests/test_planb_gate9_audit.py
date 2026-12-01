@@ -335,8 +335,8 @@ class Bridge:
             return {"changed": True}
         if payload.get("op") == "prompt":  # the permission kind: the prompt's post id
             return {"post": "p" * 26}
-        if payload.get("op") == "send" and payload.get("text") is not None:
-            # the dm kind: the bridge names the post and the direct channel (#460, RT-6.47)
+        if set(payload) == {"to", "text", "props"}:
+            # the dm kind, exactly {to, text, props} (#461): the post and the direct channel
             return {"v": 1, "post": "p" * 26, "channel": "d" * 26}
         return {}
 
@@ -839,7 +839,7 @@ async def _(a: Audit) -> None:
     assert (out["posted"], out["over"], out["to"]) == (True, "relay", "peer-bot")
     assert "bridge" in out["message"]
     kind, payload = a.bridge.asked[-1]  # the bridge was asked for the DM, and answered it
-    assert (kind, payload["op"], payload["to"]) == ("dm", "send", "peer-bot")
+    assert (kind, payload["to"]) == ("dm", "peer-bot") and "op" not in payload
     assert payload["text"] == "`FYI` · the audit row" and payload["props"] == {}
 
 
