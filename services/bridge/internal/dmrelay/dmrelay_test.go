@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/requests"
@@ -45,11 +46,14 @@ type fake struct {
 
 func newFake() *fake {
 	return &fake{clock: 1_000_000, users: map[string]mm.User{
-		"lab-agent":   {ID: lab, Username: "lab-agent", IsBot: true, Description: labDesc},
-		"alice":       {ID: alice, Username: "alice"},
-		"bridge":      {ID: bridge, Username: "bridge", IsBot: true},
-		"gone-bot":    {ID: "gone00000000000000000000001", Username: "gone-bot", IsBot: true, Deactivated: true},
-		"agent-other": {ID: "agbot0000000000000000000001", Username: "agent-other", IsBot: true},
+		"lab-agent": {ID: lab, Username: "lab-agent", IsBot: true, Description: labDesc},
+		"alice":     {ID: alice, Username: "alice"},
+		"bridge":    {ID: bridge, Username: "bridge", IsBot: true},
+		"gone-bot":  {ID: "gone00000000000000000000001", Username: "gone-bot", IsBot: true, Deactivated: true},
+		"agent-other": {ID: "agbot0000000000000000000001", Username: "agent-other", IsBot: true,
+			Description: "bus bridge copies of other"},
+		"agent-lab": {ID: "labreg000000000000000000001", Username: "agent-lab", IsBot: true,
+			Description: "owner: @alice"}, // a registrar bot whose name shares the prefix
 	}}
 }
 
@@ -151,7 +155,7 @@ func rig(t *testing.T) (*Handler, *fake, *pub, *time.Time) {
 	t.Helper()
 	f, p := newFake(), &pub{}
 	now := time.Unix(10_000, 0)
-	h := &Handler{Log: quiet, Bots: bots{f}, BridgeBotID: bridge, BotPrefix: "agent-", PropsPrefix: "x_",
+	h := &Handler{Log: quiet, Bots: bots{f}, BridgeBotID: bridge, BotMarker: "bus bridge copies of ", PropsPrefix: "x_",
 		Publisher: p, BusPrefix: "bus", Now: func() time.Time { return now }}
 	return h, f, p, &now
 }
@@ -240,6 +244,93 @@ func TestTheRecipientMustBeAnotherBot(t *testing.T) {
 	if len(f.created) != 0 {
 		t.Fatalf("posted: %+v", f.created)
 	}
+	// a registrar bot whose name merely shares the bridge's prefix is reached
+	if _, err := ask(h, reqID, `{"to":"agent-lab","text":"x"}`); err != nil {
+		t.Fatalf("a registrar bot: %v", err)
+	}
+}
+
+// A resend while the first request still runs posts nothing; another agent's
+// equal request id is its own.
+func TestAResendInFlightIsToldToAskAgain(t *testing.T) {
+	h, f, _, _ := rig(t)
+	d, err := h.reserve(agent, reqID)
+	if err != nil || !d.pending {
+		t.Fatalf("reserve: %+v %v", d, err)
+	}
+	if _, err := ask(h, reqID, `{"to":"lab-agent","text":"x"}`); err == nil ||
+		!strings.Contains(err.Error(), "still being relayed") {
+		t.Fatalf("a resend in flight: %v", err)
+	}
+	if _, err := h.Piece(context.Background(), "other-agent", requests.Request{V: 1, Request: reqID,
+		Kind: "dm", Payload: json.RawMessage(`{"to":"lab-agent","text":"x"}`)}); err != nil {
+		t.Fatalf("another agent's equal id: %v", err)
+	}
+	if len(f.created) != 1 {
+		t.Fatalf("posts: %d", len(f.created))
+	}
+	// a failed relay frees its id for a resend
+	h.settle(dkey{agent, reqID}, d, "", "", errors.New("down"))
+	if _, err := ask(h, reqID, `{"to":"lab-agent","text":"x"}`); err != nil {
+		t.Fatalf("after a failure: %v", err)
+	}
+}
+
+// A reply too large for one BUS message is cut and marked; HTML is not escaped.
+func TestALargeReplyIsCut(t *testing.T) {
+	h, f, p, _ := rig(t)
+	if _, err := ask(h, reqID, `{"to":"lab-agent","text":"x"}`); err != nil {
+		t.Fatal(err)
+	}
+	f.reply(lab, strings.Repeat("<&>😀", 9000), nil)
+	h.Poll(context.Background())
+	if len(p.msgs) != 1 || len(p.msgs[0].data) > MaxReply || strings.Contains(string(p.msgs[0].data), `\u003c`) {
+		t.Fatalf("the reply: %d messages, %d bytes", len(p.msgs), len(p.msgs[0].data))
+	}
+	var rep Reply
+	if err := json.Unmarshal(p.msgs[0].data, &rep); err != nil || !rep.Cut || !utf8.ValidString(rep.Text) {
+		t.Fatalf("cut %v, valid %v: %v", rep.Cut, utf8.ValidString(rep.Text), err)
+	}
+}
+
+// The description is read again at each carry, and the lower bound moves on.
+func TestTheDescriptionIsTodaysAndTheBoundMoves(t *testing.T) {
+	h, f, p, now := rig(t)
+	if _, err := ask(h, reqID, `{"to":"lab-agent","text":"x"}`); err != nil {
+		t.Fatal(err)
+	}
+	f.reply(lab, "one", nil)
+	h.Poll(context.Background())
+	f.mu.Lock()
+	u := f.users["lab-agent"]
+	u.Description = "owner: @mallory"
+	f.users["lab-agent"] = u
+	f.mu.Unlock()
+	f.reply(lab, "two", nil)
+	*now = now.Add(FastEvery)
+	h.Poll(context.Background())
+	var second Reply
+	if len(p.msgs) != 2 || json.Unmarshal(p.msgs[1].data, &second) != nil || second.Description != "owner: @mallory" {
+		t.Fatalf("the second reply: %d %+v", len(p.msgs), second)
+	}
+	h.mu.Lock()
+	r := h.relays[rkey{agent, dmID}]
+	since, seen := r.since, len(r.seen)
+	h.mu.Unlock()
+	if since != second.At || seen != 1 {
+		t.Fatalf("since %d (want %d), seen %d", since, second.At, seen)
+	}
+	// the name now names another account: nothing is carried under it
+	f.mu.Lock()
+	u.ID = "someone00000000000000000001"
+	f.users["lab-agent"] = u
+	f.mu.Unlock()
+	f.reply(lab, "three", nil)
+	*now = now.Add(FastEvery)
+	h.Poll(context.Background())
+	if len(p.msgs) != 2 {
+		t.Fatalf("carried under another account: %d", len(p.msgs))
+	}
 }
 
 func TestWithoutAnOwnBotNothingIsPosted(t *testing.T) {
@@ -299,7 +390,7 @@ func TestTheRateAndTheOpenChannelsAreBounded(t *testing.T) {
 		t.Fatalf("channels: %d", len(h.relays))
 	}
 	for i := 0; i < PerAgent; i++ {
-		h.relays[rkey{agent, fmt.Sprintf("other%d", i)}] = &relay{last: *now, seen: map[string]bool{}}
+		h.relays[rkey{agent, fmt.Sprintf("other%d", i)}] = &relay{last: *now, seen: map[string]int64{}}
 	}
 	h.mu.Unlock()
 	if err := h.room(rkey{agent, "one-more"}); err == nil {

@@ -1,8 +1,10 @@
 package dmrelay
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
@@ -18,6 +20,7 @@ type Reply struct {
 	At          int64  `json:"at"`
 	From        string `json:"from"`
 	Description string `json:"description"`
+	Cut         bool   `json:"cut,omitempty"`
 }
 
 // Run polls the relayed channels until ctx ends. One channel's failure is
@@ -78,22 +81,41 @@ func (h *Handler) Poll(ctx context.Context) {
 	}
 }
 
-// pollOne carries the recipient bot's new posts in one channel.
+// pollOne carries the recipient bot's new posts in one channel. The
+// recipient is read again before anything is carried, so its description is
+// today's; then the read's lower bound moves to the newest post carried, and
+// the seen ids below it are dropped.
 func (h *Handler) pollOne(ctx context.Context, k rkey, r *relay) error {
 	h.mu.Lock()
-	poster, other, name, desc, since := r.poster, r.other, r.otherName, r.description, r.since
+	poster, other, name, since := r.poster, r.other, r.otherName, r.since
 	h.mu.Unlock()
 	posts, err := poster.PostsSince(ctx, k.dm, since)
 	if err != nil {
 		return err
 	}
-	subject := h.BusPrefix + ".relay.dm." + k.agent + "." + other
+	var todo []mm.Post
 	for _, post := range posts {
-		if !h.carries(r, post, other, since) {
-			continue
+		if h.carries(r, post, other, since) {
+			todo = append(todo, post)
 		}
-		data, err := json.Marshal(Reply{V: 1, MM: post.ID, Root: post.RootID, Text: post.Message,
-			Files: post.FileCount, At: post.CreateAt, From: name, Description: desc})
+	}
+	if len(todo) == 0 {
+		return nil
+	}
+	u, err := poster.UserByName(ctx, name)
+	if err != nil {
+		return fmt.Errorf("the recipient was not read again: %w", err)
+	}
+	if u.ID != other {
+		// the name now names another account: nothing of the old one is carried
+		// under the new one's description
+		return fmt.Errorf("@%s is another account now", name)
+	}
+	subject := h.BusPrefix + ".relay.dm." + k.agent + "." + other
+	desc := bounded(u.Description, MaxDescription)
+	newest := since
+	for _, post := range todo {
+		data, err := encode(post, name, desc)
 		if err != nil {
 			return err
 		}
@@ -101,11 +123,44 @@ func (h *Handler) pollOne(ctx context.Context, k rkey, r *relay) error {
 			return err // not marked: the next poll carries it
 		}
 		h.mu.Lock()
-		r.seen[post.ID] = true
+		r.seen[post.ID] = post.CreateAt
 		h.mu.Unlock()
+		newest = max(newest, post.CreateAt)
 		h.Log.Info("dmrelay: a reply was carried", "agent", k.agent, "post", post.ID, "subject", subject)
 	}
+	h.mu.Lock()
+	if newest > r.since {
+		// inclusive: a later post of the same millisecond is still read, and seen
+		// keeps the carried ones of it
+		r.since = newest
+		for id, at := range r.seen {
+			if at < newest {
+				delete(r.seen, id)
+			}
+		}
+	}
+	h.mu.Unlock()
 	return nil
+}
+
+// encode is one reply's JSON, without HTML escaping, its text cut to keep the
+// whole under MaxReply bytes (`cut` then).
+func encode(post mm.Post, name, desc string) ([]byte, error) {
+	rep := Reply{V: 1, MM: post.ID, Root: post.RootID, Text: post.Message, Files: post.FileCount,
+		At: post.CreateAt, From: name, Description: desc}
+	for {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(rep); err != nil {
+			return nil, err
+		}
+		if buf.Len() <= MaxReply || rep.Text == "" {
+			return bytes.TrimRight(buf.Bytes(), "\n"), nil
+		}
+		runes := []rune(rep.Text)
+		rep.Text, rep.Cut = string(runes[:len(runes)*3/4]), true
+	}
 }
 
 // carries says whether a post of the channel is the recipient bot's own new,
@@ -123,5 +178,6 @@ func (h *Handler) carries(r *relay, post mm.Post, other string, since int64) boo
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return !r.seen[post.ID]
+	_, seen := r.seen[post.ID]
+	return !seen
 }

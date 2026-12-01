@@ -176,7 +176,7 @@ func run(log *slog.Logger) error {
 		// the bridge bot; the recipient bot's replies come back on
 		// <bus>.relay.dm.<agent>.<user id>. Without the agents' own bots every
 		// relay is refused.
-		relay := &dmrelay.Handler{Log: log, BotPrefix: cfg.BotPrefix, PropsPrefix: cfg.Prefix,
+		relay := &dmrelay.Handler{Log: log, BotMarker: agentbots.Marker, PropsPrefix: cfg.Prefix,
 			Publisher: inbound.Confirmed{NC: nc}, BusPrefix: cfg.BusPrefix}
 		if bots != nil {
 			relay.Bots = relayBots{bots}

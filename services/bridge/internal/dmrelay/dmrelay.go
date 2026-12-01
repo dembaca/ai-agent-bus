@@ -15,19 +15,25 @@
 //
 // Who may be reached: a bot account only. A person is refused (people are
 // asked with ask_human), and so are the bridge bot and the bridge's own agent
-// bots (`<bot prefix><name>`): neither reads DMs, and an agent with such a bot
-// reads its DMs over NATS. Nothing the relay carries approves anything: it is
+// bots (their description starts with agentbots.Marker): neither reads DMs, and
+// an agent with such a bot reads its DMs over NATS. Nothing the relay carries approves anything: it is
 // a bot's post, never a person's.
 //
 // A carried reply, one JSON message per post:
 //
 //	{"v": 1, "mm": "<post id>", "root": "<root id or "">", "text": "<message>",
 //	 "files": <count>, "at": <create_at ms>, "from": "<recipient's username>",
-//	 "description": "<its bot description, as the registrar bound it>"}
+//	 "description": "<its bot description, as the registrar bound it>", "cut": <bool>}
 //
-// The description is carried as read, so the MCP server judges the bot's
-// owner with its own rule (profile.owner, ADR-003). Any other author in the
-// channel, the sender's own bot included, is not carried.
+// The description is read again before each poll that carries something and
+// carried as read, so the MCP server judges the bot's owner with its own rule
+// (profile.owner, ADR-003) and a rebound bot is never judged by its old owner.
+// Any other author in the channel, the sender's own bot included, is not
+// carried. A reply over MaxReply bytes is cut and marked `cut`, so it stays
+// under the BUS stream's 64 KiB a message.
+//
+// All of it lives in the bridge's memory: a restart ends the carriage of the
+// replies and the once-only memory of request ids.
 package dmrelay
 
 import (
@@ -55,6 +61,8 @@ const (
 	MaxText = 16383
 	// MaxDescription bounds the description a carried reply names.
 	MaxDescription = 1024
+	// MaxReply bounds one carried reply's JSON in bytes, under BUS's 64 KiB.
+	MaxReply = 48 << 10
 	// PerMinute is how many DMs one agent may relay in a sliding minute.
 	PerMinute = 30
 	// PerAgent and Total bound the direct channels polled at once.
@@ -73,7 +81,6 @@ const (
 	clockSlack = time.Minute
 	logEvery   = time.Minute
 	rateWindow = time.Minute
-	seenMax    = 4096
 )
 
 // usernameRE is a Mattermost username.
@@ -105,7 +112,7 @@ type Handler struct {
 	Log         *slog.Logger
 	Bots        Bots   // nil: every request is refused (no agents' own bots)
 	BridgeBotID string // the bridge bot's user id: never a recipient
-	BotPrefix   string // the agents' own bots' username prefix: never a recipient
+	BotMarker   string // agentbots.Marker: a bot whose description starts with it is never a recipient
 	PropsPrefix string // the bus's props prefix: the only props a DM carries
 	Publisher   Publisher
 	BusPrefix   string           // "bus"
@@ -114,7 +121,7 @@ type Handler struct {
 
 	mu     sync.Mutex
 	relays map[rkey]*relay
-	done   map[string]done
+	done   map[dkey]*done
 	rates  map[string][]time.Time
 	logged map[string]time.Time
 }
@@ -124,15 +131,18 @@ type rkey struct{ agent, dm string }
 type relay struct {
 	poster           Poster
 	other, otherName string
-	description      string
-	since            int64 // ms: the first relayed post's create_at
+	since            int64 // ms: the poll reads from here on; it moves with what was carried
 	last, next       time.Time
-	seen             map[string]bool
+	seen             map[string]int64 // post id -> create_at, pruned below since
 }
 
+// dkey is a request id of one agent: another agent's equal id is another.
+type dkey struct{ agent, request string }
+
 type done struct {
-	agent, post, dm string
-	at              time.Time
+	post, dm string
+	pending  bool // reserved: the first request with this id still runs
+	at       time.Time
 }
 
 type payload struct {
@@ -184,47 +194,50 @@ func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request)
 	if err != nil {
 		return nil, err
 	}
-	if h.BotPrefix != "" && strings.HasPrefix(to, strings.ToLower(h.BotPrefix)) {
-		return nil, fmt.Errorf("@%s is the bridge's bot of an agent over NATS: DM that agent by its NATS name", to)
-	}
-	if got, ok := h.answered(agent, req.Request); ok {
-		return result(got.post, got.dm)
-	}
-	if err := h.rate(agent); err != nil {
+	d, err := h.reserve(agent, req.Request)
+	if err != nil {
 		return nil, err
+	}
+	if !d.pending {
+		return result(d.post, d.dm)
+	}
+	post, dm, err := h.relay(ctx, agent, to, body, props)
+	h.settle(dkey{agent, req.Request}, d, post, dm, err)
+	if err != nil {
+		return nil, err
+	}
+	return result(post, dm)
+}
+
+// relay posts one DM and starts or renews the poll of its channel.
+func (h *Handler) relay(ctx context.Context, agent, to, body string,
+	props map[string]any) (post, dm string, err error) {
+	if err := h.rate(agent); err != nil {
+		return "", "", err
 	}
 	var poster Poster
 	if h.Bots != nil {
 		poster = h.Bots.Own(ctx, agent)
 	}
 	if poster == nil {
-		return nil, errors.New("you have no Mattermost bot of your own: mention it in its home")
+		return "", "", errors.New("you have no Mattermost bot of your own, or it is not available now: " +
+			"mention it in its home")
 	}
-	u, err := poster.UserByName(ctx, to)
-	switch {
-	case errors.Is(err, mm.ErrNoSuchUser):
-		return nil, fmt.Errorf("no Mattermost user @%s", to)
-	case err != nil:
-		return nil, fmt.Errorf("the recipient was not read: %w", err)
-	case u.Deactivated:
-		return nil, fmt.Errorf("@%s is deactivated", to)
-	case !u.IsBot:
-		return nil, fmt.Errorf("@%s is a person: ask people with ask_human", to)
-	case h.BridgeBotID != "" && u.ID == h.BridgeBotID:
-		return nil, errors.New("the bridge bot reads no DMs")
-	}
-	k := rkey{agent, ""}
-	dm, err := poster.DirectChannel(ctx, u.ID)
+	u, err := h.recipient(ctx, poster, to)
 	if err != nil {
-		return nil, fmt.Errorf("the direct channel: %w", err)
+		return "", "", err
 	}
-	k.dm = dm
+	dm, err = poster.DirectChannel(ctx, u.ID)
+	if err != nil {
+		return "", "", fmt.Errorf("the direct channel: %w", err)
+	}
+	k := rkey{agent, dm}
 	if err := h.room(k); err != nil {
-		return nil, err
+		return "", "", err
 	}
-	post, err := poster.Create(ctx, dm, body, "", props)
+	post, err = poster.Create(ctx, dm, body, "", props)
 	if err != nil {
-		return nil, fmt.Errorf("the post: %w", err)
+		return "", "", fmt.Errorf("the post: %w", err)
 	}
 	createAt := h.now().Add(-clockSlack).UnixMilli()
 	if got, err := poster.PostByID(ctx, post); err == nil && got.CreateAt > 0 {
@@ -234,9 +247,30 @@ func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request)
 		// bridge's clock less a minute bounds the poll instead.
 		h.warn("time "+agent, "dmrelay: the DM's time was not read; polling from the bridge's clock", "error", err)
 	}
-	h.register(k, poster, u, post, createAt, req.Request)
+	h.register(k, poster, u, post, createAt)
 	h.Log.Info("dmrelay: a DM was relayed", "agent", agent, "to", to, "post", post)
-	return result(post, dm)
+	return post, dm, nil
+}
+
+// recipient reads `to` with the sender's own bot: a bot that is neither the
+// bridge bot nor one of the bridge's agent bots, and is active.
+func (h *Handler) recipient(ctx context.Context, poster Poster, to string) (mm.User, error) {
+	u, err := poster.UserByName(ctx, to)
+	switch {
+	case errors.Is(err, mm.ErrNoSuchUser):
+		return mm.User{}, fmt.Errorf("no Mattermost user @%s", to)
+	case err != nil:
+		return mm.User{}, fmt.Errorf("the recipient was not read: %w", err)
+	case u.Deactivated:
+		return mm.User{}, fmt.Errorf("@%s is deactivated", to)
+	case !u.IsBot:
+		return mm.User{}, fmt.Errorf("@%s is a person: ask people with ask_human", to)
+	case h.BridgeBotID != "" && u.ID == h.BridgeBotID:
+		return mm.User{}, errors.New("the bridge bot reads no DMs")
+	case h.BotMarker != "" && strings.HasPrefix(u.Description, h.BotMarker):
+		return mm.User{}, fmt.Errorf("@%s is the bridge's bot of an agent over NATS: DM that agent by its NATS name", to)
+	}
+	return u, nil
 }
 
 func result(post, dm string) ([]requests.Reply, error) {
@@ -259,10 +293,11 @@ func text(s string) (string, error) {
 	if strings.TrimSpace(s) == "" {
 		return "", errors.New("text is empty")
 	}
-	if utf8.RuneCountInString(s) > MaxText {
+	out := mirror.DefuseMentions(s)
+	if utf8.RuneCountInString(out) > MaxText {
 		return "", fmt.Errorf("text is longer than %d characters", MaxText)
 	}
-	return mirror.DefuseMentions(s), nil
+	return out, nil
 }
 
 // props keeps the sender's props as the mirror does: keys with the bus's
@@ -298,18 +333,46 @@ func (h *Handler) props(in map[string]any) (map[string]any, error) {
 	return out, nil
 }
 
-// answered is the answer already given to this request id of this agent.
-func (h *Handler) answered(agent, request string) (done, bool) {
+// reserve takes the agent's request id before anything is posted: a resend
+// while the first still runs is told to ask again, one after it gets the same
+// answer, and nothing is posted twice.
+func (h *Handler) reserve(agent, request string) (*done, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.now()
 	for id, d := range h.done {
-		if now.Sub(d.at) >= doneKeep {
+		if !d.pending && now.Sub(d.at) >= doneKeep {
 			delete(h.done, id)
 		}
 	}
-	d, ok := h.done[request]
-	return d, ok && d.agent == agent
+	if h.done == nil {
+		h.done = map[dkey]*done{}
+	}
+	k := dkey{agent, request}
+	if d, ok := h.done[k]; ok {
+		if d.pending {
+			return nil, errors.New("this request is still being relayed; ask again")
+		}
+		return d, nil
+	}
+	d := &done{pending: true, at: now}
+	h.done[k] = d
+	return d, nil
+}
+
+// settle keeps the answer of a relayed DM, or forgets a failed one so a resend
+// may try again.
+func (h *Handler) settle(k dkey, d *done, post, dm string, err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.done[k] != d {
+		return
+	}
+	if err != nil {
+		delete(h.done, k)
+		return
+	}
+	d.post, d.dm, d.pending, d.at = post, dm, false, h.now()
 }
 
 // rate takes one DM of the agent's minute.
@@ -358,31 +421,22 @@ func (h *Handler) room(k rkey) error {
 	return nil
 }
 
-// register starts or renews the poll of the channel and keeps the answer.
-func (h *Handler) register(k rkey, poster Poster, u mm.User, post string, createAt int64, request string) {
+// register starts or renews the poll of the channel.
+func (h *Handler) register(k rkey, poster Poster, u mm.User, post string, createAt int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.relays == nil {
 		h.relays = map[rkey]*relay{}
 	}
-	if h.done == nil {
-		h.done = map[string]done{}
-	}
 	now := h.now()
 	r := h.relays[k]
 	if r == nil {
-		r = &relay{since: createAt, seen: map[string]bool{}}
+		r = &relay{since: createAt, seen: map[string]int64{}}
 		h.relays[k] = r
 	}
 	r.poster, r.other, r.otherName = poster, u.ID, u.Username
-	r.description = bounded(u.Description, MaxDescription)
 	r.last, r.next = now, now
-	if len(r.seen) >= seenMax {
-		r.seen = map[string]bool{}
-		r.since = createAt
-	}
-	r.seen[post] = true
-	h.done[request] = done{agent: k.agent, post: post, dm: k.dm, at: now}
+	r.seen[post] = createAt
 }
 
 // expireLocked forgets the channels whose last relay is Lifetime ago.
