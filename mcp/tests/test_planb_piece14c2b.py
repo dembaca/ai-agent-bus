@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,7 @@ from fakes import WORK, HookClient
 from test_crown_nats import HOME, NAME_ME, World, claimant
 from test_nats_port import FakeNats, make
 from test_natsbus import FakeLogin
+from test_planb_gate5_replay import History
 from test_planb_piece12 import rig  # noqa: F401 — the real nats-server's fixture
 from test_planb_piece14 import _real
 
@@ -30,6 +32,7 @@ from mattermost_ai_agent_bus import (
     channel, hookapi, identity, lease, natsbus, nobot, ownpost, server, session_file, unread, watermark,
 )
 from mattermost_ai_agent_bus.model import Post
+from mattermost_ai_agent_bus.natsbus import PersonEvent, PersonMessage
 
 ALL = ",".join(str(p) for p in range(1, 14))
 HOME_ID = "h" * 26
@@ -332,6 +335,33 @@ async def test_the_unread_floor_without_a_bot_is_a_day_back(bl: BotLess) -> None
     rows = await bl.port.member_channels()
     assert [(r.channel_id, r.nats) for r in rows] == [(HOME_ID, True)]
     assert await unread.after(bl.port) == []  # type: ignore[arg-type]
+    assert bl.calls == []
+
+
+async def test_a_persons_post_before_the_first_wait_is_read_without_a_bot(bl: BotLess) -> None:
+    """#450, RT-6.2 step 1: a person's post that comes over NATS before the first wait_for_events
+    has no subscriber; the backfill must find it, so the home's row dates its Mattermost lane by
+    that post (no Mattermost read does without a bot) and the read goes to the bridge's history."""
+    mm_id, at_ms = "m" * 26, int(time.time() * 1000) - 5_000
+    raw = {"id": mm_id, "channel_id": HOME_ID, "user_id": "u" * 26, "create_at": at_ms,
+           "message": f"@{NAME_ME} look", "anchor": "dembaca", "root_id": ""}
+    bl.port._history = History([raw])  # type: ignore[method-assign]
+    assert [r.last_post_at for r in await bl.port.member_channels()] == [0]  # before: nothing dated
+    bl.fake.approvers.add("dembaca")
+    bl.port._people_ids[HOME] = HOME_ID  # the bridge's channel map, as its record gives it
+    msg = PersonMessage("post", mm_id, "dembaca", text=f"@{NAME_ME} look")
+    await bl.port._on_person(PersonEvent("home", "dembaca", 20, at_ms / 1000, msg))
+    (row,) = await bl.port.member_channels()
+    assert row.channel_id == HOME_ID and row.last_post_at == at_ms
+    got = await unread.after(bl.port)  # type: ignore[arg-type]
+    assert [(a.channel.channel_id, [p.id for p in a.posts]) for a in got] == [(HOME_ID, [mm_id])]
+    # The history read may be refused (no account record binds the owner): the inbox at the first
+    # wait_for_events gets the post the port kept, once; a first wait cancelled before its stream
+    # read it hands it back for the next.
+    bl.port.unsubscribe(bl.port.subscribe())
+    q = bl.port.subscribe()
+    assert q.get_nowait().post.id == mm_id  # type: ignore[union-attr]
+    assert q.empty() and bl.port.subscribe().empty()
     assert bl.calls == []
 
 

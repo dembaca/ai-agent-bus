@@ -15,6 +15,15 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **A session without a Mattermost bot no longer loses a person's mention that
+  came before its first `wait_for_events`.** Nothing listened yet, and the backfill
+  skipped the channel: without a bot no Mattermost read dated the lane a person's
+  posts are in. Now the newest person's post delivered over NATS dates it, and the
+  backfill reads the post; and since that read goes to the bridge's history, which
+  may refuse it, the server also keeps a person's posts and reactions that came
+  while nothing listened and hands them to the next `wait_for_events` (RT-6.2
+  step 1, #450).
+
 - **A session without a Mattermost bot no longer reads every NATS post twice.** It
   could not ask Mattermost who the bridge's bots are, so it never recognised the
   bridge's copies: `list_recent` and the task reads showed each NATS post once more

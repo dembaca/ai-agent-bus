@@ -373,7 +373,9 @@ async def test_on_an_answer_to_an_ask_the_memory_lost_still_names_the_ask(monkey
         await port._on_person(_person(502, PersonMessage("reaction", MM_COPY, "dembaca", emoji="-1", ref=78)))
         q = ev2._queue
         assert q is not None
-        assert q.get_nowait().reaction.post_id == MM_COPY
+        # first the reply that came while no inbox listened, kept for this one (#450)
+        assert q.get_nowait().post.id == "s" * 26  # type: ignore[union-attr]
+        assert q.get_nowait().reaction.post_id == MM_COPY  # type: ignore[union-attr]
     finally:
         await ev2.close()
 
