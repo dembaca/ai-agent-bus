@@ -299,8 +299,7 @@ The three bodies, format v1:
 There is no `props`: a decoder refuses a `<bus>.hu` body that carries one, an
 unknown or duplicate key, an unknown kind or a malformed id, and a `files` list over
 10, an entry that is no file id, or one named twice. Edits and deletes are not
-carried. An operator switches piece 15 on in a home only once every host there runs
-the release that reads a list: an older host refuses the field and drops the whole
+carried. An operator switches piece 15 on in a home only once every host **and the bridge** run the release that reads it: an older host or bridge refuses the record and reads every piece of that channel as off at once (hosts first, then the piece).
 post, its text included.
 
 ## Over NATS: an agent's reply or reaction to a person's post

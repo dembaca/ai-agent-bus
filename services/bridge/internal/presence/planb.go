@@ -68,8 +68,9 @@ func DecodePlanB(data []byte, channel string) ([]int, error) {
 	out := slices.Clone(r.Pieces)
 	slices.Sort(out)
 	for i, n := range out {
-		if n < 1 || n > MaxPiece || (i > 0 && out[i-1] == n) {
-			return nil, errors.New("plan B record: a piece outside 1 to 15, or twice")
+		if n < 1 || n > MaxPiece || n == 14 || (i > 0 && out[i-1] == n) {
+			// 14 is the registration sequence, no switch (#447's review).
+			return nil, errors.New("plan B record: a piece outside the switches, or twice")
 		}
 	}
 	if len(out) == 0 {

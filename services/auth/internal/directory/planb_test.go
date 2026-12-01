@@ -18,7 +18,7 @@ func TestPlanBPiecesAreOneToFifteenEachOnce(t *testing.T) {
 	if err != nil || !slices.Equal(c.PlanB, []int{1, 6, 15}) {
 		t.Fatalf("stored %v, %v", c.PlanB, err)
 	}
-	for _, bad := range [][]int{{0}, {16}, {-1}, {3, 3}, {1, 2, 16}} {
+	for _, bad := range [][]int{{0}, {14}, {16}, {-1}, {3, 3}, {1, 2, 16}} {  // 14 switches nothing (#447)
 		if _, err := s.PutChannel(ctx(t), Channel{Name: "home", PlanB: bad}, rev); !errors.Is(err, ErrBadPiece) {
 			t.Errorf("%v: %v", bad, err)
 		}

@@ -21,8 +21,12 @@ before 0.5.0 are described in the git history.
   and the NATS rights are unchanged, and the history read (plan B piece 5) still carries
   only `file_count`. Piece 15 is no part of the flip: a home holds no bot with pieces 1 to
   13 on (`nobot.ALL_PIECES`). **Hosts first, then the piece:** switch piece 15 on in a home
-  only once every host there runs the release that reads a list, since a host before it
-  refuses the field and would drop every person's post with a file, its text included.
+  only once every host **and the bridge** run the release that reads a list: a host before it
+  refuses the field and would drop every person's post with a file, its text included, and a
+  host or bridge before it that reads the plan B record refuses the whole record — **every
+  piece of that channel reads as off at once**, so a session without a bot loses its home and
+  the old bridge stops asks, replies, files and permission DMs until a record it understands
+  arrives. The release's `Needs:` line says hosts and bridge first.
 
 ## 0.106.0
 

@@ -193,6 +193,7 @@ func TestDecodePlanBIsStrict(t *testing.T) {
 	for _, bad := range []string{
 		`{"v":1,"channel":"home","pieces":[0]}`,
 		`{"v":1,"channel":"home","pieces":[16]}`,
+		`{"v":1,"channel":"home","pieces":[14]}`,  // the registration sequence, no switch (#447)
 		`{"v":1,"channel":"home","pieces":[2,2]}`,
 		`{"v":1,"channel":"home","pieces":[true]}`,
 		`{"v":1,"channel":"home","pieces":["1"]}`,
