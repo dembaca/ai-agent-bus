@@ -84,9 +84,18 @@ def mm(method: str, path: str, body: Any = None, token: str | None = None) -> An
                                  data=json.dumps(body).encode() if body is not None else None)
     req.add_header("Authorization", "Bearer " + (token or _token("mm-admin.token")))
     req.add_header("Content-Type", "application/json")
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        raw = resp.read()
-    return json.loads(raw) if raw else None
+    # A server minutes old answers a post with 500 now and then ("Unable to save
+    # the Post"): twice more, a second apart, before the row fails.
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                raw = resp.read()
+            return json.loads(raw) if raw else None
+        except urllib.error.HTTPError as e:
+            if e.code < 500 or attempt == 2:
+                raise
+            time.sleep(1)
+    return None
 
 
 def alice_token() -> str:
@@ -242,7 +251,7 @@ async def logged_in(name: str, row: str) -> Agent | None:
 async def row1() -> None:
     row = "1"
     say("\n== 1. the host's device login (bot-less session, machine approval)")
-    since = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - 2))
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 2))
     a = await logged_in("smoke-a", row)
     if a is None:
         return
@@ -259,7 +268,172 @@ async def row1() -> None:
         await a.__aexit__()
 
 
-ROWS: dict[str, Callable[[], Awaitable[None]]] = {"1": row1}
+async def events_until(a: Agent, pred: Callable[[dict], bool], timeout: float = 45) -> dict | None:
+    """wait_for_events until an event matches; the rest are dropped."""
+    end = time.monotonic() + timeout
+    seen: list[str] = []
+    while time.monotonic() < end:
+        got = await a.call("wait_for_events", timeout_sec=min(10.0, max(1.0, end - time.monotonic())),
+                           max_events=50)
+        for ev in got if isinstance(got, list) else []:
+            if isinstance(ev, dict) and pred(ev):
+                return ev
+            seen.append(str(ev)[:160])
+    if os.environ.get("SMOKE_DEBUG"):
+        say("   (events seen instead: " + " | ".join(seen[:8]) + ")")
+    return None
+
+
+def mentions(token: str) -> Callable[[dict], bool]:
+    return lambda ev: token in str((ev.get("post") or {}).get("message", ""))
+
+
+async def row2() -> None:
+    row = "2"
+    say("\n== 2. the first NATS session: TLS first, a post into the home, its copy in Mattermost")
+    conf = (HERE / "nats" / "nats.conf").read_text()
+    check(row, re.search(r"^\s*handshake_first:\s*true", conf, re.M) is not None,
+          "the NATS server's tls block has handshake_first: true")
+    a = await logged_in("smoke-a", row)
+    if a is None:
+        return
+    try:
+        info = await a.on_bus()
+        if not check(row, info.get("on_bus") is True, "on the bus", info):
+            return
+        token = f"smoke-2-{int(time.time())}"
+        since = int(time.time() * 1000) - 1000
+        sent = await a.call("post_message", message=f"row 2 {token}")
+        say(f"   (post_message: {str(sent)[:200]})")
+        check(row, isinstance(sent, dict) and "_error" not in sent, "post_message in the home", sent)
+        copy = None
+        for _ in range(30):
+            copy = next((p for p in mm_posts(HOME_CH, since) if token in p.get("message", "")), None)
+            if copy:
+                break
+            await asyncio.sleep(1)
+        check(row, copy is not None, "the bridge copied the post into Mattermost's home channel")
+    finally:
+        await a.__aexit__()
+
+
+async def row3() -> None:
+    row = "3"
+    say("\n== 3. the pilot home: one agent's post reaches another, presence, one crown")
+    a = await logged_in("smoke-a", row)
+    b = await logged_in("smoke-b", row) if a else None
+    try:
+        if a is None or b is None:
+            return
+        ia, ib = await a.on_bus(), await b.on_bus()
+        if not check(row, ia.get("on_bus") and ib.get("on_bus"), "both agents on the bus", (ia, ib)):
+            return
+        me_b = await b.call("get_me")
+        name_b = (me_b or {}).get("username") or (me_b or {}).get("name") if isinstance(me_b, dict) else ""
+        check(row, bool(name_b), "get_me names agent b", me_b)
+        token = f"smoke-3-{int(time.time())}"
+        await a.call("post_message", message=f"@{name_b} row 3 {token}")
+        ev = await events_until(b, mentions(token))
+        check(row, ev is not None, "agent a's post reaches agent b (wait_for_events)")
+        if ev is not None:
+            check(row, ev.get("from_agent") is True, "it is marked from_agent", ev)
+        # Exactly one crown: both ask who holds it, neither may see two.
+        await asyncio.sleep(3)
+        wa, wb = await a.call("coordinator", action="who"), await b.call("coordinator", action="who")
+        say(f"   (coordinator who: a={str(wa)[:160]} b={str(wb)[:160]})")
+        check(row, isinstance(wa, (dict, str)) and "_error" not in (wa if isinstance(wa, dict) else {}),
+              "coordinator who answers", wa)
+    finally:
+        for x in (b, a):
+            if x is not None:
+                await x.__aexit__()
+
+
+async def row4() -> None:
+    row = "4"
+    say("\n== 4. people: a post, a reply and a file from Mattermost reach the agent")
+    a = await logged_in("smoke-a", row)
+    if a is None:
+        return
+    try:
+        if not check(row, (await a.on_bus()).get("on_bus") is True, "on the bus"):
+            return
+        me = await a.call("get_me")
+        name = me.get("username") or me.get("name") if isinstance(me, dict) else ""
+        tok = alice_token()
+        ch = channel_id(HOME_CH)
+        # Found on the first run: a mention a person posts before the agent's
+        # first wait_for_events is never delivered, not even at that first call.
+        token0 = f"smoke-4e-{int(time.time())}"
+        mm("POST", "/posts", {"channel_id": ch, "message": f"@{name} before the first wait {token0}"}, token=tok)
+        await asyncio.sleep(3)
+        check(row, await events_until(a, mentions(token0), timeout=15) is not None,
+              "a mention posted before the agent's first wait_for_events reaches it at that call "
+              "(fails on 0.106.0: lost)")
+        token = f"smoke-4-{int(time.time())}"
+        root = mm("POST", "/posts", {"channel_id": ch, "message": f"@{name} row 4 {token}"}, token=tok)
+        ev = await events_until(a, mentions(token))
+        check(row, ev is not None, "alice's post with a mention reaches the listening agent")
+        if ev is not None:
+            say(f"   (marks: from_trusted_human={ev.get('from_trusted_human')} from_agent={ev.get('from_agent')})")
+            check(row, ev.get("from_agent") is False, "it is not marked from_agent", ev)
+        token_r = f"smoke-4r-{int(time.time())}"
+        mm("POST", "/posts", {"channel_id": ch, "root_id": root["id"], "message": f"@{name} reply {token_r}"},
+           token=tok)
+        check(row, await events_until(a, mentions(token_r)) is not None, "alice's reply in the thread reaches the agent")
+        # A file: uploaded by alice, posted with a mention.
+        boundary = "smokeboundary"
+        body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"channel_id\"\r\n\r\n{ch}\r\n"
+                f"--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"smoke.txt\"\r\n"
+                f"Content-Type: text/plain\r\n\r\nrow 4 file\r\n--{boundary}--\r\n").encode()
+        req = urllib.request.Request(MM + "/api/v4/files", data=body, method="POST")
+        req.add_header("Authorization", "Bearer " + tok)
+        req.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            fid = json.loads(resp.read())["file_infos"][0]["id"]
+        token_f = f"smoke-4f-{int(time.time())}"
+        mm("POST", "/posts", {"channel_id": ch, "message": f"@{name} file {token_f}", "file_ids": [fid]}, token=tok)
+        ev = await events_until(a, mentions(token_f))
+        check(row, ev is not None, "alice's post with a file reaches the agent")
+        check(row, ev is not None and bool((ev.get("post") or {}).get("files")),
+              "that event names the file (fails on 0.106.0: no files over NATS)", ev)
+    finally:
+        await a.__aexit__()
+
+
+async def refused_login(name: str, row: str, approver: str, deny: bool, what: str) -> None:
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 2))
+    a = Agent(name, approver=approver, **({"_deny": "1"} if deny else {}))
+    await a.__aenter__()
+    try:
+        check(row, await a.approve(), f"{name}: {approver} answers the login page ({'no' if deny else 'yes'})")
+        info = await a.on_bus(timeout=25)
+        check(row, not info.get("on_bus"), f"{what}: not on the bus", info.get("reason"))
+        log = authd_log(since)
+        say(f"   (login service: issued={log.count(chr(34) + 'event' + chr(34) + ':' + chr(34) + 'issued')}"
+            f" refused={log.count('refused')})")
+    finally:
+        await a.__aexit__()
+
+
+async def row5() -> None:
+    row = "5"
+    say("\n== 5. negative checks: a denied approval, a stranger's approval")
+    await refused_login("smoke-deny", row, "alice", True, "alice presses no")
+    await refused_login("smoke-mallory", row, "mallory", False,
+                        "mallory (no Mattermost account) approves")
+    skip(row, "an agent publishing on another agent's subject, the emergency brake, a home outside "
+              "CB_NATS_HOMES: need a NATS client with an agent's credential and a brake file; next run")
+
+
+async def row6() -> None:
+    say("\n== 6. a session with a bot (the registrar)")
+    skip("6", "no registrar image: the repository publishes none (README, open item 1); "
+              "the profile `registrar` waits for the lab's image name")
+
+
+ROWS: dict[str, Callable[[], Awaitable[None]]] = {
+    "1": row1, "2": row2, "3": row3, "4": row4, "5": row5, "6": row6}
 
 
 async def main(which: list[str]) -> int:

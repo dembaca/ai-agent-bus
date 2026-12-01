@@ -9,96 +9,124 @@ the console built from this checkout.
 The reason and the estimate are in the bus posts of 2026-11-30 (`n1:ai-agent-bus-dev:4474`)
 and issue [#439](https://github.com/dembaca/ai-agent-bus/issues/439).
 
-**State:** prepared, not yet run. The list of what a first run has to settle is
-at the end of this file; nothing here is tested against a real Docker daemon yet.
+**State:** runs. First run on 2026-12-01 against Docker Desktop on an arm64 Mac:
+`./seed.sh --up` builds and seeds the stack from nothing, `./smoke.sh` runs the
+rows; what fails or does not run, and why, is at the end of this file.
 
 ## Start
 
 ```bash
 cd dev/compose
-./seed.sh            # secrets, the static NATS keys, a local TLS pair, nats.conf, .env
-docker compose up -d --build
-docker compose ps    # wait until mattermost, keycloak and nats are healthy
+./seed.sh --up       # secrets, keys, CA, nats.conf, .env; docker compose up -d --build;
+                     # then Mattermost's accounts, Keycloak's console client, the bridge's
+                     # buckets and consumers, the directory import and plan B pieces
+./smoke.sh           # every row; ./smoke.sh 1 3 for some
 ```
 
-`seed.sh` is idempotent: an existing secret is never overwritten. `.env`,
-`secrets/` and `nats/nats.conf` are generated and gitignored.
+Needs: Docker with Compose, `openssl`, `jq`, `curl`, `python3`, Go (to build `nk`
+and `authd` once, into `secrets/.bin`), and `uv` for the MCP server's environment
+(`smoke.sh` syncs `mcp/.venv` if it is missing).
+
+`seed.sh` is idempotent: an existing secret, account, channel or token is kept, so
+`./seed.sh --stack` may run again on a running stack. `.env`, `secrets/` and
+`nats/nats.conf` are generated and gitignored. Throw the stack away with
+`docker compose down -v && rm -rf secrets nats/nats.conf` (`.env` may stay: its
+passwords are only read at the first start of an empty volume).
 
 Ports on the host: Mattermost `8065`, Keycloak `8081` (realm `bus`), NATS `4222`
-and its monitor `8222`, the login service `8090` (`CB_DEV_AUTHD_PORT`), the bridge `8095` (commands
-`8096`), the console `8747`.
+and its monitor `8222`, the login service `8090` (`DEV_AUTHD_PORT`) and its
+directory admin API `8443`, the bridge `8095`, the console `8747`.
+
+People: Mattermost's `admin` (system admin) and `alice`, passwords in `.env`;
+Keycloak's `alice` and `mallory` with the test realm's passwords
+(`mcp/tests/keycloak/realm.json`). alice is in `approvers` (approves devices,
+administers the directory) and `/ops` (operates the console).
 
 ## What the stack runs
 
 | Service | Image or build | Notes |
 | --- | --- | --- |
 | `mm-db` | `postgres:16-alpine` | Mattermost's database |
-| `mattermost` | `mattermost/mattermost-team-edition` | bot accounts and personal access tokens on |
-| `keycloak` | `quay.io/keycloak/keycloak:26.4.2` | imports `mcp/tests/keycloak/realm.json`: alice, mallory, `agent-bus`, `agent-bus-short`, group `approvers` |
-| `nats` | `nats:2.15.3-alpine` | `nats/nats.conf` renders `services/auth/nats-server.example.conf`; JetStream in the `nats-js` volume; TLS from the local CA |
-| `authd` | `services/auth/Dockerfile` | the auth callout, the directory, the STATS import |
-| `bridge` | `services/bridge/Dockerfile` | the central bridge for the home `ai-agent-bus-dev` |
-| `console` | `console/server/Dockerfile` | the operator console |
-| `registrar` | profile `registrar` | the external registrar's image; see the open list |
+| `mattermost` | `mattermost/mattermost-team-edition:12.1.1` | amd64 only (emulated on arm64); local mode for `mmctl`; bots and personal access tokens on |
+| `keycloak` | `quay.io/keycloak/keycloak:26.4.2` | imports `mcp/tests/keycloak/realm.json`; one issuer `http://127.0.0.1:8081/realms/bus` for every caller (`KC_HOSTNAME`) |
+| `nats` | `nats:2.15.3-alpine` | `nats/nats.conf` renders `services/auth/nats-server.example.conf`, plus a local operator user; JetStream in the `nats-js` volume; TLS first from the local CA |
+| `loopback` | `caddy:2.11.4-alpine` | the network namespace `authd` and `console` share: Mattermost on `localhost:8065`, Keycloak on `localhost:8081` there (`loopback.Caddyfile`), since both take plain http only on a loopback host; publishes their ports |
+| `authd` | `services/auth/Dockerfile` | the auth callout, the directory and its admin API (`8443`, TLS from the local CA) |
+| `bridge` | `services/bridge/Dockerfile` | the central bridge for the home `ai-agent-bus-dev`, its own bot `agent-bus-bridge`, the admin's token for the agents' bots |
+| `console` | `console/server/Dockerfile` | the operator console, client `agent-bus-console` |
+| `registrar` | profile `registrar` | the external registrar's image; not run (below) |
 
-The agents themselves are not containers: the smoke test starts real MCP servers
-on the host, as a session does.
+Every pulled image is pinned by tag and digest. The agents themselves are not
+containers: the smoke test starts real MCP servers on the host, as a session does.
 
-## Seeds
+## The helpers
 
-`seed.sh` writes the parts that do not need a running stack. These need it, and
-belong in `seed.sh` once the first run shows the exact calls:
-
-- a Mattermost admin token into `secrets/mm-admin.token` (`mmctl token generate`),
-  and the team `agents` with the channels `ai-agent-bus-dev`, `bgl-infra` and
-  `agents`, plus alice's account in them;
-- alice's trust anchor and the directory records the login service reads: the
-  channel directory bucket `BUS_DIRECTORY` (`authd dir` or its admin API), and the
-  plan B pieces 1–13 per channel;
-- the bridge's consumers on `BUS` and `PRESENCE` and the seen bucket — the
-  commands are in the comments of `services/auth/nats-server.example.conf`;
-- `CB_AUTH_LOBBY=agents` is set in `compose.yml`, as the crown's direction says.
+- `approve.py <link> [alice|mallory] [--deny]` answers a Keycloak device login as a
+  person of the test realm, without a browser (standard library only).
+- `dir.sh <authd dir command>` runs `authd dir` from this checkout against the
+  admin API, its login answered as alice: `./dir.sh ls`, `./dir.sh show agents`,
+  `./dir.sh planb <channel> 1,…,13`.
+- `seed.sh --stack` is the second phase alone, on a running stack.
 
 ## The smoke test
 
-`./smoke.sh` is the runbook (`docs/smoke-test.md`, "Over NATS") as rows. Each row
-is a function that reports pass or fail; the script exits non-zero if any failed.
-It drives real MCP servers (one with a bot, one without), answers the device
-approval as alice through Keycloak's API, and posts as people through Mattermost's
-API.
+`./smoke.sh` runs `smoke.py`'s rows (`docs/smoke-test.md`, "Over NATS"). Each agent
+is a real MCP server of this checkout in a home of its own under
+`secrets/run/<name>` with a clean environment (nothing of the calling session's
+settings or state), its device login answered as alice, every channel in
+`CB_NATS_HOMES`, so it runs without a Mattermost bot.
 
-## Open until it runs
+| Row | What it checks | First run |
+| --- | --- | --- |
+| 1 | the device login: the link on stderr, no device code there, on the bus, the home, no warning, no bot, the login service's `issued` | pass |
+| 2 | `handshake_first` in the server's TLS block; an agent's post in the home and the bridge's copy of it in Mattermost | pass |
+| 3 | two agents: a post from one reaches the other, marked `from_agent`; `coordinator who` answers | pass (see below) |
+| 4 | alice from Mattermost: a mention, a reply in its thread, a post with a file reach the agent | two checks fail (findings) |
+| 5 | alice presses "No", mallory (no Mattermost account) approves: neither agent gets on the bus | pass |
+| 6 | a session with a bot (the registrar) | not run |
 
-These are the places a first run has to settle — they are marked `TODO(first run)`
-where they sit:
+### Found on the first run
+
+These are the bus's, not the stack's; the rows that show them fail on purpose
+until they are fixed:
+
+- **A person's mention before the agent's first `wait_for_events` is lost.** A
+  bot-less agent on the bus that has not called `wait_for_events` yet does not get
+  a mention alice posts then, not even at its first call; once it listens, every
+  post arrives (row 4).
+- **A person's file does not reach the agent over NATS.** The bridge carries
+  `files: 1` (a count) on `bus.hu.<home>.-`, and the agent's event names no file
+  (row 4).
+- **Two answers to `coordinator who`.** Right after both start, one agent says
+  "(no coordinator)" and the other names a holder (row 3 prints both); whether
+  that is only the first seconds needs a longer row.
+
+## Open
+
+What the first run settled is in the stack above: the Mattermost tag (no tag `10`
+exists), the digests, the admin token by `mmctl`, the directory import and plan B
+pieces (`seed.sh`, `dir.sh`), the bridge's buckets and consumers (a local
+operator), TLS from a host session (Python 3.13 verifies strictly: the local
+certificates carry the key identifiers), one Keycloak issuer (`127.0.0.1`, since
+`authd dir` takes http only on a loopback IP), the console's client and group.
+Still open:
 
 1. **The registrar's image.** The repository publishes none; the lab's image or a
-   checkout must be named. The bot-less rows do not need it (profile `registrar`).
-2. **Image tags.** Mattermost Team Edition, the registrar and Keycloak are pinned
-   by tag, not digest; the first run picks the versions the stack is tested with.
-3. **The Mattermost admin token** for `authd` and the bridge: `mmctl` inside the
-   `mattermost` container, written into `secrets/` by the seed's second phase.
-4. **The directory import** (`authd dir import`) and the plan B piece records: the
-   exact keys and the import's arguments need the running login service.
-5. **The bridge's buckets and consumers.** The bridge refuses to start without the
-   KV buckets `BUS_BRIDGE` and `BUS_BRIDGE_SEEN` (`nats stream add --config
-   services/bridge/internal/store/{bucket,seen_bucket}.json`) and without its push
-   consumers on `BUS` and `PRESENCE`; the seed's second phase must make them (the
-   comments in `services/auth/nats-server.example.conf` carry the commands).
-6. **TLS reachability from inside and outside.** The services use
-   `tls://nats:4222` with `CB_AUTH_NATS_CA_FILE`; a session on the host uses
-   `tls://localhost:4222` with the same CA. Whether the MCP client and the host
-   accept the local CA without further settings is a row of the first run.
-7. **Keycloak's realm URLs.** The realm is imported with the issuer the tests use;
-   the stack's issuer is `http://keycloak:8080/realms/bus` inside the network and
-   `http://localhost:8081/realms/bus` from the host. Whether one realm can serve
-   both (the hosts check the issuer) is the first run's question; a hostname alias
-   may be needed.
-8. **The console's client** `agent-bus-console` and the group `ops` are not in the
-   test realm (`approvers` is); the import needs them, or the console runs with
-   `CB_CONSOLE_LOGIN_OFF`.
-9. **The stats channel** (`agents-stats`) and its import: off in the first run, on
-   once the console's rows are tested.
-10. **CI.** The stack runs per release branch (`testrig.yml` or its own workflow);
-    a workflow needs the image builds and a timeout that fits a cold `docker
-    compose up`.
+   checkout must be named (profile `registrar`). Row 6 waits for it.
+2. **People as trusted humans.** alice's Mattermost account is a password
+   account, so no account record proves her (RT-6.42 step 3) and her posts arrive
+   with `from_trusted_human: false`. Team Edition has no OpenID login; a row for
+   trusted humans needs an `auth_service` of `openid` with her Keycloak `sub`.
+3. **Negative checks not yet rows:** an agent publishing on another agent's
+   subject, the emergency brake (`CB_AUTH_BRAKE_FILE`), a channel outside the
+   credential's membership, a home not in `CB_NATS_HOMES`.
+4. **The bridge's slash commands** (`/agent-*`): their listener is off until a row
+   needs it; they need Mattermost's command tokens.
+5. **The stats channel import and the console's unattended metrics page**: the
+   channel is there with every piece on; the import and the scrape token are not
+   seeded.
+6. **CI.** A workflow (`testrig.yml` or its own) needs the image builds, an amd64
+   runner for Mattermost and a timeout that fits a cold `seed.sh --up`: 39 s
+   here with the images pulled and built, several minutes more for the first
+   pull and the three builds; `smoke.sh` takes about four minutes (each row's
+   agents log in anew).

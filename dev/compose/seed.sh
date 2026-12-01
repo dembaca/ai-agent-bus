@@ -22,18 +22,17 @@ mkdir -p "$SECRETS" "$(dirname "$CONF")"
 
 say() { printf '%s\n' "$*" >&2; }
 
-# --- random passwords and the registrar secret, once ------------------------
-if [ ! -f .env ]; then
-    {
-        printf 'MM_DB_PASSWORD=%s\n' "$(openssl rand -hex 16)"
-        printf 'KC_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 16)"
-        printf 'MM_REG_SECRET=%s\n' "$(openssl rand -hex 24)"
-    } > .env
-    say "wrote .env (gitignored)"
-fi
-# Added later than the first three: an older .env gets them on the next run.
-for v in MM_ADMIN_PASSWORD MM_ALICE_PASSWORD; do
-    grep -q "^$v=" .env || printf '%s=Aa1-%s\n' "$v" "$(openssl rand -hex 12)" >> .env
+# --- random passwords and the registrar secret, once each -------------------
+# A line that is there is kept; a missing one is added, so an older .env gets
+# the names added since (a database password takes effect only on an empty
+# volume: after a rename, `docker compose down -v` first).
+touch .env
+for v in DEV_MM_DB_PASSWORD KC_ADMIN_PASSWORD MM_REG_SECRET DEV_MM_ADMIN_PASSWORD DEV_MM_ALICE_PASSWORD; do
+    if ! grep -q "^$v=" .env; then
+        # Mattermost's password rules want a capital, a digit and a symbol.
+        printf '%s=Aa1-%s\n' "$v" "$(openssl rand -hex 16)" >> .env
+        say "added $v to .env (gitignored)"
+    fi
 done
 # shellcheck disable=SC1091
 . ./.env
@@ -70,8 +69,8 @@ CALL_OUT=$(key user "$SECRETS/callout-user.seed")
 ISSUER=$(key account "$SECRETS/issuer.seed")
 XKEY=$(key curve "$SECRETS/xkey.seed")
 JS_USER=$(key user "$SECRETS/js-user.seed")
-BRIDGE_USER=$(key user "$SECRETS/bridge-user.seed")
-CONSOLE_METRICS=$(key user "$SECRETS/console-metrics.seed")
+bridge_user_key=$(key user "$SECRETS/bridge-user.seed")
+console_metrics_key=$(key user "$SECRETS/console-metrics.seed")
 # The local stack's operator: a user of the tenant account without limits, for
 # the nats CLI's buckets and consumers below. A deployment has its own; the
 # repository's example names none, so the rendering below adds it.
@@ -121,8 +120,8 @@ sed -e "s|<SERVICE_USER_PUBLIC_NKEY>|$CALL_OUT|g" \
     -e "s|<JS_USER_PUBLIC_NKEY>|$JS_USER|g" \
     -e "s|<ISSUER_ACCOUNT_PUBLIC_KEY>|$ISSUER|g" \
     -e "s|<XKEY_PUBLIC_KEY>|$XKEY|g" \
-    -e "s|<BRIDGE_USER_PUBLIC_NKEY>|$BRIDGE_USER|g" \
-    -e "s|<CONSOLE_METRICS_PUBLIC_NKEY>|$CONSOLE_METRICS|g" \
+    -e "s|<BRIDGE_USER_PUBLIC_NKEY>|$bridge_user_key|g" \
+    -e "s|<CONSOLE_METRICS_PUBLIC_NKEY>|$console_metrics_key|g" \
     -e "s|<PATH_TO_SERVER_CERT>|/run/secrets/server.pem|g" \
     -e "s|<PATH_TO_SERVER_KEY>|/run/secrets/server-key.pem|g" \
     -e "s|<JETSTREAM_STORE_DIR>|/data/jetstream|g" \
@@ -148,9 +147,9 @@ say "wrote $CONF (gitignored, keys rendered in)"
 # account, team or channel that exists is kept, a token file that exists too.
 TEAM=agents
 CHANNELS=("$HOME_CHANNEL" bgl-infra agents agents-stats)
-BRIDGE_BOT=agent-bus-bridge
+bridge_bot=agent-bus-bridge
 
-MM_URL=http://localhost:${MM_HOST_PORT:-8065}
+mm_url=http://localhost:${DEV_MM_PORT:-8065}
 
 mm() { docker compose exec -T mattermost mmctl --local "$@"; }
 quiet() { "$@" >/dev/null 2>&1 || true; }
@@ -158,7 +157,7 @@ quiet() { "$@" >/dev/null 2>&1 || true; }
 # here: mmctl refuses `bot create` in local mode.
 api() {
     curl -fsS -X "$1" -H "Authorization: Bearer $(cat "$SECRETS/mm-admin.token")" \
-        -H 'Content-Type: application/json' ${3:+--data "$3"} "$MM_URL/api/v4$2"
+        -H 'Content-Type: application/json' ${3:+--data "$3"} "$mm_url/api/v4$2"
 }
 
 # keep <file> <command…>: the command's output (a token) into the file, unless
@@ -178,7 +177,7 @@ natsops() {
     docker run --rm -i --network "${COMPOSE_PROJECT_NAME:-ai-agent-bus-dev}_default" \
         -v "$PWD/$SECRETS:/run/secrets:ro" \
         -v "$PWD/../../services/bridge/internal/store:/store:ro" \
-        natsio/nats-box:0.20.2 nats --server tls://nats:4222 --tlsca /run/secrets/ca.pem \
+        natsio/nats-box:0.20.2@sha256:5162fca0f56ebe6f78e612e1ded143ce978e088393476033020e6251358dba6f nats --server tls://nats:4222 --tlsca /run/secrets/ca.pem \
         --tlsfirst --nkey /run/secrets/ops-user.seed "$@"
 }
 
@@ -259,7 +258,7 @@ seed_nats() {
 # has had it.
 seed_directory() {
     for _ in $(seq 60); do
-        curl -sk -o /dev/null "https://localhost:${CB_DEV_ADMIN_PORT:-8443}/" && break
+        curl -sk -o /dev/null "https://localhost:${DEV_ADMIN_PORT:-8443}/" && break
         sleep 2
     done
     if [ "$(./dir.sh ls --json 2>/dev/null | jq 'length')" = 0 ]; then
@@ -282,21 +281,21 @@ seed_stack() {
     mm system status >/dev/null 2>&1 || { say "Mattermost did not come up"; return 1; }
 
     quiet mm user create --email admin@example.test --username admin \
-        --password "$MM_ADMIN_PASSWORD" --system-admin
+        --password "$DEV_MM_ADMIN_PASSWORD" --system-admin
     quiet mm user create --email alice@example.test --username alice \
-        --password "$MM_ALICE_PASSWORD"
+        --password "$DEV_MM_ALICE_PASSWORD"
     quiet mm team create --name "$TEAM" --display-name Agents
     keep "$SECRETS/mm-admin.token" mm token generate admin "local stack" --json
-    quiet api POST /bots "{\"username\":\"$BRIDGE_BOT\",\"display_name\":\"agent bus bridge\"}"
+    quiet api POST /bots "{\"username\":\"$bridge_bot\",\"display_name\":\"agent bus bridge\"}"
     local bot_id
-    bot_id=$(api GET "/users/username/$BRIDGE_BOT" | jq -r .id)
-    quiet mm team users add "$TEAM" admin alice "$BRIDGE_BOT"
+    bot_id=$(api GET "/users/username/$bridge_bot" | jq -r .id)
+    quiet mm team users add "$TEAM" admin alice "$bridge_bot"
     for c in "${CHANNELS[@]}"; do
         quiet mm channel create --team "$TEAM" --name "$c" --display-name "$c"
-        quiet mm channel users add "$TEAM:$c" admin alice "$BRIDGE_BOT"
+        quiet mm channel users add "$TEAM:$c" admin alice "$bridge_bot"
     done
     keep "$SECRETS/bridge-mm.token" api POST "/users/$bot_id/tokens" '{"description":"local stack"}'
-    say "Mattermost: team $TEAM, channels ${CHANNELS[*]}, admin, alice, $BRIDGE_BOT; tokens in $SECRETS/"
+    say "Mattermost: team $TEAM, channels ${CHANNELS[*]}, admin, alice, $bridge_bot; tokens in $SECRETS/"
     seed_keycloak
     # The services read the tokens at start: the login service first, since it
     # makes the streams the bridge's consumers sit on.

@@ -9,20 +9,20 @@
 #
 #   ./seed.sh && docker compose up -d --build
 #
-# The images are pinned where the repository pins them and marked TODO where a tag
-# needs settling on the first run (see README.md, "Open until it runs").
+# Every pulled image is pinned by tag and digest (the first run's versions);
+# the bus's own three are built from this checkout.
 
 name: ai-agent-bus-dev
 
 services:
   # --- Mattermost -----------------------------------------------------------
   mm-db:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
     restart: unless-stopped
     environment:
       POSTGRES_DB: mattermost
       POSTGRES_USER: mmuser
-      POSTGRES_PASSWORD: ${MM_DB_PASSWORD:?run ./seed.sh first}
+      POSTGRES_PASSWORD: ${DEV_MM_DB_PASSWORD:?run ./seed.sh first}
     volumes:
       - mm-db:/var/lib/postgresql/data
     healthcheck:
@@ -32,8 +32,8 @@ services:
       retries: 30
 
   mattermost:
-    # TODO(first run): pin the Team Edition tag the stack is tested with.
-    image: mattermost/mattermost-team-edition:12.1.1
+    # The tag the stack is tested with, pinned by digest (amd64 only, see below).
+    image: mattermost/mattermost-team-edition:12.1.1@sha256:f27a03a3a2ef808fb9c82b95ee22a4b9fc6466b423812202f6831307e6336434
     # Team Edition ships amd64 only: on an arm64 Mac Docker Desktop emulates it.
     platform: linux/amd64
     restart: unless-stopped
@@ -42,7 +42,7 @@ services:
         condition: service_healthy
     environment:
       MM_SQLSETTINGS_DRIVERNAME: postgres
-      MM_SQLSETTINGS_DATASOURCE: "postgres://mmuser:${MM_DB_PASSWORD}@mm-db:5432/mattermost?sslmode=disable&connect_timeout=10"
+      MM_SQLSETTINGS_DATASOURCE: "postgres://mmuser:${DEV_MM_DB_PASSWORD}@mm-db:5432/mattermost?sslmode=disable&connect_timeout=10"
       MM_SERVICESETTINGS_SITEURL: "${CB_MM_CHAT_URL:-http://localhost:8065}"
       # mmctl inside the container, and the seeding's admin token (README).
       MM_SERVICESETTINGS_ENABLELOCALMODE: "true"
@@ -65,7 +65,7 @@ services:
 
   # --- Keycloak, with the test realm ---------------------------------------
   keycloak:
-    image: quay.io/keycloak/keycloak:26.4.2
+    image: quay.io/keycloak/keycloak:26.4.2@sha256:3617b09bb4b7510a8d8d9b9fc5707399e2d70688dbcc2f8fb013a144829be1b9
     restart: unless-stopped
     command: ["start-dev", "--import-realm"]
     environment:
@@ -86,7 +86,7 @@ services:
 
   # --- NATS, with the auth callout and JetStream ----------------------------
   nats:
-    image: nats:2.15.3-alpine
+    image: nats:2.15.3-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a
     restart: unless-stopped
     command: ["-c", "/etc/nats/nats.conf"]
     volumes:
@@ -105,14 +105,14 @@ services:
   # localhost:8065 and Keycloak on 127.0.0.1:8081 for them (loopback.Caddyfile).
   # Their host ports are published here, since they have no network of their own.
   loopback:
-    image: caddy:2-alpine
+    image: caddy:2.11.4-alpine@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648
     restart: unless-stopped
     command: ["caddy", "run", "--adapter", "caddyfile", "--config", "/etc/caddy/Caddyfile"]
     volumes:
       - ./loopback.Caddyfile:/etc/caddy/Caddyfile:ro
     ports:
       # 8080 on the host is often taken (a local nginx, another dev server).
-      - "${CB_DEV_AUTHD_PORT:-8090}:8080"   # authd
+      - "${DEV_AUTHD_PORT:-8090}:8080"   # authd
       - "8443:8443"                         # authd's admin API (authd dir)
       - "8747:8747"                         # console
 
