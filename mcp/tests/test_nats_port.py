@@ -144,6 +144,9 @@ class FakeNats:
     def recorded_bot(self, username: str) -> str:
         return ""  # no bridge bot records here (natsbus.NatsBus.recorded_bot)
 
+    def recorded_agent(self, bot_id: str) -> Any:
+        return None  # no bridge bot records here (natsbus.NatsBus.recorded_agent)
+
     def anchor_of_account(self, account: str) -> str:
         return self.accounts.get(account, "-")
 
