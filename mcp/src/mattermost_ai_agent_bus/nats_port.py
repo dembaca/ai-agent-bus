@@ -250,6 +250,7 @@ class BusLike(Protocol):
     def anchor_of(self, agent: str) -> str: ...
 
     def attestation_of(self, agent: str) -> Attestation | None: ...
+    def attestation_covering(self, agent: str, at: float) -> Attestation | None: ...
     def records_on(self) -> bool: ...
 
     def presence_of(self, agent: str) -> str: ...
@@ -611,7 +612,9 @@ class NatsPort:
         self._names: AbstractSet[str] | None = None  # this session's trusted humans, read by prime (RT-6.38)
         self._notice_recent: dict[tuple[str, str, str], float] = {}  # (kind, id, verdict) -> monotonic
         self._ambiguous: set[str] = set()  # link tags that fit more than one fresh name (RT-6.37)
-        self._no_bot: dict[str, float] = {}  # bot id -> monotonic: a presence's bot Mattermost lacks (bot_rows)
+        self._no_bot: dict[str, float] = {}
+        # Bots a session without one could not link, logged once each (#438).
+        self._nobot_link_logged: set[str] = set()  # bot id -> monotonic: a presence's bot Mattermost lacks (bot_rows)
         self._own_missing = False  # plan B piece 4: the missing own attestation was logged
         self._crown_unread = ""  # who lacks a usable record while the crown is unknown, logged (#397)
         self._crown_why = ""  # why the last crown_view was unknown for the records, '' otherwise (#397)
@@ -3710,10 +3713,12 @@ class NatsPort:
         rest -= known
         return (known & set(bots)) | (await self.inner.agents(rest) if rest else set()) | nats
 
-    async def agent_owner(self, user_id: str) -> str | None:
+    async def agent_owner(self, user_id: str, *, at: float | None = None) -> str | None:
         # A NATS sender's owner is the one its presence proves (RT-6.37), else "" (an
         # owner that is none), which is foreign for the peer split (owners.read); not
         # None, which is "not readable" (also foreign, ADR-016, but logged as an outage).
+        # `at` (server time) judges a post read back by the record that covered its time
+        # (#438); no approval path passes it, and without it the live rule holds.
         if is_person(user_id):
             return ""  # a person, no agent (RT-6.42)
         if not is_nats_user(user_id):
@@ -3721,9 +3726,9 @@ class NatsPort:
             if known:
                 # plan B piece 2: no Mattermost read; the bridge's bot of a NATS name is judged
                 # as the name is, a person's account has no owner (RT-6.37 step 6)
-                return await self.agent_owner(bots[user_id][0]) if user_id in bots else ""
+                return (await self.agent_owner(bots[user_id][0], at=at)) if user_id in bots else ""
         if self._piece4():
-            return await self._owner4(user_id)
+            return await self._owner4(user_id, at=at)
         if not is_nats_user(user_id):
             return await self.inner.agent_owner(user_id)
         if self._bus is None or self._fatal is not None:
@@ -3736,13 +3741,14 @@ class NatsPort:
             return ""
         return self._bus.owner_of(user_id)
 
-    def _circle(self, agent: str) -> AttestedCircle | None:
-        """The agent's circle by anchors: its fresh attestation, when the owner anchor in it is
-        the one its presence subject pins; None otherwise (no usable attestation)."""
+    def _circle(self, agent: str, *, at: float | None = None) -> AttestedCircle | None:
+        """The agent's circle by anchors: its attestation, when the owner anchor in it is the
+        one its presence subject pins; None otherwise (no usable attestation). With `at`, the
+        record that covered that time (a post read from history, #438); without, the fresh one."""
         bus = self._bus if self._fatal is None else None
         if bus is None:
             return None
-        att = bus.attestation_of(agent)
+        att = bus.attestation_covering(agent, at) if at is not None else bus.attestation_of(agent)
         anchor = bus.anchor_of(agent)
         if att is None or not anchor or att.owner_anchor != anchor:
             return None
@@ -3760,10 +3766,10 @@ class NatsPort:
         att = bus.attestation_of(bus.name) if bus is not None else None
         return frozenset(a for a, _ in att.trusted) if att is not None else None
 
-    async def attested_circle(self, user_id: str) -> AttestedCircle | None:
+    async def attested_circle(self, user_id: str, *, at: float | None = None) -> AttestedCircle | None:
         if self._piece4():
-            return await self._circle4(user_id)
-        return self._circle(user_id) if is_nats_user(user_id) else None
+            return await self._circle4(user_id, at=at)
+        return self._circle(user_id, at=at) if is_nats_user(user_id) else None
 
     async def own_anchors(self) -> frozenset[str] | None:
         return self._own_anchors()
@@ -3929,28 +3935,28 @@ class NatsPort:
         if anchor:
             self._judge(key, anchor, self._account_approves(uid))
 
-    async def _owner4(self, user_id: str) -> str | None:
+    async def _owner4(self, user_id: str, *, at: float | None = None) -> str | None:
         """Piece 4: an agent's owner from the login service alone, never a bot's description
         (RT-6.24) nor a bare presence subject: the owner's name in the circle _circle4 finds.
         '' (no owner: foreign) without one; None (not readable: in doubt the owner split stays
         on, owners.mine) only for this session's own bot, so that a missing own attestation
-        never turns the split off."""
-        circle = await self._circle4(user_id)
+        never turns the split off. With `at`, the record that covered the post's time (#438)."""
+        circle = await self._circle4(user_id, at=at)
         if circle is not None:
             return circle.owner_name or circle.owner_anchor
         me = identity.key_now(self)
         return None if me and user_id == me else ""  # an unknown own key ('') is nobody's own
 
-    async def _circle4(self, user_id: str) -> AttestedCircle | None:
+    async def _circle4(self, user_id: str, *, at: float | None = None) -> AttestedCircle | None:
         """Piece 4: the circle of the agent behind `user_id` from the login service's
         attestation (RT-6.41): a NATS sender's own; a Mattermost bot's that of the NATS name
         linked to it (_linked_name); a person's none."""
         if is_person(user_id):
             return None
         if is_nats_user(user_id):
-            return self._circle(user_id)
+            return self._circle(user_id, at=at)
         name = await self._linked_name(user_id)
-        return self._circle(name) if name else None
+        return self._circle(name, at=at) if name else None
 
     async def _linked_name(self, user_id: str) -> str:
         """Piece 4: the fresh NATS name linked to the Mattermost bot `user_id`, '' for none.
@@ -3969,6 +3975,15 @@ class NatsPort:
         bots, known = self._known2({user_id})
         if known:
             return bots[user_id][0] if user_id in bots else ""
+        if identity.bot_less(self):
+            # No token, so no Mattermost status to read: a session without a bot links a bot
+            # only by the bridge's fresh record (#438). An absent or stale record is no link,
+            # logged once per bot, never a guess - and never the presence's `bot` field alone.
+            if user_id not in self._nobot_link_logged:
+                self._nobot_link_logged.add(user_id)
+                log.info("nats: no fresh bot record names this bot; a session without a bot "
+                         "cannot read its status (%s): no link", user_id)
+            return ""
         if not any(bus.bot_of(n) == user_id and bus.presence_of(n) != "offline"
                    for n in bus.presence_snapshot()):
             return ""

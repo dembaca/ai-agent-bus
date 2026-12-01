@@ -931,8 +931,11 @@ async def _overview(client: ChatPort, action: str) -> dict[str, Any]:
                 row["roster"] = tasks.roster(agents, posts, names, await _owners_of(client, agents),
                                            await _usage_of(client, agents))
             else:
-                # A foreign agent's ✅ keeps an ask open (RT-6.11, ADR-001).
-                foreign = (await owners.foreign(client, tasks.ask_closers(posts))) if await gate.active(client) else {}
+                # A foreign agent's ✅ keeps an ask open (RT-6.11, ADR-001). A post read
+                # back is judged by the record that covered its time (#438).
+                foreign = (await owners.foreign(client, tasks.ask_closers(posts),
+                                                at={p.user_id: p.create_at / 1000 for p in posts})
+                           if await gate.active(client) else {})
                 row["tasks"] = await _tasks(client, posts, names, {crown} - {""},
                                             home=ch["role"] == "home")
                 row["asks"] = tasks.open_asks(posts, names, trusted, set(foreign), await client.unapproved(posts))
@@ -2758,8 +2761,11 @@ async def coordinator(action: str = "who", scope: str = "home") -> str:
             except Exception as exc:  # noqa: BLE001
                 log.info("asks without the trusted humans: %s", exc)
                 trusted = {}
-            # A foreign agent's ✅ keeps an ask open (RT-6.11, ADR-001).
-            foreign = (await owners.foreign(client, tasks.ask_closers(posts))) if await gate.active(client) else {}
+            # A foreign agent's ✅ keeps an ask open (RT-6.11, ADR-001), judged by the record
+            # that covered each post's time (#438).
+            foreign = (await owners.foreign(client, tasks.ask_closers(posts),
+                                            at={p.user_id: p.create_at / 1000 for p in posts})
+                       if await gate.active(client) else {})
             return _out("coordinator", {
                 "tasks": await _tasks(client, posts, names),
                 "asks": tasks.open_asks(posts, names, trusted, set(foreign), await client.unapproved(posts))

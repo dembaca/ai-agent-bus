@@ -38,6 +38,7 @@ import re
 import ssl
 import time
 from urllib.parse import urlsplit
+from collections import deque
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from typing import AbstractSet, Any, Protocol
@@ -1152,6 +1153,12 @@ def decode_channel_record_full(data: bytes, agent: str) -> tuple[dict[str, str],
 
 _BOT_RECORD_KEYS = {"v", "agent", "bot", "username", "owner_account", "iat", "exp"}
 BOT_RECORD_MAX_SEC = 180.0  # a bot record counts at most this long after it was published
+# How many attestations of one agent the session keeps, and how far back, so a post read from
+# history can be judged by the record that covered its time (#438): a credential lives 15
+# minutes, and 8 records cover every renewal of a two-hour conversation.
+ATTEST_KEEP = 8
+ATTEST_KEEP_SEC = 2 * 60 * 60
+ATTEST_LEEWAY_SEC = 60.0  # clock skew allowed at a record's edges
 
 
 @dataclass(frozen=True)
@@ -1706,7 +1713,7 @@ class NatsBus:
         # agent -> the card its newest presence states (the roster's usage and version)
         self._cards: dict[str, PresenceCard] = {}
         # agent -> (stream sequence, server time, record): the newest attestation of the login service
-        self._attest: dict[str, tuple[int, float, Attestation]] = {}
+        self._attest: dict[str, deque[tuple[int, float, Attestation]]] = {}
         # A valid attestation was seen in this process: the login service writes them, and
         # from then on no NATS sender is judged by name again until a restart (ADR-016).
         self._records_on = False
@@ -2532,10 +2539,26 @@ class NatsBus:
     def attestation_of(self, agent: str) -> Attestation | None:
         """The login service's newest attestation of the agent, None when there is none or it
         has expired by the server's clock (never this host's)."""
-        seen = self._attest.get(agent)
-        if seen is None or seen[2].exp <= self._server_now:
+        kept = self._attest.get(agent)
+        if not kept:
+            return None
+        seen = kept[-1]
+        if seen[2].exp <= self._server_now:
             return None
         return seen[2]
+
+    def attestation_covering(self, agent: str, at: float) -> Attestation | None:
+        """The attestation that covered `at` (server time, epoch s): the newest record written
+        at or before it whose `exp` still reached it, with ATTEST_LEEWAY_SEC at both edges for
+        clock skew. None when no record the session kept covers the time - the caller then
+        counts the sender as "owner not known now", never as a peer (#438)."""
+        kept = self._attest.get(agent)
+        if not kept:
+            return None
+        for _seq, written, att in reversed(kept):
+            if written - ATTEST_LEEWAY_SEC <= at <= att.exp + ATTEST_LEEWAY_SEC:
+                return att
+        return None
 
     def home_of(self, agent: str) -> str | None:
         """The home the agent's attestation states (RT-6.41, #255): a channel token, '' when the
@@ -2747,7 +2770,7 @@ class NatsBus:
         for agent, (_, t, _b) in list(self._bot_records.items()):
             if t < cut:
                 del self._bot_records[agent]
-        for agent, (_, t, _a) in list(self._attest.items()):
+        for agent, (_, t, _a) in [(a, k[-1]) for a, k in list(self._attest.items()) if k]:
             if t < cut:
                 del self._attest[agent]
         for account, (_, t, _r) in list(self._accounts.items()):
@@ -3117,9 +3140,14 @@ class NatsBus:
                     self._bot_records[t[2]] = (ack.stream_seq, ack.time, brec)
             elif len(t) == 4 and t[0] == p and t[1] == "attest" and t[3] == "v1" and self.agent_ok(t[2]):
                 att = decode_attestation(msg.data, t[2])
-                seq0, at0, _old = self._attest.get(t[2], (0, 0.0, att))
-                if (ack.time, ack.stream_seq) > (at0, seq0):
-                    self._attest[t[2]] = (ack.stream_seq, ack.time, att)
+                kept = self._attest.setdefault(t[2], deque())
+                if not kept or (ack.time, ack.stream_seq) > (kept[-1][1], kept[-1][0]):
+                    kept.append((ack.stream_seq, ack.time, att))
+                    # bounded by count and age: a post older than this is nobody's peer now
+                    while len(kept) > ATTEST_KEEP:
+                        kept.popleft()
+                    while kept and kept[0][1] < ack.time - ATTEST_KEEP_SEC:
+                        kept.popleft()
                 self._records_on = True
             else:
                 log.warning("nats bus: dropped a presence message with an unexpected subject")

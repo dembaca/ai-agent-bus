@@ -650,7 +650,7 @@ class MattermostAdapter:
             texts.append(text)
         return "; ".join(texts)
 
-    async def agent_owner(self, user_id: str) -> str | None:
+    async def agent_owner(self, user_id: str, *, at: float | None = None) -> str | None:
         """Whose agent the bot is (ADR-003, WP3; owners.decide): its native
         owner from `/api/v4/bots/<id>` (`owner_id`), readable only with
         `read_others_bots` (arc42 §7.3), else `for @…` from its description.
@@ -725,7 +725,7 @@ class MattermostAdapter:
         if isinstance(user.get("username"), str):
             self._accounts[user_id] = _account_of(user)
 
-    async def attested_circle(self, user_id: str) -> AttestedCircle | None:
+    async def attested_circle(self, user_id: str, *, at: float | None = None) -> AttestedCircle | None:
         return None
 
     async def own_anchors(self) -> frozenset[str] | None:

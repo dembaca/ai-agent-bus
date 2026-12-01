@@ -234,14 +234,14 @@ class FakeChat:
     async def bot_description(self, user_id: str) -> str | None:
         return self.descriptions.get(user_id)
 
-    async def agent_owner(self, user_id: str) -> str | None:
+    async def agent_owner(self, user_id: str, *, at: float | None = None) -> str | None:
         """The adapter's rule (owners.decide) on `native_owners`, `descriptions`
         and a valid attestation in `attestations` (RT-6.24)."""
         claim = await owners.attested(cast("ChatPort", self), user_id)
         return owners.decide(self.native_owners.get(user_id), self.descriptions.get(user_id),
                              user_id, claim)
 
-    async def attested_circle(self, user_id: str) -> AttestedCircle | None:
+    async def attested_circle(self, user_id: str, *, at: float | None = None) -> AttestedCircle | None:
         return None
 
     async def own_anchors(self) -> frozenset[str] | None:

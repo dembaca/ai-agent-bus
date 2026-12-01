@@ -3,6 +3,20 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+### Fixed
+
+- **Owners of posts read back, and a bot's link without Mattermost (#438).** A post read from
+  history (a task row, a person's or an agent's post) is judged by the attestation that **covered
+  its time** (`create_at`), not by today's record: the session keeps a short history (8 records per
+  agent, two hours, 60 s leeway), so an agent that was a peer when it posted stays one after its
+  credential expired, and a time no record covers reads `owner: "unknown"` (the 0.106.1 label) - never
+  a peer. No approval path takes a post's time; a live post keeps the fail-closed rule (RT-6.41 step
+  4). A session without a Mattermost bot now links an agent's own bot by the bridge's fresh bot
+  record alone (the same owner test), where it read the bot's status and failed without a token; no
+  fresh record means no link, logged once.
+
 ## 0.106.0
 
 Needs: every channel on nats with every piece on, bridge and login service on this release, new names set.

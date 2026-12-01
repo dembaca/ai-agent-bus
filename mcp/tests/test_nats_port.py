@@ -57,6 +57,8 @@ class FakeNats:
         self.owners: dict[str, str] = {}  # what presence subjects named (natsbus.owner_of_token)
         self.presence: dict[str, str] = {}  # agent -> online | away (fresh), else offline
         self.attestations: dict[str, Attestation] = {}  # agent -> the login service's record
+        # agent -> [(written at, record)]: what attestation_covering judges a post's time by (#438)
+        self.attestation_written: dict[str, list[tuple[float, Attestation]]] = {}
         self.bots: dict[str, str] = {}  # agent -> the bot its presence names
         self.homes: dict[str, str] = {}  # agent -> the home its record states (RT-6.41, #255)
         self.synced = True
@@ -125,6 +127,14 @@ class FakeNats:
     def attestation_of(self, agent: str) -> Attestation | None:
         att = self.attestations.get(agent)
         return att if att is not None and att.exp > self.server_now else None
+
+    def attestation_covering(self, agent: str, at: float) -> Attestation | None:
+        """As NatsBus.attestation_covering (#438): the record that covered `at`, the tests'
+        writes times in `attestation_written` (agent -> list of (written, attestation))."""
+        for written, att in reversed(self.attestation_written.get(agent, [])):
+            if written - 60 <= at <= att.exp + 60:
+                return att
+        return None
 
     def records_on(self) -> bool:
         """As NatsBus.records_on: once any record was seen, never off again (expired or not)."""

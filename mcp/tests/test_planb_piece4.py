@@ -26,7 +26,7 @@ from mattermost_ai_agent_bus import lease, mandate, owners, planb, server
 from mattermost_ai_agent_bus.events import PostEvent, ReactionEvent
 from mattermost_ai_agent_bus.model import ChannelUser, Post, Reaction
 from mattermost_ai_agent_bus.nats_port import NatsPort, person_id
-from mattermost_ai_agent_bus.natsbus import UNBOUND, Attestation, NatsSettings
+from mattermost_ai_agent_bus.natsbus import UNBOUND, Attestation, BotRecord, NatsSettings
 
 HUMAN = "h" * 26      # alice's Mattermost account, bound to the anchor u1
 VISITOR = "v" * 26    # a person bound to u9, whom this session does not trust
@@ -632,3 +632,75 @@ async def test_against_a_real_server_the_switch_and_the_records_decide(
         assert await port.may_approve(HUMAN) is True and await port.may_approve(VISITOR) is False
     finally:
         await port.stop()
+
+
+async def test_a_read_back_post_is_judged_by_the_record_that_covered_its_time(
+        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#438: a post read from history is judged by the attestation that covered its time, so an
+    agent that was a peer when it posted stays one after its credential expired; a time no
+    record covers is "owner not known now" (''), never a peer. A live read keeps the fresh rule."""
+    port, inner, fake = _world()
+    _no_mattermost_trust(monkeypatch, inner)
+    first = Attestation("u1", "alice", ALICE, False, 1_600.0)
+    second = Attestation("u1", "alice", ALICE, False, 2_600.0)
+    _attest(fake, NAME_A, ("u1", "alice"), ALICE)  # the presence subject's anchor
+    fake.owners[NAME_A] = "u1"  # the presence subject proves the anchor
+    fake.attestations[NAME_A] = second
+    fake.attestation_written[NAME_A] = [(1_000.0, first), (2_000.0, second)]
+    fake.server_now = 2_100.0
+    assert await port.agent_owner(NAME_A) == "alice"                 # live, fresh
+    assert await port.agent_owner(NAME_A, at=1_500.0) == "alice"     # the first record covered it
+    assert await port.agent_owner(NAME_A, at=2_500.0) == "alice"     # the second one
+    assert await port.agent_owner(NAME_A, at=900.0) == ""            # before every record
+    # the live record is gone: the live rule fails closed, the history rule still judges
+    fake.attestations[NAME_A] = Attestation("u1", "alice", ALICE, False, 2_000.0)
+    fake.server_now = 2_100.0
+    assert await port.agent_owner(NAME_A) == ""
+    assert await port.agent_owner(NAME_A, at=1_500.0) == "alice"
+
+
+def test_no_approval_path_passes_a_posts_time() -> None:
+    """#438: `at` is the history read's, never an approval's - pinned over the sources, so a
+    later call cannot quietly judge an approval by a past record (RT-6.41 step 4)."""
+    import ast
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "src" / "mattermost_ai_agent_bus"
+    allowed = {"server.py": 2}  # the two coordinator task reads: read-back posts
+    found: dict[str, int] = {}
+    for path in sorted(root.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            fn = node.func
+            if not isinstance(fn, ast.Attribute) or fn.attr not in ("read", "known", "foreign"):
+                continue
+            if not (isinstance(fn.value, ast.Name) and fn.value.id in ("owners", "owner_mod")):
+                continue
+            if any(k.arg == "at" for k in node.keywords):
+                found[path.name] = found.get(path.name, 0) + 1
+    assert found == allowed, f"owners.* with at= outside the history reads: {found}"
+
+
+async def test_a_bot_less_session_links_a_bot_by_its_record_alone(
+        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#438: a session without a bot cannot read a bot's Mattermost status, so a bot is linked
+    by the bridge's fresh record alone - no Mattermost call. Without a record there is no link
+    (never the presence's `bot` field alone), and that is logged once."""
+    port, inner, fake = _world()
+    _no_mattermost_trust(monkeypatch, inner)
+    monkeypatch.setattr(inner, "usernames", _boom("usernames"))
+    monkeypatch.setattr(inner, "bots_named", _boom("bots_named"))
+    monkeypatch.setattr("mattermost_ai_agent_bus.identity.bot_less", lambda client: True)
+    _attest(fake, NAME_A, ("u1", "alice"), ALICE)
+    record = BotRecord(agent=NAME_A, bot=PEERBOT, username="nats-" + NAME_A,
+                       owner_account=HUMAN, exp=fake.server_now + 60)
+    monkeypatch.setattr(port, "_known2",
+                        lambda ids: ({PEERBOT: (NAME_A, record)}, {PEERBOT}) if PEERBOT in ids else ({}, set()))
+    assert await port.agent_owner(PEERBOT) == "alice"
+    assert await port.attested_circle(PEERBOT) is not None
+    # no fresh record: no link, decided without any Mattermost call
+    monkeypatch.setattr(port, "_known2", lambda ids: ({}, set()))
+    assert await port.agent_owner(PEERBOT) == ""
+    assert await port.attested_circle(PEERBOT) is None

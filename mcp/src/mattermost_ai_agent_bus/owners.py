@@ -36,7 +36,7 @@ description, logged once per agent; without pinned keys nothing changes.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Set as AbstractSet
+from collections.abc import Iterable, Mapping, Set as AbstractSet
 from dataclasses import dataclass
 from time import monotonic
 from typing import TYPE_CHECKING
@@ -218,15 +218,17 @@ async def attested(client: ChatPort, user_id: str) -> attest.Claim | None:
     return claim
 
 
-async def read(client: ChatPort, user_id: str) -> Owner | None:
+async def read(client: ChatPort, user_id: str, *, at: float | None = None) -> Owner | None:
     """The bot's owner (``agent_owner``) and trusted list: from its valid
     attestation (RT-6.24), else from its description; None when neither can
-    be read."""
+    be read. ``at`` (server time) judges a post **read back** by the record
+    that covered its time (#438); no approval path passes it - a live post
+    keeps the fail-closed rule (RT-6.41 step 4)."""
     try:
         description = await client.bot_description(user_id)
-        owner = await client.agent_owner(user_id)
+        owner = await client.agent_owner(user_id, at=at)
         claim = await attested(client, user_id)
-        circle = await client.attested_circle(user_id)
+        circle = await client.attested_circle(user_id, at=at)
     except Exception as exc:  # noqa: BLE001 — unreadable
         log.info("owner of %s not readable: %s", user_id, exc)
         return None
@@ -244,12 +246,12 @@ async def read(client: ChatPort, user_id: str) -> Owner | None:
                  cut=profile.cut(description))
 
 
-async def known(client: ChatPort, user_id: str) -> Owner | None:
+async def known(client: ChatPort, user_id: str, *, at: float | None = None) -> Owner | None:
     """`read`, and when that cannot read the agent, the owner last read for it
     while that is younger than OWNER_GRACE_SEC; None after that (in doubt,
-    foreign: ADR-016)."""
+    foreign: ADR-016). ``at`` is a post's time, as `read` takes it (#438)."""
     now = monotonic()
-    agent = await read(client, user_id)
+    agent = await read(client, user_id, at=at)
     if agent is not None:
         _last.pop(user_id, None)
         _last[user_id] = (now, agent)
@@ -358,10 +360,13 @@ async def peer(client: ChatPort, user_id: str) -> bool:
     return agent is not None and is_peer(agent, names, await _anchors(client, agent))
 
 
-async def foreign(client: ChatPort, agent_ids: Iterable[str]) -> dict[str, str]:
+async def foreign(client: ChatPort, agent_ids: Iterable[str], *,
+                  at: Mapping[str, float] | None = None) -> dict[str, str]:
     """The foreign agents among `agent_ids` (bus agents), each with its owner
     ('' when its description names none, or when it cannot be read beyond
-    OWNER_GRACE_SEC: in doubt, foreign); {} while the split is off. Never fails."""
+    OWNER_GRACE_SEC: in doubt, foreign); {} while the split is off. Never fails.
+    ``at`` maps an id to the time of the post it is judged for (a read-back post,
+    #438); an id without one keeps the live rule."""
     ids = set(agent_ids)
     if not ids:
         return {}
@@ -370,7 +375,7 @@ async def foreign(client: ChatPort, agent_ids: Iterable[str]) -> dict[str, str]:
         return {}
     out: dict[str, str] = {}
     for uid in sorted(ids - {me}):
-        agent = await known(client, uid)
+        agent = await known(client, uid, at=(at or {}).get(uid))
         if agent is None:
             log.info("agent %s counts as foreign: its owner is not readable", uid)
             out[uid] = ""
