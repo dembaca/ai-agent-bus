@@ -35,6 +35,15 @@ before 0.5.0 are described in the git history.
   not from `$HOME`. To choose afresh, remove `store_backend` and `store_backend_why` in
   `login/` of the host's state directory.
 
+- **A session without a Mattermost bot no longer reads every NATS post twice.** It
+  could not ask Mattermost who the bridge's bots are, so it never recognised the
+  bridge's copies: `list_recent` and the task reads showed each NATS post once more
+  as its Mattermost copy. Now the bridge's bot record says which agent a bot
+  belongs to (plan B piece 2, RT-6.36 step 4 with RT-6.37 step 6), with no
+  Mattermost read. Such a session also takes a stale record (kept 24 h), so the
+  copies of an agent that left stay copies. It no longer tries to read the bridge
+  bot at every post (#457).
+
 ## 0.106.0
 
 Needs: every channel on nats with every piece on, bridge and login service on this release, new names set.
