@@ -301,6 +301,8 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 				"$JS.API.STREAM.MSG.GET.KV_BUS_BRIDGE",
 				// people onto NATS (RT-6.42)
 				"bus.hu.home.*", "bus.hu.dm.*.*", "presence.bridge.home.v1", "presence.bot.*.v1",
+				// the DM relay's replies (#460, RT-6.47)
+				"bus.relay.dm.*.*",
 				// the crown claims, its own consumer (plan B piece 9, RT-6.38)
 				"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_crown.presence.crown.*.*",
 				"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_accounts.presence.account.mattermost.>",

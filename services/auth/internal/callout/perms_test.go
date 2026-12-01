@@ -352,3 +352,24 @@ func TestAnAgentMaySendADirectMessageToAnyAgentAndReadOnlyItsOwn(t *testing.T) {
 		t.Errorf("agent-b's direct-message rights: %v", b.Pub.Allow)
 	}
 }
+
+// #460, RT-6.47: the DM relay's replies come on <bus>.relay.dm.<agent>.<user id>,
+// which only the bridge's static user publishes. No agent gets a right there,
+// under any owner, home or guests: its replies cannot be forged by an agent.
+func TestNoAgentMayPublishARelayedReply(t *testing.T) {
+	s := Config{Account: "BUS"}.WithDefaults().Subjects
+	for _, owner := range []string{"alice", "relay", "-"} {
+		p := s.permissions("agent-x", owner, "home", []string{"home", "relay"})
+		for _, got := range p.Pub.Allow {
+			// a channel named "relay" gives presence and channel subjects, never these
+			if strings.HasPrefix(got, "bus.relay") || strings.HasPrefix(got, "bus.*") || got == "bus.>" {
+				t.Errorf("owner %s: a right on the relay's subjects: %s", owner, got)
+			}
+		}
+		for _, subject := range []string{"bus.relay.dm.agent-x.u1", "bus.relay.dm.agent-y.u1"} {
+			if p.Pub.Allow.Contains(subject) {
+				t.Errorf("owner %s may publish %s", owner, subject)
+			}
+		}
+	}
+}
