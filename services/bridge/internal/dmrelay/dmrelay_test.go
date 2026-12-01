@@ -16,7 +16,7 @@ import (
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/requests"
 )
 
-// RT-6.46 (#460): the DM relay posts with the sender's own bot into the direct
+// RT-6.47 (#460): the DM relay posts with the sender's own bot into the direct
 // channel with a bot, and carries that bot's replies back over NATS.
 
 const (

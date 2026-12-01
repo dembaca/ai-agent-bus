@@ -775,7 +775,7 @@ func TestTheClientNeverJoinsTheChannel(t *testing.T) {
 	}
 }
 
-// #460, RT-6.46: Own is the agent's own bot with no channel step - neither
+// #460, RT-6.47: Own is the agent's own bot with no channel step - neither
 // joined anywhere nor checked - for the DM relay, which opens its DM itself;
 // nil without an owner, never the bridge bot.
 func TestOwnTakesNoChannelStep(t *testing.T) {

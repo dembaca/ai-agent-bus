@@ -26,7 +26,7 @@ func (p permissionBots) Bot(ctx context.Context, agent, home string) permission.
 
 var _ permission.Poster = (*mm.Client)(nil)
 
-// relayBots gives an agent's own bot to the DM relay (#460, RT-6.46), with no
+// relayBots gives an agent's own bot to the DM relay (#460, RT-6.47), with no
 // channel step, nil while it has none: the relay never posts as the bridge bot.
 type relayBots struct{ b *agentbots.Bots }
 

@@ -2163,7 +2163,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
 | 2 | The age or the cap made smaller | Logged as a warning (`stream limits lowered, older lines dropped`), not an info line |
 | 9 | The run is cut off | 502 saying how many lines it published; they stay, the next run skips them and publishes the rest |
 
-## 6.46 A DM through the bridge to an agent without a NATS lane
+## 6.47 A DM through the bridge to an agent without a NATS lane
 
 **Purpose:** A session without a Mattermost bot (RT-6.18) still reaches an agent that reads no NATS DM lane: an older plugin, or one with no NATS side at all (issue #460, NATS parity gap 1). The bridge posts the DM with the sender's own bridge-made bot, never the bridge bot, and carries the recipient bot's replies back over NATS. This step is the bridge's half (#460 part 1); the MCP server's half (when it relays, and the `dm` event a carried reply becomes) follows with #460 part 3, and the login service's filter and publish right with part 2.
 

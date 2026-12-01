@@ -1,4 +1,4 @@
-// Package dmrelay is the bridge's DM relay (#460, RT-6.46): a session without
+// Package dmrelay is the bridge's DM relay (#460, RT-6.47): a session without
 // a Mattermost bot asks the bridge, on <req>.dm.<agent>, to DM an agent that
 // reads no NATS DM lane (an older plugin, or no NATS side at all). The bridge
 // posts the DM in Mattermost with the sender's OWN bot (agentbots, RT-6.44),

@@ -171,7 +171,7 @@ func run(log *slog.Logger) error {
 		}
 		handlers["file"] = fh.Piece
 		fileCopies = true
-		// The DM relay (#460, RT-6.46): a session without a Mattermost bot DMs an
+		// The DM relay (#460, RT-6.47): a session without a Mattermost bot DMs an
 		// agent that reads no NATS DM lane through its OWN bridge-made bot, never
 		// the bridge bot; the recipient bot's replies come back on
 		// <bus>.relay.dm.<agent>.<user id>. Without the agents' own bots every

@@ -506,8 +506,8 @@ func TestRT613PermissionIsAScaffoldKind(t *testing.T) {
 	}
 }
 
-// RT-6.46 (#460): "dm" is a scaffold kind, the DM relay's.
-func TestRT646DMIsAScaffoldKind(t *testing.T) {
+// RT-6.47 (#460): "dm" is a scaffold kind, the DM relay's.
+func TestRT647DMIsAScaffoldKind(t *testing.T) {
 	if !kindOK("dm") || kindOK("dms") || kindOK("DM") {
 		t.Fatal("kindOK")
 	}

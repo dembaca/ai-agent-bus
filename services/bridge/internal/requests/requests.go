@@ -24,7 +24,7 @@ import (
 
 // kindOK says whether kind is one of the scaffold's: the history read, file
 // parts, the header line, a tool permission prompt's DM (ADR-014 phase 5,
-// plan B piece 10, RT-6.13) and the DM relay (#460, RT-6.46).
+// plan B piece 10, RT-6.13) and the DM relay (#460, RT-6.47).
 func kindOK(kind string) bool {
 	return kind == "history" || kind == "file" || kind == "header" || kind == "permission" || kind == "dm"
 }

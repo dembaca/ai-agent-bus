@@ -8,7 +8,7 @@ before 0.5.0 are described in the git history.
 ### Added
 
 - **The bridge relays a DM to an agent without a NATS DM lane (#460 part 1,
-  RT-6.46).** A session without a Mattermost bot asks on `<req>.dm.<agent>`, and the
+  RT-6.47).** A session without a Mattermost bot asks on `<req>.dm.<agent>`, and the
   bridge posts the DM with the sender's own bridge-made bot (never the bridge bot) to
   the recipient's bot. For 24 h it carries that bot's replies back on
   `<bus>.relay.dm.<agent>.<user id>`, with its bot description. People, the bridge
