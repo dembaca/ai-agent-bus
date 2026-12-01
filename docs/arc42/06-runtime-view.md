@@ -2188,7 +2188,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
 |------|---------|----------------|
 | 1 | Unknown key, trailing data, no username, blank or too long text, a prop without the prefix, of the bridge's own or no scalar, props over 2000 bytes | Refused, nothing posted |
 | 2 | `to` is a person, the bridge bot, a bridge agent bot, unknown or deactivated | Refused with the reason, nothing posted |
-| 3 | The sender has no own bot | Refused (`you have no Mattermost bot of your own: mention it in its home`); the bridge bot never posts it |
+| 3 | The sender has no own bot, or it is in its backoff | Refused (`you have no Mattermost bot of your own, or it is not available now: mention it in its home`); the bridge bot never posts it |
 | 3 | The post's time cannot be read after the post | The poll starts from the bridge's clock less a minute (logged); the answer stays a success |
 | 4 | A poll or a publish fails | Logged at most once a minute per channel; the post is not marked carried and goes at the next poll |
 | 4 | 24 h without a relay into the channel | The channel is no longer polled; a later reply there is not carried |
