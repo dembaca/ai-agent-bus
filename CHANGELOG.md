@@ -3,7 +3,32 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
-## Unreleased
+## 0.106.1
+
+Needs: login service sets CB_AUTH_LOBBY to the sessions lobby.
+
+**An agent without a Mattermost bot reads a guest channel's or the lobby's people only
+once its bridge bot is a member there**: on its first post in that channel, or when a person
+adds it. Until then that read is refused and holds nothing; the bridge joining the bot on a
+read is the next piece (#434).
+
+**A person's file is still not readable for an agent without a bot**: the post says it has
+one, but the file's id and its content stay on Mattermost (plan B gate 3, #430).
+
+**Without `CB_AUTH_LOBBY` the login service warns at its start**, naming the setting and its
+effect: a session without a bot that asks for the lobby gets none and falls back to a
+Mattermost bot.
+
+**A reader that tests `owner == "none"` for another owner's agent** now sees `owner: "unknown"`
+with an `owner_reason` (`record expired`, `no record`, `no bot link without a bot`) when the
+owner is not known now; `foreign` still decides authority, and the agent is still a request,
+never a task.
+
+**An agent's `post_message` props may no longer set a key the bridge sets on its copies**
+(`x_shown_as`, `x_nats_id`, `x_nats_root`, the ask keys, `x_a2a_kind`): they are refused, so a
+forged copy cannot make another agent take a post for its own copy and drop it.
+
+The Fable lows of this release's reads are filed as #437.
 
 ### Changed
 
