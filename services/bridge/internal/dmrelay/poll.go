@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -20,6 +21,7 @@ type Reply struct {
 	At          int64  `json:"at"`
 	From        string `json:"from"`
 	Description string `json:"description"`
+	Owner       string `json:"owner"` // checked (CheckedOwner), "" for none
 	Cut         bool   `json:"cut,omitempty"`
 }
 
@@ -62,10 +64,12 @@ func (h *Handler) Poll(ctx context.Context) {
 	h.mu.Lock()
 	h.expireLocked()
 	var list []due
+	perAgent := map[string]int{}
 	for k, r := range h.relays {
-		if now.Before(r.next) {
-			continue
+		if r.pending || now.Before(r.next) || perAgent[k.agent] >= PerTick {
+			continue // over the agent's share of this tick: due at the next
 		}
+		perAgent[k.agent]++
 		r.next = now.Add(interval(r.last, now))
 		list = append(list, due{k, r})
 	}
@@ -87,8 +91,25 @@ func (h *Handler) Poll(ctx context.Context) {
 // the seen ids below it are dropped.
 func (h *Handler) pollOne(ctx context.Context, k rkey, r *relay) error {
 	h.mu.Lock()
-	poster, other, name, since := r.poster, r.other, r.otherName, r.since
+	poster, bot, other, name, since := r.poster, r.bot, r.other, r.otherName, r.since
 	h.mu.Unlock()
+	// The agent's own bot as it is now: agentbots drops it when the owner's
+	// account record changes, and so does the relay, never polling on with the
+	// bot it was opened with.
+	if h.Bots != nil {
+		cur := h.Bots.Own(ctx, k.agent)
+		if cur == nil {
+			return errors.New("the agent's own bot is not available now")
+		}
+		if id, err := cur.Me(ctx); err != nil || id != bot {
+			h.mu.Lock()
+			delete(h.relays, k)
+			h.mu.Unlock()
+			h.Log.Info("dmrelay: the agent's own bot changed; its relays end", "agent", k.agent)
+			return nil
+		}
+		poster = cur
+	}
 	posts, err := poster.PostsSince(ctx, k.dm, since)
 	if err != nil {
 		return err
@@ -113,9 +134,14 @@ func (h *Handler) pollOne(ctx context.Context, k rkey, r *relay) error {
 	}
 	subject := h.BusPrefix + ".relay.dm." + k.agent + "." + other
 	desc := bounded(u.Description, MaxDescription)
+	owner := ""
+	if h.Owners != nil {
+		native, ok := h.Owners.NativeOwner(ctx, other)
+		owner = CheckedOwner(u.Description, native, ok)
+	}
 	newest := since
 	for _, post := range todo {
-		data, err := encode(post, name, desc)
+		data, err := encode(post, name, desc, owner)
 		if err != nil {
 			return err
 		}
@@ -130,8 +156,8 @@ func (h *Handler) pollOne(ctx context.Context, k rkey, r *relay) error {
 	}
 	h.mu.Lock()
 	if newest > r.since {
-		// inclusive: a later post of the same millisecond is still read, and seen
-		// keeps the carried ones of it
+		// Mattermost's since answers posts updated after the bound; seen keeps the
+		// carried ones of the newest millisecond, so none is carried twice
 		r.since = newest
 		for id, at := range r.seen {
 			if at < newest {
@@ -145,9 +171,9 @@ func (h *Handler) pollOne(ctx context.Context, k rkey, r *relay) error {
 
 // encode is one reply's JSON, without HTML escaping, its text cut to keep the
 // whole under MaxReply bytes (`cut` then).
-func encode(post mm.Post, name, desc string) ([]byte, error) {
+func encode(post mm.Post, name, desc, owner string) ([]byte, error) {
 	rep := Reply{V: 1, MM: post.ID, Root: post.RootID, Text: post.Message, Files: post.FileCount,
-		At: post.CreateAt, From: name, Description: desc}
+		At: post.CreateAt, From: name, Description: desc, Owner: owner}
 	for {
 		var buf bytes.Buffer
 		enc := json.NewEncoder(&buf)

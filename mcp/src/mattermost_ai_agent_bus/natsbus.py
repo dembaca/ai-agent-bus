@@ -2660,6 +2660,14 @@ class NatsBus:
         return next((a for a, (_, _t, r) in list(self._bot_records.items())
                      if want and r.username is not None and r.username.lower() == want), "")
 
+    def recorded_agent(self, bot_id: str) -> BotRecord | None:
+        """The bridge's record that names the bot id `bot_id`, fresh or stale (`exp` is not read;
+        one that says the bot is gone names none), None for none. Kept MAX_AGE_SEC as every
+        record. Only for telling the bridge's copy of that agent's own post (#457): the bridge
+        alone writes these records, and a stale one grants nothing."""
+        return next((r for _, _t, r in list(self._bot_records.values())
+                     if bot_id and r.bot == bot_id), None)
+
     def bot_records(self) -> dict[str, BotRecord]:
         """Every fresh bot record that names a bot, by agent name."""
         return {a: r for a in list(self._bot_records) if (r := self.bot_record(a)) is not None}
