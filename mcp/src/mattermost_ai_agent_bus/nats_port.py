@@ -1613,6 +1613,8 @@ class NatsPort:
         if not self._bridge_bot:
             self._bridge_id = ""
             return ""
+        if identity.bot_less(self):
+            return ""  # no token to read it with: neither tried nor warned at every post (#457)
         try:
             found = await self.inner.bots_named({self._bridge_bot})
         except Exception as exc:  # noqa: BLE001 — nothing dropped meanwhile
@@ -1655,10 +1657,17 @@ class NatsPort:
     async def _agent_bot(self, user_id: str, home: str, senders: AbstractSet[str]) -> bool:
         """Whether `user_id` is the bot account `<bot prefix><sender>` of one of these NATS
         senders: only bot accounts count (bots_named leaves people out), so a person who took
-        such a name is never one. A failed read counts as none (kept)."""
+        such a name is never one. A failed read counts as none (kept).
+
+        Plan B piece 2 (RT-6.37 step 6): an id the bridge's fresh bot record or the login
+        service's account record knows (_known2) is judged by them alone, with no Mattermost
+        read; a session without a bot has no other way to tell a copy (#457)."""
         prefix = self._bot_prefix(home)
         if not prefix or not user_id or not senders:
             return False
+        bots, known = self._known2({user_id})
+        if known:
+            return user_id in bots and bots[user_id][0] in senders
         names = {f"{prefix}{s}".lower() for s in senders}
         try:
             found = await self.inner.bots_named(names)
