@@ -72,9 +72,9 @@ services:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:?run ./seed.sh first}
       # One issuer for every caller (README, open item 7): tokens always say
-      # http://localhost:8081/realms/bus, the address the hosts' device login uses,
+      # http://127.0.0.1:8081/realms/bus, the address the hosts' device login uses,
       # while services in the network fetch keys over keycloak:8080.
-      KC_HOSTNAME: "http://localhost:8081"
+      KC_HOSTNAME: "http://127.0.0.1:8081"
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
       KC_HTTP_ENABLED: "true"
     volumes:
@@ -102,7 +102,7 @@ services:
   # --- The bus's own services ----------------------------------------------
   # The network namespace the login service and the console share: they accept
   # plain http only on a loopback host, so this proxy puts Mattermost on
-  # localhost:8065 and Keycloak on localhost:8081 for them (loopback.Caddyfile).
+  # localhost:8065 and Keycloak on 127.0.0.1:8081 for them (loopback.Caddyfile).
   # Their host ports are published here, since they have no network of their own.
   loopback:
     image: caddy:2-alpine
@@ -141,11 +141,15 @@ services:
       CB_AUTH_JS_SEED_FILE: /run/secrets/js-user.seed
       CB_AUTH_ACCOUNT: BUS
       CB_AUTH_LOBBY: agents
+      # CB_AUTH_DIRECTORY_IMPORTED stays false here: the import's own mark
+      # (seed.sh --stack) already switches membership to the directory; true
+      # would only forbid making a lost directory anew, which a throwaway
+      # stack wants (RT-6.39).
       CB_AUTH_SUBJECT_PREFIX: bus
       CB_AUTH_PRESENCE_PREFIX: presence
       CB_AUTH_STATS_PREFIX: stats
-      CB_AUTH_KEYCLOAK_ISSUER: "http://localhost:8081/realms/bus"
-      CB_AUTH_KEYCLOAK_JWKS_URL: "http://localhost:8081/realms/bus/protocol/openid-connect/certs"
+      CB_AUTH_KEYCLOAK_ISSUER: "http://127.0.0.1:8081/realms/bus"
+      CB_AUTH_KEYCLOAK_JWKS_URL: "http://127.0.0.1:8081/realms/bus/protocol/openid-connect/certs"
       CB_AUTH_KEYCLOAK_CLIENT_ID: agent-bus
       CB_AUTH_APPROVER_GROUP: approvers
       CB_AUTH_MM_URL: "http://localhost:8065"
@@ -221,7 +225,7 @@ services:
       CB_CONSOLE_PUBLIC_URL: "http://localhost:8747"
       CB_CONSOLE_NATS_URL: "tls://nats:4222"
       CB_CONSOLE_NATS_CA_FILE: /run/secrets/ca.pem
-      CB_CONSOLE_ISSUER: "http://localhost:8081/realms/bus"
+      CB_CONSOLE_ISSUER: "http://127.0.0.1:8081/realms/bus"
       CB_CONSOLE_CLIENT_ID: agent-bus-console
       CB_CONSOLE_OPERATOR_GROUP: ops
       # The unattended metrics page (CB_CONSOLE_METRICS_*) needs a scrape token

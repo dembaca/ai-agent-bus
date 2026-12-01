@@ -242,6 +242,25 @@ seed_nats() {
     say "NATS: the bridge's buckets and consumers for $HOME_CHANNEL"
 }
 
+# The channel directory (README, open item 4): the one import from Mattermost,
+# alice's claim confirmed (a password account; her next login makes her a
+# member), and every plan B piece on in the bus's channels, so a session runs
+# bot-less over NATS. The import runs once: a directory that lists channels
+# has had it.
+seed_directory() {
+    for _ in $(seq 60); do
+        curl -sk -o /dev/null "https://localhost:${CB_DEV_ADMIN_PORT:-8443}/" && break
+        sleep 2
+    done
+    if [ "$(./dir.sh ls --json 2>/dev/null | jq 'length')" = 0 ]; then
+        ./dir.sh import 2>&1 | grep -v '^approve' >&2
+    fi
+    quiet ./dir.sh confirm alice
+    for c in "$HOME_CHANNEL" bgl-infra agents; do
+        ./dir.sh planb "$c" 1,2,3,4,5,6,7,8,9,10,11,12,13 2>&1 | grep -v '^approve' >&2
+    done
+}
+
 seed_stack() {
     say "waiting for Mattermost"
     for _ in $(seq 120); do
@@ -271,6 +290,7 @@ seed_stack() {
     # makes the streams the bridge's consumers sit on.
     docker compose restart authd >/dev/null 2>&1
     seed_nats
+    seed_directory
     docker compose restart bridge console >/dev/null 2>&1
     say "done: docker compose ps; then ./smoke.sh"
 }
