@@ -222,43 +222,17 @@ func (w *Writer) subject(home string) string {
 
 // Piece answers one goal request of agent (the subject's last token).
 func (w *Writer) Piece(ctx context.Context, agent string, req requests.Request) ([]requests.Reply, error) {
-	var p Payload
-	dec := json.NewDecoder(bytes.NewReader(req.Payload))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&p); err != nil || dec.More() {
-		return nil, errors.New(`a goal request's payload is {"v":1,"home":<home>,"goals":[…]}`)
-	}
-	if !slices.Contains(w.Homes, p.Home) {
-		return nil, fmt.Errorf("the bridge serves no home %.64q", p.Home)
-	}
-	if w.Claims == nil || !w.Claims.Read() {
-		return nil, errors.New("the crown claims are not read yet; try again")
-	}
-	window := w.Window
-	if window == 0 {
-		window = Window
-	}
-	if holder := w.Claims.Holder(p.Home, w.Presence, window, w.Member); holder != agent {
-		return nil, fmt.Errorf("not the crown holder of ~%.64s by the claims (RT-6.38)", p.Home)
+	p, err := w.holds(agent, req)
+	if err != nil {
+		return nil, err
 	}
 	if err := check(p); err != nil {
 		return nil, err
 	}
-	// The estimate's author and time are the bridge's too: the holder's word is the
-	// goal, never an attribution it wrote itself (RT-6.46 step 5).
 	at := w.Claims.Now().UTC().Format(time.RFC3339)
-	for i := range p.Goals {
-		if e := p.Goals[i].Estimate; e != nil {
-			e.By, e.At = agent, at
-		}
-	}
-	rec := Record{V: 1, Home: p.Home, By: agent, At: at, Goals: p.Goals}
-	body, err := json.Marshal(rec)
+	body, err := record(p, agent, at)
 	if err != nil {
 		return nil, err
-	}
-	if len(body) > maxRecord {
-		return nil, fmt.Errorf("the record is over %d bytes: shorten the step names or the links", maxRecord)
 	}
 	if w.Publisher == nil {
 		return nil, errors.New("no goal record is stored: the bridge has no NATS connection")
@@ -271,6 +245,50 @@ func (w *Writer) Piece(ctx context.Context, agent string, req requests.Request) 
 		return nil, err
 	}
 	return []requests.Reply{{Result: out}}, nil
+}
+
+// holds decodes the request and says whether agent may write that home's record: the
+// home is one the bridge serves, the claims are read and name the sender its holder.
+func (w *Writer) holds(agent string, req requests.Request) (Payload, error) {
+	var p Payload
+	dec := json.NewDecoder(bytes.NewReader(req.Payload))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil || dec.More() {
+		return p, errors.New(`a goal request's payload is {"v":1,"home":<home>,"goals":[…]}`)
+	}
+	if !slices.Contains(w.Homes, p.Home) {
+		return p, fmt.Errorf("the bridge serves no home %.64q", p.Home)
+	}
+	if w.Claims == nil || !w.Claims.Read() {
+		return p, errors.New("the crown claims are not read yet; try again")
+	}
+	window := w.Window
+	if window == 0 {
+		window = Window
+	}
+	if holder := w.Claims.Holder(p.Home, w.Presence, window, w.Member); holder != agent {
+		return p, fmt.Errorf("not the crown holder of ~%.64s by the claims (RT-6.38)", p.Home)
+	}
+	return p, nil
+}
+
+// record is the stored body: the payload plus the bridge's own by and at. The estimate's
+// author and time are the bridge's too: the holder's word is the goal, never an
+// attribution it wrote itself (RT-6.46 step 5).
+func record(p Payload, agent, at string) ([]byte, error) {
+	for i := range p.Goals {
+		if e := p.Goals[i].Estimate; e != nil {
+			e.By, e.At = agent, at
+		}
+	}
+	body, err := json.Marshal(Record{V: 1, Home: p.Home, By: agent, At: at, Goals: p.Goals})
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > maxRecord {
+		return nil, fmt.Errorf("the record is over %d bytes: shorten the step names or the links", maxRecord)
+	}
+	return body, nil
 }
 
 // check validates one record's goals strictly: every field known, every name
@@ -289,35 +307,51 @@ func check(p Payload) error {
 	for i := range p.Goals {
 		g := &p.Goals[i]
 		where := fmt.Sprintf("goal %d", i+1)
-		if !idRE.MatchString(g.ID) {
-			return fmt.Errorf("%s: the id is 1-64 characters of a-z, 0-9, '.', '_' and '-'", where)
-		}
 		if ids[g.ID] {
 			return fmt.Errorf("%s: the id %q is given twice", where, g.ID)
 		}
 		ids[g.ID] = true
-		if err := text(g.Title); err != nil {
-			return fmt.Errorf("%s: %w", where, err)
+		if err := goalHead(where, g); err != nil {
+			return err
 		}
-		if g.Repo != "" && (!repoRE.MatchString(g.Repo) || len(g.Repo) > maxRepo) {
-			return fmt.Errorf("%s: the repo is <owner>/<name>, letters, digits, '.', '_' and '-'", where)
+		if err := goalBody(where, g); err != nil {
+			return err
 		}
-		if !slices.Contains(goalStates, g.State) {
-			return fmt.Errorf("%s: the state is one of %s", where, strings.Join(goalStates, ", "))
-		}
-		if g.Start != "" && !realDate(g.Start) {
-			return fmt.Errorf("%s: the start is no YYYY-MM-DD date", where)
-		}
-		if err := estimate(g.Estimate); err != nil {
-			return fmt.Errorf("%s: %w", where, err)
-		}
-		if len(g.Steps) > MaxSteps {
-			return fmt.Errorf("%s: at most %d steps", where, MaxSteps)
-		}
-		for j := range g.Steps {
-			if err := step(g.Steps[j]); err != nil {
-				return fmt.Errorf("%s step %d: %w", where, j+1, err)
-			}
+	}
+	return nil
+}
+
+// goalHead checks a goal's own fields: id, title, repo, state and start.
+func goalHead(where string, g *Goal) error {
+	if !idRE.MatchString(g.ID) {
+		return fmt.Errorf("%s: the id is 1-64 characters of a-z, 0-9, '.', '_' and '-'", where)
+	}
+	if err := text(g.Title); err != nil {
+		return fmt.Errorf("%s: %w", where, err)
+	}
+	if g.Repo != "" && (!repoRE.MatchString(g.Repo) || len(g.Repo) > maxRepo) {
+		return fmt.Errorf("%s: the repo is <owner>/<name>, letters, digits, '.', '_' and '-'", where)
+	}
+	if !slices.Contains(goalStates, g.State) {
+		return fmt.Errorf("%s: the state is one of %s", where, strings.Join(goalStates, ", "))
+	}
+	if g.Start != "" && !realDate(g.Start) {
+		return fmt.Errorf("%s: the start is no YYYY-MM-DD date", where)
+	}
+	return nil
+}
+
+// goalBody checks a goal's estimate and its steps.
+func goalBody(where string, g *Goal) error {
+	if err := estimate(g.Estimate); err != nil {
+		return fmt.Errorf("%s: %w", where, err)
+	}
+	if len(g.Steps) > MaxSteps {
+		return fmt.Errorf("%s: at most %d steps", where, MaxSteps)
+	}
+	for j := range g.Steps {
+		if err := step(g.Steps[j]); err != nil {
+			return fmt.Errorf("%s step %d: %w", where, j+1, err)
 		}
 	}
 	return nil
@@ -357,17 +391,26 @@ func step(s Step) error {
 	if len(s.Who) > maxWho || !printable(s.Who) {
 		return fmt.Errorf("who is at most %d printable characters", maxWho)
 	}
-	if len(s.Links) > MaxLinks {
+	return links(s.Links)
+}
+
+// links checks a step's links: at most MaxLinks, each an https URL with a host.
+func links(ls []string) error {
+	if len(ls) > MaxLinks {
 		return fmt.Errorf("at most %d links", MaxLinks)
 	}
-	for _, l := range s.Links {
-		u, err := url.Parse(l)
-		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || len(l) > maxLink || !printable(l) ||
-			strings.ContainsFunc(l, unicode.IsSpace) {
+	for _, l := range ls {
+		if !httpsLink(l) {
 			return fmt.Errorf("a link is an https URL with a host, no userinfo and no space, at most %d bytes", maxLink)
 		}
 	}
 	return nil
+}
+
+func httpsLink(l string) bool {
+	u, err := url.Parse(l)
+	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && len(l) <= maxLink &&
+		printable(l) && !strings.ContainsFunc(l, unicode.IsSpace)
 }
 
 // text checks a title or a name: present, not only space, one line and short

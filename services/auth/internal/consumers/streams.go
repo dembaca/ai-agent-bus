@@ -158,6 +158,24 @@ var ErrUnsafeStream = errors.New("stream configuration is unsafe")
 // checkStream compares the configuration the server kept with the safety
 // settings of the model. Any allow_* switch that is on, anything but
 // no_ack, deny_delete, deny_purge, a size limit and discard old fails.
+// pinned says what of a stream's per-subject cap, message size and storage differs from the
+// one created for the stats and the goal records: a cap within 1 and perSubject, exactly
+// msgSize bytes a message, on file.
+func pinned(got map[string]any, perSubject, msgSize int) []string {
+	var bad []string
+	num := func(k string) float64 { v, _ := got[k].(float64); return v }
+	if n := num("max_msgs_per_subject"); n <= 0 || n > float64(perSubject) {
+		bad = append(bad, fmt.Sprintf("max_msgs_per_subject is not within 1 and %d", perSubject))
+	}
+	if num("max_msg_size") != float64(msgSize) {
+		bad = append(bad, fmt.Sprintf("max_msg_size is not %d", msgSize))
+	}
+	if got["storage"] != "file" {
+		bad = append(bad, "storage is not file")
+	}
+	return bad
+}
+
 func checkStream(name, subject string, got map[string]any) error {
 	var bad []string
 	flag := func(k string) bool { v, _ := got[k].(bool); return v }
@@ -214,27 +232,11 @@ func checkStream(name, subject string, got map[string]any) error {
 	if name == PresenceStream && num("max_msgs_per_subject") != 1 {
 		bad = append(bad, "max_msgs_per_subject is not 1")
 	}
-	if name == StatsStream { // RT-6.43: pinned as created
-		if n := num("max_msgs_per_subject"); n <= 0 || n > statsPerSubjectCeiling {
-			bad = append(bad, fmt.Sprintf("max_msgs_per_subject is not within 1 and %d", statsPerSubjectCeiling))
-		}
-		if num("max_msg_size") != statsMaxMsgSize {
-			bad = append(bad, fmt.Sprintf("max_msg_size is not %d", statsMaxMsgSize))
-		}
-		if got["storage"] != "file" {
-			bad = append(bad, "storage is not file")
-		}
-	}
-	if name == GoalsStream { // RT-6.46: pinned as created
-		if n := num("max_msgs_per_subject"); n <= 0 || n > goalsPerSubjectCeiling {
-			bad = append(bad, fmt.Sprintf("max_msgs_per_subject is not within 1 and %d", goalsPerSubjectCeiling))
-		}
-		if num("max_msg_size") != goalsMaxMsgSize {
-			bad = append(bad, fmt.Sprintf("max_msg_size is not %d", goalsMaxMsgSize))
-		}
-		if got["storage"] != "file" {
-			bad = append(bad, "storage is not file")
-		}
+	switch name {
+	case StatsStream: // RT-6.43: pinned as created
+		bad = append(bad, pinned(got, statsPerSubjectCeiling, statsMaxMsgSize)...)
+	case GoalsStream: // RT-6.46: pinned as created
+		bad = append(bad, pinned(got, goalsPerSubjectCeiling, goalsMaxMsgSize)...)
 	}
 	if set(got["subject_transform"]) {
 		bad = append(bad, "subject_transform is set")

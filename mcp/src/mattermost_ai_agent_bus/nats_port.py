@@ -598,26 +598,27 @@ def _kept_goals(goals: Any) -> Any:
     sender and its time). Anything not a list of goals is returned as it is."""
     if not isinstance(goals, list):
         return goals
-    kept: list[Any] = []
-    for g in goals:
-        if not isinstance(g, dict):
-            kept.append(g)
-            continue
-        # The estimate is a pointer in Go: only an absent or null one is dropped, and an object,
-        # also `{}`, is stored with its `percent` (no omitempty, so 0 when not sent).
-        g = {k: v for k, v in g.items()
-             if not (k in _GOAL_OPTIONAL and (v is None if k == "estimate" else not v))}
-        est = g.get("estimate")
-        if isinstance(est, dict):
-            est = {k: v for k, v in est.items() if k not in ("by", "at") and not (k == "end" and not v)}
-            est.setdefault("percent", 0)
-            g["estimate"] = est
-        steps = g.get("steps")
-        if isinstance(steps, list):
-            g["steps"] = [{k: v for k, v in s.items() if not (k in _STEP_OPTIONAL and not v)}
-                          if isinstance(s, dict) else s for s in steps]
-        kept.append(g)
-    return kept
+    return [_kept_goal(g) if isinstance(g, dict) else g for g in goals]
+
+
+def _kept_goal(g: dict[str, Any]) -> dict[str, Any]:
+    # The estimate is a pointer in Go: only an absent or null one is dropped, and an object,
+    # also `{}`, is stored with its `percent` (no omitempty, so 0 when not sent).
+    g = {k: v for k, v in g.items()
+         if not (k in _GOAL_OPTIONAL and (v is None if k == "estimate" else not v))}
+    est = g.get("estimate")
+    if isinstance(est, dict):
+        est = {k: v for k, v in est.items() if k not in ("by", "at") and not (k == "end" and not v)}
+        est.setdefault("percent", 0)
+        g["estimate"] = est
+    steps = g.get("steps")
+    if isinstance(steps, list):
+        g["steps"] = [_kept_step(s) for s in steps]
+    return g
+
+
+def _kept_step(s: Any) -> Any:
+    return {k: v for k, v in s.items() if not (k in _STEP_OPTIONAL and not v)} if isinstance(s, dict) else s
 
 
 class NatsPort:

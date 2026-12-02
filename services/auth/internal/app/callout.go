@@ -303,6 +303,24 @@ func WarnLobbyUnset(s Settings, log *slog.Logger) {
 		"falls back to a Mattermost bot", "setting", "CB_AUTH_LOBBY")
 }
 
+// startStreams makes the core streams and starts the goal records (RT-6.46): without the GOALS
+// stream's rights (a server not updated yet) the service starts all the same, the goal records
+// off with one throttled line, and makes the stream once a reload grants them; an existing GOALS
+// with unsafe settings found at the first try stops the start, one found later keeps them off.
+// stop ends the goals starter and waits for it.
+func startStreams(ctx, startCtx context.Context, mgr *consumers.Manager, log *slog.Logger) (stop func(), err error) {
+	if err := mgr.EnsureCoreStreams(startCtx); err != nil {
+		return nil, fmt.Errorf("streams: %w", err)
+	}
+	goalsCtx, goalsStop := context.WithCancel(ctx)
+	goalsDone, err := consumers.GoalsStarter{M: mgr, Log: log}.Start(goalsCtx)
+	if err != nil {
+		goalsStop()
+		return nil, fmt.Errorf("streams: %w", err)
+	}
+	return func() { goalsStop(); <-goalsDone }, nil
+}
+
 // RunCallout starts the callout and serves until ctx ends. Errors before it
 // serves wrap ErrConfig when the configuration is at fault.
 func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
@@ -377,21 +395,11 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrConfig, err)
 	}
-	if err := mgr.EnsureCoreStreams(startCtx); err != nil {
-		return fmt.Errorf("streams: %w", err)
-	}
-	// The goal records (RT-6.46): without the GOALS stream's rights (a server
-	// not updated yet) the service starts all the same, the goal records off
-	// with one throttled line, and makes the stream once a reload grants them;
-	// an existing GOALS with unsafe settings found at the first try stops the
-	// start, one found later keeps them off.
-	goalsCtx, goalsStop := context.WithCancel(ctx)
-	goalsDone, err := consumers.GoalsStarter{M: mgr, Log: log}.Start(goalsCtx)
+	stopGoals, err := startStreams(ctx, startCtx, mgr, log)
 	if err != nil {
-		goalsStop()
-		return fmt.Errorf("streams: %w", err)
+		return err
 	}
-	defer func() { goalsStop(); <-goalsDone }()
+	defer stopGoals()
 	// The STATS history (RT-6.45): an existing STATS stream gets the current
 	// age, size and cap per subject in place, and its fill is looked at now
 	// and every hour.

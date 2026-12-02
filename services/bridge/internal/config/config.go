@@ -160,19 +160,13 @@ func Load(env *Env) (Config, error) {
 	if c.ReqPrefix == "" {
 		c.ReqPrefix = "req"
 	}
-	if c.GoalsPrefix == "" {
-		c.GoalsPrefix = "goals"
-	}
 	if c.Deliver == "" {
 		c.Deliver = "deliver.bridge"
 	}
 	if c.Inbox == "" {
 		c.Inbox = "_INBOX_bridge"
 	}
-	if err := checkReqPrefix(c); err != nil {
-		return Config{}, err
-	}
-	if err := checkGoalsPrefix(c); err != nil {
+	if err := checkPrefixes(&c); err != nil {
 		return Config{}, err
 	}
 	if c.Prefix == "" {
@@ -400,6 +394,18 @@ func checkReqPrefix(c Config) error {
 		return fmt.Errorf("CB_BRIDGE_REQ_PREFIX %q is CB_BRIDGE_DELIVER: requests and the bridge's deliveries would overlap", c.ReqPrefix)
 	}
 	return nil
+}
+
+// checkPrefixes defaults the goals prefix and refuses a request or goals prefix that is no
+// token of its own.
+func checkPrefixes(c *Config) error {
+	if c.GoalsPrefix == "" {
+		c.GoalsPrefix = "goals"
+	}
+	if err := checkReqPrefix(*c); err != nil {
+		return err
+	}
+	return checkGoalsPrefix(*c)
 }
 
 // checkGoalsPrefix refuses a goals prefix that is no token of its own

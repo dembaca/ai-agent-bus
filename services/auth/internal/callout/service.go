@@ -127,6 +127,24 @@ type Consumers interface {
 	ReconcileGoals(ctx context.Context, agent, owner, anchor string, channels []string, home string, since map[string]uint64) (goals bool, err error)
 }
 
+// reconcile makes the agent's consumers and, when this login did not make or check its goals
+// consumer (a goals consumer it could not remove or update may still carry another home's
+// record), denies the credential deliver.<agent>.goals (RT-6.46 step 4).
+func (s *Service) reconcile(ctx context.Context, uc *jwt.UserClaims, agent, owner, anchor string, channels []string,
+	home string, since map[string]uint64) error {
+	goals := false
+	if c := s.consumerHook(); c != nil {
+		var err error
+		if goals, err = c.ReconcileGoals(ctx, agent, owner, anchor, channels, home, since); err != nil {
+			return fmt.Errorf("consumers could not be made: %w", err)
+		}
+	}
+	if !goals {
+		denyGoals(&uc.Permissions, agent)
+	}
+	return nil
+}
+
 // Reasons a connection is refused, besides those of the token check. The
 // text goes back to the NATS server, which logs it.
 var (
@@ -469,14 +487,8 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 	if errs := vr.Errors(); len(errs) > 0 {
 		return "", who, fmt.Errorf("user JWT invalid: %w", errs[0])
 	}
-	goals := false
-	if c := s.consumerHook(); c != nil {
-		if goals, err = c.ReconcileGoals(ctx, agent, id.Owner, anchor, channels, home, hello.Since); err != nil {
-			return "", who, fmt.Errorf("consumers could not be made: %w", err)
-		}
-	}
-	if !goals { // a goals consumer this login did not make or check is not the agent's to read (RT-6.46 step 4)
-		denyGoals(&uc.Permissions, agent)
+	if err := s.reconcile(ctx, uc, agent, id.Owner, anchor, channels, home, hello.Since); err != nil {
+		return "", who, err
 	}
 	// Encode stamps uc.IssuedAt anew from its own clock read, which can lie a
 	// second after now; Expires stays now+Lifetime. What is attested and recorded
