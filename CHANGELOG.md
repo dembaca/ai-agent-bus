@@ -53,6 +53,14 @@ before 0.5.0 are described in the git history.
   reaction did not (`get_thread` did). `with_links` keeps what the port attached. Found by the dev stack's
   smoke row 7 once the seed wrote account records.
 
+### Docs
+
+- **The bridge's post map gets its age by a raw stream update (#476 follow-up).** 0.108.0's way to give an
+  existing `BUS_BRIDGE` bucket its 400 days, `nats stream edit KV_BUS_BRIDGE --max-age 400d`, refuses a
+  key-value stream without a terminal to confirm on, as the lab's rollout found. The deployment view now
+  names the way that worked there: a `$JS.API.STREAM.UPDATE.KV_BUS_BRIDGE` request with the stream's live
+  configuration and only `max_age` changed; every key stays.
+
 ### Development
 
 - **The dev stack shows membership and the peer label end to end (#500, `dev/compose/`).** `seed.sh`

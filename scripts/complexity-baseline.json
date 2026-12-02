@@ -112,7 +112,6 @@
   "mcp/src/mattermost_ai_agent_bus/natsbus.py::encode_ask_record": [18],
   "mcp/src/mattermost_ai_agent_bus/natsfiles.py::copy": [19],
   "mcp/src/mattermost_ai_agent_bus/natsfiles.py::fetch": [35],
-  "mcp/src/mattermost_ai_agent_bus/overhead.py::measure": [103],
   "mcp/src/mattermost_ai_agent_bus/receipt.py::arrived": [22],
   "mcp/src/mattermost_ai_agent_bus/release.py::network": [16],
   "mcp/src/mattermost_ai_agent_bus/release.py::record_state": [17],

@@ -345,6 +345,258 @@ def _try(count: _Count, fn: Any, *args: Any) -> Any:
         return []
 
 
+class _Scan:
+    """The state of one pass over a transcript's rows; each method is one kind of row."""
+
+    def __init__(self, fixed: Fixed, count: _Count) -> None:
+        self.fixed = fixed
+        self.count = count
+        self.resident = 0                 # bus characters in the context since the last compaction
+        self.deferred = self.skill = self.by_bus = False
+        self.pending: list[bool] = []     # tool results since the last request: bus or not
+        self.ids: dict[str, str] = {}     # tool_use id -> "bus" | "search" | "listener" | "wait"
+        self.cats: dict[str, int] = {}    # tool_use id -> its category (the split)
+        self.ctx = _Context()             # the split's segments since the last compaction
+        self.summary: list[float] | None = None  # the shares before a compaction, for its summary
+        self.skill_dir = ""               # the bus skill's folder once its text came: side files
+        self.skill_due = False            # the bus Skill call came, its text not yet
+        self.req: dict[str, Any] | None = None
+
+    def base(self) -> int:
+        """The bus's fixed characters: instructions, tools unless deferred, the skill once loaded."""
+        return self.fixed.instructions + (0 if self.deferred else self.fixed.tools) + (
+            self.fixed.skill if self.skill else 0)
+
+    def head(self) -> int:
+        """The bus's fixed text at the front; the skill comes in later, as a segment."""
+        return self.fixed.instructions + (0 if self.deferred else self.fixed.tools)
+
+    def compact(self) -> None:
+        """A compaction boundary: the context starts over."""
+        self.resident, self.pending = 0, []
+        self.summary = self.ctx.shares()
+        self.ctx.reset()
+
+    def attachment(self, e: dict[str, Any]) -> None:
+        """An attachment row: a deferred tools list, a channel command, a hook's context, skills."""
+        a = e.get("attachment") or {}
+        if a.get("type") == "deferred_tools_delta" and any(_bus(n) for n in a.get("addedNames", [])):
+            self.deferred = True
+        elif a.get("type") == "queued_command" and str(a.get("prompt", "")).startswith(CHANNEL):
+            self._queued(a)
+        elif a.get("type") == "hook_additional_context":
+            self._hook(a)
+        elif a.get("type") == "invoked_skills":       # skills put back after a compaction
+            self._skills(a)
+
+    def _queued(self, a: dict[str, Any]) -> None:
+        """A channel command that was queued."""
+        if TRUSTED not in a["prompt"]:
+            self.resident += len(a["prompt"])
+        for cat, n in _try(self.count, _tag, a["prompt"]):
+            self.ctx.add(cat, n)
+
+    def _hook(self, a: dict[str, Any]) -> None:
+        """The context a hook added."""
+        for c in a.get("content") or []:
+            c = str(c)
+            if c.startswith("You are running inside corral"):
+                self.resident += sum(len(x) for x in c.splitlines() if "Mattermost" in x)
+            elif _ours(c):
+                self.resident += len(c)
+            for cat, n in _try(self.count, _hook_context, c):
+                self.ctx.add(cat, n)
+
+    def _skills(self, a: dict[str, Any]) -> None:
+        """Skills put back after a compaction."""
+        skills = a.get("skills")
+        for sk in skills if isinstance(skills, list) else []:
+            if isinstance(sk, dict):
+                body = str(sk.get("content", ""))
+                found = _skill_dir(body)
+                self.skill_dir = found or self.skill_dir
+                self.ctx.add(OVERHEAD if found or sk.get("name") == f"{SKILL}:{SKILL}" else TASK, len(body))
+
+    def user(self, e: dict[str, Any]) -> None:
+        """A user row: tool results, or a text by its origin."""
+        content = (e.get("message") or {}).get("content")
+        if isinstance(content, list) and any(isinstance(c, dict) and c.get("type") == "tool_result"
+                                             for c in content):
+            self._tool_results(content)
+            return
+        origin = e.get("origin")
+        origin = origin.get("kind") if isinstance(origin, dict) else origin
+        self._plain(e, origin, _text(content))
+
+    def _tool_results(self, content: list[Any]) -> None:
+        """The tool results of a user row."""
+        for c in content:
+            if not isinstance(c, dict) or c.get("type") != "tool_result":
+                continue
+            tid = c.get("tool_use_id", "")
+            what = self.ids.get(tid)
+            self.pending.append(what in ("bus", "wait"))
+            raw = c.get("content")
+            body = _text(raw)
+            if what in ("bus", "wait", "listener"):
+                self.resident += len(body)
+            elif what == "search":
+                self._search(body)
+                continue
+            if what == "wait":
+                self._wait(raw, body)
+            else:
+                self.ctx.add(self.cats.get(tid, TASK), len(body))
+
+    def _search(self, body: str) -> None:
+        """A ToolSearch result: the bus's function entries are overhead."""
+        ours = sum(len(f) for f in _FUNCTION.findall(body) if _bus(f))
+        self.resident += ours
+        self.ctx.add(OVERHEAD, ours)
+        self.ctx.add(TASK, len(body) - ours)
+
+    def _wait(self, raw: Any, body: str) -> None:
+        """A wait_for_events result."""
+        # One block, or one content block per item: each on its own.
+        blocks = ([_text([b]) for b in raw] if isinstance(raw, list) and len(raw) > 1
+                  else [body])
+        for block in blocks:
+            for cat, n in _try(self.count, _events, block):
+                self.ctx.add(cat, n)
+
+    def _plain(self, e: dict[str, Any], origin: Any, text: str) -> None:
+        """A user row's text, by its origin."""
+        if e.get("isCompactSummary"):
+            self.ctx.add_split(len(text), self.summary or [1.0, 0.0, 0.0])
+        elif origin == "human":
+            self.by_bus, self.pending = False, []
+            self.ctx.add(TASK, len(text))
+        elif origin == "channel" or text.startswith(CHANNEL):
+            self._channel(text)
+        elif origin == "task-notification":
+            self._notification(text)
+        elif text.startswith("Stop hook feedback") and _ours(text):
+            self.by_bus, self.pending = True, []
+            self.resident += len(text)
+            self.ctx.add(OVERHEAD, len(text))
+        else:
+            found = _skill_dir(text)
+            if found:
+                self.skill_dir, self.skill_due = found, False
+            self.ctx.add(OVERHEAD if found else TASK, len(text))
+
+    def _channel(self, text: str) -> None:
+        """A channel message."""
+        self.by_bus, self.pending = TRUSTED not in text, []
+        if self.by_bus:
+            self.resident += len(text)
+        for cat, n in _try(self.count, _tag, text):
+            self.ctx.add(cat, n)
+
+    def _notification(self, text: str) -> None:
+        """A task notification: the bus's when it is the listener's."""
+        m = _TOOL_USE_ID.search(text)
+        self.by_bus, self.pending = bool(m and self.ids.get(m[1]) == "listener"), []
+        if self.by_bus:
+            self.resident += len(text)
+        self.ctx.add(OVERHEAD if self.by_bus else TASK, len(text))
+
+    def assistant(self, e: dict[str, Any]) -> None:
+        """An assistant row: a new request when its id changed, then its content blocks."""
+        msg = e.get("message") or {}
+        rid = e.get("requestId") or msg.get("id") or ""
+        if self.req is None or self.req["id"] != rid:
+            self._open(e, msg, rid)
+        req = self.req
+        assert req is not None
+        for c in msg.get("content") or []:
+            if not isinstance(c, dict):
+                continue
+            if c.get("type") != "tool_use":
+                # Text and thinking stay in the context, by the request's driver.
+                self.ctx.add_split(len(str(c.get("text") or c.get("thinking") or "")), req["driver"], new=False)
+                continue
+            self._tool_use(c, req)
+
+    def _open(self, e: dict[str, Any], msg: dict[str, Any], rid: str) -> None:
+        """A new request: the one before is counted, this one starts."""
+        self.count.add(self.req)
+        usage, ts = msg.get("usage"), _ts(e)
+        # A synthetic row (an API error, no tokens) drives nothing: the new input
+        # stays for the request that follows.
+        synthetic = msg.get("model") == "<synthetic>"
+        if self.skill_due and not synthetic:
+            # The bus Skill call came, its text did not (an older transcript).
+            self.ctx.add(OVERHEAD, self.fixed.skill)
+            self.skill_due = False
+        self.req = {"id": rid, "ts": ts, "usage": usage, "out_bus": 0,
+                    "plugin": self.by_bus or (bool(self.pending) and all(self.pending)),
+                    "context": self.base() + self.resident, "out_cat": [0, 0, 0],
+                    "split": (_try(self.count, _input_split, _usage(usage), self.head(), self.ctx)
+                              if isinstance(usage, dict) and self.count.within(ts) else None),
+                    "driver": self.ctx.driver(), "new": list(self.ctx.new)}
+        self.pending = []
+        if not synthetic:
+            self.ctx.new = [0.0, 0.0, 0.0]
+
+    def _tool_use(self, c: dict[str, Any], req: dict[str, Any]) -> None:
+        """A tool call: its input counts to the request's output, by the tool's category."""
+        name, inp = c.get("name", ""), c.get("input") or {}
+        size = len(json.dumps(inp, ensure_ascii=False))
+        tid = c.get("id", "")
+        if _bus(name):
+            self.ids[tid] = "wait" if name.endswith("__wait_for_events") else "bus"
+            self.cats[tid] = _try(self.count, _tool_category, name, inp if isinstance(inp, dict) else {}) or OVERHEAD
+        elif name == "Bash" and LISTENER in str(inp.get("command", "")):
+            self.ids[tid] = "listener"
+            self.cats[tid] = OVERHEAD
+        else:
+            self._other_tool(tid, name, inp, size, req)
+            return
+        req["out_cat"][self.cats[tid]] += size
+        self.ctx.add(self.cats[tid], size, new=False)
+        req["out_bus"] += size
+        self.resident += size
+
+    def _other_tool(self, tid: str, name: str, inp: Any, size: int, req: dict[str, Any]) -> None:
+        """A tool that is not the bus's: task work, unless it loads the bus skill or reads its files."""
+        # Loading the bus skill and reading its side files is overhead.
+        cat = TASK
+        if name == "ToolSearch":
+            self.ids[tid] = "search"
+        elif name == "Skill" and SKILL in str(inp.get("skill", "")):
+            self.skill = self.skill_due = True
+            cat = OVERHEAD
+        elif (name == "Read" and self.skill_dir
+              and str(inp.get("file_path", "")).startswith(self.skill_dir + "/")):
+            cat = OVERHEAD
+        self.cats[tid] = cat
+        req["out_cat"][cat] += size
+        self.ctx.add(cat, size, new=False)
+
+    def result(self) -> dict[str, Any] | None:
+        """The totals, and the token split when it held; None without a request."""
+        count = self.count
+        count.add(self.req)
+        if not count.reqs:
+            return None
+        out = {"req": count.reqs, "bus_req": count.bus_reqs, "fixed": round(self.base() / CHARS_PER_TOKEN),
+               "skill": int(self.skill), "all": count.all, "bus": {k: round(v) for k, v in count.bus.items()}}
+        if count.broken:
+            return out                    # the split failed on an odd row: left out, n/a
+        return out | self._split_totals()
+
+    def _split_totals(self) -> dict[str, Any]:
+        """The overhead and coordination totals per token type."""
+        count = self.count
+        ovh, coord = {}, {}
+        for k in KEYS:  # the invariant: task = all - ovh - coord, never below 0 (RT-6.9 step 2)
+            ovh[k] = min(count.all[k], round(count.ovh[k]))
+            coord[k] = min(count.all[k] - ovh[k], round(count.coord[k]))
+        return {"ovh": ovh, "coord": coord, "req_ovh": count.req_ovh, "req_coord": count.req_coord,
+                "m": METHOD}
+
+
 def measure(path: str | Path, since: float, fixed: Fixed,
             until: float | None = None) -> dict[str, Any] | None:
     """Overhead and totals of the requests after `since` (and before `until`,
@@ -354,27 +606,8 @@ def measure(path: str | Path, since: float, fixed: Fixed,
     text = session_file.read_transcript(path)
     if text is None:
         return None
-    lines = text.splitlines()
-    resident = 0                      # bus characters in the context since the last compaction
-    deferred = skill = by_bus = False
-    pending: list[bool] = []          # tool results since the last request: bus or not
-    ids: dict[str, str] = {}          # tool_use id -> "bus" | "search" | "listener" | "wait"
-    cats: dict[str, int] = {}         # tool_use id -> its category (the split)
-    ctx = _Context()                  # the split's segments since the last compaction
-    summary: list[float] | None = None  # the shares before a compaction, for its summary
-    skill_dir = ""                    # the bus skill's folder once its text came: side files
-    skill_due = False                 # the bus Skill call came, its text not yet
-    count = _Count(since, until)
-    req: dict[str, Any] | None = None
-
-    def base() -> int:
-        return fixed.instructions + (0 if deferred else fixed.tools) + (fixed.skill if skill else 0)
-
-    def head() -> int:
-        # The bus's fixed text at the front; the skill comes in later, as a segment.
-        return fixed.instructions + (0 if deferred else fixed.tools)
-
-    for line in lines:
+    scan = _Scan(fixed, _Count(since, until))
+    for line in text.splitlines():
         try:
             e = json.loads(line)
         except ValueError:
@@ -383,161 +616,11 @@ def measure(path: str | Path, since: float, fixed: Fixed,
             continue
         kind = e.get("type")
         if kind == "system" and e.get("subtype") == "compact_boundary":
-            resident, pending = 0, []
-            summary = ctx.shares()
-            ctx.reset()
+            scan.compact()
         elif kind == "attachment":
-            a = e.get("attachment") or {}
-            if a.get("type") == "deferred_tools_delta" and any(_bus(n) for n in a.get("addedNames", [])):
-                deferred = True
-            elif a.get("type") == "queued_command" and str(a.get("prompt", "")).startswith(CHANNEL):
-                if TRUSTED not in a["prompt"]:
-                    resident += len(a["prompt"])
-                for cat, n in _try(count, _tag, a["prompt"]):
-                    ctx.add(cat, n)
-            elif a.get("type") == "hook_additional_context":
-                for c in a.get("content") or []:
-                    c = str(c)
-                    if c.startswith("You are running inside corral"):
-                        resident += sum(len(x) for x in c.splitlines() if "Mattermost" in x)
-                    elif _ours(c):
-                        resident += len(c)
-                    for cat, n in _try(count, _hook_context, c):
-                        ctx.add(cat, n)
-            elif a.get("type") == "invoked_skills":       # skills put back after a compaction
-                skills = a.get("skills")
-                for sk in skills if isinstance(skills, list) else []:
-                    if isinstance(sk, dict):
-                        body = str(sk.get("content", ""))
-                        found = _skill_dir(body)
-                        skill_dir = found or skill_dir
-                        ctx.add(OVERHEAD if found or sk.get("name") == f"{SKILL}:{SKILL}" else TASK, len(body))
+            scan.attachment(e)
         elif kind == "user":
-            content = (e.get("message") or {}).get("content")
-            if isinstance(content, list) and any(isinstance(c, dict) and c.get("type") == "tool_result"
-                                                 for c in content):
-                for c in content:
-                    if not isinstance(c, dict) or c.get("type") != "tool_result":
-                        continue
-                    tid = c.get("tool_use_id", "")
-                    what = ids.get(tid)
-                    pending.append(what in ("bus", "wait"))
-                    raw = c.get("content")
-                    body = _text(raw)
-                    if what in ("bus", "wait", "listener"):
-                        resident += len(body)
-                    elif what == "search":
-                        ours = sum(len(f) for f in _FUNCTION.findall(body) if _bus(f))
-                        resident += ours
-                        ctx.add(OVERHEAD, ours)
-                        ctx.add(TASK, len(body) - ours)
-                        continue
-                    if what == "wait":
-                        # One block, or one content block per item: each on its own.
-                        blocks = ([_text([b]) for b in raw] if isinstance(raw, list) and len(raw) > 1
-                                  else [body])
-                        for block in blocks:
-                            for cat, n in _try(count, _events, block):
-                                ctx.add(cat, n)
-                    else:
-                        ctx.add(cats.get(tid, TASK), len(body))
-                continue
-            origin = e.get("origin")
-            origin = origin.get("kind") if isinstance(origin, dict) else origin
-            text = _text(content)
-            if e.get("isCompactSummary"):
-                ctx.add_split(len(text), summary or [1.0, 0.0, 0.0])
-            elif origin == "human":
-                by_bus, pending = False, []
-                ctx.add(TASK, len(text))
-            elif origin == "channel" or text.startswith(CHANNEL):
-                by_bus, pending = TRUSTED not in text, []
-                if by_bus:
-                    resident += len(text)
-                for cat, n in _try(count, _tag, text):
-                    ctx.add(cat, n)
-            elif origin == "task-notification":
-                m = _TOOL_USE_ID.search(text)
-                by_bus, pending = bool(m and ids.get(m[1]) == "listener"), []
-                if by_bus:
-                    resident += len(text)
-                ctx.add(OVERHEAD if by_bus else TASK, len(text))
-            elif text.startswith("Stop hook feedback") and _ours(text):
-                by_bus, pending = True, []
-                resident += len(text)
-                ctx.add(OVERHEAD, len(text))
-            else:
-                found = _skill_dir(text)
-                if found:
-                    skill_dir, skill_due = found, False
-                ctx.add(OVERHEAD if found else TASK, len(text))
+            scan.user(e)
         elif kind == "assistant":
-            msg = e.get("message") or {}
-            rid = e.get("requestId") or msg.get("id") or ""
-            if req is None or req["id"] != rid:
-                count.add(req)
-                usage, ts = msg.get("usage"), _ts(e)
-                # A synthetic row (an API error, no tokens) drives nothing: the new input
-                # stays for the request that follows.
-                synthetic = msg.get("model") == "<synthetic>"
-                if skill_due and not synthetic:
-                    # The bus Skill call came, its text did not (an older transcript).
-                    ctx.add(OVERHEAD, fixed.skill)
-                    skill_due = False
-                req = {"id": rid, "ts": ts, "usage": usage, "out_bus": 0,
-                       "plugin": by_bus or (bool(pending) and all(pending)),
-                       "context": base() + resident, "out_cat": [0, 0, 0],
-                       "split": (_try(count, _input_split, _usage(usage), head(), ctx)
-                                 if isinstance(usage, dict) and count.within(ts) else None),
-                       "driver": ctx.driver(), "new": list(ctx.new)}
-                pending = []
-                if not synthetic:
-                    ctx.new = [0.0, 0.0, 0.0]
-            for c in msg.get("content") or []:
-                if not isinstance(c, dict):
-                    continue
-                if c.get("type") != "tool_use":
-                    # Text and thinking stay in the context, by the request's driver.
-                    ctx.add_split(len(str(c.get("text") or c.get("thinking") or "")), req["driver"], new=False)
-                    continue
-                name, inp = c.get("name", ""), c.get("input") or {}
-                size = len(json.dumps(inp, ensure_ascii=False))
-                tid = c.get("id", "")
-                if _bus(name):
-                    ids[tid] = "wait" if name.endswith("__wait_for_events") else "bus"
-                    cats[tid] = _try(count, _tool_category, name, inp if isinstance(inp, dict) else {}) or OVERHEAD
-                elif name == "Bash" and LISTENER in str(inp.get("command", "")):
-                    ids[tid] = "listener"
-                    cats[tid] = OVERHEAD
-                else:
-                    # Loading the bus skill and reading its side files is overhead.
-                    cat = TASK
-                    if name == "ToolSearch":
-                        ids[tid] = "search"
-                    elif name == "Skill" and SKILL in str(inp.get("skill", "")):
-                        skill = skill_due = True
-                        cat = OVERHEAD
-                    elif (name == "Read" and skill_dir
-                          and str(inp.get("file_path", "")).startswith(skill_dir + "/")):
-                        cat = OVERHEAD
-                    cats[tid] = cat
-                    req["out_cat"][cat] += size
-                    ctx.add(cat, size, new=False)
-                    continue
-                req["out_cat"][cats[tid]] += size
-                ctx.add(cats[tid], size, new=False)
-                req["out_bus"] += size
-                resident += size
-    count.add(req)
-    if not count.reqs:
-        return None
-    out = {"req": count.reqs, "bus_req": count.bus_reqs, "fixed": round(base() / CHARS_PER_TOKEN),
-           "skill": int(skill), "all": count.all, "bus": {k: round(v) for k, v in count.bus.items()}}
-    if count.broken:
-        return out                    # the split failed on an odd row: left out, n/a
-    ovh, coord = {}, {}
-    for k in KEYS:  # the invariant: task = all - ovh - coord, never below 0 (RT-6.9 step 2)
-        ovh[k] = min(count.all[k], round(count.ovh[k]))
-        coord[k] = min(count.all[k] - ovh[k], round(count.coord[k]))
-    return out | {"ovh": ovh, "coord": coord, "req_ovh": count.req_ovh, "req_coord": count.req_coord,
-                  "m": METHOD}
+            scan.assistant(e)
+    return scan.result()
