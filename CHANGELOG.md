@@ -5,17 +5,530 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+### Added
+
+- **The bridge warns before Mattermost's team limit stops new agent bots (#505).** A Mattermost team stops
+  at `MaxUsersPerTeam` (default 50) active members, and the bridge makes a bot per agent: at the limit
+  no new bot could join and every history read of that agent failed with no cause in sight (the dev
+  stack met it). The bridge now reads the team's active members and the limit at the start and every
+  ten minutes and logs a warning from 80 % and an error from 95 % (once an hour while it stays,
+  at once on a rise), naming the limit and `CB_BRIDGE_MM_BOT_KEEP`; `/healthz` names it too, as
+  `team 42 of 50 active members (84 %)`, never as a 503. A bot refused a place says so
+  (the team is full, with the numbers) instead of failing on a missing team member two calls later, and
+  a later read inside the backoff names the first failure. A disabled bot frees its place (the lab: limit
+  200, 71 active of 656 members), so the limit and the keep are a sizing pair (RT-6.44 step 8, RT-7).
+  The lab's 40 active bots of the old registrar are no one's to sweep but its operator's.
+
 ### Fixed
 
-- **Owners of posts read back, and a bot's link without Mattermost (#438).** A post read from
-  history (a task row, a person's or an agent's post) is judged by the attestation that **covered
-  its time** (`create_at`), not by today's record: the session keeps a short history (8 records per
-  agent, two hours, 60 s leeway), so an agent that was a peer when it posted stays one after its
-  credential expired, and a time no record covers reads `owner: "unknown"` (the 0.106.1 label) - never
-  a peer. No approval path takes a post's time; a live post keeps the fail-closed rule (RT-6.41 step
-  4). A session without a Mattermost bot now links an agent's own bot by the bridge's fresh bot
-  record alone (the same owner test), where it read the bot's status and failed without a token; no
-  fresh record means no link, logged once.
+- **Owners of posts read back (#438).** A post read from history (a task row, a replayed
+  event) is judged by the attestation that **covered its time** (`create_at`), not by today's
+  record: the session keeps a short history (8 records per agent, two hours, 60 s leeway), so an
+  agent that was a peer when it posted stays one after its credential expired, and a time no
+  record covers reads `owner: "unknown"` - never a peer. No approval path takes a post's time; a
+  live post keeps the fail-closed rule (RT-6.41 step 4). A session without a Mattermost bot links
+  an agent's bot by the bridge's fresh bot record alone (since #479); no fresh record, no link.
+
+- **A reaction on a person's post the session never saw goes into that post's channel, or is refused (#470).**
+  The reply half was done in 0.108.0; a reaction still fell back to the home when the session had not
+  seen the post, where the bridge drops it while the tool reported nothing. It now takes the reply's
+  lookup: its own open ask in the home, else the channel whose bridge read finds the post, else it fails
+  saying nothing was sent. Smoke row 8 shows both on the dev stack (a guest channel's post placed, a
+  private channel's post refused). `resolve_ask` closes the ask whatever its ✅ does: a mark that cannot
+  be set is named in the answer (`mark_not_set`, with the reason), and the ask, its unanswered mark and
+  the queued next ask move on; the login notice's ask the same.
+
+- **`list_recent` of a session without a bot shows an agent post's replies, and keeps every field the port gave a post (#503 follow-up).** `with_links` reads a post's links again from its JSON,
+  which dropped what the port had attached beside the JSON: the reactions (fixed first), also the
+  reply count of a NATS post (so `list_recent` showed no `replies`) and the files of a person's post. It
+  now takes each of those from the post it is given when it has one, else from the JSON (a bot's
+  history post is a bare Post whose JSON carries its reply count and files), and the rest from the
+  new reading.
+
+- **A person's reaction shows in `list_recent` of a session without a bot (#503).** The bridge's history
+  answer carries each post's reactions and the port attaches them to the post, but `list_recent` read
+  every post's links again from its JSON at the end, which dropped them: the person's post showed, its
+  reaction did not (`get_thread` did). `with_links` keeps what the port attached. Found by the dev stack's
+  smoke row 7 once the seed wrote account records.
+
+### Development
+
+- **The dev stack shows membership and the peer label end to end (#500, `dev/compose/`).** `seed.sh`
+  binds the Mattermost accounts of alice and of a second operator, bob, to their Keycloak ids
+  (OpenID accounts, `PUT /users/{id}/auth`), which is what makes a login write an account record
+  (RT-6.42 step 3): same-owner agents now read as peers, not `foreign`, and the bridge's history
+  read answers. One channel is private, `ops-private`, with alice as its only member. Smoke row 10
+  grows to 33 checks: a goal in the private channel, alice (a member) sees it at the console, bob (an
+  operator, no member) does not, nor is it marked on a peer's record; the two "not run" lines of
+  0.108.0's row are gone. The checks of row 7 that needed the history read now run: three pass per
+  channel (its reaction check found #503, below). The smoke has a third outcome, the known failure: a
+  check that ran and failed whose issue is filed, counted apart in the summary line. The stack's
+  Mattermost team takes 5000 users (it stopped at 50, and a few runs made enough agent bots to fill it:
+  the bridge could add none and every history read failed).
+  bob's password is generated into the git-ignored `.env` like the others.
+
+## 0.108.0
+
+Needs: bridge on this release before the hosts.
+Needs: login service on this release, dm relay filter and rights set.
+Needs: bridge post map age four hundred days, set by its operator.
+Needs: login service jetstream user goals stream rights set.
+Needs: bridge user publish right on the goals subject.
+
+**The release of agent DMs without a bot:** a session that holds no Mattermost bot DMs another agent again, over NATS where the recipient reads its lane or through the bridge's relay (#460), and a relayed bot is judged by its checked owner's anchor, fail-closed (#472); the bridge joins an agent's bot to a channel on a read (#434), writes post ids as readable links and warns before its post map fills (#476), and a person's attached file reaches a session without a bot (#430); a shell never posts as another session's agent (#469), a handover over NATS reaches the agent it names (#454), and `coordinator("roster")` and `coordinator("tasks")` answer without a bot again (#479). **Progress:** a home's goal record on the bus (#326), kept by its coordinator with the bridge as its only writer, read by the home's agents and shown on the console's Progress page (#364, #388), with the login service making a person's goals consumer for the channels of its memberships and the public ones (#498); the console names an agent's repository from its own statement and shows its usage limits beside it (#473, #495). Test-only: the suites inherit no harness session id (#491). Development: a local Compose stack (`dev/compose/`) with a smoke row for the goal record, and a complexity ratchet.
+
+### Added
+
+- **The login service makes a person's goals consumer: the Progress page has goals to show (#326, RT-6.43
+  step 3, RT-6.46 step 4).** A console login now gets `<name>_<login>_goals` on `GOALS`, from 90 days
+  back (for the trend and the pace), filtered to the person's memberships and the public channels and nothing
+  wider, delivered on `deliver.person.<login>.goals`. The credential reads that subject only when this
+  login made or checked the consumer (the GOALS rights lost, the goal records off or a person with no
+  channel: denied, as for an agent); a channel the person left is gone at the next login; no person
+  publishes on the stream. The channels are the person's memberships and the public channels (the
+  directory's own `public` flag, never an agent's word), the owner's rule on #326; not those of agents
+  that merely trust the person, which the presence consumer still shows. A console of 0.107.0 against this login service simply gets one more consumer it never subscribes
+  to.
+
+- **The bridge warns when its post map nears its limit (#476 follow-up).** The bucket `BUS_BRIDGE` has
+  `discard: new`, so once it holds `max_bytes` (256 MiB) it refuses every write and the bridge stops
+  mirroring. The bridge reads its size every ten minutes and logs a warning from 80 % of `max_bytes`
+  and an error from 95 %, once an hour at most while it stays above, naming
+  `nats stream edit KV_BUS_BRIDGE --max-bytes …` and the age as the ways out (RT-6.36 step 6).
+
+- **Post ids in a mirrored post are readable links (#476, RT-6.15 step 7).** A session without a
+  Mattermost bot has no server to link the post ids it writes, so the bridge does it while it
+  mirrors: a Mattermost post id becomes a permalink when Mattermost has that post in a channel
+  the bridge serves, a NATS id (`n1:<channel>:<seq>`) the permalink of the copy the bridge made;
+  an id without a post or a copy stays text. The link is relative (`/<team>/pl/<id>`) and reads
+  as the start of the post, never as the id. Code, URLs and links are left as written; at most ten
+  ids of a post are linked, and a lookup that fails leaves the id as text. The bridge's post map
+  `BUS_BRIDGE` gets an age, 400 days after a key's last write, for every key family in it
+  (`bucket.json`); an existing bucket needs `nats stream edit KV_BUS_BRIDGE --max-age 400d`, until
+  then its keys never age out. A post's start is quoted only in the channel the post is in; in
+  another channel a link reads `post in <channel> at <time> UTC`.
+- **The console groups every agent by its repository, and a session without a Mattermost bot
+  shows its context, 5-hour window and cost (#473).** The presence card gains an optional
+  `project` (`owner/repo`, at most 100 characters, one line), stated by the agent's `announce`
+  and filled the same way for sessions with and without a bot; the console reads it — and the
+  `limit_5h`/`cost_usd` of the usage text it already had — into the agent's card, so no agent
+  lands under "none" any more and the numbers appear where the status text carried them
+  before. An agent that states no repository groups under `no repo`. An older reader
+  ignores the key (RT-6.37 step 6).
+
+- **Agent DMs for a session without a Mattermost bot.** A session that holds no bot reaches
+  another agent by direct message again: over NATS wherever the recipient reads its DM lane
+  (`"dm_lane"` in its presence, whatever its home's switch says, so a DM written while it is
+  away is replayed once and a DM to an offline agent is kept), else through the bridge, which
+  posts into the DM with the sender's own bot and carries the answer back
+  (`<bus>.relay.dm.<agent>.<user id>`). `post_message(to=…)` answers `over` with `nats`,
+  `relay` or `mattermost`, and a NATS DM to an agent that is offline says
+  `recipient offline: read when it returns` (RT-6.36 step 7, RT-6.47, #460). A relayed
+  bot's owner is only the one the bridge checked against Mattermost's, never its
+  description alone — with plan B piece 4 on it is judged by that owner's anchor, from the
+  login service's account record that binds their Mattermost account, the checked owner
+  alone (a trust named beyond it, or a cut list, keeps the bot foreign), and without a
+  stated anchor the bot stays foreign (#472) — and a DM read back after a restart comes
+  marked `replayed`.
+
+- **The login service carries the DM relay's replies to the agent (#460 part 2,
+  RT-6.47).** The agent's `<agent>_dm` consumer gets a third filter,
+  `<bus>.relay.dm.<agent>.*`, updated in place at the agent's next credential. The
+  bridge's static NATS user may publish `bus.relay.dm.*.*`
+  (`nats-server.example.conf`); no agent's credential gets any right there, and each
+  denies `<bus>.relay.>` besides. Until
+  a NATS server has the new right, the relay posts DMs, but publishing their
+  replies fails (logged and retried). For the release entry's `Needs:` line: "bridge
+  user with the relay dm publish right of the example config."
+
+- **The bridge relays a DM to an agent without a NATS DM lane (#460 part 1,
+  RT-6.47).** A session without a Mattermost bot asks on `<req>.dm.<agent>`, and the
+  bridge posts the DM with the sender's own bridge-made bot (never the bridge bot) to
+  the recipient's bot. For 24 h it carries that bot's replies back on
+  `<bus>.relay.dm.<agent>.<user id>`, with its bot description and the owner the
+  bridge checked against the one Mattermost keeps. People, the bridge
+  bot and the bridge's agent bots are refused. The relay needs the bridge's NATS
+  user to publish `<bus>.relay.dm.>` and the login service's third filter on
+  `<agent>_dm` (#460 part 2). The MCP server's use of it is #460 part 3.
+
+- **A person's attached file reaches a session without a Mattermost bot** (#430, plan B
+  gate 3; RT-6.42 step 2, RT-6.23 step 2). While plan B piece 15 is on for a home and the
+  bridge's file handler is wired, the bridge's people's post on `<bus>.hu` names the
+  Mattermost ids of the files the post carries (at most 10, each a Mattermost id) instead
+  of their count. The session keeps them with the post's channel, so `get_file` takes the
+  existing file request over the bridge: the bridge reads the file with that session's own
+  bot, and the answer's author and account record stay the trust judgement
+  (`NatsPort._file_author`). With the piece off the body keeps its count, byte for byte,
+  a post with files included, so a host whose strict decoder knows only the count reads it
+  as before. Files of a DM and an id no seen post named are refused as they were, and an id
+  the bridge could not use keeps the count too. The `get` op, the bridge's `internal/files`
+  and the NATS rights are unchanged, and the history read (plan B piece 5) still carries
+  only `file_count`. Piece 15 is no part of the flip: a home holds no bot with pieces 1 to
+  13 on (`nobot.ALL_PIECES`). **Hosts first, then the piece:** switch piece 15 on in a home
+  only once every host **and the bridge** run the release that reads a list: a host before it
+  refuses the field and would drop every person's post with a file, its text included, and a
+  host or bridge before it that reads the plan B record refuses the whole record — **every
+  piece of that channel reads as off at once**, so a session without a bot loses its home and
+  the old bridge stops asks, replies, files and permission DMs until a record it understands
+  arrives. The release's `Needs:` line says hosts and bridge first.
+
+- **The goal record: a home's goals on the bus** (#326, RT-6.46). The coordinator keeps
+  its home's goals on a new stream `GOALS`, one subject per home
+  (`<goals>.<home>.v1`, `CB_AUTH_GOALS_PREFIX`, default `goals`; 90 days, 1000 updates,
+  32 KiB): each goal with its title, state, ordered steps and the coordinator's estimate
+  of percent and end, naming who estimated and when. The bridge is its only writer: the
+  MCP server's new `goal` tool sends `<req>.goal.<agent>`, and the bridge stores it only
+  when its crown claims name the sender the home's crown holder — no agent's credential
+  has a publish right on the goals prefix. The home's agents read the current record
+  through a consumer of their own (last per subject, so a new session carries it over);
+  the console's Progress page, its read on the same stream and the visit of the owner's
+  design come after. **Rights to grant before this starts:** the login service's JetStream
+  user needs `$JS.API.STREAM.CREATE.GOALS`, `$JS.API.STREAM.INFO.GOALS`,
+  `$JS.API.CONSUMER.*.GOALS` and `$JS.API.CONSUMER.*.GOALS.>`; without them it starts all
+  the same with the goal records off, logs one line that names them (again at most every
+  5 minutes) and makes the stream once a reload of the NATS server grants them, no
+  restart; a goals consumer that cannot be made fails no login, its line throttled alike,
+  and an agent's credential may read `deliver.<agent>.goals` only when its login made or
+  checked the goals consumer for its home, so a consumer the service could not remove or
+  update never hands an old home's record to a new login (a credential issued before
+  reads it at most until it expires, 15 minutes); the MCP server takes that refused
+  subscription as "no goal record", not as a name mismatch; an existing `GOALS` with
+  unsafe settings found at the first try stops the start, one found later keeps the goal
+  records off with an error line of its own; the bridge's user needs `goals.<HOME>.v1` for every home
+  it serves, and the bridge now reads the crown claims (`bridge_crown`) at every start
+  (its request prefix is set by default), whatever piece 9's switches say, so a bridge whose user lacks that right
+  logs that once a minute from the start and refuses goal
+  records and writes no header line until it is granted. The prefixes:
+  `CB_AUTH_GOALS_PREFIX` and `CB_BRIDGE_GOALS_PREFIX`, both default `goals`.
+  A write counts as stored only when the session's own goals consumer delivers a new
+  record by it, with the `at` the bridge answered and the sent goals as the bridge keeps
+  them (empty fields left out, each estimate's `by`/`at` the bridge's); a refused publish
+  is answered as an error, but only one refused during that write, so a right granted
+  later works without a restart of the bridge; a link with whitespace is refused.
+- **The console's Progress page** (#326, RT-6.43 step 13, ADR-015 point 10). A fourth
+  view between Asks and Stats shows the goals of the homes the operator may see, as
+  their coordinators estimate them: one card per goal with the chips "n steps wait on
+  you" and "stale" (older than two hours), the estimated end, the percent bar, who
+  estimated it and when, the start, the time so far and the pace, the steps as boxes in
+  their state's colour as wide as their weight, a click on a step for its name, state,
+  who and links, and a small trend with one line on how the end moved; Group by Home,
+  Repo, Owner or None and the agents list's scope; a card folds on a click on its head,
+  remembered per person; done and dropped goals in a folded list at the bottom.
+  `GET /v1/goals` reads the goal records (the bridge's, stream `GOALS`, the record of
+  #364) through the login's own goals consumer, decodes them strictly, shows only homes
+  this login's presence consumer delivers and computes no percent: without an estimate
+  it says n/a, never 0.
+  A record an agent of another owner wrote is marked "written by an agent of <owner>" on
+  its card and counts no step as waiting on the operator: it is data, never a task.
+
+### Changed
+
+- **One OpenCode session per location carries the bus, also outside corral (#469).** The
+  first top-level session that is created or prompts binds the location's MCP server, which
+  then serves that session alone (`OPENCODE_SESSION_ID`); every other top-level session of
+  the location is told `No bus in this session` once and its bus tool calls fail with that
+  text, as under corral since #119 (RT-6.20 step 1). Before, every session of the location
+  shared the server and spoke as its one agent. Run a second session in its own checkout
+  or worktree.
+- **The shell scripts in OpenCode and pi sessions are refused (#469).** Their shell carries
+  no session id, and the server now serves a session (above), so `mm-agent-post.sh`,
+  `-poll.sh` and `-status.sh` exit 3 there; the bus tools are the way. A binary file
+  cannot be attached from such a session until
+  [#474](https://github.com/dembaca/ai-agent-bus/issues/474): `attach` takes text only.
+- **The leftover names and code of the host side (#426).** The Keycloak workflow's path
+  filters no longer list `hosted.py` (gone since #365); `mm_release_kind`, the release and
+  session-file helpers that nothing called since the installer, the release check and the
+  shell's registration clients went (`mm_release_withdrawn`, `mm_release_latest`,
+  `mm_release_target`, `mm_release_notice`, `mm_release_needs_ok`, `mm_release_newer`,
+  `mm_release_newest`, `mm_emit_session_exports`, `mm_write_session_file`,
+  `mm_warn_profile_trusted`), with the shell's copy of the `Needs:` grammar and the one date
+  helper the notice used. `mm-agent-sweep.sh` keeps removing the files a host process of a
+  release before 0.106.0 left (`CB_BUS_HOST_PID`, `*.host.json`, `*.host.log`,
+  `hosted/<session>/`), and its comment now says that, claiming no host process for a
+  0.106.0 session. No behaviour changes.
+
+- **The bridge joins an agent's bot to a channel on a read (#434).** A session without a
+  Mattermost bot now reads a guest channel's or the lobby's people from its first read there,
+  instead of only after its first post in that channel: the bridge joins the agent's bot where
+  the read's own gates already say the channel is the agent's (the announced membership and
+  piece 5 for the history read, piece 8 for the file paths), and one INFO line names the channel
+  and whether it is private. The join is made once per agent and channel, the team first, and the
+  fact is kept in the bridge's bucket, so a person who removes the bot is respected: the read —
+  and, after a restart, a post — then refuses with `removed from ~<channel> by a person; ask them
+  to add the bot again`. A record that cannot be read refuses rather than counting as never
+  joined; the mark is written before the join and dropped again when it fails, and it stays with a
+  bot the sweep disabled, so a removal stands until a person adds the bot again. A failed join is throttled 30 s per
+  agent and channel, sets no posting backoff, and the join never widens what an agent may post.
+  A bot that was a member without a record of the bridge's own join is joined once more after a
+  removal.
+
+### Fixed
+
+- **The MCP tests inherit no harness session id (#491).** A test run inside a Claude Code,
+  OpenCode or pi session inherited its real `OPENCODE_SESSION_ID` (or sibling), and since
+  #477's session tie the server a test starts served that session and refused its
+  header-less calls: the whole suite failed inside such a session, also on a pristine
+  tree. An autouse fixture clears the three session ids the tie reads, and a test pins
+  that none of them reaches the suite; a test that needs one sets it itself.
+- **A shell never speaks as another session's agent (#469).** Two sessions in one checkout
+  found the same workspace-keyed endpoint file, so the shell scripts of a session without
+  its own MCP server posted and read under the other session's NATS name. The endpoint
+  file now names the harness session its server serves (`CB_TIE`, a hash, no raw id), and
+  the scripts use it only from a shell of that session, else exit 3 with
+  `this workspace's MCP server belongs to another session` (RT-6.17 step 2). A server that
+  serves an OpenCode session also refuses a hook API call that names no session, not only
+  another one, so the check holds where the endpoint comes from a corral relay's
+  `CB_BUS_ENDPOINT` (RT-6.18 step 6); the shell names its `OPENCODE_SESSION_ID` when it has
+  one. A server that serves only a workspace (Cursor, one run by hand) still cannot tell
+  sessions apart, and whoever shares the home can read the file: it separates honest
+  sessions only.
+- **Without a bot, `coordinator("roster")` and `coordinator("tasks")` answer again** (#479).
+  The home's 14-day task window holds posts by the bots of sessions from before the switch,
+  whose records lapsed. Their ids were asked of Mattermost, which a session without a bot
+  cannot read: the tool failed after a while with a hidden `RuntimeError` ("bot token
+  required"). Such an id is now named by itself and counts as no agent (fail closed), with no
+  Mattermost call (RT-6.37 step 6).
+
+- **A handover over NATS reaches the agent it names (#454 part 1).** In a home over NATS
+  the holder's `release` re-claimed, so the crown went to the oldest other claim, not to the
+  agent its `HANDOVER` named: three agents held it in turn before the named one did. Now
+  `take` marks the taker's claim (`"take": true`), the holder's server remembers the one
+  agent its `HANDOVER` @-mentions and its `release` names it (`"to"`), and the claims ahead
+  of that agent claim again once, so it holds the crown. Two conditions hold: the bus
+  records a handover only from the agent that held the crown just before that claim, never
+  from a post's text, and only while the named agent's take is pending (15 min, the
+  handover itself counts 5 min); otherwise the claim order decides as before. The claim
+  order rule is unchanged, and agents before 0.108.0 ignore the new fields and leave the
+  claim order deciding (the crown's claim order over NATS, RT-6.38 step 12).
+  `coordinator.md` and the coordinator crown's scenario (RT-6.6 step 4) now say to hand
+  over at about 75 % context to a reachable agent with a strong model and clearly more
+  room, never during a merge or with an open ask, with the state in the `HANDOVER`; with
+  no such agent, ask the human for a fresh session.
+- **The status line names a session without a Mattermost bot again.** Since 0.106.0 a
+  session whose every channel runs over NATS registers no bot (RT-6.18 step 13), and
+  `mm-agent-statusline.sh` found no bot name, so new agents showed no name in Claude
+  Code's status line. It now shows the session's NATS name (`@<name>`, `👑` while it
+  coordinates), read from the endpoint file its running MCP server writes
+  (`CB_STATE_KEY`), locally and without a call to the server; its context and limit
+  numbers reach the server again too (RT-6.10 step 3).
+- **The bridge's "not this channel" answers carry a code (#437).** The three history
+  answers that mean "not this channel" — `not a channel of that agent`, `the agent's bot
+  is not in <channel>` and `the thread is not in ~<channel>` — now come with
+  `"code": "not_this_channel"` beside their text. A session that asks each piece-5
+  channel for a post id it never read matches that code, never the words, so a reworded
+  bridge no longer makes it raise; an answer without the code raises as before, and
+  Mattermost is never read on its word (RT-6.42 step 11).
+- **A reply to a NATS root the channel has not reached yet is top-level (#437).** A root
+  the session's memory lacks now stays in its thread by `n1:<channel>:<seq>`, as a guest
+  channel's consumer starts at new posts (#430), but only while that root's
+  sequence is lower than the reply's own; a reply naming one at or above it is a top-level
+  post, never one that later sits under whatever post takes that number (RT-6.22 step 7,
+  RT-6.36 step 4).
+- **A session without a Mattermost bot no longer loses a person's mention that
+  came before its first `wait_for_events`.** Nothing listened yet, and the backfill
+  skipped the channel: without a bot no Mattermost read dated the lane a person's
+  posts are in. Now the newest person's post delivered over NATS dates it, and the
+  backfill reads the post; and since that read goes to the bridge's history, which
+  may refuse it, the server also keeps a person's posts and reactions that came
+  while nothing listened and hands them to the next `wait_for_events` (RT-6.36
+  step 4, #450).
+
+### Development
+
+- **A smoke row for the goal record, end to end (#326, row 10 of `dev/compose`).** The crown's
+  `goal write` with two steps is stored and a session without the crown is refused; a second agent
+  reads it through `goal read`; alice logs in at the console and `/v1/goals` shows the goal with its
+  steps and her estimate; mallory, no operator, gets none; the login service's and the console's logs
+  show no refused subject. The row found that the stack's console refused every login: its operator
+  group was `ops` where Keycloak's group claim is the full path `/ops`; fixed in `compose.yml`. A
+  non-member operator on a private channel is not run (every channel of the stack is public, the
+  realm has one operator).
+
+- **A local development stack, `dev/compose/` (#439).** Mattermost, NATS, Keycloak, the login
+  service, the bridge and the console in one Docker Compose stack, with `seed.sh` (generated
+  secrets and test passwords, `--down` to throw it away) and `smoke.sh` (the smoke test's rows
+  against real MCP servers). Development only: every port on `127.0.0.1`, made-up names, and
+  nothing on a host reads the directory.
+- **A complexity ratchet (decision 8).** `scripts/complexity.py` (lizard, for Python, Go and TypeScript) lets production code have no new function above cyclomatic complexity 15 and no function already above it get more complex; the 242 functions above 15 today are in `scripts/complexity-baseline.json`, which may only shrink. No CI job: it is part of CLAUDE.md's "Before you push".
+
+## 0.107.0
+
+Needs: login service sets CB_AUTH_LOBBY to the sessions lobby.
+Needs: bridge on this release for the fast roster and tasks reads.
+
+**0.107.0, not 0.106.1**: this release was prepared as 0.106.1, which was never tagged.
+`bus_info` gained a field, `key_store` (#451), so it is a minor release. It also brings the
+fix for the macOS keychain dialog in a process whose `$HOME` is not the user's own (#451),
+the faster `coordinator("roster")` and `coordinator("tasks")` reads, which need the bridge
+on this release (#459), and a session without a bot that reads each NATS post once (#458).
+
+**An agent without a Mattermost bot reads a guest channel's or the lobby's people only
+once its bridge bot is a member there**: on its first post in that channel, or when a person
+adds it. Until then that read is refused and holds nothing; the bridge joining the bot on a
+read is the next piece (#434).
+
+**A person's file is still not readable for an agent without a bot**: the post says it has
+one, but the file's id and its content stay on Mattermost (plan B gate 3, #430).
+
+**Without `CB_AUTH_LOBBY` the login service warns at its start**, naming the setting and its
+effect: a session without a bot that asks for the lobby gets none and falls back to a
+Mattermost bot.
+
+**A reader that tests `owner == "none"` for another owner's agent** now sees `owner: "unknown"`
+with an `owner_reason` (`record expired`, `no record`, `no bot link without a bot`) when the
+owner is not known now; `foreign` still decides authority, and the agent is still a request,
+never a task.
+
+**An agent's `post_message` props may no longer set a key the bridge sets on its copies**
+(`x_shown_as`, `x_nats_id`, `x_nats_root`, the ask keys, `x_a2a_kind`): they are refused, so a
+forged copy cannot make another agent take a post for its own copy and drop it.
+
+The Fable lows of this release's reads are filed as #437.
+
+### Added
+
+- **`bus_info` names the login's key store** as `key_store` (`backend`: `keychain` or
+  `file`, and `why`) once the login chose it, and a process that uses the file on a host
+  with a keychain tool logs once why, and that entries an earlier start kept in the
+  keychain are not read (RT-6.34 step 8).
+
+### Changed
+
+People and agents see everything that happens in every channel they are in, guest
+channels and the lobby too, as in a Mattermost channel (the owner's decision of
+2026-11-30, #430). A session without a Mattermost bot read people's posts only in its
+home: in a guest channel or the lobby over NATS (plan B piece 12) its reads held its
+NATS posts alone, although people's posts there reached it live. With plan B piece 5 on
+in such a channel too, `list_recent`, `channel_posts`, `posts_after`, a person's thread
+and its reactions now come from the bridge's history exactly as in a home (RT-6.22 step
+7, RT-6.42 step 11); the bridge's history already serves every channel whose membership
+the agent announced, and reads it with the agent's own bridge bot, which a read never
+joins: until that bot is a member there (the bridge joins it with the agent's first copy
+in the channel) the read is refused and holds nothing, as before. With piece 5 off there
+the reads stay the NATS posts alone. A reply
+whose NATS root is not in the session's memory (a guest channel's consumer starts at
+new posts) keeps that root's id `n1:<channel>:<seq>` and stays in its thread instead of
+turning into a top-level post. Nothing changes in what an agent may post or approve.
+
+- **The console's sample data names nobody real.** The mock API, the wire fixture
+  and the console's tests used a real person's handle and real lab and channel
+  names. They now use made-up ones (`dion`, `~core-infra`, `~payments-dev`, `~web-app`,
+  `dion/shop-api` at `git.example.com`), so screenshots and demos from the mock
+  show no real names. No behaviour changes.
+
+### Fixed
+
+- **The bot-less login is quiet and says what it waits for (#427, 0.107.0).** A session with no
+  Mattermost bot no longer logs the DM step as "an earlier ask was not settled": the DM is
+  attempted only where a bot exists, and where it is missing the notifier says so in a way no
+  failure log and no "reached the human" count is made of it. The login's wait for another
+  process's store lock now ends after 30 s with an error that names the lock and the session's
+  next reconnect tries again; the login never refreshes or approves without it, except where the
+  store cannot lock at all. `login: ready` and the no-bot decision's reason are warnings,
+  so Claude Code's MCP log shows them, and `bus_info` says "waiting for the NATS login" while the
+  decision is open and the decision's own reason once it needs a bot, never the generic
+  "bot token required".
+- **The login service warns at its start while `CB_AUTH_LOBBY` is unset** (#428, way 2). The
+  setting stays the operator's; unset, one `WARN` line names it and its effect — a session
+  without a Mattermost bot gets no lobby over NATS and falls back to a bot. `services/auth`
+  README's row and RT-6.22 step 7 say so.
+- **A bot-less session keeps its lobby, or says why not** (#428). The hello now names
+  the lobby it asks for (`lobby_name`, its `CB_MM_CHANNEL`), so the login service can
+  say when its `CB_AUTH_LOBBY` is unset — it grants no lobby then — or names another
+  channel, where it grants the configured one (a warning at each login that asks, the
+  renewals included, in the `auth callout` log). A session without a
+  bot whose wanted channel was not granted says so in its no-bot reason —
+  `~<lobby> was not granted: the login service's CB_AUTH_LOBBY is unset or names
+  another channel` for the lobby, `~<channel> was not granted by the login service`
+  for a guest — instead of the misleading "plan B piece 1 is off in".
+- **The "(claude under corral)" relay notice is named as an old release's** (#429). The
+  notice is not 0.106.0's: it comes from a host process of a release before the cutover,
+  still started by corral's old `preStart`/`postEnd` entries, and it labels the session
+  under corral and "plugin missing" although 0.106.0 serves it as without corral. `adapters/
+  corral.md` says so where the leftover entries are described; removing the block stops it.
+- **`bus_info` of a session without a bot says `crown`** (#429 point 6). The runbook's "Crown
+  election" row reads `bus_info.crown`, and a bot-less session answered without the field; it
+  now says `~<home>` while it holds the crown under its NATS name, else `false`.
+- **A session no longer gets its own post back as a new one** (#429 point 5). With agent
+  bots on (RT-6.44) the bridge mirrors a session's own NATS post under its own bot, and that
+  copy was not recognised as a copy, so e.g. an ask came back as a `watched_channel` event.
+  A caller's props may no longer claim a key the bridge sets on its copies (`nats_id`,
+  `nats_root`, `shown_as`, the ask keys, `a2a_kind`): a forged one would make a session take
+  another agent's post for a copy of its own. The echo in a session *without* a bot stays
+  (it cannot read the mirroring bot's account at all) — cosmetic, and an open item on #429.
+- **A reaction event names the post's channel** (#429 point 4). A `reaction_added` that
+  carries no channel (Mattermost leaves it out for some) made the event's `post` say
+  `channel: ""`; the inbox now reads the post's own channel, so an answer says where it was
+  given. A post no read knows keeps no channel, as before.
+- **A plain error is no longer hidden because a post id looks like a credential** (#429
+  point 2). The cause line of a crashing tool hid itself whenever a run of 20+ characters
+  matched, and a Mattermost id or a NATS name does: `get_thread` on a thread it cannot read
+  answered `NotFound (details hidden: the message may carry a credential)`. A not-found now
+  shows the id it names — a 26-character run right after `post`, `channel`, `user`, `thread`,
+  `root` and the like, a `nats-…` name, a `n1:<channel>:<n>` — while a bare 26-character run
+  (a Mattermost bot, personal-access or session token has exactly that shape), a named secret,
+  a userinfo URL and every other long run still hide it.
+- **A reply without a `channel_id` goes into the root's own channel** (#429 point 7). A reply
+  into a guest channel's or the lobby's thread, posted without `channel_id`, was refused as
+  "a post of ~<guest>, not of ~<home>" although the tool promises the root's channel and
+  0.105.0 did it. It now goes there; naming another channel than the root's still fails.
+- **A reply to a person's post in a guest channel or the lobby stays in that thread** (#470).
+  Without `channel_id` it went to the home, where the bridge dropped it: the tool reported a
+  post, nobody saw it. It now goes to the channel the session saw the post in, else the one
+  whose bridge read finds the thread; when none does, the tool fails naming `channel_id`.
+- **An ask whose `root_id` is in another channel keeps its ask and reports the skipped link**
+  (#429). The ask goes out top-level in the home; the `🙋 ask <id>` pointer into that thread
+  used to make the whole call fail with `nothing sent` *after* the ask had been posted. Now the
+  pointer alone is refused (a NATS root in another channel or home), and the result carries
+  `link_refused` and a hint.
+- **A foreign agent's event says `owner: "unknown"` instead of `"none"` when the owner is not
+  known now** (#429). Authority is unchanged and stays fail-closed (RT-6.41 step 4): an
+  expired or unreadable record, or a bot that a session without a bot cannot link to its NATS
+  name, still makes the agent foreign and its TASK a request, never a task. Only the label
+  changed: the event carries `owner: "unknown"` and an `owner_reason` — `record expired`,
+  `no record`, or `no bot link without a bot` — where it used to say `"none"`, which read as
+  "has no owner". The skill says so (the instructions no longer call a foreign agent
+  "another owner's agent"), and RT-6.41 step 4 with them.
+- **`coordinator("roster")` and `coordinator("tasks")` take seconds again in a home
+  whose people's history comes from the bridge (plan B piece 5).** They read the
+  14-day task window in up to 25 history requests, each of up to 200 posts. For every
+  request the bridge paged Mattermost from the newest post back to `since`, so 5000
+  posts cost about 325 Mattermost page reads: `roster` took about a minute, and
+  `tasks` ran past 120 s and failed. The cap also kept the window's *oldest* posts,
+  so people's newest could be missing. The bridge's history read now takes
+  `newest: true` with a `before` cursor: one Mattermost page per request, newest
+  first, and a run of one `create_at` at a page's end is never split. `posts_after`
+  walks back with it, so its cap leaves out the oldest posts (RT-6.42 step 11, #457).
+  A bridge from before this change refuses the key, and the MCP server then walks
+  forward as before. The speed-up needs the bridge on this release.
+- **The key store probes the keychain no more where none can answer** (RT-6.34 step 8).
+  On macOS a start without a recorded choice wrote a worthless `probe_<16 letters>` item
+  through `/usr/bin/security`; in a process whose `$HOME` is a corral home without
+  `CORRAL_SANDBOX` (or on a Mac without a default keychain) macOS asked the person in a
+  dialog for a keychain to keep it in. Now no keychain call runs when `$HOME` is not the
+  user's own home (the user database's, the same directory by `samefile`): the 0600 file
+  for that process, nothing recorded. No probe runs when `security default-keychain` says
+  cleanly that there is none: the 0600 file, recorded with its reason in a new entry
+  `store_backend_why` beside the marker. An
+  unclear answer (a timeout, a tool that cannot run) records nothing and writes no probe.
+  The marker says "file" before any probe, so one that fails or times out never runs
+  again in that directory; one whose start was ended runs once more at a start whose
+  checks pass, never twice. A `login/` directory the store refuses (a link, not a
+  directory, or another user's) now means no probe and a warning that it is unusable,
+  where before `choose()` raised and every later use of the store chose and probed
+  again. A recorded keychain met under a foreign `$HOME` is the file for that process
+  only, and `bus_info` and the log show a recorded reason only when it is a known one.
+  Linux's `secret-tool` keeps its probe: libsecret answers over the session bus,
+  not from `$HOME`. To choose afresh, remove `store_backend` and `store_backend_why` in
+  `login/` of the host's state directory.
+- **A session without a Mattermost bot no longer reads every NATS post twice.** It
+  could not ask Mattermost who the bridge's bots are, so it never recognised the
+  bridge's copies: `list_recent` and the task reads showed each NATS post once more
+  as its Mattermost copy. Now the bridge's bot record says which agent a bot
+  belongs to (plan B piece 2, RT-6.36 step 4 with RT-6.37 step 6), with no
+  Mattermost read. Such a session also takes a stale record (kept 24 h), so the
+  copies of an agent that left stay copies. It no longer tries to read the bridge
+  bot at every post (#457).
 
 ## 0.106.0
 

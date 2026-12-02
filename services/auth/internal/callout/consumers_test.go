@@ -284,7 +284,8 @@ func TestALoginMakesTheConsumers(t *testing.T) {
 		{"BUS", "_ch_home", "ch.home", []string{"bus.ch.home.*"}},
 		{"BUS", "_ch_secret", "ch.secret", []string{"bus.ch.secret.*"}},
 		// the DM lane, with a person's direct message to this agent on it (plan B piece 10)
-		{"BUS", "_dm", "dm", []string{"bus.dm." + bob.name + ".*", "bus.hu.dm." + bob.name + ".*"}},
+		// and, since #460 (RT-6.47), the replies the bridge's DM relay carries to it
+		{"BUS", "_dm", "dm", []string{"bus.dm." + bob.name + ".*", "bus.hu.dm." + bob.name + ".*", "bus.relay.dm." + bob.name + ".*"}},
 		// the channel's people and their answers from the console (issue 285)
 		{"BUS", "_hu_home", "hu.home", []string{"bus.hu.home.*", "bus.ans.home.*"}},
 		{"BUS", "_hu_secret", "hu.secret", []string{"bus.hu.secret.*", "bus.ans.secret.*"}},
@@ -503,7 +504,7 @@ func TestSinceNeverReachesBackFurtherThan14Days(t *testing.T) {
 	c.publish("bus.ch.home.agent-other", "second")
 	reconcile := func(agent string, since uint64) *nats.ConsumerInfo {
 		t.Helper()
-		if err := c.mgr.Reconcile(ctx5(t), agent, "alice", "alice", []string{"home"}, map[string]uint64{"home": since}); err != nil {
+		if err := c.mgr.Reconcile(ctx5(t), agent, "alice", "alice", []string{"home"}, "home", map[string]uint64{"home": since}); err != nil {
 			t.Fatal(err)
 		}
 		return c.info("BUS", agent+"_ch_home")
@@ -671,8 +672,8 @@ func TestRemoveOwner(t *testing.T) {
 
 type failingConsumers struct{}
 
-func (failingConsumers) Reconcile(context.Context, string, string, string, []string, map[string]uint64) error {
-	return errors.New("jetstream is down")
+func (failingConsumers) ReconcileGoals(context.Context, string, string, string, []string, string, map[string]uint64) (bool, error) {
+	return false, errors.New("jetstream is down")
 }
 
 func TestAConsumerFailureRefusesTheLogin(t *testing.T) {
@@ -818,7 +819,7 @@ func TestAgentsWhoseNamesShareAPrefixDoNotShareConsumers(t *testing.T) {
 	c := newConsumerLab(t, nil)
 	ctx := ctx5(t)
 	for _, a := range []string{"x", "x_y"} {
-		if err := c.mgr.Reconcile(ctx, a, "alice", "alice", []string{"home"}, nil); err != nil {
+		if err := c.mgr.Reconcile(ctx, a, "alice", "alice", []string{"home"}, "home", nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -833,7 +834,7 @@ func TestAgentsWhoseNamesShareAPrefixDoNotShareConsumers(t *testing.T) {
 		return n
 	}
 	// x's reconcile with no channels must not remove x_y's.
-	if err := c.mgr.Reconcile(ctx, "x", "alice", "alice", nil, nil); err != nil {
+	if err := c.mgr.Reconcile(ctx, "x", "alice", "alice", nil, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if c.info("BUS", "x_y_ch_home") == nil || c.info("BUS", "x_ch_home") != nil {
@@ -869,11 +870,11 @@ func TestAByeWithManyOtherConsumersRemovesOnlyTheLeaversAndListsNothing(t *testi
 	c := newConsumerLab(t, nil)
 	ctx := ctx5(t)
 	for i := range 30 {
-		if err := c.mgr.Reconcile(ctx, fmt.Sprintf("other%d", i), "alice", "alice", []string{"home"}, nil); err != nil {
+		if err := c.mgr.Reconcile(ctx, fmt.Sprintf("other%d", i), "alice", "alice", []string{"home"}, "home", nil); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := c.mgr.Reconcile(ctx, "leaver", "alice", "alice", []string{"home", "a", "b"}, nil); err != nil {
+	if err := c.mgr.Reconcile(ctx, "leaver", "alice", "alice", []string{"home", "a", "b"}, "home", nil); err != nil {
 		t.Fatal(err)
 	}
 	var lists, names atomic.Int32
@@ -885,7 +886,7 @@ func TestAByeWithManyOtherConsumersRemovesOnlyTheLeaversAndListsNothing(t *testi
 		t.Cleanup(func() { _ = sub.Unsubscribe() })
 	}
 	_ = c.nc.Flush()
-	if err := c.mgr.Reconcile(ctx, "leaver", "alice", "alice", []string{"home", "a"}, nil); err != nil { // b dropped
+	if err := c.mgr.Reconcile(ctx, "leaver", "alice", "alice", []string{"home", "a"}, "home", nil); err != nil { // b dropped
 		t.Fatal(err)
 	}
 	if c.info("BUS", "leaver_ch_b") != nil {
@@ -1047,18 +1048,18 @@ func TestAFailedRecordLeavesNoUnrecordedConsumer(t *testing.T) {
 		}
 	})
 	agent, owner := "agent-rec", "alice"
-	if err := c.mgr.Reconcile(ctx5(t), agent, owner, owner, []string{"home"}, nil); err != nil {
+	if err := c.mgr.Reconcile(ctx5(t), agent, owner, owner, []string{"home"}, "home", nil); err != nil {
 		t.Fatal(err)
 	}
 	fail.Store(true)
-	if err := c.mgr.Reconcile(ctx5(t), agent, owner, owner, []string{"home", "gb"}, nil); err == nil {
+	if err := c.mgr.Reconcile(ctx5(t), agent, owner, owner, []string{"home", "gb"}, "home", nil); err == nil {
 		t.Fatal("the failing record did not fail the reconcile")
 	}
 	if c.info("BUS", agent+"_ch_gb") == nil {
 		t.Fatal("the new channel's consumer was not made before the record failed")
 	}
 	fail.Store(false)
-	if err := c.mgr.Reconcile(ctx5(t), agent, owner, owner, []string{"home"}, nil); err != nil {
+	if err := c.mgr.Reconcile(ctx5(t), agent, owner, owner, []string{"home"}, "home", nil); err != nil {
 		t.Fatal(err)
 	}
 	if c.info("BUS", agent+"_ch_gb") != nil {
@@ -1079,18 +1080,18 @@ func TestAFailedRemovalIsRetriedByTheNextReconcile(t *testing.T) {
 		}
 	})
 	agent, owner := "agent-rm", "alice"
-	if err := c.mgr.Reconcile(ctx5(t), agent, owner, owner, []string{"home", "ga"}, nil); err != nil {
+	if err := c.mgr.Reconcile(ctx5(t), agent, owner, owner, []string{"home", "ga"}, "home", nil); err != nil {
 		t.Fatal(err)
 	}
 	fail.Store(true)
-	if err := c.mgr.Reconcile(ctx5(t), agent, owner, owner, []string{"home"}, nil); err == nil {
+	if err := c.mgr.Reconcile(ctx5(t), agent, owner, owner, []string{"home"}, "home", nil); err == nil {
 		t.Fatal("the failing removal did not fail the reconcile")
 	}
 	if c.info("BUS", agent+"_ch_ga") == nil {
 		t.Fatal("the consumer is gone although its removal failed")
 	}
 	fail.Store(false)
-	if err := c.mgr.Reconcile(ctx5(t), agent, owner, owner, []string{"home"}, nil); err != nil {
+	if err := c.mgr.Reconcile(ctx5(t), agent, owner, owner, []string{"home"}, "home", nil); err != nil {
 		t.Fatal(err)
 	}
 	if c.info("BUS", agent+"_ch_ga") != nil {
@@ -1145,5 +1146,54 @@ func TestAFreshHostReadsPresenceAgainARenewalDoesNot(t *testing.T) {
 			subjects[g.Subject] = true
 		}
 		return subjects["presence.bob.agent-other"] && subjects["presence.member.home.agent-other"]
+	})
+}
+
+// The home's goal record comes back the same way (RT-6.46 step 4): a renewal of
+// a running session keeps the goals consumer's position, a new session of the
+// same name recreates it and reads the record it carries over.
+func TestAFreshHostReadsTheGoalRecordAgainARenewalDoesNot(t *testing.T) {
+	c := newConsumerLab(t, nil)
+	host := newHost()
+	a, err := c.login("alice", host, Hello{Home: "home"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := c.listen(a, "deliver."+a.name+".goals")
+	body := []byte(`{"v":1,"home":"home","by":"bob","at":"2026-11-29T00:00:00Z","goals":[{"id":"g","title":"t","state":"active"}]}`)
+	if err := c.nc.Publish("goals.home.v1", body); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the goal record delivered", func() bool { return len(take(in, 200*time.Millisecond)) > 0 })
+	before := c.info("GOALS", a.name+"_goals")
+	if before == nil || before.Config.DeliverPolicy != nats.DeliverLastPerSubjectPolicy {
+		t.Fatalf("goals consumer: %+v", before)
+	}
+	if _, err := c.login("alice", host, Hello{Home: "home"}); err != nil { // a renewal
+		t.Fatal(err)
+	}
+	after := c.info("GOALS", a.name+"_goals")
+	if after == nil || !after.Created.Equal(before.Created) || after.Delivered.Stream != before.Delivered.Stream {
+		t.Fatalf("a renewal moved the goals consumer: %+v -> %+v", before, after)
+	}
+	if got := take(in, 300*time.Millisecond); len(got) != 0 {
+		t.Fatalf("a renewal replayed %d records", len(got))
+	}
+	if _, err := c.login("alice", host, Hello{Home: "home", Since: map[string]uint64{"@presence": 1}}); err != nil {
+		t.Fatal(err)
+	}
+	fresh := c.info("GOALS", a.name+"_goals")
+	if fresh == nil || !fresh.Created.After(before.Created) {
+		t.Fatalf("a fresh session did not recreate the goals consumer: %+v", fresh)
+	}
+	if fresh.Config.DeliverPolicy != nats.DeliverLastPerSubjectPolicy {
+		t.Errorf("recreated goals consumer: policy %v", fresh.Config.DeliverPolicy)
+	}
+	got := map[string]bool{}
+	waitFor(t, "the goal record replayed", func() bool {
+		for _, g := range take(in, 200*time.Millisecond) {
+			got[g.Subject] = true
+		}
+		return got["goals.home.v1"]
 	})
 }

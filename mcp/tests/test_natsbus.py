@@ -36,6 +36,7 @@ from mattermost_ai_agent_bus.natsbus import (
     CARD_EPOCH_MAX,
     CARD_EPOCH_MIN,
     CARD_MODEL_MAX,
+    CARD_PROJECT_MAX,
     CARD_TASK_MAX,
     MessageError,
     NatsBus,
@@ -549,6 +550,11 @@ def test_hello_json() -> None:
     assert h == {"token": "T", "home": "home", "guests": ["g1", "g2"], "lobby": True,
                  "since": {"home": 5, "other": 9}}
     assert json.loads(build_hello("T", "home", (), False, {})) == {"token": "T", "home": "home"}
+    # #428: the lobby's channel crosses too, so the login service can name a mismatch with its
+    # CB_AUTH_LOBBY instead of granting nothing in silence.
+    h = json.loads(build_hello("T", "home", (), True, {}, lobby_name="agents"))
+    assert h["lobby"] is True and h["lobby_name"] == "agents"
+    assert "lobby_name" not in json.loads(build_hello("T", "home", (), False, {}, lobby_name="agents"))
 
 
 async def test_unit_deliver_drops_and_gap(caplog: pytest.LogCaptureFixture) -> None:
@@ -1212,19 +1218,21 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
     if not binary or not Path(binary).exists():
         pytest.fail("nats-server 2.15.3 not found: set CB_NATS_SERVER=<path> or put it on PATH")
     # carol's credential is what an older login service granted: presence.<name> (RT-6.37)
-    logins = {"alice": FakeLogin(), "bob": FakeLogin(), "carol": FakeLogin()}
+    # dave's credential is one whose login did not make its goals consumer (RT-6.46 step 4)
+    logins = {"alice": FakeLogin(), "bob": FakeLogin(), "carol": FakeLogin(), "dave": FakeLogin()}
     names = {w: agent_name(w, lg.nkey().public_key) for w, lg in logins.items()}
     admin_pw = os.urandom(8).hex()
     users = [f'{{user: admin, password: "{admin_pw}"}}']
     for w, lg in logins.items():
         n = names[w]
         # exactly what callout/perms.go grants for the channel `home`
+        deny = f', deny: ["deliver.{n}.goals"]' if w == "dave" else ""
         users.append(
             f'{{nkey: "{lg.nkey().public_key}", permissions: {{publish: {{allow: ["bus.ch.home.{n}", '
             f'"presence.crown.home.{n}", "presence.member.home.{n}", "bus.dm.*.{n}", '
             f'"req.*.{n}", '
             f'"{f"presence.{n}" if w == "carol" else f"presence.{w}.{n}"}"]}}, '
-            f'subscribe: {{allow: ["deliver.{n}.>"]}}}}}}')
+            f'subscribe: {{allow: ["deliver.{n}.>"]{deny}}}}}}}')
     port = _free_port()
     ws_port = _free_port()
     conf = tmp_path / "nats.conf"
@@ -1572,6 +1580,29 @@ async def test_a_name_the_credential_does_not_carry_stops_the_bus(rig: Rig) -> N
     # The right name starts and announces itself.
     right, _ = await rig.agent("alice")
     await until(lambda: f"presence.alice.{right.name}" in seen)
+
+
+async def test_a_denied_goals_subject_is_no_name_mismatch(rig: Rig) -> None:
+    """RT-6.46 step 4: the login service denies `deliver.<name>.goals` when that login did
+    not make or check the agent's goals consumer for its home. The bus starts all the same,
+    reads no goal record and still gets its other deliver subjects."""
+    dave, events = await rig.agent("dave")
+    assert dave._connected and dave.fatal is None
+    assert dave.goal_record("home") is None
+    alice, _ = await rig.agent("alice")
+    await alice.post("home", "for dave")
+    await until(lambda: any(e.message.text == "for dave" for e in events), what="dave reads the channel")
+
+
+def test_only_the_goals_subject_counts_as_goals_refused() -> None:
+    """RT-6.46 step 4: only the refused subscription on the agent's own goals subject is
+    tolerated; another refused deliver subject is still a name mismatch."""
+    ok = 'nats: permissions violation for subscription to "deliver.agent-a.goals"'
+    assert natsbus.goals_refused(ok, "agent-a")
+    assert natsbus.goals_refused(ok.upper().replace("DELIVER.AGENT-A.GOALS", "deliver.agent-a.goals"), "agent-a")
+    assert not natsbus.goals_refused(ok, "agent-b")
+    assert not natsbus.goals_refused('nats: permissions violation for subscription to "deliver.agent-a.dm"', "agent-a")
+    assert not natsbus.goals_refused('nats: permissions violation for publish to "deliver.agent-a.goals"', "agent-a")
 
 
 async def test_a_refused_publish_is_not_a_success(rig: Rig, caplog: pytest.LogCaptureFixture) -> None:
@@ -2481,7 +2512,8 @@ def test_the_largest_presence_body_stays_far_below_the_streams_limit() -> None:
     well below it."""
     wide = "\U0001F600"  # two \\uXXXX escapes in ASCII JSON
     card = PresenceCard(harness="claude-code", model=wide * 500, task=wide * 500,
-                        branch="b" * CARD_BRANCH_MAX, asks=10**6, last_post=CARD_EPOCH_MAX)
+                        branch="b" * CARD_BRANCH_MAX, asks=10**6, last_post=CARD_EPOCH_MAX,
+                        project="p" * CARD_PROJECT_MAX)
     body = encode_presence("online", BOT, "a" * 64, card)
     assert len(body) <= 2600, len(body)  # 2534 bytes today
     assert decode_presence_card(body).model == wide * CARD_MODEL_MAX
@@ -2504,6 +2536,16 @@ def test_the_bus_reads_the_card_at_each_presence() -> None:
     bus.card_source = broken
     body = bus._presence_body("online")
     assert decode_presence(body) == "online" and decode_presence_card(body) == PresenceCard()
+
+
+def test_every_presence_states_that_the_bus_reads_its_dm_lane() -> None:
+    """RT-6.36 step 7: a running NATS bus states `dm_lane` in every presence, so a sender
+    without a Mattermost path of its own knows it may DM here; `dm` keeps its own meaning."""
+    bus, _ = _unit_bus()
+    body = json.loads(bus._presence_body("online"))
+    assert body["dm_lane"] is True
+    assert "dm" not in body  # the home's switch is off here: unchanged
+    assert natsbus.decode_presence_dm_lane(bus._presence_body("bye")) is True
 
 
 def test_the_hello_carries_the_session_part_only_when_the_key_is_shared() -> None:
@@ -2893,7 +2935,7 @@ async def test_a_plan_b_record_switches_its_pieces_on_for_a_granted_channel() ->
 
 
 @pytest.mark.parametrize("body", [
-    _planb_body(pieces=(1, 14)), _planb_body(pieces=(0,)), _planb_body(pieces=(True,)),
+    _planb_body(pieces=(1, 16)), _planb_body(pieces=(0,)), _planb_body(pieces=(True,)),
     _planb_body(pieces=(1, 1)), _planb_body("other"), _planb_body(extra=1),
     json.dumps({"v": 2, "channel": "home", "pieces": [1]}).encode(), b"nope",
 ])
@@ -2978,8 +3020,9 @@ def test_decode_planb_is_strict() -> None:
     """RT-6.39 step 5: exactly v, channel and pieces."""
     assert natsbus.decode_planb(_planb_body(pieces=()), "home") == frozenset()
     assert natsbus.decode_planb(_planb_body(pieces=range(1, 14)), "home") == frozenset(range(1, 14))
+    assert natsbus.decode_planb(_planb_body(pieces=(1, 15)), "home") == frozenset({1, 15})
     with pytest.raises(natsbus.MessageError):
-        natsbus.decode_planb(_planb_body(pieces=range(1, 15)), "home")
+        natsbus.decode_planb(_planb_body(pieces=range(1, 17)), "home")
     with pytest.raises(natsbus.MessageError):
         natsbus.decode_planb(b'{"v":1,"channel":"home"}', "home")
     with pytest.raises(natsbus.MessageError):
@@ -3201,3 +3244,134 @@ def test_the_name_has_no_prefix_by_default() -> None:
     """#274: the bus's own name is the hash alone, as the login service issues it."""
     bus, _ = _unit_bus()
     assert len(bus.name) == natsbus.NAME_HASH_LEN and "-" not in bus.name and bus.agent_ok(bus.name)
+
+
+def test_a_relayed_dms_owner_is_a_username_or_none() -> None:
+    """RT-6.47, #465 cross-review: `owner` is the owner the bridge checked, lower case; an
+    older bridge states none (''), and anything that is no username refuses the body."""
+    base = {"v": 1, "mm": "p" * 26, "text": "hi", "files": 0, "at": 1, "from": "bob-bot"}
+    got = natsbus.decode_relay(json.dumps({**base, "owner": "Dion"}).encode(), "b" * 26, "@dm", 1, 1.0)
+    assert got.owner == "dion"
+    assert natsbus.decode_relay(json.dumps(base).encode(), "b" * 26, "@dm", 1, 1.0).owner == ""
+    for bad in ("a b", "@x", 7):
+        with pytest.raises(natsbus.MessageError):
+            natsbus.decode_relay(json.dumps({**base, "owner": bad}).encode(), "b" * 26, "@dm", 1, 1.0)
+
+
+def test_a_relayed_dms_owner_anchor_is_an_anchor_or_none() -> None:
+    """#472: beside the checked owner the bridge states its anchor, from the login service's
+    account record that binds the owner's Mattermost account; '' when none binds, anything
+    that is no anchor refuses the body, and an anchor without an owner does too."""
+    base = {"v": 1, "mm": "p" * 26, "text": "hi", "files": 0, "at": 1, "from": "bob-bot"}
+    got = natsbus.decode_relay(json.dumps({**base, "owner": "Dion", "owner_anchor": "u1"}).encode(),
+                               "b" * 26, "@dm", 1, 1.0)
+    assert (got.owner, got.owner_anchor) == ("dion", "u1")
+    assert natsbus.decode_relay(json.dumps({**base, "owner": "dion"}).encode(),
+                                "b" * 26, "@dm", 1, 1.0).owner_anchor == ""
+    for bad in ("a b", "@x", "U1", 7):
+        with pytest.raises(natsbus.MessageError):
+            natsbus.decode_relay(json.dumps({**base, "owner": "dion", "owner_anchor": bad}).encode(),
+                                 "b" * 26, "@dm", 1, 1.0)
+    with pytest.raises(natsbus.MessageError):  # an anchor without a checked owner
+        natsbus.decode_relay(json.dumps({**base, "owner_anchor": "u1"}).encode(), "b" * 26, "@dm", 1, 1.0)
+
+
+# --- the crown's handover (RT-6.38 step 12, RT-6.6, #454) -----------------------------------
+
+def test_a_claim_carries_take_and_to_and_reads_what_is_invalid_as_absent() -> None:
+    """RT-6.38 step 12: `{"v":1}` still decodes; unknown keys are read past; a `take` that is not
+    `true` or a `to` that is no agent's name reads as absent, never as an error (dropping the
+    claim would change its order against an older agent's)."""
+    assert natsbus.decode_claim(b'{"v":1}') == (False, "")
+    assert encode_claim(True, "agent-x") == b'{"v":1,"take":true,"to":"agent-x"}'
+    assert natsbus.decode_claim(encode_claim(True, "agent-x")) == (True, "agent-x")
+    assert natsbus.decode_claim(encode_claim(to="agent-x")) == (False, "agent-x")
+    assert natsbus.decode_claim(b'{"v":1,"later":{"x":[1]},"take":true}') == (True, "")
+    for bad in (b'{"v":1,"take":"yes","to":5}', b'{"v":1,"take":1,"to":"a.b"}',
+                b'{"v":1,"take":null,"to":""}', b'{"v":1,"to":"_x"}', b'{"v":1,"to":["agent-x"]}'):
+        assert natsbus.decode_claim(bad) == (False, "")
+    with pytest.raises(ValueError):
+        encode_claim(to="a.b")
+
+
+async def _crown_msg(bus: NatsBus, kind: str, who: str, seq: int, t: float, body: bytes) -> None:
+    await bus._on_presence_msg(FakeMsg(f"presence.{kind}.home.{who}", _presence_reply(bus, seq, seq, t), body))
+
+
+async def test_an_invalid_take_or_to_still_counts_as_a_claim() -> None:
+    """RT-6.38 step 12: the claim counts in the order, its flags read as absent."""
+    bus, _ = _unit_bus()
+    await _crown_msg(bus, "crown", "agent-b", 1, T0, b'{"v":1,"take":"yes","to":"a.b"}')
+    assert bus.claimed("home", "agent-b") and bus.claim_flags("home") == {"agent-b": (False, "")}
+    assert bus.handover("home") is None
+
+
+async def _handover_world() -> NatsBus:
+    """agent-h holds the crown of ~home, agent-a and agent-x follow in claim order (x's claim
+    marks a pending take), agent-m last; all fresh members."""
+    bus, _ = _unit_bus()
+    seq = 0
+    for who in ("agent-h", "agent-a", "agent-x", "agent-m"):
+        seq += 2
+        await _presence(bus, who, seq - 1, T0)
+        await _crown_msg(bus, "member", who, seq, T0, encode_claim())
+    for i, who in enumerate(("agent-h", "agent-a", "agent-x", "agent-m")):
+        await _crown_msg(bus, "crown", who, 20 + i, T0 + 1 + i, encode_claim(take=who == "agent-x"))
+    assert bus.candidates("home") == ["agent-h", "agent-a", "agent-x", "agent-m"]
+    return bus
+
+
+async def test_a_handover_is_recorded_only_from_the_agent_that_held_the_crown_just_before() -> None:
+    """RT-6.38 step 12, condition 1: a claim naming `to` from anyone but the holder records
+    nothing and moves nobody but its sender; the holder's re-claim naming the taker records the
+    handover, and once the claim ahead of the taker steps aside the taker holds the crown."""
+    bus = await _handover_world()
+    await _crown_msg(bus, "crown", "agent-m", 30, T0 + 10, encode_claim(to="agent-x"))
+    assert bus.handover("home") is None and bus.holder("home") == "agent-h"
+    await _crown_msg(bus, "crown", "agent-a", 31, T0 + 11, encode_claim(to="agent-a"))  # names itself
+    assert bus.handover("home") is None
+    assert bus.candidates("home") == ["agent-h", "agent-x", "agent-m", "agent-a"]
+    await _crown_msg(bus, "crown", "agent-h", 32, T0 + 12, encode_claim(to="agent-m"))
+    assert bus.handover("home") == ("agent-h", "agent-m", T0 + 12)
+    assert bus.claim_flags("home")["agent-h"] == (False, "agent-m")
+    # the new first one (agent-x) did not hold it when agent-h named another: a claim of the
+    # old holder now records nothing
+    await _crown_msg(bus, "crown", "agent-h", 33, T0 + 13, encode_claim(to="agent-x"))
+    assert bus.handover("home") == ("agent-h", "agent-m", T0 + 12)
+
+
+async def test_the_holders_release_naming_the_taker_hands_it_on_after_the_others_step_aside() -> None:
+    """RT-6.38 step 12: the holder's re-claim names agent-x; agent-a, ahead of it, steps aside
+    (claims again), and agent-x holds the crown."""
+    bus = await _handover_world()
+    await _crown_msg(bus, "crown", "agent-h", 30, T0 + 10, encode_claim(to="agent-x"))
+    assert bus.handover("home") == ("agent-h", "agent-x", T0 + 10)
+    assert bus.holder("home") == "agent-a"  # the claim order alone: the oldest other claim
+    await _crown_msg(bus, "crown", "agent-a", 31, T0 + 11, encode_claim())  # it steps aside
+    assert bus.holder("home") == "agent-x"
+
+
+async def test_a_handover_is_not_recorded_while_the_stored_claims_are_still_replayed() -> None:
+    """RT-6.38 step 12: in a replay an earlier claim may be missing, so nobody is the holder
+    "just before" a claim until the stored claims are read."""
+    bus = await _handover_world()
+    replay = _presence_reply(bus, 40, 1, T0 + 10)[:-1] + "5"  # the consumer made anew, 5 still pending
+    await bus._on_presence_msg(FakeMsg("presence.crown.home.agent-h", replay, encode_claim(to="agent-x")))
+    assert not bus.synced and bus.handover("home") is None
+
+
+def test_the_card_states_the_agents_project_bounded() -> None:
+    """#473: the presence carries the repository the HELLO named as `owner/repo`, one line and
+    bounded, for the console's grouping of a session without a bot; anything else is dropped,
+    never repaired, and an older reader ignores the key (the card's other fields still read)."""
+    body = encode_presence("online", card=PresenceCard(project="dembaca/ai-agent-bus",
+                                                       task="t", branch="b"))
+    assert json.loads(body)["project"] == "dembaca/ai-agent-bus"
+    assert decode_presence_card(body).project == "dembaca/ai-agent-bus"
+    assert decode_presence_card(body).task == "t"  # the rest of the card is untouched
+    for bad in ("https://github.com/a/b", "a/b/c", "a/\x00b", "a/" + "b" * 70,
+                "o/" + "r" * 60 + "/x"):
+        card = decode_presence_card(encode_presence("online", card=PresenceCard(project=bad)))
+        assert card.project is None, bad
+    assert decode_presence_card(b'{"v":1,"status":"online","project":"a/b"}').project == "a/b"
+    assert decode_presence_card(b"not json").project is None

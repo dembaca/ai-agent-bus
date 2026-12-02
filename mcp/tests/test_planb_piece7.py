@@ -25,6 +25,7 @@ from test_natsbus import Rig, _api, _consumer_specs, until
 from test_planb_piece6 import Recording, Records, _att
 
 from mattermost_ai_agent_bus import a2a, asks, natsbus, planb, server
+from mattermost_ai_agent_bus import requests as bridge_requests
 from mattermost_ai_agent_bus.events import PostEvent, ReactionEvent
 from mattermost_ai_agent_bus.nats_port import NatsEvents, NatsPort, NatsPortError, parse_post_id
 from mattermost_ai_agent_bus.natsbus import Event, Message, MessageError, NatsSettings, decode, encode
@@ -45,7 +46,8 @@ class Carrier(Records):
         return self.pieces if channel in self.carries else frozenset()
 
 
-def _world(monkeypatch: pytest.MonkeyPatch, on: str = "7") -> tuple[NatsPort, Recording, Carrier]:
+def _world(monkeypatch: pytest.MonkeyPatch, on: str = "7",
+           homes: tuple[str, ...] = ("home",)) -> tuple[NatsPort, Recording, Carrier]:
     if on:
         monkeypatch.setenv(planb.TEST_ENV, on)
     else:
@@ -53,7 +55,7 @@ def _world(monkeypatch: pytest.MonkeyPatch, on: str = "7") -> tuple[NatsPort, Re
     inner = Recording(FakeRegistrar(), trusted={HUMAN: "dembaca"}, names={HUMAN: "dembaca"})
     inner.registrar.session = inner.registrar.info
     inner.work_channel_name = "home"
-    port = NatsPort(inner, _settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
+    port = NatsPort(inner, _settings(), homes, echo_wait=0.5)  # type: ignore[arg-type]
     fake = Carrier(port)
     fake.carries = {"home"}
     fake.pieces = frozenset(int(n) for n in on.split(",")) if on else frozenset()
@@ -300,6 +302,22 @@ async def test_off_another_agents_message_naming_a_mattermost_post_reads_as_befo
     assert not [e for e in got if isinstance(e, ReactionEvent)]
 
 
+async def test_a_reply_to_a_post_seen_in_a_channel_without_piece_7_is_refused(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """#481 (a low of #471's review): a reply to a person's post the session saw in a channel
+    that takes no piece-7 reply was sent to the home, where the bridge drops it while the tool
+    reports a post. With more than one channel replying, the tool refuses with the reason and
+    posts nothing."""
+    port, inner, fake = _world(monkeypatch, homes=("home", "other"))
+    port._ids = {"home": WORK, "other": "c" * 26}
+    fake.carries = {"home", "other"}
+    fake.switched.update({"home", "other"})
+    port._saw_mm(PERSON_POST, "guest")  # a channel that is no home of the session's: no reply
+    with pytest.raises(NatsPortError, match="channel of the root post is not known"):
+        await port.post("a reply", root_id=PERSON_POST)
+    assert not _sent(fake, "post")
+
+
 # --- against a real server -------------------------------------------------------------------
 
 async def test_against_a_real_server_a_reply_and_a_reaction_go_out_naming_the_persons_post(
@@ -351,3 +369,183 @@ async def test_against_a_real_server_a_reply_and_a_reaction_go_out_naming_the_pe
         await sub.unsubscribe()
         await port.stop()
     await asyncio.sleep(0)
+
+
+# --- #470: a reply to a person's post in a guest channel or the lobby ------------------------------
+
+GUEST_ID = "g" * 26  # the guest channel's Mattermost id
+GUEST_POST = "p" * 26  # a person's post in the guest channel
+
+
+def _guest(monkeypatch: pytest.MonkeyPatch, on: str = "7") -> tuple[NatsPort, Recording, Carrier]:
+    # a second channel over NATS (a guest or the lobby reads and writes as a home, #430)
+    port, inner, fake = _world(monkeypatch, on=on, homes=("home", "guest"))
+    port._ids = {"home": WORK, "guest": GUEST_ID}
+    fake.carries = {"home", "guest"}
+    fake.switched.add("guest")
+    return port, inner, fake
+
+
+async def test_on_a_reply_to_a_persons_post_seen_in_a_guest_goes_there(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#470 (the root's own channel, #429 point 7, for a person's post): the session saw the post
+    in the guest channel, so the reply without channel_id names it there, not in the home, where
+    the bridge would drop it (target.go)."""
+    port, inner, fake = _guest(monkeypatch)
+    port._saw_mm(GUEST_POST, "guest")
+    await port.post("on it", root_id=GUEST_POST)
+    assert [(m[1], m[3]) for m in _sent(fake, "post_mm")] == [("guest", GUEST_POST)]
+    # a channel_id names the channel as before; a post seen in the home stays there
+    port._saw_mm(PERSON_POST, "home")
+    await port.post("here", root_id=PERSON_POST)
+    await port.post("named", root_id=GUEST_POST, channel_id=WORK)
+    assert [m[1] for m in _sent(fake, "post_mm")] == ["guest", "home", "home"]
+    assert inner.mm_calls == []
+
+
+async def test_on_a_reply_to_a_persons_post_never_seen_asks_the_bridge_where(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """#470: a post the session never saw (posted before it started) is looked up by the bridge's
+    thread read, channel by channel; "the thread is not in ~home" means the next one."""
+    port, _, fake = _guest(monkeypatch, on="5,7")
+    asked: list[str] = []
+    where = {GUEST_POST: "guest", PERSON_POST: "home"}
+
+    async def thread_at(channel: str, post_id: str) -> Any:
+        asked.append(channel)
+        if where[post_id] != channel:
+            raise bridge_requests.RequestError(f"the thread is not in ~{channel}")
+        return None
+
+    monkeypatch.setattr(port, "_history_thread_at", thread_at)
+    await port.post("on it", root_id=GUEST_POST)
+    await port.post("and here", root_id=PERSON_POST)
+    assert sorted(asked) == ["guest", "guest", "home"]  # each channel until the one that has it
+    assert [(m[1], m[3]) for m in _sent(fake, "post_mm")] == [("guest", GUEST_POST), ("home", PERSON_POST)]
+
+
+async def test_on_a_reply_to_a_persons_post_no_read_finds_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#470: never the home silently. Without a read that finds the post (piece 5 off, the read
+    failing, or in no channel) the reply is refused, naming channel_id, and nothing is sent."""
+    port, inner, fake = _guest(monkeypatch)
+    with pytest.raises(NatsPortError, match="pass channel_id.*nothing sent") as refused:
+        await port.post("on it", root_id=GUEST_POST)
+    assert "pass channel_id" in server._cause_text(refused.value)  # the tool's error shows it, not hidden
+    port, inner, fake = _guest(monkeypatch, on="5,7")
+
+    async def failing(channel: str, post_id: str) -> Any:
+        raise bridge_requests.RequestError("no account record binds the agent's owner")
+
+    monkeypatch.setattr(port, "_history_thread_at", failing)
+    with pytest.raises(NatsPortError, match="pass channel_id"):
+        await port.post("on it", root_id=GUEST_POST)
+    assert fake.sent == [] and inner.mm_calls == []
+    # with one channel taking replies over NATS there is nothing to choose: the home, as before
+    solo, _, solo_fake = _world(monkeypatch)
+    await solo.post("on it", root_id=GUEST_POST)
+    assert [m[1] for m in _sent(solo_fake, "post_mm")] == ["home"]
+
+
+async def test_on_a_reply_to_the_sessions_own_ask_after_a_restart_goes_home(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """#471 review finding 2: the session's own open ask is in the home also after a restart
+    (the reminder, the resolve note, the ask's link): no lookup, no refusal, the home."""
+    port, inner, fake = _guest(monkeypatch)
+    own = "a" * 26
+
+    class _Ask:
+        mm = own
+
+    monkeypatch.setattr(port, "_asks", lambda: [_Ask()])
+    await port.post("reminder", root_id=own)
+    assert [(m[1], m[3]) for m in _sent(fake, "post_mm")] == [("home", own)]
+    assert inner.mm_calls == []
+
+
+async def test_on_a_session_with_a_bot_and_no_piece_7_in_its_home_keeps_its_mattermost_path(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """#471 review finding 1: with piece 7 off in the home but on in two other channels, a
+    session with a bot replies to a never-seen person's post on Mattermost as before (Mattermost
+    puts it into the root's thread), never refused and never over NATS."""
+    port, inner, fake = _world(monkeypatch, homes=("home", "guest", "lobby"))
+    port._ids = {"home": WORK, "guest": GUEST_ID, "lobby": "l" * 26}
+    monkeypatch.setattr(port, "_piece7", lambda ch: ch != "home")
+    await port.post("on it", root_id=GUEST_POST)
+    assert _sent(fake, "post_mm") == []
+    assert inner.mm_calls, "the reply took the Mattermost path"
+
+
+async def test_on_resolve_asks_note_goes_home_with_two_replying_channels(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#471 delta read: resolve_ask closes the ask before it posts the note, so the reply path no
+    longer knows it as the session's own; the note names the home, and is never refused there
+    (piece 5 off, two channels taking replies)."""
+    port, inner, fake = _guest(monkeypatch, on="6,7")
+    asks.add(BOT, OLD_ASK, "dembaca", OLD_ASK, title="old")
+    # as wire_nats does: the ✅ goes on while the ask is still open, so it is the session's own and
+    # names the home (#470); the server's asks are keyed by this session's bot id
+    monkeypatch.setattr(server.stats, "bot_id", lambda: BOT)
+    port.ask_source = server._open_asks
+    out = json.loads(await server.resolve_ask(OLD_ASK, note="done, thanks"))
+    assert out["was_open"] is True
+    assert [(s[1], s[3]) for s in _sent(fake, "post_mm")] == [("home", OLD_ASK)]
+    assert [(s[1], s[2]) for s in fake.sent if s[0] == "react_mm"] == [("home", OLD_ASK)]  # the ✅ too
+    assert inner.mm_calls == []
+
+
+# --- #470: a reaction on a person's post in a guest channel or the lobby -------------------------
+
+async def test_on_a_reaction_on_a_persons_post_seen_in_a_guest_names_it_there(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """#470, the reactions: as the reply, a reaction on a post the session saw in the guest channel
+    names that channel, where the bridge puts it on (RT-6.42 step 13); a post seen in the home stays
+    there; its removal the same."""
+    port, inner, fake = _guest(monkeypatch)
+    port._saw_mm(GUEST_POST, "guest")
+    port._saw_mm(PERSON_POST, "home")
+    await port.add_reaction(GUEST_POST, "eyes")
+    await port.add_reaction(PERSON_POST, "eyes")
+    await port.remove_reaction(GUEST_POST, "eyes")
+    assert fake.sent == [("react_mm", "guest", GUEST_POST, "eyes"), ("react_mm", "home", PERSON_POST, "eyes"),
+                         ("unreact_mm", "guest", GUEST_POST, "eyes")]
+    assert inner.mm_calls == []
+
+
+async def test_on_a_reaction_on_a_persons_post_never_seen_asks_the_bridge_where(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """#470: a post the session never saw is looked up by the bridge's read, as for a reply."""
+    port, _, fake = _guest(monkeypatch, on="5,7")
+
+    async def thread_at(channel: str, post_id: str) -> Any:
+        if channel != "guest":
+            raise bridge_requests.RequestError(f"the thread is not in ~{channel}")
+        return None
+
+    monkeypatch.setattr(port, "_history_thread_at", thread_at)
+    await port.add_reaction(GUEST_POST, "eyes")
+    assert fake.sent == [("react_mm", "guest", GUEST_POST, "eyes")]
+
+
+async def test_on_a_reaction_no_read_places_is_refused_never_the_home(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#470: never the home silently. A reaction on a post found in none of the session's channels is
+    refused, saying nothing was sent; with one channel over NATS it is the home, as before; the own
+    ask is in the home; a post seen in a channel not over NATS keeps the Mattermost path."""
+    port, inner, fake = _guest(monkeypatch)
+    for call in (port.add_reaction, port.remove_reaction):
+        with pytest.raises(NatsPortError, match="nothing sent") as refused:
+            await call(GUEST_POST, "eyes")
+        assert "not known here" in server._cause_text(refused.value)
+    assert fake.sent == [] and inner.mm_calls == []
+    own = "a" * 26
+
+    class _Ask:
+        mm = own
+
+    monkeypatch.setattr(port, "_asks", lambda: [_Ask()])
+    await port.add_reaction(own, "white_check_mark")  # resolve_ask's ✅ on its own ask
+    assert fake.sent == [("react_mm", "home", own, "white_check_mark")]
+    elsewhere = "e" * 26
+    port._saw_mm(elsewhere, "")  # a channel not over NATS: Mattermost, as before
+    await port.add_reaction(elsewhere, "eyes")
+    assert inner.mm_calls == ["add_reaction"]
+    solo, _, solo_fake = _world(monkeypatch)
+    await solo.add_reaction(GUEST_POST, "eyes")
+    assert solo_fake.sent == [("react_mm", "home", GUEST_POST, "eyes")]

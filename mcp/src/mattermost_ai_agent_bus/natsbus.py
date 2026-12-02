@@ -61,6 +61,14 @@ MAX_BODY = 65536  # the BUS stream's max_msg_size
 HEARTBEAT_SEC = 30.0
 PRESENCE_SOON_SEC = 2.0  # plan B piece 9: the least time after an early presence (presence_soon)
 PRESENCE_FRESH_SEC = 90.0  # a holder's last presence must be younger than this
+# The crown's handover (RT-6.38 step 12, #454): a claim marked `take` is a pending take for this
+# long; a handover a holder's re-claim named (`to`) makes the claims ahead of its taker step
+# aside for this long.
+TAKE_PENDING_SEC = 900.0
+HANDOVER_SEC = 300.0
+# RT-6.36 step 7: an agent's presence is kept a day, so a sender may DM one that is offline
+# (the DM waits in the stream and the agent reads it when it returns).
+PRESENCE_KEPT_SEC = 86400.0
 OWN_ECHO_SEC = 75.0  # the echo of this agent's own presence must be younger than this (monotonic), else the view is unknown
 GAP_RECONNECT_SEC = 30.0  # at most one reconnect for a gap within this time
 # The wait between reconnect attempts doubles from a second, but a server that comes
@@ -91,6 +99,7 @@ RENEW_SEC = 14 * 60.0  # the login service's credential lives 15 minutes: renew 
 SEND_WAIT_SEC = 10.0  # a send waits this long for a planned reconnect
 BUS_STREAM = "BUS"
 PRESENCE_STREAM = "PRESENCE"
+GOALS_STREAM = "GOALS"  # consumers.GoalsStream: the homes' goal records (RT-6.46)
 DELIVER = "deliver"  # consumers.DeliverPrefix / callout.DeliverPrefix
 
 CHANNEL_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")  # Go checkToken
@@ -150,6 +159,17 @@ def owner_of_token(token: str) -> str:
     return owner if token != NO_OWNER and "." not in token and OWNER_RE.fullmatch(owner) else ""
 
 _PUBLISH_DENIED_RE = re.compile(r'permissions violation for publish to "([^"]*)"', re.IGNORECASE)
+_SUBSCRIBE_DENIED_RE = re.compile(r'permissions violation for subscription to "([^"]*)"', re.IGNORECASE)
+
+
+def goals_refused(text: str, name: str) -> bool:
+    """Whether a server error is the refused subscription on `deliver.<name>.goals`
+    alone: the login service denies it when that login did not make or check the
+    agent's goals consumer for its home (RT-6.46 step 4). The session then reads no
+    goal record; any other refused deliver subject still means a name mismatch."""
+    m = _SUBSCRIBE_DENIED_RE.search(text)
+    return m is not None and m.group(1) == f"{DELIVER}.{name}.goals"
+
 _KINDS = ("post", "reaction", "unreaction")
 # Plan B piece 8 (RT-6.33 step 5, #411): a post names at most this many Mattermost files, the
 # same bound as attach.POST_MAX; the bridge attaches them to its copy of the post.
@@ -408,6 +428,7 @@ HARNESSES = ("claude-code", "opencode", "cursor", "codex", "pi", "other")
 CARD_MODEL_MAX = 64  # characters
 CARD_TASK_MAX = 120  # characters, one line
 CARD_BRANCH_MAX = 100  # characters, a git ref name
+CARD_PROJECT_MAX = 100  # characters, `owner/repo` (`dembaca/ai-agent-bus`)
 CARD_ASKS_MAX = 999
 # The agent's last post as epoch seconds: an int from 2020 to 2100, else left out. The
 # console also drops a time after the presence that states it (clock skew aside).
@@ -448,6 +469,9 @@ class PresenceCard:
     # coordinator routes by (RT-6.37 step 6); the key is `state`, since `status` is the
     # presence's own. None for an older server, which states none.
     state: str | None = None
+    # The repository the agent's HELLO named (a bare name or `owner/repo`), for the console's
+    # grouping (#473): the agent's own statement like `task` and `branch`, bounded, as text.
+    project: str | None = None
 
 
 CARD_USAGE_MAX = 80
@@ -472,6 +496,26 @@ def card_block(v: object, limit: int) -> str | None:
              for line in v.replace("\r\n", "\n").replace("\r", "\n").split("\n"))
     text = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
     return text[:limit].rstrip()
+
+
+# A repository as an agent names it: a bare name (`bus`) or one owner and one repository
+# (`dembaca/ai-agent-bus`), letters, digits and `._-`, at most 64 characters each part and
+# 100 in all. No scheme, no host, no path beyond one slash: the field is shown as text,
+# never used as a link (#473).
+PROJECT_RE = re.compile(r"[A-Za-z0-9._-]{1,64}(?:/[A-Za-z0-9._-]{1,64})?")
+
+
+def card_project(v: object) -> str | None:
+    """A project when it is a bare name or `owner/repo` as PROJECT_RE allows, '' for none
+    stated; None for anything else (dropped, never repaired). The agent's own statement,
+    like its branch: a session may name a repository without an owner (`bus`), and the
+    console groups by what it says."""
+    if not isinstance(v, str):
+        return None
+    v = v.strip()
+    if not v:
+        return ""
+    return v if PROJECT_RE.fullmatch(v) and len(v) <= CARD_PROJECT_MAX else None
 
 
 def card_branch(v: object) -> str | None:
@@ -523,18 +567,21 @@ def clean_card(card: PresenceCard) -> PresenceCard:
     """The card with every field bounded (the encoder's and the decoder's rule)."""
     return PresenceCard(harness=card_harness(card.harness), model=card_text(card.model, CARD_MODEL_MAX),
                         task=card_text(card.task, CARD_TASK_MAX), branch=card_branch(card.branch),
+                        project=card_project(card.project),
                         asks=card_asks(card.asks), last_post=card_epoch(card.last_post),
                         usage=card_text(card.usage, CARD_USAGE_MAX) or None,
                         release=card_text(card.release, CARD_RELEASE_MAX) or None,
                         state=card_state(card.state))
 
 
-_CARD_KEYS = ("harness", "model", "task", "branch", "asks", "last_post", "usage", "release", "state")
+_CARD_KEYS = ("harness", "model", "task", "branch", "asks", "last_post", "usage", "release",
+              "state", "project")
 
 
 def encode_presence(status: str, bot: str = "", bot_name: str = "",
                     card: PresenceCard | None = None, dm: bool = False,
-                    shown: Mapping[str, Any] | None = None) -> bytes:
+                    shown: Mapping[str, Any] | None = None,
+                    dm_lane: bool = False) -> bytes:
     """The presence body; `bot` is the agent's Mattermost bot id (RT-6.37) and `name` that
     bot's username, the name people and coordinator("who") know the agent by (the operator
     console shows it, ADR-015); each left out when ''. `card`: the HELLO card's data
@@ -543,7 +590,10 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
     agent DMs over NATS (piece 3), so a DM addressed to the agent goes over NATS; left out when
     False, which every sender reads as "stay on Mattermost". `shown`: the status the bridge
     shows under the agent's bridge bot (plan B piece 9), bounded by clean_shown; left out when
-    None or out of bounds, which the bridge reads as "not mine to show".
+    None or out of bounds, which the bridge reads as "not mine to show". `dm_lane` (RT-6.36
+    step 7): this session reads its DM lane whatever its home's switch says, so a sender that
+    has no Mattermost path may DM it over NATS; stated by every MCP server whose NATS bus runs,
+    left out when False, which every sender reads as "no lane".
     """
     if status not in _STATUSES:
         raise MessageError("unknown status")
@@ -554,6 +604,8 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
         body["name"] = bot_name
     if dm:
         body["dm"] = True
+    if dm_lane:
+        body["dm_lane"] = True
     if card is not None:
         clean = clean_card(card)
         for key in _CARD_KEYS:
@@ -641,6 +693,70 @@ def decode_presence_dm(data: bytes) -> bool:
     except MessageError:
         return False
 
+
+def decode_presence_dm_lane(data: bytes) -> bool:
+    """Whether a presence body states that the agent reads its DM lane whatever its home's
+    switch says (RT-6.36 step 7), True only for a literal `true`: an older MCP server states
+    nothing, and so does a malformed body, and both count as no lane. Self-stated by the
+    agent's own server, and it decides only DMs to itself: a sender takes this path only when
+    it has no Mattermost path of its own."""
+    try:
+        return _obj(data).get("dm_lane") is True
+    except MessageError:
+        return False
+
+
+
+RELAY_TEXT_MAX = 16383  # Mattermost's post limit; the bridge cuts at 48 KiB and says `cut`
+RELAY_DESCRIPTION_MAX = 1024  # the bot description as the registrar bound it (ADR-003)
+
+
+def _relay_owner_anchor(obj: dict[str, Any]) -> tuple[str, str]:
+    """A relayed DM's `owner` and `owner_anchor`: the owner the bridge checked, a
+    username or '' beside its anchor, from the login service's account record (#472),
+    '' for none; anything else raises MessageError, and an anchor without an owner
+    does too (its checked owner is the only thing an anchor may name)."""
+    owner, anchor = obj.get("owner", ""), obj.get("owner_anchor", "")
+    if not isinstance(owner, str) or (owner and not USERNAME_RE.fullmatch(owner.lower())):
+        raise MessageError("owner is not a username")
+    if not isinstance(anchor, str) or (anchor and not OWNER_RE.fullmatch(anchor)):
+        raise MessageError("owner_anchor is not an anchor")
+    if anchor and not owner:
+        raise MessageError("owner_anchor without an owner")
+    return owner.lower(), anchor
+
+
+def decode_relay(data: bytes, bot: str, where: str, stream_seq: int, time: float) -> RelayEvent:
+    """The bridge's relayed DM (RT-6.47 step 4), strict: `v` 1, `mm` a Mattermost post id, `text`
+    a string within Mattermost's limit (the bridge cuts longer text and says `cut`), `files` a
+    count, `at` the post's create time in ms, `from` a username and `description` a bot
+    description within its bound, both optional (an older bridge states none, and the agent then
+    knows no name), and `owner` the owner the bridge checked, a username or '' (an older bridge
+    states none: the agent is foreign), beside it `owner_anchor` the checked owner's anchor
+    from the login service's account record (#472), '' when none binds (the agent is foreign
+    under piece 4). Anything else raises MessageError, whose text never holds
+    the content."""
+    obj = _obj(data)
+    if obj.get("v") != 1:
+        raise MessageError("not a relayed direct message of format v1")
+    mm, text = obj.get("mm"), obj.get("text", "")
+    files, at = obj.get("files", 0), obj.get("at", 0)
+    name, description = obj.get("from", ""), obj.get("description", "")
+    owner, anchor = _relay_owner_anchor(obj)
+    if not (isinstance(mm, str) and BOT_RE.fullmatch(mm)):
+        raise MessageError("mm is not a Mattermost post id")
+    if not isinstance(text, str) or len(text) > RELAY_TEXT_MAX or not _wellformed(text):
+        raise MessageError("text is not a well-formed post")
+    if not (isinstance(files, int) and not isinstance(files, bool) and 0 <= files <= MAX_FILES):
+        raise MessageError("files is not a count of files")
+    if not (isinstance(at, int) and not isinstance(at, bool) and at >= 0):
+        raise MessageError("at is not a time")
+    if not isinstance(name, str) or (name and not USERNAME_RE.fullmatch(name)):
+        raise MessageError("from is not a username")
+    if not isinstance(description, str) or len(description) > RELAY_DESCRIPTION_MAX:
+        raise MessageError("description is too long")
+    return RelayEvent(where, bot, name, description, mm, text, files, at,
+                      obj.get("cut") is True, stream_seq, time, owner, anchor)
 
 
 def link_tag(name: str) -> str:
@@ -988,12 +1104,27 @@ def _card_field(a: dict[str, Any], key: str, limit: int, *, lines: bool) -> str:
     return str(v)
 
 
-def encode_claim() -> bytes:
-    return _dumps({"v": 1}).encode()
+def encode_claim(take: bool = False, to: str = "") -> bytes:
+    """A crown claim or membership (RT-6.38): `{"v":1}`, with `"take": true` for a pending take
+    and `"to"` for the agent a holder's re-claim hands the crown to (step 12). Older agents read
+    any object and ignore both."""
+    body: dict[str, Any] = {"v": 1}
+    if take:
+        body["take"] = True
+    if to:
+        if not agent_ok(to):
+            raise ValueError("invalid agent name")
+        body["to"] = to
+    return _dumps(body).encode()
 
 
-def decode_claim(data: bytes) -> None:
-    _obj(data)
+def decode_claim(data: bytes) -> tuple[bool, str]:
+    """(take, to) of a claim (RT-6.38 step 12). A body that is no JSON object raises; a `take`
+    that is not `true` or a `to` that is no agent's name reads as absent, never as an error:
+    the claim still counts, or the claim order would differ from an older agent's."""
+    obj = _obj(data)
+    to = obj.get("to")
+    return obj.get("take") is True, to if isinstance(to, str) and agent_ok(to) else ""
 
 
 # --- people over NATS (RT-6.42) ------------------------------------------------------
@@ -1032,7 +1163,10 @@ class PersonMessage:
     text: str = ""
     mm_root: str | None = None  # post: the Mattermost id of the thread's root
     root: int | None = None  # post: the root's stream sequence, when it is on NATS
-    files: int = 0  # post: how many files it holds (they stay on Mattermost)
+    # post: the Mattermost ids of its files (plan B piece 15, at most MAX_FILES distinct
+    # ones) while the bridge carries them; empty with the count below.
+    files: tuple[str, ...] = ()
+    file_count: int = 0  # post: how many files it holds, from a body that names only the count
     cut: bool = False  # post: the bridge cut the text
     emoji: str | None = None
     ref: int | None = None  # reaction: the reacted post's stream sequence, when it is on NATS
@@ -1052,7 +1186,9 @@ def _mm_id(v: object, what: str) -> str:
 
 def decode_person(data: bytes) -> PersonMessage:
     """Strict (RT-6.42 step 9): a `<bus>.hu` body of format v1 with exactly the fields of its
-    kind, no `props`, well-formed ids; anything else raises MessageError."""
+    kind, no `props`, well-formed ids; anything else raises MessageError. A post's `files` is
+    its file count, or, while the bridge carries them (plan B piece 15, RT-6.42 step 2), the
+    Mattermost ids of its files: at most MAX_FILES, each one a file id, none twice."""
     obj = _obj(data)
     kind = obj.get("kind")
     if not isinstance(kind, str) or kind not in _PEOPLE_KEYS:
@@ -1070,13 +1206,31 @@ def decode_person(data: bytes) -> PersonMessage:
         root = obj.get("root")
         if root is not None and not _seq(root):
             raise MessageError("root is not a sequence")
-        files = obj.get("files", 0)
-        if isinstance(files, bool) or not isinstance(files, int) or files < 0:
-            raise MessageError("files is not a count")
+        files: tuple[str, ...] = ()
+        file_count = 0
+        raw_files = obj.get("files")
+        if isinstance(raw_files, bool):
+            raise MessageError("files is not a count or a list of file ids")
+        if isinstance(raw_files, int):
+            if raw_files < 0:  # an older bridge names only the count
+                raise MessageError("files is not a count")
+            file_count = raw_files
+        elif isinstance(raw_files, list):
+            if len(raw_files) > MAX_FILES:
+                raise MessageError(f"a post carries at most {MAX_FILES} files")
+            if not all(_mm_post(i) for i in raw_files):
+                raise MessageError("files holds Mattermost file ids")
+            if len(set(raw_files)) != len(raw_files):
+                raise MessageError("files names a file twice")
+            files = tuple(raw_files)
+            file_count = len(files)
+        elif raw_files is not None or "files" in obj:
+            raise MessageError("files is not a count or a list of file ids")
         cut = obj.get("cut", False)
         if not isinstance(cut, bool):
             raise MessageError("cut is not a boolean")
-        return PersonMessage(kind, mm, name, text=text, mm_root=mm_root, root=root, files=files, cut=cut)
+        return PersonMessage(kind, mm, name, text=text, mm_root=mm_root, root=root,
+                             files=files, file_count=file_count, cut=cut)
     emoji = obj["emoji"]
     if (not isinstance(emoji, str) or not emoji or len(emoji) > 64
             or emoji.splitlines() != [emoji] or not _wellformed(emoji)):
@@ -1230,6 +1384,27 @@ def decode_bridge_signal_pieces(data: bytes, channel: str) -> tuple[float, str, 
     return float(_int(obj, "exp")), prefix, frozenset(pieces)
 
 
+def decode_goal(data: bytes) -> dict[str, Any]:
+    """A goal record (RT-6.46): {"v":1,"home","by","at","goals":[…]} as the bridge stored it.
+    Raises MessageError when it is none: a record a reader cannot trust is no record."""
+    try:
+        rec = json.loads(bytes(data))
+    except (ValueError, UnicodeDecodeError):
+        raise MessageError("a goal record is no JSON") from None
+    if not isinstance(rec, dict) or rec.get("v") != 1:
+        raise MessageError("a goal record is no v 1 object")
+    home, by, at, goals = rec.get("home"), rec.get("by"), rec.get("at"), rec.get("goals")
+    if not isinstance(home, str) or not CHANNEL_RE.fullmatch(home):
+        raise MessageError("a goal record names no home")
+    if not isinstance(by, str) or not isinstance(at, str) or not isinstance(goals, list):
+        raise MessageError("a goal record lacks by, at or the goals")
+    for g in goals:
+        if not isinstance(g, dict) or not isinstance(g.get("id"), str) or not isinstance(g.get("title"), str) \
+                or not isinstance(g.get("state"), str) or not isinstance(g.get("steps", []), list):
+            raise MessageError("a goal in a record is not a goal")
+    return rec
+
+
 def decode_planb(data: bytes, channel: str) -> frozenset[int]:
     """Strict: the login service's v1 record of the plan B pieces switched on for `channel`."""
     obj = _obj(data)
@@ -1338,7 +1513,7 @@ def crown_holder(claims: Mapping[str, int], presence: Mapping[str, tuple[float, 
 def build_hello(token: str, home: str, guests: tuple[str, ...], lobby: bool,
                 since: Mapping[str, int | tuple[int, int]], *, fresh_presence: bool = False,
                 trusted: tuple[str, ...] = (), trusted_cut: bool = False,
-                session: str = "") -> str:
+                session: str = "", lobby_name: str = "") -> str:
     """The CONNECT `auth_token` the login service reads (callout.Hello). It holds the
     access token: never log it. A `since` value is a sequence, or the bus's
     (sequence, server time) pair (#213): the hello carries the sequence only."""
@@ -1349,6 +1524,10 @@ def build_hello(token: str, home: str, guests: tuple[str, ...], lobby: bool,
         hello["guests"] = list(guests)
     if lobby:
         hello["lobby"] = True
+        if lobby_name:
+            # the channel itself, so the login service can name a mismatch with its CB_AUTH_LOBBY
+            # instead of silently granting nothing (#428)
+            hello["lobby_name"] = lobby_name
     if trusted:
         hello["trusted"] = list(trusted)
     if trusted_cut:
@@ -1558,6 +1737,9 @@ class Event:
     stream_seq: int
     time: float  # the server's timestamp, seconds since the epoch
     message: Message
+    # RT-6.47: this DM was relayed by the bridge from a Mattermost bot, so `sender` is that
+    # bot's Mattermost user id, not a NATS name (only a relayed DM ever sets this).
+    relay: bool = False
 
 
 @dataclass(frozen=True)
@@ -1569,6 +1751,32 @@ class PersonEvent:
     stream_seq: int
     time: float  # the server's timestamp, seconds since the epoch
     message: PersonMessage
+
+
+@dataclass(frozen=True)
+class RelayEvent:
+    """A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47), from
+    `<bus>.relay.dm.<name>.<Mattermost user id>`: the sender is that bot (a Mattermost user id,
+    never a NATS name), named for the agent to answer it. The body is the bridge's own
+    (RT-6.47: `{"v":1,"mm","root","text","files","at","from","description","owner","owner_anchor"}`)."""
+
+    where: str  # DM_SINCE: a relayed DM has no channel either
+    bot: str  # the sender's Mattermost user id (the subject's last token)
+    name: str  # `from`: its username, as the bridge states it
+    description: str  # its bot description as the registrar bound it, for the owner's rule
+    post: str  # `mm`: the Mattermost post id of the DM
+    text: str
+    files: int  # how many files the post has (a session without a bot reads none)
+    at: int  # `at`: the post's Mattermost create time, ms
+    cut: bool  # the bridge cut the text at 48 KiB
+    stream_seq: int
+    time: float  # the server's timestamp, seconds since the epoch
+    # the owner the bridge checked against the one Mattermost keeps (RT-6.47 step 6); '' for
+    # none, an older bridge's included: the agent is then foreign
+    owner: str = ""
+    # the checked owner's anchor, from the login service's account record that binds their
+    # Mattermost account (#472); '' when none binds, so the agent is foreign under piece 4
+    owner_anchor: str = ""
 
 
 class LoginLike(Protocol):
@@ -1595,6 +1803,7 @@ class Notice:
 
 EventCallback = Callable[[Event], Awaitable[None] | None]
 PersonCallback = Callable[[PersonEvent], Awaitable[None] | None]
+RelayCallback = Callable[["RelayEvent"], Awaitable[None] | None]
 NoticeCallback = Callable[[Notice], Awaitable[None] | None]
 FatalCallback = Callable[[NatsBusError], Awaitable[None] | None]
 DM_SINCE = "@dm"  # the key of `since` for direct messages (no channel name can look like it)
@@ -1654,6 +1863,9 @@ class NatsBus:
         self.on_person_gap: Callable[[str], None] | None = None  # a gap on a person's consumer (RT-6.42)
         # A person's direct message to this agent (plan B piece 10, RT-6.13): `where` is DM_SINCE.
         self.on_person_dm: PersonCallback | None = None
+        # A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47):
+        # `where` is DM_SINCE and the sender is that bot, not a NATS name.
+        self.on_relay_dm: RelayCallback | None = None
         self._heartbeat_sec = heartbeat_sec
         self._gap_sec = gap_reconnect_sec
         self._connect_timeout = connect_timeout
@@ -1730,6 +1942,9 @@ class NatsBus:
         self.shown_source: Callable[[], Mapping[str, Any] | None] | None = None
         self._presence_soon = asyncio.Event()  # presence_soon: the heartbeat sends now
         self._dm: dict[str, bool] = {}  # agent -> its newest presence states DMs over NATS
+        # agent -> its newest presence states that it reads its DM lane (RT-6.36 step 7): a
+        # sender without a Mattermost path of its own may DM it over NATS
+        self._dm_lane: dict[str, bool] = {}
         # The open asks for the ask record (RT-6.43 step 5): the MCP server sets it; `human` is the asked human's username, mapped here through
         # the own attestation. None publishes no record.
         self.ask_source: Callable[[], Iterable[OpenAsk]] | None = None
@@ -1746,6 +1961,10 @@ class NatsBus:
         self._members: dict[str, dict[str, tuple[int, float]]] = {}  # channel -> agent -> (stream sequence, server time)
         self._claims: dict[str, dict[str, int]] = {}
         self._claim_at: dict[tuple[str, str], float] = {}  # (channel, agent) -> server time of the claim
+        self._claim_flags: dict[tuple[str, str], tuple[bool, str]] = {}  # (channel, agent) -> (take, to) of it
+        # channel -> (holder, taker, server time): the last handover a holder's re-claim named
+        # (RT-6.38 step 12), recorded only when its sender held the crown just before it.
+        self._handovers: dict[str, tuple[str, str, float]] = {}
         self._presence_cseq = 0  # the presence consumer's last delivery number: a lower one is a consumer made anew
         self._own_echo = time.monotonic()  # when this agent's own presence last came back (monotonic, never server time)
         # RT-6.42: account -> (stream sequence, server time, record); None: a message there that
@@ -1759,6 +1978,9 @@ class NatsBus:
         self._bridge_pieces: dict[str, frozenset[int]] = {}  # channel -> plan B pieces its signal names
         # channel -> (stream sequence, server time, pieces) of the plan B switches (RT-6.39 step 5)
         self._planb: dict[str, tuple[int, float, frozenset[int]]] = {}
+        # home -> (stream sequence, server time, record) of the goal records (RT-6.46), as the
+        # goals consumer delivers them: last per subject, so a new session reads the current one
+        self._goal: dict[str, tuple[int, float, dict[str, Any]]] = {}
         # the map before the presence consumer was made anew: read while the replay runs (#244)
         self._planb_prev: dict[str, tuple[int, float, frozenset[int]]] = {}
         # RT-6.39 step 6: the channel record of this credential (stream sequence, server time,
@@ -1911,7 +2133,8 @@ class NatsBus:
         key = self._login.nkey()
         hello = build_hello(token, self._s.home, self._s.guests, self._s.lobby, self.since(),
                             fresh_presence=not self._presence_read, trusted=self._s.trusted,
-                            trusted_cut=self._s.trusted_cut, session=self._session)
+                            trusted_cut=self._s.trusted_cut, session=self._session,
+                            lobby_name=self._s.lobby_channel if self._s.lobby else "")
         del token
         nc = NatsClient()
         # nats-py has no argument for the public key with a signature callback; this is the
@@ -1930,6 +2153,13 @@ class NatsBus:
 
         async def error(exc: Exception) -> None:
             text = str(exc)
+            if goals_refused(text, self.name):
+                # RT-6.46 step 4: this login did not make or check the agent's goals
+                # consumer for its home, so the credential denies its subject. No goal
+                # record on this connection; not a name mismatch.
+                log.info("nats bus: no goal record on this connection (the login service "
+                         "denies deliver.<name>.goals until it has made the goals consumer)")
+                return
             if "permissions violation" in text.lower():
                 refused.append("permissions violation")
                 m = _PUBLISH_DENIED_RE.search(text)
@@ -1985,6 +2215,7 @@ class NatsBus:
                 await nc.subscribe(f"{DELIVER}.{name}.hu.{ch}", cb=self._person_handler(ch))
             await nc.subscribe(f"{DELIVER}.{name}.dm", cb=self._handler(DM_SINCE))
             await nc.subscribe(f"{DELIVER}.{name}.presence", cb=self._on_presence_msg)
+            await nc.subscribe(f"{DELIVER}.{name}.goals", cb=self._on_goal_msg)
             # The server answers a refused SUB with -ERR before the PONG of a flush: a
             # refusal of the own deliver subjects means the credential carries another name
             # than the computed one (the credential is the authority). Nothing has been
@@ -2314,8 +2545,13 @@ class NatsBus:
         await self._publish(subject, encode(Message("unreaction" if remove else "reaction",
                                                     ref=ref, emoji=emoji), self._s.props_prefix))
 
-    async def claim(self, channel: str) -> None:
-        await self._publish(f"{self._s.presence}.crown.{self._asked(channel)}.{self.name}", encode_claim())
+    async def claim(self, channel: str, take: bool = False, to: str = "") -> None:
+        """Claim the crown of a channel (again): the claim moves behind every other (RT-6.38).
+        take marks a pending take, to names the agent this holder hands the crown to (step 12)."""
+        if to and not self.agent_ok(to):
+            raise ValueError("invalid agent name")
+        await self._publish(f"{self._s.presence}.crown.{self._asked(channel)}.{self.name}",
+                            encode_claim(take, to))
 
     async def member(self, channel: str) -> None:
         """Announce this agent's membership of a channel this bus asked for, on
@@ -2480,7 +2716,8 @@ class NatsBus:
                 shown = self.shown_source()
             except Exception as exc:  # noqa: BLE001 — a display, never a reason to look offline
                 log.info("nats bus: the shown status was not read (%s): not stated", type(exc).__name__)
-        return encode_presence(status, self._bot, self._bot_name, card, dm=dm, shown=shown)
+        return encode_presence(status, self._bot, self._bot_name, card, dm=dm, shown=shown,
+                               dm_lane=True)  # RT-6.36 step 7: this bus reads its DM lane
 
     def link_bot(self, bot_id: str, username: str = "") -> None:
         """The Mattermost bot this agent's presence names (RT-6.37), and its username for
@@ -2500,6 +2737,16 @@ class NatsBus:
         presence without the flag (an older MCP server) all count as off, so a DM to the agent
         stays on Mattermost."""
         return bool(self._dm.get(agent)) and self.presence_of(agent) != "offline"
+
+    def dm_lane_of(self, agent: str) -> bool:
+        """Whether the agent's newest presence says it reads its DM lane whatever its home's
+        switch says (RT-6.36 step 7), while that presence is still kept (PRESENCE_KEPT_SEC).
+        The lane is not tied to freshness: a session that went offline or away may be sent to,
+        and it reads the DM when it returns. No presence and a presence past the kept day, and
+        one without the flag (an older MCP server), count as no lane."""
+        seen = self._presence.get(agent)
+        return (bool(self._dm_lane.get(agent)) and seen is not None
+                and self._server_now - seen[0] < PRESENCE_KEPT_SEC)
 
     @property
     def synced(self) -> bool:
@@ -2560,6 +2807,11 @@ class NatsBus:
                 return att
         return None
 
+    def attestation_known(self, agent: str) -> bool:
+        """Whether an attestation of the agent was seen in this process at all, fresh or not
+        (#429 point 3: tells `record expired` from `no record` in the event's owner label)."""
+        return bool(self._attest.get(agent))
+
     def home_of(self, agent: str) -> str | None:
         """The home the agent's attestation states (RT-6.41, #255): a channel token, '' when the
         record states no home (a hello that named none), None when the record states none at all
@@ -2571,6 +2823,26 @@ class NatsBus:
         if att is None or not anchor or att.owner_anchor != anchor:
             return None
         return att.home
+
+    async def _on_goal_msg(self, msg: Any) -> None:
+        ack = parse_ack(msg.reply, GOALS_STREAM, f"{self.name}_goals")
+        if ack is None:
+            log.warning("nats bus: dropped a goal record without this consumer's JetStream metadata")
+            return
+        try:
+            rec = decode_goal(msg.data)
+        except MessageError as exc:
+            log.warning("nats bus: a goal record dropped (seq %d): %s", ack.stream_seq, exc)
+            return
+        seq0, at0, _rec = self._goal.get(rec["home"], (0, 0.0, {}))
+        if (ack.time, ack.stream_seq) > (at0, seq0):
+            self._goal[rec["home"]] = (ack.stream_seq, ack.time, rec)
+
+    def goal_record(self, home: str) -> dict[str, Any] | None:
+        """The goal record of `home` as the bus last delivered it (RT-6.46), or None: none for a
+        home without a record, before the consumer's first delivery, or without a bus."""
+        rec = self._goal.get(home)
+        return rec[2] if rec is not None else None
 
     def presence_of(self, agent: str) -> str:
         """online or away while the agent's last presence is younger than
@@ -2605,6 +2877,15 @@ class NatsBus:
         """agent -> (stream sequence, server time) of its crown claim in the channel."""
         return {a: (seq, self._claim_at.get((channel, a), 0.0))
                 for a, seq in self._claims.get(channel, {}).items()}
+
+    def claim_flags(self, channel: str) -> dict[str, tuple[bool, str]]:
+        """agent -> (take, to) of its latest crown claim in the channel (RT-6.38 step 12)."""
+        return {a: self._claim_flags.get((channel, a), (False, "")) for a in self._claims.get(channel, {})}
+
+    def handover(self, channel: str) -> tuple[str, str, float] | None:
+        """(holder, taker, server time) of the last handover recorded in the channel: a claim
+        naming `to` from the agent that held the crown just before it (RT-6.38 step 12)."""
+        return self._handovers.get(channel)
 
     def own_echo_age(self) -> float:
         """Seconds (monotonic clock) since this agent's own presence last came back over its
@@ -2682,6 +2963,14 @@ class NatsBus:
         want = username.strip().lstrip("@").lower()
         return next((a for a, (_, _t, r) in list(self._bot_records.items())
                      if want and r.username is not None and r.username.lower() == want), "")
+
+    def recorded_agent(self, bot_id: str) -> BotRecord | None:
+        """The bridge's record that names the bot id `bot_id`, fresh or stale (`exp` is not read;
+        one that says the bot is gone names none), None for none. Kept MAX_AGE_SEC as every
+        record. Only for telling the bridge's copy of that agent's own post (#457): the bridge
+        alone writes these records, and a stale one grants nothing."""
+        return next((r for _, _t, r in list(self._bot_records.values())
+                     if bot_id and r.bot == bot_id), None)
 
     def bot_records(self) -> dict[str, BotRecord]:
         """Every fresh bot record that names a bot, by agent name."""
@@ -2788,6 +3077,7 @@ class NatsBus:
                 if self._claim_at.get((ch, agent), 0.0) < cut:
                     del claims[agent]
                     self._claim_at.pop((ch, agent), None)
+                    self._claim_flags.pop((ch, agent), None)
             if not claims:
                 del self._claims[ch]
 
@@ -2804,6 +3094,11 @@ class NatsBus:
             # Plan B piece 10 (RT-6.13): a person's direct message to this very agent, which the
             # bridge carries on the DM consumer's second filter, `<bus>.hu.dm.<name>.<anchor>`.
             await self._on_person_dm_deliver(tokens, ack, data, gap)
+            return
+        if where == DM_SINCE and tokens[:4] == [self._s.bus, "relay", "dm", self.name]:
+            # RT-6.47: another agent's DM, relayed by the bridge from that agent's Mattermost
+            # bot on the DM consumer's third filter, `<bus>.relay.dm.<name>.<bot id>`.
+            await self._on_relay_dm_deliver(tokens, ack, data, gap)
             return
         sender = tokens[-1]
         expect = [self._s.bus, "ch", where] if where != DM_SINCE else [self._s.bus, "dm", self.name]
@@ -2883,6 +3178,46 @@ class NatsBus:
         async def handle(msg: Any) -> None:
             await self._on_person_deliver(channel, msg.subject, msg.reply, msg.data)
         return handle
+
+    async def _on_relay_dm_deliver(self, tokens: list[str], ack: Any, data: bytes, gap: bool) -> None:
+        """A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47),
+        from `<bus>.relay.dm.<name>.<bot id>`: the sender is that bot, the subject's last token,
+        never the body's. The body is the bridge's own (`decode_relay`, strict), with its `from`
+        and the bot `description` the registrar bound. It shares the DM consumer's sequence with
+        the agent DMs and
+        a person's DMs: a gap is the DMs' gap, a repeat after a restart from `since` is dropped,
+        and it is handed like a DM so the cursor (and the read mark) passes it."""
+        at = int(ack.time * 1000)
+        bot = tokens[-1]
+        if len(tokens) != 5 or not BOT_RE.fullmatch(bot):
+            log.warning("nats bus: dropped a relayed direct message with an unexpected subject")
+            return
+        if gap:
+            self._gap(DM_SINCE)
+        if DM_SINCE in self._stale:
+            return
+        self._stream_reset(DM_SINCE, ack.consumer_seq, ack.stream_seq, at)
+        if ack.stream_seq <= self._last_seq.get(DM_SINCE, 0):
+            return  # a repeat after a restart from `since`
+        try:
+            event = decode_relay(data, bot, DM_SINCE, ack.stream_seq, ack.time)
+        except MessageError as exc:
+            log.warning("nats bus: dropped a malformed relayed direct message (seq %d): %s",
+                        ack.stream_seq, exc)
+            self._handed(DM_SINCE, ack.stream_seq, at)
+            return
+        callback = self.on_relay_dm
+        if callback is not None:
+            try:
+                res = callback(event)
+                if inspect.isawaitable(res):
+                    await res
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                log.warning("nats bus: relayed direct message callback failed: %s", type(exc).__name__)
+                return  # not handed: the cursor stays before it
+        self._handed(DM_SINCE, ack.stream_seq, at)
 
     async def _on_person_deliver(self, channel: str, subject: str, reply: str | None, data: bytes) -> None:
         """A person's event (RT-6.42) from `<name>_hu_<channel>`: the subject is
@@ -3020,6 +3355,7 @@ class NatsBus:
             # not be in it: forget them, so that an own claim that is gone is claimed again.
             self._claims.clear()
             self._claim_at.clear()
+            self._claim_flags.clear()
             # the consumer delivers the last record per subject again: until it has, the old
             # records stay readable, or every piece would flap to Mattermost (#244)
             # (a second recreation before the replay is complete keeps what the first left)
@@ -3054,17 +3390,25 @@ class NatsBus:
                 else:
                     self._bots.pop(agent, None)
                 self._dm[agent] = decode_presence_dm(msg.data)  # plan B piece 3: DMs over NATS
+                self._dm_lane[agent] = decode_presence_dm_lane(msg.data)  # RT-6.36 step 7
                 owner = owner_of_token(t[1])
                 if owner:
                     self._owners[agent] = owner
                 else:
                     self._owners.pop(agent, None)
             elif len(t) == 4 and t[0] == p and t[1] == "crown" and CHANNEL_RE.fullmatch(t[2]) and self.agent_ok(t[3]):
-                decode_claim(msg.data)
+                take, to = decode_claim(msg.data)
                 claims = self._claims.setdefault(t[2], {})
                 if (ack.time, ack.stream_seq) > (self._claim_at.get((t[2], t[3]), 0.0), claims.get(t[3], 0)):
+                    # RT-6.38 step 12: a handover counts only from the agent that held the crown
+                    # just before its claim, as this bus's claims say (never a post's text), and
+                    # only once the stored claims are read (a replay may lack an earlier one).
+                    first = self.candidates(t[2])[:1] if to and self._synced and self.agent_ok(to) else []
                     claims[t[3]] = ack.stream_seq
                     self._claim_at[(t[2], t[3])] = ack.time
+                    self._claim_flags[(t[2], t[3])] = (take, to)
+                    if first == [t[3]] and to != t[3]:
+                        self._handovers[t[2]] = (t[3], to, ack.time)
             elif len(t) == 4 and t[0] == p and t[1] == "member" and CHANNEL_RE.fullmatch(t[2]) and self.agent_ok(t[3]):
                 decode_claim(msg.data)
                 members = self._members.setdefault(t[2], {})

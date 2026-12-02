@@ -43,12 +43,12 @@ async function list(opts: {
 describe("the agents list (#283)", () => {
   it("shows the stated name, a shared one with its mark, the bus id in the title (#199)", async () => {
     const { cards } = await fleet()
-    const shared: AgentCard = { ...cards[0], name: "oudzj4bhpl62iahctur5s5sf4",
-      displayName: "oudzj4bhpl62iahctur5s5sf4", statedName: "agent-same", nameShared: true }
+    const shared: AgentCard = { ...cards[0], name: "lt4o2y33mef6cbqsc5gf6qgcc",
+      displayName: "lt4o2y33mef6cbqsc5gf6qgcc", statedName: "agent-same", nameShared: true }
     const html = await list({ cards: [shared], asks: [], prefs: { folded: { [`home:${shared.home}`]: false } } })
     expect(html).toContain(">agent-same</button>")
     expect(html).toContain("shared name")
-    expect(html).toContain('title="oudzj4bhpl62iahctur5s5sf4 · another agent states this name too: not confirmed"')
+    expect(html).toContain('title="lt4o2y33mef6cbqsc5gf6qgcc · another agent states this name too: not confirmed"')
   })
 
   it("searches the home, the agent and the person", async () => {
@@ -69,7 +69,7 @@ describe("the agents list (#283)", () => {
       [...new Set(cards.map((c) => `home:${c.home}`))].map((k) => [k, false])) } })
     expect(html.match(/class="agents__row/g)?.length).toBe(cards.length)
     expect(html.match(/class="group__head"/g)?.length).toBe(new Set(cards.map((c) => c.home)).size)
-    const dev = cards.filter((c) => c.home === "~ai-agent-bus-dev")
+    const dev = cards.filter((c) => c.home === "~web-app")
     expect(html).toContain(`${dev.filter((c) => c.state !== "offline").length} of ${dev.length} reachable`)
     expect(html).toContain("for you")  // the group with the operator's ask
     // the row's three columns
@@ -101,8 +101,16 @@ describe("the agents list (#283)", () => {
     expect(byHome).toContain('class="pill pill--working"')
     const byRepo = await list({ by: "repo", prefs: { folded: open("repo") } })
     const rowsOfRepo = byRepo.slice(byRepo.indexOf('class="rows"'))
-    expect(rowsOfRepo).not.toContain("dembaca/ai-agent-bus</span>")
-    expect(byHome).toContain("dembaca/ai-agent-bus</span>")
+    expect(rowsOfRepo).not.toContain("dion/shop-api</span>")
+    expect(byHome).toContain("dion/shop-api</span>")
+  })
+
+  it("says that a repo group is the exact string an agent states", async () => {
+    const byRepo = await list({ by: "repo" })
+    expect(byRepo).toContain("A repo group is the exact string an agent states")
+    expect(byRepo).toContain("a group proves no common repository")
+    const byHome = await list({ by: "home" })
+    expect(byHome).not.toContain("A repo group is the exact string")
   })
 
   it("starts the groups folded in Everyone, except those that need the operator", async () => {
@@ -112,7 +120,7 @@ describe("the agents list (#283)", () => {
     const mine = await list({ scope: "mine" })
     expect(mine).not.toContain('aria-expanded="false"')       // Mine starts open
     // what the operator picked wins over the default
-    const picked = await list({ scope: "everyone", prefs: { folded: { "home:~ai-agent-bus-dev": true } } })
+    const picked = await list({ scope: "everyone", prefs: { folded: { "home:~web-app": true } } })
     expect(picked).not.toContain('aria-expanded="true"')
   })
 
@@ -180,7 +188,7 @@ describe("the agents list (#283)", () => {
     const html = await list({ scope: "mine", panelFolded: true })
     expect(html).toContain("agents__row--wide")
     expect(html).toContain("12 posts · 61 tool calls")
-    expect(html).toContain('title="the responsible human">dembaca<')
+    expect(html).toContain('title="the responsible human">dion<')
   })
 
   it("marks the open agent and shows 'waits on you' from the asks", async () => {

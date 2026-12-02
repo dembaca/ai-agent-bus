@@ -8,7 +8,7 @@ import { PostRow } from "./Detail"
 import { ANSWER_DISABLED, ANSWER_IN_MATTERMOST, answerDisabled, overNats, ThreadDrawer } from "./ThreadDrawer"
 
 const base: Ask = {
-  id: "a1", by: "agent-x", displayName: "x", home: "dev", kind: "approval", human: "dembaca",
+  id: "a1", by: "agent-x", displayName: "x", home: "dev", kind: "approval", human: "dion",
   need: "Ship it?", at: Date.now() - 60_000, end: "open", forMe: true, mayAnswer: true,
   agentGone: false, threadId: "a1", answers: [], chosen: null,
 }

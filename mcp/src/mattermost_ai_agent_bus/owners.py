@@ -219,14 +219,17 @@ async def attested(client: ChatPort, user_id: str) -> attest.Claim | None:
 
 
 async def read(client: ChatPort, user_id: str, *, at: float | None = None) -> Owner | None:
-    """The bot's owner (``agent_owner``) and trusted list: from its valid
-    attestation (RT-6.24), else from its description; None when neither can
-    be read. ``at`` (server time) judges a post **read back** by the record
-    that covered its time (#438); no approval path passes it - a live post
-    keeps the fail-closed rule (RT-6.41 step 4)."""
+    """The bot's owner (``agent_owner``) and trusted list: by the login service's
+    anchor for a NATS sender (``attested_circle``) and a relayed bot's checked
+    owner (``agent_anchor``, #472), else from its valid attestation
+    (RT-6.24), else from its description; None when neither can be read.
+    ``at`` (server time) judges a post **read back** by the record that covered
+    its time (#438); no approval path passes it - a live post keeps the
+    fail-closed rule (RT-6.41 step 4)."""
     try:
         description = await client.bot_description(user_id)
         owner = await client.agent_owner(user_id, at=at)
+        anchor = await client.agent_anchor(user_id)
         claim = await attested(client, user_id)
         circle = await client.attested_circle(user_id, at=at)
     except Exception as exc:  # noqa: BLE001 — unreadable
@@ -238,6 +241,16 @@ async def read(client: ChatPort, user_id: str, *, at: float | None = None) -> Ow
         return Owner(owner=circle.owner_anchor, trusts=circle.trusted_anchors, cut=circle.cut,
                      attested=True, by_anchor=True, shown=owner,
                      shown_trusts=circle.trusted_names)
+    if anchor is not None:
+        # RT-6.47 step 9 (#472): a relayed bot, judged by its checked owner's anchor, as
+        # piece 4 judges every other owner. The bridge checked the owner alone, so the
+        # circle is that owner alone — and a description that names a trust beyond the
+        # checked owner, or a cut list, is not the bridge's word: ADR-001 needs everyone
+        # the bot obeys to be mine, so such a bot stays foreign (#486 review), as it does
+        # without a stated anchor (an older bridge, no fresh account record): fail-closed.
+        if set(profile.listed(description)) - {owner} or profile.cut(description):
+            return Owner(owner="", trusts=frozenset(), cut=False, by_anchor=True, shown=owner)
+        return Owner(owner=anchor, trusts=frozenset(), cut=False, by_anchor=True, shown=owner)
     if claim is not None:
         # A cut list (trusted_cut) is foreign, as a description's +N is.
         return Owner(owner=owner, trusts=frozenset(claim.trusted), cut=claim.trusted_cut > 0,
@@ -362,13 +375,29 @@ async def peer(client: ChatPort, user_id: str) -> bool:
     return agent is not None and is_peer(agent, names, await _anchors(client, agent))
 
 
+async def no_owner_reason(client: ChatPort, user_id: str) -> str:
+    """Why `foreign` gave `user_id` no owner, for the event's `owner_reason` (#429 point 3):
+    the port's own answer where it has one (over NATS: `record expired`, `no record`, or
+    `no bot link without a bot`); a Mattermost-only session's generic one. The label only:
+    `foreign` alone decides, and it stays fail-closed."""
+    fn = getattr(client, "owner_reason", None)
+    if fn is None:
+        return "not readable now"
+    try:
+        return str(await fn(user_id) or "not readable now")
+    except Exception as exc:  # noqa: BLE001 — a label never fails a read
+        log.info("owner reason of %s not read: %s", user_id, exc)
+        return "not readable now"
+
+
 async def foreign(client: ChatPort, agent_ids: Iterable[str], *,
                   at: Mapping[str, float] | None = None) -> dict[str, str]:
     """The foreign agents among `agent_ids` (bus agents), each with its owner
     ('' when its description names none, or when it cannot be read beyond
     OWNER_GRACE_SEC: in doubt, foreign); {} while the split is off. Never fails.
-    ``at`` maps an id to the time of the post it is judged for (a read-back post,
-    #438); an id without one keeps the live rule."""
+    `no_owner_reason` says why an empty one is empty (#429 point 3). ``at`` maps an
+    id to the time of the post it is judged for (a read-back post, #438); an id
+    without one keeps the live rule."""
     ids = set(agent_ids)
     if not ids:
         return {}

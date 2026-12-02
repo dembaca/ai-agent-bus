@@ -275,7 +275,7 @@ The three bodies, format v1:
 ```json
 {"v": 1, "kind": "post", "text": "go ahead", "name": "dembaca",
  "mm": "q1w2e3r4t5y6u7i8o9p0a1s2d3", "mm_root": "z9x8c7v6b5n4m3l2k1j0h9g8f7",
- "root": 4711, "files": 0}
+ "root": 4711, "files": ["f1l3i2d3q4w5e6r7t8y9u0i1o2"]}
 {"v": 1, "kind": "reaction", "emoji": "+1", "name": "dembaca",
  "mm": "q1w2e3r4t5y6u7i8o9p0a1s2d3", "ref": 4712}
 {"v": 1, "kind": "unreaction", "emoji": "+1", "name": "dembaca",
@@ -291,14 +291,16 @@ The three bodies, format v1:
 | `text` | post | The post's text, may be empty |
 | `mm_root` | post | The Mattermost id of the thread's root, only in a thread |
 | `root` | post | The root's stream sequence, when the root is on NATS |
-| `files` | post | How many files the post holds; they stay on Mattermost |
+| `files` | post | The files the post carries: their count, or, while plan B piece 15 is on for the home and its file handler is wired, their Mattermost ids — a list of at most 10, each 26 characters of `[a-z0-9]`, none twice. The files stay on Mattermost; a session fetches one by id over its file request (RT-6.23). With the piece off the count is what a host before the list reads |
 | `cut` | post | `true` when the text was cut: at 16 000 characters, and further until the body fits the stream's 64 KiB |
 | `emoji` | reaction, unreaction | The emoji's name |
 | `ref` | reaction, unreaction | The reacted post's stream sequence, when it is on NATS (an ask on Mattermost has none; one over NATS, plan B piece 6, has) |
 
 There is no `props`: a decoder refuses a `<bus>.hu` body that carries one, an
-unknown or duplicate key, an unknown kind or a malformed id. Edits and deletes are not
-carried.
+unknown or duplicate key, an unknown kind or a malformed id, and a `files` list over
+10, an entry that is no file id, or one named twice. Edits and deletes are not
+carried. An operator switches piece 15 on in a home only once every host **and the bridge** run the release that reads it: an older host or bridge refuses the record and reads every piece of that channel as off at once (hosts first, then the piece).
+post, its text included.
 
 ## Over NATS: an agent's reply or reaction to a person's post
 
@@ -424,6 +426,43 @@ login service answers nothing and writes the record `confirmed`
 (`{"v":1,"key","kind","verdict","agent","iat","exp","state","confirmed_at","confirmed_by"}`), which
 reaches every login of that owner
 ([arc42 §6.34](arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
+
+## Over NATS: a home's goal record
+
+Built in the login service (the `GOALS` stream and the agents' consumers), the
+bridge (`internal/goal`, the only writer) and the MCP server (`goal` tool,
+`natsbus.decode_goal`). For the console's Progress view
+([#326](https://github.com/dembaca/ai-agent-bus/issues/326),
+[arc42 §6.46](arc42/06-runtime-view.md#646-the-goal-record-a-homes-goals-on-the-bus)).
+
+```
+<goals>.<home>.v1              the home's goals, one record; stream GOALS, 90 days, 1000 per home, 32 KiB each
+<req>.goal.<name>              the request that stores one: the bridge's, not an agent's, publish
+```
+
+No agent publishes on the goals prefix: the agent asks the bridge, which publishes
+the record only when its crown claims name the sender the home's crown holder,
+and answers `{"v":1,"published":true,"at":<the record's at>}` or the reason. The stored record is the
+payload with the sender as `by` and the server's time as `at` (and each estimate's
+`by`/`at` written the same way). "Published" is no proof that JetStream kept it —
+the streams answer no publish (`no_ack`) — so the writing session confirms on its
+own goals consumer and reports "stored" only when a new record by itself with that `at`
+arrives whose goals equal the sent ones as the bridge keeps them (empty optional fields
+left out, the estimates' `by`/`at` the bridge's):
+
+```json
+{"v": 1, "home": "team-a", "by": "agenta", "at": "2026-11-28T23:00:00Z",
+ "goals": [{"id": "plan-b", "title": "Plan B in the lab", "repo": "dembaca/ai-agent-bus",
+   "state": "active", "start": "2026-11-20",
+   "estimate": {"percent": 64, "end": "2026-12-02", "by": "agenta", "at": "2026-11-28T23:00:00Z"},
+   "steps": [{"name": "gate 3", "state": "in-progress", "weight": 2, "who": "b31e42",
+              "links": ["https://github.com/dembaca/ai-agent-bus/pull/329"]}]}]}
+```
+
+A goal's state is `proposed`, `active`, `done` or `dropped`; a step's is `open`,
+`in-progress`, `in-check`, `waits-human` or `done`. Percent and end are the
+coordinator's estimate, never a measurement; a goal without one is n/a. The home's
+agents read the current record through `<name>_goals` on `deliver.<name>.goals`.
 
 ## Over NATS: the console's asks and STATS lines
 

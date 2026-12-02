@@ -37,11 +37,15 @@ type Posted struct {
 	Type      string         // Mattermost's post type (a custom one, a join…)
 	Props     map[string]any // the post's props: fromusername, attachments…
 	FileCount int            // its `file_ids` length (model/post.go's field)
-	CreateAt  int64          // ms, Mattermost's clock
-	UpdateAt  int64
-	EditAt    int64 // 0 when the post was never edited
-	DeleteAt  int64 // past 0: the post is deleted (a live edit of a deletion)
-	Message   string
+	// FileIDs are the file ids themselves, as the frame names them (RT-6.42
+	// step 2): the inbound path carries them to a host while plan B piece 8
+	// is on, and drops them otherwise.
+	FileIDs  []string
+	CreateAt int64 // ms, Mattermost's clock
+	UpdateAt int64
+	EditAt   int64 // 0 when the post was never edited
+	DeleteAt int64 // past 0: the post is deleted (a live edit of a deletion)
+	Message  string
 }
 
 // Reaction is one `reaction_added` (Added true) or `reaction_removed`
@@ -471,6 +475,7 @@ func (r *Reader) typedPosted(data json.RawMessage) Event {
 		Type:      post.Type,
 		Props:     post.Props,
 		FileCount: len(post.FileIDs),
+		FileIDs:   post.FileIDs,
 		CreateAt:  post.CreateAt,
 		UpdateAt:  post.UpdateAt,
 		EditAt:    post.EditAt,

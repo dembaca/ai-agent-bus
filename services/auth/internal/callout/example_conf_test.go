@@ -301,6 +301,8 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 				"$JS.API.STREAM.MSG.GET.KV_BUS_BRIDGE",
 				// people onto NATS (RT-6.42)
 				"bus.hu.home.*", "bus.hu.dm.*.*", "presence.bridge.home.v1", "presence.bot.*.v1",
+				// the DM relay's replies (#460, RT-6.47)
+				"bus.relay.dm.*.*",
 				// the crown claims, its own consumer (plan B piece 9, RT-6.38)
 				"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_crown.presence.crown.*.*",
 				"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_accounts.presence.account.mattermost.>",
@@ -324,6 +326,19 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 				if !strings.Contains(pub, want) {
 					t.Errorf("the bridge's rights lack %s: %+v", want, u.Permissions.Publish.Allow)
 				}
+			}
+			// Its rights on the bus itself, exactly: the people's subjects of its
+			// homes, a person's DM to one agent and the DM relay's replies
+			// (#460, RT-6.47), none wider (no bus.relay.>, no bus.dm.>, no bus.>).
+			var busRights []string
+			for _, r := range u.Permissions.Publish.Allow {
+				if strings.HasPrefix(r, "bus.") {
+					busRights = append(busRights, r)
+				}
+			}
+			slices.Sort(busRights)
+			if want := []string{"bus.hu.dm.*.*", "bus.hu.home.*", "bus.relay.dm.*.*"}; !slices.Equal(busRights, want) {
+				t.Errorf("the bridge's rights on the bus are %v, want exactly %v", busRights, want)
 			}
 			// The request answer's subject, exactly once (ADR-014 phase 5).
 			if n := strings.Count(pub, "deliver.*.req.*"); n != 1 {
@@ -402,7 +417,11 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 				// the STATS history (RT-6.45): the in-place update and the import
 				"$JS.API.STREAM.UPDATE."+consumers.StatsStream, consumers.DefaultStatsPrefix+"."+consumers.ImportToken+".*")
 			// the operators' consumers on STATS (RT-6.43)
-			pub = append(pub, "$JS.API.CONSUMER.*."+consumers.StatsStream, "$JS.API.CONSUMER.*."+consumers.StatsStream+".>",
+			pub = append(pub, "$JS.API.CONSUMER.*."+consumers.StatsStream, "$JS.API.CONSUMER.*."+consumers.StatsStream+".>")
+			// the homes' goal records (RT-6.46), which the bridge writes, and
+			// the agents' consumers on them
+			pub = append(pub, "$JS.API.STREAM.CREATE."+consumers.GoalsStream, "$JS.API.STREAM.INFO."+consumers.GoalsStream,
+				"$JS.API.CONSUMER.*."+consumers.GoalsStream, "$JS.API.CONSUMER.*."+consumers.GoalsStream+".>",
 				"presence.person.*.v1")
 			kv := "KV_" + directory.DefaultBucket
 			pub = append(pub, "$JS.API.INFO", "$JS.API.STREAM.CREATE."+kv, "$JS.API.STREAM.INFO."+kv,
@@ -499,6 +518,7 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The GOALS stream (RT-6.46) is made with the example's rights too.
 	for range 2 { // made, then found
 		dir, err := directory.Open(ctx5(t), js, "", false)
 		if err != nil {

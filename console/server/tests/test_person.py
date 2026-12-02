@@ -110,7 +110,7 @@ def ack(consumer: str, sseq: int, cseq: int | None = None, pending: int = 0) -> 
 
 
 def online(agent: str, reply: str) -> SimpleNamespace:
-    return SimpleNamespace(subject=f"presence.dembaca.{agent}",
+    return SimpleNamespace(subject=f"presence.dion.{agent}",
                            data=b'{"v":1,"status":"online"}', reply=reply)
 
 
@@ -138,6 +138,7 @@ async def test_the_reader_subscribes_by_the_login_and_learns_its_name() -> None:
         assert len(login) == 56
         assert set(dialer.conns[0].subs) == {
             f"deliver.person.{login}.presence", f"deliver.person.{login}.stats",
+            f"deliver.person.{login}.goals",  # #326: the goals consumer's, by the login alone too
             f"deliver.person.{login}.notices"}
         assert r.record_subject == f"presence.person.{login}.v1"
         assert r.name is None and view.bus()["name"] is None
@@ -152,6 +153,16 @@ async def test_the_reader_subscribes_by_the_login_and_learns_its_name() -> None:
         assert (r.name, r.anchor) == ("person-ann~k", "ann~k")
         assert r.credential_exp == json.loads(good.data)["exp"]
         assert r.state == "reading"
+        # #326: a goal record on the goals subject reaches the session's book; another
+        # consumer's delivery there is dropped (the first consumer seen is pinned)
+        goals_cb = dialer.conns[0].subs[r.deliver_goals]
+        body = json.dumps({"v": 1, "home": "dev", "by": "agent-a", "at": "2026-11-28T23:00:00Z",
+                           "goals": [{"id": "g", "title": "A goal", "state": "active"}]}).encode()
+        gack = f"$JS.ACK.GOALS.{{}}.1.1.1.{int(time.time() * 1e9)}.0"
+        await goals_cb(SimpleNamespace(subject="goals.dev.v1", data=body, reply=gack.format("own_goals")))
+        await goals_cb(SimpleNamespace(subject="goals.ops.v1", data=body.replace(b'"dev"', b'"ops"'),
+                                       reply=gack.format("other")))
+        assert view.goal_book.homes() == ["dev"]
         assert view.bus() == {"state": "reading", "name": "person-ann~k",
                               "anchor": "ann~k", "until": r.credential_exp}
         assert view.fleet.cards() == []      # the record is no agent
@@ -159,7 +170,7 @@ async def test_the_reader_subscribes_by_the_login_and_learns_its_name() -> None:
         wake = asyncio.Event()
         view.wakes.add(wake)
         # a delivery without JetStream metadata is dropped
-        await cb(SimpleNamespace(subject="presence.dembaca.agent-a",
+        await cb(SimpleNamespace(subject="presence.dion.agent-a",
                                  data=b'{"v":1,"status":"online"}', reply=None))
         assert view.fleet.cards() == [] and not wake.is_set()
         await cb(online("agent-a", ack("svc-own-name", 3)))
@@ -421,8 +432,8 @@ async def test_the_session_end_ends_the_reader() -> None:
 
 # --- the app: a reader per login, logout, refusal → /login, no static reader ---------
 
-VERIFIED = auth.Operator(username="dembaca", display="D", groups=("operators",),
-                         sub="sub-dembaca")
+VERIFIED = auth.Operator(username="dion", display="D", groups=("operators",),
+                         sub="sub-dion")
 
 
 async def logged_in(c: Console, dialer: Dialer, cookie: str | None = None,
@@ -502,7 +513,7 @@ async def test_asks_and_stats_are_each_sessions_own(console: Console) -> None:
         OpenAsk, agent_name, encode_ask_record, encode_presence)
     from test_asks_stats import NKEY, mm
     now = int(time.time())
-    agents = {"dembaca": agent_name("dembaca", NKEY), "carol~x": agent_name("carol", NKEY)}
+    agents = {"dion": agent_name("dion", NKEY), "carol~x": agent_name("carol", NKEY)}
 
     def attest(agent: str, anchor: str) -> bytes:
         owner = {"anchor": anchor.replace("~", "."), "name": anchor.split("~")[0]}
@@ -534,7 +545,7 @@ async def test_asks_and_stats_are_each_sessions_own(console: Console) -> None:
     body = stats.nats_body(LINE)
     assert body is not None
     stats_cb = dialer.conns[0].subs[view1.reader.deliver_stats]  # type: ignore[union-attr]
-    await stats_cb(SimpleNamespace(subject=f"stats.{agents['dembaca']}", data=body,
+    await stats_cb(SimpleNamespace(subject=f"stats.{agents['dion']}", data=body,
                                    reply=ack("svc-stats", 1).replace("PRESENCE", "STATS")))
 
     async def asks(cookie: str) -> list[dict[str, Any]]:
@@ -649,7 +660,7 @@ async def test_a_refused_renewal_sends_the_browser_to_login(console: Console) ->
     view = console.sessions.views()[0]
 
     async def refused(sub: str, refresh: str) -> auth.Tokens:
-        assert (sub, refresh) == ("sub-dembaca", "login-refresh")
+        assert (sub, refresh) == ("sub-dion", "login-refresh")
         raise auth.Refused("token endpoint refused the refresh")
     console._renew = refused  # type: ignore[method-assign]
     await dialer.conns[0].close()       # the connection ends: a fresh token is asked
@@ -670,16 +681,16 @@ async def test_the_renewal_checks_the_group_and_the_sub_again(console: Console) 
         raise auth.Refused("not a member of the operators group")
 
     async def same_name_other_sub(*a: Any, **k: Any) -> auth.Operator:
-        return auth.Operator(username="dembaca", display="d", groups=("operators",),
+        return auth.Operator(username="dion", display="d", groups=("operators",),
                              sub="someone-else")
     with mock.patch.object(auth, "refresh", fresh), \
             mock.patch.object(auth, "verify", no_group):
         with pytest.raises(auth.Refused):
-            await console._renew("sub-dembaca", "r")
+            await console._renew("sub-dion", "r")
     with mock.patch.object(auth, "refresh", fresh), \
             mock.patch.object(auth, "verify", same_name_other_sub):
         with pytest.raises(auth.Refused, match="another person"):
-            await console._renew("sub-dembaca", "r")
+            await console._renew("sub-dion", "r")
 
 
 async def test_stop_closes_every_login(console: Console) -> None:

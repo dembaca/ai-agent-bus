@@ -141,6 +141,7 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 			Prefix:   get("CB_AUTH_SUBJECT_PREFIX"),
 			Presence: get("CB_AUTH_PRESENCE_PREFIX"),
 			Stats:    get("CB_AUTH_STATS_PREFIX"),
+			Goals:    get("CB_AUTH_GOALS_PREFIX"),
 			Req:      get("CB_AUTH_REQ_PREFIX"),
 		},
 	}
@@ -290,6 +291,36 @@ func serveAdmin(ctx context.Context, s Settings, h http.Handler, log *slog.Logge
 	return errc, nil
 }
 
+// WarnLobbyUnset says once, at the service's start, that no lobby is granted: with
+// CB_AUTH_LOBBY unset a hello that asks for the lobby gets none, so a session without a
+// Mattermost bot cannot read or post there and falls back to a bot (RT-6.22 step 7, #428).
+// The setting stays the operator's; the warning only names it and its effect.
+func WarnLobbyUnset(s Settings, log *slog.Logger) {
+	if s.Callout.Lobby != "" || log == nil {
+		return
+	}
+	log.Warn("CB_AUTH_LOBBY is unset: a session without a bot gets no lobby over NATS and "+
+		"falls back to a Mattermost bot", "setting", "CB_AUTH_LOBBY")
+}
+
+// startStreams makes the core streams and starts the goal records (RT-6.46): without the GOALS
+// stream's rights (a server not updated yet) the service starts all the same, the goal records
+// off with one throttled line, and makes the stream once a reload grants them; an existing GOALS
+// with unsafe settings found at the first try stops the start, one found later keeps them off.
+// stop ends the goals starter and waits for it.
+func startStreams(ctx, startCtx context.Context, mgr *consumers.Manager, log *slog.Logger) (stop func(), err error) {
+	if err := mgr.EnsureCoreStreams(startCtx); err != nil {
+		return nil, fmt.Errorf("streams: %w", err)
+	}
+	goalsCtx, goalsStop := context.WithCancel(ctx)
+	goalsDone, err := consumers.GoalsStarter{M: mgr, Log: log}.Start(goalsCtx)
+	if err != nil {
+		goalsStop()
+		return nil, fmt.Errorf("streams: %w", err)
+	}
+	return func() { goalsStop(); <-goalsDone }, nil
+}
+
 // RunCallout starts the callout and serves until ctx ends. Errors before it
 // serves wrap ErrConfig when the configuration is at fault.
 func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
@@ -359,13 +390,16 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	}
 	defer jsnc.Close()
 	mgr, err := consumers.New(jsnc, consumers.Config{Bus: s.Callout.Subjects.Prefix, Presence: s.Callout.Subjects.Presence,
-		Stats: s.Callout.Subjects.Stats, Log: log})
+		Stats: s.Callout.Subjects.Stats, Goals: s.Callout.Subjects.Goals, Req: s.Callout.Subjects.Req,
+		Log: log})
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrConfig, err)
 	}
-	if err := mgr.EnsureStreams(startCtx); err != nil {
-		return fmt.Errorf("streams: %w", err)
+	stopGoals, err := startStreams(ctx, startCtx, mgr, log)
+	if err != nil {
+		return err
 	}
+	defer stopGoals()
 	// The STATS history (RT-6.45): an existing STATS stream gets the current
 	// age, size and cap per subject in place, and its fill is looked at now
 	// and every hour.

@@ -31,6 +31,7 @@ type fakeMM struct {
 	tokens  map[string][]map[string]any
 	byToken map[string]string // token -> user id
 	members map[string][]string
+	team    map[string]bool // the users Mattermost has in the team
 	created int
 	revoked []string
 	posts   []map[string]any
@@ -38,17 +39,20 @@ type fakeMM struct {
 	// reactions by "user/post/emoji"; removedBy the callers of each removal
 	reactions   map[string]bool
 	removedBy   []string
-	listed      int      // bot listings (the sweep)
-	tried       int      // bot creations asked for, refused ones too
-	toggled     []string // "disable <id>", "enable <id>"
-	failDisable string   // a bot id whose disable and enable fail
-	failPatch   string   // a bot id whose description cannot be changed
+	listed      int             // bot listings (the sweep)
+	tried       int             // bot creations asked for, refused ones too
+	toggled     []string        // "disable <id>", "enable <id>"
+	failDisable string          // a bot id whose disable and enable fail
+	failPatch   string          // a bot id whose description cannot be changed
+	private     map[string]bool // channels whose type is P
+	noChannel   map[string]bool // channels the team does not have (a 404 join)
 }
 
 func newFake(t *testing.T) *fakeMM {
 	f := &fakeMM{users: map[string]map[string]any{}, bots: map[string]map[string]any{},
 		tokens: map[string][]map[string]any{}, byToken: map[string]string{}, members: map[string][]string{},
-		reactions: map[string]bool{}}
+		team:      map[string]bool{},
+		reactions: map[string]bool{}, private: map[string]bool{}, noChannel: map[string]bool{}}
 	f.users["admin"] = map[string]any{"id": "admin", "username": "bus-admin", "is_bot": false, "roles": "system_user system_admin"}
 	f.users["poster"] = map[string]any{"id": "poster", "username": "bridge", "is_bot": true, "roles": "system_user"}
 	f.users["alice"] = map[string]any{"id": "alice", "username": "alice.x", "roles": "system_user"}
@@ -207,11 +211,25 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 	case key == "GET teams/name/team":
 		out(map[string]any{"id": "tid"})
 	case key == "POST teams/tid/members":
+		f.team[body["user_id"].(string)] = true
 		out(map[string]any{})
 	case r.Method == "GET" && len(p) == 5 && p[2] == "channels" && p[3] == "name":
-		out(map[string]any{"id": "c-" + p[4], "type": "O"})
+		if f.noChannel[p[4]] {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		typ := "O"
+		if f.private[p[4]] {
+			typ = "P"
+		}
+		out(map[string]any{"id": "c-" + p[4], "type": typ})
 	case r.Method == "POST" && len(p) == 3 && p[0] == "channels" && p[2] == "members":
-		f.members[p[1]] = append(f.members[p[1]], body["user_id"].(string))
+		uid, _ := body["user_id"].(string)
+		if !f.team[uid] { // Mattermost refuses a channel add for a user outside the team
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		f.members[p[1]] = append(f.members[p[1]], uid)
 		out(map[string]any{})
 	case r.Method == "GET" && len(p) == 4 && p[0] == "channels" && p[2] == "members":
 		if !slices.Contains(f.members[p[1]], p[3]) {
@@ -460,6 +478,24 @@ func TestAFailureBacksOffPerName(t *testing.T) {
 	b.Forget("agent-a")
 	if b.Bot(ctx, "agent-a", "home") != nil {
 		t.Fatal("a forgotten bot was used within the backoff")
+	}
+}
+
+// #505: a later read inside the backoff still names what failed the first time, so a history
+// read says why its bot is missing instead of "its bot failed before" alone.
+func TestTheBackoffNamesTheCauseOfTheFirstFailure(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	b := newBots(t, f, aliceAgent())
+	delete(f.users, "alice") // the owner cannot be resolved: the first failure
+	_, first := b.Client(ctx, "agent-a", "home")
+	if first == nil {
+		t.Fatal("the first read did not fail")
+	}
+	_, second := b.Client(ctx, "agent-a", "home")
+	if second == nil || !strings.Contains(second.Error(), "its bot failed before (") ||
+		!strings.Contains(second.Error(), first.Error()[:min(len(first.Error()), 40)]) {
+		t.Fatalf("the second read inside the backoff: %v (the first: %v)", second, first)
 	}
 }
 
@@ -731,46 +767,301 @@ func TestABotsReactionIsRemovedWhateverStateTheBotIsIn(t *testing.T) {
 	}
 }
 
-// ADR-014 phase 5 piece 5: Client is the agent's own bot, never joined to the
-// channel a read asks about - a read only happens where the bot is a member
-// already, and is refused otherwise. Bot (the posting path) keeps its join.
-func TestTheClientNeverJoinsTheChannel(t *testing.T) {
+// #434: a read joins the agent's bot to the channel when it is not a member
+// yet - the read's own gates decided the channel is the agent's - logs one INFO
+// line for the join, and does not join again on the next read. The posting path
+// (Bot) still joins without looking.
+func TestAReadJoinsTheBotsBotAndLogsItOnce(t *testing.T) {
 	f := newFake(t)
 	ctx := context.Background()
-	b := newBots(t, f, aliceAgent())
-	// not a member yet: the read is refused, in its own words, and nothing is joined
-	c, err := b.Client(ctx, "agent-a", "guest")
-	var notIn *NotInChannel
-	if !errors.As(err, &notIn) || err.Error() != "the agent's bot is not in guest" || c != nil {
-		t.Fatalf("a read before the join: %v %v", c, err)
+	var buf strings.Builder
+	var mu sync.Mutex
+	log := slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return buf.Write(p)
+	}), nil))
+	adm, err := mattermost.New(mattermost.Config{URL: f.srv.URL, Token: "admin-token", Team: "team",
+		HideBotDM: true, TokenDescription: TokenDescription}, quiet())
+	if err != nil {
+		t.Fatal(err)
 	}
+	b := &Bots{Admin: adm, Presence: aliceAgent(), Owners: aliceRecord(), Prefix: "bb-",
+		URL: f.srv.URL, Log: log}
+	if err := b.Check(ctx, "post-token"); err != nil {
+		t.Fatal(err)
+	}
+	// not a member yet: the read joins it, and that is logged once
+	c, err := b.Client(ctx, "agent-a", "guest")
+	if err != nil || c == nil {
+		t.Fatalf("a read on a channel the bot is not in: %v %v", c, err)
+	}
+	// A read joins, so no NotInChannel comes out of it here; its code is still
+	// what the refusal carries (agentbots.NotThisChannelCode), pinned by the
+	// history read's own test of a bot outside the channel.
 	f.mu.Lock()
 	joined := len(f.members["c-guest"])
 	f.mu.Unlock()
-	if joined != 0 {
-		t.Fatalf("the read joined the bot: %d", joined)
+	if joined != 1 {
+		t.Fatalf("the read joined %d times, want 1", joined)
 	}
-	// the posting path joins; the read then goes through without joining again
-	if b.Bot(ctx, "agent-a", "guest") == nil {
-		t.Fatal("the posting path joined no bot")
+	mu.Lock()
+	line := strings.Count(buf.String(), "joined the agent's bot to the channel for a read")
+	mu.Unlock()
+	if line != 1 {
+		t.Fatalf("the join was logged %d times, want 1:\n%s", line, buf.String())
 	}
-	c, err = b.Client(ctx, "agent-a", "guest")
-	if err != nil || c == nil {
-		t.Fatalf("client %v %v", c, err)
-	}
-	if _, err := c.Create(ctx, "c-guest", "hi", "", nil); err != nil {
+	// the next read finds the membership cached and joins nothing
+	if _, err := b.Client(ctx, "agent-a", "guest"); err != nil {
 		t.Fatal(err)
 	}
 	f.mu.Lock()
-	posted := f.posts[0]["user_id"]
 	joined = len(f.members["c-guest"])
 	f.mu.Unlock()
-	if posted != "bot1" || joined != 1 {
-		t.Fatalf("posted as %v, joined %d", posted, joined)
+	if joined != 1 {
+		t.Fatalf("a second read joined again: %d", joined)
+	}
+	// the posting path joins without a membership check, as before
+	if b.Bot(ctx, "agent-a", "other") == nil {
+		t.Fatal("the posting path joined no bot")
 	}
 
 	noOwner := newBotsOf(t, f, aliceAgent(), owners{})
 	if c, err := noOwner.Client(ctx, "agent-a", "home"); err == nil || c != nil {
 		t.Fatalf("without an owner: %v %v", c, err)
+	}
+}
+
+// fakeJoins is the store's join memory (#434), in memory for the tests.
+type fakeJoins struct {
+	mu  sync.Mutex
+	m   map[string]bool
+	err error
+}
+
+func (j *fakeJoins) Joined(_ context.Context, name, channel string) (bool, error) {
+	if j.err != nil {
+		return false, j.err
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.m["j."+name+"."+channel], nil
+}
+
+func (j *fakeJoins) MarkJoined(_ context.Context, name, channel string) error {
+	if j.err != nil {
+		return j.err
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.m["j."+name+"."+channel] = true
+	return nil
+}
+
+func (j *fakeJoins) UnmarkJoined(_ context.Context, name, channel string) error {
+	if j.err != nil {
+		return j.err
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	delete(j.m, "j."+name+"."+channel)
+	return nil
+}
+
+// #434, the crown's decision: a person who removes the bot from a channel sees
+// the removal stand - the bridge refuses the read and never joins again, also
+// after a restart (the mark is where the bridge's state is).
+func TestARemovedBotIsNotJoinedAgain(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	joins := &fakeJoins{m: map[string]bool{}}
+	b := newBots(t, f, aliceAgent())
+	b.Joins = joins
+	if c, err := b.Client(ctx, "agent-a", "guest"); err != nil || c == nil {
+		t.Fatalf("the first read: %v %v", c, err)
+	}
+	f.mu.Lock()
+	f.members["c-guest"] = nil // a person removed it
+	f.mu.Unlock()
+	_, err := b.Client(ctx, "agent-a", "guest")
+	if err == nil || !strings.Contains(err.Error(), "removed from ~guest by a person") {
+		t.Fatalf("a removed bot: %v", err)
+	}
+	f.mu.Lock()
+	joined := len(f.members["c-guest"])
+	f.mu.Unlock()
+	if joined != 0 {
+		t.Fatalf("the read joined it again: %d", joined)
+	}
+	// a restart keeps the mark: the next process refuses alike
+	restarted := newBots(t, f, aliceAgent())
+	restarted.Joins = joins
+	if _, err := restarted.Client(ctx, "agent-a", "guest"); err == nil ||
+		!strings.Contains(err.Error(), "removed from ~guest") {
+		t.Fatalf("after a restart: %v", err)
+	}
+}
+
+// #434: a channel the team does not have is an error, and it sets no posting
+// backoff - the posting path still works for another channel.
+func TestAJoinOfAChannelTheTeamDoesNotHaveIsAnErrorAndBacksNothing(t *testing.T) {
+	f := newFake(t)
+	f.noChannel["ghost"] = true
+	ctx := context.Background()
+	b := newBots(t, f, aliceAgent())
+	if _, err := b.Client(ctx, "agent-a", "ghost"); err == nil ||
+		!strings.Contains(err.Error(), `channel "ghost"`) {
+		t.Fatalf("a channel that is not there: %v", err)
+	}
+	if b.Bot(ctx, "agent-a", "home") == nil {
+		t.Fatal("the failed read's join backed the posting path off")
+	}
+}
+
+// #434: a failed join is throttled per agent and channel, and the throttle is
+// the join's alone: the next read inside it asks Mattermost nothing.
+func TestAFailedJoinIsThrottledForItsChannelAlone(t *testing.T) {
+	f := newFake(t)
+	f.noChannel["ghost"] = true
+	ctx := context.Background()
+	b := newBots(t, f, aliceAgent())
+	if _, err := b.Client(ctx, "agent-a", "ghost"); err == nil {
+		t.Fatal("the first join did not fail")
+	}
+	if _, err := b.Client(ctx, "agent-a", "ghost"); err == nil ||
+		!strings.Contains(err.Error(), "the join of ~ghost failed before; trying again in") {
+		t.Fatalf("a second read inside the throttle: %v", err)
+	}
+	if c, err := b.Client(ctx, "agent-a", "home"); err != nil || c == nil {
+		t.Fatalf("another channel is throttled too: %v %v", c, err)
+	}
+}
+
+// #434: the join's INFO line says whether the channel is private.
+func TestAJoinLogsWhetherTheChannelIsPrivate(t *testing.T) {
+	f := newFake(t)
+	f.private["secret"] = true
+	ctx := context.Background()
+	var buf strings.Builder
+	var mu sync.Mutex
+	log := slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return buf.Write(p)
+	}), nil))
+	adm, err := mattermost.New(mattermost.Config{URL: f.srv.URL, Token: "admin-token", Team: "team",
+		HideBotDM: true, TokenDescription: TokenDescription}, quiet())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &Bots{Admin: adm, Presence: aliceAgent(), Owners: aliceRecord(), Prefix: "bb-",
+		URL: f.srv.URL, Log: log}
+	if err := b.Check(ctx, "post-token"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Client(ctx, "agent-a", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !strings.Contains(buf.String(), "private=true") {
+		t.Fatalf("the join's line does not say private:\n%s", buf.String())
+	}
+}
+
+// #434: the posting path asks the record too - after a restart, a person's
+// removal keeps the bridge from posting under the bot as well as from reading.
+func TestARemovedBotIsNotUsedForAPostAfterARestart(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	joins := &fakeJoins{m: map[string]bool{}}
+	b := newBots(t, f, aliceAgent())
+	b.Joins = joins
+	if _, err := b.Client(ctx, "agent-a", "guest"); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.members["c-guest"] = nil // a person removed it
+	f.mu.Unlock()
+	restarted := newBots(t, f, aliceAgent())
+	restarted.Joins = joins
+	if s := restarted.Bot(ctx, "agent-a", "guest"); s != nil {
+		t.Fatal("a removed bot posts again after a restart")
+	}
+	f.mu.Lock()
+	joined := len(f.members["c-guest"])
+	f.mu.Unlock()
+	if joined != 0 {
+		t.Fatalf("the removed bot was joined again: %d", joined)
+	}
+}
+
+// #434: a join record that cannot be read is an error, never a "never joined":
+// the read and the post both refuse rather than undo a removal.
+func TestAJoinRecordThatCannotBeReadRefuses(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	b := newBots(t, f, aliceAgent())
+	b.Joins = &fakeJoins{m: map[string]bool{}, err: errors.New("bits lost")}
+	if _, err := b.Client(ctx, "agent-a", "guest"); err == nil ||
+		!strings.Contains(err.Error(), "the join record of ~guest: bits lost") {
+		t.Fatalf("a read with an unreadable record: %v", err)
+	}
+	if _, err := b.Client(ctx, "agent-a", "home"); err == nil {
+		t.Fatal("the client itself is fine; the record is not")
+	}
+	if s := b.Bot(ctx, "agent-a", "home"); s != nil {
+		t.Fatal("a post went out with an unreadable record")
+	}
+}
+
+// #434: a MarkJoined that fails keeps this run's mark, so a removal inside the
+// run still stands.
+func TestAFailedMarkStillRemembersTheJoinInThisRun(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	joins := &fakeJoins{m: map[string]bool{}}
+	b := newBots(t, f, aliceAgent())
+	b.Joins = joins
+	if _, err := b.Client(ctx, "agent-a", "guest"); err != nil {
+		t.Fatal(err)
+	}
+	joins.mu.Lock()
+	joins.err = errors.New("the bucket is full")
+	joins.mu.Unlock()
+	f.mu.Lock()
+	f.members["c-guest"] = nil
+	f.mu.Unlock()
+	if _, err := b.Client(ctx, "agent-a", "guest"); err == nil ||
+		!strings.Contains(err.Error(), "removed from ~guest") {
+		t.Fatalf("a removal after a failed mark: %v", err)
+	}
+}
+
+// #460, RT-6.47: Own is the agent's own bot with no channel step - neither
+// joined anywhere nor checked - for the DM relay, which opens its DM itself;
+// nil without an owner, never the bridge bot.
+func TestOwnTakesNoChannelStep(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	b := newBots(t, f, aliceAgent())
+	c := b.Own(ctx, "agent-a")
+	if c == nil {
+		t.Fatal("no own bot")
+	}
+	f.mu.Lock()
+	joined := 0
+	for _, m := range f.members {
+		joined += len(m)
+	}
+	f.mu.Unlock()
+	if joined != 0 {
+		t.Fatalf("Own joined the bot somewhere: %d", joined)
+	}
+	if id, err := c.Me(ctx); err != nil || id != "bot1" {
+		t.Fatalf("the own bot is %q %v", id, err)
+	}
+	if newBotsOf(t, f, aliceAgent(), owners{}).Own(ctx, "agent-a") != nil {
+		t.Fatal("an own bot without an owner")
 	}
 }

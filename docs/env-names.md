@@ -337,10 +337,9 @@ older sweep or kept session file may meet one of
 What the bus hands a process of its own version is new names only since
 0.106.0, since such a reader no longer reads the old ones:
 
-- the variables set for children (`config.put` in the MCP server,
-  `mm_env_set` and `mm_emit_session_exports` in `bin/mm-agent-lib.sh`; they
-  unset the old names, so none inherited is left to disagree; the export
-  lines start with an `unset` of the old names);
+- the variables set for children (`config.put` in the MCP server and
+  `mm_env_set` in `bin/mm-agent-lib.sh`; they unset the old names, so none
+  inherited is left to disagree);
 - the server entry the OpenCode and pi plugins write (OpenCode's
   `environment`: `CB_WORKSPACE` and `CB_CHANNEL_PUSH`).
 
@@ -518,12 +517,8 @@ name with `MM_` for `CB_`):
 - under `CB_…`: `CB_ANSWER`, `CB_AUTO_FILE`, `CB_AUTO_LOG`, `CB_BUS_BODY`,
   `CB_BUS_CHANNEL`, `CB_BUS_FROM`, `CB_BUS_PROJECT`, `CB_BUS_STATUS`,
   `CB_CREDS_FROM_FD`, `CB_CROWN`, `CB_CROWN_UNTIL`, `CB_HOLD_FILE`,
-  `CB_HOOK_INPUT`, `CB_INBOX`, `CB_LISTENING`, `CB_NEEDS_RE`,
-  `CB_REL_ALLOWED`, `CB_REL_COMMIT`, `CB_REL_ENFORCE`, `CB_REL_ERR`,
-  `CB_REL_FROM`, `CB_REL_FROM_TEXT`, `CB_REL_KEYS`, `CB_REL_PARSED`,
-  `CB_REL_PINNED`, `CB_REL_REPLACE`, `CB_REL_SIGNER`, `CB_REL_URL`,
-  `CB_SIGNERS_FILE`, `CB_SIGNERS_MAX`, `CB_SIGNOFF`, `CB_UPDATE`,
-  `CB_WITHDRAWN_FILE`;
+  `CB_HOOK_INPUT`, `CB_INBOX`, `CB_LISTENING`,
+  `CB_SIGNOFF`, `CB_UPDATE`;
 - kept: `BUS_KEY` (a shell local in the session-start hook, the bus's key passed
   from fd; it reaches the server as `CB_BUS_KEY`);
 - new with the rename, the reading rule's own state in `bin/mm-agent-lib.sh`:
@@ -534,7 +529,7 @@ name with `MM_` for `CB_`):
   `MM_RR_KEYS`, `MM_RR_KID`, `MM_RR_STATUS`, `MM_RR_VERSION`, `MM_RR_WHY`
   (the registrar's release record).
 
-### The login service and authd (48)
+### The login service and authd (49)
 
 All in `services/auth/`. Its binary `authd` runs the service; its directory
 commands read the two `AUTHD_` names and two of the service's names (noted).
@@ -569,7 +564,7 @@ same rule for its STATS import (RT-6.45).
 | `AUTH_KEYCLOAK_JWKS_URL` | `CB_AUTH_KEYCLOAK_JWKS_URL` | no | `internal/app/callout.go` | |
 | `CB_AUTH_LDAP_ID_CLAIM` | `CB_AUTH_LDAP_ID_CLAIM` | no | `internal/app/callout.go`, `internal/token/config.go` | new with #266: no old spelling; the token claim with the LDAP entry's id, default `ldap_id`: a Mattermost LDAP account whose `auth_data` equals it is proven (RT-6.42 step 3) |
 | `AUTH_LISTEN_ADDR` | `CB_AUTH_LISTEN_ADDR` | no | `internal/config/config.go` | |
-| `AUTH_LOBBY` | `CB_AUTH_LOBBY` | no | `internal/app/callout.go`; a comment in `natsbus.py` | the lobby on NATS; must equal the sessions' `CB_MM_CHANNEL` |
+| `AUTH_LOBBY` | `CB_AUTH_LOBBY` | no | `internal/app/callout.go`; a comment in `natsbus.py` | the lobby on NATS; must equal the sessions' `CB_MM_CHANNEL`. A session without a bot gets the lobby only from here: unset, the hello's lobby is not granted, the login service logs `CB_AUTH_LOBBY is unset` (or `names another lobby`), and the session's no-bot reason names the ungranted lobby (#428) |
 | `AUTH_LOG_LEVEL` | `CB_AUTH_LOG_LEVEL` | no | `internal/config/config.go` | |
 | `AUTH_MATTERMOST_TEAM` | `CB_AUTH_MM_TEAM` | yes | `internal/app/callout.go` | `MATTERMOST` shortened to `MM`, as in the bridge |
 | `AUTH_MATTERMOST_TOKEN_FILE` | `CB_AUTH_MM_TOKEN_FILE` | yes | `internal/app/callout.go` | as above |
@@ -590,6 +585,7 @@ same rule for its STATS import (RT-6.45).
 | `AUTH_REQ_PREFIX` | `CB_AUTH_REQ_PREFIX` | no | `internal/app/callout.go` | the request subjects' prefix (ADR-014 phase 5), default `req` |
 | `AUTH_SHUTDOWN_TIMEOUT` | `CB_AUTH_SHUTDOWN_TIMEOUT` | no | `internal/config/config.go` | |
 | `AUTH_STATS_PREFIX` | `CB_AUTH_STATS_PREFIX` | no | `internal/app/callout.go`, `internal/callout/perms.go`, `internal/consumers/streams.go`; a comment in `natsbus.py` | |
+| `AUTH_GOALS_PREFIX` | `CB_AUTH_GOALS_PREFIX` | no | `internal/app/callout.go`, `internal/callout/perms.go`, `internal/consumers/streams.go` | the goal records' subject prefix (RT-6.46), default `goals`; the bridge's `CB_BRIDGE_GOALS_PREFIX` names the same |
 | `AUTH_SUBJECT_PREFIX` | `CB_AUTH_SUBJECT_PREFIX` | no | `internal/app/callout.go` | |
 | `AUTH_TOKEN_LEEWAY` | `CB_AUTH_TOKEN_LEEWAY` | no | `internal/app/callout.go` | |
 | `AUTH_XKEY_SEED_FILE` | `CB_AUTH_XKEY_SEED_FILE` | no | `internal/app/callout.go` | |
@@ -600,7 +596,7 @@ same rule for its STATS import (RT-6.45).
 `services/auth/nats-server.example.conf` names several of them in comments;
 it changes with the service.
 
-### The bridge (33)
+### The bridge (34)
 
 All in `services/bridge/`, read in `internal/config/config.go`. The last
 three renames come with the bridge's agent bots
@@ -616,6 +612,7 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 | `BRIDGE_CA_FILE` | `CB_BRIDGE_CA_FILE` | no | `internal/config/config.go`, `cmd/bridged/main.go` | |
 | `BRIDGE_DELIVER` | `CB_BRIDGE_DELIVER` | no | `internal/config/config.go` | |
 | `BRIDGE_REQ_PREFIX` | `CB_BRIDGE_REQ_PREFIX` | no | `internal/config/config.go` | the request subjects' prefix (ADR-014 phase 5), default `req` |
+| `BRIDGE_GOALS_PREFIX` | `CB_BRIDGE_GOALS_PREFIX` | no | `internal/config/config.go` | the goal records' subject prefix (RT-6.46), default `goals`; the login service's `CB_AUTH_GOALS_PREFIX` names the same |
 | `BRIDGE_HOMES` | `CB_BRIDGE_HOMES` | no | `internal/config/config.go` | the homes' names on both sides |
 | `BRIDGE_INBOX` | `CB_BRIDGE_INBOX` | no | `internal/config/config.go` | |
 | `BRIDGE_KV_BUCKET` | `CB_BRIDGE_KV_BUCKET` | no | `internal/config/config.go` | |
@@ -765,6 +762,15 @@ list, so a name here is one the guard accepts in the code without a mapping.
 |---|---|
 | `HOME` | another product’s variable we read |
 | `CONSOLE_METRICS_PUBLIC_NKEY` | the NATS example config's `<…>` placeholder: the nkey is set at the server, never in the env (#168) |
+| `MM_SERVICESETTINGS_SITEURL` | Mattermost's own setting, which the local stack (`dev/compose`) sets for its server |
+| `MM_SERVICESETTINGS_ENABLELOCALMODE` | Mattermost's own setting, which the local stack (`dev/compose`) sets for its server |
+| `MM_SERVICESETTINGS_ENABLEBOTACCOUNTCREATION` | Mattermost's own setting, which the local stack (`dev/compose`) sets for its server |
+| `MM_SERVICESETTINGS_ENABLEUSERACCESSTOKENS` | Mattermost's own setting, which the local stack (`dev/compose`) sets for its server |
+| `MM_SQLSETTINGS_DRIVERNAME` | Mattermost's own setting, which the local stack (`dev/compose`) sets for its server |
+| `MM_SQLSETTINGS_DATASOURCE` | Mattermost's own setting, which the local stack (`dev/compose`) sets for its server |
+| `MM_TEAMSETTINGS_ENABLEOPENSERVER` | Mattermost's own setting, which the local stack (`dev/compose`) sets for its server |
+| `MM_TEAMSETTINGS_MAXUSERSPERTEAM` | Mattermost's own setting, which the local stack (`dev/compose`) sets for its server |
+| `MM_FILESETTINGS_DIRECTORY` | Mattermost's own setting, which the local stack (`dev/compose`) sets for its server |
 | `PATH` | another product’s variable we read |
 | `TMPDIR` | another product’s variable we read |
 | `TZ` | another product’s variable we read |
@@ -821,14 +827,13 @@ set and read inside one script; they are covered by
 
 A CHANGELOG entry may say what its release needs first, in a `Needs:` line.
 Every agent's update notice shows it, so its grammar is narrow. Today it
-allows only `MM_*` names, versions and short lowercase words. The grammar
-lives in four places:
+allows `CB_*` and `MM_*` names, versions and short lowercase words. The grammar
+lives in three places:
 
 - `CLAUDE.md`, section "Releasing";
 - `NEEDS_PATTERN` in `mcp/src/mattermost_ai_agent_bus/release.py`;
-- `MM_NEEDS_RE` in `bin/mm-agent-lib.sh`, the same text;
 - `scripts/doc-check.py`, which reads the pattern from `release.py`; its
-  error text (line 251, "Needs: takes MM_* variables, …") names `MM_*`
+  error text ("Needs: takes CB_* and MM_* variables, …") names the names
   itself and changes with the pattern.
 
 The change: the grammar allows `CB_*` names, and `MM_*` names too while the

@@ -92,6 +92,10 @@ type Hello struct {
 	Home   string   `json:"home,omitempty"`
 	Guests []string `json:"guests,omitempty"`
 	Lobby  bool     `json:"lobby,omitempty"`
+	// LobbyName is the channel the session calls its lobby (#428): CB_MM_CHANNEL on its side.
+	// It only names a mismatch with this service's CB_AUTH_LOBBY in the log; what is granted
+	// stays this service's channel.
+	LobbyName string `json:"lobby_name,omitempty"`
 	// Since asks, per channel, for history: the stream sequence the host
 	// saw last. It counts only for a granted channel; the key "@dm" is the
 	// direct-message consumer (consumers.SinceDM), and "@presence" asks for the
@@ -117,7 +121,28 @@ type Hello struct {
 // look whole. It also removes the consumers of channels no longer in the
 // credential.
 type Consumers interface {
-	Reconcile(ctx context.Context, agent, owner, anchor string, channels []string, since map[string]uint64) error
+	// ReconcileGoals also says whether this login made or checked the agent's
+	// goals consumer for its home: only then may the credential read
+	// deliver.<agent>.goals (RT-6.46 step 4).
+	ReconcileGoals(ctx context.Context, agent, owner, anchor string, channels []string, home string, since map[string]uint64) (goals bool, err error)
+}
+
+// reconcile makes the agent's consumers and, when this login did not make or check its goals
+// consumer (a goals consumer it could not remove or update may still carry another home's
+// record), denies the credential deliver.<agent>.goals (RT-6.46 step 4).
+func (s *Service) reconcile(ctx context.Context, uc *jwt.UserClaims, agent, owner, anchor string, channels []string,
+	home string, since map[string]uint64) error {
+	goals := false
+	if c := s.consumerHook(); c != nil {
+		var err error
+		if goals, err = c.ReconcileGoals(ctx, agent, owner, anchor, channels, home, since); err != nil {
+			return fmt.Errorf("consumers could not be made: %w", err)
+		}
+	}
+	if !goals {
+		denyGoals(&uc.Permissions, agent)
+	}
+	return nil
 }
 
 // Reasons a connection is refused, besides those of the token check. The
@@ -462,17 +487,15 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 	if errs := vr.Errors(); len(errs) > 0 {
 		return "", who, fmt.Errorf("user JWT invalid: %w", errs[0])
 	}
+	if err := s.reconcile(ctx, uc, agent, id.Owner, anchor, channels, home, hello.Since); err != nil {
+		return "", who, err
+	}
 	// Encode stamps uc.IssuedAt anew from its own clock read, which can lie a
 	// second after now; Expires stays now+Lifetime. What is attested and recorded
 	// therefore takes the check time now, so exp-iat is exactly Lifetime.
 	userJWT, err := uc.Encode(s.issuer)
 	if err != nil {
 		return "", who, err
-	}
-	if c := s.consumerHook(); c != nil {
-		if err := c.Reconcile(ctx, agent, id.Owner, anchor, channels, hello.Since); err != nil {
-			return "", who, fmt.Errorf("consumers could not be made: %w", err)
-		}
 	}
 	if at, tr := s.attestHooks(); at != nil {
 		att, err := s.attest(ctx, at, tr, agent, home, directory.Trusted{Anchor: anchor, Name: id.Owner},
@@ -532,8 +555,19 @@ func (s *Service) grant(ctx context.Context, owner, sub string, h Hello) ([]stri
 		guests = guests[:MaxGuests]
 	}
 	wish := append([]string{h.Home}, guests...)
-	if h.Lobby && s.cfg.Lobby != "" {
-		wish = append(wish, s.cfg.Lobby)
+	if h.Lobby {
+		switch {
+		case s.cfg.Lobby == "":
+			s.log.Warn("auth callout", "event", "lobby not configured", "owner", owner,
+				"asked", fmt.Sprintf("%.64q", h.LobbyName), "reason", "CB_AUTH_LOBBY is unset: no lobby is granted")
+		case h.LobbyName != "" && h.LobbyName != s.cfg.Lobby:
+			s.log.Warn("auth callout", "event", "lobby names another channel", "owner", owner,
+				"asked", fmt.Sprintf("%.64q", h.LobbyName), "lobby", fmt.Sprintf("%.64q", s.cfg.Lobby),
+				"reason", "the hello names another lobby than CB_AUTH_LOBBY: that channel is granted instead")
+		}
+		if s.cfg.Lobby != "" {
+			wish = append(wish, s.cfg.Lobby)
+		}
 	}
 	var ask []string
 	seen := map[string]bool{}

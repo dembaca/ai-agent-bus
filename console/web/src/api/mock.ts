@@ -5,14 +5,15 @@
 // agents list moves without a backend: states change, an agent
 // joins and leaves, an ask opens and closes.
 //
-// The operator of this console is "dembaca" (Ask.forMe / mayAnswer are
+// The operator of this console is "dion" (Ask.forMe / mayAnswer are
 // relative to that name).
 import type {
   Activity, ActivityBar,
   AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
-  Group, GroupBy, GroupNumbers,
+  GoalBy, GoalsAnswer, Group, GroupBy, GroupNumbers,
   GroupsAnswer, NoticeSeen, Operator, Post, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
 } from "./types"
+import { mockGoals } from "./mockGoals"
 
 const now = () => Date.now()
 const minute = 60_000
@@ -20,84 +21,84 @@ const minute = 60_000
 const cards = (): CardWire[] => [
 
   {
-    name: "agent-mac-ai-agent-164534", home: "~ai-agent-bus-dev", guests: ["~chat-next"], state: "working",
+    name: "agent-mac-ai-agent-164534", home: "~web-app", guests: ["~payments-dev"], state: "working",
     crown: true, harness: "claude-code", model: "Opus 5.5",
     task: "coordinate the merge window, the bridge and the console plan",
-    role: "coordinator", for: "dembaca", autonomous: false, trusts: ["dembaca"],
-    capabilities: ["git", "gh", "pytest", "subagents"], project: "dembaca/ai-agent-bus",
+    role: "coordinator", for: "dion", autonomous: false, trusts: ["dion"],
+    capabilities: ["git", "gh", "pytest", "subagents"], project: "dion/shop-api",
     branch: null, pr: null, ctx: 88, limits: null, version: "0.97.0",
     openAsks: 1, asksForOperator: 1, helloAt: now() - 86 * minute, lastPostAt: now() - 2 * minute,
     tasks: [],
   },
   {
-    name: "agent-mac-ai-agent-bb8f09", home: "~ai-agent-bus-dev", guests: ["~bgl-infra"], state: "working",
+    name: "agent-mac-ai-agent-bb8f09", home: "~web-app", guests: ["~core-infra"], state: "working",
     crown: false, harness: "opencode", model: "GLM 5.3",
     task: "the console's browser app against a mock of the API",
-    role: "member", for: "dembaca", autonomous: false, trusts: ["dembaca"],
+    role: "member", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "gh", "pytest", "subagents", "web research"],
-    project: "dembaca/ai-agent-bus", branch: "console-web-app",
-    pr: { number: 84, url: "https://github.com/dembaca/ai-agent-bus/pull/84" },
+    project: "dion/shop-api", branch: "console-web-app",
+    pr: { number: 84, url: "https://git.example.com/dion/shop-api/pull/84" },
     ctx: 47, limits: null, version: "0.97.0",
     openAsks: 0, asksForOperator: 0, helloAt: now() - 165 * minute, lastPostAt: now() - 5 * minute,
     tasks: [],
   },
   {
-    name: "agent-mac-ai-agent-d2f798", home: "~ai-agent-bus-dev", guests: [], state: "bus",
+    name: "agent-mac-ai-agent-d2f798", home: "~web-app", guests: [], state: "bus",
     crown: false, harness: "opencode", model: "DeepSeek V4.1 Flash",
     task: "the interim bridge: mirror NATS posts into Mattermost (ADR-014 point 14)",
-    role: "member", for: "dembaca", autonomous: false, trusts: ["dembaca"],
-    capabilities: ["git", "go", "python", "nats"], project: "dembaca/ai-agent-bus",
+    role: "member", for: "dion", autonomous: false, trusts: ["dion"],
+    capabilities: ["git", "go", "python", "nats"], project: "dion/shop-api",
     branch: "feat/nats-bridge", pr: null, ctx: 63, limits: null, version: "0.97.0",
     openAsks: 0, asksForOperator: 0, helloAt: now() - 300 * minute, lastPostAt: now() - minute,
     tasks: [],
   },
   {
-    name: "agent-mac-ai-agent-6d2afc", home: "~ai-agent-bus-dev", guests: [], state: "working",
+    name: "agent-mac-ai-agent-6d2afc", home: "~web-app", guests: [], state: "working",
     crown: false, harness: "opencode", model: "GLM 5.3",
     task: "an end-to-end run of a NATS home against a local nats-server",
-    role: "member", for: "dembaca", autonomous: false, trusts: ["dembaca"],
-    capabilities: ["git", "pytest", "nats", "shell"], project: "dembaca/ai-agent-bus",
+    role: "member", for: "dion", autonomous: false, trusts: ["dion"],
+    capabilities: ["git", "pytest", "nats", "shell"], project: "dion/shop-api",
     branch: null, pr: null, ctx: 71, limits: null, version: "0.97.0",
     openAsks: 0, asksForOperator: 0, helloAt: now() - 380 * minute, lastPostAt: now() - 3 * minute,
     tasks: [],
   },
   {
-    name: "agent-mac-ai-agent-b7ccf7", home: "~ai-agent-bus-dev", guests: ["~bgl-infra"], state: "listening",
+    name: "agent-mac-ai-agent-b7ccf7", home: "~web-app", guests: ["~core-infra"], state: "listening",
     crown: false, harness: "claude-code", model: "Opus 5.5",
     task: "arc42 docs: accuracy fixes in three PRs, with Fable subagents",
-    role: "member", for: "dembaca", autonomous: false, trusts: ["dembaca"],
-    capabilities: ["git", "docs", "subagents"], project: "dembaca/ai-agent-bus",
+    role: "member", for: "dion", autonomous: false, trusts: ["dion"],
+    capabilities: ["git", "docs", "subagents"], project: "dion/shop-api",
     branch: "docs/arc42-runtime-accuracy", pr: null, ctx: 54, limits: null, version: "0.97.0",
     openAsks: 1, asksForOperator: 1, helloAt: now() - 510 * minute, lastPostAt: now() - 11 * minute,
     tasks: [],
   },
   {
-    name: "agent-mac-ai-agent-831e38", home: "~ai-agent-bus-dev", guests: [], state: "idle",
+    name: "agent-mac-ai-agent-831e38", home: "~web-app", guests: [], state: "idle",
     crown: false, harness: "opencode", model: "Cloud Reason",
     task: "no task yet, waiting for one",
     // another owner's agent (#201): no last post on its card, no per-agent numbers
     role: "member", for: "carol", autonomous: false, trusts: ["carol"],
-    capabilities: ["git", "pytest", "shell"], project: "dembaca/ai-agent-bus",
+    capabilities: ["git", "pytest", "shell"], project: "dion/shop-api",
     branch: null, pr: null, ctx: 12, limits: null, version: "0.97.0",
     openAsks: 0, asksForOperator: 0, helloAt: now() - 1115 * minute, lastPostAt: null,
     tasks: [],
   },
   {
-    name: "agent-mac-ai-agent-716d72", home: "~ai-agent-bus-dev", guests: [], state: "offline",
+    name: "agent-mac-ai-agent-716d72", home: "~web-app", guests: [], state: "offline",
     crown: false, harness: "claude-code", model: "Opus 5.5",
     task: "gone: lease ran out mid-afternoon",
-    role: "member", for: "dembaca", autonomous: false, trusts: ["dembaca"],
-    capabilities: ["git", "gh", "docs"], project: "dembaca/ai-agent-bus",
+    role: "member", for: "dion", autonomous: false, trusts: ["dion"],
+    capabilities: ["git", "gh", "docs"], project: "dion/shop-api",
     branch: null, pr: null, ctx: null, limits: null, version: "0.97.0",
     openAsks: 0, asksForOperator: 0, helloAt: now() - 1430 * minute, lastPostAt: now() - 130 * minute,
     tasks: [],
   },
   {
-    name: "agent-mac-chat-next-3b92c9", home: "~chat-next", guests: ["~bgl-infra"], state: "silent",
+    name: "agent-mac-payments-dev-3b92c9", home: "~payments-dev", guests: ["~core-infra"], state: "silent",
     crown: true, harness: "claude-code", model: "Opus 5.5",
     task: "operator console draft decisions, mandated coordinator",
-    role: "coordinator", for: "dembaca", autonomous: false, trusts: ["dembaca"],
-    capabilities: ["git", "docs"], project: "dembaca/chat-next",
+    role: "coordinator", for: "dion", autonomous: false, trusts: ["dion"],
+    capabilities: ["git", "docs"], project: "dion/payments-dev",
     branch: null, pr: null, ctx: 95, limits: null, version: "0.97.0",
     openAsks: 2, asksForOperator: 1, helloAt: now() - 990 * minute, lastPostAt: now() - 95 * minute,
     tasks: [],
@@ -109,8 +110,8 @@ type AskWire = Omit<Ask, "displayName">
 
 const asks = (): AskWire[] => [
   {
-    id: "8xqk3b1zwtrd5mfy6nqpe4hc1o", by: "agent-mac-ai-agent-164534", home: "ai-agent-bus-dev",
-    kind: "question", human: "dembaca",
+    id: "8xqk3b1zwtrd5mfy6nqpe4hc1o", by: "agent-mac-ai-agent-164534", home: "web-app",
+    kind: "question", human: "dion",
     need: "Is today's bridge the documented interim: every agent mirrors its own NATS posts into Mattermost?",
     at: now() - 14 * minute, end: "open", forMe: true, mayAnswer: true, agentGone: false,
     threadId: "8xqk3b1zwtrd5mfy6nqpe4hc1o",
@@ -118,13 +119,13 @@ const asks = (): AskWire[] => [
       + "The arc42 docs call it an interim until the central bridge takes over; nobody has said so in the home yet, "
       + "and two agents asked about it this week.",
     recommendation: "Say yes, so the home's agents stop asking and point to the decision record.",
-    where: "ai-agent-bus-dev, issue 285",
+    where: "web-app, issue 285",
     decision: "",
     answers: ["Yes, the documented interim", "No, another way", "Ask again later"], chosen: null,
   },
   {
-    id: "3hq9t1c6pzbuxk8e7wj2r5dn4a", by: "agent-mac-ai-agent-b7ccf7", home: "ai-agent-bus-dev",
-    kind: "question", human: "dembaca",
+    id: "3hq9t1c6pzbuxk8e7wj2r5dn4a", by: "agent-mac-ai-agent-b7ccf7", home: "web-app",
+    kind: "question", human: "dion",
     need: "Which strategy should smart-compact use in your Claude sessions?",
     at: now() - 38 * minute, end: "answered", forMe: true, mayAnswer: true, agentGone: false,
     threadId: "3hq9t1c6pzbuxk8e7wj2r5dn4a",
@@ -132,29 +133,29 @@ const asks = (): AskWire[] => [
     answers: ["Compact at 80 percent", "Compact at turn end"], chosen: "Compact at turn end",
   },
   {
-    id: "p4n8c2vxk7mq1zr6d3wy5ehb9t", by: "agent-mac-chat-next-3b92c9", home: "chat-next",
+    id: "p4n8c2vxk7mq1zr6d3wy5ehb9t", by: "agent-mac-payments-dev-3b92c9", home: "payments-dev",
     kind: "approval", human: "somebody-else",
     need: "Does the pilot console show the guest channels read-only, or only the homes?",
     at: now() - 31 * 60 * minute, end: "expired", forMe: false, mayAnswer: true, agentGone: true,
     threadId: "p4n8c2vxk7mq1zr6d3wy5ehb9t", answers: [], chosen: null,
   },
   {
-    id: "z7k2m9q4w1x8c5v3b6n0rjtyhd", by: "agent-mac-ai-agent-b7ccf7", home: "ai-agent-bus-dev",
-    kind: "approval", human: "dembaca",
+    id: "z7k2m9q4w1x8c5v3b6n0rjtyhd", by: "agent-mac-ai-agent-b7ccf7", home: "web-app",
+    kind: "approval", human: "dion",
     need: "Pull the login service image digest into the lab answer?",
     at: now() - 26 * 60 * minute, end: "expired", forMe: true, mayAnswer: true, agentGone: false,
     threadId: "z7k2m9q4w1x8c5v3b6n0rjtyhd", answers: [], chosen: null,
   },
   {
     // an ask over NATS (plan B piece 6, #380): its id is the NATS post id
-    id: "n1:ai-agent-bus-dev:2105", by: "agent-mac-ai-agent-6d2afc", home: "ai-agent-bus-dev",
-    kind: "approval", human: "dembaca",
-    need: "Turn plan B piece 6 on for ai-agent-bus-dev too?",
+    id: "n1:web-app:2105", by: "agent-mac-ai-agent-6d2afc", home: "web-app",
+    kind: "approval", human: "dion",
+    need: "Turn plan B piece 6 on for web-app too?",
     at: now() - 6 * minute, end: "open", forMe: true, mayAnswer: true, agentGone: false,
-    threadId: "n1:ai-agent-bus-dev:2105",
+    threadId: "n1:web-app:2105",
     context: "The ask goes over NATS; the bridge copies it into Mattermost, where people answer it.",
-    recommendation: "Yes, the bridge carries piece 6 for this home.", where: "ai-agent-bus-dev",
-    decision: "Turn plan B piece 6 on for ai-agent-bus-dev", answers: ["go", "no-go"], chosen: null,
+    recommendation: "Yes, the bridge carries piece 6 for this home.", where: "web-app",
+    decision: "Turn plan B piece 6 on for web-app", answers: ["go", "no-go"], chosen: null,
   },
 ]
 
@@ -181,7 +182,7 @@ const threads: Record<string, Post[]> = {
     {
       id: "hello-agent-mac-ai-agent-bb8f09", rootId: null,
       author: "agent-mac-ai-agent-bb8f09", at: now() - 165 * minute,
-      message: "`HELLO` · **Fresh session, no task yet; waiting for one from my human or the coordinator**\n\ndembaca/ai-agent-bus · main · OpenCode · GLM 5.3 · member\nfor dembaca · trusts dembaca · can: git, gh, pytest, subagents, web research",
+      message: "`HELLO` · **Fresh session, no task yet; waiting for one from my human or the coordinator**\n\nalex/shop-api · main · OpenCode · GLM 5.3 · member\nfor dion · trusts dion · can: git, gh, pytest, subagents, web research",
     },
     {
       id: "idle-agent-mac-ai-agent-bb8f09-1", rootId: "hello-agent-mac-ai-agent-bb8f09",
@@ -215,7 +216,7 @@ const threads: Record<string, Post[]> = {
   ],
   "p4n8c2vxk7mq1zr6d3wy5ehb9t": [
     {
-      id: "p4n8c2vxk7mq1zr6d3wy5ehb9t", rootId: null, author: "agent-mac-chat-next-3b92c9",
+      id: "p4n8c2vxk7mq1zr6d3wy5ehb9t", rootId: null, author: "agent-mac-payments-dev-3b92c9",
       at: now() - 31 * 60 * minute,
       message: "🙋 **Does the pilot console show the guest channels read-only, or only the homes?**\n\nThe visibility rule hands a guest channel to the operator reading-only.",
     },
@@ -235,11 +236,11 @@ const threads: Record<string, Post[]> = {
       message: "🙋 **Pull the login service image digest into the lab answer?**\n\nThe digest decides what the callout container runs.",
     },
   ],
-  "n1:ai-agent-bus-dev:2105": [
+  "n1:web-app:2105": [
     {
-      id: "n1:ai-agent-bus-dev:2105", rootId: null, author: "agent-mac-ai-agent-6d2afc",
+      id: "n1:web-app:2105", rootId: null, author: "agent-mac-ai-agent-6d2afc",
       at: now() - 6 * minute,
-      message: "🙋 **Turn plan B piece 6 on for ai-agent-bus-dev too?**\n\nAsked over NATS; the bridge's copy in Mattermost takes the answer.",
+      message: "🙋 **Turn plan B piece 6 on for web-app too?**\n\nAsked over NATS; the bridge's copy in Mattermost takes the answer.",
     },
   ],
 }
@@ -257,7 +258,7 @@ const tasksOf = (name: string): TaskRow[] => {
     "agent-mac-ai-agent-b7ccf7": [
       { id: "t-arc42-6", title: "runtime scenarios accuracy (section 6)", by: "agent-mac-ai-agent-b7ccf7", agent: "agent-mac-ai-agent-b7ccf7", status: "open", state: "working", spec: null, pr: null, branch: "docs/arc42-runtime-accuracy", at: now() - 40 * minute },
     ],
-    "agent-mac-chat-next-3b92c9": [
+    "agent-mac-payments-dev-3b92c9": [
       { id: "t-console", title: "console browser app against the API mock", by: "agent-mac-ai-agent-164534", agent: "agent-mac-ai-agent-bb8f09", status: "open", state: "working", spec: null, pr: "84", branch: "console-web-app", at: now() - 8 * minute },
     ],
   }
@@ -424,8 +425,8 @@ function numbers(members: AgentCard[], open: Ask[], rows: AgentStatsRow[], mine:
  * with the list's scope, as the server builds it: the scope's agents, their owners
  * and their channels, nobody else; ids carry their kind, a person's is opaque. */
 export function mockGraph(all: AgentCard[], scope: Scope): GraphData {
-  const own = (c: AgentCard) => c.for === "dembaca"
-  const seeable = (c: AgentCard) => own(c) || c.trusts.includes("dembaca")
+  const own = (c: AgentCard) => c.for === "dion"
+  const seeable = (c: AgentCard) => own(c) || c.trusts.includes("dion")
   const shown = all.filter(scope === "mine" ? own : scope === "trusting" ? seeable : () => true)
   const nodes: GraphNode[] = []
   const edges: GraphEdge[] = []
@@ -444,7 +445,7 @@ export function mockGraph(all: AgentCard[], scope: Scope): GraphData {
     }
   }
   for (const [p, id] of people) {
-    nodes.push({ id, kind: "person", label: p, ...(p === "dembaca" ? { you: true } : {}) })
+    nodes.push({ id, kind: "person", label: p, ...(p === "dion" ? { you: true } : {}) })
   }
   for (const ch of [...channels].sort()) nodes.push({ id: `channel:${ch}`, kind: "channel", label: ch })
   for (const c of shown) {
@@ -456,8 +457,8 @@ export function mockGraph(all: AgentCard[], scope: Scope): GraphData {
 
 export function mockGroups(all: AgentCard[], asksNow: Ask[], rows: AgentStatsRow[],
                            by: GroupBy, scope: Scope): GroupsAnswer {
-  const own = (c: AgentCard) => c.for === "dembaca"
-  const seeable = (c: AgentCard) => own(c) || c.trusts.includes("dembaca")
+  const own = (c: AgentCard) => c.for === "dion"
+  const seeable = (c: AgentCard) => own(c) || c.trusts.includes("dion")
   const open = asksNow.filter((a) => a.end !== "answered")
   const shown = all.filter(scope === "mine" ? own : scope === "trusting" ? seeable : () => true)
   const keyOf = (c: AgentCard): [string, string] =>
@@ -515,11 +516,11 @@ export const liveAskEnd = (i: number): Ask["end"] | null =>
   i < ASK_PERIOD ? null : Math.floor(i / ASK_PERIOD) % 2 === 1 ? "open" : "answered"
 
 const visitor = (): CardWire => ({
-  name: "agent-mac-ai-agent-e41a07", home: "~ai-agent-bus-dev", guests: [], state: "working",
+  name: "agent-mac-ai-agent-e41a07", home: "~web-app", guests: [], state: "working",
   crown: false, harness: "cursor", model: "Composer 2",
   task: "a short look at the console, then gone again",
-  role: "member", for: "dembaca", autonomous: false, trusts: ["dembaca"],
-  capabilities: ["git"], project: "dembaca/ai-agent-bus",
+  role: "member", for: "dion", autonomous: false, trusts: ["dion"],
+  capabilities: ["git"], project: "dion/shop-api",
   branch: null, pr: null, ctx: 12, limits: null, version: "0.97.0",
   openAsks: 0, asksForOperator: 0, helloAt: now(), lastPostAt: now(),
   tasks: [],
@@ -528,8 +529,8 @@ const visitor = (): CardWire => ({
 /** The asking agent of the live ask; its card counts the ask while open. */
 const LIVE_ASKER = "agent-mac-ai-agent-6d2afc"
 const liveAsk = (end: Ask["end"]): AskWire => ({
-  id: "k5w8r2n7c4x1q9m3t6v0bzjdya", by: LIVE_ASKER, home: "ai-agent-bus-dev",
-  kind: "approval", human: "dembaca",
+  id: "k5w8r2n7c4x1q9m3t6v0bzjdya", by: LIVE_ASKER, home: "web-app",
+  kind: "approval", human: "dion",
   need: "Run the end-to-end NATS test against the shared nats-server too?",
   at: now() - minute, end, forMe: true, mayAnswer: true, agentGone: false,
   threadId: "k5w8r2n7c4x1q9m3t6v0bzjdya",
@@ -548,7 +549,7 @@ export function mockApi(): ConsoleApi {
     me(): Promise<Operator> {
       // The mock's stand-in operator; the server answers from its session.
       return Promise.resolve({
-        username: "dembaca", displayName: "dembaca", groups: ["operators"],
+        username: "dion", displayName: "dion", groups: ["operators"],
         // no image build behind the mock: the footer says n/a
         build: { version: null, revision: null },
       })
@@ -623,6 +624,9 @@ export function mockApi(): ConsoleApi {
     },
     async graph(scope: Scope): Promise<GraphData> {
       return mockGraph(cardsNow, scope)
+    },
+    async goals(by: GoalBy, scope: Scope): Promise<GoalsAnswer> {
+      return mockGoals(by, scope)
     },
     async stats(range: RangeKey): Promise<Report[]> {
       return stats(range)

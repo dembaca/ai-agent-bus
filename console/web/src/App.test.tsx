@@ -12,7 +12,9 @@ describe("the shell", () => {
     expect(html).toContain('aria-label="Views"')
     expect(html).toMatch(/aria-current="page"><span class="topbar__label"><span>Agents<\/span>/)
     expect(html.indexOf(">Agents<")).toBeLessThan(html.indexOf(">Asks<"))
-    expect(html.indexOf(">Asks<")).toBeLessThan(html.indexOf(">Stats<"))
+    // #326: Progress between Asks and Stats
+    expect(html.indexOf(">Asks<")).toBeLessThan(html.indexOf(">Progress<"))
+    expect(html.indexOf(">Progress<")).toBeLessThan(html.indexOf(">Stats<"))
     // the Overview and the Graph are no views of the menu, the brand leads to Agents
     const menu = html.slice(html.indexOf('aria-label="Views"'), html.indexOf("</nav>"))
     for (const gone of ["Overview", "Graph", "Reports", "Bus map"]) expect(menu).not.toContain(gone)
@@ -33,7 +35,7 @@ describe("the shell", () => {
   it("logs out with a POST form, never a link (RT-6.43 step 9)", () => {
     const html = renderToStaticMarkup(
       <TopBar view="agents" setView={() => {}} openAsks={2} forMe={1} conn="live"
-        operator="dembaca" theme="light" onToggleTheme={() => {}} />)
+        operator="dion" theme="light" onToggleTheme={() => {}} />)
     expect(html).toMatch(/<form method="post" action="\/logout"[^>]*><button type="submit"/)
     expect(html).not.toMatch(/<a [^>]*logout/)
     expect(html).toContain("topbar__badge--for-me")

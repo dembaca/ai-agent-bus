@@ -374,6 +374,85 @@ func (m *Adapter) IssueCredential(ctx context.Context, a core.Agent) (string, er
 	return tok.Token, nil
 }
 
+// ErrTeamFull: Mattermost refused a bot a place in the team because its active members are
+// at its MaxUsersPerTeam (the API's `max_accounts`). A disabled account frees its place
+// (the sweep's disabled bots), a deactivated one does not count (#505).
+var ErrTeamFull = errors.New("the Mattermost team is full: its active members are at MaxUsersPerTeam, " +
+	"so no new agent bot can join; a place frees when a bot's agent has been quiet for CB_BRIDGE_MM_BOT_KEEP " +
+	"(the sweep disables its bot), or the operator raises MaxUsersPerTeam")
+
+// teamFull says whether err is Mattermost's refusal of a team member for want of a place.
+func teamFull(err error) bool {
+	var he *httpError
+	return errors.As(err, &he) && strings.Contains(he.body, "max_accounts")
+}
+
+// TeamUsage is the team's active members and Mattermost's MaxUsersPerTeam (0: none read):
+// the places the bridge's bots take (#505). The limit is the server configuration's
+// (TeamSettings), which the admin account reads: the client configuration does not carry it.
+func (m *Adapter) TeamUsage(ctx context.Context) (active, limit int, err error) {
+	t, err := m.team(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	var stats struct {
+		Active int `json:"active_member_count"`
+	}
+	if err := m.do(ctx, http.MethodGet, "/api/v4/teams/"+t.ID+"/stats", nil, m.Cfg.Token, &stats); err != nil {
+		return 0, 0, fmt.Errorf("team stats: %w", err)
+	}
+	var conf struct {
+		TeamSettings struct {
+			MaxUsersPerTeam int `json:"MaxUsersPerTeam"`
+		} `json:"TeamSettings"`
+	}
+	if err := m.do(ctx, http.MethodGet, "/api/v4/config", nil, m.Cfg.Token, &conf); err != nil {
+		return stats.Active, 0, fmt.Errorf("server config: %w", err)
+	}
+	return stats.Active, conf.TeamSettings.MaxUsersPerTeam, nil
+}
+
+// fullError is ErrTeamFull with the numbers when they can be read, never a failure of its own.
+func (m *Adapter) fullError(ctx context.Context) error {
+	if active, limit, err := m.TeamUsage(ctx); err == nil && limit > 0 {
+		return fmt.Errorf("%w (%d of %d active members)", ErrTeamFull, active, limit)
+	}
+	return ErrTeamFull
+}
+
+// JoinChannel adds the bot to the channel named and says whether that channel is
+// private: a read's join is logged with it (#434). A channel the team does not
+// have is an error and adds nothing.
+func (m *Adapter) JoinChannel(ctx context.Context, a core.Agent, name string) (bool, error) {
+	t, err := m.team(ctx)
+	if err != nil {
+		return false, err
+	}
+	// The team first: a fresh bot is in no team, and Mattermost refuses a channel
+	// add for a user outside the team. Already a member is no error, but a real
+	// failure is logged, so a refused join has its cause in the log (#434).
+	if err := m.do(ctx, http.MethodPost, "/api/v4/teams/"+t.ID+"/members", map[string]string{
+		"team_id": t.ID,
+		"user_id": a.ID,
+	}, m.Cfg.Token, nil); err != nil {
+		if teamFull(err) { // no use trying the channel: it names the cause, not a 404 for a missing member
+			return false, m.fullError(ctx)
+		}
+		if m.Log != nil {
+			m.Log.Warn("mattermost: the bot is not added to the team before the channel join",
+				"bot", a.Username, "error", err)
+		}
+	}
+	var ch channel
+	if err := m.do(ctx, http.MethodGet, "/api/v4/teams/"+t.ID+"/channels/name/"+url.PathEscape(name), nil, m.Cfg.Token, &ch); err != nil {
+		return false, fmt.Errorf("channel %q: %w", name, err)
+	}
+	if err := m.do(ctx, http.MethodPost, "/api/v4/channels/"+ch.ID+"/members", map[string]string{"user_id": a.ID}, m.Cfg.Token, nil); err != nil {
+		return false, fmt.Errorf("join %q: %w", name, err)
+	}
+	return ch.Type == "P", nil
+}
+
 // JoinChannels adds the bot to the team and to each channel.
 func (m *Adapter) JoinChannels(ctx context.Context, a core.Agent, channels []string) error {
 	t, err := m.team(ctx)
@@ -398,9 +477,9 @@ func (m *Adapter) JoinChannels(ctx context.Context, a core.Agent, channels []str
 	return errors.Join(errs...)
 }
 
-// MemberOf says whether the bot is a member of the channel named: the history
-// read checks it before it reads, and never joins the bot there (ADR-014 phase
-// 5, piece 5). A channel the team does not have is no membership.
+// MemberOf says whether the bot is a member of the channel named: a read checks
+// it before it reads, and joins the bot there when it is gone and was never
+// joined (RT-6.44, #434). A channel the team does not have is no membership.
 func (m *Adapter) MemberOf(ctx context.Context, a core.Agent, name string) (bool, error) {
 	t, err := m.team(ctx)
 	if err != nil {

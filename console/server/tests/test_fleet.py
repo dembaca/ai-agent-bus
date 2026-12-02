@@ -19,12 +19,12 @@ def ack(stream: str, consumer: str, sseq: int, cseq: int, ts: float,
     return f"$JS.ACK.{stream}.{consumer}.{sseq}.{sseq}.{cseq}.{int(ts * 1e9)}.{pending}"
 
 
-def presence(agent: str, owner: str = "dembaca", status: str = "online",
+def presence(agent: str, owner: str = "dion", status: str = "online",
              bot: str = "") -> tuple[str, bytes]:
     return f"presence.{owner}.{agent}", encode_presence(status, bot)
 
 
-def presence_with(agent: str, card: PresenceCard, owner: str = "dembaca") -> tuple[str, bytes]:
+def presence_with(agent: str, card: PresenceCard, owner: str = "dion") -> tuple[str, bytes]:
     """The presence an MCP server with the card's data sends (RT-6.37)."""
     return f"presence.{owner}.{agent}", encode_presence("online", "", "", card)
 
@@ -45,7 +45,7 @@ def feed(f: Fleet, *rows: tuple[str, bytes, str]) -> None:
 
 def test_presence_and_freshness_by_the_servers_clock() -> None:
     f = Fleet()
-    subject, data = presence("agent-a", "dembaca", "online")
+    subject, data = presence("agent-a", "dion", "online")
     assert f.on_delivery(subject, data, ack("PRESENCE", "console", 1, 1, 1000.0),
                          "PRESENCE", "console")
     assert f.state_of("agent-a") == "online"
@@ -58,7 +58,7 @@ def test_presence_and_freshness_by_the_servers_clock() -> None:
     assert not f.on_delivery(subject, encode_presence("away"), None,
                              "PRESENCE", "console")
     # later presence, and the first agent goes stale by the servers clock
-    s2, d2 = presence("agent-b", "dembaca", "online")
+    s2, d2 = presence("agent-b", "dion", "online")
     f.on_delivery(s2, d2, ack("PRESENCE", "console", 2, 2, 1090.0),
                   "PRESENCE", "console")
     assert f.state_of("agent-a") == "offline"
@@ -68,10 +68,10 @@ def test_presence_and_freshness_by_the_servers_clock() -> None:
 
 def test_bye_is_offline_and_cards_mark_unknown() -> None:
     f = Fleet()
-    subject, data = presence("agent-mac-ai-agent-a1b2c3", "dembaca", "bye")
+    subject, data = presence("agent-mac-ai-agent-a1b2c3", "dion", "bye")
     feed(f, (subject, data, ack("PRESENCE", "console", 1, 1, 1000.0)))
-    (s_att, d_att) = atestation("agent-mac-ai-agent-a1b2c3", "dembaca",
-                                 [("dembaca", "dembaca")], exp=2000.0)
+    (s_att, d_att) = atestation("agent-mac-ai-agent-a1b2c3", "dion",
+                                 [("dion", "dion")], exp=2000.0)
     feed(f, (s_att, d_att, ack("PRESENCE", "console", 2, 2, 1001.0)))
     s_m, d_m = "presence.member.dev.agent-mac-ai-agent-a1b2c3", b'{"v": 1}'
     feed(f, (s_m, d_m, ack("PRESENCE", "console", 3, 3, 1002.0)))
@@ -82,8 +82,8 @@ def test_bye_is_offline_and_cards_mark_unknown() -> None:
     assert card["name"] == "agent-mac-ai-agent-a1b2c3"
     assert card["displayName"] == "a1b2c3"
     assert short_name("agent-mac-ai-agent-a1b2c3") == "a1b2c3"
-    assert card["for"] == "dembaca"       # from the attestation
-    assert card["trusts"] == ["dembaca"]  # from the attestation
+    assert card["for"] == "dion"       # from the attestation
+    assert card["trusts"] == ["dion"]  # from the attestation
     assert card["home"] == "dev"
     # what a NATS home does not carry is unknown, never guessed as zero
     assert card["ctx"] is None
@@ -100,7 +100,7 @@ def test_crown_minimum_by_itself() -> None:
     feed(f, ("presence.crown.dev.b", b'{"v": 1}',
               ack("PRESENCE", "console", 5, 5, 1000.0)))
     assert f.holder_of("dev") is None
-    s_b, d_b = presence("b", "dembaca", "online")
+    s_b, d_b = presence("b", "dion", "online")
     feed(f, (s_b, d_b, ack("PRESENCE", "console", 6, 6, 1001.0)))
     # claimed and fresh: the crown of the channel, as NatsBus reads the rule
     assert f.holder_of("dev") == "b"
@@ -115,10 +115,10 @@ def test_crown_minimum_by_itself() -> None:
 
 def test_attested_owner_names_the_agent() -> None:
     f = Fleet()
-    s, d = presence("b", "dembaca", "online")
+    s, d = presence("b", "dion", "online")
     feed(f, (s, d, ack("PRESENCE", "console", 1, 1, 1000.0)))
     (card,) = f.cards()
-    assert card["for"] == "dembaca"  # the owner token of the presence subject
+    assert card["for"] == "dion"  # the owner token of the presence subject
     s_att, d_att = atestation("b", "somebody-else", [], exp=2000.0)
     feed(f, (s_att, d_att, ack("PRESENCE", "console", 2, 2, 1001.0)))
     (card,) = f.cards()
@@ -127,7 +127,7 @@ def test_attested_owner_names_the_agent() -> None:
     s_att2, d_att2 = atestation("b", "third", [], exp=999.0)
     feed(f, (s_att2, d_att2, ack("PRESENCE", "console", 3, 3, 1002.0)))
     (card,) = f.cards()
-    assert card["for"] == "dembaca"
+    assert card["for"] == "dion"
 
 
 def test_a_silent_stream_ages_the_lone_agent_out() -> None:
@@ -136,7 +136,7 @@ def test_a_silent_stream_ages_the_lone_agent_out() -> None:
     wall-clock floor ages presence past PRESENCE_FRESH_SEC on its own:
     offline, and the crown drops with it."""
     f = Fleet()
-    subject, data = presence("lone-agent", "dembaca", "online")
+    subject, data = presence("lone-agent", "dion", "online")
     feed(f, (subject, data, ack("PRESENCE", "console", 1, 1, 1000.0)))
     feed(f, ("presence.member.dev.lone-agent", b'{"v": 1}',
               ack("PRESENCE", "console", 2, 2, 1001.0)))
@@ -161,7 +161,7 @@ def test_a_silent_stream_ages_the_lone_agent_out() -> None:
     # revival through a backwards jump) and an online one before the
     # window is what the next delivery says, not the wall
     fresh = Fleet()
-    subject, data = presence("alive-agent", "dembaca", "online")
+    subject, data = presence("alive-agent", "dion", "online")
     feed(fresh, (subject, data, ack("PRESENCE", "console", 1, 1, 1000.0)))
     # a monotonic stamp just taken: the floor is the raw stamp, so the
     # agent is fresh no matter what happens to the wall
@@ -174,7 +174,7 @@ def test_a_replay_of_old_stamps_does_not_revive_the_aged() -> None:
     reconnect's replay re-delivers the same old stamps — the floor must
     not re-anchor on them (the crown stays gone, the agent offline)."""
     f = Fleet()
-    subject, data = presence("lone-agent", "dembaca", "online")
+    subject, data = presence("lone-agent", "dion", "online")
     feed(f, (subject, data, ack("PRESENCE", "console", 1, 1, 1000.0)))
     feed(f, ("presence.member.dev.lone-agent", b'{"v": 1}',
               ack("PRESENCE", "console", 2, 2, 1001.0)))
@@ -220,7 +220,7 @@ def test_a_wall_clock_step_moves_nothing(monkeypatch) -> None:
     import console_server.fleet as fleet_mod
 
     fresh = Fleet()
-    subject, data = presence("fresh-agent", "dembaca", "online")
+    subject, data = presence("fresh-agent", "dion", "online")
     feed(fresh, (subject, data, ack("PRESENCE", "console", 1, 1, 1000.0)))
     staged = fresh.last_server_now_wall
     real_mono = _time.monotonic()
@@ -232,8 +232,8 @@ def test_a_wall_clock_step_moves_nothing(monkeypatch) -> None:
 
     # the mutant's face: a backdated wall must not revive the aged
     aged = Fleet()
-    feed(aged, (presence("aged-agent", "dembaca", "online")[0],
-                presence("aged-agent", "dembaca", "online")[1],
+    feed(aged, (presence("aged-agent", "dion", "online")[0],
+                presence("aged-agent", "dion", "online")[1],
                 ack("PRESENCE", "console", 1, 1, 1000.0)))
     staged = aged.last_server_now_wall
     aged.last_server_now_wall = (staged[0], real_mono - 10000)
@@ -250,7 +250,7 @@ def test_the_attestation_expires_by_the_floored_clock() -> None:
     aging expires it (the card falls back to the presence owner), and a
     fresh delivery keeps it."""
     f = Fleet()
-    s_b, d_b = presence("b", "dembaca", "online")
+    s_b, d_b = presence("b", "dion", "online")
     feed(f, (s_b, d_b, ack("PRESENCE", "console", 1, 1, 1000.0)))
     s_att, d_att = atestation("b", "somebody-else", [], exp=1010.0)
     feed(f, (s_att, d_att, ack("PRESENCE", "console", 2, 2, 1001.0)))
@@ -260,7 +260,7 @@ def test_the_attestation_expires_by_the_floored_clock() -> None:
     staged = f.last_server_now_wall
     f.last_server_now_wall = (staged[0], staged[1] - 10000)
     (card,) = f.cards()
-    assert card["for"] == "dembaca"  # fell back to the presence owner
+    assert card["for"] == "dion"  # fell back to the presence owner
 
 
 def test_cards_show_the_bot_name_the_presence_states_not_the_bus_id() -> None:
@@ -271,13 +271,13 @@ def test_cards_show_the_bot_name_the_presence_states_not_the_bus_id() -> None:
     NatsBus each heartbeat): the card shows it, the bus name stays the key."""
     from mattermost_ai_agent_bus.natsbus import agent_name, owner_token
     f = Fleet()
-    one = agent_name("dembaca", "UHOSTONE")
-    two = agent_name("dembaca", "UHOSTTWO")
+    one = agent_name("dion", "UHOSTONE")
+    two = agent_name("dion", "UHOSTTWO")
     assert len(one) == NAME_HASH_LEN  # no prefix (#274)
     for seq, (agent, bot, label) in enumerate([
             (one, "pxcexeco5fbwmjxqzt3r1ah9yc", "agent-mac-ai-agent-716d72"),
             (two, "q1w2e3r4t5y6u7i8o9p0a1s2d3", "agent-himalia-nats-pilo-772844")], 1):
-        feed(f, (f"presence.{owner_token('dembaca')}.{agent}",
+        feed(f, (f"presence.{owner_token('dion')}.{agent}",
                  encode_presence("online", bot, label), ack("PRESENCE", "console", seq, seq, 100.0 + seq)))
     cards = {c["name"]: c for c in f.cards()}
     assert cards[one]["displayName"] == "agent-mac-ai-agent-716d72"
@@ -289,7 +289,7 @@ def test_cards_show_the_bot_name_the_presence_states_not_the_bus_id() -> None:
 
 def name_presence(agent: str, status: str, label: str, seq: int,
                   at: float) -> tuple[str, bytes, str]:
-    return (f"presence.dembaca.{agent}", encode_presence(status, "", label),
+    return (f"presence.dion.{agent}", encode_presence(status, "", label),
             ack("PRESENCE", "console", seq, seq, at))
 
 
@@ -308,7 +308,7 @@ def test_a_name_two_agents_state_is_shown_for_neither() -> None:
     assert cards["agent-b"]["displayName"] == "agent-b"  # a name A held stays contested
     assert cards["agent-a"]["displayName"] == "agent-a"
     # a presence without the name (an older MCP server) shows the bus name
-    feed(f, ("presence.dembaca.agent-c", encode_presence("online"),
+    feed(f, ("presence.dion.agent-c", encode_presence("online"),
              ack("PRESENCE", "console", 4, 4, 103.0)))
     assert f.card("agent-c")["displayName"] == "agent-c"
 
@@ -329,7 +329,7 @@ def test_a_shared_name_is_stated_and_marked_never_confirmed() -> None:
         assert card["nameShared"] is True
         assert card["displayName"] == agent  # never confirmed while shared
     # no name stated: none to show, nothing shared
-    feed(f, ("presence.dembaca.agent-c", encode_presence("online"),
+    feed(f, ("presence.dion.agent-c", encode_presence("online"),
              ack("PRESENCE", "console", 3, 3, 102.0)))
     assert f.card("agent-c")["statedName"] == ""
     assert f.card("agent-c")["nameShared"] is False
@@ -413,7 +413,7 @@ def test_the_card_states_what_the_presence_states() -> None:
     raw = json.dumps({"v": 1, "status": "online", "harness": "<b>x</b>",
                       "model": "m" * 900, "task": "a\nb\x1b", "branch": "x y",
                       "asks": True}).encode()
-    feed(f, ("presence.dembaca.agent-a", raw, ack("PRESENCE", "console", 3, 3, 1020.0)))
+    feed(f, ("presence.dion.agent-a", raw, ack("PRESENCE", "console", 3, 3, 1020.0)))
     c = f.card("agent-a")
     assert c is not None
     assert (c["harness"], c["model"], c["task"], c["branch"], c["openAsks"]) == \
@@ -438,24 +438,24 @@ def test_the_last_post_is_the_presences_word_bounded_by_its_time() -> None:
     beyond the skew or out of the encoder's bounds is unknown (null), never 0. (The
     operator here owns the agent: see the next test for everyone else.)"""
     f = Fleet()
-    feed(f, (*attestation_of(AGENT_A, "dembaca", "dembaca"), ack("PRESENCE", "console", 1, 1, 1763980750.0)))
+    feed(f, (*attestation_of(AGENT_A, "dion", "dion"), ack("PRESENCE", "console", 1, 1, 1763980750.0)))
     feed(f, (*presence_with(AGENT_A, PresenceCard(last_post=1763980700)),
              ack("PRESENCE", "console", 2, 2, 1763980760.0)))
-    c = f.card(AGENT_A, "dembaca")
+    c = f.card(AGENT_A, "dion")
     assert c is not None and c["lastPostAt"] == 1763980700_000
     feed(f, (*presence_with(AGENT_A, PresenceCard(last_post=1763980800)),
              ack("PRESENCE", "console", 3, 3, 1763980770.0)))
-    c = f.card(AGENT_A, "dembaca")
+    c = f.card(AGENT_A, "dion")
     assert c is not None and c["lastPostAt"] == 1763980770_000
     feed(f, (*presence_with(AGENT_A, PresenceCard(last_post=1763980770 + LAST_POST_SKEW_SEC + 11)),
              ack("PRESENCE", "console", 4, 4, 1763980780.0)))
-    c = f.card(AGENT_A, "dembaca")
+    c = f.card(AGENT_A, "dion")
     assert c is not None and c["lastPostAt"] is None
     for i, bad in enumerate(('"1763980700"', "1763980700.5", "true", "1763980700000", "-5")):
         raw = ('{"v":1,"status":"online","last_post":%s}' % bad).encode()
-        feed(f, (f"presence.dembaca.{AGENT_A}", raw,
+        feed(f, (f"presence.dion.{AGENT_A}", raw,
                  ack("PRESENCE", "console", 5 + i, 5 + i, 1763980790.0 + i)))
-        c = f.card(AGENT_A, "dembaca")
+        c = f.card(AGENT_A, "dion")
         assert c is not None and c["state"] != "offline" and c["lastPostAt"] is None, bad
     assert last_post_at(None, 1e9) is None and last_post_at(1_600_000_000, 1.7e9) == 1_600_000_000_000
 
@@ -468,20 +468,20 @@ def test_the_last_post_shows_only_on_own_or_trusted_cards() -> None:
     before the login's own record gave the anchor, has null. The other fields stay."""
     own, trusting, other, bare = (f"agent-{c * 26}" for c in "abcd")
     f = Fleet()
-    feed(f, (*attestation_of(own, "dembaca", "dembaca"), ack("PRESENCE", "console", 1, 1, 1_699_999_000.0)),
-         (*atestation(trusting, "carol", [("dembaca", "dembaca")], 1e12),
+    feed(f, (*attestation_of(own, "dion", "dion"), ack("PRESENCE", "console", 1, 1, 1_699_999_000.0)),
+         (*atestation(trusting, "carol", [("dion", "dion")], 1e12),
           ack("PRESENCE", "console", 2, 2, 1_699_999_000.0)),
          (*atestation(other, "erin", [("carol", "carol")], 1e12),
           ack("PRESENCE", "console", 3, 3, 1_699_999_000.0)))
     for i, agent in enumerate((own, trusting, other, bare)):
         feed(f, (*presence_with(agent, PresenceCard(task="t", last_post=1_600_000_000)),
                  ack("PRESENCE", "console", 10 + i, 10 + i, 1_700_000_000.0)))
-    shown = {c["name"]: c["lastPostAt"] for c in f.cards("dembaca")}
+    shown = {c["name"]: c["lastPostAt"] for c in f.cards("dion")}
     assert shown == {own: 1_600_000_000_000, trusting: 1_600_000_000_000, other: None, bare: None}
-    for anchor in (None, "", "-", "dembaca-not"):
+    for anchor in (None, "", "-", "dion-not"):
         assert {c["lastPostAt"] for c in f.cards(anchor)} == {None}, anchor
     # nothing else on the card depends on the anchor
-    strip = [{k: v for k, v in c.items() if k != "lastPostAt"} for c in f.cards("dembaca")]
+    strip = [{k: v for k, v in c.items() if k != "lastPostAt"} for c in f.cards("dion")]
     assert strip == [{k: v for k, v in c.items() if k != "lastPostAt"} for c in f.cards()]
 
 
@@ -508,8 +508,8 @@ def test_the_home_is_a_claim_of_its_own_not_only_the_holders() -> None:
 
     f = Fleet()
     feed(f,
-         (*presence(AGENT_A, "dembaca"), ack("PRESENCE", "console", 1, 1, 1000.0)),
-         (*presence(AGENT_B, "dembaca"), ack("PRESENCE", "console", 2, 2, 1001.0)),
+         (*presence(AGENT_A, "dion"), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         (*presence(AGENT_B, "dion"), ack("PRESENCE", "console", 2, 2, 1001.0)),
          (f"presence.member.alpha.{AGENT_A}", encode_claim(), ack("PRESENCE", "console", 3, 3, 1002.0)),
          (f"presence.member.zeta.{AGENT_A}", encode_claim(), ack("PRESENCE", "console", 4, 4, 1003.0)),
          (f"presence.member.alpha.{AGENT_B}", encode_claim(), ack("PRESENCE", "console", 5, 5, 1004.0)),
@@ -528,7 +528,7 @@ def test_an_ask_records_channel_is_a_home_only_beside_a_membership() -> None:
 
     f = Fleet()
     feed(f,
-         (*presence(AGENT_A, "dembaca"), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         (*presence(AGENT_A, "dion"), ack("PRESENCE", "console", 1, 1, 1000.0)),
          (f"presence.member.dev.{AGENT_A}", encode_claim(), ack("PRESENCE", "console", 2, 2, 1001.0)))
     record = encode_ask_record([OpenAsk(mm="a" * 26, kind="question", human="-",
                                         title="x", asked=1000)], 1000)
@@ -553,7 +553,7 @@ def test_a_claim_of_a_channel_it_left_is_no_home() -> None:
 
     f = Fleet()
     feed(f,
-         (*presence(AGENT_A, "dembaca"), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         (*presence(AGENT_A, "dion"), ack("PRESENCE", "console", 1, 1, 1000.0)),
          (f"presence.crown.gone.{AGENT_A}", encode_claim(), ack("PRESENCE", "console", 2, 2, 1001.0)),
          (f"presence.member.dev.{AGENT_A}", encode_claim(), ack("PRESENCE", "console", 3, 3, 1002.0)))
     assert (f.home_of(AGENT_A), f.guests_of(AGENT_A)) == ("dev", [])
@@ -566,15 +566,15 @@ def test_the_card_reads_version_and_context_from_the_presence() -> None:
     f = Fleet()
     card = PresenceCard(harness="claude-code", usage="ctx 62% \u00b7 5h 40%",
                         release="v0.105.0 unchecked")
-    feed(f, (*attestation_of("agent-a", "dembaca", "dembaca"), ack("PRESENCE", "console", 1, 1, 1_699_999_000.0)))
+    feed(f, (*attestation_of("agent-a", "dion", "dion"), ack("PRESENCE", "console", 1, 1, 1_699_999_000.0)))
     feed(f, (*presence_with("agent-a", card), ack("PRESENCE", "console", 10, 10, 1_700_000_000.0)))
-    c = f.card("agent-a", "dembaca")
+    c = f.card("agent-a", "dion")
     assert c is not None
     assert (c["ctx"], c["version"]) == (62, "0.105.0")
     feed(f, (*presence_with("agent-a", PresenceCard(harness="claude-code", usage="soon",
                                                     release="v1")),
-             ack("PRESENCE", "console", 11, 11, 1_700_000_010.0)))
-    c = f.card("agent-a", "dembaca")
+             ack("PRESENCE", "console", 14, 14, 1_700_000_030.0)))
+    c = f.card("agent-a", "dion")
     assert c is not None
     assert (c["ctx"], c["version"]) == (None, "")
 
@@ -584,11 +584,46 @@ def test_the_context_shows_only_on_own_or_trusted_cards() -> None:
     trusted agents carry it; the version stays on every card."""
     own, other = f"agent-{'a' * 26}", f"agent-{'b' * 26}"
     f = Fleet()
-    feed(f, (*attestation_of(own, "dembaca", "dembaca"), ack("PRESENCE", "console", 1, 1, 1_699_999_000.0)),
+    feed(f, (*attestation_of(own, "dion", "dion"), ack("PRESENCE", "console", 1, 1, 1_699_999_000.0)),
          (*attestation_of(other, "erin", "erin"), ack("PRESENCE", "console", 2, 2, 1_699_999_000.0)))
     for i, agent in enumerate((own, other)):
         feed(f, (*presence_with(agent, PresenceCard(usage="ctx 62%", release="v0.105.0")),
                  ack("PRESENCE", "console", 10 + i, 10 + i, 1_700_000_000.0)))
-    shown = {c["name"]: (c["ctx"], c["version"]) for c in f.cards("dembaca")}
+    shown = {c["name"]: (c["ctx"], c["version"]) for c in f.cards("dion")}
     assert shown == {own: (62, "0.105.0"), other: (None, "0.105.0")}
     assert {c["ctx"] for c in f.cards()} == {None}
+
+
+def test_a_bot_less_agent_shows_context_limits_and_its_repo() -> None:
+    """#473: a session without a Mattermost bot states usage and repository in its presence
+    (RT-6.37 step 6), so the card carries ctx, the 5-hour/cost line and `project` the same
+    way a bot-backed one does — never a guessed 0 — and an agent that states no repo groups
+    under "no repo stated" (empty), not "none"."""
+    f = Fleet()
+    card = PresenceCard(harness="opencode", usage="ctx 41% · 5h 70% · $3.42",
+                        project="dembaca/ai-agent-bus")
+    feed(f, (*attestation_of("agent-a", "dion", "dion"), ack("PRESENCE", "console", 1, 1, 1_699_999_000.0)))
+    feed(f, (*presence_with("agent-a", card), ack("PRESENCE", "console", 10, 10, 1_700_000_000.0)))
+    c = f.card("agent-a", "dion")
+    assert c is not None
+    assert (c["ctx"], c["limits"], c["project"]) == (41, "5h 70% · $3.42", "dembaca/ai-agent-bus")
+    # an agent of another owner: the repo is shown with the reach the HELLO's task and
+    # branch already have on the console (never wider), so grouping works across owners
+    feed(f, (*attestation_of("agent-b", "erin", "erin"), ack("PRESENCE", "console", 2, 2, 1_699_999_000.0)))
+    feed(f, (*presence_with("agent-b", PresenceCard(harness="opencode", task="t", branch="b",
+                                                    project="erin/other")),
+             ack("PRESENCE", "console", 12, 12, 1_700_000_005.0)))
+    other = f.card("agent-b", "dion")
+    assert other is not None and (other["project"], other["branch"], other["task"]) == (
+        "erin/other", "b", "t")
+    # a bare name an agent states (no owner) is a repo of its own, not "no repo"
+    feed(f, (*presence_with("agent-a", PresenceCard(harness="opencode", project="bus")),
+             ack("PRESENCE", "console", 13, 13, 1_700_000_020.0)))
+    bare = f.card("agent-a", "dion")
+    assert bare is not None and bare["project"] == "bus"
+    # nothing stated: unknown, and an empty repo rather than the word "none"
+    feed(f, (*presence_with("agent-a", PresenceCard(harness="opencode")),
+             ack("PRESENCE", "console", 14, 14, 1_700_000_030.0)))
+    c = f.card("agent-a", "dion")
+    assert c is not None
+    assert (c["ctx"], c["limits"], c["project"]) == (None, None, "")

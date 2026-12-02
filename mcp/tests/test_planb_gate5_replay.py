@@ -440,3 +440,18 @@ async def test_a_late_answer_is_expired_and_a_mention_wakes(monkeypatch: pytest.
     items = {e.post.id: (e, i) for e, i in await _through_server(monkeypatch, history, {"dembaca"})}
     assert items[MM2][1]["expired"] is True and items[MM2][1]["replayed"] is True
     assert items[MM3][0].kind == "mention" and items[MM3][1]["replayed"] is True
+
+
+async def test_a_gap_replayed_before_the_first_wait_is_kept_for_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#450 with RT-6.42 step 12: a gap replayed while no inbox listens (the bridge's signal fresh
+    again before the first wait_for_events) is kept as a live person's event is, handed to the
+    first inbox, and dates the row's Mattermost lane by its newest post."""
+    t = _now() - 30 * 60_000
+    history = History([_raw(MM1, t, message="before"), _raw(MM2, t + 20 * 60_000),
+                       _raw(MM3, t + 21 * 60_000, message="and this")])
+    port, _, fake = _setup(monkeypatch, history)
+    await _outage(port, fake, 30)  # no inbox yet
+    assert port._people_post_at["home"] == t + 21 * 60_000
+    q = port.subscribe()
+    got = [q.get_nowait() for _ in range(q.qsize())]
+    assert _ids(got) == [MM1, MM2, MM3] and [e.replayed for e in got] == [False, True, True]

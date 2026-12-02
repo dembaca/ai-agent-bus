@@ -23,10 +23,12 @@ import (
 )
 
 // kindOK says whether kind is one of the scaffold's: the history read, file
-// parts, the header line and a tool permission prompt's DM (ADR-014 phase 5,
-// plan B piece 10, RT-6.13).
+// parts, the header line, a tool permission prompt's DM (ADR-014 phase 5,
+// plan B piece 10, RT-6.13), the goal record (RT-6.46) and the DM relay
+// (#460, RT-6.47).
 func kindOK(kind string) bool {
-	return kind == "history" || kind == "file" || kind == "header" || kind == "permission"
+	return kind == "history" || kind == "file" || kind == "header" || kind == "permission" ||
+		kind == "goal" || kind == "dm"
 }
 
 // agentRE is an agent name as the bus writes it: the subject's last token, the
@@ -98,7 +100,10 @@ type Request struct {
 }
 
 // Answer is the body the bridge publishes on deliver.<agent>.req.<request id>.
-// Result carries a piece's JSON; Error says why there is none.
+// Result carries a piece's JSON; Error says why there is none, and Code names
+// that error's case for a caller that acts on it rather than reads its text
+// (history's "not this channel", RT-6.42 step 11). An error without a code
+// carries no code, and the caller falls back to the text or raises.
 type Answer struct {
 	V       int             `json:"v"`
 	Request string          `json:"request"`
@@ -107,6 +112,15 @@ type Answer struct {
 	Last    bool            `json:"last"`
 	Result  json.RawMessage `json:"result,omitempty"`
 	Error   string          `json:"error,omitempty"`
+	Code    string          `json:"code,omitempty"`
+}
+
+// Coder is an error that names its case in machine-readable form: a caller
+// must be able to tell an answer's kind without comparing its text, which a
+// reword would break. A piece's error type implements it; the scaffold finds
+// it through wrapping (errors.As), so a wrapped refusal keeps its code.
+type Coder interface {
+	Code() string
 }
 
 // notBuilt is this phase's answer: the scaffold answers, the pieces do not.
@@ -373,6 +387,10 @@ func (r *runner) answer(ctx context.Context, j job) {
 		parts, err := piece(ctx, j.agent, j.req)
 		if err != nil {
 			a.Error = clipN(err.Error(), answerErrorRunes)
+			var coded Coder
+			if errors.As(err, &coded) {
+				a.Code = coded.Code()
+			}
 			break
 		}
 		if len(parts) == 0 {
@@ -498,7 +516,7 @@ func (h *Handler) subject(subject string) (agent, kind string, err error) {
 	}
 	kind, agent = tokens[1], tokens[2]
 	if !kindOK(kind) {
-		return "", "", fmt.Errorf("kind %q is not history, file, header or permission", kind)
+		return "", "", fmt.Errorf("kind %q is not history, file, header, permission or dm", kind)
 	}
 	if !agentRE.MatchString(agent) {
 		return "", "", fmt.Errorf("agent %q is no agent name", agent)

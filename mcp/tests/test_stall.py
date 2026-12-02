@@ -83,6 +83,9 @@ class Client:
     async def attested_circle(self, user_id, *, at: float | None = None):
         return None
 
+    async def agent_anchor(self, user_id):
+        return None  # nothing is relayed to a session with a Mattermost bot (RT-6.47)
+
     async def own_anchors(self):
         return None
 

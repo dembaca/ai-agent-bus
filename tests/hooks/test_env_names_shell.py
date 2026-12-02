@@ -248,18 +248,8 @@ def test_an_internal_value_under_its_old_name_is_read_quietly(tmp_path):
     assert r.stdout.split() == ["http://127.0.0.1:9", "5"]
 
 
-def test_the_session_file_is_written_under_both_names_and_loaded_under_the_new(tmp_path):
+def test_a_session_file_is_loaded_under_the_new_names(tmp_path):
     f = tmp_path / "s.env"
-    r = _bash('source "$1"; MM_REG_BOT_NAME=x CB_MM_BOT_USERNAME=agent-x CB_MM_BOT_USER_ID=u '
-              'CB_MM_BOT_TOKEN=t CB_MM_TEAM=team CB_MM_CHANNEL=lobby mm_write_session_file',
-              {"CB_AGENT_SESSION_FILE": str(f), "CB_MM_CHAT_URL": "https://a"}, tmp_path)
-    assert r.returncode == 0, r.stderr
-    keys = dict(line.split("=", 1) for line in f.read_text().splitlines() if "=" in line)
-    for new, old in (("CB_MM_CHAT_URL", "MM_CHAT_URL"), ("CB_MM_BOT_USERNAME", "MM_BOT_USERNAME"),
-                     ("CB_MM_BOT_USER_ID", "MM_BOT_USER_ID"), ("CB_MM_BOT_TOKEN", "MM_BOT_TOKEN"),
-                     ("CB_MM_TEAM", "MM_TEAM"), ("CB_MM_CHANNEL", "MM_CHANNEL")):
-        assert keys[new] == keys[old], new
-    assert keys["MATTERMOST_URL"] == "https://a" and keys["MATTERMOST_TOKEN"] == keys["CB_MM_BOT_TOKEN"]
     # An old file (old keys only) and a mixed one: the last line of either spelling
     # wins (a downgraded writer appends under the old key); the new name comes out,
     # the old one goes (none left to disagree with it).
@@ -270,18 +260,6 @@ def test_the_session_file_is_written_under_both_names_and_loaded_under_the_new(t
               {"MM_CHANNEL": "x", "CB_MM_CHANNEL": "x"}, tmp_path, str(f))
     assert r.returncode == 0, r.stderr
     assert r.stdout.split() == ["old-name", "unset", "new-team", "https://o", "unset", "later-lobby", "unset"]
-
-
-def test_the_export_lines_carry_the_new_names_and_unset_the_old(tmp_path):
-    r = _bash('source "$1"; MM_REG_BOT_NAME=x CB_MM_BOT_USER_ID=u CB_MM_BOT_TOKEN=t mm_emit_session_exports',
-              {"CB_AGENT_SESSION_FILE": str(tmp_path / "s.env"), "CB_MM_CHAT_URL": "https://a"}, tmp_path)
-    names = set(re.findall(r"^export (\w+)=", r.stdout, re.M))
-    assert {"CB_MM_CHAT_URL", "CB_MM_BOT_USER_ID", "CB_MM_BOT_TOKEN", "CB_AGENT_SESSION_FILE",
-            "MM_REG_BOT_NAME", "MM_AGENT_PREFIX"} <= names
-    assert not names & {"MM_CHAT_URL", "MATTERMOST_URL", "MM_BOT_USER_ID", "MM_BOT_TOKEN", "MATTERMOST_TOKEN",
-                        "MM_AGENT_SESSION_FILE"}
-    unset = set(re.search(r"^unset (.*)$", r.stdout, re.M)[1].split())
-    assert {"MM_CHAT_URL", "MATTERMOST_URL", "MM_BOT_TOKEN", "MATTERMOST_TOKEN", "MM_AGENT_SESSION_FILE"} <= unset
 
 
 def test_a_file_the_bus_wrote_is_read_last_line_first(tmp_path):
@@ -307,12 +285,6 @@ def test_the_token_fd_goes_under_both_names_and_either_is_read(tmp_path):
     r = _bash('exec 3<<<"tok"; MM_BOT_TOKEN_FD=3 source "$1"; [[ "$CB_MM_BOT_TOKEN" == tok ]] && echo read; '
               'env | grep -c "BOT_TOKEN=" || true', {}, tmp_path)
     assert r.stdout.split() == ["read", "0"]
-
-
-def test_the_needs_grammar_takes_cb_names(tmp_path):
-    r = _bash('source "$1"; for t in "$@"; do mm_release_needs_ok "$t" && echo ok || echo no; done', {}, tmp_path,
-              "CB_RELEASE_SIGNERS set.", "MM_PROPS_PREFIX alike on every server", "XX_FOO set")
-    assert r.stdout.split()[-3:] == ["ok", "ok", "no"]
 
 
 # --- lists of names -------------------------------------------------------------------

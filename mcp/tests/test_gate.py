@@ -667,6 +667,18 @@ async def test_an_attested_bot_is_an_agent_that_wakes_in_a_dm_without_approving(
         USERS.pop(HERMES, None)
 
 
+def test_user_props_refuse_the_keys_the_bridge_sets_on_a_copy():
+    """#441's Fable read: `<prefix>nats_id` and every other key the bridge sets on its copies
+    are the bus's own. A forged `nats_id` would make a session take another agent's post for a
+    copy of its own and drop it, or re-root a person's reply onto its ask."""
+    prefix = a2a.user_prefix()
+    for key in ("nats_id", "nats_root", "shown_as", "ask_card", "ask_answers", "ask_to",
+                "a2a_kind"):
+        extra, why = a2a.user_props({prefix + key: 1})
+        assert extra == {} and key in why, (key, why)
+    assert a2a.user_props({prefix + "mine": 1})[1] == ""
+
+
 @pytest.mark.parametrize("value, prefix", [
     (None, "x_"), ("", "x_"), ("bgl_", "bgl_"), ("abc1_", "abc1_"), (" bgl_ ", "bgl_"),
 ])

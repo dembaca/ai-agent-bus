@@ -637,7 +637,15 @@ class WebSocketInbox:
         key = asks.seen_key(pid, user, emoji)
         if key in self._seen_ids or asks.was_seen(self._bot_user_id, key):
             return
-        self._seen_ids.add(key)
+        self._seen_ids.add(key)  # before the await: a second copy in the meantime is no second ask
+        if not channel_id:
+            # #429 point 4: a reaction_added that names no channel (Mattermost leaves it out
+            # for some, and so can a bridge event) takes the post's own, so its event says
+            # where it is; a post no read knows stays without one, as before.
+            try:
+                channel_id = await self.client.post_channel_id(pid)
+            except Exception as exc:  # noqa: BLE001 — unknown: the post stays without one
+                log.info("the channel of a reaction's post %s was not read: %s", pid, exc)
         post = _made_up({"id": key, "root_id": pid, "channel_id": channel_id, "user_id": user,
                          "create_at": reaction.create_at, "message": f":{emoji}:"},
                         id=key, root_id=pid, channel_id=channel_id, user_id=user,

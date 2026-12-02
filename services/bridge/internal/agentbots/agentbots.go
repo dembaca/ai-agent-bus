@@ -78,6 +78,16 @@ type Presence interface {
 	Names() []string
 }
 
+// Joins remembers, across restarts, that a bot was joined to a channel (#434):
+// the bridge joins a bot once per agent and channel, so a read that finds it
+// gone refuses instead of joining it again and a person's removal stands. nil
+// joins afresh each time (tests, a bridge without the bucket).
+type Joins interface {
+	Joined(ctx context.Context, name, channel string) (bool, error)
+	MarkJoined(ctx context.Context, name, channel string) error
+	UnmarkJoined(ctx context.Context, name, channel string) error
+}
+
 // Owners is the login service's account records read the other way round
 // (inbound.Accounts): the one Mattermost account bound to a person's anchor,
 // "" when none or more than one is, or before the records are read; Anchor
@@ -97,7 +107,11 @@ type Bots struct {
 	URL      string // Mattermost, for the bots' own clients
 	Log      *slog.Logger
 	Backoff  time.Duration // DefaultBackoff when 0
-	Now      func() time.Time
+	// JoinBackoff throttles a failed join per agent and channel (30 s when 0);
+	// it never touches the posting path's Backoff.
+	JoinBackoff time.Duration
+	Joins       Joins // the joins the bridge made, across restarts (#434); nil remembers none
+	Now         func() time.Time
 	// NATS carries the bot record (record.go); nil publishes none
 	NATS Publisher
 
@@ -110,14 +124,18 @@ type Bots struct {
 }
 
 type entry struct {
-	mu      sync.Mutex
-	agent   core.Agent
-	owner   string     // the owner's user id the bot was checked against
-	client  *mm.Client // nil until minted
-	joined  map[string]bool
-	failed  time.Time
-	noOwner bool // logged once that no record names the owner
-	off     bool // logged once that an admin disabled the bot
+	mu     sync.Mutex
+	agent  core.Agent
+	owner  string     // the owner's user id the bot was checked against
+	client *mm.Client // nil until minted
+	joined map[string]bool
+	// joinFailed is the last failed join per channel (#434): a failed join is
+	// throttled, and it never sets failed, which backs the posting path off.
+	joinFailed map[string]time.Time
+	failed     time.Time
+	why        string // what failed, shown with the backoff so a later read still names its cause (#505)
+	noOwner    bool   // logged once that no record names the owner
+	off        bool   // logged once that an admin disabled the bot
 	// posted is the time of the agent's latest message (Bot), Unix
 	// nanoseconds: a sign for the sweep beside the presence (RT-6.44 step 8)
 	posted atomic.Int64
@@ -179,7 +197,7 @@ func (b *Bots) entry(name string) *entry {
 	}
 	e := b.by[name]
 	if e == nil {
-		e = &entry{joined: map[string]bool{}}
+		e = &entry{joined: map[string]bool{}, joinFailed: map[string]time.Time{}}
 		b.by[name] = e
 	}
 	return e
@@ -211,15 +229,28 @@ func (b *Bots) warnAdminPerson() {
 }
 
 // NotInChannel is a read's refusal: the agent's bot is not a member of the
-// channel named, and a read never joins it there (ADR-014 phase 5, piece 5).
+// channel named and the read may not join it. No path of this release answers
+// with it - a read joins where its own gates said the channel is the agent's
+// (#434), and a bot a person removed is refused with its own text, uncoded, so
+// the session raises rather than falls back - but the type keeps the code a
+// caller must match (RT-6.42 step 11) for an answer that still names it.
 type NotInChannel struct{ Channel string }
 
 func (e *NotInChannel) Error() string { return "the agent's bot is not in " + e.Channel }
 
+// NotThisChannelCode is the code this refusal's answer carries: the MCP server
+// matches it, never the words, to try the next channel (RT-6.42 step 11). It
+// lives here because history imports agentbots; history.NotThisChannel names
+// it for the piece's own answers.
+const NotThisChannelCode = "not_this_channel"
+
+// Code names the refusal's case for the answer (requests.Coder).
+func (e *NotInChannel) Code() string { return NotThisChannelCode }
+
 // Bot returns a poster for name's own bot, joined to home, or nil: the
 // caller then posts with the bridge bot (RT-6.44).
 func (b *Bots) Bot(ctx context.Context, name, home string) mirror.Sink {
-	c, err := b.client(ctx, name, home, true)
+	c, err := b.client(ctx, name, home, joinChannel)
 	if err != nil {
 		return nil
 	}
@@ -228,17 +259,45 @@ func (b *Bots) Bot(ctx context.Context, name, home string) mirror.Sink {
 
 // Client returns name's own bot as the client of its token, and the error why
 // it cannot be had: no account record binds its owner, an admin disabled it, a
-// mint failed, a failure before is still within the backoff, or the bot is not
-// a member of channel. It never joins the bot to channel and never falls back
-// to the bridge bot: a read in the agent's name has no other token, and joining
-// is the posting path's (Bot, mirror.Sink) alone (ADR-014 phase 5, RT-6.44).
+// mint failed, a failure before is still within the backoff, the join failed,
+// or a person removed the bot after the bridge joined it. It joins the bot to
+// channel when it is not a member yet, once per agent and channel (persisted,
+// so a removal stands) - the caller's gates decide whether the read may happen
+// at all: the history read checks the agent's fresh membership and piece 5
+// (ADR-014 phase 5), the file paths check piece 8, and the upload has no
+// account-record gate. The join only makes sure the bot can read where the
+// agent was granted the channel, and it never falls back to the bridge bot,
+// since a read in the agent's name has no other token (RT-6.44, #434).
 func (b *Bots) Client(ctx context.Context, name, channel string) (*mm.Client, error) {
-	return b.client(ctx, name, channel, false)
+	return b.client(ctx, name, channel, checkChannel)
 }
 
-// client is Bot and Client: join true joins the bot to channel and caches it;
-// false checks the membership and never joins.
-func (b *Bots) client(ctx context.Context, name, channel string, join bool) (*mm.Client, error) {
+// Own returns name's own bot with no channel step: neither joined nor checked
+// anywhere, for a DM it opens itself (the DM relay, #460). nil while it has
+// none; never the bridge bot.
+func (b *Bots) Own(ctx context.Context, name string) *mm.Client {
+	c, err := b.client(ctx, name, "", noChannel)
+	if err != nil {
+		return nil
+	}
+	return c
+}
+
+// step is what client does with the channel: join it (Bot), check the
+// membership and join the bot only when it is missing, under the read's own
+// throttles (Client), or nothing at all (Own).
+type step int
+
+const (
+	joinChannel step = iota
+	checkChannel
+	noChannel
+)
+
+// client is Bot, Client and Own, by the step: an empty channel is never taken
+// as "no step", so a caller's empty channel still fails the membership check.
+func (b *Bots) client(ctx context.Context, name, channel string, how step) (*mm.Client, error) {
+	join := how == joinChannel
 	if !b.CanHave(name) {
 		// before any lookup: Mattermost finds usernames regardless of case, so
 		// "Agent-A" must never reach the bot of "agent-a"
@@ -268,7 +327,7 @@ func (b *Bots) client(ctx context.Context, name, channel string, join bool) (*mm
 		return e.client, nil
 	}
 	if !e.failed.IsZero() && b.now().Sub(e.failed) < b.backoff() {
-		return nil, fmt.Errorf("its bot failed before; trying again in %s", b.backoff().String())
+		return nil, b.backingOff(e)
 	}
 	if e.client == nil {
 		a, err := b.setUp(ctx, name, owner)
@@ -294,22 +353,125 @@ func (b *Bots) client(ctx context.Context, name, channel string, join bool) (*mm
 		b.announce(name, &a, owner)
 	}
 	if join {
-		if err := b.Admin.JoinChannels(ctx, e.agent, []string{channel}); err != nil {
+		// The same record holds for the posting path: a person's removal stands
+		// after a restart too, and this path never posts into a channel the bot
+		// was put back into (#434).
+		joined, jerr := b.joinedOnce(ctx, e, name, channel)
+		if jerr != nil {
+			return nil, b.fail(e, name, jerr)
+		}
+		if joined && !e.joined[channel] {
+			member, err := b.Admin.MemberOf(ctx, e.agent, channel)
+			if err != nil {
+				return nil, b.fail(e, name, fmt.Errorf("membership of %s: %w", channel, err))
+			}
+			if !member {
+				return nil, fmt.Errorf("removed from ~%s by a person; ask them to add the bot again", channel)
+			}
+		}
+		// The mark first: a process that dies after the join keeps it (#434).
+		e.joined[channel] = true
+		b.markJoined(ctx, name, channel)
+		private, err := b.Admin.JoinChannel(ctx, e.agent, channel)
+		if err != nil {
+			b.unmarkJoined(ctx, e, name, channel)
 			return nil, b.fail(e, name, fmt.Errorf("join %s: %w", channel, err))
 		}
-		e.joined[channel] = true
-	} else {
+		b.logJoin(name, channel, private)
+	} else if how == checkChannel {
 		member, err := b.Admin.MemberOf(ctx, e.agent, channel)
 		switch {
 		case err != nil:
 			return nil, b.fail(e, name, fmt.Errorf("membership of %s: %w", channel, err))
 		case !member:
-			// no backoff: the bot may be added to the channel at any time
-			return nil, &NotInChannel{Channel: channel}
+			// A read joins the bot where the caller's gates already decided the
+			// channel is the agent's (RT-6.44, #434). Once joined, a removal stands:
+			// a bot that is gone again is refused, never re-added.
+			joined, jerr := b.joinedOnce(ctx, e, name, channel)
+			if jerr != nil {
+				return nil, jerr
+			}
+			if joined {
+				return nil, fmt.Errorf("removed from ~%s by a person; ask them to add the bot again", channel)
+			}
+			if until := e.joinFailed[channel]; !until.IsZero() && b.now().Before(until) {
+				return nil, fmt.Errorf("the join of ~%s failed before; trying again in %s",
+					channel, until.Sub(b.now()).Round(time.Second).String())
+			}
+			// The mark first: a process that dies after the join keeps it (#434).
+			e.joined[channel] = true
+			b.markJoined(ctx, name, channel)
+			private, err := b.Admin.JoinChannel(ctx, e.agent, channel)
+			if err != nil {
+				b.unmarkJoined(ctx, e, name, channel)
+				// No posting backoff: a read's failed join must not hold a post back.
+				e.joinFailed[channel] = b.now().Add(b.joinBackoff())
+				return nil, fmt.Errorf("join %s for a read: %w", channel, err)
+			}
+			delete(e.joinFailed, channel)
+			b.logJoin(name, channel, private)
 		}
 	}
-	e.failed = time.Time{}
+	e.failed, e.why = time.Time{}, ""
 	return e.client, nil
+}
+
+// joinedOnce says whether the bridge joined this bot to the channel before, in
+// this run or an earlier one (#434). A store that cannot be read is an error,
+// not a "no": in doubt the caller refuses, so a removal is never undone by a
+// forgotten mark.
+func (b *Bots) joinedOnce(ctx context.Context, e *entry, name, channel string) (bool, error) {
+	if e.joined[channel] {
+		return true, nil
+	}
+	if b.Joins == nil {
+		return false, nil
+	}
+	joined, err := b.Joins.Joined(ctx, name, channel)
+	if err != nil {
+		return false, fmt.Errorf("the join record of ~%s: %w", channel, err)
+	}
+	return joined, nil
+}
+
+// markJoined records the join for the next runs; a store that refuses it is
+// logged, and the join itself stands.
+func (b *Bots) markJoined(ctx context.Context, name, channel string) {
+	if b.Joins == nil {
+		return
+	}
+	if err := b.Joins.MarkJoined(ctx, name, channel); err != nil {
+		b.Log.Warn("agentbots: the join is not recorded", "agent", name, "channel", channel, "error", err)
+	}
+}
+
+// unmarkJoined drops the mark of a join that failed after the mark was written,
+// so the next read may try again (#434); the in-memory mark goes in any case,
+// since the join did not happen.
+func (b *Bots) unmarkJoined(ctx context.Context, e *entry, name, channel string) {
+	delete(e.joined, channel)
+	if b.Joins == nil {
+		return
+	}
+	if err := b.Joins.UnmarkJoined(ctx, name, channel); err != nil {
+		b.Log.Warn("agentbots: the mark of a failed join is not dropped",
+			"agent", name, "channel", channel, "error", err)
+	}
+}
+
+// logJoin is one INFO line per join, naming the channel and whether it is
+// private, so an operator can see a join into a private channel (#434).
+func (b *Bots) logJoin(name, channel string, private bool) {
+	b.Log.Info("agentbots: joined the agent's bot to the channel for a read",
+		"agent", name, "channel", channel, "private", private)
+}
+
+// joinBackoff is how long a failed join per agent and channel is throttled.
+func (b *Bots) joinBackoff() time.Duration {
+	if b.JoinBackoff > 0 {
+		return b.JoinBackoff
+	}
+	return 30 * time.Second
 }
 
 // Unreact removes the reaction emoji of name's own bot from a post (RT-6.44):
@@ -361,8 +523,21 @@ func (b *Bots) Forget(name string) {
 	e.client, e.joined, e.failed = nil, map[string]bool{}, b.now()
 }
 
+// backingOff is the error of a read inside the backoff: it names what failed the first time, so a
+// history read says why the agent's bot is missing (#505).
+func (b *Bots) backingOff(e *entry) error {
+	if e.why != "" {
+		return fmt.Errorf("its bot failed before (%s); trying again in %s", e.why, b.backoff().String())
+	}
+	return fmt.Errorf("its bot failed before; trying again in %s", b.backoff().String())
+}
+
 func (b *Bots) fail(e *entry, name string, err error) error {
 	e.failed = b.now()
+	e.why = err.Error()
+	if len(e.why) > 240 {
+		e.why = e.why[:240] + "…"
+	}
 	b.Log.Warn("agentbots: the agent's bot is not available", "agent", name, "error", err)
 	return err
 }

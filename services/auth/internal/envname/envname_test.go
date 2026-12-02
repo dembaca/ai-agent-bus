@@ -67,8 +67,8 @@ func TestEveryOldNameAloneRefuses(t *testing.T) {
 			}
 		}
 	}
-	if n != 47 {
-		t.Fatalf("%d old names refuse, want 47 (48 settings, one new since the rename)", n)
+	if n != 48 {
+		t.Fatalf("%d old names refuse, want 48 (49 settings, one new since the rename)", n)
 	}
 }
 
@@ -238,7 +238,7 @@ func TestCheckReportsEveryDisagreement(t *testing.T) {
 }
 
 // The rename table is the login service's table of docs/env-names.md, row
-// for row: 48 new names, each with the one old name the doc gives it (#168
+// for row: 49 new names, each with the one old name the doc gives it (#168
 // carried CB_AUTH_CONSOLE_METRICS in), or none for a name new since the
 // rename, whose row gives it as its own old name (the LDAP id claim, #266).
 func TestTheRenamesAreTheDocsTable(t *testing.T) {
@@ -246,9 +246,9 @@ func TestTheRenamesAreTheDocsTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, section, ok := strings.Cut(string(doc), "\n### The login service and authd (48)\n")
+	_, section, ok := strings.Cut(string(doc), "\n### The login service and authd (49)\n")
 	if !ok {
-		t.Fatal("docs/env-names.md has no section \"The login service and authd (48)\"")
+		t.Fatal("docs/env-names.md has no section \"The login service and authd (49)\"")
 	}
 	section, _, _ = strings.Cut(section, "\n### ")
 	row := regexp.MustCompile("(?m)^\\| `([A-Z0-9_]+)` \\| `(CB_[A-Z0-9_]+)` \\|")
@@ -260,11 +260,11 @@ func TestTheRenamesAreTheDocsTable(t *testing.T) {
 		}
 		want[m[2]] = []string{m[1]}
 	}
-	if len(want) != 48 {
-		t.Fatalf("the doc's login table has %d rows, want 48: %v", len(want), want)
+	if len(want) != 49 {
+		t.Fatalf("the doc's login table has %d rows, want 49: %v", len(want), want)
 	}
-	if n := len(Service()) + len(Authd()); n != 48 {
-		t.Fatalf("Service and Authd list %d names, want 48", n)
+	if n := len(Service()) + len(Authd()); n != 49 {
+		t.Fatalf("Service and Authd list %d names, want 49", n)
 	}
 	if !reflect.DeepEqual(renamed, want) {
 		t.Fatalf("the rename table is %v\nthe doc says %v", renamed, want)

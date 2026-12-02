@@ -140,6 +140,37 @@ async def test_graph_of_an_empty_fleet_and_refuse_an_unknown_scope(console: Cons
     assert status == 400
 
 
+async def test_goals_answer_empty_with_a_reason_and_refuse_an_unknown_grouping(console: Console) -> None:
+    """#326, RT-6.43 step 13: without a goals consumer for the login no record arrives; the
+    answer is empty and says why, never a goal at 0; an unknown grouping or scope is a 400."""
+    status, _headers, body = await get(console, "/v1/goals?by=home&scope=everyone")
+    doc = json.loads(body)
+    assert status == 200 and doc["groups"] == [] and doc["finished"] == []
+    assert doc["reading"]["reason"]
+    for bad in ("/v1/goals?by=status", "/v1/goals?scope=all"):
+        status, _headers, _body = await get(console, bad)
+        assert status == 400, bad
+
+
+async def test_goals_answer_the_records_of_the_homes_in_view(console: Console) -> None:
+    """#326, RT-6.43 step 13: the route answers what the session's book holds for a home in
+    view, grouped as asked; the reader of the stand-in is off, which the reason says."""
+    from mattermost_ai_agent_bus.natsbus import encode_claim
+    from test_asks_stats import A, ack, fleet_with
+    view = console.standin
+    view.fleet = fleet_with()
+    view.fleet.on_delivery(f"presence.member.dev.{A}", encode_claim(),
+                           ack("PRESENCE", "console", 50, 1764061800.0), "PRESENCE", "console")
+    body = json.dumps({"v": 1, "home": "dev", "by": A, "at": "2025-11-25T09:10:00Z",
+                       "goals": [{"id": "g", "title": "A goal", "state": "active",
+                                  "estimate": {"percent": 40}}]}).encode()
+    assert view.goal_book.on_delivery("goals.dev.v1", body, ack("GOALS", "c", 1, 1764061800.0), "c")
+    status, _headers, raw = await get(console, "/v1/goals?by=none&scope=everyone")
+    doc = json.loads(raw)
+    assert status == 200 and doc["groups"][0]["goals"][0]["estimate"]["percent"] == 40
+    assert doc["reading"]["records"] == 1 and "not reading" in doc["reading"]["reason"]
+
+
 async def test_threads_answer_an_empty_page(console: Console) -> None:
     status, _headers, body = await get(console, "/v1/threads/anything")
     assert status == 200
@@ -200,7 +231,7 @@ async def test_every_v1_route_answers_401_without_a_session() -> None:
     await c.start(discover=fake_discover)
     try:
         for path in ("/v1/me", "/v1/asks", "/v1/notices", "/v1/stats", "/v1/agent-stats", "/v1/groups",
-                     "/v1/graph", "/v1/threads/x"):
+                     "/v1/graph", "/v1/goals", "/v1/threads/x"):
             status, headers, _b = await get(c, path)
             assert status == 401, path
             assert headers.get("cache-control") == "no-store", path
@@ -232,7 +263,7 @@ async def test_a_fleet_stream_counts_per_session() -> None:
         return c.endpoints  # type: ignore[return-value]
     await c.start(discover=fake_discover)
     try:
-        token = c.sessions.issue(auth.Operator(username="dembaca", display="d",
+        token = c.sessions.issue(auth.Operator(username="dion", display="d",
                                                groups=("operators",)), 3600)
         cookie = f"choirbus_session={token}"
         for _ in range(4):
@@ -296,7 +327,7 @@ async def test_the_login_flow_sets_the_cookie(tmp_path) -> None:
         state = parse_qs(urlsplit(where).query)["state"][0]
         assert state in c._pending
 
-        verified = auth.Operator(username="dembaca", display="D", groups=("operators",))
+        verified = auth.Operator(username="dion", display="D", groups=("operators",))
         import unittest.mock as mock
 
         async def fake_exchange(*args, **kwargs):
@@ -322,7 +353,7 @@ async def test_the_login_flow_sets_the_cookie(tmp_path) -> None:
         status, _h, body = await get(c, "/v1/me",
                                      cookie=cookie.split(";")[0])
         assert status == 200
-        assert json.loads(body)["username"] == "dembaca"
+        assert json.loads(body)["username"] == "dion"
 
         # logout ends the session on the server: the cookie, even copied,
         # is worthless afterwards
@@ -371,7 +402,7 @@ async def test_a_busy_stream_ends_with_its_session() -> None:
         return c.endpoints  # type: ignore[return-value]
     await c.start(discover=fake_discover)
     try:
-        token = c.sessions.issue(auth.Operator(username="dembaca", display="d",
+        token = c.sessions.issue(auth.Operator(username="dion", display="d",
                                                groups=("operators",)), 3600)
         cookie = f"choirbus_session={token}"
         reader, writer = await asyncio.open_connection(
@@ -410,7 +441,7 @@ async def test_a_cross_site_page_cannot_log_the_operator_out() -> None:
         return c.endpoints  # type: ignore[return-value]
     await c.start(discover=fake_discover)
     try:
-        token = c.sessions.issue(auth.Operator(username="dembaca", display="d",
+        token = c.sessions.issue(auth.Operator(username="dion", display="d",
                                                groups=("operators",)), 3600)
         cookie = f"choirbus_session={token}"
         status, _h, _b = await get(c, "/logout", cookie=cookie,
@@ -571,12 +602,12 @@ async def test_a_pending_delivery_stamps_no_sync() -> None:
         return (f"$JS.ACK.PRESENCE.console.{sseq}.{sseq}.{cseq}.{int(ts*1e9)}.{pending}")
 
     # presence: pending 2 behind — not synced
-    assert f.on_delivery("presence.dembaca.a", b'{"v":1,"status":"online"}',
+    assert f.on_delivery("presence.dion.a", b'{"v":1,"status":"online"}',
                          ack(1, 1, 1000.0, 2), "PRESENCE", "console")
     assert f.synced is False and f.last_sync_at is None
 
     # the next delivery catches up: pending 0 — synced
-    assert f.on_delivery("presence.dembaca.b", b'{"v":1,"status":"online"}',
+    assert f.on_delivery("presence.dion.b", b'{"v":1,"status":"online"}',
                          ack(2, 2, 1001.0, 0), "PRESENCE", "console")
     assert f.synced is True and f.last_sync_at is not None
 
@@ -655,7 +686,7 @@ async def test_a_logout_before_discovery_ends_the_console_session() -> None:
     await c.start(discover=never)
     try:
         assert c.endpoints is None
-        token = c.sessions.issue(auth.Operator(username="dembaca", display="d",
+        token = c.sessions.issue(auth.Operator(username="dion", display="d",
                                                groups=("operators",)), 3600,
                                  id_token=ID_TOKEN)
         status, headers, body = await get(c, "/logout", cookie=f"{COOKIE}={token}",

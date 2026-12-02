@@ -4,6 +4,7 @@ session helpers, which stay outside the port."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import os
@@ -159,8 +160,22 @@ def channel_user_of(raw: Mapping[str, Any]) -> ChannelUser:
 
 def with_links(post: Post, post_url: str) -> Post:
     """The post with the bus's permalinks as bare ids and odd links written
-    out (RT-6.15), as the client's read calls give it."""
-    return post_of(read_links(dict(post.raw), post_url))
+    out (RT-6.15), as the client's read calls give it.
+
+    The post is read again from its JSON (the port makes a post from a bare Post and has its
+    kind, title, reply count and files read that way), and what the port attached beside the
+    JSON stays: its reactions (a history read's), its reply count (a NATS post's) and its
+    files (a person's, from a thread read), each when the post has one, else the JSON's; the
+    new reading cannot know what the port attached (#503).
+
+    A reaction that comes back from the JSON carries Mattermost's own user id, as any
+    Mattermost read gives it, never the bus's `hu:<anchor>` name of a person over NATS; the
+    trusted humans of a session over NATS (plan B piece 4: the login service's attested
+    anchors) are named by `hu:<anchor>`, so such a reaction is shown but is never read as a
+    trusted human's (test_with_links_keeps_what_the_port_attached_beside_the_json)."""
+    out = post_of(read_links(dict(post.raw), post_url))
+    return dataclasses.replace(out, reactions=post.reactions or out.reactions, files=post.files or out.files,
+                               reply_count=post.reply_count or out.reply_count)
 
 
 def read_links(post: dict[str, Any], post_url: str) -> dict[str, Any]:
@@ -727,6 +742,9 @@ class MattermostAdapter:
 
     async def attested_circle(self, user_id: str, *, at: float | None = None) -> AttestedCircle | None:
         return None
+
+    async def agent_anchor(self, user_id: str) -> str | None:
+        return None  # nothing is relayed to a session with a Mattermost bot (RT-6.47)
 
     async def own_anchors(self) -> frozenset[str] | None:
         return None

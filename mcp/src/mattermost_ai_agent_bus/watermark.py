@@ -31,18 +31,25 @@ from pathlib import Path
 from typing import NamedTuple
 
 from . import session_file
-from .ids import NATS_POST
+from .ids import NATS_DM, NATS_POST
 
 log = logging.getLogger(__name__)
 
 _ID = re.compile(r"[a-z0-9]{1,64}")
 NATS_LANE = ":nats"
-_KEY = re.compile(r"[a-z0-9]{1,64}(?::nats)?")
+# The lane of the agent-to-agent direct messages (RT-6.36 step 7): a DM has no channel, so
+# its mark is keyed on this word, which no channel name can look like (`CHANNEL_RE` allows
+# only [a-z0-9_-], never a leading '@').
+DM_LANE = "@dm"
+_KEY = re.compile(r"@dm|[a-z0-9]{1,64}(?::nats)?")
 
 
 def lane(channel_id: str, post_id: str) -> str:
-    """The mark a post moves: its channel's, or for a post that came over NATS
-    the channel's NATS lane."""
+    """The mark a post moves: its channel's, for a post that came over NATS the
+    channel's NATS lane, and for a direct message (which has no channel) the DM
+    lane (RT-6.36 step 7)."""
+    if NATS_DM.fullmatch(post_id or ""):
+        return DM_LANE
     return f"{channel_id}{NATS_LANE}" if channel_id and NATS_POST.fullmatch(post_id or "") else channel_id
 
 
@@ -83,9 +90,11 @@ def _write(uid: str, marks: dict[str, Mark]) -> None:
 
 
 def _stored(post_id: str) -> bool:
-    """What a mark keeps as its post id: a Mattermost id, or a NATS post's
-    `n1:<channel>:<seq>` (RT-6.36: the next server derives its `since` from it, #213)."""
-    return bool(_ID.fullmatch(post_id or "") or NATS_POST.fullmatch(post_id or ""))
+    """What a mark keeps as its post id: a Mattermost id, a NATS post's
+    `n1:<channel>:<seq>` or a direct message's `n1:@dm:<seq>` (RT-6.36: the next
+    server derives its `since` from it, #213)."""
+    return bool(_ID.fullmatch(post_id or "") or NATS_POST.fullmatch(post_id or "")
+                or NATS_DM.fullmatch(post_id or ""))
 
 
 def advance(uid: str, channel_id: str, post_id: str, created: int) -> bool:
@@ -114,20 +123,22 @@ def hold(uid: str, channel_id: str, created: int, post_id: str = "") -> None:
     marks = read(uid)
     mark = marks.get(channel_id)
     parsed = NATS_POST.fullmatch(post_id or "")
+    dms = NATS_DM.fullmatch(post_id or "")
     if mark is not None and mark.at < created:
         return
-    if parsed is None:
+    if parsed is None and dms is None:
         if mark is None:
             return  # nothing to keep for a Mattermost lane before its first hand-over
         marks[channel_id] = Mark("-", created - 1)
     else:
-        seq = int(parsed.group("seq"))
+        seq = int(parsed.group("seq")) if parsed else int(dms.group("seq"))  # type: ignore[union-attr]
+        name = parsed.group("channel") if parsed else DM_LANE
         if seq <= 1:
             if mark is None:
                 return  # no sequence before the stream's first message
             marks[channel_id] = Mark("-", created - 1)
         else:
-            marks[channel_id] = Mark(f"n1:{parsed.group('channel')}:{seq - 1}", created - 1)
+            marks[channel_id] = Mark(f"n1:{name}:{seq - 1}", created - 1)
     _write(uid, marks)
 
 
