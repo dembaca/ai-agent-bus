@@ -95,6 +95,14 @@ before 0.5.0 are described in the git history.
   sequence is lower than the reply's own; a reply naming one at or above it is a top-level
   post, never one that later sits under whatever post takes that number (RT-6.22 step 7,
   RT-6.36 step 4).
+- **A session without a Mattermost bot no longer loses a person's mention that
+  came before its first `wait_for_events`.** Nothing listened yet, and the backfill
+  skipped the channel: without a bot no Mattermost read dated the lane a person's
+  posts are in. Now the newest person's post delivered over NATS dates it, and the
+  backfill reads the post; and since that read goes to the bridge's history, which
+  may refuse it, the server also keeps a person's posts and reactions that came
+  while nothing listened and hands them to the next `wait_for_events` (RT-6.36
+  step 4, #450).
 
 ## 0.107.0
 

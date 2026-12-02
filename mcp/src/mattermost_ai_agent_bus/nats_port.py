@@ -148,6 +148,8 @@ log = logging.getLogger(__name__)
 DEFAULT_MEMORY = 2000  # posts kept per channel
 MAX_REACTIONS = 64  # distinct (emoji, sender) per post
 MAX_QUEUE = 10_000  # events a subscriber or a merged stream holds
+MAX_UNHEARD_PEOPLE = 200  # a person's events kept while no inbox listens (#450)
+UNHEARD_PEOPLE_MS = 24 * 3600 * 1000  # and handed over at most a day after them
 START_RETRY_SEC = 1.0  # first wait of a start that failed; doubles up to START_RETRY_MAX_SEC
 START_RETRY_MAX_SEC = 30.0
 CLAIM_ECHO_SEC = 2.0  # how long a claim waits for its own copy (RT-6.38)
@@ -656,6 +658,14 @@ class NatsPort:
         self._people_miss: dict[str, float] = {}  # channel name -> monotonic time its id was not readable
         self._switched: set[str] = set()  # channels whose people came over NATS at the last look
         self._people_at: dict[str, int] = {}  # channel -> ms of its last people event over NATS
+        # channel -> ms of the newest person's post delivered over NATS: without a bot the
+        # unread rows' Mattermost lane (#450), which no Mattermost read dates.
+        self._people_post_at: dict[str, int] = {}
+        # A person's posts and reactions delivered while no inbox listens (before the first
+        # wait_for_events, or after one closed without reading them): handed to the next
+        # subscriber. The backfill cannot be relied on for them, its read goes to the bridge's
+        # history, which may refuse it (#450).
+        self._unheard_people: list[PostEvent | ReactionEvent] = []
         self._catching_up: set[asyncio.Task[None]] = set()
         self._owed: dict[str, int] = {}  # channel -> start of a catch-up that failed: tried again
         # Plan B piece 11: channel -> its last people event over NATS when its people stopped being
@@ -1121,13 +1131,38 @@ class NatsPort:
 
     def subscribe(self) -> asyncio.Queue[ChatEvent | NatsPortError | None]:
         q: asyncio.Queue[ChatEvent | NatsPortError | None] = asyncio.Queue(MAX_QUEUE)
+        floor = int(time.time() * 1000) - UNHEARD_PEOPLE_MS  # a day back, as the backfill reads
+        for ev in self._unheard_people:  # the inbox drops what its backfill read too (_seen_ids)
+            if _event_ms(ev) >= floor:
+                q.put_nowait(ev)
+        self._unheard_people.clear()
         self._subs.append(q)
         return q
 
     def unsubscribe(self, q: asyncio.Queue[ChatEvent | NatsPortError | None]) -> None:
         with contextlib.suppress(ValueError):
             self._subs.remove(q)
+        if not self._subs:
+            # A person's events the closing inbox did not read (a first wait cancelled before its
+            # stream read them) wait for the next one (#450). Only when the last one closes: the
+            # port has one subscriber at a time (NatsEvents; MergedEvents closes before it opens),
+            # so with two the first one's unread events would go with its queue.
+            unread: list[PostEvent | ReactionEvent] = []
+            while not q.empty():
+                ev = q.get_nowait()
+                if (isinstance(ev, PostEvent) and is_person(ev.post.user_id)) or (
+                        isinstance(ev, ReactionEvent) and is_person(ev.reaction.user_id)):
+                    unread.append(ev)
+            self._unheard_people[:0] = unread
+            del self._unheard_people[:-MAX_UNHEARD_PEOPLE]
         self._lost(_put_last(q, None))
+
+    def _tell_person(self, event: PostEvent | ReactionEvent) -> None:
+        """A person's event: to the subscribers, or kept for the next one while none listens."""
+        if not self._subs:
+            self._unheard_people.append(event)
+            del self._unheard_people[:-MAX_UNHEARD_PEOPLE]
+        self._tell(event)
 
     def _tell(self, item: ChatEvent | NatsPortError | None) -> None:
         for q in list(self._subs):
@@ -2878,7 +2913,10 @@ class NatsPort:
                     self._judge(("reaction", item.post_id, item.emoji_name, anchor), anchor, lift=False)
                     event = ReactionEvent(item, cid, replayed=True)
                 self._people_at[ch] = max(self._people_at.get(ch, 0), at)
-                self._tell(event)
+                if isinstance(event, PostEvent):  # dates the row's Mattermost lane as a live one does
+                    self._people_post_at[ch] = max(self._people_post_at.get(ch, 0), at)
+                # kept while no inbox listens, as a live person's event is (#450)
+                self._tell_person(event)
                 taken = None
                 told += 1
         except Exception as exc:  # noqa: BLE001 — the rest at the next look; delivered ones are held
@@ -3034,6 +3072,7 @@ class NatsPort:
             self._replay_saw(("post", m.mm))
             self._judge(("post", m.mm), ev.anchor)
             self._people_at[ch] = max(self._people_at.get(ch, 0), ms)
+            self._people_post_at[ch] = max(self._people_post_at.get(ch, 0), ms)
             post = self.inner.with_links(self._person_post(ev, cid))
             if m.files or m.file_count:
                 post = await self._with_files(post)
@@ -3043,7 +3082,7 @@ class NatsPort:
                 self._person_replies[post.id] = post
                 while len(self._person_replies) > self._memory:
                     self._person_replies.popitem(last=False)
-            self._tell(PostEvent(post=post, channel_type=None, edited=False))
+            self._tell_person(PostEvent(post=post, channel_type=None, edited=False))
             return
         assert m.emoji is not None
         if not self._keys.take_reaction(m.kind, m.mm, m.emoji, ev.anchor):
@@ -3070,7 +3109,7 @@ class NatsPort:
                 bucket = self._reacts.setdefault(m.ref, {})
                 if (m.emoji, uid) in bucket or len(bucket) < MAX_REACTIONS:
                     bucket[(m.emoji, uid)] = ms
-        self._tell(ReactionEvent(Reaction(user_id=uid, post_id=target, emoji_name=m.emoji, create_at=ms), cid))
+        self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=target, emoji_name=m.emoji, create_at=ms), cid))
 
     def _on_nats(self, ch: str, seq: int) -> bool:
         """Whether a person's event names, by the bridge's `root` or `ref`, a NATS post of `ch`:
@@ -3933,7 +3972,8 @@ class NatsPort:
         posts have a read watermark of their own (watermark.lane), and the unread
         count and the inbox's backfill compare each lane's newest with its mark. Without a
         Mattermost bot (identity.bot_less, plan B piece 14c-2b) no Mattermost read: the NATS
-        homes, guests and lobby are the rows, each with its NATS lane only."""
+        homes, guests and lobby are the rows, each with its NATS lane and its Mattermost lane
+        dated by the newest person's post delivered over NATS (#450)."""
         bot_less = identity.bot_less(self)
         rows = [] if bot_less else await self.inner.member_channels()
         ids = await self.resolve()
@@ -3947,7 +3987,11 @@ class NatsPort:
         have = {r.channel_id for r in rows}
         more = ({ch: cid for ch, cid in ids.items() if cid not in self._closed_ids} if bot_less
                 else self._extra_ids())
-        out += [UnreadChannel(cid, "O", name=ch, nats=True, nats_last_post_at=newest.get(cid, 0))
+        # Without a bot no Mattermost read dates a row's Mattermost lane, where a person's posts
+        # are (their Mattermost id): the newest one delivered over NATS does, or a person's post
+        # that came before the first wait_for_events is never read (#450, RT-6.36 step 4).
+        out += [UnreadChannel(cid, "O", name=ch, nats=True, nats_last_post_at=newest.get(cid, 0),
+                              last_post_at=self._people_post_at.get(ch, 0) if bot_less else 0)
                 for ch, cid in more.items() if cid not in have]
         return out
 
@@ -4692,7 +4736,8 @@ async def _owner_of(login: natsbus.LoginLike) -> str:
 class NatsEvents:
     """The EventSource of a NatsPort's homes: its posts and reactions as PostEvent
     and ReactionEvent. What came before the inbox connected is not replayed here
-    (the inbox's backfill reads it from the port's memory). open subscribes also
+    (the inbox's backfill reads it from the port's memory), except a person's posts
+    and reactions, which the port keeps while no inbox listens (#450). open subscribes also
     while the bus is not started yet, so the first post after its start is
     delivered; it raises only when the homes are down. The bus reconnects
     itself, so a stream stays open through that; it ends on close() or the
@@ -4750,6 +4795,10 @@ class _NatsStream:
 
     async def aclose(self) -> None:
         await self._source.close(self._queue)
+
+
+def _event_ms(ev: PostEvent | ReactionEvent) -> int:
+    return ev.post.create_at if isinstance(ev, PostEvent) else ev.reaction.create_at
 
 
 def _put_last(q: asyncio.Queue[Any], item: Any) -> int:
