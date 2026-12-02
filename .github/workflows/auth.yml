@@ -10,6 +10,10 @@ on:
       - 'services/auth/**'
       - '.github/workflows/auth.yml'
   pull_request:
+    # A pull request into a release branch (release/**) runs only while it carries
+    # the `ci` label; adding that label starts a run, no other label does
+    # (CLAUDE.md, "Release branches"). Each job's `if` holds the gate.
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - 'services/auth/**'
       - '.github/workflows/auth.yml'
@@ -28,6 +32,7 @@ defaults:
 
 jobs:
   build:
+    if: ${{ github.event_name != 'pull_request' || (github.event.action == 'labeled' && github.event.label.name == 'ci') || (github.event.action != 'labeled' && (!startsWith(github.base_ref, 'release/') || contains(github.event.pull_request.labels.*.name, 'ci'))) }}
     name: go vet, go test, build
     runs-on: ubuntu-latest
     timeout-minutes: 15
