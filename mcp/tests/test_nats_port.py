@@ -19,6 +19,7 @@ from fakes import BOT, WORK, FakeBus, FakeEvents, FakeRegistrar
 from test_natsbus import FakeLogin, Rig, _login_service, _unit_bus, until  # the rig fixture comes from conftest.py
 
 from mattermost_ai_agent_bus import a2a, compose, files, gate, identity, login, natsbus, owners, server
+from mattermost_ai_agent_bus import nats_port
 from mattermost_ai_agent_bus.events import PostEvent, ReactionEvent
 from mattermost_ai_agent_bus.ids import _ID, post_id_arg
 from mattermost_ai_agent_bus.model import ChannelUser, NotFound, Post, Reaction
@@ -72,6 +73,9 @@ class FakeNats:
         self.linked_bot = ""
         self.announced: list[str] = []
         self.claimed_homes: list[str] = []
+        self.claim_marks: list[tuple[bool, str]] = []  # (take, to) of each own claim (RT-6.38 step 12)
+        self.flags: dict[str, dict[str, tuple[bool, str]]] = {}  # channel -> agent -> (take, to)
+        self.handovers: dict[str, tuple[str, str, float]] = {}  # channel -> (holder, taker, server time)
         self.server_now = 0.0  # the newest server time seen (RT-6.38)
         self.claims: dict[str, dict[str, tuple[int, float]]] = {}  # channel -> agent -> (sequence, server time)
         self.echo_age = 0.0  # monotonic seconds since the own presence came back (RT-6.38 step 2)
@@ -113,11 +117,26 @@ class FakeNats:
     def own_echo_age(self) -> float:
         return self.echo_age
 
-    async def claim(self, channel: str) -> None:
-        """A claim, as the stream would number it: a new, higher sequence at the server's time."""
+    def claim_flags(self, channel: str) -> dict[str, tuple[bool, str]]:
+        return {a: self.flags.get(channel, {}).get(a, (False, "")) for a in self.claims.get(channel, {})}
+
+    def handover(self, channel: str) -> tuple[str, str, float] | None:
+        return self.handovers.get(channel)
+
+    async def claim(self, channel: str, take: bool = False, to: str = "") -> None:
+        """A claim, as the stream would number it: a new, higher sequence at the server's time.
+        One naming `to` records a handover when this agent's claim was first among the fresh
+        members' (natsbus's rule, RT-6.38 step 12)."""
         self.claimed_homes.append(channel)
+        self.claim_marks.append((take, to))
+        claims = self.claims.setdefault(channel, {})
+        order = sorted((t, s, a) for a, (s, t) in claims.items()
+                       if self.presence.get(a, "offline") != "offline" and (channel, a) in self.members)
         self.seq += 1
-        self.claims.setdefault(channel, {})[self.name] = (self.seq, self.server_now)
+        claims[self.name] = (self.seq, self.server_now)
+        self.flags.setdefault(channel, {})[self.name] = (take, to)
+        if to and order and order[0][2] == self.name and to != self.name:
+            self.handovers[channel] = (self.name, to, self.server_now)
 
     async def member(self, channel: str) -> None:
         self.announced.append(channel)
@@ -2586,6 +2605,72 @@ async def test_a_relayed_bots_owner_is_only_the_one_the_bridge_checked(
                 message="hello")
     assert await gate.author_classes(port, [post]) == [gate.AGENT]
     assert asked == []
+
+
+async def test_a_relayed_bots_checked_owner_is_judged_by_its_anchor(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """#472, RT-6.47 step 9: with plan B piece 4 on, a relayed bot is judged by the anchor of
+    its checked owner — the checked owner alone; a description that names a trust beyond that
+    owner, or a cut list, is not the bridge's word, so ADR-001 keeps the bot foreign (#486
+    review) — and without a stated anchor (an older bridge, no fresh account record) it stays
+    foreign, fail-closed; with the switch off, the checked owner's username decides as before."""
+    monkeypatch.setattr(nats_port.planb, "on", lambda piece, channel: piece == 4)
+    port, _, fake = make()
+    events = NatsEvents(port)
+    await events.open()
+    assert fake is not None
+    fake.name = "u" * 25
+    fake.server_now = 1_000_000.0
+    fake.owners[fake.name] = "u1"
+    fake.attestations[fake.name] = natsbus.Attestation(
+        "u1", "alice", (("u1", "alice"),), False, fake.server_now + 600)
+    desc = "Agent of the shop team · for @dion · trusts @dion, @carol"
+
+    async def relayed(bot: str, name: str, post: str, owner: str, anchor: str, seq: int,
+                      d: str = desc) -> None:
+        await port._on_relay_dm(natsbus.RelayEvent(
+            natsbus.DM_SINCE, bot, name, d, post, "hello", 0,
+            1_800_000_000_000, False, seq, 1_800_000_000.0, owner, anchor))
+
+    # the owner alone: a peer, its circle the checked owner alone
+    await relayed(BOT_B, "bob-bot", "p" * 26, "dion", "u1", 25,
+                  d="Agent of the shop team · for @dion · trusts @dion")
+    agent = await owners.read(port, BOT_B)
+    assert agent is not None and agent.by_anchor and agent.owner == "u1"
+    assert agent.circle() == {"u1"}
+    assert agent.display() == "dion"
+    assert await owners.peer(port, BOT_B)  # type: ignore[arg-type]
+    # a description that names a trust beyond the checked owner: foreign (#486 review)
+    other = "o" * 26
+    await relayed(other, "eve-bot", "q" * 26, "dion", "u1", 26)
+    agent = await owners.read(port, other)
+    assert agent is not None and agent.by_anchor and agent.owner == "" and agent.display() == "dion"
+    assert not await owners.peer(port, other)  # type: ignore[arg-type]
+    # a cut list is not the bridge's word either: foreign
+    cutbot = "c" * 26
+    await relayed(cutbot, "cut-bot", "s" * 26, "dion", "u1", 28,
+                  d="Agent of the shop team · for @dion · trusts @dion, @carol +2")
+    agent = await owners.read(port, cutbot)
+    assert agent is not None and agent.by_anchor and agent.owner == ""
+    assert not await owners.peer(port, cutbot)  # type: ignore[arg-type]
+    # another owner's anchor: foreign
+    far = "f" * 26
+    await relayed(far, "far-bot", "t" * 26, "dion", "u9", 29,
+                  d="Agent of the shop team · for @dion · trusts @dion")
+    agent = await owners.read(port, far)
+    assert agent is not None and agent.by_anchor and agent.owner == "u9"
+    assert not await owners.peer(port, far)  # type: ignore[arg-type]
+    # no stated anchor: no owner, foreign, fail-closed
+    stranger = "x" * 26
+    await relayed(stranger, "max-bot", "r" * 26, "dion", "", 27)
+    agent = await owners.read(port, stranger)
+    assert agent is not None and agent.by_anchor and agent.owner == ""
+    assert not await owners.peer(port, stranger)  # type: ignore[arg-type]
+    # the switch off: the checked owner's username decides as before (#472)
+    monkeypatch.setattr(nats_port.planb, "on", lambda piece, channel: False)
+    agent = await owners.read(port, other)
+    assert agent is not None and not agent.by_anchor and agent.owner == "dion"
+    assert agent.trusts == {"dion", "carol"}
 
 
 async def test_a_dm_from_before_the_session_is_marked_replayed() -> None:

@@ -27,7 +27,8 @@ import (
 
 // KV is a Store over JetStream KV.
 type KV struct {
-	kv jetstream.KeyValue
+	kv       jetstream.KeyValue
+	maxBytes int64 // the bucket's max_bytes, -1 when it has no limit
 }
 
 // Open binds to the bucket the operator created (OperatorConfig), and refuses a
@@ -41,49 +42,50 @@ type KV struct {
 // bytes onto any subject — a forged post in another home, a forged attestation.
 // Through the message-get API the same trick delivers wrapped JSON instead.
 func Open(ctx context.Context, nc *nats.Conn, bucket string) (*KV, error) {
-	kv, err := openBucket(ctx, nc, bucket, "services/bridge/internal/store/bucket.json", nil)
+	kv, cfg, err := openBucket(ctx, nc, bucket, "services/bridge/internal/store/bucket.json", nil)
 	if err != nil {
 		return nil, err
 	}
-	return &KV{kv: kv}, nil
+	return &KV{kv: kv, maxBytes: cfg.MaxBytes}, nil
 }
 
 // openBucket binds to an operator's bucket, refusing direct get and whatever else
 // check says is unsafe.
 func openBucket(ctx context.Context, nc *nats.Conn, bucket, file string,
-	check func(jetstream.StreamConfig) error) (jetstream.KeyValue, error) {
+	check func(jetstream.StreamConfig) error) (jetstream.KeyValue, jetstream.StreamConfig, error) {
+	none := jetstream.StreamConfig{}
 	js, err := jetstream.New(nc)
 	if err != nil {
-		return nil, fmt.Errorf("store: %w", err)
+		return nil, none, fmt.Errorf("store: %w", err)
 	}
 	stream, err := js.Stream(ctx, "KV_"+bucket)
 	if errors.Is(err, jetstream.ErrStreamNotFound) {
-		return nil, fmt.Errorf("store: the bucket %q does not exist; the operator creates it "+
+		return nil, none, fmt.Errorf("store: the bucket %q does not exist; the operator creates it "+
 			"from %s (nats stream add --config %s): %w", bucket, file, file, err)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("store: %w", err)
+		return nil, none, fmt.Errorf("store: %w", err)
 	}
 	info, err := stream.Info(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("store: %w", err)
+		return nil, none, fmt.Errorf("store: %w", err)
 	}
 	if info.Config.AllowDirect {
-		return nil, fmt.Errorf("store: the bucket %q has direct get on; the operator creates it "+
+		return nil, none, fmt.Errorf("store: the bucket %q has direct get on; the operator creates it "+
 			"from %s (allow_direct false), "+
 			"since a direct get answers with a key's value onto a reply subject the server does not check",
 			bucket, file)
 	}
 	if check != nil {
 		if err := check(info.Config); err != nil {
-			return nil, fmt.Errorf("store: the bucket %q: %w; the operator creates it from %s", bucket, err, file)
+			return nil, none, fmt.Errorf("store: the bucket %q: %w; the operator creates it from %s", bucket, err, file)
 		}
 	}
 	kv, err := js.KeyValue(ctx, bucket)
 	if err != nil {
-		return nil, fmt.Errorf("store: %w", err)
+		return nil, none, fmt.Errorf("store: %w", err)
 	}
-	return kv, nil
+	return kv, info.Config, nil
 }
 
 // Position is the last stream sequence this home's reader has handled.
@@ -148,6 +150,44 @@ func (s *KV) Seq(ctx context.Context, home, post string) (uint64, bool, error) {
 		return 0, false, nil
 	}
 	return s.uint(ctx, "m."+home+"."+post)
+}
+
+// Joined says whether a bot of name was joined to channel before, across
+// restarts (#434): the bridge joins a bot once per channel, and a later read
+// that finds it gone refuses instead of joining it again, so a person's
+// removal stands. A key that is not one channel's token reads as not joined.
+func (s *KV) Joined(ctx context.Context, name, channel string) (bool, error) {
+	if !validKey(name) || !validKey(channel) {
+		return false, nil
+	}
+	e, err := s.kv.Get(ctx, "j."+name+"."+channel)
+	if errors.Is(err, jetstream.ErrKeyNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return len(e.Value()) > 0, nil
+}
+
+// MarkJoined records that the bot of name was joined to channel. It is written
+// after the join, so a failed join leaves no mark and the next read may try.
+func (s *KV) MarkJoined(ctx context.Context, name, channel string) error {
+	if !validKey(name) || !validKey(channel) {
+		return fmt.Errorf("store: %q or %q is no channel token", name, channel)
+	}
+	_, err := s.kv.Put(ctx, "j."+name+"."+channel, []byte("1"))
+	return err
+}
+
+// UnmarkJoined drops one join mark, for a join that failed after its mark was
+// written (#434); the product of a bot that went keeps its marks, so a
+// person's removal stands until a person adds the bot again.
+func (s *KV) UnmarkJoined(ctx context.Context, name, channel string) error {
+	if !validKey(name) || !validKey(channel) {
+		return nil
+	}
+	return s.kv.Delete(ctx, "j."+name+"."+channel)
 }
 
 // Watermark is the newest `create_at` (ms) of a person's post or reaction this

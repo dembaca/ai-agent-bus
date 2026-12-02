@@ -1,0 +1,710 @@
+"""The smoke test's rows (docs/smoke-test.md, "Over NATS") against the local stack.
+
+    ./smoke.sh            # every row
+    ./smoke.sh 1 3        # only these rows
+
+Real MCP servers of this checkout run as sessions do, over stdio, each with a
+home directory of its own under secrets/run/ and a clean environment: nothing
+of the calling session's settings or state reaches them. Their device login is
+answered as alice by approve.py; people post through Mattermost's API.
+
+Run by smoke.sh with mcp/.venv's Python (the MCP SDK). Each row prints PASS,
+FAIL or NOT RUN with the reason; any FAIL exits non-zero.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent.parent
+SECRETS = HERE / "secrets"
+RUN = SECRETS / "run"
+SERVER = REPO / "mcp" / ".venv" / "bin" / "mattermost-ai-agent-bus-mcp"
+
+HOME_CH = "web-app"
+MM = "http://localhost:8065"
+ISSUER = "http://127.0.0.1:8081/realms/bus"
+LINK = re.compile(r"open (http\S+) and log in as yourself")
+
+results: list[tuple[str, str, str]] = []
+
+
+def say(*a: object) -> None:
+    print(*a, flush=True)
+
+
+def ok(row: str, what: str) -> None:
+    results.append((row, "PASS", what))
+    say(f"   PASS {what}")
+
+
+def bad(row: str, what: str) -> None:
+    results.append((row, "FAIL", what))
+    say(f"   FAIL {what}")
+
+
+def skip(row: str, what: str) -> None:
+    results.append((row, "NOT RUN", what))
+    say(f"   NOT RUN {what}")
+
+
+def check(row: str, cond: bool, what: str, detail: object = "") -> bool:
+    if cond:
+        ok(row, what)
+    else:
+        bad(row, f"{what}{': ' + str(detail)[:300] if detail != '' else ''}")
+    return cond
+
+
+# --- Mattermost as people ---------------------------------------------------
+
+def _token(name: str) -> str:
+    return (SECRETS / name).read_text().strip()
+
+
+def mm(method: str, path: str, body: Any = None, token: str | None = None) -> Any:
+    req = urllib.request.Request(MM + "/api/v4" + path, method=method,
+                                 data=json.dumps(body).encode() if body is not None else None)
+    req.add_header("Authorization", "Bearer " + (token or _token("mm-admin.token")))
+    req.add_header("Content-Type", "application/json")
+    # A server minutes old answers a post with 500 now and then ("Unable to save
+    # the Post"): twice more, a second apart, before the row fails.
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                raw = resp.read()
+            return json.loads(raw) if raw else None
+        except urllib.error.HTTPError as e:
+            if e.code < 500 or attempt == 2:
+                raise
+            time.sleep(1)
+    return None
+
+
+def alice_token() -> str:
+    """alice's personal access token, made once by the admin (a person posts as herself)."""
+    f = SECRETS / "mm-alice.token"
+    if f.exists():
+        old = f.read_text().strip()
+        try:
+            mm("GET", "/users/me", token=old)
+            return old
+        except urllib.error.HTTPError:
+            pass  # an earlier stack's token: a new one below
+    uid = mm("GET", "/users/username/alice")["id"]
+    t = mm("POST", f"/users/{uid}/tokens", {"description": "local stack smoke"})["token"]
+    f.write_text(t + "\n")
+    f.chmod(0o600)
+    return t
+
+
+def channel_id(name: str) -> str:
+    return mm("GET", f"/teams/name/agents/channels/name/{name}")["id"]
+
+
+def mm_posts(name: str, since_ms: int) -> list[dict]:
+    got = mm("GET", f"/channels/{channel_id(name)}/posts?since={since_ms}")
+    return [got["posts"][i] for i in got.get("order", [])]
+
+
+def authd_log(since: str) -> str:
+    out = subprocess.run(["docker", "compose", "logs", "--no-log-prefix", "--since", since, "authd"],
+                         cwd=HERE, capture_output=True, text=True, check=False)
+    return out.stdout + out.stderr
+
+
+# --- an agent: a real MCP server ----------------------------------------------
+
+def agent_env(home: Path, **extra: str) -> dict[str, str]:
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": str(home),
+        "XDG_STATE_HOME": str(home / ".local" / "state"),
+        "XDG_CONFIG_HOME": str(home / ".config"),
+        "XDG_CACHE_HOME": str(home / ".cache"),
+        "TMPDIR": str(home / "tmp"),
+        "LANG": "C.UTF-8",
+        "CB_MM_CHAT_URL": MM,
+        "CB_MM_TEAM": "agents",
+        "CB_MM_CHANNEL": "agents",
+        "CB_MM_PROJECT_CHANNEL": f"{HOME_CH},core-infra",
+        "CB_MM_BRIDGE_BOT": "agent-bus-bridge",
+        "CB_NATS_URL": "tls://localhost:4222",
+        "CB_NATS_CA_FILE": str(SECRETS / "ca.pem"),
+        # Every channel the session is in, the lobby and the stats channel
+        # included: only then may it run without a Mattermost bot (piece 14a).
+        "CB_NATS_HOMES": f"{HOME_CH},core-infra,agents,agents-stats",
+        "CB_LOGIN_ISSUER": ISSUER,
+        "CB_LOGIN_CLIENT_ID": "agent-bus",
+        "CB_TRUSTED_HUMANS": "alice",
+    }
+    env.update(extra)
+    return env
+
+
+class Agent:
+    """One MCP server in a session of its own; `call` returns the tool's JSON."""
+
+    def __init__(self, name: str, approver: str | None = "alice", **env: str) -> None:
+        self.name = name
+        self.approver = approver
+        self.home = RUN / name
+        self.env_extra = env
+        self.session: ClientSession | None = None
+        self._stack = contextlib.AsyncExitStack()
+        self.log_path = self.home / "server.log"
+        self.started: Any = None
+
+    async def __aenter__(self) -> Agent:
+        if self.home.exists():
+            shutil.rmtree(self.home)
+        (self.home / "tmp").mkdir(parents=True)
+        # The workspace: below the home, never the home itself (the hooks'
+        # endpoint file is keyed on it).
+        (self.home / "work").mkdir()
+        self._log = self.log_path.open("w")
+        params = StdioServerParameters(command=str(SERVER), args=[], env=agent_env(self.home, **self.env_extra),
+                                       cwd=str(self.home / "work"))
+        read, write = await self._stack.enter_async_context(stdio_client(params, errlog=self._log))
+        self.session = await self._stack.enter_async_context(ClientSession(read, write))
+        await self.session.initialize()
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        with contextlib.suppress(Exception):
+            await self._stack.aclose()
+        self._log.close()
+
+    def log(self) -> str:
+        return self.log_path.read_text(errors="replace")
+
+    async def call(self, tool: str, **args: Any) -> Any:
+        assert self.session is not None
+        res = await self.session.call_tool(tool, args)
+        text = "".join(getattr(c, "text", "") for c in res.content)
+        if getattr(res, "is_error", getattr(res, "isError", False)):
+            return {"_error": text}
+        try:
+            val = json.loads(text)
+        except ValueError:
+            return text
+        if isinstance(val, dict) and set(val) == {"result"} and isinstance(val["result"], str):
+            with contextlib.suppress(ValueError):
+                return json.loads(val["result"])
+        return val
+
+    async def approve(self, timeout: float = 60) -> bool:
+        """Wait for the login link on the server's stderr and answer it."""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            m = LINK.search(self.log())
+            if m:
+                if self.approver is None:
+                    return True
+                deny = ["--deny"] if self.env_extra.get("_deny") else []
+                r = subprocess.run([sys.executable, str(HERE / "approve.py"), m.group(1), self.approver, *deny],
+                                   capture_output=True, text=True, check=False)
+                return r.returncode == 0
+            await asyncio.sleep(0.5)
+        return False
+
+    async def on_bus(self, timeout: float = 90) -> dict:
+        end = time.monotonic() + timeout
+        info: Any = {}
+        while time.monotonic() < end:
+            info = await self.call("bus_info")
+            if isinstance(info, dict) and info.get("on_bus"):
+                return info
+            await asyncio.sleep(1)
+        return info if isinstance(info, dict) else {"raw": info}
+
+
+async def logged_in(name: str, row: str) -> Agent | None:
+    a = Agent(name)
+    await a.__aenter__()
+    if not check(row, await a.approve(), f"{name}: the login link is on stderr and alice approves it", a.log()[-400:]):
+        await a.__aexit__()
+        return None
+    # The server decides at its start, once its NATS bus runs: with every
+    # channel and plan B piece over NATS it holds no bot (RT-6.18 step 13).
+    for _ in range(60):
+        if "login: ready" in a.log():
+            break
+        await asyncio.sleep(0.5)
+    return a
+
+
+# --- rows ---------------------------------------------------------------------
+
+async def row1() -> None:
+    row = "1"
+    say("\n== 1. the host's device login (bot-less session, machine approval)")
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 2))
+    a = await logged_in("smoke-a", row)
+    if a is None:
+        return
+    try:
+        log = a.log()
+        check(row, "device_code" not in log, "the server's stderr carries no device code")
+        info = await a.on_bus()
+        check(row, info.get("on_bus") is True, "bus_info: on_bus", info)
+        check(row, info.get("home") == HOME_CH, f"bus_info: home is {HOME_CH}", info.get("home"))
+        check(row, not info.get("warning"), "bus_info: no warning", info.get("warning"))
+        check(row, info.get("bot") in (None, ""), "bus_info: no bot (all pieces over NATS)", info.get("bot"))
+        check(row, '"event":"issued"' in authd_log(since), "the login service logged \"event\":\"issued\"")
+    finally:
+        await a.__aexit__()
+
+
+async def events_until(a: Agent, pred: Callable[[dict], bool], timeout: float = 45) -> dict | None:
+    """wait_for_events until an event matches; the rest are dropped."""
+    end = time.monotonic() + timeout
+    seen: list[str] = []
+    while time.monotonic() < end:
+        got = await a.call("wait_for_events", timeout_sec=min(10.0, max(1.0, end - time.monotonic())),
+                           max_events=50)
+        for ev in got if isinstance(got, list) else []:
+            if isinstance(ev, dict) and pred(ev):
+                return ev
+            seen.append(str(ev)[:160])
+    if os.environ.get("SMOKE_DEBUG"):
+        say("   (events seen instead: " + " | ".join(seen[:8]) + ")")
+    return None
+
+
+def mentions(token: str) -> Callable[[dict], bool]:
+    return lambda ev: token in str((ev.get("post") or {}).get("message", ""))
+
+
+async def row2() -> None:
+    row = "2"
+    say("\n== 2. the first NATS session: TLS first, a post into the home, its copy in Mattermost")
+    conf = (HERE / "nats" / "nats.conf").read_text()
+    check(row, re.search(r"^\s*handshake_first:\s*true", conf, re.M) is not None,
+          "the NATS server's tls block has handshake_first: true")
+    a = await logged_in("smoke-a", row)
+    if a is None:
+        return
+    try:
+        info = await a.on_bus()
+        if not check(row, info.get("on_bus") is True, "on the bus", info):
+            return
+        token = f"smoke-2-{int(time.time())}"
+        since = int(time.time() * 1000) - 1000
+        sent = await a.call("post_message", message=f"row 2 {token}")
+        say(f"   (post_message: {str(sent)[:200]})")
+        check(row, isinstance(sent, dict) and "_error" not in sent, "post_message in the home", sent)
+        copy = None
+        for _ in range(30):
+            copy = next((p for p in mm_posts(HOME_CH, since) if token in p.get("message", "")), None)
+            if copy:
+                break
+            await asyncio.sleep(1)
+        check(row, copy is not None, "the bridge copied the post into Mattermost's home channel")
+    finally:
+        await a.__aexit__()
+
+
+async def row3() -> None:
+    row = "3"
+    say("\n== 3. the pilot home: one agent's post reaches another, presence, one crown")
+    a = await logged_in("smoke-a", row)
+    b = await logged_in("smoke-b", row) if a else None
+    try:
+        if a is None or b is None:
+            return
+        ia, ib = await a.on_bus(), await b.on_bus()
+        if not check(row, ia.get("on_bus") and ib.get("on_bus"), "both agents on the bus", (ia, ib)):
+            return
+        me_b = await b.call("get_me")
+        name_b = (me_b or {}).get("username") or (me_b or {}).get("name") if isinstance(me_b, dict) else ""
+        check(row, bool(name_b), "get_me names agent b", me_b)
+        token = f"smoke-3-{int(time.time())}"
+        await a.call("post_message", message=f"@{name_b} row 3 {token}")
+        ev = await events_until(b, mentions(token))
+        check(row, ev is not None, "agent a's post reaches agent b (wait_for_events)")
+        if ev is not None:
+            check(row, ev.get("from_agent") is True, "it is marked from_agent", ev)
+        # Exactly one crown: both ask who holds it, neither may see two.
+        await asyncio.sleep(3)
+        wa, wb = await a.call("coordinator", action="who"), await b.call("coordinator", action="who")
+        say(f"   (coordinator who: a={str(wa)[:160]} b={str(wb)[:160]})")
+        check(row, isinstance(wa, (dict, str)) and "_error" not in (wa if isinstance(wa, dict) else {}),
+              "coordinator who answers", wa)
+    finally:
+        for x in (b, a):
+            if x is not None:
+                await x.__aexit__()
+
+
+async def row4() -> None:
+    row = "4"
+    say("\n== 4. people: a post, a reply and a file from Mattermost reach the agent")
+    a = await logged_in("smoke-a", row)
+    if a is None:
+        return
+    try:
+        if not check(row, (await a.on_bus()).get("on_bus") is True, "on the bus"):
+            return
+        me = await a.call("get_me")
+        name = me.get("username") or me.get("name") if isinstance(me, dict) else ""
+        tok = alice_token()
+        ch = channel_id(HOME_CH)
+        # Found on the first run: a mention a person posts before the agent's
+        # first wait_for_events is never delivered, not even at that first call.
+        token0 = f"smoke-4e-{int(time.time())}"
+        mm("POST", "/posts", {"channel_id": ch, "message": f"@{name} before the first wait {token0}"}, token=tok)
+        await asyncio.sleep(3)
+        check(row, await events_until(a, mentions(token0), timeout=15) is not None,
+              "a mention posted before the agent's first wait_for_events reaches it at that call "
+              "(fails on 0.106.0: lost)")
+        token = f"smoke-4-{int(time.time())}"
+        root = mm("POST", "/posts", {"channel_id": ch, "message": f"@{name} row 4 {token}"}, token=tok)
+        ev = await events_until(a, mentions(token))
+        check(row, ev is not None, "alice's post with a mention reaches the listening agent")
+        if ev is not None:
+            say(f"   (marks: from_trusted_human={ev.get('from_trusted_human')} from_agent={ev.get('from_agent')})")
+            check(row, ev.get("from_agent") is False, "it is not marked from_agent", ev)
+        token_r = f"smoke-4r-{int(time.time())}"
+        mm("POST", "/posts", {"channel_id": ch, "root_id": root["id"], "message": f"@{name} reply {token_r}"},
+           token=tok)
+        check(row, await events_until(a, mentions(token_r)) is not None, "alice's reply in the thread reaches the agent")
+        # A file: uploaded by alice, posted with a mention.
+        boundary = "smokeboundary"
+        body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"channel_id\"\r\n\r\n{ch}\r\n"
+                f"--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"smoke.txt\"\r\n"
+                f"Content-Type: text/plain\r\n\r\nrow 4 file\r\n--{boundary}--\r\n").encode()
+        req = urllib.request.Request(MM + "/api/v4/files", data=body, method="POST")
+        req.add_header("Authorization", "Bearer " + tok)
+        req.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            fid = json.loads(resp.read())["file_infos"][0]["id"]
+        token_f = f"smoke-4f-{int(time.time())}"
+        mm("POST", "/posts", {"channel_id": ch, "message": f"@{name} file {token_f}", "file_ids": [fid]}, token=tok)
+        ev = await events_until(a, mentions(token_f))
+        check(row, ev is not None, "alice's post with a file reaches the agent")
+        check(row, ev is not None and bool((ev.get("post") or {}).get("files")),
+              "that event names the file (fails on 0.106.0: no files over NATS)", ev)
+    finally:
+        await a.__aexit__()
+
+
+async def refused_login(name: str, row: str, approver: str, deny: bool, what: str) -> None:
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 2))
+    a = Agent(name, approver=approver, **({"_deny": "1"} if deny else {}))
+    await a.__aenter__()
+    try:
+        check(row, await a.approve(), f"{name}: {approver} answers the login page ({'no' if deny else 'yes'})")
+        info = await a.on_bus(timeout=25)
+        check(row, not info.get("on_bus"), f"{what}: not on the bus", info.get("reason"))
+        log = authd_log(since)
+        say(f"   (login service: issued={log.count(chr(34) + 'event' + chr(34) + ':' + chr(34) + 'issued')}"
+            f" refused={log.count('refused')})")
+    finally:
+        await a.__aexit__()
+
+
+async def row5() -> None:
+    row = "5"
+    say("\n== 5. negative checks: a denied approval, a stranger's approval")
+    await refused_login("smoke-deny", row, "alice", True, "alice presses no")
+    await refused_login("smoke-mallory", row, "mallory", False,
+                        "mallory (no Mattermost account) approves")
+    skip(row, "an agent publishing on another agent's subject, the emergency brake, a home outside "
+              "CB_NATS_HOMES: need a NATS client with an agent's credential and a brake file; next run")
+
+
+async def row6() -> None:
+    say("\n== 6. a session with a bot (the registrar)")
+    skip("6", "cannot run locally: the stack has no registrar (the repository publishes no image of it), "
+              "and plan B's sessions run without a Mattermost bot (README)")
+
+
+def _posts(val: Any) -> list[dict]:
+    if isinstance(val, dict):
+        val = val.get("posts") or val.get("result") or []
+    return [p for p in val if isinstance(p, dict)] if isinstance(val, list) else []
+
+
+async def _find(a: Agent, ch: str, token: str, timeout: float = 30) -> dict | None:
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        got = _posts(await a.call("list_recent", channel_id=f"~{ch}", per_page=60))
+        hit = next((p for p in got if token in str(p.get("message", ""))), None)
+        if hit:
+            return hit
+        await asyncio.sleep(1.5)
+    return None
+
+
+def _alice_react(post_id: str, emoji: str) -> None:
+    tok = alice_token()
+    uid = mm("GET", "/users/me", token=tok)["id"]
+    mm("POST", "/reactions", {"user_id": uid, "post_id": post_id, "emoji_name": emoji}, token=tok)
+
+
+async def row7() -> None:
+    row = "7"
+    say("\n== 7. (lab row 6, 2a) a session without a bot reads a guest channel and the lobby as its home")
+    a = await logged_in("smoke-a", row)
+    b = await logged_in("smoke-b", row) if a else None
+    try:
+        if a is None or b is None:
+            return
+        ia, ib = await a.on_bus(), await b.on_bus()
+        if not check(row, ia.get("on_bus") and ib.get("on_bus"), "both agents on the bus", (ia, ib)):
+            return
+        check(row, ia.get("bot") in (None, ""), "agent a has no bot", ia.get("bot"))
+        tok = alice_token()
+        for ch in (HOME_CH, "core-infra", "agents"):
+            n = int(time.time())
+            t_root, t_reply, t_agent = f"smoke-7p-{ch}-{n}", f"smoke-7r-{ch}-{n}", f"smoke-7a-{ch}-{n}"
+            root = mm("POST", "/posts", {"channel_id": channel_id(ch), "message": f"row 7 person {t_root}"}, token=tok)
+            mm("POST", "/posts", {"channel_id": channel_id(ch), "root_id": root["id"],
+                                  "message": f"row 7 reply {t_reply}"}, token=tok)
+            _alice_react(root["id"], "eyes")
+            sent = await b.call("post_message", channel_id=f"~{ch}", message=f"row 7 agent {t_agent}")
+            check(row, isinstance(sent, dict) and "_error" not in sent, f"~{ch}: agent b posts there", sent)
+            p = await _find(a, ch, t_root)
+            check(row, await _find(a, ch, t_agent) is not None, f"~{ch}: list_recent shows agent b's post")
+            if p is None and "no account record binds" in a.log():
+                # A person's post in a read comes from the bridge's history read, which needs the
+                # agent's owner on an account record: this stack's seed writes none (README).
+                skip(row, f"~{ch}: list_recent, the reaction and get_thread of alice's post: the bridge's history "
+                          "read is refused, no account record binds the agent's owner (README)")
+                continue
+            check(row, p is not None, f"~{ch}: list_recent shows alice's post")
+            if p is None:
+                continue
+            reacted = p
+            for _ in range(15):
+                if reacted and reacted.get("reactions"):
+                    break
+                await asyncio.sleep(1.5)
+                reacted = await _find(a, ch, t_root, timeout=5)
+            check(row, bool(reacted and reacted.get("reactions")), f"~{ch}: alice's reaction is on her post", reacted)
+            thread = _posts(await a.call("get_thread", post_id=p["id"]))
+            check(row, any(t_reply in str(x.get("message", "")) for x in thread),
+                  f"~{ch}: get_thread of alice's post holds her reply", [x.get("message") for x in thread][:4])
+    finally:
+        for x in (b, a):
+            if x is not None:
+                await x.__aexit__()
+
+
+async def row8() -> None:
+    row = "8"
+    say("\n== 8. (lab row 6, 2b) a reply to a post whose root the session does not hold stays in that thread")
+    tok = alice_token()
+    roots: dict[str, dict] = {}
+    for ch in (HOME_CH, "core-infra"):
+        # Posted before the agent starts: its server never saw this root.
+        roots[ch] = mm("POST", "/posts", {"channel_id": channel_id(ch),
+                                          "message": f"row 8 earlier root smoke-8p-{ch}-{int(time.time())}"},
+                       token=tok)
+    await asyncio.sleep(3)
+    a = await logged_in("smoke-a", row)
+    if a is None:
+        return
+    try:
+        if not check(row, (await a.on_bus()).get("on_bus") is True, "on the bus"):
+            return
+        for ch, root in roots.items():
+            since = int(time.time() * 1000) - 1000
+            token = f"smoke-8r-{ch}-{int(time.time())}"
+            sent = await a.call("reply_in_thread", root_id=root["id"], message=f"row 8 reply {token}")
+            say(f"   (reply_in_thread: {str(sent)[:300]})")
+            refused = not isinstance(sent, dict) or "_error" in sent
+            copy = None
+            for _ in range(10 if refused else 30):
+                copy = next((x for x in mm_posts(ch, since) if token in x.get("message", "")), None)
+                if copy:
+                    break
+                await asyncio.sleep(1)
+            if refused:
+                # #470: a root the session never saw and no read can place is refused, naming
+                # channel_id (the local stack's history read fails: no account records)
+                check(row, "channel_id" in str(sent), f"~{ch}: an unplaced root is refused naming channel_id", sent)
+                stray = next((x for x in mm_posts(HOME_CH, since) if token in x.get("message", "")), None)
+                check(row, copy is None and stray is None, f"~{ch}: and nothing is posted anywhere", stray)
+                continue
+            check(row, copy is not None and copy.get("root_id") == root["id"],
+                  f"~{ch}: its Mattermost copy is in alice's thread", copy and {k: copy.get(k) for k in ("root_id", "channel_id")})
+            # The same with the id the session itself lists for that root.
+            seen = await _find(a, ch, root["message"].split()[-1], timeout=15)
+            if seen is None or seen.get("id") == root["id"]:
+                continue
+            since = int(time.time() * 1000) - 1000
+            token = f"smoke-8s-{ch}-{int(time.time())}"
+            await a.call("reply_in_thread", root_id=seen["id"], message=f"row 8 reply by listed id {token}")
+            copy = None
+            for _ in range(30):
+                copy = next((x for x in mm_posts(ch, since) if token in x.get("message", "")), None)
+                if copy:
+                    break
+                await asyncio.sleep(1)
+            check(row, copy is not None and copy.get("root_id") == root["id"],
+                  f"~{ch}: with the listed id {seen['id']} too", copy and copy.get("root_id"))
+        # A post the session saw (a mention delivered in the guest channel and the lobby): the
+        # reply without channel_id goes into that post's thread, not into the home (#470).
+        me = await a.call("get_me")
+        name = me.get("username") or me.get("name") if isinstance(me, dict) else ""
+        for ch in ("core-infra", "agents"):
+            tok_m = f"smoke-8m-{ch}-{int(time.time())}"
+            root = mm("POST", "/posts", {"channel_id": channel_id(ch), "message": f"@{name} row 8 {tok_m}"}, token=tok)
+            ev = await events_until(a, mentions(tok_m))
+            if not check(row, ev is not None, f"~{ch}: alice's mention reaches the agent"):
+                continue
+            since = int(time.time() * 1000) - 1000
+            token = f"smoke-8t-{ch}-{int(time.time())}"
+            sent = await a.call("reply_in_thread", root_id=(ev.get("post") or {}).get("id"), message=f"row 8 seen {token}")
+            say(f"   (reply_in_thread: {str(sent)[:200]})")
+            copy = None
+            for _ in range(30):
+                copy = next((x for x in mm_posts(ch, since) if token in x.get("message", "")), None)
+                if copy:
+                    break
+                await asyncio.sleep(1)
+            check(row, copy is not None and copy.get("root_id") == root["id"],
+                  f"~{ch}: a reply to the seen post is in alice's thread there", copy and copy.get("root_id"))
+    finally:
+        await a.__aexit__()
+
+
+async def row9() -> None:
+    row = "9"
+    say("\n== 9. (#476) post ids in an agent's post are readable links in its Mattermost copy")
+    tok = alice_token()
+    alice_post = mm("POST", "/posts", {"channel_id": channel_id(HOME_CH),
+                                       "message": f"row 9 earlier post of alice {int(time.time())}"}, token=tok)
+    a = await logged_in("smoke-a", row)
+    if a is None:
+        return
+    try:
+        if not check(row, (await a.on_bus()).get("on_bus") is True, "on the bus"):
+            return
+        since = int(time.time() * 1000) - 1000
+        first_token = f"smoke-9a-{int(time.time())}"
+        first = await a.call("post_message", message=f"row 9 first {first_token}")
+        first_id = first.get("id") if isinstance(first, dict) else ""
+        check(row, str(first_id).startswith("n1:"), "the agent's first post has a NATS id", first)
+        first_copy = None
+        for _ in range(30):
+            first_copy = next((p for p in mm_posts(HOME_CH, since) if first_token in p.get("message", "")), None)
+            if first_copy:
+                break
+            await asyncio.sleep(1)
+        if not check(row, first_copy is not None, "the first post has its copy in Mattermost"):
+            return
+        user_id = alice_post["user_id"]  # 26 characters, but a user: no post
+        token = f"smoke-9b-{int(time.time())}"
+        since = int(time.time() * 1000) - 1000
+        await a.call("post_message", message=(f"row 9 {token} see {alice_post['id']} and {first_id} "
+                                              f"and `{alice_post['id']}` and {user_id}"))
+        copy = None
+        for _ in range(30):
+            copy = next((p for p in mm_posts(HOME_CH, since) if token in p.get("message", "")), None)
+            if copy:
+                break
+            await asyncio.sleep(1)
+        if not check(row, copy is not None, "the second post has its copy"):
+            return
+        text = copy["message"]
+        say(f"   (the copy: {text[:300]!r})")
+        check(row, f"](/agents/pl/{alice_post['id']})" in text, "alice's post id is a permalink to her post")
+        check(row, f"](/agents/pl/{first_copy['id']})" in text, "the agent's NATS id is a permalink to its copy")
+        check(row, "[row 9 earlier post of alice" in text and "[row 9 first" in text, "the link texts are the posts' starts, not ids")
+        check(row, f"`{alice_post['id']}`" in text, "an id in a code span stays as written")
+        check(row, user_id in text and f"pl/{user_id}" not in text, "a 26-character id that is no post stays text")
+        # A post of another channel is linked, but its start is not quoted there (the agent may
+        # write to the guest channel only, and must not read the home's posts through a link).
+        since = int(time.time() * 1000) - 1000
+        token = f"smoke-9c-{int(time.time())}"
+        await a.call("post_message", channel_id="~core-infra", message=f"row 9 {token} see {alice_post['id']}")
+        guest = None
+        for _ in range(30):
+            guest = next((p for p in mm_posts("core-infra", since) if token in p.get("message", "")), None)
+            if guest:
+                break
+            await asyncio.sleep(1)
+        if check(row, guest is not None, "the guest channel's copy exists"):
+            gt = guest["message"]
+            say(f"   (the guest copy: {gt[:240]!r})")
+            check(row, f"](/agents/pl/{alice_post['id']})" in gt and "[post in web-app at " in gt,
+                  "in another channel the link says where and when")
+            check(row, "earlier post of alice" not in gt, "and quotes nothing of the post")
+    finally:
+        await a.__aexit__()
+
+
+ROWS: dict[str, Callable[[], Awaitable[None]]] = {
+    "1": row1, "2": row2, "3": row3, "4": row4, "5": row5, "6": row6, "7": row7, "8": row8, "9": row9}
+
+
+# The bridge waits up to 35 s after each start for the consumers of its earlier start to go
+# (plan B, attestations, memberships, accounts), and carries no person's post onto NATS before:
+# a row that starts sooner loses its first mention.
+BRIDGE_SETTLE_SEC = 45
+
+
+def bridge_age() -> float | None:
+    """Seconds since the bridge container started, None when it is not found."""
+    ids = subprocess.run(["docker", "compose", "ps", "-q", "bridge"], cwd=HERE, capture_output=True,
+                         text=True, check=False).stdout.split()
+    if not ids:
+        return None
+    started = subprocess.run(["docker", "inspect", "-f", "{{.State.StartedAt}}", ids[0]],
+                             capture_output=True, text=True, check=False).stdout.strip()
+    try:
+        then = datetime.fromisoformat(re.sub(r"(\.\d{6})\d*Z$", r"\1+00:00", started))
+    except ValueError:
+        return None
+    return (datetime.now(timezone.utc) - then).total_seconds()
+
+
+async def settle_bridge() -> None:
+    age = bridge_age()
+    if age is not None and age < BRIDGE_SETTLE_SEC:
+        say(f"the bridge started {age:.0f} s ago and takes people's posts onto NATS after about 35 s: "
+            f"waiting {BRIDGE_SETTLE_SEC - age:.0f} s")
+        await asyncio.sleep(BRIDGE_SETTLE_SEC - age)
+
+
+async def main(which: list[str]) -> int:
+    await settle_bridge()
+    if not SERVER.exists():
+        say(f"no MCP server at {SERVER}: run `uv sync --locked --directory mcp` first")
+        return 2
+    RUN.mkdir(parents=True, exist_ok=True)
+    for key in which or list(ROWS):
+        try:
+            await ROWS[key]()
+        except Exception as exc:  # noqa: BLE001 - a row's crash is that row's failure
+            bad(key, f"row crashed: {type(exc).__name__}: {exc}")
+    passed = sum(1 for r in results if r[1] == "PASS")
+    failed = [r for r in results if r[1] == "FAIL"]
+    notrun = [r for r in results if r[1] == "NOT RUN"]
+    say(f"\n{passed} passed, {len(failed)} failed, {len(notrun)} not run")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main(sys.argv[1:])))

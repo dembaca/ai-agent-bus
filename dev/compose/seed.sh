@@ -1,0 +1,368 @@
+#!/usr/bin/env bash
+# Prepares the local stack: generated secrets, the static NATS keys, a local TLS
+# pair, the rendered nats.conf, and .env. Idempotent: it never overwrites an
+# existing secret, so a second run keeps the stack's identity.
+#
+#   ./seed.sh                 # secrets + configs only
+#   ./seed.sh --up            # then docker compose up -d --build, and the
+#                             # second phase: Mattermost's accounts and tokens
+#   ./seed.sh --stack         # the second phase alone, on a running stack
+#   ./seed.sh --down          # the stack thrown away: containers, volumes,
+#                             # secrets/ and nats/nats.conf (.env stays: its
+#                             # passwords are read at an empty volume's start)
+#
+# A development stack, not a deployment: nothing on a host reads this directory.
+# Needs: docker, openssl, jq, and `nk` on PATH or Go to build it (go install
+# github.com/nats-io/nkeys/nk@$NK_VERSION, into secrets/.bin).
+set -euo pipefail
+
+cd "$(dirname "$0")"
+umask 077
+
+# The home, and every channel the bridge serves (compose.yml's CB_BRIDGE_HOMES):
+# people's posts reach the agents in each, the guest channel and the lobby too.
+HOME_CHANNEL=web-app
+BRIDGE_HOMES=("$HOME_CHANNEL" core-infra agents)
+SECRETS=secrets
+CONF=nats/nats.conf
+# The version services/auth/go.mod pins, so a run builds the same tool.
+NK_VERSION=v0.4.17
+export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-agent-bus-dev}
+
+say() { printf '%s\n' "$*" >&2; }
+
+if [ "${1:-}" = --down ]; then
+    docker compose down -v --remove-orphans || say "docker compose down failed; removing the files anyway"
+    rm -rf "$SECRETS" "$CONF"
+    say "removed: the containers, their volumes, $SECRETS/ and $CONF (.env kept)"
+    exit 0
+fi
+mkdir -p "$SECRETS" "$(dirname "$CONF")"
+
+# --- random passwords, once each ---------------------------------------------
+# A line that is there is kept; a missing one is added, so an older .env gets
+# the names added since (a database password takes effect only on an empty
+# volume: after a rename, `docker compose down -v` first).
+touch .env
+for v in DEV_MM_DB_PASSWORD KC_ADMIN_PASSWORD DEV_MM_ADMIN_PASSWORD DEV_MM_ALICE_PASSWORD \
+         DEV_KC_ALICE_PASSWORD DEV_KC_MALLORY_PASSWORD; do
+    if ! grep -q "^$v=" .env; then
+        # Mattermost's password rules want a capital, a digit and a symbol.
+        printf '%s=Aa1-%s\n' "$v" "$(openssl rand -hex 16)" >> .env
+        say "added $v to .env (gitignored)"
+    fi
+done
+# shellcheck disable=SC1091
+. ./.env
+
+# --- the test realm, with this stack's own passwords ------------------------
+# mcp/tests/keycloak/realm.json with alice's and mallory's passwords replaced by
+# the generated ones of .env (approve.py reads them there); Keycloak imports it at
+# its first start on an empty volume.
+if [ ! -f "$SECRETS/realm.json" ]; then
+    jq --arg alice "$DEV_KC_ALICE_PASSWORD" --arg mallory "$DEV_KC_MALLORY_PASSWORD" '
+        .users |= map(if .username == "alice" then .credentials = [{type: "password", value: $alice, temporary: false}]
+                      elif .username == "mallory" then .credentials = [{type: "password", value: $mallory, temporary: false}]
+                      else . end)' ../../mcp/tests/keycloak/realm.json > "$SECRETS/realm.json"
+    # Read by Keycloak's user in its container.
+    chmod 0644 "$SECRETS/realm.json"
+    say "wrote $SECRETS/realm.json (the test realm, this stack's passwords)"
+fi
+
+# --- nk, from PATH or a one-off container -----------------------------------
+NK_BIN=$(command -v nk || true)
+if [ -z "$NK_BIN" ] && command -v go >/dev/null 2>&1; then
+    # One build into the gitignored secrets dir, instead of a container per key.
+    GOBIN="$PWD/$SECRETS/.bin" go install "github.com/nats-io/nkeys/nk@$NK_VERSION"
+    NK_BIN="$PWD/$SECRETS/.bin/nk"
+fi
+[ -n "$NK_BIN" ] || { say "needs nk on PATH, or Go to build it (README)"; exit 1; }
+nk() { "$NK_BIN" "$@"; }
+
+# key <kind> <file>: the seed into the file, the public key on stdout.
+key() {
+    local kind=$1 file=$2
+    if [ -f "$file" ]; then
+        nk -inkey "$file" -pubout
+        return
+    fi
+    nk -gen "$kind" > "$file"
+    nk -inkey "$file" -pubout
+}
+
+CALL_OUT=$(key user "$SECRETS/callout-user.seed")
+ISSUER=$(key account "$SECRETS/issuer.seed")
+XKEY=$(key curve "$SECRETS/xkey.seed")
+JS_USER=$(key user "$SECRETS/js-user.seed")
+bridge_user_key=$(key user "$SECRETS/bridge-user.seed")
+console_metrics_key=$(key user "$SECRETS/console-metrics.seed")
+# The local stack's operator: a user of the tenant account without limits, for
+# the nats CLI's buckets and consumers below. A deployment has its own; the
+# repository's example names none, so the rendering below adds it.
+OPS_USER=$(key user "$SECRETS/ops-user.seed")
+# The bridge's signing key is the service's setting, not the callout's.
+if [ ! -f "$SECRETS/bridge-signing.key" ]; then
+    # base64 of a 32-byte Ed25519 seed, as CB_BRIDGE_SIGNING_KEY_FILE reads it (a
+    # PEM key would be refused).
+    openssl rand 32 | openssl base64 -A > "$SECRETS/bridge-signing.key"
+    printf '\n' >> "$SECRETS/bridge-signing.key"
+fi
+
+# The two tokens come in the second phase, on a running stack; compose.yml mounts
+# each file on its own, and Docker would make a directory for a missing one. Empty
+# until then: keep() below fills an empty file in place, which the mounts see.
+touch "$SECRETS/mm-admin.token" "$SECRETS/bridge-mm.token"
+
+# --- a local CA and the NATS server's certificate ---------------------------
+# With the extensions a strict verifier asks for (Python 3.13's default
+# VERIFY_X509_STRICT refuses a server certificate without an Authority Key
+# Identifier: "Missing Authority Key Identifier").
+if [ ! -f "$SECRETS/ca.pem" ]; then
+    openssl req -x509 -newkey rsa:2048 -nodes -days 30 \
+        -subj "/CN=agent-bus-dev CA" \
+        -addext "basicConstraints=critical,CA:TRUE" \
+        -addext "keyUsage=critical,keyCertSign,cRLSign" \
+        -addext "subjectKeyIdentifier=hash" \
+        -keyout "$SECRETS/ca-key.pem" -out "$SECRETS/ca.pem" >/dev/null 2>&1
+fi
+if [ ! -f "$SECRETS/server.pem" ]; then
+    openssl req -newkey rsa:2048 -nodes \
+        -subj "/CN=nats" \
+        -keyout "$SECRETS/server-key.pem" -out "$SECRETS/server.csr" >/dev/null 2>&1
+    cat > "$SECRETS/server.ext" <<'EXT'
+subjectAltName=DNS:nats,DNS:localhost,IP:127.0.0.1
+extendedKeyUsage=serverAuth
+keyUsage=critical,digitalSignature,keyEncipherment
+basicConstraints=critical,CA:FALSE
+subjectKeyIdentifier=hash
+authorityKeyIdentifier=keyid,issuer
+EXT
+    openssl x509 -req -days 30 -in "$SECRETS/server.csr" \
+        -CA "$SECRETS/ca.pem" -CAkey "$SECRETS/ca-key.pem" -CAcreateserial \
+        -extfile "$SECRETS/server.ext" -out "$SECRETS/server.pem" >/dev/null 2>&1
+    rm -f "$SECRETS/server.csr" "$SECRETS/server.ext"
+fi
+
+# --- the rendered NATS configuration ---------------------------------------
+# From the repository's example, so the two never drift: every placeholder gets
+# the key or path this stack uses.
+sed -e "s|<SERVICE_USER_PUBLIC_NKEY>|$CALL_OUT|g" \
+    -e "s|<JS_USER_PUBLIC_NKEY>|$JS_USER|g" \
+    -e "s|<ISSUER_ACCOUNT_PUBLIC_KEY>|$ISSUER|g" \
+    -e "s|<XKEY_PUBLIC_KEY>|$XKEY|g" \
+    -e "s|<BRIDGE_USER_PUBLIC_NKEY>|$bridge_user_key|g" \
+    -e "s|<CONSOLE_METRICS_PUBLIC_NKEY>|$console_metrics_key|g" \
+    -e "s|<PATH_TO_SERVER_CERT>|/run/secrets/server.pem|g" \
+    -e "s|<PATH_TO_SERVER_KEY>|/run/secrets/server-key.pem|g" \
+    -e "s|<JETSTREAM_STORE_DIR>|/data/jetstream|g" \
+    ../../services/auth/nats-server.example.conf |
+# A permission line naming <HOME> once per channel the bridge serves; in a comment
+# the first one alone.
+awk -v homes="${BRIDGE_HOMES[*]}" '
+    /<HOME>/ {
+        n = split(homes, h, " ")
+        if ($0 ~ /^[ \t]*#/) n = 1
+        for (i = 1; i <= n; i++) { line = $0; gsub(/<HOME>/, h[i], line); print line }
+        next
+    }
+    { print }' |
+awk -v ops="$OPS_USER" '
+    /^  BUS \{/ { bus = 1 }
+    bus && !done && /users: \[/ {
+        print
+        print "      { nkey: \"" ops "\" }  # the local operator (dev/compose/seed.sh)"
+        done = 1
+        next
+    }
+    /auth_users: \[ / { sub(/auth_users: \[ /, "auth_users: [ \"" ops "\", ") }
+    { print }' > "$CONF"
+grep -q "$OPS_USER" "$CONF" || { say "the operator did not get into $CONF"; exit 1; }
+! grep -q '<HOME>' "$CONF" || { say "a <HOME> was left in $CONF"; exit 1; }
+chmod 0644 "$CONF"
+say "wrote $CONF (gitignored, keys rendered in)"
+
+# --- the second phase: Mattermost, on a running stack -----------------------
+# mmctl in local mode inside the container (MM_SERVICESETTINGS_ENABLELOCALMODE):
+# no token is needed to make the first one. Every call is idempotent: an
+# account, team or channel that exists is kept, a token file that exists too.
+TEAM=agents
+CHANNELS=("$HOME_CHANNEL" core-infra agents agents-stats)
+bridge_bot=agent-bus-bridge
+
+mm_url=http://localhost:8065
+
+mm() { docker compose exec -T mattermost mmctl --local "$@"; }
+quiet() { "$@" >/dev/null 2>&1 || true; }
+# api <method> <path> [json]: Mattermost's REST API as the admin. Bots are made
+# here: mmctl refuses `bot create` in local mode.
+api() {
+    curl -fsS -X "$1" -H "Authorization: Bearer $(cat "$SECRETS/mm-admin.token")" \
+        -H 'Content-Type: application/json' ${3:+--data "$3"} "$mm_url/api/v4$2"
+}
+
+# stale <file>: empty the token file when Mattermost refuses its token (a stack
+# whose volumes were reset by hand keeps secrets/ with an old database's tokens),
+# so keep() makes a new one.
+stale() {
+    [ -s "$1" ] || return 0
+    curl -fsS -o /dev/null -H "Authorization: Bearer $(cat "$1")" "$mm_url/api/v4/users/me" 2>/dev/null && return 0
+    say "$1: Mattermost refuses this token (an earlier stack's); making a new one"
+    : > "$1"
+}
+
+# keep <file> <command…>: the command's output (a token) into the file, unless
+# the file is there; nothing half-written is left behind.
+keep() {
+    local file=$1; shift
+    [ -s "$file" ] && return
+    local t
+    t=$("$@" | jq -r 'if type == "array" then .[0].token else .token end') || t=""
+    [ -n "$t" ] && [ "$t" != null ] || { say "no token for $file"; return 1; }
+    printf '%s\n' "$t" > "$file"
+}
+
+# natsops <args…>: the nats CLI as the local operator, in the stack's network,
+# with the bridge's bucket definitions mounted at /store.
+natsops() {
+    docker run --rm -i --network "${COMPOSE_PROJECT_NAME}_default" \
+        -v "$PWD/$SECRETS:/run/secrets:ro" \
+        -v "$PWD/../../services/bridge/internal/store:/store:ro" \
+        natsio/nats-box:0.20.2@sha256:5162fca0f56ebe6f78e612e1ded143ce978e088393476033020e6251358dba6f nats --server tls://nats:4222 --tlsca /run/secrets/ca.pem \
+        --tlsfirst --nkey /run/secrets/ops-user.seed "$@"
+}
+
+# kc <args…>: Keycloak's admin CLI inside its container, logged in as the
+# bootstrap admin of .env.
+kc() { docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh "$@"; }
+
+# The console's own client and the operators' group (README): the
+# test realm the login service's tests import has neither. alice is in both
+# groups, so she approves devices and operates the console.
+seed_keycloak() {
+    for _ in $(seq 90); do
+        kc config credentials --server http://localhost:8080 --realm master \
+            --user admin --password "$KC_ADMIN_PASSWORD" >/dev/null 2>&1 && break
+        sleep 2
+    done
+    quiet kc create groups -r bus -s name=ops
+    if ! kc get clients -r bus -q clientId=agent-bus-console --fields clientId | grep -q agent-bus-console; then
+        kc create clients -r bus -f - >/dev/null 2>&1 <<'JSON'
+{
+  "clientId": "agent-bus-console",
+  "publicClient": true,
+  "standardFlowEnabled": true,
+  "directAccessGrantsEnabled": false,
+  "implicitFlowEnabled": false,
+  "serviceAccountsEnabled": false,
+  "redirectUris": ["http://localhost:8747/callback"],
+  "attributes": {
+    "pkce.code.challenge.method": "S256",
+    "post.logout.redirect.uris": "http://localhost:8747/",
+    "oauth2.device.authorization.grant.enabled": "false"
+  },
+  "defaultClientScopes": ["basic", "roles"],
+  "optionalClientScopes": [],
+  "protocolMappers": [
+    {"name": "audience", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper",
+     "config": {"included.client.audience": "agent-bus-console", "access.token.claim": "true", "id.token.claim": "false"}},
+    {"name": "groups", "protocol": "openid-connect", "protocolMapper": "oidc-group-membership-mapper",
+     "config": {"claim.name": "groups", "full.path": "true", "access.token.claim": "true", "id.token.claim": "false", "userinfo.token.claim": "false"}},
+    {"name": "preferred_username", "protocol": "openid-connect", "protocolMapper": "oidc-usermodel-attribute-mapper",
+     "config": {"user.attribute": "username", "claim.name": "preferred_username", "jsonType.label": "String", "access.token.claim": "true", "id.token.claim": "false"}}
+  ]
+}
+JSON
+    fi
+    local uid gid
+    uid=$(kc get users -r bus -q username=alice --fields id | jq -r '.[0].id')
+    gid=$(kc get groups -r bus -q search=ops --fields id,name | jq -r '.[] | select(.name == "ops") | .id')
+    quiet kc update "users/$uid/groups/$gid" -r bus -n
+    say "Keycloak: client agent-bus-console, group ops with alice"
+}
+
+# The bridge's buckets and push consumers (README): the commands of
+# services/auth/nats-server.example.conf's comments. BUS and PRESENCE are the
+# login service's to make, so this waits for them.
+seed_nats() {
+    for _ in $(seq 60); do
+        natsops stream info BUS >/dev/null 2>&1 && natsops stream info PRESENCE >/dev/null 2>&1 && break
+        sleep 2
+    done
+    for b in bucket seen_bucket records_bucket; do
+        quiet natsops stream add --config "/store/$b.json"
+    done
+    local h
+    for h in "${BRIDGE_HOMES[@]}"; do
+        quiet natsops consumer add BUS "bridge_$h" \
+            --filter "bus.ch.$h.*" --filter "bus.hu.$h.*" \
+            --target "deliver.bridge.$h" --deliver new --ack explicit --wait 5m \
+            --heartbeat=-1 --defaults
+    done
+    quiet natsops consumer add PRESENCE bridge_presence --filter 'presence.*.*' \
+        --target deliver.bridge.presence --deliver last_per_subject --ack none --defaults
+    natsops stream ls -n | grep -q KV_BUS_BRIDGE_SEEN || { say "the bridge's buckets are missing"; return 1; }
+    say "NATS: the bridge's buckets and consumers for ${BRIDGE_HOMES[*]}"
+}
+
+# The channel directory (README): the one import from Mattermost,
+# alice's claim confirmed (a password account; her next login makes her a
+# member), and every plan B piece on in the bus's channels, so a session runs
+# bot-less over NATS. The import runs once: a directory that lists channels
+# has had it.
+seed_directory() {
+    for _ in $(seq 60); do
+        curl -sk -o /dev/null "https://localhost:8443/" && break
+        sleep 2
+    done
+    if [ "$(./dir.sh ls --json 2>/dev/null | jq 'length')" = 0 ]; then
+        ./dir.sh import 2>&1 | grep -v '^approve' >&2
+    fi
+    quiet ./dir.sh confirm alice
+    # Every channel a session is in, the stats channel too: only then does a
+    # session hold no Mattermost bot (plan B piece 14a).
+    for c in "$HOME_CHANNEL" core-infra agents agents-stats; do
+        ./dir.sh planb "$c" 1,2,3,4,5,6,7,8,9,10,11,12,13,15 2>&1 | grep -v '^approve' >&2
+    done
+}
+
+seed_stack() {
+    say "waiting for Mattermost"
+    for _ in $(seq 120); do
+        mm system status >/dev/null 2>&1 && break
+        sleep 2
+    done
+    mm system status >/dev/null 2>&1 || { say "Mattermost did not come up"; return 1; }
+
+    quiet mm user create --email admin@example.test --username admin \
+        --password "$DEV_MM_ADMIN_PASSWORD" --system-admin
+    quiet mm user create --email alice@example.test --username alice \
+        --password "$DEV_MM_ALICE_PASSWORD"
+    quiet mm team create --name "$TEAM" --display-name Agents
+    stale "$SECRETS/mm-admin.token"
+    keep "$SECRETS/mm-admin.token" mm token generate admin "local stack" --json
+    quiet api POST /bots "{\"username\":\"$bridge_bot\",\"display_name\":\"agent bus bridge\"}"
+    local bot_id
+    bot_id=$(api GET "/users/username/$bridge_bot" | jq -r .id)
+    quiet mm team users add "$TEAM" admin alice "$bridge_bot"
+    for c in "${CHANNELS[@]}"; do
+        quiet mm channel create --team "$TEAM" --name "$c" --display-name "$c"
+        quiet mm channel users add "$TEAM:$c" admin alice "$bridge_bot"
+    done
+    stale "$SECRETS/bridge-mm.token"
+    keep "$SECRETS/bridge-mm.token" api POST "/users/$bot_id/tokens" '{"description":"local stack"}'
+    say "Mattermost: team $TEAM, channels ${CHANNELS[*]}, admin, alice, $bridge_bot; tokens in $SECRETS/"
+    seed_keycloak
+    # The services read the tokens at start: the login service first, since it
+    # makes the streams the bridge's consumers sit on.
+    docker compose restart authd >/dev/null 2>&1
+    seed_nats
+    seed_directory
+    docker compose restart bridge console >/dev/null 2>&1
+    say "done: docker compose ps; then ./smoke.sh"
+}
+
+case "${1:-}" in
+    --up) docker compose up -d --build && seed_stack ;;
+    --stack) seed_stack ;;
+    "") say "next: docker compose up -d --build && ./seed.sh --stack (or ./seed.sh --up)" ;;
+esac
