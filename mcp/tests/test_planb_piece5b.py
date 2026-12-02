@@ -1098,3 +1098,26 @@ async def test_the_unknown_post_walk_asks_nothing_with_no_piece_5_channel(
         assert asked == []
     finally:
         await port.stop()
+
+async def test_the_unknown_post_walk_does_not_read_a_first_timeout_as_nowhere(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#483's read (a low): a timeout used to break out of the walk and read as "the bridge found
+    it nowhere", so the tool's reason claimed a look that never happened. It now says the bridge
+    did not answer, and the walk stops there instead of asking the next channel."""
+    from mattermost_ai_agent_bus import nats_port
+
+    port, _inner = await _setup(rig, monkeypatch, [5])
+    monkeypatch.setattr(nats_port.bridge_requests, "HISTORY_SEC", 0.2)
+    asked: list[str] = []
+
+    async def slow(channel: str, post_id: str) -> Any:
+        asked.append(channel)
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(port, "_history_thread_at", slow)
+    try:
+        with pytest.raises(nats_port.NatsPortError, match="did not answer"):
+            await port._history_thread_any("y" * 26)
+        assert len(asked) == 1
+    finally:
+        await port.stop()

@@ -2431,13 +2431,16 @@ class NatsPort:
         """The NATS channel a reply without channel_id to the Mattermost post `post_id` goes to
         (#470): with piece 7 on in more than one of the session's channels, the one the session
         saw the post in, else the one whose bridge read finds its thread; `name` (the home) when
-        only one channel can take it, or the session saw the post in a channel that does not
-        (the old path decides); None when no read finds it: the bridge would drop the reply.
+        only one channel can take it, or a session with a bot whose home runs no piece 7 (its
+        Mattermost path: Mattermost puts the reply into the root's thread).
 
-        Unchanged as before #470: a session with a bot whose home runs no piece 7 keeps its
-        Mattermost path (Mattermost puts the reply into the root's thread), and the session's own
-        open ask, which is in the home also after a restart, needs no lookup (its reminder;
-        resolve_ask's note, posted once the ask is closed, names the home itself)."""
+        None when the post is not to be replied to over NATS, so `post()` refuses it with the
+        reason (#481): seen in a channel that takes no piece-7 reply, found by the bridge's read
+        in such a channel, or found in none. A bridge that does not answer within the walk's one
+        deadline raises instead of reading as "nowhere": the reason must not claim it looked.
+
+        The session's own open ask, which is in the home also after a restart, needs no lookup
+        (its reminder; resolve_ask's note, posted once the ask is closed, names the home)."""
         replying = [ch for ch in self._channels() if ch in (self._ids or {}) and self._piece7(ch)]
         if len(replying) < 2:
             return name
@@ -2451,21 +2454,27 @@ class NatsPort:
             # would be dropped by the bridge while the tool reports a post. Refuse instead.
             return seen if seen in replying else None
         channels = self._piece5_homes()
-        for ch in channels:
-            try:
-                async with asyncio.timeout(bridge_requests.HISTORY_SEC):
-                    await self._history_thread_at(ch, post_id)
-            except TimeoutError:
-                break  # #481: one deadline for the walk, never one wait per channel
-            except Exception as exc:  # noqa: BLE001 — not this channel, or this read cannot tell
-                if not (isinstance(exc, bridge_requests.RequestError) and self._thread_not_in(exc)):
-                    log.info("nats: where the post %s is was not read in ~%s (%s)", post_id, ch,
-                             str(exc)[:200])
-                continue
-            # #481: found by the bridge's read in a channel that takes no piece-7 reply: the
-            # home would drop it (the same fallback the seen case refuses).
-            return ch if ch in replying else None
-        return None
+        try:
+            async with asyncio.timeout(bridge_requests.HISTORY_SEC):
+                for ch in channels:
+                    try:
+                        await self._history_thread_at(ch, post_id)
+                    except Exception as exc:  # noqa: BLE001 — not this channel, or this read cannot tell
+                        if not (isinstance(exc, bridge_requests.RequestError)
+                                and self._thread_not_in(exc)):
+                            log.info("nats: where the post %s is was not read in ~%s (%s)", post_id,
+                                     ch, str(exc)[:200])
+                        continue
+                    # #481: found by the bridge's read in a channel that takes no piece-7 reply:
+                    # the home would drop it (the same fallback the seen case refuses).
+                    return ch if ch in replying else None
+                return None
+        except TimeoutError:
+            log.warning("nats: the bridge did not answer the root's channel lookup within %.0f s",
+                        bridge_requests.HISTORY_SEC)
+            raise NatsPortError(
+                "the bridge did not answer the lookup of the root post's channel within "
+                f"{bridge_requests.HISTORY_SEC:.0f} s: ask again, or pass channel_id") from None
 
     def _mm_seen_in(self, post_id: str, channel: str) -> bool:
         """Whether the session saw the Mattermost post in `channel` (plan B piece 7)."""
