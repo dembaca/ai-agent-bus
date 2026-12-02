@@ -20,7 +20,7 @@ fi
 
 err=$(mktemp "${TMPDIR:-/tmp}/dir-err.XXXXXX")
 trap 'rm -f "$err"' EXIT
-"$BIN" dir --api "https://localhost:${DEV_ADMIN_PORT:-8443}" \
+"$BIN" dir --api "https://localhost:8443" \
     --issuer http://127.0.0.1:8081/realms/bus --client-id agent-bus \
     --ca-file secrets/ca.pem "$@" 2>"$err" &
 pid=$!

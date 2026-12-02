@@ -768,8 +768,6 @@ list, so a name here is one the guard accepts in the code without a mapping.
 | `MM_SQLSETTINGS_DATASOURCE` | Mattermost's own setting, which the local stack (`dev/compose`) sets for its server |
 | `MM_TEAMSETTINGS_ENABLEOPENSERVER` | Mattermost's own setting, which the local stack (`dev/compose`) sets for its server |
 | `MM_FILESETTINGS_DIRECTORY` | Mattermost's own setting, which the local stack (`dev/compose`) sets for its server |
-| `MM_URL` | the external registrar image's setting, which the local stack (`dev/compose`, profile `registrar`) sets for it |
-| `MM_ADMIN_TOKEN_FILE` | the external registrar image's setting, which the local stack (`dev/compose`, profile `registrar`) sets for it |
 | `PATH` | another product’s variable we read |
 | `TMPDIR` | another product’s variable we read |
 | `TZ` | another product’s variable we read |

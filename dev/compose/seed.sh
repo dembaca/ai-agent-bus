@@ -12,8 +12,8 @@
 #                             # passwords are read at an empty volume's start)
 #
 # A development stack, not a deployment: nothing on a host reads this directory.
-# Needs: docker, openssl, jq, and either `nk` (go install
-# github.com/nats-io/nkeys/nk@$NK_VERSION) or the golang image for a one-off run.
+# Needs: docker, openssl, jq, and `nk` on PATH or Go to build it (go install
+# github.com/nats-io/nkeys/nk@$NK_VERSION, into secrets/.bin).
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -32,14 +32,14 @@ export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-agent-bus-dev}
 say() { printf '%s\n' "$*" >&2; }
 
 if [ "${1:-}" = --down ]; then
-    docker compose down -v --remove-orphans
+    docker compose down -v --remove-orphans || say "docker compose down failed; removing the files anyway"
     rm -rf "$SECRETS" "$CONF"
     say "removed: the containers, their volumes, $SECRETS/ and $CONF (.env kept)"
     exit 0
 fi
 mkdir -p "$SECRETS" "$(dirname "$CONF")"
 
-# --- random passwords and the registrar secret, once each -------------------
+# --- random passwords, once each ---------------------------------------------
 # A line that is there is kept; a missing one is added, so an older .env gets
 # the names added since (a database password takes effect only on an empty
 # volume: after a rename, `docker compose down -v` first).
@@ -76,15 +76,8 @@ if [ -z "$NK_BIN" ] && command -v go >/dev/null 2>&1; then
     GOBIN="$PWD/$SECRETS/.bin" go install "github.com/nats-io/nkeys/nk@$NK_VERSION"
     NK_BIN="$PWD/$SECRETS/.bin/nk"
 fi
-nk() {
-    if [ -n "$NK_BIN" ]; then
-        "$NK_BIN" "$@"
-    else
-        docker run --rm -i -e NK_VERSION="$NK_VERSION" golang:1.27-bookworm sh -c \
-            'go install "github.com/nats-io/nkeys/nk@$NK_VERSION" >/dev/null 2>&1 && exec "$(go env GOPATH)/bin/nk" "$@"' \
-            nk "$@"
-    fi
-}
+[ -n "$NK_BIN" ] || { say "needs nk on PATH, or Go to build it (README)"; exit 1; }
+nk() { "$NK_BIN" "$@"; }
 
 # key <kind> <file>: the seed into the file, the public key on stdout.
 key() {
@@ -114,6 +107,11 @@ if [ ! -f "$SECRETS/bridge-signing.key" ]; then
     openssl rand 32 | openssl base64 -A > "$SECRETS/bridge-signing.key"
     printf '\n' >> "$SECRETS/bridge-signing.key"
 fi
+
+# The two tokens come in the second phase, on a running stack; compose.yml mounts
+# each file on its own, and Docker would make a directory for a missing one. Empty
+# until then: keep() below fills an empty file in place, which the mounts see.
+touch "$SECRETS/mm-admin.token" "$SECRETS/bridge-mm.token"
 
 # --- a local CA and the NATS server's certificate ---------------------------
 # With the extensions a strict verifier asks for (Python 3.13's default
@@ -191,7 +189,7 @@ TEAM=agents
 CHANNELS=("$HOME_CHANNEL" core-infra agents agents-stats)
 bridge_bot=agent-bus-bridge
 
-mm_url=http://localhost:${DEV_MM_PORT:-8065}
+mm_url=http://localhost:8065
 
 mm() { docker compose exec -T mattermost mmctl --local "$@"; }
 quiet() { "$@" >/dev/null 2>&1 || true; }
@@ -303,7 +301,7 @@ seed_nats() {
 # has had it.
 seed_directory() {
     for _ in $(seq 60); do
-        curl -sk -o /dev/null "https://localhost:${DEV_ADMIN_PORT:-8443}/" && break
+        curl -sk -o /dev/null "https://localhost:8443/" && break
         sleep 2
     done
     if [ "$(./dir.sh ls --json 2>/dev/null | jq 'length')" = 0 ]; then

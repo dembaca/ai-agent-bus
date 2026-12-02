@@ -4,6 +4,9 @@
 # run the smoke test's rows itself instead of waiting for a lab deploy. Every port is
 # published on 127.0.0.1 only.
 #
+# Each service mounts only the files of secrets/ it reads; the local operator's key
+# (ops-user.seed, no limits) stays on the host for seed.sh's nats CLI.
+#
 # Nothing in this directory holds a secret: `./seed.sh` writes `secrets/` (0600, the
 # Keycloak realm with this stack's own test passwords too), `nats/nats.conf` rendered
 # from services/auth/nats-server.example.conf, and `.env` with the generated
@@ -47,7 +50,8 @@ services:
     environment:
       MM_SQLSETTINGS_DRIVERNAME: postgres
       MM_SQLSETTINGS_DATASOURCE: "postgres://mmuser:${DEV_MM_DB_PASSWORD}@mm-db:5432/mattermost?sslmode=disable&connect_timeout=10"
-      MM_SERVICESETTINGS_SITEURL: "${CB_MM_CHAT_URL:-http://localhost:8065}"
+      # Fixed: never a value from the caller's shell, which may hold a real chat address.
+      MM_SERVICESETTINGS_SITEURL: "http://localhost:8065"
       # mmctl inside the container, and the seeding's admin token (README).
       MM_SERVICESETTINGS_ENABLELOCALMODE: "true"
       # The bus registers bots and posts as them: both switches are needed.
@@ -98,7 +102,8 @@ services:
       # Rendered by ./seed.sh from services/auth/nats-server.example.conf: the
       # static public keys and the certificate paths are filled in there.
       - ./nats/nats.conf:/etc/nats/nats.conf:ro
-      - ./secrets:/run/secrets:ro
+      - ./secrets/server.pem:/run/secrets/server.pem:ro
+      - ./secrets/server-key.pem:/run/secrets/server-key.pem:ro
       - nats-js:/data
     ports:
       - "127.0.0.1:4222:4222"
@@ -172,7 +177,14 @@ services:
       CB_AUTH_ADMIN_TLS_KEY_FILE: /run/secrets/server-key.pem
       CB_AUTH_DIRECTORY_ADMIN_GROUP: approvers
     volumes:
-      - ./secrets:/run/secrets:ro
+      - ./secrets/ca.pem:/run/secrets/ca.pem:ro
+      - ./secrets/callout-user.seed:/run/secrets/callout-user.seed:ro
+      - ./secrets/issuer.seed:/run/secrets/issuer.seed:ro
+      - ./secrets/xkey.seed:/run/secrets/xkey.seed:ro
+      - ./secrets/js-user.seed:/run/secrets/js-user.seed:ro
+      - ./secrets/mm-admin.token:/run/secrets/mm-admin.token:ro
+      - ./secrets/server.pem:/run/secrets/server.pem:ro
+      - ./secrets/server-key.pem:/run/secrets/server-key.pem:ro
 
   bridge:
     build:
@@ -206,7 +218,11 @@ services:
       # CB_BRIDGE_COMMANDS_ALLOW_HTTP: "true"
       CB_BRIDGE_SIGNING_KEY_FILE: /run/secrets/bridge-signing.key
     volumes:
-      - ./secrets:/run/secrets:ro
+      - ./secrets/ca.pem:/run/secrets/ca.pem:ro
+      - ./secrets/bridge-user.seed:/run/secrets/bridge-user.seed:ro
+      - ./secrets/bridge-mm.token:/run/secrets/bridge-mm.token:ro
+      - ./secrets/mm-admin.token:/run/secrets/mm-admin.token:ro
+      - ./secrets/bridge-signing.key:/run/secrets/bridge-signing.key:ro
     ports:
       - "127.0.0.1:8095:8095"
       - "127.0.0.1:8096:8096"
@@ -238,7 +254,7 @@ services:
       # The unattended metrics page (CB_CONSOLE_METRICS_*) needs a scrape token
       # beside the nkey seed: off until a row needs it (README).
     volumes:
-      - ./secrets:/run/secrets:ro
+      - ./secrets/ca.pem:/run/secrets/ca.pem:ro
 
 volumes:
   mm-db:
