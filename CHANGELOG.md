@@ -9,13 +9,13 @@ before 0.5.0 are described in the git history.
 
 - **The login service makes a person's goals consumer: the Progress page has goals to show (#326, RT-6.43
   step 3, RT-6.46 step 4).** A console login now gets `<name>_<login>_goals` on `GOALS`, from 90 days
-  back (for the trend and the pace), filtered to the channels its presence consumer reads and nothing
+  back (for the trend and the pace), filtered to the person's memberships and the public channels and nothing
   wider, delivered on `deliver.person.<login>.goals`. The credential reads that subject only when this
   login made or checked the consumer (the GOALS rights lost, the goal records off or a person with no
   channel: denied, as for an agent); a channel the person left is gone at the next login; no person
-  publishes on the stream. The channels are the ones the person's presence consumer reads: the public
-  channels (the directory's own `public` flag, never an agent's word), the person's memberships and the
-  channels of agents that are theirs or trust them directly. A console of 0.107.0 against this login service simply gets one more consumer it never subscribes
+  publishes on the stream. The channels are the person's memberships and the public channels (the
+  directory's own `public` flag, never an agent's word), the owner's rule on #326; not those of agents
+  that merely trust the person, which the presence consumer still shows. A console of 0.107.0 against this login service simply gets one more consumer it never subscribes
   to.
 
 - **The bridge warns when its post map nears its limit (#476 follow-up).** The bucket `BUS_BRIDGE` has

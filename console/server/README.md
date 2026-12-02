@@ -164,8 +164,7 @@ and the subject prefix `goals` are fixed for now; a record holds 1 to 16 goals, 
 session keeps at most 500 homes (`HOMES_MAX`), dropping a 501st home's records
 silently (no setting like
 `CB_CONSOLE_STATS_STREAM` yet). The login service makes the login's goals consumer
-(`<name>_<login>_goals`, from 90 days back, for the channels the person's presence consumer
-reads); with the goal records off, or a home in view that keeps none, the answer is empty and
+(`<name>_<login>_goals`, from 90 days back, for the person's memberships and the public channels); with the goal records off, or a home in view that keeps none, the answer is empty and
 `reading.reason` says why. An unknown `by` or
 `scope` is a 400.
 

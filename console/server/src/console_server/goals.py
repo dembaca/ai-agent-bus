@@ -494,5 +494,5 @@ def _why_empty(reading: str, records: int, refused: int) -> str | None:
         return f"{refused} goal records arrived and all were refused: not within the rules of the record"
     if records == 0:
         return ("no goal record of a home in view has arrived: the login service has the goal"
-                " records off, or no home in view keeps one")
+                " records off, this person sees no channel, or no home in view keeps one")
     return None
