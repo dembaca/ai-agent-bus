@@ -216,6 +216,15 @@ type NotInChannel struct{ Channel string }
 
 func (e *NotInChannel) Error() string { return "the agent's bot is not in " + e.Channel }
 
+// NotThisChannelCode is the code this refusal's answer carries: the MCP server
+// matches it, never the words, to try the next channel (RT-6.42 step 11). It
+// lives here because history imports agentbots; history.NotThisChannel names
+// it for the piece's own answers.
+const NotThisChannelCode = "not_this_channel"
+
+// Code names the refusal's case for the answer (requests.Coder).
+func (e *NotInChannel) Code() string { return NotThisChannelCode }
+
 // Bot returns a poster for name's own bot, joined to home, or nil: the
 // caller then posts with the bridge bot (RT-6.44).
 func (b *Bots) Bot(ctx context.Context, name, home string) mirror.Sink {
