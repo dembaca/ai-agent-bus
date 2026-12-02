@@ -165,14 +165,16 @@ _KEY_BLOCK = re.compile(r"-----BEGIN (?:[A-Z0-9 ]*PRIVATE KEY|PGP PRIVATE KEY BL
 _NKEY_SEED = re.compile(r"^SU[A-Za-z0-9]{54}")
 # Credentials a word need not name: a JWT, an AWS key id, a GitHub token,
 # a Slack token, a bearer, an `sk-` key, a `.netrc` line.
-_JWT = re.compile(r"ey[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
+# The JWT with a left boundary (the crown's delta read, 1): without it the
+# pattern restarts at every `ey` and 10 MiB of 4 KiB lines costs a minute.
+_JWT = re.compile(r"(?<![A-Za-z0-9_-])ey[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
 _AWS_KEY = re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}")
 _GH_TOKEN = re.compile(r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,}")
 _SLACK = re.compile(r"xox[abprs]-[A-Za-z0-9-]{10,}"
                       r"|(?<![A-Za-z0-9])sk-[A-Za-z0-9][A-Za-z0-9-]{19,}")
 _BEARER = re.compile(r"(?i)bearer\s+[A-Za-z0-9._~+/-]{16,}")
-_NETRC = re.compile(r"(?i)^(?:password|login)\s+\S"
-                     r"|(?:machine|account|macdef)\s+\S+.*(?:password|login)\s+\S")
+_NETRC = re.compile(r"(?i)^\s*(?:password|login|default)\s+\S"
+                     r"|(?:machine|account|macdef|default)\s+\S+.*(?:password|login)\s+\S")
 # The word half of the server's own detector (`_SECRETISH`), tuned to
 # `key=value` shapes for a file's content (#508's third read, 3): prose
 # that merely names a concept ("the design of the page") passes; a line
@@ -182,10 +184,12 @@ _ASSIGNED = re.compile(r"(?i)(?:token|secret|secret_key|refresh_token|password|p
                       r"private_key|client_secret|mm_auth|enrollment)\s*[:=]\s*[\x21-\x7e]"
                       r"|\"(?:password|secret|token|refresh_token|credential|api_key|"
                       r"client_secret|access_key|secret_key)\"\s*:\s*\"")
-# A userinfo URL (the server's detector has the same; a password in a URL),
-# anchored on the scheme so a long line costs one pass (2); the scheme in any
-# case, for an upper-case HTTPS://user:pw@ passes as little as a lower-case one.
-_USERINFO = re.compile(r"(?i)[a-z][a-z0-9+.-]*://[^\s/@]+@")
+# A userinfo URL (a password in a URL), anchored on `://` alone with a
+# bounded run: the crown's delta read measured the case-insensitive scheme
+# match restarting at every character — 85 s for 10 MiB of plain lines —
+# where this form is one pass, and `://` catches the upper-case
+# HTTPS://user:pw@ exactly as the lower-case one (1).
+_USERINFO = re.compile(r"://[^\s/@]{1,256}@")
 # Each line is scanned at this many bytes: a longer line is refused as
 # unscannable rather than passed or ground the scan to a halt (2).
 _SCAN_LINE_MAX = 4096
@@ -207,16 +211,24 @@ def _looks_secret(data: bytes) -> int | None:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         return None
+    if text.startswith("\ufeff"):
+        text = text[1:]  # a BOM is an editor's mark, never a credential's shield
     for no, line in enumerate(text.splitlines(), start=1):
         if len(line.encode("utf-8", "ignore")) > _SCAN_LINE_MAX:
             return no  # too long to scan: refused, never passed
-        if (_ASSIGNED.search(line) or _KEY_BLOCK.search(line) or _JWT.search(line)
+        if _secret_in_line(line):
+            return no
+    return None
+
+
+def _secret_in_line(line: str) -> bool:
+    """Whether one scanned line holds what looks like a credential (the
+    pattern half of _looks_secret, split for the ratchet's gate)."""
+    return bool(_ASSIGNED.search(line) or _KEY_BLOCK.search(line) or _JWT.search(line)
                 or _AWS_KEY.search(line) or _GH_TOKEN.search(line)
                 or _SLACK.search(line) or _BEARER.search(line)
                 or _NETRC.match(line) or _NKEY_SEED.match(line)
-                or _USERINFO.search(line)):
-            return no
-    return None
+                or _USERINFO.search(line))
 
 
 def _denied_identities(d: Path, depth: int = 0) -> "Iterator[os.stat_result]":

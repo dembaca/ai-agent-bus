@@ -2623,7 +2623,7 @@ file name in it** — never a path — opened `O_NONBLOCK|O_NOFOLLOW` relative
 to the held descriptor, a regular file with no other names in the file
 system (`st_nlink == 1`, a hurdle, not a guarantee) and at most 10 MiB.
 While the outbox holds more than 10 files or 50 MiB, nothing is attached
-from it. The file is removed after the upload and after every refusal
+from it. The file is removed after the read and after every refusal
 (an invalid name never), and the stale siblings of the session are emptied
 at the next start — plain files of this uid only, anything else stays. No
 sweep touches it: a host-side script deleting inside a tree the agent can
@@ -2646,13 +2646,14 @@ transcript shows what left the machine.
 **Decision:**
 
 1. **The server reads a file the agent names only from a fresh per-session
-   outbox in the workspace.** The bytes come from inside the sandbox:
+   outbox in the workspace.** The bytes come from the agent's own reach:
    `mm-agent-post.sh --file PATH` reads the file with the agent's own
-   rights (curl, in the sandbox, where corral's rules apply) and sends it
-   as the body of `POST /v1/files` to the hook API (RT-6.17, the
-   session's key); the `attach` tool's `path` argument takes a plain file
-   name in the outbox (the amendment above). The same holds without
-   corral: no second mode.
+   rights (curl, under corral's rules where it runs) and sends it as the
+   body of `POST /v1/files` to the hook API (RT-6.17, the session's key);
+   the `attach` tool's `path` argument takes a plain file name in the
+   outbox (the amendment above). The reach is the same in both cases —
+   the shell's and the server's — for the server reads only what the
+   shell put there: no second mode.
 2. **Small text files without a shell:** the `attach(name, text)` tool
    carries the text in its argument, at most 100 KB. Base64 in a tool
    argument would be safe too, but costs about one token per three bytes (a

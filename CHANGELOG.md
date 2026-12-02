@@ -118,7 +118,7 @@ Needs: bridge user publish right on the goals subject.
   is refused by line number (the server's own keyword list tuned to assignments, plus JSON
   keys, key blocks, bare JWTs, AWS/GitHub/Slack tokens, `.netrc`; a line too long to scan is
   refused, not passed; a binary is judged by its magic bytes only). The file is removed after
-  the upload and after every refusal: nothing lingers. No refusal names a way around a rule;
+  the read and after every refusal: nothing lingers. No refusal names a way around a rule;
   the tool's answer carries the outbox and the size of what was attached. The four security
   reads of the first approach (a confined agent-named path) found a new layer each and it was
   dropped: the outbox is the owner's decision (the ask of n1:ai-agent-bus-dev:6684).

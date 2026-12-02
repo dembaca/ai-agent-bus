@@ -764,7 +764,7 @@ async def test_a_live_sibling_of_the_same_session_is_left_alone(tmp_path, monkey
     monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
     from mattermost_ai_agent_bus import outbox
 
-    live = tmp_path / ".mm-outbox" / _sibling_of("kohry2", "live00aa")
+    live = tmp_path / ".mm-outbox" / _sibling_of("kohry2", "11ee00aa")
     live.mkdir(parents=True)
     ign = os.open(str(live / ".gitignore"), os.O_WRONLY | os.O_CREAT, 0o600)
     os.write(ign, outbox._MARKER + outbox._IGNORE)
@@ -893,3 +893,87 @@ async def test_the_slack_key_needs_its_boundary_and_prose_passes(tmp_path, monke
         (box.path / f"k{i}.txt").write_text(content)
         with pytest.raises(attach.NotAllowed):
             await attach.read_file("kohry2", f"k{i}.txt")
+
+
+async def test_the_scan_is_linear_on_ten_mebibytes_of_lines(tmp_path, monkeypatch):
+    """The crown's delta read, 1: the case-insensitive scheme match was
+    quadratic — 85 s for 10 MiB of 4 KiB plain lines; anchored on `://` with
+    a bounded run, and the JWT with a left boundary, the same text costs
+    a second."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    import time as _time
+
+    line = "a" * 4000 + "\n"  # just under the 4 KiB scan bound
+    (box.path / "big.txt").write_text(line * 2500)  # 10 MiB of plain lines
+    t0 = _time.monotonic()
+    name, data, _ = await attach.read_file("kohry2", "big.txt")
+    took = _time.monotonic() - t0
+    assert len(data) == len(line) * 2500
+    assert took < 15, f"the scan took {took:.1f}s for 10 MiB of plain lines"
+
+
+async def test_the_sweep_pins_each_guard(tmp_path, monkeypatch):
+    """The crown's delta read, 4: the sweep's uid check, the exact sibling
+    form and the server's own lock each survive a mutation — one test
+    each."""
+    import fcntl as _fcntl
+
+    monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
+    from mattermost_ai_agent_bus import outbox
+
+    key = __import__("hashlib").sha256(b"kohry2").hexdigest()[:12]
+    # the exact form: anything else stays, however old — the sweep takes
+    # only <key>.<8 hex>
+    for bad in (f"{key}aaaa1111x", f"{key}aaaa1111.extra", f"{key}xaaaa111", "other.1111aaaa"):
+        d = tmp_path / ".mm-outbox" / bad
+        d.mkdir(parents=True)
+        (d / "keep.txt").write_text("keep")
+        os.utime(d, (0, 0))
+    outbox._held = None
+    box = outbox.hold("kohry2")
+    for bad in (f"{key}aaaa1111x", f"{key}aaaa1111.extra", f"{key}xaaaa111", "other.1111aaaa"):
+        assert (tmp_path / ".mm-outbox" / bad / "keep.txt").exists(), bad
+    # the server's own lock: the held box's marker is flocked by this server
+    ign = os.open(str(box.path / ".gitignore"), os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        _fcntl.flock(ign, _fcntl.LOCK_EX | _fcntl.LOCK_NB)
+        raise AssertionError("the held box's marker is not flocked")
+    except OSError:
+        pass
+    finally:
+        os.close(ign)
+    # the uid guard (mutation: the st_uid check dropped would sweep every
+    # sibling): from the eyes of another uid nothing of ours is swept
+    honest = tmp_path / ".mm-outbox" / _sibling_of("kohry2", "2222bbbb")
+    honest.mkdir()
+    (honest / "keep.txt").write_text("keep")
+    os.utime(honest, (0, 0))
+    monkeypatch.setattr(os, "geteuid", lambda: -1)
+    rootfd = os.open(tmp_path / ".mm-outbox", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        outbox._stale(rootfd, key, box.path.name)
+    finally:
+        os.close(rootfd)
+    assert (honest / "keep.txt").exists()  # another uid's: not ours to empty
+
+
+async def test_the_early_stop_counts_only_to_the_limit(tmp_path, monkeypatch):
+    """The crown's delta read, 4: the bounds walk stops at FILES_MAX + 1
+    files — a mutation back to the full walk returns the whole count."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    for i in range(20):
+        (box.path / f"f{i}.txt").write_text("x")
+    fd = os.open(box.path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        files, _ = outbox.bounds(fd)
+        assert files == outbox.FILES_MAX + 1  # stopped, not the whole 20
+    finally:
+        os.close(fd)
+
+
+async def test_a_lone_surrogate_in_the_name_is_refused(tmp_path, monkeypatch):
+    """The delta read's lows: a lone surrogate reaches no kernel call as a
+    raw error — it is no plain name."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    with pytest.raises(attach.NotAllowed, match="no plain file name"):
+        await attach.read_file("kohry2", "bad\udc80name")

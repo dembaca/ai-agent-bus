@@ -2484,6 +2484,9 @@ async def attach_text(name: str = "", text: str = "", path: str = "", channel: s
     if path:
         try:
             session = await identity.self_name(client)
+        except identity.NoName as exc:
+            return _refused("attach", f"{exc}; no outbox without a session name")
+        try:
             base, data, box = await attach.read_file(session, path)
         except attach.NotAllowed as exc:
             return _refused("attach", str(exc))
@@ -2492,8 +2495,8 @@ async def attach_text(name: str = "", text: str = "", path: str = "", channel: s
     else:
         data = text.encode("utf-8", errors="replace")
         if len(data) > attach.TEXT_MAX:
-            return _refused("attach", f"text over {attach.TEXT_MAX // 1024} KB: write a file "
-                                      "and use its path")
+            return _refused("attach", f"text over {attach.TEXT_MAX // 1024} KB: copy the file "
+                                      "into the outbox (bus_info names it) and use path")
     if channel.strip() and to.strip():
         return _refused("attach", "channel or to, one of them")
     cid, bad = await _channel_arg(client, channel)

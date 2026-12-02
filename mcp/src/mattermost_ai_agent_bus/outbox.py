@@ -90,8 +90,13 @@ def name_ok(name: str) -> bool:
     """A plain file name of the outbox: not empty, no separator, no parent,
     and no dot-name — the marker ignore file is the server's, and a name
     that must not be unlinked is refused before anything opens."""
-    return (bool(name) and "/" not in name and name not in (".", "..")
-            and not name.startswith(".") and "\x00" not in name)
+    if not name or "/" in name or name in (".", "..") or name.startswith(".") or "\x00" in name:
+        return False
+    try:
+        name.encode("utf-8")  # a lone surrogate is no plain name (L: raw errors)
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _marker_fd(rootfd: int, key: str) -> tuple[int, str, int] | None:
@@ -202,7 +207,7 @@ def _live_elsewhere(fd: int) -> bool:
     try:
         ign = os.open(".gitignore", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
     except OSError:
-        return False  # no marker: no server holds it
+        return False  # no marker (never made one, or replaced): not ours, swept
     try:
         fcntl.flock(ign, fcntl.LOCK_EX | fcntl.LOCK_NB)
         fcntl.flock(ign, fcntl.LOCK_UN)
@@ -320,19 +325,20 @@ def bounds(fd: int) -> tuple[int, int]:
     FILES_MAX + 1 files: a huge outbox costs no full listing (L4)."""
     files, total = 0, 0
     try:
-        entries = os.listdir(fd)
+        it = os.scandir(fd)
     except OSError:
         return FILES_MAX + 1, BYTES_MAX + 1  # unreadable: the bound refuses
-    for entry in entries:
-        if entry == ".gitignore":
-            continue
-        files += 1
-        if files > FILES_MAX:
-            return files, total  # already over: the reason is the count
-        try:
-            total += os.stat(entry, dir_fd=fd, follow_symlinks=False).st_size
-        except OSError:
-            pass  # unreadable still counts as a file
+    with it:
+        for entry in it:
+            if entry.name == ".gitignore":
+                continue
+            files += 1
+            if files > FILES_MAX:
+                return files, total  # already over: the reason is the count
+            try:
+                total += entry.stat(follow_symlinks=False).st_size
+            except OSError:
+                pass  # unreadable still counts as a file
     return files, max(total, 0)
 
 
