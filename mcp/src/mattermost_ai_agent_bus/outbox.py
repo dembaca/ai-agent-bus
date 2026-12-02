@@ -1,0 +1,325 @@
+"""The server's outbox: the one directory an attached file may come from.
+
+`attach(path=…)` reads no path the agent names (#474, ADR-012's outbox, the
+owner's decision of 2026-12-02): the agent's own shell copies the file into
+a directory this server makes for the session, and the tool takes a plain
+file name in it. The server reads only what the agent's own shell put
+there, so every limit that binds the agent — the harness's permission
+rules, corral, an ignore file — binds the attachment without the server
+re-implementing any of them. Without corral the reach is that of the
+agent's shell, the same as `mm-agent-post.sh --file` today, and the
+credential scan (`attach`) is the only guard on content; nothing may
+promise more.
+
+The directory is never adopted (the plan read, #508 review): a fresh
+`<workspace>/.mm-outbox/<session>.<random>/` per server start, made with
+`mkdirat` relative to a workspace descriptor, opened
+`O_DIRECTORY|O_NOFOLLOW` and proven a directory of this uid and empty
+before anything is read from it, with a `.gitignore` holding `*` so no
+copied file is picked up by a `git add -A` (kept out of it, not
+uncommittable: a `git clean -fdx` removes the directory, and the next
+read makes a fresh one). Stale siblings of the same session are emptied
+at the next start — plain files of this uid only, anything else stays. A
+directory that exists and is not the server's is refused, never adopted.
+"""
+
+from __future__ import annotations
+
+import errno
+import os
+import secrets
+import stat as stat_mod
+import threading
+from pathlib import Path
+
+from . import session_file
+
+# The most one file may hold, as attach.FILE_MAX: the read bound and the
+# upload bound are the same, or a file would read and then not go out.
+FILE_MAX = 10 * 1024 * 1024
+# The outbox sits under the workspace, its name fixed so the agent's shell
+# can be told where to copy (#474).
+DIR_NAME = ".mm-outbox"
+# The marker the server writes into every outbox it makes: the first line
+# of the ignore file. A directory without it is not adopted.
+_MARKER = b"# mm-agent-bus outbox: server-owned, do not edit\n"
+# What the ignore file holds besides the marker: everything, so no copied
+# file is picked up by a git add -A (RT-6.33 step 1).
+_IGNORE = b"*\n"
+# The outbox's bounds, a refusal rule (the plan read): while it holds
+# more than this many files (the marker not counted) or this many bytes,
+# nothing is attached from it.
+FILES_MAX = 10
+BYTES_MAX = 50 * 1024 * 1024
+
+_held: "Outbox | None" = None
+_make_lock = threading.Lock()
+
+
+class NotAllowed(ValueError):
+    """The outbox cannot be used; the text says why, for the agent."""
+
+
+class Outbox:
+    """The server's held outbox directory: its descriptor and its path, the
+    path what the agent's shell is told to copy into."""
+
+    def __init__(self, fd: int, path: Path) -> None:
+        self.fd = fd
+        self.path = path
+
+
+def _clean_key(session: str) -> str:
+    """A session's name as a directory part of the outbox: lower-case, the
+    name's own characters kept where they fit a plain name, else '-'; the
+    random part of the directory does the real separating."""
+    key = "".join(ch if ch in "abcdefghijklmnopqrstuvwxyz0123456789._-" else "-"
+                  for ch in session.lower()).strip("-")
+    return key[:48] or "session"
+
+
+def name_ok(name: str) -> bool:
+    """A plain file name of the outbox: not empty, no separator, no parent,
+    and no dot-name — the marker ignore file is the server's, and a name
+    that must not be unlinked is refused before anything opens."""
+    return bool(name) and "/" not in name and name not in (".", "..") and not name.startswith(".")
+
+
+def _marker_fd(rootfd: int, key: str) -> tuple[int, str] | None:
+    """A fresh `<session>.<random>` directory below `rootfd`, proven a
+    directory of this uid and **empty**, with the marker ignore file written
+    into it alone — the never-adopt rule: only a directory this just made
+    and holds is read. None when the workspace refuses."""
+    for _ in range(8):  # a taken name costs a new random part, nothing else
+        name = f"{key}.{secrets.token_hex(4)}"
+        try:
+            os.mkdir(name, 0o700, dir_fd=rootfd)
+        except OSError as exc:
+            if exc.errno != errno.EEXIST:
+                return None
+            continue
+        fd = _open_dir(rootfd, name)
+        if fd is None:
+            continue
+        if not _plain_empty(fd):
+            os.close(fd)
+            continue
+        try:
+            ign = os.open(".gitignore", os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                          | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=fd)
+        except OSError:
+            os.close(fd)
+            continue
+        try:
+            os.write(ign, _MARKER + _IGNORE)
+        except OSError:
+            os.close(fd)
+            continue
+        finally:
+            os.close(ign)
+        return fd, name
+    return None
+
+
+def _open_dir(dirfd: int, name: str) -> int | None:
+    """`name` below `dirfd` opened as a directory without following a
+    symlink (ELOOP on one), None when it refuses."""
+    try:
+        return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                       dir_fd=dirfd)
+    except OSError:
+        return None
+
+
+def _plain_empty(fd: int) -> bool:
+    """The opened directory is this uid's and holds nothing (never adopt)."""
+    try:
+        st = os.fstat(fd)
+        return stat_mod.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid() and not os.listdir(fd)
+    except OSError:
+        return False
+
+
+def _stale(rootfd: int, key: str, mine: str) -> None:
+    """Empty the stale siblings of this session at the start (the plan
+    read): a directory that opens without following and belongs to this uid
+    loses its plain files and is removed; anything else — a symlink,
+    another owner's — stays, and so does what cannot be emptied: it costs
+    space, never reach."""
+    try:
+        names = os.listdir(rootfd)
+    except OSError:
+        return
+    for name in names:
+        if name == mine or not name.startswith(f"{key}."):
+            continue
+        fd = _open_dir(rootfd, name)
+        if fd is None:
+            continue
+        try:
+            if os.fstat(fd).st_uid != os.geteuid():
+                continue
+            _plain_sweep(fd)
+            try:
+                os.rmdir(name, dir_fd=rootfd)
+            except OSError:
+                pass  # not empty after all (raced, or held): stays
+        finally:
+            os.close(fd)
+
+
+def _plain_sweep(fd: int) -> None:
+    """Unlink the plain files below the opened descriptor, directories and
+    what refuses left in place."""
+    try:
+        entries = os.listdir(fd)
+    except OSError:
+        return
+    for entry in entries:
+        try:
+            if stat_mod.S_ISDIR(os.stat(entry, dir_fd=fd, follow_symlinks=False).st_mode):
+                continue
+        except OSError:
+            continue
+        try:
+            os.unlink(entry, dir_fd=fd)
+        except OSError:
+            pass
+
+
+def hold(session: str) -> Outbox:
+    """This server's outbox for `session`, made on the first use (the plan
+    read): a fresh one per server start, kept for the process's life, made
+    anew when its directory was removed meanwhile (`git clean -fdx`).
+    Raises NotAllowed when the workspace or the outbox cannot be made or
+    opened — `path` is then off for this server; a session never fails over
+    it."""
+    global _held
+    with _make_lock:
+        if _held is not None and _held_still_there(_held):
+            return _held
+        if _held is not None:
+            try:
+                os.close(_held.fd)
+            except OSError:
+                pass
+            _held = None
+        box = _make(session)
+        _held = box  # None marks "off" only within this call; a later one retries
+        return box
+
+
+def _held_still_there(box: Outbox) -> bool:
+    """The held outbox is still a directory of the file system (a
+    `git clean -fdx` removed it when it is not): `st_nlink == 0` says so on
+    Linux, and its name gone says so everywhere. A name that now holds
+    something else leaves the held descriptor reading its own files only
+    (fail closed), never a fresh directory's."""
+    try:
+        st = os.fstat(box.fd)
+    except OSError:
+        return False
+    if not stat_mod.S_ISDIR(st.st_mode) or st.st_nlink == 0:
+        return False
+    try:
+        os.stat(box.path, follow_symlinks=False)
+    except OSError:
+        return False
+    return True
+
+
+def _make(session: str) -> Outbox:
+    ws = Path(session_file.workspace()[0]).resolve()
+    if session_file.too_broad(str(ws)):
+        raise NotAllowed("no workspace to hold the outbox in; set CB_WORKSPACE")
+    key = _clean_key(session)
+    try:
+        wsfd = os.open(ws, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError as exc:
+        raise NotAllowed(f"the workspace {ws} cannot be opened; path is off: "
+                         f"{type(exc).__name__}") from exc
+    try:
+        try:
+            os.mkdir(DIR_NAME, 0o700, dir_fd=wsfd)
+        except OSError as exc:
+            if exc.errno != errno.EEXIST:
+                raise NotAllowed(f"the outbox cannot be made below {ws}: "
+                                 f"{type(exc).__name__}") from exc
+        rootfd = _open_dir(wsfd, DIR_NAME)
+        if rootfd is None:
+            raise NotAllowed(f"{ws / DIR_NAME} is no plain directory of the workspace "
+                             "(a symlink?); path is off")
+        try:
+            made = _marker_fd(rootfd, key)
+            if made is None:
+                raise NotAllowed(f"the outbox cannot be made below {ws / DIR_NAME}; "
+                                 "path is off")
+            fd, name = made
+            _stale(rootfd, key, name)
+            return Outbox(fd, ws / DIR_NAME / name)
+        finally:
+            os.close(rootfd)
+    finally:
+        os.close(wsfd)
+
+
+def bounds(fd: int) -> tuple[int, int]:
+    """(files, bytes) the outbox holds, the marker not counted — the refusal
+    rule is the caller's: while it holds more than FILES_MAX files or
+    BYTES_MAX bytes, nothing is attached from it."""
+    files, total = 0, 0
+    try:
+        entries = os.listdir(fd)
+    except OSError:
+        return FILES_MAX + 1, BYTES_MAX + 1  # unreadable: the bound refuses
+    for entry in entries:
+        if entry == ".gitignore":
+            continue
+        files += 1
+        try:
+            total += os.stat(entry, dir_fd=fd, follow_symlinks=False).st_size
+        except OSError:
+            pass  # unreadable still counts as a file
+    return files, max(total, 0)
+
+
+def open_file(box: Outbox, name: str) -> int:
+    """The outbox's `name` opened for reading (the plan read): a plain name
+    only, `O_NONBLOCK|O_NOFOLLOW` relative to the held descriptor, a regular
+    file within FILE_MAX. The `st_nlink == 1` hurdle is the caller's, after
+    its identity backstop. NotAllowed when any of it fails; the descriptor
+    is the caller's to close."""
+    if not name_ok(name):
+        raise NotAllowed(f"{name[:40]!r} is no plain file name in the outbox "
+                         f"{box.path}: copy the file there, name only")
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC,
+                     dir_fd=box.fd)
+    except OSError as exc:
+        raise NotAllowed(f"{name[:40]!r} is not in the outbox {box.path} "
+                         f"(copy it there first): {type(exc).__name__}") from exc
+    try:
+        st = os.fstat(fd)
+        if not stat_mod.S_ISREG(st.st_mode):
+            raise NotAllowed(f"{name[:40]!r} is no regular file")
+        if st.st_size > FILE_MAX:
+            raise NotAllowed(f"the file is over {FILE_MAX // 2**20} MB")
+        return fd
+    except NotAllowed:
+        os.close(fd)
+        raise
+    except OSError:
+        os.close(fd)
+        raise NotAllowed(f"{name[:40]!r} could not be opened") from None
+
+
+def remove(box: Outbox, name: str) -> None:
+    """The outbox's `name` gone after the upload or the refusal (the plan
+    read): nothing lingers. An invalid name is never unlinked; a missing
+    one is already gone."""
+    if not name_ok(name):
+        return
+    try:
+        os.unlink(name, dir_fd=box.fd)
+    except OSError:
+        pass

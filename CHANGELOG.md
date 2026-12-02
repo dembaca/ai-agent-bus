@@ -21,12 +21,6 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
-- **The console's short agent names come from a setting, not from one lab's bot names (#467).** The
-  agent list stripped three fixed prefixes, one lab's registrar names. It now strips the prefixes in
-  `CB_CONSOLE_NAME_PREFIXES` (comma-separated, the longest first); unset, names are shown whole. An
-  installation that wants the short names sets its own bot prefixes there; the lab's console shows
-  whole names until it does.
-
 - **The sweep removes every per-bot state file of a gone bot (#327).** `bin/mm-agent-sweep.sh` knew only
   some of the kinds the MCP server keeps per bot id, so a gone bot's `threads-`, `unanswered-`,
   `remind-`, `read-`, `stall-`, `notice-`, `theft-`, `askmode-` and `channel-` files and its `asks-`,
@@ -104,6 +98,29 @@ Needs: bridge user publish right on the goals subject.
 
 ### Added
 
+- **Binary attachments by a plain name from the server's outbox (#474, RT-6.33, ADR-012
+  amended by the owner on 2026-12-02).** The `attach` tool takes exactly one of `text` (as
+  before, at most 100 KB) or `path`: a **plain file name in this session's outbox**, never a
+  path — `<workspace>/.mm-outbox/<session>.<random>/`, a fresh directory the server makes
+  itself at the first use (mode 0700, never adopted: opened `O_DIRECTORY|O_NOFOLLOW` and
+  proven a directory of this uid and empty, with a `.gitignore` holding `*` so no copied file
+  is picked up by a `git add -A`; the stale siblings of the session are emptied at the next
+  start). The agent's own shell copies the file there, and the server reads only what the
+  shell put there: every limit that binds the agent — the harness's permission rules, corral,
+  an ignore file — binds the attachment; without corral the reach is that of the agent's
+  shell, the same as `mm-agent-post.sh --file` today. The open is `O_NONBLOCK|O_NOFOLLOW`
+  relative to the held descriptor, fstat decides before a byte is read (a regular file within
+  10 MiB, `st_nlink == 1`, the link hurdle), the deny list — the state directory, the login
+  store, the key store's overflow — is a best-effort identity check before it (a hardlink of
+  the server's own state is named as such), while the outbox holds more than 10 files or
+  50 MiB nothing is attached from it, and a text file that holds what looks like a credential
+  is refused by line number (the server's own keyword list tuned to assignments, plus JSON
+  keys, key blocks, bare JWTs, AWS/GitHub/Slack tokens, `.netrc`; a line too long to scan is
+  refused, not passed; a binary is judged by its magic bytes only). The file is removed after
+  the upload and after every refusal: nothing lingers. No refusal names a way around a rule;
+  the tool's answer carries the outbox and the size of what was attached. The four security
+  reads of the first approach (a confined agent-named path) found a new layer each and it was
+  dropped: the outbox is the owner's decision (the ask of n1:ai-agent-bus-dev:6684).
 - **The login service makes a person's goals consumer: the Progress page has goals to show (#326, RT-6.43
   step 3, RT-6.46 step 4).** A console login now gets `<name>_<login>_goals` on `GOALS`, from 90 days
   back (for the trend and the pace), filtered to the person's memberships and the public channels and nothing
