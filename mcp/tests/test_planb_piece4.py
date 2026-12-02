@@ -987,3 +987,19 @@ async def test_the_same_owners_circle_of_that_time_decides_not_todays(
     else:
         assert await owners.foreign(port, {NAME_A}, at=at) == {}  # type: ignore[arg-type]
         assert NAME_A in await owners.foreign(port, {NAME_A})  # type: ignore[arg-type]  # foreign today
+
+
+async def test_a_live_event_sharing_a_replayed_posts_id_is_judged_live(
+        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ntag3bx2's info on #448, guarded at fcae45's word: the read-back judgement belongs to an
+    event marked `replayed` alone. A live event with the same post id (an edit, should a port
+    ever deliver one beside the replay) is judged by the live rule, not by the old record."""
+    port, fake, now = await _history_world(monkeypatch)
+    del fake.attestations[NAME_A]  # live: foreign; the replayed post's time: a peer's
+    monkeypatch.setattr(server, "_get_client", lambda: port)
+    post = _post("s", NAME_A, now - 1300)
+    back = ClassifiedEvent(kind="watched_channel", post=post, replayed=True)
+    edit = ClassifiedEvent(kind="watched_channel", post=post)
+    items = await server._event_items([back, edit], raw=True)
+    assert not items[0].get("foreign") and items[0]["from_agent"]
+    assert items[1].get("foreign") is True

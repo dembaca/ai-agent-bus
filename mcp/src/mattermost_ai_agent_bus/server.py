@@ -894,7 +894,7 @@ async def _foreign_by_event(client: ChatPort, events: Sequence[Any],
         return lambda _e: {}
     live = await owners.foreign(client, agents)
     then = await _replayed_foreign(client, events, agents)
-    return lambda e: then.get(e.post.id, live)
+    return lambda e: then.get(e.post.id, live) if getattr(e, "replayed", False) else live
 
 
 async def _replayed_foreign(client: ChatPort, events: Sequence[Any],
