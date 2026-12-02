@@ -7,6 +7,17 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **Agent DMs for a session without a Mattermost bot.** A session that holds no bot reaches
+  another agent by direct message again: over NATS wherever the recipient reads its DM lane
+  (`"dm_lane"` in its presence, whatever its home's switch says, so a DM written while it is
+  away is replayed once and a DM to an offline agent is kept), else through the bridge, which
+  posts into the DM with the sender's own bot and carries the answer back
+  (`<bus>.relay.dm.<agent>.<user id>`). `post_message(to=…)` answers `over` with `nats`,
+  `relay` or `mattermost`, and a NATS DM to an agent that is offline says
+  `recipient offline: read when it returns` (RT-6.36 step 7, RT-6.47, #460). A relayed
+  bot's owner is only the one the bridge checked against Mattermost's, never its
+  description alone, and a DM read back after a restart comes marked `replayed`.
+
 - **The login service carries the DM relay's replies to the agent (#460 part 2,
   RT-6.47).** The agent's `<agent>_dm` consumer gets a third filter,
   `<bus>.relay.dm.<agent>.*`, updated in place at the agent's next credential. The
@@ -27,6 +38,27 @@ before 0.5.0 are described in the git history.
   user to publish `<bus>.relay.dm.>` and the login service's third filter on
   `<agent>_dm` (#460 part 2). The MCP server's use of it is #460 part 3.
 
+- **A person's attached file reaches a session without a Mattermost bot** (#430, plan B
+  gate 3; RT-6.42 step 2, RT-6.23 step 2). While plan B piece 15 is on for a home and the
+  bridge's file handler is wired, the bridge's people's post on `<bus>.hu` names the
+  Mattermost ids of the files the post carries (at most 10, each a Mattermost id) instead
+  of their count. The session keeps them with the post's channel, so `get_file` takes the
+  existing file request over the bridge: the bridge reads the file with that session's own
+  bot, and the answer's author and account record stay the trust judgement
+  (`NatsPort._file_author`). With the piece off the body keeps its count, byte for byte,
+  a post with files included, so a host whose strict decoder knows only the count reads it
+  as before. Files of a DM and an id no seen post named are refused as they were, and an id
+  the bridge could not use keeps the count too. The `get` op, the bridge's `internal/files`
+  and the NATS rights are unchanged, and the history read (plan B piece 5) still carries
+  only `file_count`. Piece 15 is no part of the flip: a home holds no bot with pieces 1 to
+  13 on (`nobot.ALL_PIECES`). **Hosts first, then the piece:** switch piece 15 on in a home
+  only once every host **and the bridge** run the release that reads a list: a host before it
+  refuses the field and would drop every person's post with a file, its text included, and a
+  host or bridge before it that reads the plan B record refuses the whole record — **every
+  piece of that channel reads as off at once**, so a session without a bot loses its home and
+  the old bridge stops asks, replies, files and permission DMs until a record it understands
+  arrives. The release's `Needs:` line says hosts and bridge first.
+
 ### Changed
 
 - **The leftover names and code of the host side (#426).** The Keycloak workflow's path
@@ -40,6 +72,22 @@ before 0.5.0 are described in the git history.
   release before 0.106.0 left (`CB_BUS_HOST_PID`, `*.host.json`, `*.host.log`,
   `hosted/<session>/`), and its comment now says that, claiming no host process for a
   0.106.0 session. No behaviour changes.
+
+### Fixed
+
+- **The bridge's "not this channel" answers carry a code (#437).** The three history
+  answers that mean "not this channel" — `not a channel of that agent`, `the agent's bot
+  is not in <channel>` and `the thread is not in ~<channel>` — now come with
+  `"code": "not_this_channel"` beside their text. A session that asks each piece-5
+  channel for a post id it never read matches that code, never the words, so a reworded
+  bridge no longer makes it raise; an answer without the code raises as before, and
+  Mattermost is never read on its word (RT-6.42 step 11).
+- **A reply to a NATS root the channel has not reached yet is top-level (#437).** A root
+  the session's memory lacks now stays in its thread by `n1:<channel>:<seq>`, as a guest
+  channel's consumer starts at new posts (#430), but only while that root's
+  sequence is lower than the reply's own; a reply naming one at or above it is a top-level
+  post, never one that later sits under whatever post takes that number (RT-6.22 step 7,
+  RT-6.36 step 4).
 
 ## 0.107.0
 

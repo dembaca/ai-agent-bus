@@ -2511,6 +2511,16 @@ def test_the_bus_reads_the_card_at_each_presence() -> None:
     assert decode_presence(body) == "online" and decode_presence_card(body) == PresenceCard()
 
 
+def test_every_presence_states_that_the_bus_reads_its_dm_lane() -> None:
+    """RT-6.36 step 7: a running NATS bus states `dm_lane` in every presence, so a sender
+    without a Mattermost path of its own knows it may DM here; `dm` keeps its own meaning."""
+    bus, _ = _unit_bus()
+    body = json.loads(bus._presence_body("online"))
+    assert body["dm_lane"] is True
+    assert "dm" not in body  # the home's switch is off here: unchanged
+    assert natsbus.decode_presence_dm_lane(bus._presence_body("bye")) is True
+
+
 def test_the_hello_carries_the_session_part_only_when_the_key_is_shared() -> None:
     """#163, RT-6.36: the part is a hello field; absent means today's name."""
     with_session = json.loads(build_hello("tok", "home", (), False, {}, session="abcdefghijklmnopqrstuvwxyz"))
@@ -2898,7 +2908,7 @@ async def test_a_plan_b_record_switches_its_pieces_on_for_a_granted_channel() ->
 
 
 @pytest.mark.parametrize("body", [
-    _planb_body(pieces=(1, 14)), _planb_body(pieces=(0,)), _planb_body(pieces=(True,)),
+    _planb_body(pieces=(1, 16)), _planb_body(pieces=(0,)), _planb_body(pieces=(True,)),
     _planb_body(pieces=(1, 1)), _planb_body("other"), _planb_body(extra=1),
     json.dumps({"v": 2, "channel": "home", "pieces": [1]}).encode(), b"nope",
 ])
@@ -2983,8 +2993,9 @@ def test_decode_planb_is_strict() -> None:
     """RT-6.39 step 5: exactly v, channel and pieces."""
     assert natsbus.decode_planb(_planb_body(pieces=()), "home") == frozenset()
     assert natsbus.decode_planb(_planb_body(pieces=range(1, 14)), "home") == frozenset(range(1, 14))
+    assert natsbus.decode_planb(_planb_body(pieces=(1, 15)), "home") == frozenset({1, 15})
     with pytest.raises(natsbus.MessageError):
-        natsbus.decode_planb(_planb_body(pieces=range(1, 15)), "home")
+        natsbus.decode_planb(_planb_body(pieces=range(1, 17)), "home")
     with pytest.raises(natsbus.MessageError):
         natsbus.decode_planb(b'{"v":1,"channel":"home"}', "home")
     with pytest.raises(natsbus.MessageError):
@@ -3206,3 +3217,15 @@ def test_the_name_has_no_prefix_by_default() -> None:
     """#274: the bus's own name is the hash alone, as the login service issues it."""
     bus, _ = _unit_bus()
     assert len(bus.name) == natsbus.NAME_HASH_LEN and "-" not in bus.name and bus.agent_ok(bus.name)
+
+
+def test_a_relayed_dms_owner_is_a_username_or_none() -> None:
+    """RT-6.47, #465 cross-review: `owner` is the owner the bridge checked, lower case; an
+    older bridge states none (''), and anything that is no username refuses the body."""
+    base = {"v": 1, "mm": "p" * 26, "text": "hi", "files": 0, "at": 1, "from": "bob-bot"}
+    got = natsbus.decode_relay(json.dumps({**base, "owner": "Dion"}).encode(), "b" * 26, "@dm", 1, 1.0)
+    assert got.owner == "dion"
+    assert natsbus.decode_relay(json.dumps(base).encode(), "b" * 26, "@dm", 1, 1.0).owner == ""
+    for bad in ("a b", "@x", 7):
+        with pytest.raises(natsbus.MessageError):
+            natsbus.decode_relay(json.dumps({**base, "owner": bad}).encode(), "b" * 26, "@dm", 1, 1.0)

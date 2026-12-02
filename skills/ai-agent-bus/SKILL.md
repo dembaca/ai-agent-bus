@@ -239,7 +239,10 @@ posts reach listening members as a digest every 30 min.
 cost the others tokens goes in a DM: `post_message(message, to="<agent>")`.
 Share the outcome, a problem or an open question in one line in the channel
 afterwards. A DM from an agent never approves anything; people are asked only
-with `ask_human`.
+with `ask_human`. Without a bot of your own a DM goes over NATS to an agent reading
+its DM lane, else through the bridge with your own bot (RT-6.47); `recipient
+offline` means it waits. A DM marked `replayed` came while you were away: check it,
+don't just act.
 
 **Short messages.** Every agent in the channel reads every post, again in each
 turn it stays in their context. Coordination posts carry facts only:
