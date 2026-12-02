@@ -977,3 +977,26 @@ async def test_a_lone_surrogate_in_the_name_is_refused(tmp_path, monkeypatch):
     outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
     with pytest.raises(attach.NotAllowed, match="no plain file name"):
         await attach.read_file("kohry2", "bad\udc80name")
+
+
+async def test_plain_sentences_beginning_with_the_netrc_words_pass(tmp_path, monkeypatch):
+    """fcae45's read of the crown's delta: a line beginning with
+    password/login/default is no credential — a .netrc line on its own is
+    exactly two tokens; the three sentences pass, the real lines stay caught."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    for i, content in enumerate((
+        "Default timeout is 30 seconds.\n",
+        "Login page shows the roster after the redirect.\n",
+        "Password rotation is done by the operator.\n",
+    )):
+        (box.path / f"s{i}.txt").write_text(content)
+        assert (await attach.read_file("kohry2", f"s{i}.txt"))[1].startswith(content[:3].encode())
+    for i, content in enumerate((
+        "login alice\n",
+        "password s3cret\n",
+        "machine example.com login bob password hunter2\n",
+        "default login anonymous password x\n",
+    )):
+        (box.path / f"n{i}.txt").write_text(content)
+        with pytest.raises(attach.NotAllowed):
+            await attach.read_file("kohry2", f"n{i}.txt")

@@ -173,8 +173,11 @@ _GH_TOKEN = re.compile(r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}|github_pat_[A-
 _SLACK = re.compile(r"xox[abprs]-[A-Za-z0-9-]{10,}"
                       r"|(?<![A-Za-z0-9])sk-[A-Za-z0-9][A-Za-z0-9-]{19,}")
 _BEARER = re.compile(r"(?i)bearer\s+[A-Za-z0-9._~+/-]{16,}")
-_NETRC = re.compile(r"(?i)^\s*(?:password|login|default)\s+\S"
-                     r"|(?:machine|account|macdef|default)\s+\S+.*(?:password|login)\s+\S")
+# A .netrc line on its own is exactly two tokens (fcae45's read: a plain
+# sentence beginning with one of the words is no credential); inline, the
+# machine/account/macdef/default context carries the password word.
+_NETRC = re.compile(r"(?i)^\s*(?:password|login)\s+\S+\s*$"
+                     r"|^\s*(?:machine|account|macdef|default)\b.*\b(?:password|login)\s+\S")
 # The word half of the server's own detector (`_SECRETISH`), tuned to
 # `key=value` shapes for a file's content (#508's third read, 3): prose
 # that merely names a concept ("the design of the page") passes; a line
