@@ -11,7 +11,7 @@ import { matches } from "./ui/AgentList"
 // decision, a shared name carries its mark — an impostor's ask never reads
 // as another agent's.
 
-const NATS = "oudzj4bhpl62iahctur5s5sf4"
+const NATS = "lt4o2y33mef6cbqsc5gf6qgcc"
 const noop = () => {}
 
 async function fleet(): Promise<AgentCard[]> {
@@ -27,7 +27,7 @@ async function sharedFleet(): Promise<{ card: AgentCard; cards: AgentCard[]; ask
   const card: AgentCard = { ...base, name: NATS, displayName: NATS, statedName: "agent-same",
     nameShared: true, state: "working" }
   const ask: Ask = {
-    id: "p-ask", by: NATS, displayName: NATS, home: card.home, kind: "approval", human: "dembaca",
+    id: "p-ask", by: NATS, displayName: NATS, home: card.home, kind: "approval", human: "dion",
     need: "Merge PR #1?", at: Date.now() - 60_000, end: "open", forMe: true, mayAnswer: false,
     agentGone: false, threadId: "p-ask", answers: [], chosen: null,
   }
