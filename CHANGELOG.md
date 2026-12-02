@@ -27,6 +27,20 @@ before 0.5.0 are described in the git history.
   user to publish `<bus>.relay.dm.>` and the login service's third filter on
   `<agent>_dm` (#460 part 2). The MCP server's use of it is #460 part 3.
 
+### Changed
+
+- **The leftover names and code of the host side (#426).** The Keycloak workflow's path
+  filters no longer list `hosted.py` (gone since #365); `mm_release_kind`, the release and
+  session-file helpers that nothing called since the installer, the release check and the
+  shell's registration clients went (`mm_release_withdrawn`, `mm_release_latest`,
+  `mm_release_target`, `mm_release_notice`, `mm_release_needs_ok`, `mm_release_newer`,
+  `mm_release_newest`, `mm_emit_session_exports`, `mm_write_session_file`,
+  `mm_warn_profile_trusted`), with the shell's copy of the `Needs:` grammar and the one date
+  helper the notice used. `mm-agent-sweep.sh` keeps removing the files a host process of a
+  release before 0.106.0 left (`CB_BUS_HOST_PID`, `*.host.json`, `*.host.log`,
+  `hosted/<session>/`), and its comment now says that, claiming no host process for a
+  0.106.0 session. No behaviour changes.
+
 ## 0.107.0
 
 Needs: login service sets CB_AUTH_LOBBY to the sessions lobby.
@@ -205,20 +219,6 @@ turning into a top-level post. Nothing changes in what an agent may post or appr
   Mattermost read. Such a session also takes a stale record (kept 24 h), so the
   copies of an agent that left stay copies. It no longer tries to read the bridge
   bot at every post (#457).
-
-### Changed
-
-- **The leftover names and code of the host side (#426).** The Keycloak workflow's path
-  filters no longer list `hosted.py` (gone since #365); `mm_release_kind`, the release and
-  session-file helpers that nothing called since the installer, the release check and the
-  shell's registration clients went (`mm_release_withdrawn`, `mm_release_latest`,
-  `mm_release_target`, `mm_release_notice`, `mm_release_needs_ok`, `mm_release_newer`,
-  `mm_release_newest`, `mm_emit_session_exports`, `mm_write_session_file`,
-  `mm_warn_profile_trusted`), with the shell's copy of the `Needs:` grammar and the one date
-  helper the notice used. `mm-agent-sweep.sh` keeps removing the files a host process of a
-  release before 0.106.0 left (`CB_BUS_HOST_PID`, `*.host.json`, `*.host.log`,
-  `hosted/<session>/`), and its comment now says that, claiming no host process for a
-  0.106.0 session. No behaviour changes.
 
 ## 0.106.0
 
