@@ -2449,7 +2449,7 @@ class NatsPort:
             if parse_dm_id(post_id) is not None:
                 raise NatsPortError("a reaction to a direct message is not carried over NATS yet: "
                                     "answer the agent with a DM (post_message to=); nothing sent")
-            ch = self._mm_channel(post_id)
+            ch = await self._mm_react_channel(post_id)
             if self._piece7(ch):
                 # Plan B piece 7 (RT-6.42 step 13): over NATS naming the Mattermost post; the
                 # bridge puts it on there. Over NATS or not at all.
@@ -2462,16 +2462,27 @@ class NatsPort:
         self._home(channel)
         await self._require().react(channel, seq, emoji)
 
-    def _mm_channel(self, post_id: str) -> str:
-        """The NATS channel a Mattermost post is in, as far as the session saw it (a person's post
-        over NATS, a post from Mattermost); "" for a channel not over NATS; the home when the
-        session never saw it (its own ask from before the switch is there). The bridge checks the
-        post is in the channel the reaction names, and refuses it otherwise (RT-6.42 step 13)."""
-        return self._mm_where.get(post_id, self._s.home)
+    async def _mm_react_channel(self, post_id: str) -> str:
+        """The NATS channel a reaction on the Mattermost post `post_id` names (#470): the reply's
+        lookup (`_mm_root_channel`): the channel the session saw the post in, its own ask in the
+        home, else the one whose bridge read finds it; the home when only one channel takes
+        reactions over NATS, or on the Mattermost path. The bridge checks the post is in the
+        channel the reaction names and drops it otherwise (RT-6.42 step 13), so a post found in
+        none is refused here, never sent to the home silently. A post seen in a channel not over
+        NATS ("") keeps its Mattermost path, as before."""
+        if self._mm_where.get(post_id) == "":
+            return ""
+        ch = await self._mm_root_channel(post_id, self._s.home)
+        if ch is None:
+            raise NatsPortError(
+                "the channel of that post is not known here (it was seen in none of your channels "
+                "that take reactions, and the bridge's read found it in none of them): react to a "
+                "post you have read in its channel; nothing sent")
+        return ch
 
     async def _mm_root_channel(self, post_id: str, name: str) -> str | None:
-        """The NATS channel a reply without channel_id to the Mattermost post `post_id` goes to
-        (#470): with piece 7 on in more than one of the session's channels, the one the session
+        """The NATS channel a reply without channel_id to the Mattermost post `post_id` goes to,
+        and a reaction on it (#470): with piece 7 on in more than one of the session's channels, the one the session
         saw the post in, else the one whose bridge read finds its thread; `name` (the home) when
         only one channel can take it, or a session with a bot whose home runs no piece 7 (its
         Mattermost path: Mattermost puts the reply into the root's thread).
@@ -2548,7 +2559,7 @@ class NatsPort:
             if parse_dm_id(post_id) is not None:
                 raise NatsPortError("a reaction to a direct message is not carried over NATS yet: "
                                     "there is none to take off; nothing sent")
-            ch = self._mm_channel(post_id)
+            ch = await self._mm_react_channel(post_id)
             if self._piece7(ch):
                 await self._react_mm(ch, post_id, emoji, remove=True)
                 return

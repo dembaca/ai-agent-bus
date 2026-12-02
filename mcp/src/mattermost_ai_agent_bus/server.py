@@ -2834,7 +2834,14 @@ async def resolve_ask(post_id: str, note: str = "") -> str:
         return _refused("resolve_ask", bad)
     client = _get_client()
     me = await identity.self_me(client)
-    await client.add_reaction(post_id, a2a.done_reaction())
+    # The mark is the visible close; the ask closes here whatever it does (#470's read): a post the
+    # session's channels cannot place, or a bridge that does not answer, must not keep the ask open.
+    mark_not_set = ""
+    try:
+        await client.add_reaction(post_id, a2a.done_reaction())
+    except Exception as exc:  # noqa: BLE001 — the reason goes into the answer
+        mark_not_set = _cause_text(exc)[:300]
+        log.info("resolve_ask %s: no mark (%s)", post_id, mark_not_set)
     target = asks.whom_of(me.id, post_id)[0]
     was_open = asks.resolve(me.id, post_id)
     unanswered.resolved(me.id, post_id)  # RT-6.2 step 2: a text answer in its thread is settled
@@ -2854,7 +2861,8 @@ async def resolve_ask(post_id: str, note: str = "") -> str:
                               channel_id=await client.work_channel_id(),
                               root_id=post_id,
                               props=a2a.props(note))
-    return _out("resolve_ask", {"ask": post_id, "was_open": was_open})
+    return _out("resolve_ask", {"ask": post_id, "was_open": was_open,
+                                **({"mark_not_set": mark_not_set} if mark_not_set else {})})
 
 
 @tool()

@@ -467,3 +467,23 @@ async def test_ask_closers_are_checked_when_trusted_humans_cannot_be_resolved(bu
     seen.clear()
     await server.coordinator("tasks", scope=scope)
     assert ("coordinator" if scope == "home" else "_overview") in seen, seen
+
+
+@pytest.mark.asyncio
+async def test_an_ask_whose_mark_cannot_be_set_is_closed_all_the_same(bus):
+    """#470's read: the ✅ is the visible close, but a post the session's channels cannot place (or
+    a bridge that does not answer) must not keep the ask open: it is resolved, was_open as it was, the
+    answer names the missing mark, and the queued ask goes out."""
+    first = await _ask(need="Merge #61?")
+    await _ask(need="Archive #60?")
+
+    async def nowhere(post_id, emoji):
+        raise RuntimeError("the channel of that post is not known here: nothing sent")
+
+    bus.add_reaction = nowhere
+    out = json.loads(await server.resolve_ask(first["ask"]))
+    assert out["was_open"] is True and "not known here" in out["mark_not_set"]
+    assert first["ask"] not in asks.open_asks(BOT)
+    assert any("Archive #60?" in title_of(p) for p in bus.posted)  # the queue moves on
+    again = json.loads(await server.resolve_ask(first["ask"]))  # a second close: nothing left open
+    assert again["was_open"] is False and "mark_not_set" in again
