@@ -2246,6 +2246,7 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
     word = a2a.word(message) or ""
     if word == "DONE" and post.root_id:
         _in_background(_task_closed(client, post.root_id))  # RT-6.9
+    await _handover_named(client, message, post)
     return await _claimed(client, post.root_id or root_id, message, uid, _with_unreachable(
         _with_unmentioned(_with_copy(await slim.post(client, post), post), removed,
                           await _unasked(client, message, uid), word),
@@ -2334,10 +2335,24 @@ async def reply_as_bot(client: ChatPort | None, root_id: str, message: str,
     word = a2a.word(message) or ""
     if word == "DONE" and post.root_id:
         _in_background(_task_closed(client, post.root_id))  # RT-6.9
+    await _handover_named(client, message, post)
     return await _claimed(client, post.root_id or root_id, message, uid, _with_unreachable(
         _with_unmentioned(_with_copy(await slim.post(client, post), post), removed,
                           await _unasked(client, message, uid), word),
         await _unreachable(client, message, post), word))
+
+
+async def _handover_named(client: ChatPort, message: str, post: Post) -> None:
+    """A HANDOVER this session posted in its home over NATS while it holds the crown: its server
+    remembers the one agent it @-mentions, for the release that follows (the crown's claim
+    order, RT-6.38 step 12). Never fails the post."""
+    if a2a.word(message) != "HANDOVER" or not lease.is_nats_home(client.work_channel_name):
+        return
+    try:
+        me, own = await identity.self_name(client), identity.own_names(client)
+        await lease.note_handover(client, departed.mentioned(message, me, own), post.channel_id)
+    except Exception as exc:  # noqa: BLE001 — the post is out; the claim order decides
+        log.info("handover not noted: %s", type(exc).__name__)
 
 
 def _in_background(coro: Any) -> None:

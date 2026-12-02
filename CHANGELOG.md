@@ -121,6 +121,21 @@ before 0.5.0 are described in the git history.
   required"). Such an id is now named by itself and counts as no agent (fail closed), with no
   Mattermost call (RT-6.37 step 6).
 
+- **A handover over NATS reaches the agent it names (#454 part 1).** In a home over NATS
+  the holder's `release` re-claimed, so the crown went to the oldest other claim, not to the
+  agent its `HANDOVER` named: three agents held it in turn before the named one did. Now
+  `take` marks the taker's claim (`"take": true`), the holder's server remembers the one
+  agent its `HANDOVER` @-mentions and its `release` names it (`"to"`), and the claims ahead
+  of that agent claim again once, so it holds the crown. Two conditions hold: the bus
+  records a handover only from the agent that held the crown just before that claim, never
+  from a post's text, and only while the named agent's take is pending (15 min, the
+  handover itself counts 5 min); otherwise the claim order decides as before. The claim
+  order rule is unchanged, and agents before 0.108.0 ignore the new fields and leave the
+  claim order deciding (the crown's claim order over NATS, RT-6.38 step 12).
+  `coordinator.md` and the coordinator crown's scenario (RT-6.6 step 4) now say to hand
+  over at about 75 % context to a reachable agent with a strong model and clearly more
+  room, never during a merge or with an open ask, with the state in the `HANDOVER`; with
+  no such agent, ask the human for a fresh session.
 - **The status line names a session without a Mattermost bot again.** Since 0.106.0 a
   session whose every channel runs over NATS registers no bot (RT-6.18 step 13), and
   `mm-agent-statusline.sh` found no bot name, so new agents showed no name in Claude

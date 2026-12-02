@@ -319,9 +319,13 @@ class BusLike(Protocol):
 
     async def member(self, channel: str) -> None: ...
 
-    async def claim(self, channel: str) -> None: ...
+    async def claim(self, channel: str, take: bool = False, to: str = "") -> None: ...
 
     def claim_info(self, channel: str) -> dict[str, tuple[int, float]]: ...
+
+    def claim_flags(self, channel: str) -> dict[str, tuple[bool, str]]: ...
+
+    def handover(self, channel: str) -> tuple[str, str, float] | None: ...
 
     def own_echo_age(self) -> float: ...
 
@@ -4463,7 +4467,10 @@ class NatsPort:
         with records on (RT-6.38 step 1, #397) while this session's own attestation is not usable
         or a claimant's is missing or expired (not read yet, an outage of the login service):
         each session would otherwise see itself as the only claimant and hold the crown. A
-        claimant whose fresh attestation names another anchor than its presence does not stand."""
+        claimant whose fresh attestation names another anchor than its presence does not stand.
+        The handover (step 12): a recorded one younger than HANDOVER_SEC whose holder and taker stand and
+        has a claim marked `take` younger than TAKE_PENDING_SEC; take_pending: this session's
+        own claim is such a pending take."""
         self._crown_why = ""
         bus = self._bus
         if (bus is None or self._fatal is not None or not bus.connected or not bus.synced
@@ -4510,11 +4517,25 @@ class NatsPort:
                    if election.unbound else "the home has an agent of a foreign owner circle")
         mine = info.get(me)
         seen = dict.fromkeys([*info, *bus.presence_snapshot()])
+        flags = bus.claim_flags(home)
+
+        def pending(agent: str) -> bool:
+            got = info.get(agent)
+            return (got is not None and flags.get(agent, (False, ""))[0]
+                    and bus.server_now - got[1] < natsbus.TAKE_PENDING_SEC)
+
+        handover = bus.handover(home)
+        # The holder that named the taker must stand too, as any holder does (a peer by its login
+        # record, step 2): the bus recorded it by the raw claim order alone (#478's read).
+        if handover is not None and not (bus.server_now - handover[2] < natsbus.HANDOVER_SEC
+                                         and handover[0] in standing and handover[1] in standing
+                                         and pending(handover[1])):
+            handover = None
         return lease.CrownView(me=me, holder=standing[0] if standing else "", candidates=tuple(standing),
                                member=bus.is_member(home, me),
                                claim_age=bus.server_now - mine[1] if mine is not None else None,
                                claimants=tuple(order), members=tuple(sorted(a for a in seen if bus.is_member(home, a))),
-                               why=why)
+                               why=why, take_pending=pending(me), handover=handover)
 
     def crown_unknown_why(self, home: str) -> str:
         """Why the last crown_view of a home was unknown for the login records (#397): '' when
@@ -4531,12 +4552,13 @@ class NatsPort:
         known = sorted((info[n][1], info[n][0], n) for n in names if n in info)
         return known[0][2] if known else ""
 
-    async def claim(self, home: str) -> None:
-        """Claim the crown of `home` (again): the claim moves behind every other. Waits a
-        moment for the claim's own copy to come back, so the view that follows has it."""
+    async def claim(self, home: str, take: bool = False, to: str = "") -> None:
+        """Claim the crown of `home` (again): the claim moves behind every other; take marks a
+        pending take, to names the agent this holder hands the crown to (RT-6.38 step 12). Waits
+        a moment for the claim's own copy to come back, so the view that follows has it."""
         bus = self._require()
         before = bus.claim_info(home).get(bus.name)
-        await bus.claim(home)
+        await bus.claim(home, take, to)
         for _ in range(int(CLAIM_ECHO_SEC / 0.05)):
             if bus.claim_info(home).get(bus.name) != before:
                 return

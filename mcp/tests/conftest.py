@@ -104,6 +104,9 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     monkeypatch.setattr(_lease, "_nats_why", "")
     monkeypatch.setattr(_lease, "_nats_warned", set())
     monkeypatch.setattr(_lease, "_nats_yielded", False)
+    # The crown's handover over NATS (RT-6.38 step 12): the named agent, the step-asides done.
+    monkeypatch.setattr(_lease, "_handover_to", None)
+    monkeypatch.setattr(_lease, "_stepped_aside", set())
     # Plan B piece 9: the status the presence states, and the warning about piece 2.
     monkeypatch.setattr(_lease, "_shown", None)
     monkeypatch.setattr(_lease, "_mirror_warned", set())
