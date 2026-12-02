@@ -194,8 +194,10 @@ async def test_a_bot_less_session_refuses_a_file_no_seen_post_named(monkeypatch)
     finally:
         nobot.reset()
     assert json.loads(out[0])["refused"] == (
-        f"file {TXT} was not named by a post this session saw; "
-        "a session without a bot reads no Mattermost file")
+        f"file {TXT} was not named by a post this session saw (a post that carries only a "
+        "file count names no ids: plan B piece 15 is off in its home, the bridge is older, or "
+        "the post came back over REST after a bridge reconnect); a session without a bot reads "
+        "no Mattermost file")
 
 
 def _bot_less_chat(cls: type) -> FakeChat:
@@ -205,6 +207,31 @@ def _bot_less_chat(cls: type) -> FakeChat:
     nobot.reset()
     nobot.hold(c)
     return c
+
+
+@pytest.mark.asyncio
+async def test_a_bot_less_session_reads_a_file_a_persons_post_named(monkeypatch):
+    """RT-6.23 step 2, plan B gate 3: a file id a person's post named, in a channel whose
+    piece 8 is on, is served over the bridge: no Mattermost call at all."""
+    from mattermost_ai_agent_bus import nobot
+
+    class _Serving(FakeChat):
+        async def file_info(self, file_id: str) -> FileInfo:
+            raise AssertionError("no Mattermost call without a bot")
+
+        async def fetch_file(self, file_id: str):
+            return files.Fetched({"id": file_id, "name": "plan.txt", "from_trusted_human": True})
+
+    fid = "q" * 26
+    files._seen.pop(fid, None)
+    files.saw([FileInfo(id=fid)], "c1")  # what a person's post over NATS harvested
+    try:
+        out = await _get(monkeypatch, _bot_less_chat(_Serving), fid)
+    finally:
+        nobot.reset()
+        files._seen.pop(fid, None)
+    meta = json.loads(out[0])
+    assert meta["name"] == "plan.txt" and meta["from_trusted_human"] is True
 
 
 @pytest.mark.asyncio

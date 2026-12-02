@@ -775,3 +775,106 @@ func TestDirectChannel(t *testing.T) {
 		t.Fatalf("want a refusal, got %v", err)
 	}
 }
+
+// RT-6.33, #411: a post with files sends their ids and answers those
+// Mattermost attached; a file's facts carry its channel and deletion; a
+// patch replaces the text.
+func TestCreateWithFilesFileFactsAndPatch(t *testing.T) {
+	var sent map[string]any
+	var patched map[string]any
+	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "POST" && r.URL.Path == "/api/v4/posts":
+			sent = map[string]any{}
+			_ = json.NewDecoder(r.Body).Decode(&sent)
+			_, _ = w.Write([]byte(`{"id":"p1","file_ids":["f1"]}`))
+		case r.Method == "PUT" && r.URL.Path == "/api/v4/posts/p1/patch":
+			_ = json.NewDecoder(r.Body).Decode(&patched)
+			_, _ = w.Write([]byte(`{"id":"p1"}`))
+		case r.URL.Path == "/api/v4/files/f1/info":
+			_, _ = w.Write([]byte(`{"id":"f1","user_id":"u1","channel_id":"c1","post_id":"","delete_at":0}`))
+		case r.URL.Path == "/api/v4/files/f2/info":
+			_, _ = w.Write([]byte(`{"id":"f2","user_id":"u1","channel_id":"c2","post_id":"p0","delete_at":5}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	ctx := context.Background()
+	pid, got, err := c.CreateWithFiles(ctx, "c1", "see", "", nil, []string{"f1", "f2"})
+	if err != nil || pid != "p1" || len(got) != 1 || got[0] != "f1" {
+		t.Fatalf("%q %v %v", pid, got, err)
+	}
+	if ids, _ := sent["file_ids"].([]any); len(ids) != 2 || ids[1] != "f2" {
+		t.Fatalf("sent %v", sent)
+	}
+	if _, err := c.Create(ctx, "c1", "plain", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, has := sent["file_ids"]; has {
+		t.Fatalf("a post without files sent file_ids: %v", sent)
+	}
+	f1, err := c.FileFacts(ctx, "f1")
+	if err != nil || f1 != (mirror.FileFacts{UserID: "u1", ChannelID: "c1"}) {
+		t.Fatalf("%+v %v", f1, err)
+	}
+	f2, err := c.FileFacts(ctx, "f2")
+	if err != nil || f2 != (mirror.FileFacts{UserID: "u1", ChannelID: "c2", PostID: "p0", DeleteAt: 5}) {
+		t.Fatalf("%+v %v", f2, err)
+	}
+	if _, err := c.FileFacts(ctx, "f3"); err == nil {
+		t.Fatal("a missing file is no error")
+	}
+	if err := c.PatchMessage(ctx, "p1", "see\n\nfiles not attached: 1"); err != nil || patched["message"] != "see\n\nfiles not attached: 1" {
+		t.Fatalf("%v %v", patched, err)
+	}
+	var _ mirror.FileSink = c // the agents' own bots post files
+}
+
+// #460: UserByName reads a user by username with a bot's description, and
+// tells an unknown name (ErrNoSuchUser) from a failed read.
+func TestUserByName(t *testing.T) {
+	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v4/users/username/lab-agent":
+			json.NewEncoder(w).Encode(map[string]any{"id": "u42", "username": "lab-agent", "is_bot": true,
+				"bot_description": "owner: @alice", "delete_at": 0})
+		case "/api/v4/users/username/broken":
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	u, err := c.UserByName(context.Background(), "lab-agent")
+	if err != nil || u.ID != "u42" || !u.IsBot || u.Description != "owner: @alice" || u.Deactivated {
+		t.Fatalf("got %+v %v", u, err)
+	}
+	if _, err := c.UserByName(context.Background(), "nobody"); !errors.Is(err, ErrNoSuchUser) {
+		t.Fatalf("an unknown name: %v", err)
+	}
+	if _, err := c.UserByName(context.Background(), "broken"); err == nil || errors.Is(err, ErrNoSuchUser) {
+		t.Fatalf("a failed read: %v", err)
+	}
+}
+
+// #461 review: BotOwner reads the owner Mattermost keeps for a bot.
+func TestBotOwner(t *testing.T) {
+	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v4/bots/b1":
+			json.NewEncoder(w).Encode(map[string]any{"user_id": "b1", "owner_id": "u7"})
+		case "/api/v4/bots/b2":
+			json.NewEncoder(w).Encode(map[string]any{"user_id": "b2"})
+		default:
+			w.WriteHeader(http.StatusForbidden)
+		}
+	})
+	if got, err := c.BotOwner(context.Background(), "b1"); err != nil || got != "u7" {
+		t.Fatalf("b1: %q %v", got, err)
+	}
+	if _, err := c.BotOwner(context.Background(), "b2"); err == nil {
+		t.Fatal("a bot without an owner")
+	}
+	if _, err := c.BotOwner(context.Background(), "b3"); err == nil {
+		t.Fatal("a refused read")
+	}
+}

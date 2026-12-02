@@ -89,11 +89,13 @@ _SEEN_MAX = 4096
 
 def saw(fs: Sequence[FileInfo], channel_id: str) -> None:
     """Note the channel of the files a post carries; without this, a file id
-    takes today's path (the session cannot tell its channel)."""
+    takes today's path (the session cannot tell its channel). The first post
+    that names an id keeps it: any sender may name any id, so a later post
+    naming another's file never moves it (the bridge checks the channel)."""
     if not channel_id:
         return
     for f in fs:
-        if f.id:
+        if f.id and f.id not in _seen:
             _seen[f.id] = channel_id
     while len(_seen) > _SEEN_MAX:
         del _seen[next(iter(_seen))]
@@ -136,8 +138,11 @@ async def fetch(client: ChatPort, file_id: str) -> Fetched:
             return got
     if identity.bot_less(client):  # plan B gate 3: no Mattermost read without a bot
         if not channel_of(file_id):
-            raise Refused(f"file {file_id} was not named by a post this session saw; "
-                          "a session without a bot reads no Mattermost file")
+            raise Refused(f"file {file_id} was not named by a post this session saw (a post "
+                          "that carries only a file count names no ids: plan B piece 15 is off "
+                          "in its home, the bridge is older, or the post came back over REST "
+                          "after a bridge reconnect); a session without a bot reads no "
+                          "Mattermost file")
         raise Refused(f"file {file_id}: its channel does not serve files over NATS (plan B "
                       "piece 8 off, or a DM); a session without a bot reads no Mattermost file; "
                       "start the session with a Mattermost bot")

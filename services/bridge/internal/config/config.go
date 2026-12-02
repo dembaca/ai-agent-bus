@@ -61,7 +61,7 @@ type Config struct {
 	// X-Forwarded-For counts; empty: the header is ignored.
 	TrustedProxies []string
 
-	// The release record (RT-6.32, #151 step 4): a signers file in
+	// The release record (RT-6.30, #151 step 4): a signers file in
 	// authorized_keys form and an optional version. Unset, the route answers
 	// the registrar's exact "no release set" 404; with the file, the bridge
 	// serves the record signed with the same key.
@@ -83,8 +83,9 @@ const (
 
 // Load reads the environment. A missing required value is an error naming it.
 //
-// Each setting is read by its CB_ name, else by its old name (env.Get); both
-// set and different is an error naming both.
+// Each setting is read by its CB_ name (env.Get). Its old name is never
+// read: set without the new name, or set to a different value, it is an
+// error naming both.
 func Load(env *Env) (Config, error) {
 	var bad error
 	get := func(newName, oldName string) string {
@@ -408,7 +409,8 @@ var reservedPrefixes = map[string]bool{"a2a_": true, "agent_": true, "from_": tr
 	"webhook_": true, "channel_": true, "disable_": true, "icon_": true}
 
 // FromEnv is Load over the process's environment, with the token read from
-// its file; warn gets the deprecation warnings of old names.
+// its file; warn gets the warnings about old names set beside their new
+// names with the same value.
 func FromEnv(warn Warn) (Config, error) {
 	c, err := Load(OSEnv(warn))
 	if err != nil {

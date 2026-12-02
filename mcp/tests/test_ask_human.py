@@ -9,6 +9,7 @@ import pytest
 from mattermost_ai_agent_bus import a2a, asks, channel, server
 from mattermost_ai_agent_bus.client import post_of
 from mattermost_ai_agent_bus.model import Reaction
+from mattermost_ai_agent_bus.nats_port import NatsPortError
 from mattermost_ai_agent_bus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
 from fakes import FakeChat, FakeEvents, read_frames
@@ -36,7 +37,7 @@ def title_of(posted):
 
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
-    for v in ("MM_RESPONSIBLE_HUMAN", "MM_AGENT_KIND"):
+    for v in ("CB_RESPONSIBLE_HUMAN", "CB_AGENT_KIND"):
         monkeypatch.delenv(v, raising=False)
     monkeypatch.setattr(server.lease, "crown_held", lambda uid: False)
 
@@ -689,6 +690,31 @@ async def test_an_ask_from_a_thread_stands_on_its_own_and_is_linked_there(monkey
 
 
 @pytest.mark.asyncio
+async def test_a_root_outside_the_home_keeps_the_ask_and_reports_the_link(monkeypatch):
+    """#429 point 1: a root the port refuses (a NATS post of another channel) must not turn a
+    posted ask into an error: the ask stands, only the link is skipped and said so."""
+    c = _Client()
+    monkeypatch.setattr(server, "_get_client", lambda: c)
+    real_post = c.post
+
+    async def post(message, **kw):
+        if kw.get("root_id"):
+            raise NatsPortError("a reply's root is a post of ~other, not of ~home: nothing sent")
+        return await real_post(message, **kw)
+
+    monkeypatch.setattr(c, "post", post)
+    task = "t" * 26
+    out = json.loads(await server.ask_human(need="Merge #61?", root_id=task))
+    assert out["ask"] == ASK  # the ask is out; no `posted` field on a posted ask
+    assert "nothing sent" in out["link_refused"]  # the link alone
+    assert out["hint"] == ("the ask is posted top-level; the link into "
+                           f"{task} was skipped: a reply's root is a post of ~other, not of "
+                           "~home: nothing sent")  # #441's review: the error's own reason
+    assert len(c.posted) == 1  # the ask alone: no link went out
+    assert asks.open_to(BOT, "dembaca") == [ASK]
+
+
+@pytest.mark.asyncio
 async def test_a_reply_in_a_thread_with_several_asks(monkeypatch):
     """RT-6.11 step 5: in a thread that holds several asks (recorded before
     0.56.0), a reply counts as late only when every ask of this bot in it is."""
@@ -740,8 +766,8 @@ def _answers():
 @pytest.fixture
 def stats_state(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    monkeypatch.setenv("MM_BOT_USER_ID", BOT)
-    monkeypatch.delenv("MM_STATS_CHANNEL", raising=False)
+    monkeypatch.setenv("CB_MM_BOT_USER_ID", BOT)
+    monkeypatch.delenv("CB_MM_STATS_CHANNEL", raising=False)
 
 
 @pytest.mark.asyncio

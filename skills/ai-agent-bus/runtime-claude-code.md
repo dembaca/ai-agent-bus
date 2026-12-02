@@ -73,7 +73,7 @@ Hooks find the session through its file, named after your Claude Code session
 (`CLAUDE_CODE_SESSION_ID`), so a second session in the same checkout has its own
 (RT-6.10). Plugin, skill, MCP tools and
 hooks load at Claude Code start — right after installing, restart before relying on
-them. If `CB_MM_PROJECT_CHANNEL` does not exist, `mm-agent-channels.sh resolve`
+them. If `CB_MM_PROJECT_CHANNEL` does not exist, the MCP server's own channel setup
 fails as a whole (nothing is exported, not even `CB_MM_CHANNEL_ID`). `.envrc` changes reach hooks and shell at once, but the MCP server keeps
 the environment of Claude Code's start until a restart.
 

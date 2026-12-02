@@ -7,6 +7,9 @@
 // the sequence it reacts to and one emoji. With plan B piece 7 (RT-6.42 step
 // 13) a post may name a Mattermost post as its root (`mm_root`) and a
 // reaction the Mattermost post it reacts to (`mm_ref`) instead of a sequence.
+// With plan B piece 8 (RT-6.33, #411) a post may carry `files`: 1 to MaxFiles
+// Mattermost file ids its sender's own bot uploaded, which the mirror attaches
+// to the copy it posts with that same bot.
 // Decoding is as strict as the Python side: no invalid UTF-8, no duplicate
 // keys, props with the bus prefix only and scalar values. Anything else is
 // refused, never guessed.
@@ -35,6 +38,10 @@ const (
 // MAX_BODY): a bigger one is refused here rather than mirrored.
 const MaxBody = 65536
 
+// MaxFiles is the most file ids one post carries (Mattermost's own limit of
+// files per post).
+const MaxFiles = 10
+
 // Msg is one decoded message.
 type Msg struct {
 	Kind  Kind
@@ -47,6 +54,9 @@ type Msg struct {
 	// instead of a sequence, never beside Root or Ref.
 	MMRoot string // post: the Mattermost post it replies to
 	MMRef  string // reaction: the Mattermost post it reacts to
+	// Plan B piece 8 (RT-6.33): the Mattermost file ids a post carries, nil
+	// for none.
+	Files []string
 }
 
 // mmPost is a Mattermost post id: 26 characters of [a-z0-9].
@@ -87,6 +97,7 @@ func Decode(body []byte, prefix string) (Msg, error) {
 		Props  map[string]any `json:"props"`
 		MMRoot *string        `json:"mm_root"`
 		MMRef  *string        `json:"mm_ref"`
+		Files  []string       `json:"files"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
@@ -108,6 +119,25 @@ func Decode(body []byte, prefix string) (Msg, error) {
 	}
 	if raw.MMRef != nil {
 		m.MMRef = *raw.MMRef
+	}
+	if len(raw.Files) > 0 {
+		if Kind(raw.Kind) != Post {
+			return Msg{}, errors.New("files go on a post only")
+		}
+		if len(raw.Files) > MaxFiles {
+			return Msg{}, fmt.Errorf("a post carries at most %d files", MaxFiles)
+		}
+		seen := map[string]bool{}
+		for _, id := range raw.Files {
+			if !mmPost(id) {
+				return Msg{}, errors.New("a file is a Mattermost file id")
+			}
+			if seen[id] {
+				return Msg{}, errors.New("a file id is named twice")
+			}
+			seen[id] = true
+		}
+		m.Files = raw.Files
 	}
 	if m.Props == nil {
 		m.Props = map[string]any{}

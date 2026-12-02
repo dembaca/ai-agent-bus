@@ -425,8 +425,8 @@ async def test_turn_end_asks_only_when_the_bus_changed_since_the_idle(api, unrea
 
 
 async def test_hooks_of_another_opencode_session_are_refused(api, monkeypatch, caplog):
-    """RT-6.18 step 6, RT-6.20 step 1 (#119): the host serves the OpenCode
-    session whose relay came first (OPENCODE_SESSION_ID); a hook call naming
+    """RT-6.18 step 6, RT-6.20 step 1 (#119): a server started for one OpenCode
+    session serves that one (OPENCODE_SESSION_ID); a hook call naming
     another one gets 403, marked for the plugin, and changes nothing. The
     same session and a call without the header (an older plugin, logged once)
     are served; without OPENCODE_SESSION_ID nothing is compared."""
@@ -450,12 +450,8 @@ async def test_hooks_of_another_opencode_session_are_refused(api, monkeypatch, c
     assert hookapi.client_session_refusal("", {"OPENCODE_SESSION_ID": "ses_a"}) == ""
 
 
-async def test_a_waiting_plugin_is_noted(api, monkeypatch):
-    """RT-6.18 step 11, RT-6.20 step 1: POST /v1/waiting notes that a plugin
-    waits for its first session, which holds back the no-relay warning."""
-    from mattermost_ai_agent_bus import hosted
-
-    monkeypatch.setattr(hosted, "_waiting_at", None)
+async def test_a_waiting_plugin_is_answered(api):
+    """RT-6.18 step 15, RT-6.20 step 1: POST /v1/waiting, which a plugin under the old
+    host hooks' variables still sends, is answered and does nothing."""
     h = await api(FakeClient())
     assert (await h.post("/v1/waiting", json={})).json() == {"ok": True}
-    assert hosted._waiting_at is not None

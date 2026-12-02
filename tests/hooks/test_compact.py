@@ -73,7 +73,7 @@ def test_compaction_reloads_the_skill_within_the_cap(mm, run):
 
 def test_nothing_to_hand_back_without_a_bus(mm, run):
     """RT-6.7 error handling: no bus session → no output, the session goes on."""
-    assert run(COMPACT, MM_BOT_TOKEN=None).stdout == ""
+    assert run(COMPACT, CB_MM_BOT_TOKEN=None).stdout == ""
 
 
 def test_signoff_asks_for_a_handoff_with_next_step(mm, run):

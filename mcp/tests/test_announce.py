@@ -17,7 +17,7 @@ def _Client(trusted):  # noqa: N802
 
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
-    for v in ("MM_RESPONSIBLE_HUMAN", "MM_AGENT_KIND"):
+    for v in ("CB_RESPONSIBLE_HUMAN", "CB_AGENT_KIND"):
         monkeypatch.delenv(v, raising=False)
     monkeypatch.setattr(server.lease, "crown_held", lambda uid: False)
 
@@ -125,8 +125,8 @@ async def test_announce_without_trust_and_autonomous(monkeypatch):
     """RT-6.14 step 1: an autonomous agent says so; no branch, trust or capabilities: –."""
     c = _Client({})
     monkeypatch.setattr(server, "_get_client", lambda: c)
-    monkeypatch.setenv("MM_RESPONSIBLE_HUMAN", "@ops-team")
-    monkeypatch.setenv("MM_AGENT_KIND", "autonomous")
+    monkeypatch.setenv("CB_RESPONSIBLE_HUMAN", "@ops-team")
+    monkeypatch.setenv("CB_AGENT_KIND", "autonomous")
     await server.announce(project="infra", task="pending", model="Hermes")
     lines = c.posted[0]["message"].splitlines()
     assert lines == ["`HELLO` · **pending**", "", "`infra` · `–` · Hermes · member",
@@ -147,7 +147,7 @@ async def test_the_presence_states_what_the_hello_states(monkeypatch):
     monkeypatch.setattr(server, "_hello", {})
     monkeypatch.setattr(stats, "_client_name", "opencode")
     monkeypatch.setattr(stats, "_uid", "")
-    monkeypatch.delenv("MM_BOT_USER_ID", raising=False)
+    monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
     # before the HELLO: the harness, no model, task or branch, asks unknown (no bot yet)
     assert server._presence_card() == natsbus.PresenceCard(harness="opencode")
     await server.announce(project="bus", task="console\n card data", model="OpenCode · GLM 5.3",
@@ -185,7 +185,7 @@ def test_the_presence_states_the_last_posts_time_only(monkeypatch):
     session_file.write_private(ownpost.path(me), f"CHANNEL={home}\nAT=soon\n")
     assert server._presence_card(home).last_post is None
     monkeypatch.setattr(stats, "_uid", "")
-    monkeypatch.delenv("MM_BOT_USER_ID", raising=False)
+    monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
     monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
     assert server._last_post_sec("", home) is None
 

@@ -322,7 +322,8 @@ func now() int64 { return time.Now().UnixMilli() }
 
 func alicePost(id string, at int64) *mmws.Posted {
 	return &mmws.Posted{PostID: id, UserID: aliceID, ChannelID: cid, Message: "go ahead",
-		CreateAt: at, UpdateAt: at, Props: map[string]any{"x_task": "t1", "from_bot": "true"}, FileCount: 2}
+		CreateAt: at, UpdateAt: at, Props: map[string]any{"x_task": "t1", "from_bot": "true"},
+		FileCount: 2, FileIDs: []string{pid(8), pid(9)}}
 }
 
 // RT-6.42 steps 2 to 5: a person's post goes out once, on the home's subject
@@ -350,6 +351,46 @@ func TestAPersonsPostGoesOutOnceUnderTheAnchor(t *testing.T) {
 	}
 	r.send(p) // the same post again (a live event and the catch-up's read)
 	r.none(t)
+}
+
+// RT-6.42 step 2, RT-6.33 step 5, plan B piece 15: a person's post names its
+// files' Mattermost ids while the piece is on for the home and its file handler
+// is wired; otherwise only the count, even for a post that has files, so an
+// older host's strict decoder (the 0.106.0 one) never meets a list.
+func TestAPersonsFileIDsGoOutOnlyWhilePiece15IsOn(t *testing.T) {
+	for _, tc := range []struct {
+		on, handler bool
+		want        any
+	}{
+		{true, true, []any{pid(8), pid(9)}},
+		{true, false, 2.0},
+		{false, true, 2.0},
+		{false, false, 2.0},
+	} {
+		r := newRigWith(t, nil, func(b *Bridge) {
+			b.Switches, b.FileCopies = allOn{15: tc.on}, tc.handler
+		})
+		r.connect(1)
+		r.send(alicePost(pid(1), now()))
+		_, body := r.next(t)
+		if got := fmt.Sprint(body["files"]); got != fmt.Sprint(tc.want) {
+			t.Fatalf("piece 15 %v, handler %v: files %v, want %v", tc.on, tc.handler, got, tc.want)
+		}
+	}
+}
+
+// RT-6.42 step 2: an id no host could read never replaces the count, and the
+// body never names an empty list.
+func TestAPersonsMalformedFileIDsKeepTheCount(t *testing.T) {
+	r := newRigWith(t, nil, func(b *Bridge) { b.Switches, b.FileCopies = allOn{15: true}, true })
+	r.connect(1)
+	p := alicePost(pid(1), now())
+	p.FileIDs = []string{"short", strings.Repeat("A", 26)}
+	r.send(p)
+	_, body := r.next(t)
+	if got := fmt.Sprint(body["files"]); got != fmt.Sprint(2.0) {
+		t.Fatalf("files %v, want the count 2", got)
+	}
 }
 
 func equal(a, b map[string]any) bool {
@@ -1181,6 +1222,32 @@ func TestTheSignalNamesPiece10OnlyWhileSwitchAndHandlerAreOn(t *testing.T) {
 		{allOn{}, true, nil},
 	} {
 		r := newRigWith(t, nil, func(b *Bridge) { b.Switches, b.PermissionDMs = tc.on, tc.handler })
+		r.connect(1)
+		var sig map[string]any
+		if err := json.Unmarshal(waitSignal(t, r.sig).Data, &sig); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := sig["pieces"].([]any)
+		if fmt.Sprint(got) != fmt.Sprint(tc.want) {
+			t.Fatalf("on %v handler %v: signal %v", tc.on, tc.handler, sig)
+		}
+	}
+}
+
+// RT-6.33, plan B piece 8 (#411): the signal names piece 8 only while its
+// switch is on in the home AND the file handler is wired (FileCopies).
+func TestTheSignalNamesPiece8OnlyWhileSwitchAndHandlerAreOn(t *testing.T) {
+	for _, tc := range []struct {
+		on      allOn
+		handler bool
+		want    []any
+	}{
+		{allOn{8: true}, true, []any{float64(8)}},
+		{allOn{6: true, 8: true, 10: true}, true, []any{float64(6), float64(8)}},
+		{allOn{8: true}, false, nil},
+		{allOn{}, true, nil},
+	} {
+		r := newRigWith(t, nil, func(b *Bridge) { b.Switches, b.FileCopies = tc.on, tc.handler })
 		r.connect(1)
 		var sig map[string]any
 		if err := json.Unmarshal(waitSignal(t, r.sig).Data, &sig); err != nil {

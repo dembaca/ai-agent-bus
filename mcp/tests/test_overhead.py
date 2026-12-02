@@ -163,8 +163,8 @@ def test_only_requests_of_this_session_count(tmp_path):
 @pytest.fixture
 def state(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    monkeypatch.setenv("MM_BOT_USER_ID", "u" * 26)
-    monkeypatch.delenv("MM_STATS_CHANNEL", raising=False)
+    monkeypatch.setenv("CB_MM_BOT_USER_ID", "u" * 26)
+    monkeypatch.delenv("CB_MM_STATS_CHANNEL", raising=False)
     return tmp_path
 
 
@@ -229,27 +229,6 @@ def test_an_oversize_transcript_is_skipped(tmp_path, monkeypatch):
     assert overhead.measure(path, 0, FIXED) is None
     monkeypatch.setattr(session_file, "TRANSCRIPT_MAX", path.stat().st_size)
     assert overhead.measure(path, 0, FIXED) is not None
-
-
-def test_the_host_checks_the_opened_file_once_more(tmp_path, monkeypatch):
-    """RT-6.18 (security): in the host process of a keyless session, a directory
-    under ~/.claude/projects swapped for a symlink to elsewhere after the path
-    check (simulated: measured without stats.transcript) reads nothing; a real
-    transcript there still counts."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    projects = tmp_path / ".claude" / "projects"
-    (projects / "p").mkdir(parents=True)
-    outside = tmp_path / "elsewhere"
-    outside.mkdir()
-    _small(tmp_path).write(outside / "t.jsonl")
-    (projects / "swapped").symlink_to(outside)
-    inside = _small(tmp_path).write(projects / "p" / "t.jsonl")
-    session_file.use_hosted_dir(tmp_path / "state" / "hosted" / "s")
-    assert overhead.measure(inside, 0, FIXED) is not None
-    assert overhead.measure(projects / "swapped" / "t.jsonl", 0, FIXED) is None
-    monkeypatch.setattr(session_file, "_fd_path", lambda fd: None)
-    assert overhead.measure(inside, 0, FIXED) is None  # cannot tell where it is: nothing
-
 
 
 # --- the token split by category (RT-6.9 step 2, method 1: an estimate) -------------------

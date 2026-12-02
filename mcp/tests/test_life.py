@@ -29,10 +29,10 @@ def test_without_a_sign_the_window_ends_in_silence(clock):
 
 
 def test_the_window_follows_the_setting(clock, monkeypatch):
-    monkeypatch.setenv("MM_LEASE_SEC", "60")
+    monkeypatch.setenv("CB_LEASE_SEC", "60")
     clock[0] += 60
     assert life.silent_since()
-    monkeypatch.setenv("MM_LEASE_SEC", "zero")
+    monkeypatch.setenv("CB_LEASE_SEC", "zero")
     assert life.window_sec() == 900 and not life.silent_since()
 
 
@@ -85,11 +85,11 @@ def test_a_read_alone_takes_nothing_up(clock):
 
 
 def test_the_wait_follows_the_setting(clock, monkeypatch):
-    monkeypatch.setenv("MM_ACK_WAIT_SEC", "5")
+    monkeypatch.setenv("CB_ACK_WAIT_SEC", "5")
     life.pushed()
     clock[0] += 5
     assert life.silent_since()
-    monkeypatch.setenv("MM_ACK_WAIT_SEC", "0")
+    monkeypatch.setenv("CB_ACK_WAIT_SEC", "0")
     assert life.ack_wait_sec() == 45
 
 

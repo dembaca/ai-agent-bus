@@ -26,6 +26,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/envname"
 )
 
@@ -44,7 +45,7 @@ commands:
   create <channel> [--owner <sub>] [--public]
   owner <channel> <sub|->             set the owner ("-" clears it)
   public <channel> on|off             make a channel public or private
-  planb <channel> <n,...|->           switch plan B pieces 1 to 13 on, the others off ("-": all off)
+  planb <channel> <n,...|->           switch plan B pieces 1 to 15 on, the others off ("-": all off)
   members add <channel> <sub>...      add members
   members rm <channel> <sub>...       remove members
   import                              copy the Mattermost channels once
@@ -64,12 +65,13 @@ settings (flag, then environment):
   --ca-file <file>    CB_AUTHD_DIR_CA_FILE         extra root CA for the API (optional)
   --json                                           print the API's JSON instead of text
   -h, --help                                       this text
-  (the old names without CB_ are still read, with a warning, until the next release)
+  (the old names without CB_ are no longer read since 0.106.0: set alone, one refuses)
 
 exit codes: 0 ok, 1 failure, 2 usage error
 `
 
-// warnTo writes a deprecation warning of envname as one line to w.
+// warnTo writes a warning of envname (an old name set beside its new name
+// with the same value) as one line to w.
 func warnTo(w io.Writer) envname.Warn {
 	return func(msg string, args ...any) {
 		var kv strings.Builder
@@ -623,17 +625,17 @@ type putBody struct {
 	ChatIDs map[string]string `json:"chat_ids"`
 }
 
-// planBArg reads `planb`'s list: "-" for none, else pieces 1 to 13,
+// planBArg reads `planb`'s list: "-" for none, else pieces 1 to 15,
 // comma-separated, each once (the service checks it again).
 func planBArg(s string) ([]int, error) {
-	bad := usageError("planb wants pieces 1 to 13, comma-separated, each once, or -")
+	bad := usageError("planb wants pieces 1 to 15, comma-separated, each once, or -")
 	if s == "-" {
 		return []int{}, nil
 	}
 	var out []int
 	for _, f := range strings.Split(s, ",") {
 		n, err := strconv.Atoi(strings.TrimSpace(f))
-		if err != nil || n < 1 || n > 13 || slices.Contains(out, n) {
+		if err != nil || n < 1 || n > directory.MaxPiece || slices.Contains(out, n) {
 			return nil, bad
 		}
 		out = append(out, n)

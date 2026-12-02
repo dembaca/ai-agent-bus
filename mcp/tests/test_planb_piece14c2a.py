@@ -2,7 +2,8 @@
 step 10, RT-6.18 step 13): every site that decides "is this me, my state, may I act" asks
 identity.py. With a Mattermost bot every value is the bot's, exactly as before; a session that
 decided to run without one (nobot.held) is its NATS name, and is mentioned by the bridge's bot
-of that name, else the name. Inert: nobot.CROWN_NEEDS_BOT keeps every session registering.
+of that name, else the name. Switched on by
+plan B piece 14c-2c, the flip.
 
 A guard test lists every read of Mattermost's users/me (`get_me()`) in the MCP server's sources:
 one outside ALLOWED, the sites that stay Mattermost's on purpose, fails, so no site is missed."""
@@ -57,7 +58,7 @@ class Bus:
 def _clean(monkeypatch: pytest.MonkeyPatch) -> Any:
     nobot.reset()
     monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
-    monkeypatch.delenv("MM_BOT_USER_ID", raising=False)
+    monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
     monkeypatch.delenv("CB_PLANB_TEST", raising=False)
     monkeypatch.setattr(stats, "_uid", "")
     yield
@@ -150,10 +151,6 @@ async def test_not_decided_without_a_bot_reads_users_me_as_before() -> None:
         await identity.self_key(port)
     with pytest.raises(RuntimeError):
         await identity.self_me(port)
-
-
-def test_until_14c_the_crown_still_needs_the_bot() -> None:
-    assert nobot.CROWN_NEEDS_BOT is True  # piece 14c-2c flips it, not this one
 
 
 # --- the gates and the sites -----------------------------------------------------------------
@@ -282,7 +279,6 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("identity.py", "self_key"): "with a bot: its id when neither the session nor the env names it",
     ("identity.py", "self_me"): "with a bot: users/me as before",
     ("attest.py", "start"): "the registrar's attestation of the bot (needs its token)",
-    ("hosted.py", "_relay_dm"): "the permission relay's Mattermost DM",
     ("lease.py", "_crown_taken"): "the crown_taken post of Mattermost's election (no NATS home)",
     ("login_notice.py", "*"): "the login approval's DM and ask: piece 14c-3",
     ("nats_port.py", "_bot_id"): "the bot's own Mattermost id: none without a bot",

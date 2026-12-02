@@ -9,8 +9,7 @@ CB_MM_BOT_USER_ID, else users/me) and its username (users/me). Without one - the
 to register none (nobot.held: every channel and plan B piece runs over NATS, RT-6.18 step 13) -
 the key is the session's own NATS name, the rule NatsPort._uid applies to the own sender, and
 the name is the bridge's bot of that name (NatsPort.owned_link, as roster_rows names it), else
-the NATS name itself. Until piece 14c flips nobot.CROWN_NEEDS_BOT no session decides so: every
-session registers and nothing here changes what it does. The sites still allowed to read users/me
+the NATS name itself. The sites still allowed to read users/me
 are listed, each with its reason, in mcp/tests/test_planb_piece14c2a.py.
 """
 
@@ -55,6 +54,15 @@ def _shown(client: Any, name: str) -> str:
     except Exception:  # noqa: BLE001 — a label: the name
         rec = None
     return rec.username if rec is not None and rec.username else name
+
+
+def own_names(client: Any) -> frozenset[str]:
+    """The names besides self_name that are this session's own (#402, RT-6.36 step 8): its NATS
+    name, which its credential pins, and the bridge's bot of it while the bridge's record bound
+    to the name's owner is its link (_shown). A mention of either is a mention of this session
+    (unread.names_me). Never a name a presence states of itself. No Mattermost call."""
+    name = nats_name(client)
+    return frozenset({name, _shown(client, name)}) if name else frozenset()
 
 
 def key_now(client: Any) -> str:

@@ -61,7 +61,7 @@ _LAST_MAX = 1024
 # The variables that configure trusted humans, by name or by id: any of them
 # set turns the owner split and the gate on (gate.active), whether or not a
 # lookup resolves them now.
-# Read through config.env, which takes each old name for its new one (docs/env-names.md).
+# Read through config.env, which refuses an old name set alone since 0.106.0 (docs/env-names.md).
 TRUSTED_VARS = ("CB_MM_TRUSTED_HUMAN_USER_IDS", "CB_TRUSTED_HUMANS", "CB_MM_OWNER_USER_ID", "CB_OWNER")
 
 class _Nobody(frozenset[str]):
@@ -193,9 +193,9 @@ async def attested(client: ChatPort, user_id: str) -> attest.Claim | None:
     """The agent's valid attestation from its account (RT-6.24 step 5), None
     without pinned keys, without one, or when it does not hold (the reason
     logged once per agent). Never fails."""
-    keys = attest.pinned()
-    if not keys:
+    if not attest.configured():  # set but broken: read, and verified against no key
         return None
+    keys = attest.pinned()
     try:
         token = await client.agent_attestation(user_id)
         if not token:
@@ -358,10 +358,26 @@ async def peer(client: ChatPort, user_id: str) -> bool:
     return agent is not None and is_peer(agent, names, await _anchors(client, agent))
 
 
+async def no_owner_reason(client: ChatPort, user_id: str) -> str:
+    """Why `foreign` gave `user_id` no owner, for the event's `owner_reason` (#429 point 3):
+    the port's own answer where it has one (over NATS: `record expired`, `no record`, or
+    `no bot link without a bot`); a Mattermost-only session's generic one. The label only:
+    `foreign` alone decides, and it stays fail-closed."""
+    fn = getattr(client, "owner_reason", None)
+    if fn is None:
+        return "not readable now"
+    try:
+        return str(await fn(user_id) or "not readable now")
+    except Exception as exc:  # noqa: BLE001 — a label never fails a read
+        log.info("owner reason of %s not read: %s", user_id, exc)
+        return "not readable now"
+
+
 async def foreign(client: ChatPort, agent_ids: Iterable[str]) -> dict[str, str]:
     """The foreign agents among `agent_ids` (bus agents), each with its owner
     ('' when its description names none, or when it cannot be read beyond
-    OWNER_GRACE_SEC: in doubt, foreign); {} while the split is off. Never fails."""
+    OWNER_GRACE_SEC: in doubt, foreign); {} while the split is off. Never fails.
+    `no_owner_reason` says why an empty one is empty (#429 point 3)."""
     ids = set(agent_ids)
     if not ids:
         return {}

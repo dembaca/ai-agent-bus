@@ -33,9 +33,9 @@ def test_follows_the_source_per_channel() -> None:
     assert not planb.on(2, "home") and not planb.on(1, "other")
 
 
-@pytest.mark.parametrize("piece", [0, 14, -1, True, "1"])
+@pytest.mark.parametrize("piece", [0, 14, 16, -1, True, "1"])
 def test_a_bad_piece_is_off(piece: object) -> None:
-    """RT-6.39 step 5: only integers 1 to 13 are switches."""
+    """RT-6.39 step 5: only integers 1 to 15 are switches (14 has none, 15 the file list)."""
     planb.attach(lambda _c: frozenset(range(0, 20)))
     assert not planb.on(piece, "home")  # type: ignore[arg-type]
 
@@ -57,12 +57,19 @@ def test_detach_of_another_source_keeps_the_attached_one() -> None:
     assert not planb.on(1, "home")
 
 
+def test_the_test_env_ignores_fourteen(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#447's review: 14 is the registration sequence, no switch — the test env ignores it too,
+    so all three decoders agree."""
+    monkeypatch.setenv(planb.TEST_ENV, "14,15")
+    assert not planb.on(14, "home") and planb.on(15, "home")
+
+
 def test_the_test_env_switches_pieces_on_everywhere(monkeypatch: pytest.MonkeyPatch,
                                                     caplog: pytest.LogCaptureFixture) -> None:
     """RT-6.39 step 5: CB_PLANB_TEST is on in every channel, without a source; bad entries are ignored."""
-    monkeypatch.setenv(planb.TEST_ENV, "1, 3,x,14")
+    monkeypatch.setenv(planb.TEST_ENV, "1, 3,x,16")
     assert planb.on(1, "any") and planb.on(3, "other")
-    assert not planb.on(2, "any") and not planb.on(14, "any")
+    assert not planb.on(2, "any") and not planb.on(16, "any")
     assert planb.on(1, "any")
     assert sum("'x'" in r.getMessage() for r in caplog.records) == 1
 

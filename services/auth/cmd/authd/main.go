@@ -53,7 +53,8 @@ func run(lookup envname.Lookup) int {
 	// format for everything this program writes.
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 
-	// One reader for the process: each old name is warned about once.
+	// One reader for the process: each old name set beside its new name is
+	// warned about once; one set alone refuses here.
 	env := envname.New(lookup, logger.Warn)
 	cfg, err := config.Load(env)
 	if err != nil {
@@ -72,6 +73,11 @@ func run(lookup envname.Lookup) int {
 		Level: cfg.LogLevel,
 	}))
 	logger.Info("starting", "service", "authd", "version", httpserver.Version)
+	if withCallout {
+		// #428 way 2: the operator's CB_AUTH_LOBBY stays the setting; unset, the start says
+		// what that costs (a session without a bot gets no lobby and falls back to a bot).
+		app.WarnLobbyUnset(callout, logger)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	// Release the handler as soon as the stop begins, not when it ends: a

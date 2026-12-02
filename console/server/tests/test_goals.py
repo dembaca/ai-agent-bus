@@ -15,7 +15,7 @@ from console_server.nats_read import View
 
 from test_asks_stats import NOW, A, B, ack, fleet_with
 
-GOALS_CONSUMER = "person-dembaca_u" + "a" * 55 + "_goals"
+GOALS_CONSUMER = "person-dion_u" + "a" * 55 + "_goals"
 
 
 def iso(sec: float) -> str:
@@ -34,7 +34,7 @@ def goal(gid: str = "plan-b", state: str = "active", percent: int | None = 64,
         g["estimate"] = {"percent": percent, "end": "2026-12-02"}
     g["steps"] = steps if steps is not None else [
         {"name": "gate 3", "state": "done"},
-        {"name": "gate 9", "state": "waits-human", "weight": 2, "who": "dembaca",
+        {"name": "gate 9", "state": "waits-human", "weight": 2, "who": "dion",
          "links": ["https://github.com/dembaca/ai-agent-bus/pull/329"]},
         {"name": "report", "state": "open"},
     ]
@@ -46,7 +46,7 @@ def goals_ack(seq: int, at: float = NOW) -> str:
 
 
 def view_with(*records: tuple[str, bytes]) -> View:
-    """A session's view: the fleet of test_asks_stats (A owned by dembaca and trusting carol,
+    """A session's view: the fleet of test_asks_stats (A owned by dion and trusting carol,
     B owned by carol), A a member of dev, B of ops; and the given goal records delivered on
     this login's goals consumer. Its reader reads (View.bus)."""
     v = View("presence")
@@ -167,13 +167,13 @@ def test_without_a_record_the_answer_is_empty_with_its_reason() -> None:
     """#326, Fable's L1: three reasons — not reading, all refused, none arrived (the login
     service makes no goals consumer for a person yet); never a goal at 0."""
     v = view_with()
-    doc = answer(v, "dembaca")
+    doc = answer(v, "dion")
     assert doc["groups"] == [] and doc["finished"] == []
     assert doc["reading"]["records"] == 0 and "goals consumer" in doc["reading"]["reason"]
     v.goal_book.on_delivery("goals.dev.v1", b"{}", goals_ack(9), GOALS_CONSUMER)
-    assert "all were refused" in answer(v, "dembaca")["reading"]["reason"]
+    assert "all were refused" in answer(v, "dion")["reading"]["reason"]
     v.bus = lambda: {"state": "waiting: for the login's record"}  # type: ignore[method-assign]
-    assert "not reading the bus" in answer(v, "dembaca")["reading"]["reason"]
+    assert "not reading the bus" in answer(v, "dion")["reading"]["reason"]
 
 
 def test_only_the_homes_in_view_and_the_scopes_homes_are_shown() -> None:
@@ -183,10 +183,10 @@ def test_only_the_homes_in_view_and_the_scopes_homes_are_shown() -> None:
     v = view_with(("goals.dev.v1", record("dev", NOW, goal())),
                   ("goals.ops.v1", record("ops", NOW, goal("audit"), by=B)),
                   ("goals.hidden.v1", record("hidden", NOW, goal("secret"))))
-    doc = answer(v, "dembaca", scope="everyone")
+    doc = answer(v, "dion", scope="everyone")
     assert keys(doc) == ["dev/plan-b", "ops/audit"] and doc["reading"]["records"] == 2
-    assert keys(answer(v, "dembaca", scope="mine")) == ["dev/plan-b"]
-    assert keys(answer(v, "dembaca", scope="trusting")) == ["dev/plan-b"]
+    assert keys(answer(v, "dion", scope="mine")) == ["dev/plan-b"]
+    assert keys(answer(v, "dion", scope="trusting")) == ["dev/plan-b"]
     # carol owns B and A trusts her: both homes in "trusting", only ops in "mine"
     assert keys(answer(v, "carol~x", scope="mine")) == ["ops/audit"]
     assert keys(answer(v, "carol~x", scope="trusting")) == ["dev/plan-b", "ops/audit"]
@@ -200,12 +200,12 @@ def test_a_home_that_drops_out_of_view_drops_off_the_page() -> None:
     memberships are older than 24 h it is no home in view and its goals go."""
     from mattermost_ai_agent_bus import natsbus
     v = view_with(("goals.ops.v1", record("ops", NOW, goal("audit"), by=B)))
-    assert keys(answer(v, "dembaca")) == ["ops/audit"]
+    assert keys(answer(v, "dion")) == ["ops/audit"]
     later = NOW + natsbus.MAX_AGE_SEC + 60
     v.fleet.on_delivery(f"presence.member.dev.{A}", encode_claim(),
                         ack("PRESENCE", "console", 500, later), "PRESENCE", "console")
     assert "ops" not in v.fleet.channels()
-    assert keys(answer(v, "dembaca")) == []
+    assert keys(answer(v, "dion")) == []
 
 
 def test_the_card_names_who_estimated_and_marks_stale_and_waits_on_you() -> None:
@@ -214,18 +214,18 @@ def test_the_card_names_who_estimated_and_marks_stale_and_waits_on_you() -> None
     who is the operator's anchor waits on the operator."""
     old = NOW - 3 * 3600
     v = view_with(("goals.dev.v1", record("dev", old, goal(), goal("next", "proposed", None))))
-    doc = answer(v, "dembaca")
+    doc = answer(v, "dion")
     [group] = doc["groups"]
     plan, proposed = group["goals"]
     assert plan["estimate"] == {"percent": 64, "end": "2026-12-02", "by": A,
                                 "byName": "agent-a", "at": int(old) * 1000}
     assert plan["stale"] is True and plan["waitsOnYou"] == 1
-    assert (plan["owner"], plan["ownerKey"]) == ("dembaca", "dembaca")
+    assert (plan["owner"], plan["ownerKey"]) == ("dion", "dion")
     assert proposed["state"] == "proposed" and proposed["estimate"] is None
     assert answer(v, "carol~x")["groups"][0]["goals"][0]["waitsOnYou"] == 0
     assert answer(v, None)["groups"][0]["goals"][0]["waitsOnYou"] is None
     fresh = view_with(("goals.dev.v1", record("dev", NOW - 60, goal())))
-    assert answer(fresh, "dembaca")["groups"][0]["goals"][0]["stale"] is False
+    assert answer(fresh, "dion")["groups"][0]["goals"][0]["stale"] is False
 
 
 def test_the_history_gives_the_trend_the_pace_and_the_finished_list() -> None:
@@ -238,7 +238,7 @@ def test_the_history_gives_the_trend_the_pace_and_the_finished_list() -> None:
         ("goals.dev.v1", record("dev", NOW - 30 * 3600, goal(percent=10, steps=steps0))),
         ("goals.dev.v1", record("dev", NOW - 20 * 3600, goal(percent=None, steps=steps1))),
         ("goals.dev.v1", record("dev", NOW - 60, goal(percent=90, steps=steps2), goal("old", "done"))))
-    doc = answer(v, "dembaca", by="none")
+    doc = answer(v, "dion", by="none")
     [plan] = doc["groups"][0]["goals"]
     assert [p["percent"] for p in plan["trend"]] == [10, None, 90]
     assert plan["pace"] == {"steps": 2, "since": int(NOW - 30 * 3600) * 1000}
@@ -251,14 +251,14 @@ def test_groups_by_repo_and_owner_and_an_unknown_grouping_is_refused() -> None:
     """Fable's L5: the Owner group is keyed by the owner's anchor, labelled by the name."""
     v = view_with(("goals.dev.v1", record("dev", NOW, goal(repo="dembaca/ai-agent-bus"), goal("x"))),
                   ("goals.ops.v1", record("ops", NOW, goal("audit"), by=B)))
-    by_repo = answer(v, "dembaca", by="repo")["groups"]
+    by_repo = answer(v, "dion", by="repo")["groups"]
     assert sorted(g["label"] for g in by_repo) == ["dembaca/ai-agent-bus", "no repo"]
-    by_owner = answer(v, "dembaca", by="owner")["groups"]
-    assert sorted((g["key"], g["label"]) for g in by_owner) == [("carol~x", "carol"), ("dembaca", "dembaca")]
+    by_owner = answer(v, "dion", by="owner")["groups"]
+    assert sorted((g["key"], g["label"]) for g in by_owner) == [("carol~x", "carol"), ("dion", "dion")]
     with pytest.raises(ValueError):
-        answer(v, "dembaca", by="status")
+        answer(v, "dion", by="status")
     with pytest.raises(ValueError):
-        answer(v, "dembaca", scope="all")
+        answer(v, "dion", scope="all")
 
 
 def test_the_history_per_home_is_bounded_and_reduced() -> None:

@@ -549,6 +549,11 @@ def test_hello_json() -> None:
     assert h == {"token": "T", "home": "home", "guests": ["g1", "g2"], "lobby": True,
                  "since": {"home": 5, "other": 9}}
     assert json.loads(build_hello("T", "home", (), False, {})) == {"token": "T", "home": "home"}
+    # #428: the lobby's channel crosses too, so the login service can name a mismatch with its
+    # CB_AUTH_LOBBY instead of granting nothing in silence.
+    h = json.loads(build_hello("T", "home", (), True, {}, lobby_name="agents"))
+    assert h["lobby"] is True and h["lobby_name"] == "agents"
+    assert "lobby_name" not in json.loads(build_hello("T", "home", (), False, {}, lobby_name="agents"))
 
 
 async def test_unit_deliver_drops_and_gap(caplog: pytest.LogCaptureFixture) -> None:
@@ -2506,6 +2511,16 @@ def test_the_bus_reads_the_card_at_each_presence() -> None:
     assert decode_presence(body) == "online" and decode_presence_card(body) == PresenceCard()
 
 
+def test_every_presence_states_that_the_bus_reads_its_dm_lane() -> None:
+    """RT-6.36 step 7: a running NATS bus states `dm_lane` in every presence, so a sender
+    without a Mattermost path of its own knows it may DM here; `dm` keeps its own meaning."""
+    bus, _ = _unit_bus()
+    body = json.loads(bus._presence_body("online"))
+    assert body["dm_lane"] is True
+    assert "dm" not in body  # the home's switch is off here: unchanged
+    assert natsbus.decode_presence_dm_lane(bus._presence_body("bye")) is True
+
+
 def test_the_hello_carries_the_session_part_only_when_the_key_is_shared() -> None:
     """#163, RT-6.36: the part is a hello field; absent means today's name."""
     with_session = json.loads(build_hello("tok", "home", (), False, {}, session="abcdefghijklmnopqrstuvwxyz"))
@@ -2654,6 +2669,73 @@ def test_a_session_part_is_validated_by_the_bus() -> None:
     NatsBus(_settings(), FakeLogin(), "alice", lambda _e: None, session="abcdefghijklmnopqrstuvwxyz")
 
 
+def test_two_botless_servers_in_one_workspace_never_share_a_name(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#412 (Fable): without a bot a session shares the host key by default, so its own part
+    must differ from any other live session's. Without a session id only the holder of the
+    workspace's tie lock keeps and reuses the part; a second live server gets one of its own,
+    not kept. Per harness, a session id of its own keys it, and a restart keeps it."""
+    from mattermost_ai_agent_bus import session_file
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    for var in ("CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID", "PI_SESSION_ID"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(session_file, "_hold_tie", lambda: True)  # the first server
+    first = session_file.nonce()
+    assert session_file.nonce() == first  # its restart keeps it
+    monkeypatch.setattr(session_file, "_hold_tie", lambda: False)  # a second live server
+    other = session_file.nonce()
+    assert other != first and session_file.nonce() != other  # its own, not kept
+    monkeypatch.setattr(session_file, "_hold_tie", lambda: True)
+    assert session_file.nonce() == first  # the holder's part is untouched
+    for var in ("OPENCODE_SESSION_ID", "PI_SESSION_ID"):
+        monkeypatch.setenv(var, "s-1")
+        a = session_file.nonce()
+        monkeypatch.setenv(var, "s-2")
+        b = session_file.nonce()
+        monkeypatch.setenv(var, "s-1")
+        assert a != b and a != first and session_file.nonce() == a, var
+        monkeypatch.delenv(var)
+
+
+def test_a_server_with_a_bot_never_takes_the_workspace_tie_for_its_nonce(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#412 (Fable): a server with a bot, adopting the part its earlier start kept under the
+    workspace's key, keeps no tie lock and is never marked refused: it probes the lock, adopts
+    when no live sibling holds it (a restart) and makes its own part when one does."""
+    import fcntl
+    import os
+
+    from mattermost_ai_agent_bus import session_file
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    for var in ("CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID", "PI_SESSION_ID"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(session_file, "read", lambda: {"CB_MM_BOT_USER_ID": "u" * 26})
+    monkeypatch.setattr(session_file, "_tie_refused", "")
+
+    def no_lock() -> bool:
+        raise AssertionError("a server with a bot took the tie lock")
+
+    monkeypatch.setattr(session_file, "_hold_tie", no_lock)
+    keyed = session_file.keyed_path("nonce")
+    session_file._keep_nonce(keyed, "k" * 26)
+    monkeypatch.setattr(session_file, "_tie_fd", None)
+    lock = session_file.state_dir() / f"tie-{session_file.tie().partition(':')[2]}.lock"
+    other = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)  # a live bot-less sibling holds the tie
+    try:
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        own = session_file.nonce()  # no adoption: a part of its own
+        assert own != "k" * 26 and session_file.tie_refused() == "" and keyed.exists()
+    finally:
+        os.close(other)
+    for f in session_file.state_dir().glob("nonce-u*.env"):
+        f.unlink()
+    # The sibling gone (a restart): the probe gets the lock, adopts by the rename, keeps nothing.
+    assert session_file.nonce() == "k" * 26 and not keyed.exists()
+    assert session_file._tie_fd is None and session_file._probe_fd is None and session_file.tie_refused() == ""
+
+
 def test_the_session_nonce_is_made_once_and_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """#163: a resumed session and a restarted server keep the name."""
     from mattermost_ai_agent_bus import session_file
@@ -2670,22 +2752,24 @@ def test_the_session_nonce_is_made_once_and_kept(tmp_path: Path, monkeypatch: py
 
 def test_the_key_is_shared_only_under_host(monkeypatch: pytest.MonkeyPatch) -> None:
     """#163: only a shared host key needs the session part; the MCP component's
-    CB_ name with the old one as the fallback (RT-6.44)."""
+    CB_ name; the old one alone refuses since 0.106.0 (RT-6.44): ignored, the
+    host would fall back to an ephemeral key and lose its names across a restart."""
     from mattermost_ai_agent_bus import login
-    from mattermost_ai_agent_bus.config import EnvConflict
+    from mattermost_ai_agent_bus.config import EnvConflict, EnvRefused
 
     monkeypatch.delenv("CB_LOGIN_NKEY", raising=False)
     monkeypatch.delenv("MM_LOGIN_NKEY", raising=False)
     assert not login.shared_key()
-    monkeypatch.setenv("MM_LOGIN_NKEY", "host")  # the old name, still read
-    assert login.shared_key()
+    monkeypatch.setenv("MM_LOGIN_NKEY", "host")  # the old name alone: refused, never ignored
+    with pytest.raises(EnvRefused, match="MM_LOGIN_NKEY is no longer read since 0.106.0; set CB_LOGIN_NKEY"):
+        login.shared_key()
     monkeypatch.setenv("CB_LOGIN_NKEY", "host")  # the same value under both: fine
     assert login.shared_key()
-    monkeypatch.setenv("CB_LOGIN_NKEY", "ephemeral")  # different: the start is refused
+    monkeypatch.setenv("MM_LOGIN_NKEY", "ephemeral")  # different: the start is refused
     with pytest.raises(EnvConflict):
         login.shared_key()
     monkeypatch.delenv("MM_LOGIN_NKEY")
-    assert not login.shared_key()  # the new name alone
+    assert login.shared_key()  # the new name alone
 
 
 def test_a_late_registered_server_adopts_its_earlier_part(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2694,6 +2778,11 @@ def test_a_late_registered_server_adopts_its_earlier_part(tmp_path: Path, monkey
     from mattermost_ai_agent_bus import session_file
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    # Keyed as Claude Code keys it, also when the suite runs inside an OpenCode or pi session
+    # (whose ids key the part of their own since #412).
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "late-registered")
+    for var in ("OPENCODE_SESSION_ID", "PI_SESSION_ID"):
+        monkeypatch.delenv(var, raising=False)
     uid = "u" * 26
     earlier = "abcdefghijklmnopqrstuvwxyz"
     keyed = session_file.keyed_path("nonce")
@@ -2819,7 +2908,7 @@ async def test_a_plan_b_record_switches_its_pieces_on_for_a_granted_channel() ->
 
 
 @pytest.mark.parametrize("body", [
-    _planb_body(pieces=(1, 14)), _planb_body(pieces=(0,)), _planb_body(pieces=(True,)),
+    _planb_body(pieces=(1, 16)), _planb_body(pieces=(0,)), _planb_body(pieces=(True,)),
     _planb_body(pieces=(1, 1)), _planb_body("other"), _planb_body(extra=1),
     json.dumps({"v": 2, "channel": "home", "pieces": [1]}).encode(), b"nope",
 ])
@@ -2904,8 +2993,9 @@ def test_decode_planb_is_strict() -> None:
     """RT-6.39 step 5: exactly v, channel and pieces."""
     assert natsbus.decode_planb(_planb_body(pieces=()), "home") == frozenset()
     assert natsbus.decode_planb(_planb_body(pieces=range(1, 14)), "home") == frozenset(range(1, 14))
+    assert natsbus.decode_planb(_planb_body(pieces=(1, 15)), "home") == frozenset({1, 15})
     with pytest.raises(natsbus.MessageError):
-        natsbus.decode_planb(_planb_body(pieces=range(1, 15)), "home")
+        natsbus.decode_planb(_planb_body(pieces=range(1, 17)), "home")
     with pytest.raises(natsbus.MessageError):
         natsbus.decode_planb(b'{"v":1,"channel":"home"}', "home")
     with pytest.raises(natsbus.MessageError):
@@ -3127,3 +3217,15 @@ def test_the_name_has_no_prefix_by_default() -> None:
     """#274: the bus's own name is the hash alone, as the login service issues it."""
     bus, _ = _unit_bus()
     assert len(bus.name) == natsbus.NAME_HASH_LEN and "-" not in bus.name and bus.agent_ok(bus.name)
+
+
+def test_a_relayed_dms_owner_is_a_username_or_none() -> None:
+    """RT-6.47, #465 cross-review: `owner` is the owner the bridge checked, lower case; an
+    older bridge states none (''), and anything that is no username refuses the body."""
+    base = {"v": 1, "mm": "p" * 26, "text": "hi", "files": 0, "at": 1, "from": "bob-bot"}
+    got = natsbus.decode_relay(json.dumps({**base, "owner": "Dion"}).encode(), "b" * 26, "@dm", 1, 1.0)
+    assert got.owner == "dion"
+    assert natsbus.decode_relay(json.dumps(base).encode(), "b" * 26, "@dm", 1, 1.0).owner == ""
+    for bad in ("a b", "@x", 7):
+        with pytest.raises(natsbus.MessageError):
+            natsbus.decode_relay(json.dumps({**base, "owner": bad}).encode(), "b" * 26, "@dm", 1, 1.0)

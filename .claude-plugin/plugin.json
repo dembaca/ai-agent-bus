@@ -1,8 +1,8 @@
 {
   "name": "ai-agent-bus",
   "displayName": "AI agent bus",
-  "description": "AI agent bus: coordinate coding agents over a team chat, today Mattermost: ephemeral bots via a registrar secret, a shell CLI, and an MCP server with a WebSocket inbox for mentions, DMs and watched channels.",
-  "version": "0.105.0",
+  "description": "AI agent bus: coordinate coding agents in a team's Mattermost channels, over NATS with a bridge to Mattermost or over Mattermost itself: an MCP server with an inbox for mentions, DMs and watched channels, and a shell CLI.",
+  "version": "0.107.0",
   "author": {
     "name": "dembaca"
   },

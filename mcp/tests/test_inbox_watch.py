@@ -56,8 +56,8 @@ class _FakeClient:
 
 @pytest.fixture(autouse=True)
 def _no_channel_ids(monkeypatch):
-    monkeypatch.delenv("MM_PROJECT_CHANNEL_ID", raising=False)
-    monkeypatch.delenv("MM_CHANNEL_ID", raising=False)
+    monkeypatch.delenv("CB_MM_PROJECT_CHANNEL_ID", raising=False)
+    monkeypatch.delenv("CB_MM_CHANNEL_ID", raising=False)
 
 
 @pytest.mark.asyncio
@@ -95,7 +95,7 @@ async def test_a_channel_given_only_by_id_is_watched_and_counted(monkeypatch):
     from mattermost_ai_agent_bus import hookapi
 
     proj = "p" * 26
-    monkeypatch.setenv("MM_PROJECT_CHANNEL_ID", proj)
+    monkeypatch.setenv("CB_MM_PROJECT_CHANNEL_ID", proj)
     client = _FakeClient()
     client.work_channel_id = lambda: _const(proj)
     inbox = WebSocketInbox(client=client)

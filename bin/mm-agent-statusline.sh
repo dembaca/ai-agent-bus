@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 # The bus name of this session, for Claude Code's status line (RT-6.10).
 #
-#   mm-agent-statusline.sh < status-json    # prints "@agent-… " or "👑 @agent-… "
+#   mm-agent-statusline.sh < status-json    # prints "@agent-… " or "👑 @agent-… ",
+#                                           # without a bot "@<NATS name>"
 #   mm-agent-statusline.sh --usage-only < status-json    # prints nothing
 #
 # Claude Code runs one statusLine command and pipes the session JSON into it,
 # so a plugin cannot add a segment of its own: call this from your status line
 # script, or set it as the command. It finds the bot like the hooks do —
 # CB_MM_BOT_USERNAME in a host-managed session, else the session file keyed on
-# session_id — and reads only the name and id from it, never the token. 👑
-# while this agent holds the coordinator crown. Prints nothing off the bus.
+# session_id — and reads only the name and id from it, never the token. A
+# session without a Mattermost bot shows its NATS name from the endpoint file
+# (RT-6.18 step 13). 👑 while this agent holds the coordinator crown. Prints
+# nothing off the bus.
 # Local files only, no API call: the status line runs every second. Except in a
 # keyless corral session (RT-6.18): the crown lease is on the host, so it asks
 # the session's MCP server (/v1/me, 1 s at most, loopback) and, without an
@@ -29,7 +32,7 @@ usage_only=0
 input=""
 [[ -t 0 ]] || input="$(cat 2>/dev/null || true)"
 # The names (#169), quietly: a warning goes to env-names.log in the state
-# directory; names that differ show no status line.
+# directory; names that differ or an old one alone show no status line.
 # shellcheck source=mm-agent-lib.sh
 CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$(cd "$(dirname "$0")" && pwd)/mm-agent-lib.sh"
 [[ -z "$CB_ENV_ERR" ]] || exit 0
@@ -37,13 +40,25 @@ name="${CB_MM_BOT_USERNAME:-}"
 uid="${CB_MM_BOT_USER_ID:-}"
 sid="$(jq -r '.session_id // empty' <<<"$input" 2>/dev/null || true)"
 sid="${sid:-${CLAUDE_CODE_SESSION_ID:-}}"
-if [[ -z "$name" ]]; then
-  [[ -n "$sid" ]] || exit 0
+if [[ -z "$name" && -n "$sid" ]]; then
   key="$(printf '%s' "$sid" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
   f="${STATE}/mcp-sid-${key}.env"
-  [[ -f "$f" ]] || exit 0
-  name="$(mm_kv "$f" CB_MM_BOT_USERNAME MM_BOT_USERNAME)"
-  uid="$(mm_kv "$f" CB_MM_BOT_USER_ID MM_BOT_USER_ID)"
+  if [[ -f "$f" ]]; then
+    name="$(mm_kv "$f" CB_MM_BOT_USERNAME MM_BOT_USERNAME)"
+    uid="$(mm_kv "$f" CB_MM_BOT_USER_ID MM_BOT_USER_ID)"
+  fi
+fi
+# A session without a Mattermost bot (every channel over NATS, RT-6.18 step 13)
+# has no bot name: the bus shows and addresses it by its NATS name, which its
+# running MCP server writes into the session's endpoint file (CB_STATE_KEY).
+# Local, no API call; a server that is gone names nothing.
+nats_key=""
+if [[ -z "$name" && -n "$sid" ]]; then
+  key="$(CLAUDE_CODE_SESSION_ID="$sid" mm_state_key 2>/dev/null)" || key=""
+  if [[ "$key" =~ ^[a-z2-7]{25}$ ]]; then
+    name="$key"
+    nats_key="$key"
+  fi
 fi
 [[ -n "$name" ]] || exit 0
 
@@ -90,7 +105,13 @@ fi
 # shellcheck source=mm-agent-symbols.sh
 source "$(cd "$(dirname "$0")" && pwd)/mm-agent-symbols.sh"
 crown=""
-if [[ "$uid" =~ ^[a-z0-9]{26}$ ]]; then
+if [[ -n "$nats_key" && -z "${CB_BUS_MCP_ENDPOINT:-}" ]]; then
+  # The NATS name keys the crown's state file of a session without a bot; only the
+  # one read above from the endpoint file, never CB_MM_BOT_USER_ID (a bot id there).
+  coord="$(mm_bot_state_file coord "$nats_key" 2>/dev/null)" || coord=/dev/null
+  until_="$(sed -n 's/^CROWN_UNTIL=//p' "$coord" 2>/dev/null | head -1)"
+  [[ "$until_" =~ ^[0-9]+$ ]] && (( until_ > $(date +%s) )) && crown="$CB_CROWN "
+elif [[ "$uid" =~ ^[a-z0-9]{26}$ ]]; then
   if [[ -n "${CB_BUS_MCP_ENDPOINT:-}" ]]; then
     # shellcheck source=mm-agent-lib.sh
     source "$(cd "$(dirname "$0")" && pwd)/mm-agent-lib.sh"

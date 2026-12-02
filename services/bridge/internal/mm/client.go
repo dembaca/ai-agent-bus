@@ -146,6 +146,9 @@ type User struct {
 	// token; for another both are empty, and no account is bound.
 	Deactivated, Guest    bool
 	AuthService, AuthData string
+	// Set by UserByName only: a bot's description, which the registrar binds
+	// (ADR-003); "" for a person or a bot without one.
+	Description string
 }
 
 // Members lists a channel's members: the bots' usernames and status texts.
@@ -202,6 +205,54 @@ func (c *Client) GetUser(ctx context.Context, userID string) (User, error) {
 		Guest: slices.Contains(strings.Fields(raw.Roles), "system_guest"), AuthService: raw.AuthService,
 		AuthData: raw.AuthData}, nil
 }
+
+// UserByName reads one user by username, as GetUser by id, with a bot's
+// description (its user object's bot_description). An unknown name is
+// ErrNoSuchUser, so a caller tells it from a failed read (the DM relay,
+// #460).
+func (c *Client) UserByName(ctx context.Context, username string) (User, error) {
+	var raw struct {
+		ID             string `json:"id"`
+		Username       string `json:"username"`
+		IsBot          bool   `json:"is_bot"`
+		DeleteAt       int64  `json:"delete_at"`
+		Roles          string `json:"roles"`
+		BotDescription string `json:"bot_description"`
+	}
+	path := "/api/v4/users/username/" + url.PathEscape(username)
+	if err := c.do(ctx, "GET", path, nil, &raw); err != nil {
+		var st *StatusError
+		if errors.As(err, &st) && st.Status == http.StatusNotFound {
+			return User{}, fmt.Errorf("mattermost: no user %q: %w", username, ErrNoSuchUser)
+		}
+		return User{}, fmt.Errorf("mattermost: user %q: %w", username, err)
+	}
+	if raw.ID == "" {
+		return User{}, fmt.Errorf("mattermost: no user %q: %w", username, ErrNoSuchUser)
+	}
+	return User{ID: raw.ID, Username: raw.Username, IsBot: raw.IsBot, Deactivated: raw.DeleteAt != 0,
+		Guest: slices.Contains(strings.Fields(raw.Roles), "system_guest"), Description: raw.BotDescription}, nil
+}
+
+// BotOwner reads a bot's owner as Mattermost keeps it (`owner_id` of
+// /api/v4/bots/<id>): the account that created or took over the bot. Reading
+// another's bot needs `read_others_bots`, which the admin token has (the DM
+// relay's owner check, #460).
+func (c *Client) BotOwner(ctx context.Context, botID string) (string, error) {
+	var raw struct {
+		OwnerID string `json:"owner_id"`
+	}
+	if err := c.do(ctx, "GET", "/api/v4/bots/"+url.PathEscape(botID), nil, &raw); err != nil {
+		return "", fmt.Errorf("mattermost: bot %q: %w", botID, err)
+	}
+	if raw.OwnerID == "" {
+		return "", fmt.Errorf("mattermost: bot %q names no owner", botID)
+	}
+	return raw.OwnerID, nil
+}
+
+// ErrNoSuchUser is UserByName's answer for a name Mattermost does not know.
+var ErrNoSuchUser = errors.New("no such user")
 
 // errNoUser is GetUser's answer for a body that names no user.
 var errNoUser = errors.New("no user in the answer")
@@ -472,6 +523,71 @@ func (c *Client) ChannelPage(ctx context.Context, channelID string, page, perPag
 	return list.posts(), nil
 }
 
+// ChannelPageBefore reads one page of a channel's posts, newest first: the
+// newest perPage posts (PageSize at most) older than the post `before`, or the
+// channel's newest with before "". The posts come sorted by create_at
+// ascending, as ChannelPage's. Mattermost compares create_at strictly
+// (sqlstore getPostsAround), so a post with the same create_at as `before` is
+// not in the answer: a caller that pages on keeps the run at the page's old
+// end out of its cursor (NewestRead). One request whatever the
+// channel's size, so a walk back costs one page per page (#457).
+func (c *Client) ChannelPageBefore(ctx context.Context, channelID, before string, perPage int) ([]Post, error) {
+	if perPage <= 0 || perPage > PageSize {
+		perPage = PageSize
+	}
+	path := "/api/v4/channels/" + url.PathEscape(channelID) + "/posts?per_page=" + strconv.Itoa(perPage)
+	if before != "" {
+		path += "&before=" + url.QueryEscape(before)
+	}
+	var list postList
+	if err := c.doLimit(ctx, "GET", path, nil, &list, catchUpCap); err != nil {
+		return nil, fmt.Errorf("mattermost: channel %q: %w", channelID, err)
+	}
+	return list.posts(), nil
+}
+
+// NewestRead reads one page of a channel's window from since on, from its
+// newest post back (#457): the newest `limit` posts (PageSize at most) below
+// the post `before` ("" for the channel's newest), those created before since
+// left out, ascending. more says posts at or after since remain below the
+// page, and next is the post the following page reads below. A full page's
+// oldest run of one create_at may go on below it, and Mattermost's `before`
+// is strict, so that run is left to the next page whole: next is the oldest
+// post above it. A page that is one run alone (200 posts in one millisecond)
+// goes on below its oldest post, and the rest of that run is not read. An
+// empty page ends the read: so does a cursor post removed for good meanwhile
+// (a retention job), which leaves the older posts unread.
+func (c *Client) NewestRead(ctx context.Context, channelID string, since int64, before string,
+	limit int) (posts []Post, next string, more bool, err error) {
+	if limit <= 0 || limit > PageSize {
+		limit = PageSize
+	}
+	page, err := c.ChannelPageBefore(ctx, channelID, before, limit)
+	if err != nil {
+		return nil, "", false, err
+	}
+	reached := len(page) < limit
+	keep := make([]Post, 0, len(page))
+	for _, post := range page {
+		if post.CreateAt < since {
+			reached = true // the page's older part: nothing of the window
+			continue
+		}
+		keep = append(keep, post)
+	}
+	if reached || len(keep) == 0 {
+		return keep, "", false, nil
+	}
+	run := 1
+	for run < len(keep) && keep[run].CreateAt == keep[0].CreateAt {
+		run++
+	}
+	if run == len(keep) {
+		return keep, keep[0].ID, true, nil
+	}
+	return keep[run:], keep[run].ID, true, nil
+}
+
 // PostsFrom reads a channel's posts created at or after since, oldest first,
 // at most limit of them; more says posts at or after since remain past those.
 // A run of posts with one create_at is carried whole, over the limit, so the
@@ -558,6 +674,17 @@ func (c *Client) ThreadPage(ctx context.Context, postID, fromPost string, fromCr
 // Create posts text in channelID, as a reply to rootID when that is set.
 func (c *Client) Create(ctx context.Context, channelID, text, rootID string,
 	props map[string]any) (string, error) {
+	id, _, err := c.CreateWithFiles(ctx, channelID, text, rootID, props, nil)
+	return id, err
+}
+
+// CreateWithFiles is Create with file ids to attach (plan B piece 8, RT-6.33):
+// it answers the new post's id and the file ids Mattermost attached, which
+// are only files the posting bot uploaded itself to that channel and not yet
+// attached; Mattermost drops any other id without an error, so the caller
+// compares. A refusal is mirror.Refused as Create's.
+func (c *Client) CreateWithFiles(ctx context.Context, channelID, text, rootID string,
+	props map[string]any, fileIDs []string) (string, []string, error) {
 	body := map[string]any{"channel_id": channelID, "message": text}
 	if rootID != "" {
 		body["root_id"] = rootID
@@ -565,16 +692,39 @@ func (c *Client) Create(ctx context.Context, channelID, text, rootID string,
 	if len(props) > 0 {
 		body["props"] = props
 	}
+	if len(fileIDs) > 0 {
+		body["file_ids"] = fileIDs
+	}
 	var p struct {
-		ID string `json:"id"`
+		ID      string   `json:"id"`
+		FileIDs []string `json:"file_ids"`
 	}
 	if err := c.do(ctx, "POST", "/api/v4/posts", body, &p); err != nil {
-		return "", refuse(err)
+		return "", nil, refuse(err)
 	}
 	if p.ID == "" {
-		return "", errors.New("mattermost: a post without an id")
+		return "", nil, errors.New("mattermost: a post without an id")
 	}
-	return p.ID, nil
+	return p.ID, p.FileIDs, nil
+}
+
+// PatchMessage replaces a post's text (PUT /api/v4/posts/{id}/patch), as
+// the client's own bot: the mirror appends the line of files Mattermost
+// dropped once its answer showed them.
+func (c *Client) PatchMessage(ctx context.Context, postID, text string) error {
+	return refuse(c.do(ctx, "PUT", "/api/v4/posts/"+url.PathEscape(postID)+"/patch",
+		map[string]any{"message": text}, nil))
+}
+
+// FileFacts is what the mirror checks of a file before it attaches it
+// (mirror.FileSink): its uploader, channel, post and deletion.
+func (c *Client) FileFacts(ctx context.Context, fileID string) (mirror.FileFacts, error) {
+	info, err := c.FileInfo(ctx, fileID)
+	if err != nil {
+		return mirror.FileFacts{}, err
+	}
+	return mirror.FileFacts{UserID: info.UserID, ChannelID: info.ChannelID,
+		PostID: info.PostID, DeleteAt: info.DeleteAt}, nil
 }
 
 // DirectChannel opens (or finds) the direct message channel between the
@@ -619,9 +769,9 @@ func (c *Client) Unreact(ctx context.Context, postID, emoji string) error {
 
 // FileInfo is what Mattermost keeps about one uploaded file (RT-6.23), the
 // fields the reads use: its name, extension and mime type, its size in bytes,
-// an image's bounds, the post it is attached to, who uploaded it — Mattermost
-// makes the uploader the post's author — and whether a preview image was
-// made. extension is lower case without the dot; width and height are an
+// an image's bounds, the post it is attached to, its channel and deletion
+// time, who uploaded it — Mattermost attaches a file only to a post of its
+// uploader — and whether a preview image was made. extension is lower case without the dot; width and height are an
 // image's, 0 else.
 type FileInfo struct {
 	ID              string `json:"id"`
@@ -634,6 +784,8 @@ type FileInfo struct {
 	PostID          string `json:"post_id"`
 	UserID          string `json:"user_id"`
 	HasPreviewImage bool   `json:"has_preview_image"`
+	ChannelID       string `json:"channel_id"` // the channel it was uploaded to
+	DeleteAt        int64  `json:"delete_at"`  // 0 while it is not deleted
 }
 
 // UploadFile uploads one file to a channel (POST /api/v4/files, multipart:

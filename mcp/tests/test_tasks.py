@@ -400,7 +400,7 @@ _SKILL = Path(server.__file__).resolve().parents[3] / "skills" / "ai-agent-bus"
 # Per-load budgets, about 10 % over the 0.57.0 size (in brackets): SKILL.md is
 # the core every agent loads; the files next to it are read only when they apply.
 _SKILL_BUDGET = {
-    "SKILL.md": 19_520,                # + 120: a `replayed` item: read its thread first (RT-6.42 step 12); + 140: a "Bus warning" line is the human's, no task (RT-6.34); + 80: a reply in an agent's thread wakes only it (RT-6.6 step 5, #207); (16726) was 22,144 before the runtime split; + RT-6.26, + go / no-go (RT-6.11), + 100: no BLOCKED on a human (RT-6.11), + 120: end the turn after an ask (RT-6.11), + 80: only_human (RT-6.25), + 160: the fields of ask_human (RT-6.11), + 120: the 👑's receipts (RT-6.12 step 7), + 80: `debug` grants nothing (RT-6.31), + 60: which fields the floor reads (RT-6.25 step 1), + 90: for_crown (RT-6.6 step 5), + 80: never answer only in the terminal (RT-6.2 step 2), + 220: how to attach a file, headless and offline (RT-6.33), + 180: never self-register in a corral sandbox (RT-6.18), + 310: one terminal sentence once the result is on the bus (RT-6.2 step 2) and the skill back after a compaction (RT-6.7), + 30: people see a NATS home only via a bridge (RT-6.36 step 6), + 30: a `not_approver` yes approves nothing (RT-6.42 step 9), + 120: one OpenCode session per process under corral (RT-6.20 step 1)
+    "SKILL.md": 20_050,                # + 250: a DM without a bot goes over NATS or through the bridge, an offline one waits, a replayed one is checked (RT-6.47, #460); + 120 (#429): a foreign agent's `owner` is `unknown` with an `owner_reason` (RT-6.41 step 4), the old 19_680 below;                # + 120: what a post with files over NATS answers (RT-6.33 step 5, #411); + 120: a `replayed` item: read its thread first (RT-6.42 step 12); + 140: a "Bus warning" line is the human's, no task (RT-6.34); + 40: the old corral host hooks named instead of a host-held token, and the sandbox decides (RT-6.18 step 15); + 80: a reply in an agent's thread wakes only it (RT-6.6 step 5, #207); (16726) was 22,144 before the runtime split; + RT-6.26, + go / no-go (RT-6.11), + 100: no BLOCKED on a human (RT-6.11), + 120: end the turn after an ask (RT-6.11), + 80: only_human (RT-6.25), + 160: the fields of ask_human (RT-6.11), + 120: the 👑's receipts (RT-6.12 step 7), + 80: `debug` grants nothing (RT-6.31), + 60: which fields the floor reads (RT-6.25 step 1), + 90: for_crown (RT-6.6 step 5), + 80: never answer only in the terminal (RT-6.2 step 2), + 220: how to attach a file, headless and offline (RT-6.33), + 180: never self-register in a corral sandbox (RT-6.18), + 310: one terminal sentence once the result is on the bus (RT-6.2 step 2) and the skill back after a compaction (RT-6.7), + 30: people see a NATS home only via a bridge (RT-6.36 step 6), + 30: a `not_approver` yes approves nothing (RT-6.42 step 9), + 120: one OpenCode session per process under corral (RT-6.20 step 1)
     "runtime-claude-code.md": 4_850,    # (4417)
     "runtime-no-hooks.md": 2_760,       # (2381) + 160: no ⏳ without turn hooks (RT-6.6 step 10)
     "self-registration.md": 2_460,      # (2234) + 10: never in a corral sandbox (RT-6.18)
@@ -469,10 +469,11 @@ _INSTRUCTION_BUDGET = {
     # + 120 each, RT-6.34: the host's login-approval ask is not the agent's, a reaction approves nothing.
     # + 60 each, RT-6.6 step 5 (#207): a reply in another agent's thread is that agent's, not the crown's.
     # + 90 each (+ 100 host-managed), RT-6.34: a 'Bus warning' line on a copied login key is the human's, no task.
+    # The host process, the relay and the host's "bus off" variant went with the cutover's
+    # host side (plan B piece 14d); a corral sandbox is a variant of its own.
     "self-registering": (2850, 3200, 3350),   # (1860, 2128, 2267)
     "host-managed": (2690, 3020, 3170),       # (1680, 1948, 2087); + get_file (RT-6.23)
-    "hosted": (2800, 3150, 3300),             # (1806, 2074, 2213)
-    "unavailable": (3000, 3350, 3500),        # (1987, 2255, 2394)
+    "sandbox": (2740, 3080, 3220),            # session_start refuses inside, RT-6.18
 }
 
 
@@ -482,9 +483,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
     """RT-6.9: the MCP instructions are the per-turn text, in the context of
     every request whether the skill is loaded or not: no variant grows past
     its budget without the budget changing here, with a reason."""
-    monkeypatch.setattr(server, "HOST_MANAGED", variant in ("host-managed", "hosted"))
-    monkeypatch.setattr(server, "HOSTED", variant == "hosted")
-    monkeypatch.setattr(server, "UNAVAILABLE", "x" * 300 if variant == "unavailable" else "")
+    monkeypatch.setattr(server, "HOST_MANAGED", variant == "host-managed")
+    monkeypatch.setattr(server, "SANDBOX", "CORRAL_SANDBOX" if variant == "sandbox" else "")
     monkeypatch.setattr(server, "PUSH", mode >= 1)
     monkeypatch.setattr(server, "RELAY", mode == 2)
     assert len(server._instructions()) <= _INSTRUCTION_BUDGET[variant][mode]
@@ -501,9 +501,14 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # the more_pending item of wait_for_events. Counting what the bus costs must not cost
 # tokens itself: a change here is a deliberate one, with this hash updated in the same PR
 # and a reason in its body. The plugin version and a digest's clock time are left out.
-# Last change (#397, on top of #384's): the session_start doc names its no_bot answer of a
-# bot-less session (and is shortened elsewhere to stay within test_stats.STATIC_BOUND).
-_MODEL_TEXT_SHA256 = "f1e9f849a3caff78f0d512af6b1c026c2c969ba10b615dfeb48fd27ecbfb7e5e"
+# Recomputed in the merge of the flip (plan B piece 14c-2c): its get_me docstring (the NATS name
+# without a bot) on top of this branch's instructions without the host process; recomputed
+# again in #407's merge of cutover/plan-b: the old setting names refused (#169) on top.
+# #411 (PR 414): SKILL.md names what a post with files over NATS answers (files_attached,
+# files_refused; copy_pending, copy_error: do not post again).
+# #460 (PR 465): SKILL.md names a DM without a bot (over NATS or through the bridge, an
+# offline recipient, a replayed DM to check), RT-6.47.
+_MODEL_TEXT_SHA256 = "7c9b24dd5eebce6d6cdf3d9a5c379de9f856a9384032cc57467dc2e2a592af73"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
@@ -521,12 +526,11 @@ def _model_text(monkeypatch) -> bytes:
     import hashlib
 
     parts: list[str] = []
-    names = ("HOST_MANAGED", "HOSTED", "UNAVAILABLE", "PUSH", "RELAY")
+    names = ("HOST_MANAGED", "SANDBOX", "PUSH", "RELAY")
     before = {name: getattr(server, name) for name in names}
-    for host, hosted, unavailable in ((False, False, ""), (True, False, ""), (True, True, ""),
-                                      (False, False, "x" * 300)):
+    for host, sandbox in ((False, ""), (True, ""), (False, "CORRAL_SANDBOX")):
         for push, relay in ((False, False), (True, False), (True, True)):
-            for name, value in (("HOST_MANAGED", host), ("HOSTED", hosted), ("UNAVAILABLE", unavailable),
+            for name, value in (("HOST_MANAGED", host), ("SANDBOX", sandbox),
                                 ("PUSH", push), ("RELAY", relay)):
                 monkeypatch.setattr(server, name, value)
             parts.append(server._instructions())
@@ -669,7 +673,7 @@ async def test_an_fyi_reply_wakes_the_threads_starter(bus, monkeypatch):
     thread, so it is pushed; an agent that only posted in a thread gets it in
     the digest."""
     monkeypatch.setattr(server, "_my_roots", set())
-    monkeypatch.setenv("MM_BOT_USER_ID", ME)
+    monkeypatch.setenv("CB_MM_BOT_USER_ID", ME)
     bus([P("t", ME, "TASK · x"), P("a1", A, "ACK", root="t"),
          P("t2", LEIT, "TASK · y"), P("m1", ME, "ACK", root="t2")])
 
@@ -725,9 +729,9 @@ async def test_every_tool_refuses_an_unknown_argument_and_names_the_valid_ones()
 
 def test_the_instructions_name_the_props_prefix_in_force(monkeypatch):
     """RT-6.16 step 8: an agent reads the prefix with the instructions, not from a refusal."""
-    monkeypatch.delenv("MM_PROPS_PREFIX", raising=False)
+    monkeypatch.delenv("CB_PROPS_PREFIX", raising=False)
     assert "props keys start with x_." in server._instructions()
-    monkeypatch.setenv("MM_PROPS_PREFIX", "bgl_")
+    monkeypatch.setenv("CB_PROPS_PREFIX", "bgl_")
     assert "props keys start with bgl_." in server._instructions()
 
 
@@ -772,6 +776,29 @@ def test_a_cause_that_may_hold_a_credential_names_the_type_only():
     # what must stay readable: a path without a secret word or a long run
     for text in ("post failed with 403", "the thread is gone"):
         assert "details hidden" not in srv._cause_text(RuntimeError(text)), text
+
+
+def test_an_id_in_a_cause_is_no_credential():
+    """#429 point 2: a plain NotFound was hidden because the post id in it matched the
+    long-run guard. The bus's own ids are shown with their message; a key-like run is not."""
+    from mattermost_ai_agent_bus import server as srv
+
+    not_found = type("NotFound", (Exception,), {})  # the type decides, not the message
+    for text in ("NotFound: post 9qftuuwr6tdm5gzfjjx3x1wu6r",
+                 "NotFound: n1:ai-agent-bus-dev:4144"):
+        got = srv._cause_text(not_found(text))
+        assert "details hidden" not in got and text in got, got
+    got = srv._cause_text(RuntimeError("the agent nats-zaw46q5xueykrszja7mp3tu47 is gone"))
+    assert "details hidden" not in got, got
+    # a run that only looks like an id stays hidden, and so does a named secret
+    for text in ("abcdefghijklmnopqrstuvwx", "A1b2C3d4" * 4, "a" * 33, "token=abcdefgh"):
+        assert "details hidden" in srv._cause_text(RuntimeError(text)), text
+    # #441's review: a bare 26-character run is a Mattermost token's shape, not an id — it is
+    # shown only in a NotFound that names it, never bare and never in another cause.
+    bare = "z" * 26
+    assert "details hidden" in srv._cause_text(RuntimeError(f"login failed for {bare}"))
+    assert "details hidden" in srv._cause_text(type("NotFound", (Exception,), {})(bare))
+    assert bare in srv._cause_text(type("NotFound", (Exception,), {})("post " + bare))
 
 
 def test_a_http_status_error_names_the_status_and_hides_the_query_and_body(monkeypatch):

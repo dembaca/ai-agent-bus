@@ -3,8 +3,8 @@
 bot (nobot.held) and with its NATS name is served by the hook API - authenticated by the
 server's own key, as every session - and every route keys by the NATS name (identity.py); the
 status, the crown and the heartbeat run without a token where the status is mirrored (plan B
-piece 9, lease._beats). With a bot every answer is as before. Inert until piece 14c-2c flips
-nobot.CROWN_NEEDS_BOT: no session decides so yet.
+piece 9, lease._beats). With a bot every answer is as before. Switched on by plan B piece 14c-2c,
+the flip.
 
 Unit tests on the fake NATS bus of test_nats_port.py with every plan B piece on and every
 Mattermost call of the adapter failing the test; with MM_TEST_NATS=1 and CB_NATS_SERVER one test
@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from pathlib import Path
 from typing import Any
 
@@ -23,13 +24,17 @@ from fakes import WORK, HookClient
 from test_crown_nats import HOME, NAME_ME, World, claimant
 from test_nats_port import FakeNats, make
 from test_natsbus import FakeLogin
+from test_planb_gate5_replay import History
 from test_planb_piece12 import rig  # noqa: F401 — the real nats-server's fixture
 from test_planb_piece14 import _real
 
 from mattermost_ai_agent_bus import (
     channel, hookapi, identity, lease, natsbus, nobot, ownpost, server, session_file, unread, watermark,
 )
-from mattermost_ai_agent_bus.model import Post
+from mattermost_ai_agent_bus import nats_port
+from mattermost_ai_agent_bus.events import PostEvent, ReactionEvent
+from mattermost_ai_agent_bus.model import Post, Reaction
+from mattermost_ai_agent_bus.natsbus import PersonEvent, PersonMessage
 
 ALL = ",".join(str(p) for p in range(1, 14))
 HOME_ID = "h" * 26
@@ -63,7 +68,7 @@ def _clean(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     nobot.reset()
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
-    monkeypatch.delenv("MM_BOT_USER_ID", raising=False)
+    monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
     monkeypatch.setattr(lease, "_beat_off", "")
     monkeypatch.setattr(lease, "_beat_warned", False)
     yield
@@ -202,18 +207,6 @@ async def test_without_a_nats_name_every_route_is_a_503(bl: BotLess, serve: Any)
     assert bl.calls == []
 
 
-@pytest.mark.parametrize("note", [nobot.WAITING, nobot.REGISTERING, nobot.FAILED.format(why="RuntimeError")])
-async def test_an_open_or_failed_registration_is_a_503_with_its_reason(serve: Any, note: str) -> None:
-    """RT-6.18 step 13: the host process's decision open, the bot being registered, or its
-    registration failed: no token and no decision without a bot, so 503 with nobot.status."""
-    client = HookClient()
-    client.token = None
-    nobot._set_note(client, note)
-    _, h = await serve(client)
-    r = await h.get("/v1/me")
-    assert r.status_code == 503 and r.json() == {"error": "no bus session", "no_bot": note}
-
-
 async def test_with_a_bot_the_answers_are_as_before(serve: Any) -> None:
     """The token path is unchanged: no token and no decision is the plain 503, a token 200."""
     client = HookClient()
@@ -347,6 +340,33 @@ async def test_the_unread_floor_without_a_bot_is_a_day_back(bl: BotLess) -> None
     assert bl.calls == []
 
 
+async def test_a_persons_post_before_the_first_wait_is_read_without_a_bot(bl: BotLess) -> None:
+    """#450, RT-6.36 step 4: a person's post that comes over NATS before the first wait_for_events
+    has no subscriber; the backfill must find it, so the home's row dates its Mattermost lane by
+    that post (no Mattermost read does without a bot) and the read goes to the bridge's history."""
+    mm_id, at_ms = "m" * 26, int(time.time() * 1000) - 5_000
+    raw = {"id": mm_id, "channel_id": HOME_ID, "user_id": "u" * 26, "create_at": at_ms,
+           "message": f"@{NAME_ME} look", "anchor": "dembaca", "root_id": ""}
+    bl.port._history = History([raw])  # type: ignore[method-assign]
+    assert [r.last_post_at for r in await bl.port.member_channels()] == [0]  # before: nothing dated
+    bl.fake.approvers.add("dembaca")
+    bl.port._people_ids[HOME] = HOME_ID  # the bridge's channel map, as its record gives it
+    msg = PersonMessage("post", mm_id, "dembaca", text=f"@{NAME_ME} look")
+    await bl.port._on_person(PersonEvent("home", "dembaca", 20, at_ms / 1000, msg))
+    (row,) = await bl.port.member_channels()
+    assert row.channel_id == HOME_ID and row.last_post_at == at_ms
+    got = await unread.after(bl.port)  # type: ignore[arg-type]
+    assert [(a.channel.channel_id, [p.id for p in a.posts]) for a in got] == [(HOME_ID, [mm_id])]
+    # The history read may be refused (no account record binds the owner): the inbox at the first
+    # wait_for_events gets the post the port kept, once; a first wait cancelled before its stream
+    # read it hands it back for the next.
+    bl.port.unsubscribe(bl.port.subscribe())
+    q = bl.port.subscribe()
+    assert q.get_nowait().post.id == mm_id  # type: ignore[union-attr]
+    assert q.empty() and bl.port.subscribe().empty()
+    assert bl.calls == []
+
+
 async def test_the_start_cursor_without_a_bot_is_the_read_mark_of_the_nats_name(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.2 step 9, #213: a session without a bot (piece 14a's deferred start) restarts its
@@ -384,6 +404,8 @@ async def test_the_bye_without_a_bot_goes_over_nats(bl: BotLess, monkeypatch: py
     ownpost.record(NAME_ME, HOME_ID, hello)
     monkeypatch.setattr(server, "_client", bl.port)
     monkeypatch.setattr(server, "_exit_handled", False)
+    monkeypatch.setattr(server, "_nats_bye_tried", False)
+    monkeypatch.setattr(server, "_loop", None)
     await server._bye_on_nats()
     last = ownpost.read(NAME_ME)
     assert "BYE" in last["MSG"] and last["HELLO"] == hello.id
@@ -410,24 +432,66 @@ async def test_no_bye_over_nats_with_a_bot(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(ownpost, "bye", bye)
     monkeypatch.setattr(server, "_client", port)
     monkeypatch.setattr(server, "_exit_handled", False)
+    monkeypatch.setattr(server, "_nats_bye_tried", False)
     await server._bye_on_nats()
     assert posted == []
+
+
+async def test_a_signal_without_a_bot_says_bye_over_nats(bl: BotLess, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.2, RT-6.10 error handling (review of #365): SIGTERM, SIGHUP and a parent gone run the
+    exit work in a thread while the loop still runs; without a bot it posts the BYE over NATS and
+    stops the bus (the presence's bye) on that loop, bounded, and the stdin path's BYE is not
+    repeated."""
+    hello = await bl.port.post("HELLO · here", channel_id=HOME_ID)
+    ownpost.record(NAME_ME, HOME_ID, hello)
+    stopped: list[object] = []
+    byes: list[str] = []
+    stats_parts: list[float] = []
+    real_bye = ownpost.bye
+
+    async def stop(client: object) -> None:
+        stopped.append(client)
+
+    async def bye(client: Any, uid: str, timeout: float = ownpost.BYE_TIMEOUT_SEC) -> str:
+        out = await real_bye(client, uid, timeout)
+        if out == "BYE posted":
+            byes.append(uid)
+        return out
+
+    async def last_part(timeout: float = 5.0) -> None:
+        stats_parts.append(timeout)
+
+    monkeypatch.setattr(server.compose, "stop_nats", stop)
+    monkeypatch.setattr(ownpost, "bye", bye)
+    monkeypatch.setattr(server, "_final_stats_on_nats", last_part)
+    for name, value in (("_client", bl.port), ("_exit_handled", False), ("_nats_bye_tried", False),
+                        ("_loop", asyncio.get_running_loop()), ("_hook_api", None), ("_confirmed", None)):
+        monkeypatch.setattr(server, name, value)
+    monkeypatch.setattr(ownpost, "bye_sync", lambda client, uid: "no announcement")
+    monkeypatch.setattr(type(bl.inner), "keeps_bot_on_exit", False, raising=False)
+    monkeypatch.setattr(bl.inner, "shutdown_sync", lambda: "no session", raising=False)
+    await asyncio.wait_for(asyncio.to_thread(server._cleanup_on_exit), server.NATS_BYE_SEC + 2)
+    assert "BYE" in ownpost.read(NAME_ME)["MSG"] and stopped == [bl.port]
+    assert byes == [NAME_ME] and stats_parts == [server.NATS_STATS_SEC]  # the last part first
+    assert server.NATS_BYE_POST_SEC < ownpost.BYE_TIMEOUT_SEC  # the stop fits after the post
+    assert server._nats_bye_tried and bl.calls == []
+    monkeypatch.setattr(server, "_exit_handled", False)
+    await server._bye_on_nats()  # the lifespan's end after it: no second BYE
+    assert byes == [NAME_ME]
 
 
 # --- against a real nats-server (MM_TEST_NATS=1) ----------------------------------------------
 
 async def test_real_nats_a_session_without_a_bot_has_a_hook_api(
         rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, serve: Any) -> None:  # noqa: F811
-    """RT-6.17 against a real nats-server: decided without a bot (nobot.CROWN_NEEDS_BOT off,
-    as piece 14c-2c will run it), the hook API answers /v1/me with the NATS name and takes the
+    """RT-6.17 against a real nats-server: decided without a bot (since the flip, plan B
+    piece 14c-2c), the hook API answers /v1/me with the NATS name and takes the
     presence; a wrong key is a 401."""
     monkeypatch.setenv("CB_NATS_HOMES", "home guest lobby")
     monkeypatch.delenv("CB_PLANB_TEST", raising=False)
-    monkeypatch.setattr(nobot, "CROWN_NEEDS_BOT", False)
     port, inner = await _real(rig, monkeypatch, tmp_path, {c: list(range(1, 14)) for c in ("home", "guest", "lobby")})
     try:
-        out = await nobot.host_decide(port, "host-proj-abc", "d", "the-secret", timeout=10)
-        assert out.startswith("no bot"), out
+        assert await nobot.decide(port, timeout=10) == "" and nobot.held()
         assert identity.bot_less(port)
         a, h = await serve(port)
         me = await h.get("/v1/me")
@@ -481,3 +545,42 @@ async def test_the_counters_of_a_session_without_a_bot_are_keyed_by_its_name(
     nobot.reset()  # no decision (the key stays set): as before, the env first
     stats.set_user(NAME_ME)
     assert stats.bot_id() == "u" * 26
+
+
+def _person_post(port: Any, mm_id: str, at_ms: int) -> PostEvent:
+    post = Post(id=mm_id, channel_id=HOME_ID, user_id=nats_port.person_id("dembaca"), create_at=at_ms,
+                message="look", root_id="", raw={})
+    return PostEvent(post=post, channel_type=None, edited=False)
+
+
+async def test_the_kept_people_events_are_capped_oldest_first_and_a_day_back(bl: BotLess) -> None:
+    """#450: while no inbox listens the port keeps a person's events, at most
+    MAX_UNHEARD_PEOPLE, the oldest going first, and hands over only those of the last day."""
+    now = int(time.time() * 1000)
+    n = nats_port.MAX_UNHEARD_PEOPLE + 5
+    for i in range(n):
+        bl.port._tell_person(_person_post(bl.port, f"{i:026d}", now - n + i))
+    assert len(bl.port._unheard_people) == nats_port.MAX_UNHEARD_PEOPLE
+    q = bl.port.subscribe()
+    got = [q.get_nowait().post.id for _ in range(q.qsize())]  # type: ignore[union-attr]
+    assert got == [f"{i:026d}" for i in range(5, n)]  # the five oldest went
+    bl.port.unsubscribe(q)
+    bl.port._unheard_people.clear()
+    old = now - nats_port.UNHEARD_PEOPLE_MS - 60_000
+    bl.port._tell_person(_person_post(bl.port, "o" * 26, old))  # older than a day: not handed over
+    bl.port._tell_person(_person_post(bl.port, "n" * 26, now))
+    q = bl.port.subscribe()
+    assert [q.get_nowait().post.id for _ in range(q.qsize())] == ["n" * 26]  # type: ignore[union-attr]
+    assert bl.calls == []
+
+
+async def test_a_persons_reaction_before_the_first_wait_is_kept(bl: BotLess) -> None:
+    """#450: a person's reaction while no inbox listens is handed to the first one too."""
+    at = int(time.time() * 1000)
+    reaction = ReactionEvent(Reaction(user_id=nats_port.person_id("dembaca"), post_id="p" * 26,
+                                      emoji_name="+1", create_at=at), HOME_ID)
+    bl.port._tell_person(reaction)
+    q = bl.port.subscribe()
+    got = q.get_nowait()
+    assert isinstance(got, ReactionEvent) and got.reaction.emoji_name == "+1" and q.empty()
+    assert bl.calls == []

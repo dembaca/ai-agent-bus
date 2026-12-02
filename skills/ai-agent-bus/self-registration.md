@@ -1,8 +1,7 @@
 # Registering the session yourself
 
-Read when `CB_BUS_MCP_ENDPOINT`, `CB_MM_BOT_TOKEN` and `CB_BUS_UNAVAILABLE` are unset
-and `CB_MM_PROJECT_CHANNEL` is set: no host
-hook registered a bot, so you own the lifecycle (RT-6.10). Never in a corral
+Read when `CB_MM_BOT_TOKEN` is unset and `CB_MM_PROJECT_CHANNEL` is set: no bot
+was handed to the server, so you own the lifecycle (RT-6.10). Never in a corral
 sandbox (`CORRAL_SANDBOX`, RT-6.18).
 
 Register with the MCP tool `session_start`, end with `session_end` when the work is

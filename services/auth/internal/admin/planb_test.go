@@ -10,7 +10,7 @@ import (
 
 // RT-6.39 step 5, RT-6.40: an administrator switches plan B pieces per
 // channel in the channel's PUT; an update without the key keeps them, []
-// turns every piece off, anything outside 1 to 13 or a repeat is refused; a
+// turns every piece off, anything outside 1 to 15 or a repeat is refused; a
 // channel's owner who is no administrator cannot.
 func TestAnAdministratorSwitchesPlanBPiecesPerChannel(t *testing.T) {
 	e := setup(t, Config{Burst: 100})
@@ -33,7 +33,7 @@ func TestAnAdministratorSwitchesPlanBPiecesPerChannel(t *testing.T) {
 	if got := pieces(body); !slices.Equal(got, []int{1, 6}) {
 		t.Fatalf("an update without the key changed them: %v", got)
 	}
-	for _, bad := range []string{`[0]`, `[14]`, `[2,2]`, `["1"]`, `[1.5]`} {
+	for _, bad := range []string{`[0]`, `[16]`, `[2,2]`, `["1"]`, `[1.5]`} {
 		code, body, _ = e.do(t, "PUT", path, e.admin, `{"owner":"sub-carol","planb":`+bad+`}`, "If-Match", h.Get("ETag"))
 		if code != 400 {
 			t.Errorf("%s: HTTP %d %s", bad, code, body)

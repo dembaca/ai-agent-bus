@@ -299,7 +299,7 @@ func TestCommands(t *testing.T) {
 		{"owner clear", []string{"owner", "dev team", "-"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"","public":false,"bindings":{"mattermost":"dev"},"chat_ids":{"mattermost":"cccccccccccccccccccccccccc"}}`},
 		{"public", []string{"public", "dev team", "on"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"u1","public":true,"bindings":{"mattermost":"dev"},"chat_ids":{"mattermost":"cccccccccccccccccccccccccc"}}`},
 		// plan B's switches (RT-6.39 step 5): the list sorted, "-" all off
-		{"planb", []string{"planb", "dev team", "6, 1,13"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"u1","public":false,"bindings":{"mattermost":"dev"},"planb":[1,6,13],"chat_ids":{"mattermost":"cccccccccccccccccccccccccc"}}`},
+		{"planb", []string{"planb", "dev team", "6, 1,15"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"u1","public":false,"bindings":{"mattermost":"dev"},"planb":[1,6,15],"chat_ids":{"mattermost":"cccccccccccccccccccccccccc"}}`},
 		{"planb off", []string{"planb", "dev team", "-"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"u1","public":false,"bindings":{"mattermost":"dev"},"planb":[],"chat_ids":{"mattermost":"cccccccccccccccccccccccccc"}}`},
 		{"members add", []string{"members", "add", "dev team", "s1", "s2"}, "PATCH", "/v1/directory/channels/dev%20team/members", `"5"`, "", `{"add":["s1","s2"],"remove":[]}`},
 		{"members rm", []string{"members", "rm", "dev team", "m1"}, "PATCH", "/v1/directory/channels/dev%20team/members", `"5"`, "", `{"add":[],"remove":["m1"]}`},
@@ -380,7 +380,7 @@ func TestConflictAndErrors(t *testing.T) {
 
 func TestUsageErrors(t *testing.T) {
 	r := newRig(t)
-	for _, args := range [][]string{{}, {"nope"}, {"show"}, {"public", "x", "maybe"}, {"planb", "x"}, {"planb", "x", "0"}, {"planb", "x", "14"}, {"planb", "x", "1,1"}, {"planb", "x", "a"}, {"planb", "x", ""}, {"members", "add", "x"}, {"ls", "--public"}, {"--bogus", "ls"}, {"stats-import", "x"}} {
+	for _, args := range [][]string{{}, {"nope"}, {"show"}, {"public", "x", "maybe"}, {"planb", "x"}, {"planb", "x", "0"}, {"planb", "x", "16"}, {"planb", "x", "1,1"}, {"planb", "x", "a"}, {"planb", "x", ""}, {"members", "add", "x"}, {"ls", "--public"}, {"--bogus", "ls"}, {"stats-import", "x"}} {
 		if code, _, _ := r.do(args...); code != 2 {
 			t.Fatalf("%v: exit %d", args, code)
 		}
@@ -462,6 +462,13 @@ func TestTheDirCAFileSetting(t *testing.T) {
 	errb.Reset()
 	if code := run(args, r.env(map[string]string{"CB_AUTHD_DIR_CA_FILE": caPath}), &out, &errb, r.deps()); code != exitOK {
 		t.Fatalf("new name alone: exit %d %s", code, errb.String())
+	}
+	// The old name alone refuses: ignored, the system roots would apply.
+	errb.Reset()
+	code = run(args, r.env(map[string]string{"AUTHD_DIR_CA_FILE": caPath}), &out, &errb, r.deps())
+	if code != exitUsage || !strings.Contains(errb.String(), "AUTHD_DIR_CA_FILE is no longer read since 0.106.0; set CB_AUTHD_DIR_CA_FILE instead") ||
+		strings.Contains(errb.String(), caPath) {
+		t.Fatalf("old name alone: exit %d %q", code, errb.String())
 	}
 	errb.Reset()
 	code = run(args, r.env(map[string]string{"CB_AUTHD_DIR_CA_FILE": "${CB_AUTHD_DIR_CA_FILE}"}), &out, &errb, r.deps())
@@ -910,17 +917,35 @@ func TestAccountServerTextIsCleaned(t *testing.T) {
 	}
 }
 
-// The old AUTHD_ and AUTH_ names still work until the removal release, with
-// one warning each on stderr that names the new name (docs/env-names.md).
-func TestOldNamesStillWork(t *testing.T) {
+// The old AUTHD_ and AUTH_ names are no longer read since 0.106.0: alone,
+// each refuses on stderr naming its new name and exits non-zero, before any
+// request; beside an equal new name each passes with one warning
+// (docs/env-names.md, "After the fallbacks go").
+func TestOldNamesRefuse(t *testing.T) {
 	r := newRig(t)
 	old := map[string]string{"AUTHD_DIR_API": r.api.URL, "AUTH_KEYCLOAK_ISSUER": r.kc.URL, "AUTH_KEYCLOAK_CLIENT_ID": "authd-cli"}
 	var out, errb bytes.Buffer
-	if code := run([]string{"ls"}, envname.Map(old), &out, &errb, r.deps()); code != 0 {
-		t.Fatalf("exit %d: %s", code, errb.String())
+	if code := run([]string{"ls"}, envname.Map(old), &out, &errb, r.deps()); code == 0 {
+		t.Fatalf("exit 0 with old names alone: %s", errb.String())
 	}
-	if n := strings.Count(errb.String(), "warning"); n != 3 || !strings.Contains(errb.String(), "CB_AUTHD_DIR_API") {
-		t.Fatalf("want three warnings naming the new names, got %q", errb.String())
+	for o, n := range map[string]string{"AUTHD_DIR_API": "CB_AUTHD_DIR_API", "AUTH_KEYCLOAK_ISSUER": "CB_AUTH_KEYCLOAK_ISSUER",
+		"AUTH_KEYCLOAK_CLIENT_ID": "CB_AUTH_KEYCLOAK_CLIENT_ID"} {
+		if !strings.Contains(errb.String(), o+" is no longer read since 0.106.0; set "+n+" instead") {
+			t.Errorf("no refusal of %s: %q", o, errb.String())
+		}
+	}
+	r.mu.Lock()
+	calls := len(r.calls)
+	r.mu.Unlock()
+	if strings.Contains(errb.String(), r.api.URL) || calls != 0 {
+		t.Fatalf("a value in the refusal, or a request was made: %q", errb.String())
+	}
+	errb.Reset()
+	equal := map[string]string{"CB_AUTHD_DIR_API": r.api.URL, "AUTHD_DIR_API": r.api.URL,
+		"CB_AUTH_KEYCLOAK_ISSUER": r.kc.URL, "CB_AUTH_KEYCLOAK_CLIENT_ID": "authd-cli"}
+	if code := run([]string{"ls"}, envname.Map(equal), &out, &errb, r.deps()); code != 0 ||
+		strings.Count(errb.String(), "warning") != 1 || !strings.Contains(errb.String(), "AUTHD_DIR_API") {
+		t.Fatalf("both equal: exit %d %q", code, errb.String())
 	}
 	errb.Reset()
 	both := map[string]string{"CB_AUTHD_DIR_API": r.api.URL, "AUTHD_DIR_API": "https://elsewhere.example"}

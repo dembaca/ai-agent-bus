@@ -1,7 +1,9 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -254,6 +256,21 @@ func TestTheConsolesTokenCheckRefusesBothOfTheBus(t *testing.T) {
 	}
 }
 
+// The protective settings of docs/env-names.md that the callout reads: each
+// old name alone refuses the start, naming its new name and no value, also
+// beside a working configuration under the new names; ignored, it would
+// switch a protection off.
+func TestTheProtectiveOldNamesRefuseTheCallout(t *testing.T) {
+	for _, old := range []string{"AUTH_NATS_CA_FILE", "AUTH_BRAKE_FILE", "AUTH_DIRECTORY_IMPORTED", "AUTH_APPROVER_GROUP",
+		"AUTH_OPERATOR_GROUP", "AUTH_DIRECTORY_ADMIN_GROUP", "AUTH_KEYCLOAK_AUDIENCE", "AUTH_NAME_BINDING"} {
+		_, _, err := LoadSettings(env(map[string]string{old: "/run/a-secret-value"}))
+		if !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), old+" is no longer read since 0.106.0; set CB_"+old+" instead") ||
+			strings.Contains(err.Error(), "a-secret-value") {
+			t.Errorf("%s alone: %v", old, err)
+		}
+	}
+}
+
 // The callout's CA file: an empty new name beside a set old name refuses
 // (empty is set, it never falls back), the new name alone is read, and an
 // unexpanded placeholder refuses instead of dropping the pinned CA.
@@ -273,18 +290,28 @@ func TestTheNATSCAFileSetting(t *testing.T) {
 	}
 }
 
-// The old AUTH_ names still configure the callout until the removal release;
-// two names of one setting that differ refuse (docs/env-names.md).
-func TestOldNamesStillConfigureTheCallout(t *testing.T) {
+// The old AUTH_ names no longer configure the callout since 0.106.0: alone,
+// each one refuses, naming both; two names of one setting that differ refuse
+// (docs/env-names.md, "After the fallbacks go").
+func TestOldNamesRefuseTheCallout(t *testing.T) {
 	old := map[string]string{}
 	for k, v := range envMap(nil) {
 		k = strings.TrimPrefix(k, "CB_")
 		k = strings.Replace(k, "AUTH_MM_", "AUTH_MATTERMOST_", 1)
 		old[k] = v
 	}
-	s, on, err := LoadSettings(envname.New(envname.Map(old), nil))
-	if err != nil || !on || s.MattermostURL != "https://chat.example" || s.Callout.Account != "BUS" {
-		t.Fatalf("old names: %+v %v %v", s, on, err)
+	_, _, err := LoadSettings(envname.New(envname.Map(old), nil))
+	if !errors.Is(err, ErrConfig) {
+		t.Fatalf("old names alone: %v", err)
+	}
+	for k := range old {
+		n := "CB_" + strings.Replace(k, "AUTH_MATTERMOST_", "AUTH_MM_", 1)
+		if !strings.Contains(err.Error(), k+" is no longer read since 0.106.0; set "+n+" instead") {
+			t.Errorf("no refusal of %s: %v", k, err)
+		}
+	}
+	if strings.Contains(err.Error(), "/run/secrets") {
+		t.Fatalf("a value in the refusal: %v", err)
 	}
 	both := envMap(map[string]string{"AUTH_NATS_SEED_FILE": "/run/secrets/other"})
 	if _, _, err := LoadSettings(envname.New(envname.Map(both), nil)); !errors.Is(err, ErrConfig) ||
@@ -294,5 +321,35 @@ func TestOldNamesStillConfigureTheCallout(t *testing.T) {
 	// Even without a NATS URL a disagreement refuses.
 	if _, _, err := LoadSettings(envname.New(envname.Map(map[string]string{"CB_AUTH_LOBBY": "a", "AUTH_LOBBY": "b"}), nil)); !errors.Is(err, ErrConfig) {
 		t.Fatalf("without a NATS URL: %v", err)
+	}
+}
+
+// #428 way 2: with CB_AUTH_LOBBY unset the start warns once, naming the setting and what it
+// costs; set, it says nothing.
+func TestAnUnsetLobbyWarnsOnceAtTheStart(t *testing.T) {
+	var buf bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&buf, nil))
+	WarnLobbyUnset(Settings{}, log)
+	line := strings.TrimSpace(buf.String())
+	if line == "" {
+		t.Fatal("no warning with CB_AUTH_LOBBY unset")
+	}
+	var rec map[string]any
+	if err := json.Unmarshal([]byte(line), &rec); err != nil {
+		t.Fatalf("not JSON: %q (%v)", line, err)
+	}
+	msg, _ := rec["msg"].(string)
+	if rec["level"] != "WARN" || !strings.Contains(msg, "CB_AUTH_LOBBY") ||
+		!strings.Contains(msg, "falls back to a Mattermost bot") {
+		t.Errorf("warning = %v", rec)
+	}
+	if rec["setting"] != "CB_AUTH_LOBBY" {
+		t.Errorf("setting = %v", rec["setting"])
+	}
+
+	buf.Reset()
+	WarnLobbyUnset(Settings{Callout: callout.Config{Lobby: "agents"}}, log)
+	if buf.Len() != 0 {
+		t.Errorf("a set lobby warned: %s", buf.String())
 	}
 }

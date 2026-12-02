@@ -124,7 +124,12 @@ type Bridge struct {
 	// PermissionDMs is set while the bridge answers permission requests
 	// (RT-6.13, plan B piece 10): the signal names piece 10 then, in a home
 	// where its switch is on.
-	PermissionDMs                                  bool
+	PermissionDMs bool
+	// FileCopies is set while the bridge answers file requests (RT-6.33,
+	// plan B piece 8), its copy op and the mirror's posts with files
+	// included: the signal names piece 8 then, in a home where its switch
+	// is on.
+	FileCopies                                     bool
 	Reach, Margin, SignalEvery, SignalValid, Retry time.Duration
 
 	me     string
@@ -313,8 +318,9 @@ func (b *Bridge) signal(ctx context.Context, h *home) {
 
 // pieces are the plan B pieces whose bridge half runs for the home, each
 // while its switch is on there: piece 6 (asks, RT-6.11 step 7) and piece 7
-// (replies and reactions to a person's post, RT-6.42 step 13), and piece 10
-// (a tool permission prompt's DM, RT-6.13) only while PermissionDMs says its
+// (replies and reactions to a person's post, RT-6.42 step 13), piece 8 (files,
+// RT-6.33) only while FileCopies says its handler is wired, and piece 10 (a
+// tool permission prompt's DM, RT-6.13) only while PermissionDMs says its
 // handler is wired.
 func (b *Bridge) pieces(home string) []int {
 	if b.Switches == nil {
@@ -326,10 +332,23 @@ func (b *Bridge) pieces(home string) []int {
 			on = append(on, n)
 		}
 	}
+	if b.FileCopies && b.Switches.On(8, home) { // files, posted with the agent's own bot
+		on = append(on, 8)
+	}
 	if b.PermissionDMs && b.Switches.On(10, home) { // a permission prompt's DM
 		on = append(on, 10)
 	}
 	return on
+}
+
+// carriesFileIDs says whether a post of the home may carry its files' ids
+// instead of their count (RT-6.42 step 2): only while plan B piece 15 is on
+// there, which an operator switches on only once every host of the home runs
+// the release that reads a list. An older host's strict decoder refuses one and
+// would drop the whole post, its text included. Piece 8 stays the get op's own
+// gate (RT-6.23); the ids ride this one.
+func (b *Bridge) carriesFileIDs(home string) bool {
+	return b.FileCopies && b.Switches != nil && b.Switches.On(15, home)
 }
 
 // liveSlack is how far behind Mattermost's clock a connected home's watermark
@@ -487,12 +506,16 @@ type post struct {
 	id, user, root, kind, text string
 	props                      map[string]any
 	files                      int
+	// fileIDs are the files' Mattermost ids, from a live frame only (the
+	// catch-up's read keeps their count, RT-6.42 step 2).
+	fileIDs                    []string
 	createAt, editAt, deleteAt int64
 }
 
 func fromLive(p *mmws.Posted) post {
 	return post{id: p.PostID, user: p.UserID, root: p.RootID, kind: p.Type, text: p.Message,
-		props: p.Props, files: p.FileCount, createAt: p.CreateAt, editAt: p.EditAt, deleteAt: p.DeleteAt}
+		props: p.Props, files: p.FileCount, fileIDs: p.FileIDs,
+		createAt: p.CreateAt, editAt: p.EditAt, deleteAt: p.DeleteAt}
 }
 
 func fromREST(p mm.Post) post {
@@ -556,6 +579,13 @@ func (b *Bridge) post(ctx context.Context, h *home, p post, caught bool, lower i
 		return nil
 	}
 	body := PostBody{Text: p.text, Name: u.Username, MM: p.id, MMRoot: p.root, Files: p.files}
+	if b.carriesFileIDs(h.name) {
+		// the files themselves, only with an id a host can use: all malformed
+		// keeps the count, never an empty list
+		if ids := carriedFiles(p.fileIDs); len(ids) > 0 {
+			body.Files = ids
+		}
+	}
 	if p.root != "" {
 		seq, ok, err := b.Store.Seq(ctx, h.name, p.root)
 		if err != nil {

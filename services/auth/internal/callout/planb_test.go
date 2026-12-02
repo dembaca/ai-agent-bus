@@ -49,13 +49,13 @@ func records(t *testing.T, f *fakeAttester) map[string]PlanBRecord {
 
 // RT-6.39 step 5: at a credential every granted channel gets its record, the
 // lobby too: a channel with no piece switched on an empty list, one with some
-// its pieces sorted, and an entry outside 1 to 13 (written around the admin
+// its pieces sorted, and an entry outside 1 to 15 (written around the admin
 // API) is dropped and logged, the valid ones kept.
 func TestACredentialWritesThePlanBPiecesOfEachGrantedChannel(t *testing.T) {
 	l := newLab(t)
 	f := &fakeAttester{}
-	l.svc.SetPlanB(planBMap{"some": {3, 1}, "odd": {2, 14, 0, 2}, "secret": {5}}, f)
-	l.chat.Channels["alice"] = []string{"home", "some", "odd"}
+	l.svc.SetPlanB(planBMap{"some": {3, 1}, "odd": {2, 16, 0, 2}, "secret": {5}}, f)
+	l.chat.Channels["alice"] = []string{"home", "some", "odd", "lobby"}
 	if _, err := l.connect("alice", l.realm.Token("alice", nil),
 		Hello{Home: "home", Guests: []string{"some", "odd", "secret"}, Lobby: true}, nil); err != nil {
 		t.Fatal(err)
@@ -83,7 +83,7 @@ func TestACredentialWritesThePlanBPiecesOfEachGrantedChannel(t *testing.T) {
 		}
 	}
 	f.mu.Unlock()
-	if logs := l.logs.String(); !strings.Contains(logs, `"event":"plan B entry dropped","channel":"odd","dropped":[14,0,2]`) {
+	if logs := l.logs.String(); !strings.Contains(logs, `"event":"plan B entry dropped","channel":"odd","dropped":[16,0,2]`) {
 		t.Errorf("log:\n%s", logs)
 	}
 }

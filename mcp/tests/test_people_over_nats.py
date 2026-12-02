@@ -16,7 +16,7 @@ from fakes import BOT, WORK, FakeBus, FakeRegistrar
 from test_nats_port import ME, FakeNats, _settings, arrive, make
 from test_natsbus import T0, FakeMsg, _presence_reply, _unit_bus
 
-from mattermost_ai_agent_bus import asks, channel, compose, server
+from mattermost_ai_agent_bus import asks, channel, compose, files, server
 from mattermost_ai_agent_bus.events import PostEvent, ReactionEvent
 from mattermost_ai_agent_bus.model import FileInfo, Post, Reaction
 from mattermost_ai_agent_bus.nats_port import NatsEvents, NatsPort, person_id
@@ -39,6 +39,7 @@ MM2 = "z9x8c7v6b5n4m3l2k1j0h9g8f7"
 ASK = "a" * 26
 ACCOUNT = "u" * 26
 HUMAN = "h" * 26
+FILE = "9" * 26  # a Mattermost file id
 
 
 def _body(**kw: Any) -> bytes:
@@ -50,9 +51,13 @@ def _body(**kw: Any) -> bytes:
 def test_the_protocols_bodies_decode() -> None:
     """RT-6.42 step 5: the three bodies of docs/protocol.md."""
     post = decode_person(_body(kind="post", text="go ahead", name="dembaca", mm=MM1, mm_root=MM2,
-                               root=4711, files=0))
+                               root=4711, files=[FILE]))
     assert (post.kind, post.mm, post.mm_root, post.root, post.name, post.text) == (
         "post", MM1, MM2, 4711, "dembaca", "go ahead")
+    assert post.files == (FILE,) and post.file_count == 1
+    # a bridge before the ids (plan B piece 8) names only the count
+    assert decode_person(_body(kind="post", text="x", name="dembaca", mm=MM1,
+                               files=2)).file_count == 2
     r = decode_person(_body(kind="reaction", emoji="+1", name="dembaca", mm=MM1, ref=4712))
     assert (r.kind, r.emoji, r.ref) == ("reaction", "+1", 4712)
     u = decode_person(_body(kind="unreaction", emoji="+1", name="dembaca", mm=MM1))
@@ -75,6 +80,13 @@ def test_the_protocols_bodies_decode() -> None:
     _body(kind="post", text="x" * 16001, name="dembaca", mm=MM1),
     _body(kind="post", text="x", name="dembaca", mm=MM1, root=0),
     _body(kind="post", text="x", name="dembaca", mm=MM1, files=-1),
+    _body(kind="post", text="x", name="dembaca", mm=MM1, files=None),
+    _body(kind="post", text="x", name="dembaca", mm=MM1, files=True),
+    _body(kind="post", text="x", name="dembaca", mm=MM1, files=FILE),  # not a list
+    _body(kind="post", text="x", name="dembaca", mm=MM1, files=["short"]),
+    _body(kind="post", text="x", name="dembaca", mm=MM1, files=[FILE, FILE]),  # twice
+    _body(kind="post", text="x", name="dembaca", mm=MM1,
+          files=[c * 26 for c in "abcdefghijk"]),  # eleven
     _body(kind="post", text="x", name="dembaca", mm=MM1, emoji="+1"),
     _body(kind="reaction", emoji="", name="dembaca", mm=MM1),
     _body(kind="reaction", emoji="+1", name="dembaca", mm=MM1, text="x"),
@@ -385,16 +397,43 @@ async def test_a_failed_catch_up_is_tried_again_at_the_next_look() -> None:
     assert [e.post.id for e in _queued(ev)] == [MM2] and not port._owed
 
 
-async def test_a_persons_files_are_read_by_the_posts_mattermost_id() -> None:
-    """Point 18, answer 4: the body has a count; the files come from Mattermost by `mm`."""
+async def test_a_persons_file_ids_come_with_the_post_and_take_the_bridge(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.42 step 2, RT-6.23 step 2, plan B piece 8: the body names the files' Mattermost
+    ids; with the bridge's people read (piece 5) they stay on the post with their channel, so
+    get_file takes the bridge and the session reads no Mattermost file."""
+    monkeypatch.setenv("CB_PLANB_TEST", "5")
     port, inner, fake = make()
     assert fake is not None
     ev = await _events(port)
-    info = FileInfo(id="f" * 26, name="plan.txt")
-    inner.posts = [Post(id=MM1, channel_id=WORK, user_id=HUMAN, message="see", files=(info,))]
-    await port._on_person(_person("home", "dembaca", 70, PersonMessage("post", MM1, "dembaca", text="see", files=1)))
+    calls: list[str] = []
+    real = inner.thread
+
+    async def thread(pid: str) -> Any:
+        calls.append(pid)
+        return await real(pid)
+
+    inner.thread = thread  # type: ignore[method-assign]
+    await port._on_person(_person("home", "dembaca", 70, PersonMessage(
+        "post", MM1, "dembaca", text="see", files=(FILE,))))
     (got,) = _queued(ev)
-    assert [f.id for f in got.post.files] == ["f" * 26]
+    assert [f.id for f in got.post.files] == [FILE]
+    assert got.post.raw["file_count"] == 1
+    assert files.channel_of(FILE) == WORK and calls == []
+
+
+async def test_an_older_bridges_file_count_is_read_by_the_posts_mattermost_id() -> None:
+    """Point 18, answer 4, RT-6.42 step 2: a body with only the count (a bridge before the
+    ids) reads the files from Mattermost by `mm`, as before."""
+    port, inner, fake = make()
+    assert fake is not None
+    ev = await _events(port)
+    info = FileInfo(id=FILE, name="plan.txt")
+    inner.posts = [Post(id=MM1, channel_id=WORK, user_id=HUMAN, message="see", files=(info,))]
+    await port._on_person(_person("home", "dembaca", 70, PersonMessage(
+        "post", MM1, "dembaca", text="see", file_count=1)))
+    (got,) = _queued(ev)
+    assert [f.id for f in got.post.files] == [FILE] and got.post.raw["file_count"] == 1
 
 
 def test_not_approver_reaches_a_channel_tag() -> None:

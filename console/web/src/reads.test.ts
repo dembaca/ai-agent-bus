@@ -15,11 +15,11 @@ afterEach(() => { vi.unstubAllGlobals() })
 
 describe("reads (#285)", () => {
   it("counts replies by others: not the root, not the operator's own", () => {
-    const me: Operator = { username: "dembaca", displayName: "Andreas D", groups: [], build: { version: null, revision: null } }
+    const me: Operator = { username: "dion", displayName: "Dion D", groups: [], build: { version: null, revision: null } }
     const post = (id: string, author: string, rootId: string | null): Post =>
       ({ id, rootId, author, at: 1, message: id })
-    const thread = [post("root", "agent-x", null), post("r1", "agent-x", "root"), post("r2", "DemBaca", "root"),
-      post("r3", "Andreas D", "root"), post("r4", "carol", "root"), post("r5", "agent-y", "root")]
+    const thread = [post("root", "agent-x", null), post("r1", "agent-x", "root"), post("r2", "DiOn", "root"),
+      post("r3", "Dion D", "root"), post("r4", "carol", "root"), post("r5", "agent-y", "root")]
     expect(repliesByOthers(thread, "root", me)).toBe(3)  // r1, r4, r5
     expect(repliesByOthers(thread, "root", null)).toBe(5)  // nobody known: only the root is left out
     expect(repliesByOthers([post("root", "x", null)], "root", me)).toBe(0)

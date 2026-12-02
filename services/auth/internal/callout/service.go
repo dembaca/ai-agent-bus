@@ -92,6 +92,10 @@ type Hello struct {
 	Home   string   `json:"home,omitempty"`
 	Guests []string `json:"guests,omitempty"`
 	Lobby  bool     `json:"lobby,omitempty"`
+	// LobbyName is the channel the session calls its lobby (#428): CB_MM_CHANNEL on its side.
+	// It only names a mismatch with this service's CB_AUTH_LOBBY in the log; what is granted
+	// stays this service's channel.
+	LobbyName string `json:"lobby_name,omitempty"`
 	// Since asks, per channel, for history: the stream sequence the host
 	// saw last. It counts only for a granted channel; the key "@dm" is the
 	// direct-message consumer (consumers.SinceDM), and "@presence" asks for the
@@ -513,16 +517,17 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 	return userJWT, who, nil
 }
 
-// grant keeps of the asked-for channels those the human is a member of, and
-// the lobby when asked for, by the flag or by its name. A refused wish is
-// logged with its reason and the others are granted; a lookup that fails
-// refuses the whole request, since a partial credential would look whole.
+// grant keeps of the asked-for channels those the human is a member of. The
+// lobby, asked for by the flag or by its name, is one of them: the same
+// lookup, the same rule as a home or a guest (a channel the directory does not
+// hold is no membership). A refused wish is logged with its reason and the
+// others are granted; a lookup that fails refuses the whole request, since a
+// partial credential would look whole.
 func (s *Service) grant(ctx context.Context, owner, sub string, h Hello) ([]string, error) {
 	refuse := func(ch, why string) {
 		s.log.Info("auth callout", "event", "channel refused", "owner", owner,
 			"channel", fmt.Sprintf("%.64q", ch), "reason", why)
 	}
-	lobby := h.Lobby && s.cfg.Lobby != ""
 	guests := h.Guests
 	if len(guests) > MaxGuests {
 		for _, ch := range guests[MaxGuests:] {
@@ -530,14 +535,25 @@ func (s *Service) grant(ctx context.Context, owner, sub string, h Hello) ([]stri
 		}
 		guests = guests[:MaxGuests]
 	}
+	wish := append([]string{h.Home}, guests...)
+	if h.Lobby {
+		switch {
+		case s.cfg.Lobby == "":
+			s.log.Warn("auth callout", "event", "lobby not configured", "owner", owner,
+				"asked", fmt.Sprintf("%.64q", h.LobbyName), "reason", "CB_AUTH_LOBBY is unset: no lobby is granted")
+		case h.LobbyName != "" && h.LobbyName != s.cfg.Lobby:
+			s.log.Warn("auth callout", "event", "lobby names another channel", "owner", owner,
+				"asked", fmt.Sprintf("%.64q", h.LobbyName), "lobby", fmt.Sprintf("%.64q", s.cfg.Lobby),
+				"reason", "the hello names another lobby than CB_AUTH_LOBBY: that channel is granted instead")
+		}
+		if s.cfg.Lobby != "" {
+			wish = append(wish, s.cfg.Lobby)
+		}
+	}
 	var ask []string
 	seen := map[string]bool{}
-	for _, ch := range append([]string{h.Home}, guests...) {
-		switch {
-		case ch == "" || seen[ch]:
-			continue
-		case s.cfg.Lobby != "" && ch == s.cfg.Lobby:
-			lobby = true
+	for _, ch := range wish {
+		if ch == "" || seen[ch] {
 			continue
 		}
 		seen[ch] = true
@@ -566,9 +582,6 @@ func (s *Service) grant(ctx context.Context, owner, sub string, h Hello) ([]stri
 				refuse(ch, "not a member")
 			}
 		}
-	}
-	if lobby {
-		granted = append(granted, s.cfg.Lobby)
 	}
 	return granted, nil
 }

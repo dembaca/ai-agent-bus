@@ -10,7 +10,7 @@ how long the session held the crown, and the bus traffic by kind (own posts by
 bus word, messages handed in by author class, empty polls, hook texts put into
 the context), which the reports group into bus overhead and multi-agent
 coordination. report() sums the STATS lines up per version, as
-bin/mm-agent-stats.sh does.
+the MCP tool `stats_report` and the console do.
 
 Hooks, listener and MCP server append one JSON line per event to
 stats-<uid>.jsonl; every PART_SEC of session time (tick) and at session end
@@ -129,21 +129,9 @@ def record(kind: str, /, **values: Any) -> None:
 
 
 def transcript(path: str) -> str | None:
-    """The transcript a hook noted, if this process may read it (RT-6.9).
-
-    The host process of a keyless session (RT-6.18) got the path from the
-    agent's side: it reads only a file whose real path lies under the host's
-    ~/.claude/projects/, else measures nothing. session_file.read_transcript
-    checks the opened file once more.
-    """
-    if not session_file.hosted():
-        return path
-    try:
-        real = os.path.realpath(path)
-        root = session_file.claude_projects()
-    except (OSError, ValueError):
-        return None
-    return real if real.startswith(root + os.sep) else None
+    """The transcript a hook noted (RT-6.9): read where it lies, through
+    session_file.read_transcript's checks."""
+    return path
 
 
 def _t(e: dict[str, Any]) -> int:
@@ -1189,10 +1177,9 @@ def post_sync(client: ChatPort, data: dict[str, Any]) -> str:
             (f.parent / f"stats-{session_file.lock_key(_me())}.lock").unlink(missing_ok=True)
 
 
-# --- the report: what bin/mm-agent-stats.sh report --json computes in jq -----
-# The same fields and arithmetic (jq's round is half away from zero, an absent
-# value adds 0), so the shell report and the stats_report tool agree
-# (tests/hooks/test_stats.py compares them).
+# --- the report: what `report()` gives, `stats_report` hands on and the console shows --
+# The arithmetic is the console's: `_round` rounds half away from zero, and an absent
+# value adds 0, so the tool and the console's stats page show the same numbers.
 
 def _round(x: float) -> int:
     return int(math.floor(abs(x) + 0.5)) * (1 if x >= 0 else -1)
@@ -1483,7 +1470,7 @@ TRAFFIC_DETAIL = ("posts", "inbound", "inject")
 
 # What stats_report keeps of the tokens by category: the sums and shares per category
 # and the coverage; the request counts, the method and the token types stay in
-# `mm-agent-stats.sh report --json` and the console.
+# `report()` and the console.
 SPLIT_BRIEF = ("estimated", "lines", "of", "harnesses", "raw", "eq", "raw_pct", "eq_pct")
 
 
@@ -1494,7 +1481,7 @@ def _no_types(split: dict[str, Any] | None) -> dict[str, Any] | None:
 def brief(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """report()'s rows as the stats_report tool returns them (RT-6.9 step 3): the traffic
     by category and the tokens by category with their sums, shares and coverage only; the
-    sums per key and per token type stay in `mm-agent-stats.sh report --json` and the
+    sums per key and per token type stay in `report()` and the
     console, so asking an agent for the report puts no more into its context than it needs."""
     out = []
     for row in rows:

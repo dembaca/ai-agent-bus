@@ -101,7 +101,7 @@ async def test_a_rekey_keeps_the_file_named_until_the_exit_can_remove_it(started
     ``_write_file`` names the new one, so an exit work that runs in between
     still finds a file to remove. The old order cleared it first: the exit
     work saw ``None`` with the old file still on disk and left it there."""
-    for var in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR", "MM_WORKSPACE"):
+    for var in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR", "CB_WORKSPACE"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(session_file, "_roots_dir", None)
     one, two = tmp_path / "one", tmp_path / "two"
@@ -133,7 +133,7 @@ async def test_a_rekey_names_both_files_while_both_are_on_disk(started, monkeypa
     for that moment both are on disk. The exit work must remove both: it knew
     only the new file, and the old one outlived the process. The exit work is
     the last thing that runs, so whatever it leaves stays."""
-    for var in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR", "MM_WORKSPACE"):
+    for var in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR", "CB_WORKSPACE"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(session_file, "_roots_dir", None)
     one, two = tmp_path / "one", tmp_path / "two"

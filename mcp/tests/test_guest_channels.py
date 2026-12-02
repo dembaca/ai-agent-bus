@@ -76,7 +76,7 @@ def _posted(pid, message, where=GUEST, root="", props=None):
 @pytest.fixture
 def chat(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    monkeypatch.setenv("MM_BOT_USER_ID", BOT)
+    monkeypatch.setenv("CB_MM_BOT_USER_ID", BOT)
     lease._TYPES.clear()
     return GuestChat(username="agent-me")
 
@@ -95,8 +95,8 @@ async def _inbox(chat, *messages):
 def test_the_list_names_the_home_first_then_the_guests(monkeypatch):
     assert channel_list(" ~home , guest-a,,home, guest-b ") == ["home", "guest-a", "guest-b"]
     assert channel_list("") == []
-    monkeypatch.setenv("MM_CHAT_URL", "https://mm.example")
-    monkeypatch.setenv("MM_PROJECT_CHANNEL", "home, guest-a,guest-b")
+    monkeypatch.setenv("CB_MM_CHAT_URL", "https://mm.example")
+    monkeypatch.setenv("CB_MM_PROJECT_CHANNEL", "home, guest-a,guest-b")
     c = MattermostAdapter.from_env()
     assert c.work_channel_name == "home" and c.project_channel_name == "home"
     assert c.guest_channel_names == ["guest-a", "guest-b"]
@@ -160,8 +160,8 @@ async def test_one_entry_joins_as_before():
 
 async def test_guests_are_the_memberships_besides_home_lobby_and_stats(monkeypatch):
     """RT-6.22 step 1: every team channel the bot is in; never a DM."""
-    monkeypatch.setenv("MM_PROJECT_CHANNEL_ID", WORK)
-    monkeypatch.setenv("MM_CHANNEL_ID", LOBBY)
+    monkeypatch.setenv("CB_MM_PROJECT_CHANNEL_ID", WORK)
+    monkeypatch.setenv("CB_MM_CHANNEL_ID", LOBBY)
     c = MattermostAdapter(base_url="https://mm.example", token="t", project_channel_name="agents")
     stats_id = "s" * 26
 
@@ -184,8 +184,8 @@ async def test_guests_are_the_memberships_besides_home_lobby_and_stats(monkeypat
 async def test_team_default_channels_are_guests_only_when_named(monkeypatch):
     """RT-6.22 step 1: the bot is in town-square and off-topic only because it
     joined the team; they are guests when MM_PROJECT_CHANNEL names them."""
-    monkeypatch.setenv("MM_PROJECT_CHANNEL_ID", WORK)
-    monkeypatch.setenv("MM_CHANNEL_ID", LOBBY)
+    monkeypatch.setenv("CB_MM_PROJECT_CHANNEL_ID", WORK)
+    monkeypatch.setenv("CB_MM_CHANNEL_ID", LOBBY)
     square, off = "q" * 26, "o" * 26
 
     async def member_channels():
@@ -422,7 +422,7 @@ def _member(uid, name, home):
 
 async def test_the_gate_reply_names_the_guest_channels_coordinator(chat, monkeypatch):
     monkeypatch.delenv("MM_AGENT_PREFIX", raising=False)
-    monkeypatch.setenv("MM_BOT_USERNAME", "agent-me")
+    monkeypatch.setenv("CB_MM_BOT_USERNAME", "agent-me")
     chat.trusted = {HUMAN: "dembaca"}
     chat.members = [_member("c" * 26, "agent-mine", "agents"), _member("o" * 26, "agent-theirs", "guest-a")]
     chat.presence = {"c" * 26: "online", "o" * 26: "online"}

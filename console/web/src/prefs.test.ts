@@ -19,9 +19,9 @@ describe("what the console remembers per person (#283)", () => {
   afterEach(() => { vi.unstubAllGlobals() })
 
   it("keeps the panel, the grouping, the folded groups and the scope per person", () => {
-    savePrefs("dembaca", { panel: "folded", by: "owner", scope: "everyone", folded: { "owner:carol": false }, range: "7d", graph: "folded",
+    savePrefs("dion", { panel: "folded", by: "owner", scope: "everyone", folded: { "owner:carol": false }, range: "7d", graph: "folded",
       goalsBy: "repo", goalsFolded: { "dev/plan-b": true }, finished: "open" })
-    expect(loadPrefs("dembaca")).toEqual({ panel: "folded", by: "owner", scope: "everyone",
+    expect(loadPrefs("dion")).toEqual({ panel: "folded", by: "owner", scope: "everyone",
       folded: { "owner:carol": false }, range: "7d", graph: "folded",
       goalsBy: "repo", goalsFolded: { "dev/plan-b": true }, finished: "open" })
     expect(loadPrefs("carol")).toEqual(DEFAULT_PREFS)  // another person on the same browser
@@ -41,8 +41,8 @@ describe("what the console remembers per person (#283)", () => {
 
   it("remembers the Stats range per person, 7 d by default, and drops an unknown one (#284)", () => {
     expect(DEFAULT_PREFS.range).toBe("7d")
-    savePrefs("dembaca", { ...DEFAULT_PREFS, range: "90d" })
-    expect(loadPrefs("dembaca").range).toBe("90d")
+    savePrefs("dion", { ...DEFAULT_PREFS, range: "90d" })
+    expect(loadPrefs("dion").range).toBe("90d")
     expect(loadPrefs("carol").range).toBe("7d")
     window.localStorage.setItem("choirbus.console.x", JSON.stringify({ range: "3y" }))
     expect(loadPrefs("x").range).toBe("7d")
@@ -52,8 +52,8 @@ describe("what the console remembers per person (#283)", () => {
 
   it("remembers the graph strip per person, folded at start and for any other word (#353)", () => {
     expect(DEFAULT_PREFS.graph).toBe("folded")
-    savePrefs("dembaca", { ...DEFAULT_PREFS, graph: "open" })
-    expect(loadPrefs("dembaca").graph).toBe("open")
+    savePrefs("dion", { ...DEFAULT_PREFS, graph: "open" })
+    expect(loadPrefs("dion").graph).toBe("open")
     expect(loadPrefs("carol").graph).toBe("folded")  // another person on the same browser
     for (const word of ["wide", true, 1, null]) {
       window.localStorage.setItem("choirbus.console.x", JSON.stringify({ graph: word }))
@@ -71,8 +71,8 @@ describe("what the console remembers per person (#283)", () => {
 
   it("is no error when the storage refuses", () => {
     vi.stubGlobal("window", { get localStorage(): Storage { throw new Error("blocked") } })
-    expect(loadPrefs("dembaca")).toEqual(DEFAULT_PREFS)
-    expect(() => savePrefs("dembaca", DEFAULT_PREFS)).not.toThrow()
+    expect(loadPrefs("dion")).toEqual(DEFAULT_PREFS)
+    expect(() => savePrefs("dion", DEFAULT_PREFS)).not.toThrow()
   })
 
   it("folds by the scope's default until the person picks", () => {

@@ -6,27 +6,34 @@
 # Pure bash: the hardened callers run it with no command from the workdir (dirname, cd).
 source "${BASH_SOURCE[0]%/*}/mm-agent-symbols.sh"
 
-# --- environment names: CB_ first, the old MM_ name still read (#169) ----------
-# The reading rule of docs/env-names.md, the twin of env_first() in
-# mcp/.../config.py (lookup). mm_env NEW OLD [OLD2]: the first of the names that is set
-# gives the value; empty counts as set (${VAR+set}), a value that is exactly
-# ${NAME} (a manifest's unexpanded placeholder) counts as unset and is dropped.
-# A value from an old name logs one deprecation warning per old name and
-# process (none for a value in CB_ENV_INTERNAL, none in a keyless sandbox:
-# mm_env_keyless), and is copied to NEW and to the first old name, exported when the
-# name it came from was, so children of either version read it. Names that are
-# set to different values refuse: CB_ENV_ERR names them (never a value) and the
-# return is 2. Warnings go to stderr, or with CB_ENV_QUIET=1 (a hook that must
-# stay quiet) to env-names.log in the state directory.
+# --- environment names: CB_ only, an old MM_ name refused (#169) ---------------
+# The reading rule of docs/env-names.md since 0.106.0, the twin of lookup() in
+# mcp/.../config.py. mm_env NEW OLD [OLD2]: only NEW is read; empty counts as
+# set (${VAR+set}), a value that is exactly ${NAME} (a manifest's unexpanded
+# placeholder) counts as unset and is dropped. An old name set without NEW
+# refuses: "<OLD> is no longer read since 0.106.0; set <NEW> instead" goes to
+# CB_ENV_ERR and the return is 2, since ignoring it would drop the setting
+# without a word, for some a protection. Names that are set to different values
+# refuse alike (CB_ENV_ERR names them, never a value). An old name beside an
+# equal NEW logs once per process that it can go (not in a keyless sandbox:
+# mm_env_keyless). A value in CB_ENV_INTERNAL is still read under its old name,
+# quietly, and copied to NEW. Warnings go to stderr, or with CB_ENV_QUIET=1 (a
+# hook that must stay quiet) to env-names.log in the state directory.
 CB_ENV_ERR="" CB_ENV_WARNED=" "
 # Values the bus writes for itself (config.INTERNAL in mcp/.../config.py, the
-# same set; a test compares them): no person sets them, so reading their old
-# name logs no deprecation warning.
+# same set; a test compares them): no person sets them, so an old name there
+# (an older writer of the bus) is still read, without a word.
 CB_ENV_INTERNAL=" CB_BUS_ENDPOINT CB_BUS_KEPT_SID CB_BUS_KEY CB_BUS_MCP_ENDPOINT CB_BUS_UNAVAILABLE
- CB_CHANNEL_PUSH CB_MM_BOT_TOKEN_FD CB_BUS_DEADLINE CB_BUS_UPLOAD CB_REL_GIT_DIR
- CB_REL_TMP CB_BUS_CLIENT CB_BUS_HOST_PID CB_BUS_HOST_START CB_BUS_PID CB_CLAUDE_SID
+ CB_CHANNEL_PUSH CB_MM_BOT_TOKEN_FD CB_BUS_DEADLINE CB_BUS_UPLOAD CB_BUS_CLIENT CB_BUS_HOST_PID CB_BUS_HOST_START CB_BUS_PID CB_CLAUDE_SID
  CB_KEPT_CLAUDE_SID CB_KEPT_WORKDIR CB_SERVER_ENDED CB_SESSION_PID CB_BUS_HOOK_DISPATCH "
 CB_ENV_INTERNAL="${CB_ENV_INTERNAL//$'\n'/ }"
+# The old names an old corral host hook writes into a keyless sandbox (config.HOOK_WRITTEN,
+# the same set, pinned since the hook is deleted; a test holds both to one list): only
+# their refusal there says the hook wrote it.
+CB_ENV_HOOK_WRITTEN=" MM_CHAT_URL MATTERMOST_URL MM_BOT_USERNAME MM_BOT_USER_ID MM_TEAM MM_TEAM_ID
+ MM_CHANNEL MM_CHANNEL_ID MM_AGENT_KIND MM_STATS_CHANNEL MM_CHANNEL_PUSH MM_RESPONSIBLE_HUMAN
+ MM_TRUSTED_HUMANS MM_TRUSTED_HUMAN_USER_IDS MM_PROJECT_CHANNEL MM_PROJECT_CHANNEL_ID "
+CB_ENV_HOOK_WRITTEN="${CB_ENV_HOOK_WRITTEN//$'\n'/ }"
 mm_env_warn() {
   local f
   if [[ "${CB_ENV_QUIET:-}" == 1 ]]; then
@@ -37,8 +44,9 @@ mm_env_warn() {
   fi
 }
 # A keyless sandbox: the host hook started the session's MCP server and wrote
-# the settings here, an older hook under the MM_ names only. An old name there
-# is the hook's doing, no operator's: no deprecation warning (config.keyless_sandbox).
+# the settings here (config.keyless_sandbox). A hook of 0.103.0 to 0.105.0 writes
+# both names, equal: no "can go" warning. One before 0.103.0 writes the old names
+# only: refused like anywhere, and the reason says the host's hook wrote them.
 mm_env_keyless() {
   local n
   for n in CB_BUS_MCP_ENDPOINT MM_BUS_MCP_ENDPOINT; do
@@ -47,7 +55,7 @@ mm_env_keyless() {
   return 1
 }
 mm_env() {
-  local new="$1" first="${2:-}" n v val="" from="" differ="" x=0
+  local new="$1" n v val="" from="" differ="" also="" x=0
   for n in "$@"; do
     [[ -n "${!n+set}" ]] || continue
     v="${!n}"
@@ -56,6 +64,8 @@ mm_env() {
       from="$n" val="$v"
     elif [[ "$v" != "$val" ]]; then
       differ+=", ${n}"
+    else
+      also+=" ${n}"
     fi
   done
   [[ -n "$from" ]] || return 0
@@ -64,25 +74,40 @@ mm_env() {
     return 2
   fi
   if [[ "$from" == "$new" ]]; then
-    [[ -z "$first" || -n "${!first+set}" ]] && return 0
+    [[ -n "$also" && "$CB_ENV_INTERNAL" != *" $new "* ]] && ! mm_env_keyless || return 0
+    for n in $also; do
+      [[ "$CB_ENV_WARNED" != *" $n "* ]] || continue
+      CB_ENV_WARNED+="$n "
+      mm_env_warn "${n} is no longer read since 0.106.0 and holds the same value as ${new}: remove ${n}"
+    done
+    return 0
   fi
-  if [[ "$from" != "$new" && "$CB_ENV_WARNED" != *" $from "* && "$CB_ENV_INTERNAL" != *" $new "* ]] &&
-     ! mm_env_keyless; then
-    CB_ENV_WARNED+="$from "
-    mm_env_warn "${from} is deprecated; set ${new} instead (the old name goes in a later release)"
+  if [[ "$CB_ENV_INTERNAL" != *" $new "* ]]; then
+    CB_ENV_ERR+="${CB_ENV_ERR:+; }${from} is no longer read since 0.106.0; set ${new} instead"
+    if [[ "$CB_ENV_HOOK_WRITTEN" == *" $from "* ]] && mm_env_keyless; then
+      CB_ENV_ERR+=" (an old corral host hook wrote it here, from a release before 0.103.0: remove the mm-bus entries under preStart and postEnd in ~/.config/corral/config.yml)"
+    fi
+    return 2
   fi
+  # A value the bus wrote under its old name only (an older writer): read as NEW.
   [[ "$(declare -p "$from" 2>/dev/null)" =~ ^declare\ -[a-zA-Z]*x ]] && x=1
   printf -v "$new" '%s' "$val"
-  [[ -z "$first" ]] || printf -v "$first" '%s' "$val"
-  if [[ "$x" -eq 1 ]]; then export "${new?}"; [[ -z "$first" ]] || export "${first?}"; fi
+  if [[ "$x" -eq 1 ]]; then export "${new?}"; fi
   return 0
 }
 
-# mm_env_set NEW OLD VALUE: a value the bus sets for its children, exported
-# under both names (#169), so a child of either version reads it.
-mm_env_set() { printf -v "$1" '%s' "$3"; printf -v "$2" '%s' "$3"; export "${1?}" "${2?}"; }
+# mm_env_set NEW OLD... VALUE: a value the bus sets for its children, exported
+# under NEW only (#169, since 0.106.0 its children read nothing else); the old
+# names go, so none inherited is left to disagree with it.
+mm_env_set() {
+  local n new="$1" val="${*: -1}"
+  for n in "${@:2:$#-2}"; do unset "$n"; done
+  printf -v "$new" '%s' "$val"
+  export "${new?}"
+}
 
-# Every name the scripts and hooks read, new name first (docs/env-names.md).
+# Every renamed setting but the internal ones the scripts do not read, new name first
+# (docs/env-names.md; config.RENAMED, a test compares them).
 CB_ENV_NAMES=(
   "CB_MM_CHAT_URL MM_CHAT_URL MATTERMOST_URL" "CB_MM_BOT_TOKEN MM_BOT_TOKEN MATTERMOST_TOKEN"
   "CB_AGENT_KIND MM_AGENT_KIND" "CB_MM_BOT_USER_ID MM_BOT_USER_ID" "CB_MM_BOT_USERNAME MM_BOT_USERNAME"
@@ -97,8 +122,18 @@ CB_ENV_NAMES=(
   "CB_WORKSPACE MM_WORKSPACE" "CB_RELEASE_SIGNERS MM_RELEASE_SIGNERS" "CB_RELEASE_URL MM_RELEASE_URL"
   "CB_AGENT_SESSION_FILE MM_AGENT_SESSION_FILE" "CB_BUS_DEADLINE MM_BUS_DEADLINE"
   "CB_BUS_HOST_DIR MM_BUS_HOST_DIR" "CB_BUS_MAX_TIME MM_BUS_MAX_TIME" "CB_BUS_UPLOAD MM_BUS_UPLOAD"
-  "CB_LISTEN_POLL_SEC MM_LISTEN_POLL_SEC" "CB_MM_TEAM_ID MM_TEAM_ID" "CB_REL_GIT_DIR MM_REL_GIT_DIR"
-  "CB_REL_TMP MM_REL_TMP" "CB_BUS_HOOK_DISPATCH MM_BUS_HOOK_DISPATCH" "CB_NATS_HOMES MM_NATS_HOMES"
+  "CB_LISTEN_POLL_SEC MM_LISTEN_POLL_SEC" "CB_MM_TEAM_ID MM_TEAM_ID" "CB_BUS_HOOK_DISPATCH MM_BUS_HOOK_DISPATCH" "CB_NATS_HOMES MM_NATS_HOMES"
+  # Not read here, only checked: the MCP server's own settings. An old name of one
+  # of them set alone refuses here too (since 0.106.0), so the session-start hook
+  # says why instead of a host process that does not start.
+  "CB_ACK_WAIT_SEC MM_ACK_WAIT_SEC" "CB_ASK_REMIND_SEC MM_ASK_REMIND_SEC" "CB_ASK_ROUTE MM_ASK_ROUTE"
+  "CB_ASK_ROUTE_WAIT_MIN MM_ASK_ROUTE_WAIT_MIN" "CB_MM_BRIDGE_BOT MM_BRIDGE_BOT"
+  "CB_CROWN_BEAT_SEC MM_CROWN_BEAT_SEC" "CB_CROWN_LEASE_SEC MM_CROWN_LEASE_SEC"
+  "CB_HEARTBEAT_SEC MM_HEARTBEAT_SEC" "CB_LOGIN_CLIENT_ID MM_LOGIN_CLIENT_ID"
+  "CB_LOGIN_ISSUER MM_LOGIN_ISSUER" "CB_LOGIN_NKEY MM_LOGIN_NKEY" "CB_NATS_CA_FILE MM_NATS_CA_FILE"
+  "CB_NATS_MEMORY MM_NATS_MEMORY" "CB_NATS_URL MM_NATS_URL" "CB_MM_OWNER_USER_ID MM_OWNER_USER_ID"
+  "CB_PROPS_PREFIX MM_PROPS_PREFIX" "CB_REMIND_MAX_SEC MM_REMIND_MAX_SEC" "CB_STALL_SEC MM_STALL_SEC"
+  "CB_MM_TYPING_SEC MM_TYPING_SEC"
 )
 # mm_env_all: mm_env for each of them; 2 when any refuses (CB_ENV_ERR says which).
 mm_env_all() {
@@ -165,6 +200,7 @@ mm_creds_from_fds() {
   done
   if [[ "$from_fd" -eq 1 ]]; then
     export -n CB_MM_BOT_TOKEN MM_BOT_TOKEN MATTERMOST_TOKEN MM_REG_SECRET
+    # shellcheck disable=SC2034  # read by the scripts that source this lib (mm-agent-status.sh)
     CB_CREDS_FROM_FD=1
   fi
   return 0
@@ -353,58 +389,6 @@ mm_home_channel() {
   printf '%s' "${first:-$(mm_channel)}"
 }
 
-# Until piece 14c: nobot.CROWN_NEEDS_BOT. The crown still needs the bot's identity, so the host
-# process would register for every session anyway: no start hook defers, every session
-# registers in it as before. Piece 14c flips both in one commit (tests/hooks/
-# test_planb_piece14_hooks.py pins that they agree). A constant of this file, assigned on every
-# source and never exported: no environment setting can turn the deferral on.
-CB_CROWN_NEEDS_BOT=1
-
-# Plan B piece 14a (RT-6.18 step 13): may this session run with no Mattermost bot at all?
-# Only when CB_NATS_HOMES lists every channel of it, the home, each guest and the lobby, as
-# compose.nats_homes_from_env reads it (comma or space separated, a leading ~ dropped, any
-# case). A pre-filter of the host's own settings, never the decision: the host process then
-# reads the login service's records and registers the bot when a channel or piece is off.
-# Until piece 14c it says no to every session (CB_CROWN_NEEDS_BOT above): each registers here.
-mm_bot_deferrable() {
-  local listed=" " n ch
-  [[ "$CB_CROWN_NEEDS_BOT" == 0 ]] || return 1
-  local -a parts=()
-  IFS=$', \t\n' read -r -a parts <<<"${CB_NATS_HOMES:-}"
-  for n in "${parts[@]+"${parts[@]}"}"; do
-    n="${n#\~}"
-    [[ -n "$n" ]] && listed+="$(printf '%s' "$n" | tr '[:upper:]' '[:lower:]') "
-  done
-  [[ "$listed" != " " ]] || return 1
-  while IFS= read -r ch; do
-    [[ -n "$ch" ]] || continue
-    ch="$(printf '%s' "${ch#\~}" | tr '[:upper:]' '[:lower:]')"
-    [[ "$listed" == *" ${ch} "* ]] || return 1
-  done < <(mm_project_channels; mm_channel; echo)
-  return 0
-}
-
-# Should a session hook register a bot for this session on its own?
-# Always when CB_MM_PROJECT_CHANNEL is set: a session working in a project channel
-# takes part in the coordination, so registering is not optional there.
-# Without one only when MM_REGISTER=always — a quick question to the agent would
-# otherwise just add a bot, a HELLO and a sign-off to the default channel.
-# Prints the reason when it says no. Explicit registration (the MCP server's
-# session_start) is not affected.
-mm_registration_wanted() {
-  [[ -n "${CB_MM_PROJECT_CHANNEL:-}" ]] && return 0
-  [[ "${MM_REGISTER:-}" == "always" ]] && return 0
-  echo "no CB_MM_PROJECT_CHANNEL set (MM_REGISTER=always registers anyway)"
-  return 1
-}
-
-mm_require_reg_secret() {
-  if [[ -z "${MM_REG_SECRET:-}" ]]; then
-    echo "MM_REG_SECRET is required" >&2
-    return 2
-  fi
-}
-
 # curl with "Authorization: Bearer <token>" read from stdin (-H @-), never in
 # its argv, where `ps` shows it to every user of the machine. The other
 # arguments are curl's; a body goes in them (-d), stdin is the header's.
@@ -415,37 +399,6 @@ mm_curl_auth() {
   printf 'Authorization: Bearer %s\n' "$tok" | curl -H @- "$@"
 }
 
-# POST a JSON body with the bearer token; a success answer goes to stdout.
-# On an HTTP error (>= 400) nothing goes to stdout: stderr gets one line,
-# "<label>: HTTP <code>: <reason>" (label: the 4th argument), and the return
-# code is 22 as curl's -f has it. The reason is the registrar's own plain text
-# or its JSON .message/.error, printable characters, cut to 200. A success body
-# is never printed or kept (it holds a bot token, arc42 §7.3); an error body
-# only when it does not hold the bearer token (a proxy echoing headers).
-#   RESP="$(mm_json_post "$url" "$secret" "$json" "register failed")"
-mm_json_post() {
-  local url="$1" tok="$2" body="$3" label="${4:-request failed}"
-  local resp code out why
-  resp="$(mm_curl_auth "$tok" -sS -w $'\n%{http_code}' -X POST "$url" \
-    -H "Content-Type: application/json" \
-    -d "$body")" || return $?
-  code="${resp##*$'\n'}"
-  out="${resp%$'\n'*}"
-  [[ "$code" =~ ^[0-9]{3}$ ]] || { echo "$label: no HTTP status in the answer" >&2; return 1; }
-  if [[ "$code" -lt 400 ]]; then
-    printf '%s' "$out"
-    return 0
-  fi
-  why="$(printf '%s' "$out" | jq -r '(.message // .error // empty) | tostring' 2>/dev/null || true)"
-  [[ -n "$why" ]] || why="$out"
-  if [[ -n "$tok" && ( "$out" == *"$tok"* || "$why" == *"$tok"* ) ]]; then
-    echo "$label: HTTP $code (the answer is not shown: it holds the secret)" >&2
-    return 22
-  fi
-  why="$(printf '%s' "$why" | head -c 200 | tr -cd '[:print:]')" || why=""
-  echo "$label: HTTP $code${why:+: $why}" >&2
-  return 22
-}
 
 # Mattermost API v4 call with the bot token.
 # Sets CB_MM_API_STATUS and CB_MM_API_BODY instead of failing, so a caller can tell
@@ -524,18 +477,6 @@ mm_work_channel_id() {
   jq -r '.id' <<<"$CB_MM_API_BODY"
 }
 
-mm_validate_short_name() {
-  local name="$1"
-  if ! [[ "$name" =~ ^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$ ]]; then
-    echo "short-name must be lowercase alphanumeric/hyphen" >&2
-    return 2
-  fi
-  if [[ ${#name} -lt 3 || ${#name} -gt 32 ]]; then
-    echo "short-name length must be 3–32" >&2
-    return 2
-  fi
-}
-
 # The registrar's bot username prefix (its BOT_USERNAME_PREFIX, arc42 §7.1):
 # MM_AGENT_PREFIX when set, else CB_MM_BOT_USERNAME minus the name it was registered
 # with (MM_REG_BOT_NAME), else "agent-". Must match agent_prefix() in
@@ -575,8 +516,8 @@ mm_kv() {
 
 # Load whitelisted KEY=VALUE lines from a session file into the environment.
 # A key is read under its new name or its old one, the last line of either
-# spelling winning as in mm_kv, and exported under both (#169): the file may
-# come from either version.
+# spelling winning as in mm_kv (#169: the file may come from either version, a
+# file the bus wrote), and exported under its new name only.
 mm_load_env_file() {
   local f="$1" line key val new old
   [[ -f "$f" ]] || return 1
@@ -593,10 +534,10 @@ mm_load_env_file() {
         export "$key=$val"; continue ;;
       *) continue ;;
     esac
-    mm_env_set "$new" "$old" "$val"
     case "$new" in
-      CB_MM_CHAT_URL) export MATTERMOST_URL="$val" ;;
-      CB_MM_BOT_TOKEN) export MATTERMOST_TOKEN="$val" ;;
+      CB_MM_CHAT_URL) mm_env_set "$new" "$old" MATTERMOST_URL "$val" ;;
+      CB_MM_BOT_TOKEN) mm_env_set "$new" "$old" MATTERMOST_TOKEN "$val" ;;
+      *) mm_env_set "$new" "$old" "$val" ;;
     esac
   done <"$f"
 }
@@ -892,60 +833,6 @@ mm_stat() {
   return 0
 }
 
-# Trusted humans as configured (RT-6.8): CB_TRUSTED_HUMANS, comma-separated,
-# "@" and spaces dropped; CB_OWNER (one name) until 0.17-era configs are gone.
-# Prints one username per line.
-mm_trusted_names() {
-  local n
-  IFS=',' read -ra _names <<<"${CB_TRUSTED_HUMANS:-${CB_OWNER:-}}"
-  for n in "${_names[@]}"; do
-    n="${n//[[:space:]]/}"; n="${n#@}"
-    [[ -n "$n" ]] && printf '%s\n' "$n"
-  done
-  return 0
-}
-
-# After a registration (RT-6.8): does the profile the registrar wrote carry every
-# trusted name sent? It may write only part of the list (it caps it, and keeps
-# human accounts only), while the bus trusts all of it. Reads the description
-# from the bot's own user object (bot_description), else /bots/<id>; when
-# neither is readable there is nothing to compare and it stays silent. Warns on
-# stderr, never fails. Same as mcp/.../profile.py. Also warns when the bot is
-# unbound (registered with the shared secret): no owner split (RT-6.16 step 1).
-# mm_warn_profile_trusted <bot user id> <bot username> <name>...
-mm_warn_profile_trusted() {
-  local uid="$1" bot="$2" n desc="" got=0 listed missing=""
-  shift 2
-  if mm_api GET "/api/v4/users/${uid}" && [[ "$CB_MM_API_STATUS" == "200" ]] &&
-    jq -e 'has("bot_description")' >/dev/null 2>&1 <<<"$CB_MM_API_BODY"; then
-    desc="$(jq -r '.bot_description // ""' <<<"$CB_MM_API_BODY")" got=1
-  elif mm_api GET "/api/v4/bots/${uid}" && [[ "$CB_MM_API_STATUS" == "200" ]] &&
-    jq -e 'has("description")' >/dev/null 2>&1 <<<"$CB_MM_API_BODY"; then
-    desc="$(jq -r '.description // ""' <<<"$CB_MM_API_BODY")" got=1
-  fi
-  [[ "$got" -eq 1 ]] || return 0
-  case " · ${desc} · " in
-    *" · unbound · "*)
-      echo "mm-bus: WARNING: @${bot} is unbound (registered with the shared secret): no owner split, and other owners' agents treat it as foreign; for a bound bot put an enrollment token (/agent-token create) into MM_REG_SECRET" >&2 ;;
-  esac
-  [[ $# -gt 0 ]] || return 0
-  listed="$(sed -n 's/.*trusts @\([^·]*\).*/\1/p' <<<"$desc" | tr 'A-Z ' 'a-z,' | sed 's/,@/,/g')"
-  for n in "$@"; do
-    [[ ",${listed//,,/,}," == *",$(tr 'A-Z' 'a-z' <<<"$n"),"* ]] || missing+="${missing:+, }$n"
-  done
-  [[ -z "$missing" ]] ||
-    echo "mm-bus: WARNING: the profile of @${bot} lacks some of the $# trusted names (${missing}), but the bus trusts all of them: the registrar likely writes only part of the list (its maxTrusted), human accounts only" >&2
-  return 0
-}
-
-# Who answers for the agent: CB_RESPONSIBLE_HUMAN, else the first trusted human.
-mm_responsible_name() {
-  local r="${CB_RESPONSIBLE_HUMAN:-}"
-  r="${r//[[:space:]]/}"; r="${r#@}"
-  [[ -n "$r" ]] || r="$(mm_trusted_names | head -1)"
-  printf '%s' "$r"
-}
-
 # Newest version of the ai-agent-bus Claude Code plugin installed on
 # this machine: the host's own Claude config and every corral private home.
 # For a version notice only (arc42 §7.1): a sandbox can write the corral homes,
@@ -1002,584 +889,9 @@ mm_tree_version() {
   printf '%s\n' "${v:-?}"
 }
 
-# What kind of host copy a release tree is (ADR-011, RT-6.29): "signed release
-# v<x.y.z>" when the installer marked it SOURCE=signed after verifying its tag,
-# "release v<x.y.z> (signature not checked)" for SOURCE=release (installed
-# without CB_RELEASE_SIGNERS), else "unsigned" (from a clone, or from before
-# 0.81.0). For notices only.
-mm_release_kind() {
-  local s tag
-  s="$(mm_read_file "$1/SOURCE" 4096)" || s=""
-  tag="$(sed -n 's/^TAG=//p' <<<"$s" | head -n1)"
-  if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    printf 'unsigned\n'
-  elif [[ $'\n'"$s"$'\n' == *$'\n'SOURCE=signed$'\n'* ]]; then
-    printf 'signed release %s\n' "$tag"
-  elif [[ $'\n'"$s"$'\n' == *$'\n'SOURCE=release$'\n'* ]]; then
-    printf 'release %s (signature not checked)\n' "$tag"
-  else
-    printf 'unsigned\n'
-  fi
-}
-
-# --- release tags (ADR-011, RT-6.29, RT-6.30) -----------------------------------
-# Shared by the installer (--release) and the release check: the pinned keys,
-# the repository, the tools, git's clean environment and the checks of a tag.
-# On a failure each sets CB_REL_ERR (a message that echoes no argument) and
-# returns 1.
-
-# The pinned keys (decisions (3) and (4) of 2026-11-12) → CB_REL_ENFORCE (1
-# with keys: the check is opt-in), CB_REL_ALLOWED, an allowed-signers file's
-# text (Ed25519 keys under one fixed principal, mm-release, namespaces="git"),
-# CB_REL_KEYS (one `<type> <base64>` per line, the keys in use), CB_REL_PINNED
-# (the same of release-signers, "" without it), CB_REL_FROM (env, file or
-# none) and CB_REL_FROM_TEXT (CB_RELEASE_SIGNERS or the file's path).
-# $1 is the host copy's layout directory (CB_BUS_HOST_DIR's parent, beside
-# releases/ and src.git), never the state directory: XDG_STATE_HOME comes from
-# the operator's environment, which a workdir's .envrc can redirect. The
-# source: CB_RELEASE_SIGNERS when it is set, else $1/release-signers, which
-# only a --release run with keys writes, else none. Set but holding no key is a
-# mistake, not opt-out. The file, when it exists, is checked in every mode: a
-# symlink, no regular file, in a directory a sandbox can write or that is not
-# the user's own or others can write, not the user's own or writable by
-# others, too large, without a key or with anything but keys is refused, never
-# skipped. CB_RELEASE_SIGNERS with keys other than the pinned ones (rotation
-# included) is refused unless CB_REL_REPLACE=1 (--replace-signers).
-# shellcheck disable=SC2034 # read by the installer and the release check
-CB_SIGNERS_FILE=release-signers CB_SIGNERS_MAX=16384 CB_WITHDRAWN_FILE=release-withdrawn.env
-# Key lines of $2 → CB_REL_PARSED (`<type> <base64>` per line); $1 names the source.
-mm_release_parse_keys() {
-  local line
-  CB_REL_PARSED=""
-  while IFS= read -r line; do
-    line="${line#"${line%%[![:space:]]*}"}"
-    [[ -n "$line" && "$line" != \#* ]] || continue
-    if [[ ! "$line" =~ ^(ssh-ed25519|sk-ssh-ed25519@openssh\.com)[[:space:]]+([A-Za-z0-9+/]+={0,2})([[:space:]].*)?$ ]]; then
-      CB_REL_ERR="$1 has a line that is no Ed25519 public key (ssh-ed25519 AAAA…); refused"
-      return 1
-    fi
-    CB_REL_PARSED+="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"$'\n'
-  done <<<"$2"
-}
-# Whether $1 (a resolved path) is this user's own and writable by no one else.
-mm_own_path() {
-  [[ -O "$1" && -z "$(find "$1" -maxdepth 0 \( -perm -020 -o -perm -002 \) 2>/dev/null)" ]]
-}
-# shellcheck disable=SC2034 # MM_REL_* are read by the caller
-mm_release_signers() {
-  local dir="${1:-}" f real text="" k
-  CB_REL_ENFORCE=0 CB_REL_ALLOWED="" CB_REL_KEYS="" CB_REL_PINNED="" CB_REL_ERR="" CB_REL_FROM=none CB_REL_FROM_TEXT=""
-  f="${dir%/}/$CB_SIGNERS_FILE"
-  if [[ -n "$dir" && ( -e "$f" || -L "$f" ) ]]; then
-    real="$(cd -P "$dir" 2>/dev/null && pwd -P)" || real=""
-    if [[ -L "$f" ]]; then
-      CB_REL_ERR="$f is a symlink; refused (look at it, then remove it)"
-    elif [[ ! -f "$f" ]]; then
-      CB_REL_ERR="$f is no regular file; refused"
-    elif [[ -z "$real" ]] || mm_sandbox_can_write "$dir" || mm_sandbox_can_write "$real"; then
-      CB_REL_ERR="$f lies where a corral sandbox can write; refused"
-    elif ! mm_own_path "$real"; then
-      CB_REL_ERR="$real, the directory of $CB_SIGNERS_FILE, is not this user's own or others can write it; refused"
-    elif ! mm_own_path "$f"; then
-      CB_REL_ERR="$f is not this user's own or others can write it; refused"
-    elif (( $(wc -c <"$f") > CB_SIGNERS_MAX )) || ! text="$(mm_read_file "$f" "$CB_SIGNERS_MAX")"; then
-      CB_REL_ERR="$f is larger than $CB_SIGNERS_MAX bytes or cannot be read; refused"
-    fi
-    [[ -z "$CB_REL_ERR" ]] || return 1
-    mm_release_parse_keys "$f" "$text" || return 1
-    CB_REL_PINNED="$CB_REL_PARSED"
-    if [[ -z "$CB_REL_PINNED" ]]; then
-      CB_REL_ERR="$f holds no public key; refused (remove it with mm-agent-host-install.sh --forget-signers)"
-      return 1
-    fi
-  fi
-  if [[ -n "${CB_RELEASE_SIGNERS+set}" ]]; then
-    CB_REL_FROM=env CB_REL_FROM_TEXT=CB_RELEASE_SIGNERS
-    mm_release_parse_keys CB_RELEASE_SIGNERS "${CB_RELEASE_SIGNERS//;/$'\n'}" || return 1
-    CB_REL_KEYS="$CB_REL_PARSED"
-    if [[ -z "$CB_REL_KEYS" ]]; then
-      CB_REL_ERR="CB_RELEASE_SIGNERS is set but holds no public key (unset it to install without a signature check); nothing changed"
-      return 1
-    fi
-    if [[ -n "$CB_REL_PINNED" && "${CB_REL_REPLACE:-0}" -ne 1 &&
-          "$(sort -u <<<"$CB_REL_KEYS")" != "$(sort -u <<<"$CB_REL_PINNED")" ]]; then
-      CB_REL_ERR="the keys pinned in $f differ from CB_RELEASE_SIGNERS: mm-agent-host-install.sh --forget-signers first, or --release with --replace-signers; nothing changed"
-      return 1
-    fi
-  elif [[ -n "$CB_REL_PINNED" ]]; then
-    CB_REL_FROM=file CB_REL_FROM_TEXT="$f" CB_REL_KEYS="$CB_REL_PINNED"
-  else
-    return 0
-  fi
-  CB_REL_ENFORCE=1
-  while IFS= read -r k; do
-    [[ -z "$k" ]] || CB_REL_ALLOWED+="mm-release namespaces=\"git\" $k"$'\n'
-  done <<<"$CB_REL_KEYS"
-}
-
-# mm_release_withdrawn <x.y.z> <file>: prints the version whose CHANGELOG
-# withdrew x.y.z (NEWEST) and succeeds when <file> lists it as WITHDRAWN. The
-# installer reads the copy the release check writes beside releases/
-# (release-withdrawn.env, RT-6.30 step 4), not release.env in the state
-# directory, which XDG_STATE_HOME could move. A missing, symlinked or
-# malformed file withdraws nothing. No network (decision (5) of 2026-11-12).
-mm_release_withdrawn() {
-  local want="$1" file="$2" text k v newest="" hit=0
-  [[ "$want" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
-  [[ -f "$file" && ! -L "$file" ]] || return 1
-  text="$(mm_read_file "$file" 65536)" || return 1
-  while IFS='=' read -r k v; do
-    case "$k" in
-      NEWEST) [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && newest="$v" ;;
-      WITHDRAWN) [[ "$v" == "$want" ]] && hit=1 ;;
-    esac
-  done <<<"$text"
-  if [[ "$hit" -eq 0 || -z "$newest" ]] || ! mm_version_newer "$want" "$newest"; then return 1; fi
-  printf '%s\n' "$newest"
-}
-
-# mm_release_latest <file>: the newest TAG that <file> (release-withdrawn.env,
-# RT-6.30 step 4) lists and does not list as WITHDRAWN: what `latest` in the
-# registrar's record stands for (RT-6.32 step 4). The TAG lines are the tags
-# the release check listed and tried, whether they passed its check or not:
-# the installer's signature check decides, and a newest tag that fails it is
-# a refusal, never a reason to take an older one. Fails when there is none (no
-# file, a symlink, a file from a check before 0.87.0, every tag withdrawn).
-mm_release_latest() {
-  local file="$1" text k v tags="" gone="" t
-  [[ -f "$file" && ! -L "$file" ]] || return 1
-  text="$(mm_read_file "$file" 65536)" || return 1
-  while IFS='=' read -r k v; do
-    [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
-    case "$k" in
-      TAG) tags+="$v"$'\n' ;;
-      WITHDRAWN) gone+="$v"$'\n' ;;
-    esac
-  done <<<"$text"
-  while IFS= read -r t; do
-    [[ -n "$t" ]] || continue
-    if ! grep -qxF "$t" <<<"$gone"; then printf '%s\n' "$t"; return 0; fi
-  done < <(printf '%s' "$tags" | sort -t. -k1,1nr -k2,2nr -k3,3nr)
-  return 1
-}
-
-# mm_release_target <named> <file>: the TARGET of release-auto.env for the
-# version the registrar's record names: x.y.z as it is; for `latest`,
-# `latest (v<x.y.z>)` with mm_release_latest's tag, or `latest` while none is
-# known (RT-6.32 steps 4 and 6).
-mm_release_target() {
-  local t
-  if [[ "$1" != latest ]]; then printf '%s\n' "$1"
-  elif t="$(mm_release_latest "$2")"; then printf 'latest (v%s)\n' "$t"
-  else printf 'latest\n'; fi
-}
-
-# CB_RELEASE_URL (default the GitHub repository) → CB_REL_URL: a plain https
-# URL (no user, query or space), or an absolute local path (a mirror, the
-# tests) out of every sandbox's reach.
-mm_release_url() {
-  local u
-  CB_REL_URL="${CB_RELEASE_URL:-https://github.com/dembaca/ai-agent-bus.git}" CB_REL_ERR=""
-  case "$CB_REL_URL" in
-    https://*)
-      [[ "$CB_REL_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~%+-]+)+/?$ ]] && return 0
-      CB_REL_ERR="CB_RELEASE_URL is no plain https URL (no user, query or space); refused" ;;
-    /* | file:///*)
-      if ! u="$(cd -P "${CB_REL_URL#file://}" 2>/dev/null && pwd -P)"; then
-        CB_REL_ERR="CB_RELEASE_URL: no such directory: ${CB_REL_URL#file://}"
-      elif mm_sandbox_can_write "$u"; then
-        CB_REL_ERR="CB_RELEASE_URL $u can be changed from inside a corral sandbox; refused"
-      else
-        CB_REL_URL="$u"
-        return 0
-      fi ;;
-    *) CB_REL_ERR="CB_RELEASE_URL must be an https:// URL or an absolute path; refused" ;;
-  esac
-  return 1
-}
-
-# With keys (CB_REL_ENFORCE=1): git 2.34 or newer and an ssh-keygen with
-# -Y find-principals (OpenSSH 8.2 or newer) verify an SSH signature.
-mm_release_tools() {
-  local gv
-  CB_REL_ERR=""
-  [[ "${CB_REL_ENFORCE:-0}" -eq 1 ]] || return 0
-  if ! command -v ssh-keygen >/dev/null 2>&1; then
-    CB_REL_ERR="ssh-keygen is required to verify the release's signature"
-    return 1
-  fi
-  case "$(LC_ALL=C ssh-keygen -Y find-principals -f /dev/null -s /dev/null 2>&1 || true)" in
-    *[Uu]nsupported* | *"illegal option"* | *"unknown option"* | *"invalid option"*)
-      CB_REL_ERR="this ssh-keygen cannot verify SSH signatures (-Y find-principals, OpenSSH 8.2 or newer); nothing changed"
-      return 1 ;;
-  esac
-  gv="$(git --version | sed -n 's/^git version \([0-9]*\.[0-9]*\).*/\1/p')"
-  if [[ -z "$gv" ]] || mm_version_newer "$gv.0" "2.34.0"; then
-    CB_REL_ERR="git 2.34 or newer is required to verify SSH signatures"
-    return 1
-  fi
-}
-
-# git on the bare repository CB_REL_GIT_DIR (src.git beside releases/), its
-# temporary files in CB_REL_TMP, a directory only the host sees: no system or
-# global config, attributes file, fsmonitor, hook, credential helper or
-# replace refs, LC_ALL=C (its messages are matched), only the https and file
-# protocols, no HTTP redirect, a transfer slower than 1 byte/s for 60 s given up
-# (RT-6.32: the end hook waits for it), every received object checked (RT-6.29 step 2).
-mm_rgit() {
-  LC_ALL=C TMPDIR="$CB_REL_TMP" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
-    GIT_NO_REPLACE_OBJECTS=1 \
-    git --no-optional-locks -c core.attributesFile=/dev/null -c core.fsmonitor=false \
-    -c core.hooksPath=/dev/null -c gc.auto=0 -c maintenance.auto=false \
-    -c protocol.allow=never -c protocol.https.allow=always -c protocol.file.allow=always \
-    -c http.followRedirects=false -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 \
-    -c credential.helper= -c transfer.fsckObjects=true --git-dir="$CB_REL_GIT_DIR" "$@"
-}
-
-# mm_release_tag <tag> <tag object id>: RT-6.29 steps 4–5 on a fetched tag. An
-# annotated tag in both modes; with keys (CB_REL_ENFORCE=1, CB_REL_ALLOWED) an
-# SSH signature, no PGP or X.509 one, that `git verify-tag` accepts for the one
-# principal mm-release; its own name the one asked for; it tags a commit. Sets
-# CB_REL_SIGNER (the key's SHA256 fingerprint, with keys) and CB_REL_COMMIT.
-# shellcheck disable=SC2034 # MM_REL_* are read by the caller
-mm_release_tag() {
-  local tag="$1" id="$2" tobj vout vrc=0 hdr tname ttype obj
-  CB_REL_SIGNER="" CB_REL_COMMIT="" CB_REL_ERR=""
-  if [[ "$(mm_rgit cat-file -t "$id" 2>/dev/null)" != tag ]]; then
-    CB_REL_ERR="$tag is a lightweight tag (no tag object, so no signature): not a release"
-    return 1
-  fi
-  tobj="$(mm_rgit cat-file tag "$id")" || { CB_REL_ERR="$tag cannot be read"; return 1; }
-  if [[ "$CB_REL_ENFORCE" -eq 1 ]]; then
-    case "$tobj" in
-      *"-----BEGIN PGP SIGNATURE-----"* | *"-----BEGIN SIGNED MESSAGE-----"*)
-        CB_REL_ERR="$tag carries a signature that is not an SSH signature (PGP or X.509)"
-        return 1 ;;
-      *"-----BEGIN SSH SIGNATURE-----"*) ;;
-      *) CB_REL_ERR="$tag carries no signature: not a signed release"; return 1 ;;
-    esac
-    printf '%s' "$CB_REL_ALLOWED" >"$CB_REL_TMP/allowed_signers"
-    vout="$(mm_rgit -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$CB_REL_TMP/allowed_signers" \
-              -c gpg.ssh.program=ssh-keygen verify-tag "$id" 2>&1)" || vrc=$?
-    if [[ "$vout" == *"no signature found"* ]]; then
-      CB_REL_ERR="$tag carries no signature: not a signed release"
-      return 1
-    fi
-    # SSH signatures: verify-tag's exit code with allowedSignersFile set, and
-    # the one principal written above, nothing else.
-    CB_REL_SIGNER="$(sed -n 's/^Good "git" signature for mm-release with [A-Z0-9-]* key \(SHA256:[A-Za-z0-9+/]*\)$/\1/p' <<<"$vout" | head -n1)"
-    if [[ "$vrc" -ne 0 || -z "$CB_REL_SIGNER" ]]; then
-      CB_REL_SIGNER=""
-      if [[ "$vout" == *"No principal matched"* ]]; then
-        CB_REL_ERR="$tag is signed by a key not pinned in ${CB_REL_FROM_TEXT:-CB_RELEASE_SIGNERS} ($(grep -o 'SHA256:[A-Za-z0-9+/]*' <<<"$vout" | head -n1 || true))"
-        return 1
-      fi
-      CB_REL_ERR="$tag does not verify against ${CB_REL_FROM_TEXT:-CB_RELEASE_SIGNERS}:"$'\n'"$(tail -n 3 <<<"$vout" | tr -cd '[:print:]\n')"
-      return 1
-    fi
-  fi
-  hdr="$(sed '/^$/q' <<<"$tobj")"
-  tname="$(sed -n 's/^tag //p' <<<"$hdr" | head -n1)"
-  ttype="$(sed -n 's/^type //p' <<<"$hdr" | head -n1)"
-  obj="$(sed -n 's/^object //p' <<<"$hdr" | head -n1)"
-  if [[ "$tname" != "$tag" ]]; then
-    CB_REL_ERR="the tag $tag is a tag object named $(tr -cd '[:alnum:]._-' <<<"$tname" | cut -c1-40): a ref pointed at another release"
-    return 1
-  fi
-  if [[ "$ttype" != commit || ! "$obj" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then
-    CB_REL_ERR="$tag does not tag a commit"
-    return 1
-  fi
-  CB_REL_COMMIT="$obj"
-}
-
-# The Needs: line of a CHANGELOG entry (ADR-011 point 3, RT-6.30) says what a
-# release needs first, and it reaches every agent's context: only variable
-# names (CB_* or MM_*), versions (x.y.z) and lowercase words of at most 15 letters,
-# each with an optional `,` or `.`, one space between, at most 120 characters.
-# The same text as NEEDS_PATTERN in mcp/src/…/release.py, which
-# scripts/doc-check.py reads; a test compares the two.
-CB_NEEDS_RE='^((CB|MM)_[A-Z0-9_]+|[0-9]+\.[0-9]+\.[0-9]+|[a-z]{1,15})[,.]?( ((CB|MM)_[A-Z0-9_]+|[0-9]+\.[0-9]+\.[0-9]+|[a-z]{1,15})[,.]?)*$'
-mm_release_needs_ok() {
-  [[ -n "$1" && ${#1} -le 120 && "$1" =~ $CB_NEEDS_RE ]]
-}
-
-# mm_release_notice <version> [state dir]: one line about the newest release
-# the host's release check verified (RT-6.30), for a host copy or server of
-# <version>, from release.env in the state directory (default mm_state_dir),
-# which only that check writes; fails when there is nothing to say (no check
-# yet, nothing newer, nothing withdrawn). Every field is checked again here.
-# The same text as release.py's line(), which bus_info and the turn-end banner use.
-mm_release_notice() {
-  local have="$1" dir="${2:-$(mm_state_dir)}" text k v ver rest newest="" verified="" step
-  local breaking=0 needs="" withdrawn=0 out="" checked="" when=""
-  [[ "$have" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
-  newest="$(mm_release_newest "$dir")" || return 1
-  text="$(mm_read_file "$dir/release.env" 65536)" || return 1
-  while IFS='=' read -r k v; do
-    case "$k" in
-      VERIFIED) [[ "$v" == yes || "$v" == no ]] && verified="$v" ;;
-      CHECKED_AT) [[ "$v" =~ ^[1-9][0-9]{0,9}$ ]] && checked="$v" ;;
-    esac
-  done <<<"$text"
-  [[ -n "$newest" && -n "$verified" ]] || return 1
-  while IFS='=' read -r k v; do
-    ver="${v%% *}" rest="${v#* }"
-    [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
-    case "$k" in
-      ENTRY)
-        if mm_version_newer "$have" "$ver" && ! mm_version_newer "$newest" "$ver" && [[ "$rest" == breaking ]]; then
-          breaking=1
-        fi ;;
-      NEEDS)
-        if mm_version_newer "$have" "$ver" && ! mm_version_newer "$newest" "$ver" && [[ "$v" == *" "* ]] &&
-           mm_release_needs_ok "$rest" && [[ "; $needs; " != *"; $rest; "* ]]; then
-          needs="${needs:+$needs; }$rest"
-        fi ;;
-      WITHDRAWN) [[ "$v" == "$have" ]] && withdrawn=1 ;;
-    esac
-  done <<<"$text"
-  if [[ "$withdrawn" -eq 1 ]]; then
-    out="this host's ${have} is withdrawn (CHANGELOG of v${newest})"
-  fi
-  if mm_version_newer "$have" "$newest"; then
-    if [[ "${newest%%.*}" != "${have%%.*}" ]]; then step="major"
-    elif [[ "$(cut -d. -f2 <<<"$newest")" != "$(cut -d. -f2 <<<"$have")" ]]; then step="minor"
-    else step="patch"; fi
-    [[ "$breaking" -eq 0 ]] || step+=", Breaking"
-    [[ -z "$needs" ]] || step+="; needs: $needs"
-    if [[ "$verified" == yes ]]; then step+="; signature checked"; else step+="; signature not checked"; fi
-    out="${out:+$out; }release v${newest} is out (${step})"
-  elif mm_version_newer "$newest" "$have"; then
-    # Never a step back: the check may just not have run since this version.
-    [[ -z "$checked" ]] || when="$(mm_epoch_utc_short "$checked")" || when=""
-    out="${out:+$out; }the release check${when:+ of $when} found v${newest} as newest, older than ${have}: not run since, or the repository is frozen or rewound"
-  fi
-  [[ -n "$out" ]] || return 1
-  printf '%s\n' "$out"
-}
-
-# mm_release_newer <version> [state dir]: the host's release check found a
-# release newer than <version> (RT-6.30), so a notice may name the installer
-# for it; an older newest is never one to install.
-mm_release_newer() {
-  local newest
-  newest="$(mm_release_newest "${2:-$(mm_state_dir)}")" && mm_version_newer "$1" "$newest"
-}
-
-# mm_release_newest <state dir>: NEWEST of release.env, the last valid line,
-# read as mm_release_notice reads it.
-mm_release_newest() {
-  local k v newest="" text
-  [[ -f "$1/release.env" && ! -L "$1/release.env" ]] || return 1
-  text="$(mm_read_file "$1/release.env" 65536)" || return 1
-  while IFS='=' read -r k v; do
-    [[ "$k" == NEWEST && "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && newest="$v"
-  done <<<"$text"
-  [[ -n "$newest" ]] && printf '%s\n' "$newest"
-}
-
-# --- self-update between sessions (ADR-011 phase 3, RT-6.32) --------------------
-# The registrar may offer the release keys and name the version hosts update
-# themselves to, in a record signed with its key. Beside releases/ (the layout
-# directory, out of XDG_STATE_HOME's reach, like release-signers):
-# release-hold, which stops self-updates (--hold, --unhold). In the host state
-# directory, for the notice only: release-auto.env (what the registrar named
-# when last read, the keys' state, the last decision) and release-auto.log
-# (one line per decision).
-# shellcheck disable=SC2034 # read by the installer and the release check
-CB_HOLD_FILE=release-hold CB_AUTO_FILE=release-auto.env CB_AUTO_LOG=release-auto.log
-
-# Whether self-updates are held on the host copy in layout directory $1:
-# anything named release-hold there counts, a symlink too (fail safe).
-mm_release_held() {
-  [[ -e "$1/$CB_HOLD_FILE" || -L "$1/$CB_HOLD_FILE" ]]
-}
-
-# mm_bounded <seconds> <command…>: run the command, its stdout and stderr as
-# they are, and stop it after <seconds>: TERM to it and its children (the
-# installer's EXIT trap then removes its lock and half-made release). No
-# watchdog process is left behind. Its exit status, 124 when stopped.
-mm_bounded() {
-  local max="$1" pid end rc=0
-  shift
-  "$@" &
-  pid=$!
-  end=$((SECONDS + max))
-  while kill -0 "$pid" 2>/dev/null; do
-    if (( SECONDS >= end )); then
-      pkill -TERM -P "$pid" 2>/dev/null || true
-      kill -TERM "$pid" 2>/dev/null || true
-      wait "$pid" 2>/dev/null || true
-      return 124
-    fi
-    sleep 0.2
-  done
-  wait "$pid" 2>/dev/null || rc=$?
-  return "$rc"
-}
-
-# mm_install_lock_live <lock dir>: whether the installer's lock (.install.lock
-# beside releases/) belongs to a running installer: the pid it holds lives, or
-# it holds none yet and is younger than ten minutes (an installer between its
-# mkdir and writing the pid, or one from before 0.86.0). A lock whose
-# installer is gone is stale (RT-6.28, RT-6.32).
-mm_install_lock_live() {
-  local pid
-  [[ -d "$1" ]] || return 1
-  pid="$(mm_read_file "$1/pid" 64 2>/dev/null | tr -cd '0-9')" || pid=""
-  if [[ -n "$pid" ]]; then
-    kill -0 "$pid" 2>/dev/null
-  else
-    [[ -z "$(find "$1" -maxdepth 0 -mmin +10 2>/dev/null)" ]]
-  fi
-}
-
-# mm_registrar_release <python>: the registrar's release record, read and
-# verified by the host copy's own Python (mattermost_ai_agent_bus.selfupdate,
-# attest.verify_release) with MM_REGISTRAR_KEYS, from /, with an environment
-# of PATH, HOME, LC_ALL, the registrar's keys and URLs and TLS and proxy settings only, stopped after
-# 30 s. Its output is checked again here: MM_RR_STATUS (ok, none, failed,
-# nokeys), MM_RR_WHY, MM_RR_KID, MM_RR_VERSION (x.y.z, latest or ""), MM_RR_KEYS (one
-# `<type> <base64>` per line, by mm_release_parse_keys). Never fails.
-# shellcheck disable=SC2034 # MM_RR_* are read by the caller
-mm_registrar_release() {
-  local py="$1" out="" line k v st="" keys="" bad=0
-  local -a e
-  MM_RR_STATUS=failed MM_RR_WHY="" MM_RR_KID="" MM_RR_VERSION="" MM_RR_KEYS=""
-  if [[ -z "${MM_REGISTRAR_KEYS:-}" ]]; then
-    MM_RR_STATUS=nokeys MM_RR_WHY="no registrar keys pinned (MM_REGISTRAR_KEYS): nothing taken from the registrar"
-    return 0
-  fi
-  if [[ ! -x "$py" || -d "$py" ]]; then
-    MM_RR_WHY="no Python environment in the host copy ($py)"
-    return 0
-  fi
-  e=(HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C MM_REGISTRAR_KEYS="$MM_REGISTRAR_KEYS")
-  for k in MM_REGISTER_URL CB_MM_CHAT_URL MM_CHAT_URL SSL_CERT_FILE SSL_CERT_DIR HTTPS_PROXY https_proxy NO_PROXY no_proxy; do
-    if [[ -n "${!k:-}" ]]; then e+=("$k=${!k}"); fi
-  done
-  out="$(cd / && mm_bounded 30 env -i "${e[@]}" "$py" -I -m mattermost_ai_agent_bus.selfupdate \
-           </dev/null 2>/dev/null | head -c 16384)" || out=""
-  while IFS= read -r line; do
-    k="${line%%=*}" v="${line#*=}"
-    [[ "$line" == *=* ]] || continue
-    case "$k" in
-      STATUS) [[ -z "$st" && "$v" =~ ^(ok|none|failed|nokeys)$ ]] && st="$v" ;;
-      WHY) MM_RR_WHY="$(tr -cd '[:print:]' <<<"$v" | cut -c1-200)" ;;
-      KID) if [[ "$v" =~ ^[A-Za-z0-9_-]{1,64}$ ]]; then MM_RR_KID="$v"; fi ;;
-      VERSION) if [[ ( "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$v" == latest ) && -z "$MM_RR_VERSION" ]]; then MM_RR_VERSION="$v"; else bad=1; fi ;;
-      SIGNER) keys+="$v"$'\n' ;;
-    esac
-  done <<<"$out"
-  case "$st" in
-    "") MM_RR_STATUS=failed MM_RR_WHY="the registrar's release record was not read (no answer from the host copy's Python)"; return 0 ;;
-    ok) ;;
-    *) MM_RR_STATUS="$st" MM_RR_VERSION=""; return 0 ;;
-  esac
-  if [[ "$bad" -eq 1 ]] || ! mm_release_parse_keys "the registrar's release record" "$keys" || [[ -z "$CB_REL_PARSED" ]]; then
-    MM_RR_STATUS=failed MM_RR_VERSION="" MM_RR_WHY="the registrar's release record has a line out of its form; refused"
-    return 0
-  fi
-  MM_RR_STATUS=ok MM_RR_KEYS="$CB_REL_PARSED"
-}
-
-# After mm_release_signers and an `ok` mm_registrar_release: how the keys the
-# registrar offers relate to the host's: `none` (no pin yet: they would be
-# pinned), `match` (the same set) or `mismatch` (refused: a person changes keys
-# on the host, --replace-signers). Compared as sets of keys, by type and the
-# decoded key (ssh-keygen's fingerprint), so another spelling of the same key
-# (padding, order, a comment) is the same key; without ssh-keygen by text.
-mm_release_key_ids() {
-  local n ids
-  n="$(grep -c . <<<"$1")"
-  if ids="$(grep . <<<"$1" | ssh-keygen -l -f /dev/stdin 2>/dev/null | awk '{print $2, $NF}')" &&
-     [[ "$(grep -c . <<<"$ids")" -eq "$n" ]]; then
-    sort -u <<<"$ids"
-  else
-    sort -u <<<"$1"
-  fi
-}
-mm_release_keystate() {
-  if [[ "${CB_REL_FROM:-none}" == none ]]; then
-    printf 'none\n'
-  elif [[ "$(mm_release_key_ids "$MM_RR_KEYS")" == "$(mm_release_key_ids "$CB_REL_KEYS")" ]]; then
-    printf 'match\n'
-  else
-    printf 'mismatch\n'
-  fi
-}
-
-# mm_auto_state <state dir> KEY=value…: merge into release-auto.env (0600, one
-# rename); the values are words, versions and epochs only (TARGET also
-# `latest (v<x.y.z>)`, mm_release_target). For the notice.
-mm_auto_state() {
-  local dir="$1" f line k kv keep="" new="" tmp
-  shift
-  f="$dir/$CB_AUTO_FILE"
-  [[ -d "$dir" && ! -L "$dir" && ! -L "$f" ]] || return 0
-  for kv in "$@"; do new+="$kv"$'\n'; done
-  if [[ -f "$f" ]]; then
-    while IFS= read -r line; do
-      k="${line%%=*}"
-      [[ "$line" == *=* && "$k" =~ ^[A-Z_]+$ && $'\n'"$new" != *$'\n'"$k="* ]] || continue
-      keep+="$line"$'\n'
-    done < <(mm_read_file "$f" 4096 || true)
-  fi
-  tmp="$dir/.$CB_AUTO_FILE.$$"
-  { (umask 077 && printf '%s%s' "$keep" "$new" >"$tmp") && mv -f "$tmp" "$f"; } 2>/dev/null || rm -f "$tmp"
-}
-
-# mm_auto_log <state dir> <text>: one line per self-update decision in
-# release-auto.log, the newest 200 kept.
-mm_auto_log() {
-  local dir="$1" f tmp text
-  f="$dir/$CB_AUTO_LOG"
-  [[ -d "$dir" && ! -L "$dir" && ! -L "$f" ]] || return 0
-  text="$(head -n1 <<<"$2" | tr -cd '[:print:]' | cut -c1-400)"
-  tmp="$dir/.$CB_AUTO_LOG.$$"
-  { { tail -n 199 "$f" 2>/dev/null || true; printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$text"; } >"$tmp" &&
-    chmod 600 "$tmp" && mv -f "$tmp" "$f"; } 2>/dev/null || rm -f "$tmp"
-}
-
-# mm_release_auto_notice <version> <state dir> <layout dir>: what self-update
-# will do for a host copy session of <version>, in plain words (RT-6.32); fails
-# when there is nothing to say. The same text as release.py's auto_line().
-mm_release_auto_notice() {
-  local have="$1" dir="$2" layout="$3" text k v target="" shown="" keys="" out=""
-  local latest_re='^latest \(v([0-9]+\.[0-9]+\.[0-9]+)\)$'
-  [[ "$have" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
-  if [[ -f "$dir/$CB_AUTO_FILE" && ! -L "$dir/$CB_AUTO_FILE" ]] && text="$(mm_read_file "$dir/$CB_AUTO_FILE" 4096)"; then
-    while IFS='=' read -r k v; do
-      case "$k" in
-        TARGET)
-          # `latest` alone: no tag known yet, nothing to say.
-          if [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then target="$v" shown="v$v"
-          elif [[ "$v" =~ $latest_re ]]; then target="${BASH_REMATCH[1]}" shown="$v"
-          elif [[ "$v" == latest ]]; then target="" shown=""; fi ;;
-        KEYS) [[ "$v" =~ ^(none|match|mismatch|bad)$ ]] && keys="$v" ;;
-      esac
-    done <<<"$text"
-  fi
-  if mm_release_held "$layout"; then
-    out="self-update held on this host (mm-agent-host-install.sh --unhold lifts it)"
-  elif [[ "$keys" == mismatch ]]; then
-    out="the registrar names a release key this host doesn't trust: no self-update"
-  elif [[ "$keys" == bad ]]; then
-    out="the release keys on this host can't be used (see release-auto.log): no self-update"
-  elif [[ -n "$target" ]] && mm_version_newer "$have" "$target"; then
-    out="updates itself to ${shown} when this session ends"
-  fi
-  [[ -n "$out" ]] || return 1
-  printf '%s\n' "$out"
-}
-
 # Epoch seconds → RFC 3339 UTC / local HH:MM, on GNU and BSD date alike.
 mm_epoch_rfc3339() {
   date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ
-}
-mm_epoch_utc_short() {
-  date -u -d "@$1" '+%Y-%m-%d %H:%MZ' 2>/dev/null || date -u -r "$1" '+%Y-%m-%d %H:%MZ'
 }
 mm_epoch_hhmm() {
   date -d "@$1" +%H:%M 2>/dev/null || date -r "$1" +%H:%M
@@ -1603,155 +915,19 @@ mm_channel_push() {
   f="$(mm_bot_state_file channel "$(mm_state_key "${1:-}")")" && [[ -f "$f" ]]
 }
 
-# Lines for eval. With credentials from an fd (the corral host hooks) the token
-# lines are plain assignments: the caller keeps the token in a variable that
-# no process it starts inherits (arc42 §7.3). For the shell CLI they export.
-mm_emit_session_exports() {
-  local x=export n v
-  [[ "${CB_CREDS_FROM_FD:-0}" != 1 ]] || x=""
-  # Each value under its new and its old names (#169).
-  for n in CB_MM_CHAT_URL MM_CHAT_URL MATTERMOST_URL; do
-    printf 'export %s=%q\n' "$n" "${CB_MM_CHAT_URL:-}"
-  done
-  printf 'export MM_REG_BOT_NAME=%q\n' "${MM_REG_BOT_NAME:-}"
-  for n in USERNAME USER_ID; do
-    v="CB_MM_BOT_${n}"
-    printf 'export CB_MM_BOT_%s=%q\nexport MM_BOT_%s=%q\n' "$n" "${!v:-}" "$n" "${!v:-}"
-  done
-  printf 'export MM_AGENT_PREFIX=%q\n' "$(mm_agent_prefix)"
-  for n in CB_MM_BOT_TOKEN MM_BOT_TOKEN MATTERMOST_TOKEN; do
-    printf '%s%s=%q\n' "${x:+$x }" "$n" "${CB_MM_BOT_TOKEN:-}"
-  done
-  v="$(mm_session_file)"
-  printf 'export CB_AGENT_SESSION_FILE=%q\nexport MM_AGENT_SESSION_FILE=%q\n' "$v" "$v"
-  # The registrar's signed owner claim (RT-6.24), only when it sent one.
-  [[ -z "${MM_BOT_ATTESTATION:-}" ]] || printf 'export MM_BOT_ATTESTATION=%q\n' "$MM_BOT_ATTESTATION"
-}
-
-# A registrar attestation has the shape of a compact JWS: three base64url
-# segments, at most 8192 characters (RT-6.24; the MCP server checks the rest).
-mm_attestation_shape() {
-  [[ ${#1} -le 8192 && "$1" =~ ^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$ ]]
-}
-
-mm_write_session_file() {
-  local f
-  f="$(mm_session_file)" || return 1
-  umask 077
-  mkdir -p "$(dirname "$f")"
-  cat >"$f" <<EOF
-# ephemeral session — do not commit
-CB_MM_CHAT_URL=${CB_MM_CHAT_URL:-}
-MM_CHAT_URL=${CB_MM_CHAT_URL:-}
-MM_REG_BOT_NAME=${MM_REG_BOT_NAME:-}
-CB_MM_BOT_USERNAME=${CB_MM_BOT_USERNAME:-}
-MM_BOT_USERNAME=${CB_MM_BOT_USERNAME:-}
-MM_AGENT_PREFIX=$(mm_agent_prefix)
-CB_MM_BOT_USER_ID=${CB_MM_BOT_USER_ID:-}
-MM_BOT_USER_ID=${CB_MM_BOT_USER_ID:-}
-${MM_BOT_ATTESTATION:+MM_BOT_ATTESTATION=${MM_BOT_ATTESTATION}}
-CB_MM_BOT_TOKEN=${CB_MM_BOT_TOKEN:-}
-MM_BOT_TOKEN=${CB_MM_BOT_TOKEN:-}
-MATTERMOST_URL=${CB_MM_CHAT_URL:-}
-MATTERMOST_TOKEN=${CB_MM_BOT_TOKEN:-}
-CB_MM_TEAM=${CB_MM_TEAM:-}
-MM_TEAM=${CB_MM_TEAM:-}
-CB_MM_CHANNEL=${CB_MM_CHANNEL:-}
-MM_CHANNEL=${CB_MM_CHANNEL:-}
-${CB_MM_PROJECT_CHANNEL:+CB_MM_PROJECT_CHANNEL=${CB_MM_PROJECT_CHANNEL}}
-${CB_MM_PROJECT_CHANNEL:+MM_PROJECT_CHANNEL=${CB_MM_PROJECT_CHANNEL}}
-EOF
-}
-
-# --- corral sessions kept for `claude --continue` (RT-6.18 steps 9–10) ---------
-# postEnd keeps the bot of a Claude session that may be resumed: its session
-# file stays in the host state dir, marked CB_SERVER_ENDED=<epoch s>,
-# CB_KEPT_WORKDIR=<key of the real workdir> and CB_KEPT_CLAUDE_SID=<key of the
-# Claude session id>, and its state directory hosted/<session>/ stays with it.
-# Only keys (sha1, 16 hex digits): the workdir and the session id are never
-# used as paths on the host.
+# --- a bot kept for `claude --continue` (RT-6.10) ------------------------------
+# The MCP server's exit handler keeps the bot of a Claude session that may be
+# resumed: its session file stays in the state dir, marked
+# CB_SERVER_ENDED=<epoch s>, CB_KEPT_WORKDIR=<key of the real workdir> and
+# CB_KEPT_CLAUDE_SID=<key of the Claude session id>, and its state directory
+# hosted/<session>/ stays with it. Only keys (sha1, 16 hex digits): the workdir
+# and the session id are never used as paths.
 
 # The grace period of a kept bot: CB_SESSION_KEEP_SEC, default 24 h.
 mm_keep_sec() {
   local k="${CB_SESSION_KEEP_SEC:-86400}"
   [[ "$k" =~ ^[0-9]+$ ]] || k=86400
   printf '%s' "$k"
-}
-
-# sha1 of a string, the first 16 hex digits (session_file.py keys the same way).
-mm_key16() { printf '%s' "$1" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16; }
-
-# The key of a workdir: its real path, else the path as given.
-mm_workdir_key() {
-  local real
-  [[ -n "${1:-}" ]] || return 1
-  real="$(cd -P "$1" 2>/dev/null && pwd -P)" || real="$1"
-  mm_key16 "$real"
-}
-
-# When a kept corral session ended (epoch s). Only a file with both marks is
-# one; anything else fails.
-mm_kept_ended() {
-  local ended
-  [[ -f "$1" && ! -L "$1" ]] || return 1
-  ended="$(mm_kv "$1" CB_SERVER_ENDED MM_SERVER_ENDED)"
-  [[ "$ended" =~ ^[0-9]+$ ]] && grep -Eq '^(CB|MM)_KEPT_WORKDIR=[0-9a-f]{16}$' "$1" || return 1
-  printf '%s' "$ended"
-}
-
-# How corral started the agent, best effort (RT-6.18 step 10): corral's own
-# command line (its pid is the hook's parent), the words after its first
-# `--`, which corral passes to the agent. Prints `continue` (-c, --continue)
-# or `resume <id>` (-r <id>, --resume <id>, --resume=<id>); nothing for a
-# plain start, the resume picker (no id), --fork-session, or more than one of
-# them. Fails when the command line cannot be read. corral does not document
-# its command line for hooks; a CORRAL_AGENT_ARGS of its own would replace this.
-mm_corral_resume() {
-  local line t mode="" id="" after=0 want=0 n=0 idre='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
-  local -a words
-  [[ "${1:-}" =~ ^[0-9]+$ ]] || return 1
-  line="$(ps -ww -o args= -p "$1" 2>/dev/null)" && [[ -n "$line" ]] || return 1
-  read -r -a words <<<"$line"
-  for t in "${words[@]}"; do
-    if (( ! after )); then
-      [[ "$t" != -- ]] || after=1
-      continue
-    fi
-    if (( want )); then
-      want=0
-      [[ "$t" =~ $idre ]] || return 0      # --resume without an id: the picker
-      mode=resume id="$t" n=$((n + 1))
-      continue
-    fi
-    case "$t" in
-      -c|--continue) mode=continue n=$((n + 1)) ;;
-      -r|--resume) want=1 ;;
-      --resume=*)
-        t="${t#--resume=}"
-        [[ "$t" =~ $idre ]] || return 0
-        mode=resume id="$t" n=$((n + 1)) ;;
-      --fork-session) return 0 ;;
-    esac
-  done
-  (( ! want && n == 1 )) || return 0
-  if [[ "$mode" == resume ]]; then printf 'resume %s' "$id"; else printf 'continue'; fi
-}
-
-# The kept session a start may take over (RT-6.18 step 10), of this workdir
-# (key $2): with `continue` the one that ended last, with `resume` the one
-# kept for that Claude session (key $4). Prints its file.
-mm_kept_candidate() {
-  local dir="$1" wkey="$2" mode="$3" skey="${4:-}" f ended best="" best_at=-1
-  for f in "$dir"/*.env; do
-    ended="$(mm_kept_ended "$f")" || continue
-    [[ "$(mm_kv "$f" CB_KEPT_WORKDIR MM_KEPT_WORKDIR)" == "$wkey" ]] || continue
-    if [[ "$mode" == resume ]]; then
-      [[ -n "$skey" && "$(mm_kv "$f" CB_KEPT_CLAUDE_SID MM_KEPT_CLAUDE_SID)" == "$skey" ]] || continue
-    fi
-    if (( ended > best_at )); then best="$f" best_at="$ended"; fi
-  done
-  [[ -n "$best" ]] || return 1
-  printf '%s' "$best"
 }
 
 # Unregister the bot of a session file with the file's own token, which the
@@ -1805,26 +981,3 @@ mm_restore_claims() {
   done
 }
 
-# Reap what kept corral sessions left in a state dir (RT-6.18 step 10): claims
-# of dead starts go back (mm_restore_claims); a kept bot whose grace period is
-# over is unregistered with its own token, its file and state directory
-# removed. Notes on stderr. mm-agent-sweep.sh does the same per file.
-mm_reap_kept() {
-  local dir="$1" keep now f ended name why rc
-  keep="$(mm_keep_sec)"
-  now="$(date +%s)"
-  mm_restore_claims "$dir"
-  for f in "$dir"/*.env; do
-    ended="$(mm_kept_ended "$f")" || continue
-    (( now - ended >= keep )) || continue
-    name="$(sed -n 's/^MM_REG_BOT_NAME=//p' "$f" | head -n1)"
-    [[ -n "$name" ]] || continue
-    rc=0
-    why="$(mm_unregister_session_file "$f" "$name")" || rc=$?
-    case "$rc" in
-      0) echo "mm-bus: unregistered ${name}, kept for claude --continue since $(( (now - ended) / 3600 )) h" >&2 ;;
-      2) echo "mm-bus: ${name}, kept for claude --continue, is gone already; removed its file" >&2 ;;
-      *) echo "mm-bus: WARNING: could not unregister ${name}, kept past its grace period: ${why}" >&2 ;;
-    esac
-  done
-}
