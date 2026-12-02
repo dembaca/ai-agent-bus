@@ -38,7 +38,8 @@ func TestPiece9HandlersAcceptOtherPiecesWithoutBots(t *testing.T) {
 	h["permission"] = nil
 	h["history"] = nil
 	h["file"] = nil
-	if len(h) != 3 {
+	h["goal"] = nil
+	if len(h) != 4 {
 		t.Fatalf("handlers = %v", h)
 	}
 }

@@ -251,6 +251,8 @@ class BusLike(Protocol):
 
     def home_of(self, agent: str) -> str | None: ...
 
+    def goal_record(self, home: str) -> dict[str, Any] | None: ...
+
     dm_source: Callable[[], bool] | None  # plan B piece 3: the home's DM switch, in the presence
     shown_source: Callable[[], Mapping[str, Any] | None] | None  # plan B piece 9: the status
 
@@ -582,6 +584,41 @@ def _notice_mark(uid: str, key: str, iat: float) -> None:
         log.warning("login notice: the told mark was not written: %s", type(exc).__name__)
 
 
+
+
+# The goal record's optional fields (the bridge's `omitempty`, goal.go): the bridge drops them
+# when empty, so a sent "" or [] or 0 is the stored record's absence (RT-6.46 step 2).
+_GOAL_OPTIONAL = ("repo", "start", "estimate", "steps")
+_STEP_OPTIONAL = ("weight", "who", "links")
+
+
+def _kept_goals(goals: Any) -> Any:
+    """`goals` as the bridge stores them, for the write's read-back: the optional fields that
+    are empty dropped, and the estimate without `by`/`at`, which the bridge writes itself (the
+    sender and its time). Anything not a list of goals is returned as it is."""
+    if not isinstance(goals, list):
+        return goals
+    return [_kept_goal(g) if isinstance(g, dict) else g for g in goals]
+
+
+def _kept_goal(g: dict[str, Any]) -> dict[str, Any]:
+    # The estimate is a pointer in Go: only an absent or null one is dropped, and an object,
+    # also `{}`, is stored with its `percent` (no omitempty, so 0 when not sent).
+    g = {k: v for k, v in g.items()
+         if not (k in _GOAL_OPTIONAL and (v is None if k == "estimate" else not v))}
+    est = g.get("estimate")
+    if isinstance(est, dict):
+        est = {k: v for k, v in est.items() if k not in ("by", "at") and not (k == "end" and not v)}
+        est.setdefault("percent", 0)
+        g["estimate"] = est
+    steps = g.get("steps")
+    if isinstance(steps, list):
+        g["steps"] = [_kept_step(s) for s in steps]
+    return g
+
+
+def _kept_step(s: Any) -> Any:
+    return {k: v for k, v in s.items() if not (k in _STEP_OPTIONAL and not v)} if isinstance(s, dict) else s
 
 
 class NatsPort:
@@ -4758,6 +4795,54 @@ class NatsPort:
         bus = self._bus
         if bus is not None and self._fatal is None:
             bus.presence_soon()
+
+    def nats_home(self) -> str:
+        """The session's home as a NATS name, '' when it is not one of this port's homes."""
+        name = self.inner.work_channel_name.strip().lstrip("~").lower()
+        return name if name in (self._homes or ()) else ""
+
+    def goal_record(self, home: str) -> dict[str, Any] | None:
+        """The goal record of NATS home `home` as the bus delivered it (RT-6.46), or None; no
+        Mattermost call and none for a home that is no NATS home of this port."""
+        bus = self._live()
+        if bus is None or home not in self._homes:
+            return None
+        return bus.goal_record(home)
+
+    async def goal_write(self, home: str, goals: list[dict[str, Any]], *,
+                         confirm_sec: float = 3.0) -> dict[str, Any]:
+        """Store `goals` as `home`'s goal record (RT-6.46) and confirm it: a request to the
+        bridge, `<req>.goal.<agent>`, which publishes it only when the claims name this agent
+        the home's crown holder, and then this session's own goals consumer must deliver the
+        record back — the streams answer no publish (no_ack), so the request alone proves
+        nothing. The record that confirms is a new delivery, by this agent, with the `at` the
+        bridge answered, and its goals equal the sent ones as the bridge keeps them (_kept_goals:
+        empty fields dropped, the estimate's `by`/`at` the bridge's own). Raises RequestError
+        when it refused, did not answer, or did not arrive."""
+        from . import requests  # only a NATS home asks the bridge from here
+
+        bus = self._require()
+        before = bus.goal_record(home)
+        out = await requests.request(bus, "goal",  # type: ignore[arg-type]
+                                      {"v": 1, "home": home, "goals": goals})
+        if not out.get("published"):
+            raise requests.RequestError("the bridge did not answer that it published the record")
+        at = out.get("at")
+        want = _kept_goals(goals)
+        deadline = time.monotonic() + max(0.1, confirm_sec)
+        while True:
+            rec = bus.goal_record(home)
+            if rec is not None and rec is not before and rec.get("by") == bus.name \
+                    and (not isinstance(at, str) or rec.get("at") == at) \
+                    and _kept_goals(rec.get("goals")) == want:
+                return {"v": 1, "stored": True, "confirmed": True}
+            if time.monotonic() >= deadline:
+                raise requests.RequestError(
+                    f"the bridge answered published, but the record did not arrive on this "
+                    f"session's goals consumer within {confirm_sec:g} s: the bridge's "
+                    f"goals.<home>.v1 right, the GOALS stream or this session's goals "
+                    f"consumer is missing, so nothing is stored for readers yet")
+            await asyncio.sleep(0.1)
 
     async def header_line(self, home: str, line: str) -> bool:
         """The bus line of `home`'s header (RT-6.6 step 7) as a request to the bridge,

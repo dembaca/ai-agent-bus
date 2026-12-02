@@ -417,7 +417,11 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 				// the STATS history (RT-6.45): the in-place update and the import
 				"$JS.API.STREAM.UPDATE."+consumers.StatsStream, consumers.DefaultStatsPrefix+"."+consumers.ImportToken+".*")
 			// the operators' consumers on STATS (RT-6.43)
-			pub = append(pub, "$JS.API.CONSUMER.*."+consumers.StatsStream, "$JS.API.CONSUMER.*."+consumers.StatsStream+".>",
+			pub = append(pub, "$JS.API.CONSUMER.*."+consumers.StatsStream, "$JS.API.CONSUMER.*."+consumers.StatsStream+".>")
+			// the homes' goal records (RT-6.46), which the bridge writes, and
+			// the agents' consumers on them
+			pub = append(pub, "$JS.API.STREAM.CREATE."+consumers.GoalsStream, "$JS.API.STREAM.INFO."+consumers.GoalsStream,
+				"$JS.API.CONSUMER.*."+consumers.GoalsStream, "$JS.API.CONSUMER.*."+consumers.GoalsStream+".>",
 				"presence.person.*.v1")
 			kv := "KV_" + directory.DefaultBucket
 			pub = append(pub, "$JS.API.INFO", "$JS.API.STREAM.CREATE."+kv, "$JS.API.STREAM.INFO."+kv,
@@ -514,6 +518,7 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The GOALS stream (RT-6.46) is made with the example's rights too.
 	for range 2 { // made, then found
 		dir, err := directory.Open(ctx5(t), js, "", false)
 		if err != nil {
