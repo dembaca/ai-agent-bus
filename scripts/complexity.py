@@ -12,7 +12,7 @@ One tool for Python, Go and TypeScript (lizard), because the repo runs a complex
 none of them but Python (ruff has one, switched off here) and the three languages' numbers
 should be comparable. Production code means the tracked .py, .go, .ts and .tsx files that are
 not tests, test data, the test rig, the dev stack, test-support packages, mock data, the site,
-the docs or the vendored arc42-lint. The count is lizard's cyclomatic complexity per function
+the docs or the vendored arc42-lint; a new file counts before it is staged. The count is lizard's cyclomatic complexity per function
 (a nested or anonymous function counts as its own).
 
 It prints, per language, the code lines (lizard's NLOC: no blanks or comments), the mean
@@ -63,11 +63,14 @@ class Unusable(Exception):
 
 
 def production_files(root: Path = ROOT) -> list[str]:
+    """The tracked files, and the untracked ones git does not ignore: a new file is measured
+    before it is staged (the ratchet runs before a push, not after `git add`)."""
     try:
-        out = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True).stdout
+        out = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                             cwd=root, capture_output=True, check=True).stdout
     except (OSError, subprocess.CalledProcessError) as exc:
         raise Unusable(f"git ls-files failed in {root}: this needs a git checkout ({exc})") from None
-    names = [n for n in out.decode().split("\0") if n]
+    names = {n for n in out.decode().split("\0") if n and (root / n).is_file()}  # a deleted file is still listed
     return sorted(n for n in names if Path(n).suffix in LANGUAGES and not EXCLUDED.search(n))
 
 

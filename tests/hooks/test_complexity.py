@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -138,6 +139,26 @@ def test_an_unusable_baseline_or_tree_is_exit_2_not_a_traceback(tmp_path, capsys
 ])
 def test_which_files_count_as_production_code(name, production):
     assert (not complexity.EXCLUDED.search(name) and Path(name).suffix in complexity.LANGUAGES) is production
+
+
+def _git(cwd, *args):
+    subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=cwd, check=True,
+                   capture_output=True)
+
+
+def test_a_new_untracked_file_is_measured_and_an_ignored_or_deleted_one_is_not(tmp_path):
+    _git(tmp_path, "init", "-q")
+    (tmp_path / ".gitignore").write_text("ignored.py\n")
+    (tmp_path / "kept.py").write_text("x = 1\n")
+    (tmp_path / "gone.py").write_text("x = 1\n")
+    _git(tmp_path, "add", ".gitignore", "kept.py", "gone.py")
+    _git(tmp_path, "commit", "-q", "-m", "one")
+    (tmp_path / "gone.py").unlink()                    # tracked, deleted in the tree
+    (tmp_path / "new.go").write_text("package x\n")  # not yet staged
+    (tmp_path / "ignored.py").write_text("x = 1\n")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_new.py").write_text("x = 1\n")  # untracked, but a test
+    assert complexity.production_files(tmp_path) == ["kept.py", "new.go"]
 
 
 def test_the_baseline_file_is_sound():
