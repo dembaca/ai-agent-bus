@@ -40,6 +40,19 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **The bridge's "not this channel" answers carry a code (#437).** The three history
+  answers that mean "not this channel" — `not a channel of that agent`, `the agent's bot
+  is not in <channel>` and `the thread is not in ~<channel>` — now come with
+  `"code": "not_this_channel"` beside their text. A session that asks each piece-5
+  channel for a post id it never read matches that code, never the words, so a reworded
+  bridge no longer makes it raise; an answer without the code raises as before, and
+  Mattermost is never read on its word (RT-6.42 step 11).
+- **A reply to a NATS root the channel has not reached yet is top-level (#437).** A root
+  the session's memory lacks now stays in its thread by `n1:<channel>:<seq>`, as a guest
+  channel's consumer starts at new posts (#430), but only while that root's
+  sequence is lower than the reply's own; a reply naming one at or above it is a top-level
+  post, never one that later sits under whatever post takes that number (RT-6.22 step 7,
+  RT-6.36 step 4).
 - **A session without a Mattermost bot no longer loses a person's mention that
   came before its first `wait_for_events`.** Nothing listened yet, and the backfill
   skipped the channel: without a bot no Mattermost read dated the lane a person's

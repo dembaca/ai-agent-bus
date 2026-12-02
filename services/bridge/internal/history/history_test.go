@@ -15,6 +15,9 @@ import (
 	"testing"
 	"time"
 
+	natsserver "github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/agentbots"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/inbound"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
@@ -310,6 +313,86 @@ func (r *rig) ask(t *testing.T, payload string) ([]requests.Reply, error) {
 		requests.Request{V: 1, Request: goodID, Kind: "history", Payload: json.RawMessage(payload)})
 }
 
+// answer is the body the bridge publishes for one history request: the error
+// the agent gets, and the code that names its case (requests.Coder).
+type answer struct {
+	Error string `json:"error"`
+	Code  string `json:"code"`
+}
+
+// askAnswer runs one history request through the request scaffold, as the
+// bridge does, and returns the answer the agent's own subscription reads: the
+// piece's error and its code, never only the error the piece returned.
+func (r *rig) askAnswer(t *testing.T, payload string) answer {
+	t.Helper()
+	srv, err := natsserver.NewServer(&natsserver.Options{Host: "127.0.0.1", Port: -1,
+		NoLog: true, NoSigs: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.Start()
+	if !srv.ReadyForConnections(5 * time.Second) {
+		t.Fatal("nats-server not ready")
+	}
+	t.Cleanup(srv.Shutdown)
+	nc, err := nats.Connect(srv.ClientURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	r.h.Now = func() time.Time { return r.now }
+	h := &requests.Handler{Log: quiet, Prefix: "req",
+		Handlers: map[string]requests.Piece{"history": r.h.Piece}}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	before := srv.NumSubscriptions()
+	go func() { done <- h.Run(ctx, nc) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("Run: %v", err)
+		}
+	})
+	deadline := time.Now().Add(2 * time.Second)
+	for srv.NumSubscriptions() <= before {
+		if time.Now().After(deadline) {
+			t.Fatal("the handler did not subscribe")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	ch := make(chan *nats.Msg, 4)
+	sub, err := nc.ChanSubscribe("deliver.*.req.>", ch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sub.Unsubscribe() }()
+	if err := nc.Flush(); err != nil { // subscribed before the request goes out
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(requests.Request{V: 1, Request: goodID, Kind: "history",
+		Payload: json.RawMessage(payload)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := nc.Publish("req.history."+agent, body); err != nil {
+		t.Fatal(err)
+	}
+	if err := nc.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case m := <-ch:
+		var a answer
+		if err := json.Unmarshal(m.Data, &a); err != nil {
+			t.Fatalf("answer %s: %v", m.Data, err)
+		}
+		return a
+	case <-time.After(2 * time.Second):
+		t.Fatal("no answer within 2s")
+		return answer{}
+	}
+}
+
 // results decodes the reply's parts.
 func results(t *testing.T, replies []requests.Reply) []result {
 	t.Helper()
@@ -393,9 +476,9 @@ func TestTheAgentsOwnChannelIsReadBack(t *testing.T) {
 // read: another agent's channel is never touched.
 func TestAChannelTheAgentDidNotAnnounceIsRefused(t *testing.T) {
 	r := newRig(t, 5)
-	_, err := r.ask(t, fmt.Sprintf(`{"channel":"elsewhere","since":%d}`, r.now.UnixMilli()))
-	if err == nil || err.Error() != "not a channel of that agent" {
-		t.Fatalf("err %v", err)
+	got := r.askAnswer(t, fmt.Sprintf(`{"channel":"elsewhere","since":%d}`, r.now.UnixMilli()))
+	if got.Error != "not a channel of that agent" || got.Code != NotThisChannel {
+		t.Fatalf("answer %+v", got)
 	}
 	if calls := r.mm.seen(); len(calls) != 0 {
 		t.Fatalf("Mattermost was read: %v", calls)
@@ -405,9 +488,9 @@ func TestAChannelTheAgentDidNotAnnounceIsRefused(t *testing.T) {
 	}
 	// an old membership is no membership either: renewed every 6 h, kept 7 h
 	r.snap.Clock = func() time.Time { return r.now.Add(8 * time.Hour) }
-	if _, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, r.now.UnixMilli())); err == nil ||
-		err.Error() != "not a channel of that agent" {
-		t.Fatalf("an old membership: %v", err)
+	got = r.askAnswer(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, r.now.UnixMilli()))
+	if got.Error != "not a channel of that agent" || got.Code != NotThisChannel {
+		t.Fatalf("an old membership: %+v", got)
 	}
 	r.snap.Clock = func() time.Time { return r.now.Add(6 * time.Hour) }
 	if _, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, r.now.UnixMilli())); err != nil {
@@ -418,9 +501,9 @@ func TestAChannelTheAgentDidNotAnnounceIsRefused(t *testing.T) {
 // Piece 5 off in the channel: the answer says so and nothing is read.
 func TestTheSwitchOffRefusesTheRead(t *testing.T) {
 	r := newRig(t) // no piece 5
-	_, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, r.now.UnixMilli()))
-	if err == nil || err.Error() != "piece 5 is off in home" {
-		t.Fatalf("err %v", err)
+	got := r.askAnswer(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, r.now.UnixMilli()))
+	if got.Error != "piece 5 is off in home" || got.Code != "" {
+		t.Fatalf("answer %+v", got)
 	}
 	if calls := r.mm.seen(); len(calls) != 0 {
 		t.Fatalf("Mattermost was read: %v", calls)
@@ -566,9 +649,9 @@ func TestAThreadOutsideTheChannelIsRefused(t *testing.T) {
 	other := post("root", "u-alice", r.now.UnixMilli())
 	other["channel_id"] = "another00000000000000000001"
 	r.mm.threads["root"] = []map[string]any{other}
-	_, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"thread":"root"}`, channel))
-	if err == nil || !strings.Contains(err.Error(), "not in ~home") {
-		t.Fatalf("err %v", err)
+	got := r.askAnswer(t, fmt.Sprintf(`{"channel":%q,"thread":"root"}`, channel))
+	if got.Error != "the thread is not in ~home" || got.Code != NotThisChannel {
+		t.Fatalf("answer %+v", got)
 	}
 }
 
@@ -579,12 +662,12 @@ func TestAThreadMattermostRefusesIsNotInTheChannel(t *testing.T) {
 	r := newRig(t, 5)
 	// The fake has no thread for "dm-answer", so it answers 404 as Mattermost does
 	// for a post of a DM the bot is in none of.
-	_, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"thread":"dm-answer"}`, channel))
-	if err == nil || !strings.Contains(err.Error(), "the thread is not in ~home") {
-		t.Fatalf("err %v", err)
+	got := r.askAnswer(t, fmt.Sprintf(`{"channel":%q,"thread":"dm-answer"}`, channel))
+	if got.Error != "the thread is not in ~home" || got.Code != NotThisChannel {
+		t.Fatalf("answer %+v", got)
 	}
-	if strings.Contains(err.Error(), "404") || strings.Contains(err.Error(), "mattermost") {
-		t.Fatalf("Mattermost's refusal must not leak: %v", err)
+	if strings.Contains(got.Error, "404") || strings.Contains(got.Error, "mattermost") {
+		t.Fatalf("Mattermost's refusal must not leak: %v", got.Error)
 	}
 }
 
@@ -909,9 +992,9 @@ func (b *blockingBots) Client(context.Context, string, string) (*mm.Client, erro
 func TestTheBotsAbsenceFromTheChannelIsTheReadsAnswer(t *testing.T) {
 	r := newRig(t, 5)
 	r.bots.err = &agentbots.NotInChannel{Channel: channel}
-	_, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, r.now.UnixMilli()))
-	if err == nil || err.Error() != "the agent's bot is not in home" {
-		t.Fatalf("a bot outside the channel: %v", err)
+	got := r.askAnswer(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, r.now.UnixMilli()))
+	if got.Error != "the agent's bot is not in home" || got.Code != NotThisChannel {
+		t.Fatalf("a bot outside the channel: %+v", got)
 	}
 	if calls := r.mm.seen(); len(calls) != 0 {
 		t.Fatalf("Mattermost was read: %v", calls)
