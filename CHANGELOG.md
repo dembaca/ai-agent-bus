@@ -263,6 +263,15 @@ before 0.5.0 are described in the git history.
 
 ### Development
 
+- **A smoke row for the goal record, end to end (#326, row 10 of `dev/compose`).** The crown's
+  `goal write` with two steps is stored and a session without the crown is refused; a second agent
+  reads it through `goal read`; alice logs in at the console and `/v1/goals` shows the goal with its
+  steps and her estimate; mallory, no operator, gets none; the login service's and the console's logs
+  show no refused subject. The row found that the stack's console refused every login: its operator
+  group was `ops` where Keycloak's group claim is the full path `/ops`; fixed in `compose.yml`. A
+  non-member operator on a private channel is not run (every channel of the stack is public, the
+  realm has one operator).
+
 - **A local development stack, `dev/compose/` (#439).** Mattermost, NATS, Keycloak, the login
   service, the bridge and the console in one Docker Compose stack, with `seed.sh` (generated
   secrets and test passwords, `--down` to throw it away) and `smoke.sh` (the smoke test's rows
