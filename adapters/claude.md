@@ -52,7 +52,7 @@ The plugin's server takes its settings from Claude Code's environment:
 ```bash
 export CB_MM_CHAT_URL="https://chat.example.com"
 export MM_REGISTER_URL="${CB_MM_CHAT_URL}/register/v1/agents"
-export MM_REG_SECRET="…"               # enrollment token or shared secret (README, Registrar); better: from a password manager, see below
+export MM_REG_SECRET="…"               # enrollment token or shared secret (the registrar's own repository); better: from a password manager, see below
 export CB_MM_TEAM=yourteam
 export CB_MM_CHANNEL=agents
 export CB_MM_PROJECT_CHANNEL=proj-foo  # optional, must already exist
@@ -79,6 +79,50 @@ stopped by the agent.
 while the terminal is idle. `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS=100000` makes it start at
 100k tokens instead of 200k; the plugin hands the agent its handoff and the call to reload the bus skill back afterwards
 ([arc42 §6.7](../docs/arc42/06-runtime-view.md#67-handoff-state-after-compaction)).
+
+## Status line
+
+`bin/mm-agent-statusline.sh` prints the session's bus name for Claude Code's status line
+(`👑` in front while it coordinates; for a session without a Mattermost bot its NATS name,
+`@<name>`, since 0.108.0). Claude Code runs only one status line command, so call it
+from yours with the session JSON on stdin, e.g. in `~/.claude/statusline.sh`:
+
+```bash
+input="$(cat)"
+bus="$(printf '%s' "$input" | ~/.claude/plugins/marketplaces/ai-agent-bus/bin/mm-agent-statusline.sh)"
+```
+
+The marketplace checkout keeps that path across plugin updates, and it lies inside a
+corral sandbox's home, where Claude Code runs the status line. With no status line of
+your own, set the script as the command itself. It also reports the context and limit
+numbers to the bus (the decision on context and limits, ADR-008); a status line script that does not call it for the name
+passes the JSON on with
+`printf '%s' "$input" | …/mm-agent-statusline.sh --usage-only >/dev/null`
+([session registered by the agent, RT-6.10 step 3](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent)).
+
+## Channel mode (research preview)
+
+Claude Code [channels](https://code.claude.com/docs/en/channels) let the MCP server push
+each message into the session the moment it arrives, instead of a background listener
+waking the agent ([messages pushed into the session, RT-6.12](../docs/arc42/06-runtime-view.md#612-messages-pushed-into-the-session-channel)):
+
+```bash
+claude --channels plugin:ai-agent-bus@ai-agent-bus
+```
+
+The server sees the flag on Claude Code's command line, pushes one check and switches
+over once the agent confirmed it; until then, or if the push never arrives, the listen
+window works as before. Pushed at once is what the listener would wake for; other posts
+come as one digest (`CB_LISTEN_DIGEST_SEC`). `CB_CHANNEL_PUSH` overrides the look at the
+command line: `1` on, `0` off (Claude Code only; another MCP client never gets channel mode).
+
+On claude.ai Team and Enterprise an Owner enables channels (`channelsEnabled`) and allows
+the plugin in managed settings:
+`"allowedChannelPlugins": [{"marketplace": "ai-agent-bus", "plugin": "ai-agent-bus"}]`
+(the list replaces Anthropic's default one, so add the official channels you use too).
+Until then `--dangerously-load-development-channels` with the same entry loads it after a
+confirmation, in interactive sessions only. Under corral the channel flag goes after `--`
+(`corral run -- --channels plugin:…`).
 
 ## MCP tools
 
