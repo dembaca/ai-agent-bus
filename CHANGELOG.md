@@ -150,6 +150,22 @@ Needs: bridge on this release before the login service.
   id, none twice), keeps the count alone for a list that fails, and notes their channel so
   `get_file` takes the bridge's file request there, which still checks that the file lies in
   that channel.
+
+- **A tool's error keeps its words and loses only a credential's value (#408).** The error line
+  hid the whole message as soon as it named a secret: `MM_REG_SECRET is required for session_start`
+  reached a session as "details hidden", which cost one session an hour. Now one detector
+  (`secret_scan`) finds the values (a key block, a JWT, an NKey seed, cloud and API tokens, a
+  Bearer or Basic credential, a URL's userinfo, an assignment's value under a secret's name, a long
+  key-like run that is no id) and replaces each with `[redacted]`; names, states and prose stay. A
+  text it cannot judge still leaves only the exception's type. `attach`'s file scan (the outbox, #521) asks the
+  same module, by line number.
+
+- **The console's short agent names come from a setting, not from one lab's bot names (#467).** The
+  agent list stripped three fixed prefixes, one lab's registrar names. It now strips the prefixes in
+  `CB_CONSOLE_NAME_PREFIXES` (comma-separated, the longest first); unset, names are shown whole. An
+  installation that wants the short names sets its own bot prefixes there; the lab's console shows
+  whole names until it does.
+
 - **The sweep removes every per-bot state file of a gone bot (#327).** `bin/mm-agent-sweep.sh` knew only
   some of the kinds the MCP server keeps per bot id, so a gone bot's `threads-`, `unanswered-`,
   `remind-`, `read-`, `stall-`, `notice-`, `theft-`, `askmode-` and `channel-` files and its `asks-`,

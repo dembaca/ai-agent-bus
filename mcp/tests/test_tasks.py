@@ -777,14 +777,20 @@ async def test_a_crashing_tool_names_its_cause():
 def test_a_cause_that_may_hold_a_credential_names_the_type_only():
     from mattermost_ai_agent_bus import server as srv
 
-    for text in ("posting failed token=SECRETSECRET", '{"token": "abc123xyz"}',
-                 "nats://bot:hunter2@host:4222", "api_key=abcdefgh", "Bearer abcdef",
-                 "passwd=hunter22", "pwd=hunter2", "credentials=a:b1234567",
-                 "session_id=abcdefgh", "sig=abcdefgh", "invalid password 'hunter2'",
-                 "password=abc", "token: expired", "Basic dXNlcjpwYXNz",
-                 "X-Enrollment-Secret abc123", "a" * 20):
+    # #408: the value goes, the words stay (secret_scan; the full list in test_secret_scan)
+    for text, value in (("posting failed token=SECRETSECRET", "SECRETSECRET"),
+                        ('{"token": "abc123xyz"}', "abc123xyz"), ("nats://bot:hunter2@host:4222", "hunter2"),
+                        ("api_key=abcdefgh", "abcdefgh"), ("Bearer abcdef", "abcdef"),
+                        ("passwd=hunter22", "hunter22"), ("pwd=hunter2", "hunter2"),
+                        ("credentials=a:b1234567", "b1234567"), ("session_id=abcdefgh", "abcdefgh"),
+                        ("sig=abcdefgh", "abcdefgh"), ("invalid password 'hunter2'", "hunter2"),
+                        ("password=abc", "=abc"), ("Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
+                        ("X-Enrollment-Secret abc123", "abc123"), ("a" * 20, "a" * 20)):
         got = srv._cause_text(RuntimeError(text))
-        assert "details hidden" in got and "SECRETSECRET" not in got, (text, got)
+        assert value not in got and "[redacted]" in got, (text, got)
+    # a long text is cut to twice CAUSE_MAX before it is judged: one 5000-character run is a
+    # value and goes, so nothing of it reaches the line
+    assert srv._cause_text(RuntimeError("x" * 5000)) == "RuntimeError: [redacted]"
     assert srv._cause_text(RuntimeError("boom")) == "RuntimeError: boom"
     # what must stay readable: a path without a secret word or a long run
     for text in ("post failed with 403", "the thread is gone"):
@@ -803,14 +809,16 @@ def test_an_id_in_a_cause_is_no_credential():
         assert "details hidden" not in got and text in got, got
     got = srv._cause_text(RuntimeError("the agent nats-zaw46q5xueykrszja7mp3tu47 is gone"))
     assert "details hidden" not in got, got
-    # a run that only looks like an id stays hidden, and so does a named secret
-    for text in ("abcdefghijklmnopqrstuvwx", "A1b2C3d4" * 4, "a" * 33, "token=abcdefgh"):
-        assert "details hidden" in srv._cause_text(RuntimeError(text)), text
+    # a run that only looks like an id is redacted, and so is a named secret's value (#408)
+    for text, value in (("abcdefghijklmnopqrstuvwx", "abcdefghijklmnopqrstuvwx"), ("A1b2C3d4" * 4, "A1b2C3d4"),
+                        ("a" * 33, "a" * 33), ("token=abcdefgh", "abcdefgh")):
+        got = srv._cause_text(RuntimeError(text))
+        assert value not in got and "[redacted]" in got, (text, got)
     # #441's review: a bare 26-character run is a Mattermost token's shape, not an id — it is
     # shown only in a NotFound that names it, never bare and never in another cause.
     bare = "z" * 26
-    assert "details hidden" in srv._cause_text(RuntimeError(f"login failed for {bare}"))
-    assert "details hidden" in srv._cause_text(type("NotFound", (Exception,), {})(bare))
+    assert bare not in srv._cause_text(RuntimeError(f"login failed for {bare}"))
+    assert bare not in srv._cause_text(type("NotFound", (Exception,), {})(bare))
     assert bare in srv._cause_text(type("NotFound", (Exception,), {})("post " + bare))
 
 
@@ -864,7 +872,7 @@ def test_a_token_in_the_path_method_or_reason_hides_the_whole_line(monkeypatch):
     from mattermost_ai_agent_bus import server as srv
 
     monkeypatch.setenv("CB_MM_CHAT_URL", "https://chat.example.org")
-    for path in ("/hooks/SECRETSECRET", "/hooks/SECRET%53ECRET"):
+    for path in ("/hooks/" + "q" * 26, "/hooks/" + "q" * 13 + "%71" + "q" * 12):
         req = httpx.Request("GET", "https://chat.example.org" + path)
         got = srv._cause_text(httpx.HTTPStatusError("x", request=req,
                                                     response=httpx.Response(404, request=req)))
