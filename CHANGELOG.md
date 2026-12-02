@@ -38,10 +38,10 @@ before 0.5.0 are described in the git history.
   Mattermost is never read on its word (RT-6.42 step 11).
 - **A reply to a NATS root the channel has not reached yet is top-level (#437).** A root
   the session's memory lacks now stays in its thread by `n1:<channel>:<seq>`, as a guest
-  channel's consumer starts at new posts (#430), but only while the channel's stream has
-  already numbered that sequence; a reply naming one above the last sequence the session
-  has for the channel is a top-level post, never one that later sits under whatever post
-  takes that number (RT-6.22 step 7, RT-6.36 step 4).
+  channel's consumer starts at new posts (#430), but only while that root's
+  sequence is lower than the reply's own; a reply naming one at or above it is a top-level
+  post, never one that later sits under whatever post takes that number (RT-6.22 step 7,
+  RT-6.36 step 4).
 
 ## 0.107.0
 
