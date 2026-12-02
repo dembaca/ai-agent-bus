@@ -456,8 +456,8 @@ class PresenceCard:
     # coordinator routes by (RT-6.37 step 6); the key is `state`, since `status` is the
     # presence's own. None for an older server, which states none.
     state: str | None = None
-    # The repository the agent's HELLO named (`owner/repo`), for the console's grouping (#473):
-    # the agent's own statement like `task` and `branch`, bounded and shown as text.
+    # The repository the agent's HELLO named (a bare name or `owner/repo`), for the console's
+    # grouping (#473): the agent's own statement like `task` and `branch`, bounded, as text.
     project: str | None = None
 
 
@@ -485,15 +485,18 @@ def card_block(v: object, limit: int) -> str | None:
     return text[:limit].rstrip()
 
 
-# A repository as a project names it: one owner and one repository, letters, digits and
-# `._-`, at most 64 each (`dembaca/ai-agent-bus`). No scheme, no host, no path beyond one
-# slash: the field is shown as text, never used as a link (#473).
-PROJECT_RE = re.compile(r"[A-Za-z0-9._-]{1,64}/[A-Za-z0-9._-]{1,35}")
+# A repository as an agent names it: a bare name (`bus`) or one owner and one repository
+# (`dembaca/ai-agent-bus`), letters, digits and `._-`, at most 64 characters each part and
+# 100 in all. No scheme, no host, no path beyond one slash: the field is shown as text,
+# never used as a link (#473).
+PROJECT_RE = re.compile(r"[A-Za-z0-9._-]{1,64}(?:/[A-Za-z0-9._-]{1,64})?")
 
 
 def card_project(v: object) -> str | None:
-    """A project when it is `owner/repo` as PROJECT_RE allows, '' for none stated; None for
-    anything else (dropped, never repaired). The agent's own statement, like its branch."""
+    """A project when it is a bare name or `owner/repo` as PROJECT_RE allows, '' for none
+    stated; None for anything else (dropped, never repaired). The agent's own statement,
+    like its branch: a session may name a repository without an owner (`bus`), and the
+    console groups by what it says."""
     if not isinstance(v, str):
         return None
     v = v.strip()

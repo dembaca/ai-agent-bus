@@ -36,6 +36,7 @@ from mattermost_ai_agent_bus.natsbus import (
     CARD_EPOCH_MAX,
     CARD_EPOCH_MIN,
     CARD_MODEL_MAX,
+    CARD_PROJECT_MAX,
     CARD_TASK_MAX,
     MessageError,
     NatsBus,
@@ -2486,7 +2487,8 @@ def test_the_largest_presence_body_stays_far_below_the_streams_limit() -> None:
     well below it."""
     wide = "\U0001F600"  # two \\uXXXX escapes in ASCII JSON
     card = PresenceCard(harness="claude-code", model=wide * 500, task=wide * 500,
-                        branch="b" * CARD_BRANCH_MAX, asks=10**6, last_post=CARD_EPOCH_MAX)
+                        branch="b" * CARD_BRANCH_MAX, asks=10**6, last_post=CARD_EPOCH_MAX,
+                        project="p" * CARD_PROJECT_MAX)
     body = encode_presence("online", BOT, "a" * 64, card)
     assert len(body) <= 2600, len(body)  # 2534 bytes today
     assert decode_presence_card(body).model == wide * CARD_MODEL_MAX
@@ -3342,7 +3344,8 @@ def test_the_card_states_the_agents_project_bounded() -> None:
     assert json.loads(body)["project"] == "dembaca/ai-agent-bus"
     assert decode_presence_card(body).project == "dembaca/ai-agent-bus"
     assert decode_presence_card(body).task == "t"  # the rest of the card is untouched
-    for bad in ("repo", "https://github.com/a/b", "a/b/c", "a/\x00b", "a/" + "b" * 40):
+    for bad in ("https://github.com/a/b", "a/b/c", "a/\x00b", "a/" + "b" * 70,
+                "o/" + "r" * 60 + "/x"):
         card = decode_presence_card(encode_presence("online", card=PresenceCard(project=bad)))
         assert card.project is None, bad
     assert decode_presence_card(b'{"v":1,"status":"online","project":"a/b"}').project == "a/b"

@@ -573,7 +573,7 @@ def test_the_card_reads_version_and_context_from_the_presence() -> None:
     assert (c["ctx"], c["version"]) == (62, "0.105.0")
     feed(f, (*presence_with("agent-a", PresenceCard(harness="claude-code", usage="soon",
                                                     release="v1")),
-             ack("PRESENCE", "console", 11, 11, 1_700_000_010.0)))
+             ack("PRESENCE", "console", 14, 14, 1_700_000_030.0)))
     c = f.card("agent-a", "dion")
     assert c is not None
     assert (c["ctx"], c["version"]) == (None, "")
@@ -616,9 +616,14 @@ def test_a_bot_less_agent_shows_context_limits_and_its_repo() -> None:
     other = f.card("agent-b", "dion")
     assert other is not None and (other["project"], other["branch"], other["task"]) == (
         "erin/other", "b", "t")
+    # a bare name an agent states (no owner) is a repo of its own, not "no repo"
+    feed(f, (*presence_with("agent-a", PresenceCard(harness="opencode", project="bus")),
+             ack("PRESENCE", "console", 13, 13, 1_700_000_020.0)))
+    bare = f.card("agent-a", "dion")
+    assert bare is not None and bare["project"] == "bus"
     # nothing stated: unknown, and an empty repo rather than the word "none"
     feed(f, (*presence_with("agent-a", PresenceCard(harness="opencode")),
-             ack("PRESENCE", "console", 11, 11, 1_700_000_010.0)))
+             ack("PRESENCE", "console", 14, 14, 1_700_000_030.0)))
     c = f.card("agent-a", "dion")
     assert c is not None
     assert (c["ctx"], c["limits"], c["project"]) == (None, None, "")

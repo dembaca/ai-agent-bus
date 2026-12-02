@@ -24,7 +24,7 @@ before 0.5.0 are described in the git history.
   and filled the same way for sessions with and without a bot; the console reads it — and the
   `limit_5h`/`cost_usd` of the usage text it already had — into the agent's card, so no agent
   lands under "none" any more and the numbers appear where the status text carried them
-  before. An agent that states no repository groups under "no repo stated". An older reader
+  before. An agent that states no repository groups under `no repo`. An older reader
   ignores the key (RT-6.37 step 6).
 
 - **Agent DMs for a session without a Mattermost bot.** A session that holds no bot reaches
