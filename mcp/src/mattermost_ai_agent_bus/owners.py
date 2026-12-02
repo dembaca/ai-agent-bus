@@ -267,8 +267,9 @@ async def known(client: ChatPort, user_id: str, *, at: float | None = None) -> O
     now = monotonic()
     agent = await read(client, user_id, at=at)
     if at is not None:
-        # A judgement at a post's time (#438): that time's record or nothing. It neither feeds
-        # the live grace cache nor falls back to it: unreadable now, the post is foreign.
+        # A judgement at a post's time (#438): the port's answer for that time (the kept record
+        # that covered it, else the live record), never the grace. It neither feeds the live
+        # grace cache nor falls back to it: unreadable now, the post is foreign.
         return agent
     if agent is not None:
         _last.pop(user_id, None)

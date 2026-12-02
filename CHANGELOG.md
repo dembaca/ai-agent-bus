@@ -60,7 +60,8 @@ before 0.5.0 are described in the git history.
   existing `BUS_BRIDGE` bucket its 400 days, `nats stream edit KV_BUS_BRIDGE --max-age 400d`, refuses a
   key-value stream without a terminal to confirm on, as the lab's rollout found. The deployment view now
   names the way that worked there: a `$JS.API.STREAM.UPDATE.KV_BUS_BRIDGE` request with the stream's live
-  configuration and only `max_age` changed; every key stays.
+  configuration and only `max_age` changed; every key stays. The request writes back the
+  configuration it read, so it runs alone, and `nats stream info` after it shows what holds.
 
 ### Development
 
