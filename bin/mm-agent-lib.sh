@@ -717,7 +717,7 @@ mm_bus_explain() {
   local how="start the MCP server of this session: Claude Code, Cursor and OpenCode start it from their MCP config (adapters/, arc42 §7.2); the shell finds it by the session id, CLAUDE_PROJECT_DIR / CURSOR_PROJECT_DIR / CB_WORKSPACE, else from the workspace directory (RT-6.17)"
   local other
   if [[ -n "${mm_bus_session_refused:-}" ]]; then
-    echo "mm-bus: this MCP server serves another OpenCode session; use the bus tools of your session (RT-6.17)" >&2
+    echo "mm-bus: this MCP server serves an OpenCode session this shell does not name (OPENCODE_SESSION_ID unset here, or another); use the bus tools of your session (RT-6.17)" >&2
   elif [[ -z "${CB_BUS_FROM:-}" ]] && other="$(mm_bus_file --any-tie 2>/dev/null)"; then
     # #469: the workspace's server serves another session (mm_bus_tie_ok).
     echo "mm-bus: this workspace's MCP server belongs to another session ($(mm_kv "$other" CB_TIE | cut -d: -f1)); use the bus tools of your session (RT-6.17)" >&2

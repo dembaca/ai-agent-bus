@@ -335,7 +335,7 @@ class HookAPI:
                     "find no server until the MCP client names its workspace (roots). Set "
                     "CB_WORKSPACE in the server's env or start it in the project (RT-6.17)")
         if not self.conflict:
-            return ""
+            return self._taken()
         other = self.conflict.get("client", "")
         who = f"pid {self.conflict['pid']}" + (f", client {other}" if other else "")
         text = (f"another MCP server ({who}) owns {self.conflict['file']}: the hooks and "
@@ -347,6 +347,23 @@ class HookAPI:
         return text + (f"It has the same CLAUDE_CODE_SESSION_ID{mine}: a harness started from "
                        "a Claude Code shell inherits it. Start that harness with "
                        "`env -u CLAUDE_CODE_SESSION_ID …` (RT-6.17)")
+
+    def _taken(self) -> str:
+        """Another live server took this one's endpoint file, or '' (#469): a server of a
+        harness session takes it from one that serves only the workspace (_foreign). For the
+        OpenCode plugin's reload that is its own successor; for any other server of the
+        checkout (Cursor, one run by hand) it is said here, as for a second server."""
+        if self._file is None:
+            return ""
+        data = session_file.parse(self._file)
+        pid = config.value(data, "CB_BUS_PID")
+        if not data or config.value(data, "CB_BUS_KEY") in ("", self.key) or not _pid_alive(pid):
+            return ""
+        other = config.value(data, "CB_BUS_CLIENT")
+        who = f"pid {pid}" + (f", client {other}" if other else "")
+        return (f"another MCP server ({who}), which serves a harness session, took {self._file}: "
+                "the hooks and shell scripts here reach that one, not this one. Run one MCP "
+                "server per workspace (RT-6.17)")
 
     def _foreign(self, path: Path) -> dict[str, Any] | None:
         """The file of another server that still runs: a second server in the
@@ -364,6 +381,9 @@ class HookAPI:
         # started, and the reload's new server starts while the old one still answers.
         if (config.value(data, "CB_TIE").startswith("workspace:")
                 and not session_file.tie().startswith("workspace:")):
+            log.warning("hook API: %s taken from the workspace's server (pid %s, client %s): "
+                        "this server serves a harness session (RT-6.17)", path, pid,
+                        config.value(data, "CB_BUS_CLIENT") or "unknown")
             return None
         if not _answers(config.value(data, "CB_BUS_ENDPOINT"), key):
             return None  # a crash or a stuck orphan left it behind; its pid may be reused

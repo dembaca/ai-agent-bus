@@ -368,7 +368,7 @@ def test_a_relayed_endpoint_of_an_opencode_session_needs_its_id(mm, ws, run):
         for sid in (None, "ses_B"):
             r = run(POST, "hello", bus=None, cwd=str(one), OPENCODE_SESSION_ID=sid, **relay)
             assert r.code == 3, r.stderr
-            assert "this MCP server serves another OpenCode session" in r.stderr
+            assert "this MCP server serves an OpenCode session this shell does not name" in r.stderr
         assert not [w for w in mm.writes if w[1] == "/api/v4/posts"]
         r = run(POST, "hello", bus=None, cwd=str(one), OPENCODE_SESSION_ID="ses_A", **relay)
         assert r.code == 0, r.stderr
@@ -386,6 +386,9 @@ def test_a_sessions_server_takes_the_file_from_the_workspaces(mm, ws):
         with server(mm, state, one, OPENCODE_SESSION_ID="ses_A") as b:
             assert not b.conflict
             assert found(state, one, OPENCODE_SESSION_ID="ses_A") == b.endpoint
+            # The displaced server says so, as a second server of the workspace would.
+            assert "which serves a harness session, took" in a.warning()
+            assert b.warning() == ""
             with server(mm, state, one, OPENCODE_SESSION_ID="ses_B") as c:
                 # (One test process, one environment: b now reads c's id, so the file is checked.)
                 assert c.conflict
