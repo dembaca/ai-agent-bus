@@ -79,6 +79,30 @@ versions and words only, the new names go into the entry's text
 ([docs/env-names.md](docs/env-names.md#the-needs-rule)). A release with a known bad predecessor says
 `Withdrawn: v<x.y.z>[, v<x.y.z>]`. doc-check enforces both forms.
 
+## Release branches
+
+From 0.108.0 a release is built on `release/<version>`, cut from `main` (the owner's
+decision of 2026-12-02, ask n1:ai-agent-bus-dev:5393). Fix and feature PRs for that
+release target the release branch; the release PR merges it into `main`, which runs the
+full suite once, and the tag is made on that merge as under *Releasing*.
+
+- **CI there runs at milestones, not per push.** Nothing runs on a push to a release
+  branch, and a PR into one runs only while it carries the `ci` label (the jobs' `if`
+  in `checks.yml`, `auth.yml`, `bridge.yml`, `keycloak.yml`, `testrig.yml`). Setting
+  the label starts `checks.yml` at once; the four path-filtered workflows start at the
+  PR's next push (they take no label events, which would leave all-skipped runs on every
+  PR). The 👑 sets the label when a feature is complete, before the release PR, and
+  always on a PR that touches login, tokens, rights, NATS permissions, hook trust or
+  release and signing.
+- **By hand** (`gh workflow run <file> --ref release/<version>`) runs a branch, not a
+  PR: `checks.yml` that way has no PR base, so its doc map check is not made, and
+  `testrig.yml` by hand starts the hours-long `full-nats` run. Prefer the label.
+- **The gate for a merge into a release branch** is the local checks (*Before you
+  push*), the compose smoke rows that cover the change, the cross-review (Fable counts)
+  and the owner's go, which names the head. Green CI is needed only where the PR carries
+  the `ci` label.
+- `main` is unchanged: every PR into it runs CI as before.
+
 ## Small changes
 
 A change of at most about 50 lines, in one area, with no new behaviour and nothing
@@ -94,7 +118,8 @@ NATS permissions or release and signing always take the full way. It keeps:
 - **The merge go** as usual.
 
 **Basis rule** (the merge approver's call, agreed with the ~chat-next coordinator on
-2026-11-28 at the owner's request). A PR whose CI went green on an older `main` may
+2026-11-28 at the owner's request; for PRs into `main` only, a release branch has its
+own gate under *Release branches*). A PR whose CI went green on an older `main` may
 merge without a new run when all of these hold:
 
 - the areas `changes`' script sets for `main`'s commits since the PR's base and those it
