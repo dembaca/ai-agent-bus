@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
-import re
 from pathlib import Path
 
 import pytest
@@ -32,10 +31,8 @@ def test_the_needs_grammar():
         assert not release.needs_ok(bad), bad
 
 
-def test_the_needs_grammar_is_one_text_in_lib_and_server():
-    """RT-6.30: the check's regex is the server's; doc-check reads the server's."""
-    lib = (ROOT / "bin" / "mm-agent-lib.sh").read_text()
-    assert re.search(r"^CB_NEEDS_RE='([^']*)'$", lib, re.M)[1] == release.NEEDS_PATTERN
+def test_the_needs_grammar_is_one_text_in_server_and_doc_check():
+    """RT-6.30: doc-check reads the grammar from the server's release.py."""
     spec = importlib.util.spec_from_file_location("doc_check", ROOT / "scripts" / "doc-check.py")
     doc_check = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(doc_check)

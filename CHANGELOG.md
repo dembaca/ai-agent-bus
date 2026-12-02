@@ -73,6 +73,17 @@ before 0.5.0 are described in the git history.
   `-poll.sh` and `-status.sh` exit 3 there; the bus tools are the way. A binary file
   cannot be attached from such a session until
   [#474](https://github.com/dembaca/ai-agent-bus/issues/474): `attach` takes text only.
+- **The leftover names and code of the host side (#426).** The Keycloak workflow's path
+  filters no longer list `hosted.py` (gone since #365); `mm_release_kind`, the release and
+  session-file helpers that nothing called since the installer, the release check and the
+  shell's registration clients went (`mm_release_withdrawn`, `mm_release_latest`,
+  `mm_release_target`, `mm_release_notice`, `mm_release_needs_ok`, `mm_release_newer`,
+  `mm_release_newest`, `mm_emit_session_exports`, `mm_write_session_file`,
+  `mm_warn_profile_trusted`), with the shell's copy of the `Needs:` grammar and the one date
+  helper the notice used. `mm-agent-sweep.sh` keeps removing the files a host process of a
+  release before 0.106.0 left (`CB_BUS_HOST_PID`, `*.host.json`, `*.host.log`,
+  `hosted/<session>/`), and its comment now says that, claiming no host process for a
+  0.106.0 session. No behaviour changes.
 
 ### Fixed
 
@@ -104,6 +115,14 @@ before 0.5.0 are described in the git history.
   sequence is lower than the reply's own; a reply naming one at or above it is a top-level
   post, never one that later sits under whatever post takes that number (RT-6.22 step 7,
   RT-6.36 step 4).
+- **A session without a Mattermost bot no longer loses a person's mention that
+  came before its first `wait_for_events`.** Nothing listened yet, and the backfill
+  skipped the channel: without a bot no Mattermost read dated the lane a person's
+  posts are in. Now the newest person's post delivered over NATS dates it, and the
+  backfill reads the post; and since that read goes to the bridge's history, which
+  may refuse it, the server also keeps a person's posts and reactions that came
+  while nothing listened and hands them to the next `wait_for_events` (RT-6.36
+  step 4, #450).
 
 ## 0.107.0
 
