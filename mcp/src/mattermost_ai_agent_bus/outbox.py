@@ -4,7 +4,11 @@
 owner's decision of 2026-12-02): the agent's own shell copies the file into
 a directory this server makes for the session, and the tool takes a plain
 file name in it. The server reads only what the agent's own shell put
-there. with corral the sandbox bounds what can be attached; without corral the reach is that of the agent's shell, the same as `mm-agent-post.sh --file` today — a read deny rule or an ignore file does not bind `cp`, so no text may say it does. The credential scan is the only guard on content. Nothing may promise more.
+there: with corral the sandbox bounds what can be attached; without
+corral the reach is that of the agent's shell, the same as
+`mm-agent-post.sh --file` today — a read deny rule or an ignore file
+does not bind `cp`, so no text may say it does. The credential scan is
+the only guard on content. Nothing may promise more.
 
 The directory is never adopted (the plan read, #508 review): a fresh
 `<workspace>/.mm-outbox/<session>.<random>/` per server start, made with

@@ -871,3 +871,25 @@ async def test_the_bounds_stop_at_the_limit(tmp_path, monkeypatch):
         os.close(fd)
     for i in range(11):
         (box.path / f"f{i}.txt").unlink(missing_ok=True)
+
+
+async def test_the_slack_key_needs_its_boundary_and_prose_passes(tmp_path, monkeypatch):
+    """fcae45's delta read: without a left boundary the sk- pattern refuses
+    ordinary prose (a slug, a file name) that merely follows a word ending
+    in "sk" — a Markdown report is exactly what gets attached. The three
+    pass, and a real key is caught alone and after key=."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    for i, content in enumerate((
+        "see the task-management-and-planning-notes page\n",
+        "a risk-based-authentication-model\n",
+        "ask-human-question-flow-diagram.png\n",
+    )):
+        (box.path / f"p{i}.txt").write_text(content)
+        assert (await attach.read_file("kohry2", f"p{i}.txt"))[1].startswith(content[:3].encode())
+    for i, content in enumerate((
+        "sk-ant-api03-" + "a" * 30 + "-x\n",
+        "key = sk-" + "a" * 24 + "\n",
+    )):
+        (box.path / f"k{i}.txt").write_text(content)
+        with pytest.raises(attach.NotAllowed):
+            await attach.read_file("kohry2", f"k{i}.txt")

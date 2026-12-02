@@ -1315,9 +1315,15 @@ async def _outbox_line(client: Any) -> dict[str, str]:
     from . import outbox as _outbox
 
     try:
-        box = _outbox.hold(await identity.self_name(client))
+        session = await identity.self_name(client)
+    except identity.NoName as exc:
+        return {"outbox": f"none: {exc}"}
+    try:
+        import anyio
+
+        box = await anyio.to_thread.run_sync(_outbox.hold, session)  # no tool stalls on it
         return {"outbox": str(box.path)}
-    except (ValueError, OSError, identity.NoName) as exc:
+    except (ValueError, OSError) as exc:
         return {"outbox": f"none: {exc}"}
 
 

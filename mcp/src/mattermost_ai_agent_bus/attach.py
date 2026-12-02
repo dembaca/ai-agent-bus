@@ -6,7 +6,13 @@ the owner's decision of 2026-12-02): the shell sends them to the hook API
 tool carries a small text in its argument, and its `path` argument takes a
 **plain file name** in the outbox (`.mm-outbox/<session>.<random>/` below
 the workspace, `outbox.py`), into which the agent's own shell copies the
-file — never a path the agent names. The server reads only what the agent's own shell put there: with corral the sandbox bounds what can be attached; without corral the reach is that of the agent's shell, the same as `mm-agent-post.sh --file` today — a read deny rule or an ignore file does not bind `cp`, so no text may say it does. The credential scan is the only guard on content. The deny list is a best-effort backstop: the server's own files —
+file — never a path the agent names. The server reads only what the
+agent's own shell put there: with corral the sandbox bounds what can be
+attached; without corral the reach is that of the agent's shell, the same
+as `mm-agent-post.sh --file` today — a read deny rule or an ignore file
+does not bind `cp`, so no text may say it does. The credential scan is
+the only guard on content. The deny list is a best-effort backstop: the
+server's own files —
 the state directory, the login store and its locks, wherever the
 environment puts them (`XDG_STATE_HOME`, `HOME`) — are checked by
 identity, entries and subdirectories alike, and never attached; a text
@@ -162,7 +168,8 @@ _NKEY_SEED = re.compile(r"^SU[A-Za-z0-9]{54}")
 _JWT = re.compile(r"ey[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
 _AWS_KEY = re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}")
 _GH_TOKEN = re.compile(r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,}")
-_SLACK = re.compile(r"xox[abprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9][A-Za-z0-9-]{19,}")
+_SLACK = re.compile(r"xox[abprs]-[A-Za-z0-9-]{10,}"
+                      r"|(?<![A-Za-z0-9])sk-[A-Za-z0-9][A-Za-z0-9-]{19,}")
 _BEARER = re.compile(r"(?i)bearer\s+[A-Za-z0-9._~+/-]{16,}")
 _NETRC = re.compile(r"(?i)^(?:password|login)\s+\S"
                      r"|(?:machine|account|macdef)\s+\S+.*(?:password|login)\s+\S")
