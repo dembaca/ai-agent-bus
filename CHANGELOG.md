@@ -26,7 +26,9 @@ before 0.5.0 are described in the git history.
   seen the post, where the bridge drops it while the tool reported nothing. It now takes the reply's
   lookup: its own open ask in the home, else the channel whose bridge read finds the post, else it fails
   saying nothing was sent. Smoke row 8 shows both on the dev stack (a guest channel's post placed, a
-  private channel's post refused).
+  private channel's post refused). `resolve_ask` closes the ask whatever its ✅ does: a mark that cannot
+  be set is named in the answer (`mark_not_set`, with the reason), and the ask, its unanswered mark and
+  the queued next ask move on; the login notice's ask the same.
 
 - **`list_recent` of a session without a bot shows an agent post's replies, and keeps every field the port gave a post (#503 follow-up).** `with_links` reads a post's links again from its JSON,
   which dropped what the port had attached beside the JSON: the reactions (fixed first), also the
