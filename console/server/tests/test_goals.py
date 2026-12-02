@@ -224,6 +224,12 @@ def test_the_card_names_who_estimated_and_marks_stale_and_waits_on_you() -> None
     assert proposed["state"] == "proposed" and proposed["estimate"] is None
     assert answer(v, "carol~x")["groups"][0]["goals"][0]["waitsOnYou"] == 0
     assert answer(v, None)["groups"][0]["goals"][0]["waitsOnYou"] is None
+    # RT-6.43 step 13: a record an agent of another owner wrote is data for the operator, never
+    # a step that waits on them, and the card says whose agent wrote it
+    assert plan["foreign"] is False
+    other = answer(v, "carol~x")["groups"][0]["goals"][0]
+    assert other["foreign"] is True and other["owner"] == "dion"
+    assert answer(v, None)["groups"][0]["goals"][0]["foreign"] is None
     fresh = view_with(("goals.dev.v1", record("dev", NOW - 60, goal())))
     assert answer(fresh, "dion")["groups"][0]["goals"][0]["stale"] is False
 

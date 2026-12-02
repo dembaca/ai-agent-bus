@@ -21,11 +21,19 @@ export const STEP_LABEL: Record<StepState, string> = {
   "waits-human": "waits on a human", open: "open",
 }
 
+/** The owner part of the place line: "written by an agent of <owner>" for a record of a foreign
+ *  agent (RT-6.43 step 13), "owner <owner>" for the operator's own. */
+function ownerText(goal: Goal, by: GoalBy): string {
+  if (by === "owner") return ""
+  if (!goal.owner) return "no owner"
+  return goal.foreign ? `written by an agent of ${goal.owner}` : `owner ${goal.owner}`
+}
+
 /** The card's place line, without what the page is grouped by. */
 export function whereOf(goal: Goal, by: GoalBy): string {
   return [by === "home" ? "" : goal.home,
     by === "repo" ? "" : goal.repo ?? "no repo",
-    by === "owner" ? "" : goal.owner ? `owner ${goal.owner}` : "no owner"].filter(Boolean).join(" · ")
+    ownerText(goal, by)].filter(Boolean).join(" · ")
 }
 
 /** "estimated end: 2 Dec", or n/a when the record names none. */

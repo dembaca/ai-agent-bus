@@ -349,6 +349,15 @@ def _pace(goal_id: str, points: list[_Point], now: float) -> dict[str, Any] | No
     return {"steps": len(rows[-1][1] - base), "since": _ms(base_at)}
 
 
+def _waits(waits: list[dict[str, Any]], anchor: str | None, foreign: bool | None) -> int | None:
+    """How many of `waits` (steps that wait on a human) name the operator, None without an anchor."""
+    if not anchor or anchor == NO_OWNER:
+        return None
+    if foreign:
+        return 0
+    return sum(1 for s in waits if s["who"] and owner_token(s["who"]) == anchor)
+
+
 def _goal(home: str, rec: dict[str, Any], g: dict[str, Any], points: list[_Point],
           now: float, anchor: str | None, owners: Mapping[str, tuple[str, str]],
           name: Callable[[str], str]) -> dict[str, Any]:
@@ -358,6 +367,7 @@ def _goal(home: str, rec: dict[str, Any], g: dict[str, Any], points: list[_Point
     trend = [{"at": _ms(p.at), "percent": p.goals[g["id"]][0], "end": p.goals[g["id"]][1]}
              for p in points if g["id"] in p.goals][-TREND_MAX:]
     owner_key, owner_name = owners.get(rec["by"], ("", ""))
+    foreign = None if not anchor or anchor == NO_OWNER else owner_key != anchor
     return {
         "key": f"{home}/{g['id']}",
         "id": g["id"],
@@ -378,9 +388,12 @@ def _goal(home: str, rec: dict[str, Any], g: dict[str, Any], points: list[_Point
         "writtenByName": name(rec["by"]),
         "writtenAt": _ms(rec["at"]),
         "stale": now - seen_at > STALE_SEC,
-        # a step that waits on a human whose who is the operator's anchor; n/a without it
-        "waitsOnYou": (sum(1 for s in waits if s["who"] and owner_token(s["who"]) == anchor)
-                       if anchor and anchor != NO_OWNER else None),
+        # the writer's owner is not the operator: "written by an agent of <owner>" (RT-6.43
+        # step 13); n/a without the operator's anchor
+        "foreign": foreign,
+        # a step that waits on a human whose who is the operator's anchor; n/a without it, and
+        # none from a record an agent of another owner wrote: it is data, no task
+        "waitsOnYou": _waits(waits, anchor, foreign),
         "steps": g["steps"],
         "trend": trend,
         "pace": _pace(g["id"], points, now),

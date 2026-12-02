@@ -986,6 +986,7 @@
             "repo": "dembaca/ai-agent-bus",
             "owner": "dion",
             "ownerKey": "dion",
+            "foreign": false,
             "title": "Plan B in the lab",
             "state": "active",
             "start": "2025-11-20",

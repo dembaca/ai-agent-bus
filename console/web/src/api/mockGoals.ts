@@ -8,7 +8,7 @@ import type { Goal, GoalBy, GoalGroup, GoalPoint, GoalStep, GoalsAnswer, Scope, 
 const minute = 60_000
 const hour = 60 * minute
 
-type Raw = Omit<Goal, "key" | "ownerKey" | "estimate" | "trend" | "writtenAt" | "stale" | "pace"> & {
+type Raw = Omit<Goal, "key" | "ownerKey" | "foreign" | "estimate" | "trend" | "writtenAt" | "stale" | "pace"> & {
   estimate: { percent: number; end: string | null; agoMin: number } | null
   trend: [number, number | null, string | null][]   // hours ago, percent, end
   writtenAgoMin: number
@@ -97,6 +97,7 @@ function goalOf(r: Raw, at: number): Goal {
     ...rest,
     key: `${r.home}/${r.id}`,
     ownerKey: r.owner,
+    foreign: !r.scopes.includes("mine"),   // an agent of an owner the mock's operator is not
     estimate: estimate === null ? null : {
       percent: estimate.percent, end: estimate.end, by: r.writtenBy, byName: r.writtenByName, at: estAt as number,
     },

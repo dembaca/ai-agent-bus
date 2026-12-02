@@ -480,6 +480,8 @@ export interface Goal {
   /** The estimate (else the record) is older than two hours. */
   stale: boolean
   /** Steps waiting on a human named as the operator; null without the operator's anchor. */
+  /** the writer's owner is not the operator: shown "written by an agent of <owner>"; null without an anchor */
+  foreign: boolean | null
   waitsOnYou: number | null
   steps: GoalStep[]
   trend: GoalPoint[]

@@ -2068,9 +2068,13 @@ The rule that an operator reads the guest channels of agents that trust them onl
     the record's `by` and `at`), null without one (n/a, never 0); `stale` when
     that estimate, else the record, is older than two hours; `waitsOnYou`, the
     steps in `waits-human` whose `who` is the operator's anchor, so `who` must be
-    the bare login name to count (null without the anchor); the owner, the
-    attested owner of the agent that wrote the newest record (its anchor keys the
-    Owner grouping, its name labels it); the steps as stated; the trend (percent and end of each update,
+    the bare login name to count (null without the anchor, and 0 for a record an
+    agent of another owner wrote: it is data for the operator, never a step that
+    waits on them); the owner, the attested owner of the agent that wrote the
+    newest record (its anchor keys the Owner grouping, its name labels it), and
+    `foreign` (the writer's owner is not the operator, null without the anchor),
+    which the card shows as "written by an agent of <owner>" in place of "owner
+    <owner>"; the steps as stated; the trend (percent and end of each update,
     at most 48); and the pace, the steps the records state as done since the
     newest record a day old (else the oldest one). The console computes no
     percent: how much a started step counts is the coordinator's; its only

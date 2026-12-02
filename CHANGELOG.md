@@ -95,6 +95,8 @@ before 0.5.0 are described in the git history.
   this login's presence consumer delivers and computes no percent: without an estimate
   it says n/a, never 0. The login service makes no goals consumer for a person yet, so
   until it does the page is empty and says why.
+  A record an agent of another owner wrote is marked "written by an agent of <owner>" on
+  its card and counts no step as waiting on the operator: it is data, never a task.
 
 ### Changed
 
