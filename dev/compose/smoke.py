@@ -9,7 +9,8 @@ of the calling session's settings or state reaches them. Their device login is
 answered as alice by approve.py; people post through Mattermost's API.
 
 Run by smoke.sh with mcp/.venv's Python (the MCP SDK). Each row prints PASS,
-FAIL or NOT RUN with the reason; any FAIL exits non-zero.
+FAIL, KNOWN FAILURE (a check that ran and failed, whose issue is filed: counted apart, the
+run stays green) or NOT RUN with the reason; any FAIL exits non-zero.
 """
 
 from __future__ import annotations
@@ -66,6 +67,19 @@ def bad(row: str, what: str) -> None:
 def skip(row: str, what: str) -> None:
     results.append((row, "NOT RUN", what))
     say(f"   NOT RUN {what}")
+
+
+ISSUE = re.compile(r"#\d+")
+
+
+def known(row: str, what: str, issue: str) -> None:
+    """A check that ran and failed, whose fault is filed: it does not turn the run red but is
+    counted on its own and listed with its issue. One without an issue is a failure."""
+    if not ISSUE.fullmatch(issue):
+        bad(row, f"{what} (a known failure needs the number of its issue, got {issue!r})")
+        return
+    results.append((row, "KNOWN", f"{what} [{issue}]"))
+    say(f"   KNOWN FAILURE {what} [{issue}]")
 
 
 def check(row: str, cond: bool, what: str, detail: object = "") -> bool:
@@ -505,11 +519,10 @@ async def row7() -> None:
             if reacted and reacted.get("reactions"):
                 ok(row, f"~{ch}: alice's reaction is on her post")
             else:
-                # First run of this check (the seed's account records let the history read answer): the
-                # reaction is in Mattermost and in the bridge's history answer (metadata.reactions), yet
-                # list_recent shows none on the post. Not decided here: reported to the crown (#500).
-                skip(row, f"~{ch}: alice's reaction is on her post: list_recent shows none within 25 s, though "
-                          "Mattermost holds it; an open question, not a verdict (found with #500)")
+                # The check ran and failed: the reaction is in Mattermost and in the bridge's history
+                # answer (metadata.reactions), yet list_recent shows none on the post (#503).
+                known(row, f"~{ch}: alice's reaction is on her post: list_recent shows none within 25 s, though "
+                           "Mattermost holds it", "#503")
             thread = _posts(await a.call("get_thread", post_id=p["id"]))
             check(row, any(t_reply in str(x.get("message", "")) for x in thread),
                   f"~{ch}: get_thread of alice's post holds her reply", [x.get("message") for x in thread][:4])
@@ -872,7 +885,10 @@ async def main(which: list[str]) -> int:
     passed = sum(1 for r in results if r[1] == "PASS")
     failed = [r for r in results if r[1] == "FAIL"]
     notrun = [r for r in results if r[1] == "NOT RUN"]
-    say(f"\n{passed} passed, {len(failed)} failed, {len(notrun)} not run")
+    knownf = [r for r in results if r[1] == "KNOWN"]
+    for r in knownf:
+        say(f"known failure, row {r[0]}: {r[2]}")
+    say(f"\n{passed} passed, {len(failed)} failed, {len(knownf)} known failures, {len(notrun)} not run")
     return 1 if failed else 0
 
 

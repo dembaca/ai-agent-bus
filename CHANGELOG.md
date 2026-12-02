@@ -15,7 +15,8 @@ before 0.5.0 are described in the git history.
   grows to 33 checks: a goal in the private channel, alice (a member) sees it at the console, bob (an
   operator, no member) does not, nor is it marked on a peer's record; the two "not run" lines of
   0.108.0's row are gone. The checks of row 7 that needed the history read now run: three pass per
-  channel, and alice's reaction in `list_recent` is reported not run (an open question, below).
+  channel, and alice's reaction in `list_recent` is a known failure (#503): a third outcome of the
+  smoke, a check that ran and failed whose issue is filed, counted apart in the summary line.
   bob's password is generated into the git-ignored `.env` like the others.
 
 ## 0.108.0

@@ -107,7 +107,7 @@ settings or state), its device login answered as alice, every channel in
 
 Run on 2026-12-02, against `release/0.109.0` (the 0.108.0 release) with the plan B switches 1
 to 13 and 15 on in the five channels: 101 checks passed in the full run, none failed, 5 not
-run (row 6, the negative checks of open item 1, and row 7's reaction check in three channels,
+run (row 6 and the negative checks of open item 1) and 3 known failures (row 7's reaction check,
 below). Row 4's
 mention before the first wait used to fail when the rows started within a minute of the bridge's
 start: the bridge waits up to 35 s for the consumers of its earlier start to go before it carries
@@ -118,11 +118,12 @@ before the first row.
 
 - **Row 6, a session with a Mattermost bot.** The stack has no registrar: the
   repository publishes no image of it, and plan B's sessions run without a bot.
-- **Row 7, alice's reaction in `list_recent`.** With the account records the history read
-  answers: `list_recent` shows alice's post and `get_thread` her reply, in the three channels.
-  Her reaction on the post is in Mattermost (and in the bridge's answer, `metadata.reactions`),
-  but `list_recent` shows none on the post within 25 s: the row reports that check as not run,
-  an open question for the product, not a verdict of the stack (found with #500).
+- **Row 7, alice's reaction in `list_recent` (a known failure, #503).** With the account
+  records the history read answers: `list_recent` shows alice's post and `get_thread` her
+  reply, in the three channels. Her reaction on the post is in Mattermost (and in the
+  bridge's answer, `metadata.reactions`), but `list_recent` shows none on the post within
+  25 s. The check ran and failed: the summary counts it as a known failure, with its issue,
+  apart from the passed and the not run; a failure without an issue stays a failure.
 
 ### Found on the first run
 
