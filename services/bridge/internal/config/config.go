@@ -35,6 +35,7 @@ type Config struct {
 	NATSStream  string   // CB_BRIDGE_STREAM, default BUS
 	BusPrefix   string   // CB_BRIDGE_BUS_PREFIX, the bus's subject prefix, default bus
 	ReqPrefix   string   // CB_BRIDGE_REQ_PREFIX, the request subjects' prefix, default req
+	GoalsPrefix string   // CB_BRIDGE_GOALS_PREFIX, the goal records' subject prefix, default goals (RT-6.46)
 	Deliver     string   // CB_BRIDGE_DELIVER, the operator's push consumer prefix, default deliver.bridge
 	Inbox       string   // CB_BRIDGE_INBOX, the bridge's own reply inbox prefix, default _INBOX_bridge; it must match the right _INBOX_bridge.>
 	// The agents' own bots (RT-6.44): with an admin token the bridge posts each
@@ -113,24 +114,25 @@ func Load(env *Env) (Config, error) {
 	// new in #151 step 2: no old spelling
 	botKeep := strings.TrimSpace(get("CB_BRIDGE_MM_BOT_KEEP", ""))
 	c := Config{
-		NATSURL:    strings.TrimSpace(get("CB_BRIDGE_NATS_URL", "BRIDGE_NATS_URL")),
-		SeedFile:   strings.TrimSpace(get("CB_BRIDGE_NATS_SEED_FILE", "BRIDGE_NATS_SEED_FILE")),
-		CAFile:     strings.TrimSpace(get("CB_BRIDGE_CA_FILE", "BRIDGE_CA_FILE")),
-		MMURL:      strings.TrimRight(strings.TrimSpace(get("CB_BRIDGE_MM_URL", "BRIDGE_MM_URL")), "/"),
-		MMToken:    strings.TrimSpace(get("CB_BRIDGE_MM_TOKEN_FILE", "BRIDGE_MM_TOKEN_FILE")),
-		MMTeam:     strings.TrimSpace(get("CB_BRIDGE_MM_TEAM", "BRIDGE_MM_TEAM")),
-		Prefix:     strings.TrimSpace(get("CB_BRIDGE_PROPS_PREFIX", "BRIDGE_PROPS_PREFIX")),
-		KVBucket:   strings.TrimSpace(get("CB_BRIDGE_KV_BUCKET", "BRIDGE_KV_BUCKET")),
-		SeenBucket: strings.TrimSpace(get("CB_BRIDGE_SEEN_BUCKET", "BRIDGE_SEEN_BUCKET")),
-		Listen:     strings.TrimSpace(get("CB_BRIDGE_LISTEN_ADDR", "BRIDGE_LISTEN_ADDR")),
-		NATSStream: strings.TrimSpace(get("CB_BRIDGE_STREAM", "BRIDGE_STREAM")),
-		BusPrefix:  strings.TrimSpace(get("CB_BRIDGE_BUS_PREFIX", "BRIDGE_BUS_PREFIX")),
-		ReqPrefix:  strings.TrimSpace(get("CB_BRIDGE_REQ_PREFIX", "BRIDGE_REQ_PREFIX")),
-		Deliver:    strings.TrimSpace(get("CB_BRIDGE_DELIVER", "BRIDGE_DELIVER")),
-		Inbox:      strings.TrimSpace(get("CB_BRIDGE_INBOX", "BRIDGE_INBOX")),
-		AdminToken: strings.TrimSpace(get("CB_BRIDGE_MM_ADMIN_TOKEN_FILE", "BRIDGE_MM_ADMIN_TOKEN_FILE")),
-		BotPrefix:  strings.TrimSpace(get("CB_BRIDGE_MM_BOT_PREFIX", "BRIDGE_BOT_PREFIX")),
-		HideBotDM:  true,
+		NATSURL:     strings.TrimSpace(get("CB_BRIDGE_NATS_URL", "BRIDGE_NATS_URL")),
+		SeedFile:    strings.TrimSpace(get("CB_BRIDGE_NATS_SEED_FILE", "BRIDGE_NATS_SEED_FILE")),
+		CAFile:      strings.TrimSpace(get("CB_BRIDGE_CA_FILE", "BRIDGE_CA_FILE")),
+		MMURL:       strings.TrimRight(strings.TrimSpace(get("CB_BRIDGE_MM_URL", "BRIDGE_MM_URL")), "/"),
+		MMToken:     strings.TrimSpace(get("CB_BRIDGE_MM_TOKEN_FILE", "BRIDGE_MM_TOKEN_FILE")),
+		MMTeam:      strings.TrimSpace(get("CB_BRIDGE_MM_TEAM", "BRIDGE_MM_TEAM")),
+		Prefix:      strings.TrimSpace(get("CB_BRIDGE_PROPS_PREFIX", "BRIDGE_PROPS_PREFIX")),
+		KVBucket:    strings.TrimSpace(get("CB_BRIDGE_KV_BUCKET", "BRIDGE_KV_BUCKET")),
+		SeenBucket:  strings.TrimSpace(get("CB_BRIDGE_SEEN_BUCKET", "BRIDGE_SEEN_BUCKET")),
+		Listen:      strings.TrimSpace(get("CB_BRIDGE_LISTEN_ADDR", "BRIDGE_LISTEN_ADDR")),
+		NATSStream:  strings.TrimSpace(get("CB_BRIDGE_STREAM", "BRIDGE_STREAM")),
+		BusPrefix:   strings.TrimSpace(get("CB_BRIDGE_BUS_PREFIX", "BRIDGE_BUS_PREFIX")),
+		ReqPrefix:   strings.TrimSpace(get("CB_BRIDGE_REQ_PREFIX", "BRIDGE_REQ_PREFIX")),
+		GoalsPrefix: strings.TrimSpace(get("CB_BRIDGE_GOALS_PREFIX", "BRIDGE_GOALS_PREFIX")),
+		Deliver:     strings.TrimSpace(get("CB_BRIDGE_DELIVER", "BRIDGE_DELIVER")),
+		Inbox:       strings.TrimSpace(get("CB_BRIDGE_INBOX", "BRIDGE_INBOX")),
+		AdminToken:  strings.TrimSpace(get("CB_BRIDGE_MM_ADMIN_TOKEN_FILE", "BRIDGE_MM_ADMIN_TOKEN_FILE")),
+		BotPrefix:   strings.TrimSpace(get("CB_BRIDGE_MM_BOT_PREFIX", "BRIDGE_BOT_PREFIX")),
+		HideBotDM:   true,
 
 		CommandsListen:      commandsListen,
 		CommandsTLSCertFile: commandsCert,
@@ -164,7 +166,7 @@ func Load(env *Env) (Config, error) {
 	if c.Inbox == "" {
 		c.Inbox = "_INBOX_bridge"
 	}
-	if err := checkReqPrefix(c); err != nil {
+	if err := checkPrefixes(&c); err != nil {
 		return Config{}, err
 	}
 	if c.Prefix == "" {
@@ -390,6 +392,34 @@ func checkReqPrefix(c Config) error {
 		return fmt.Errorf("CB_BRIDGE_REQ_PREFIX %q is CB_BRIDGE_BUS_PREFIX: requests and posts would overlap", c.ReqPrefix)
 	case c.ReqPrefix == c.Deliver:
 		return fmt.Errorf("CB_BRIDGE_REQ_PREFIX %q is CB_BRIDGE_DELIVER: requests and the bridge's deliveries would overlap", c.ReqPrefix)
+	}
+	return nil
+}
+
+// checkPrefixes defaults the goals prefix and refuses a request or goals prefix that is no
+// token of its own.
+func checkPrefixes(c *Config) error {
+	if c.GoalsPrefix == "" {
+		c.GoalsPrefix = "goals"
+	}
+	if err := checkReqPrefix(*c); err != nil {
+		return err
+	}
+	return checkGoalsPrefix(*c)
+}
+
+// checkGoalsPrefix refuses a goals prefix that is no token of its own
+// (CB_BRIDGE_GOALS_PREFIX, RT-6.46): the bridge publishes <goals>.<home>.v1
+// there, so a prefix on the requests, the bus, the deliveries or a stream's
+// subjects would mix the record with them.
+func checkGoalsPrefix(c Config) error {
+	switch {
+	case strings.HasPrefix(c.GoalsPrefix, "_INBOX") || strings.HasPrefix(c.GoalsPrefix, "$"):
+		return fmt.Errorf("CB_BRIDGE_GOALS_PREFIX %q starts with _INBOX or $: those name replies and system subjects", c.GoalsPrefix)
+	case !reqToken(c.GoalsPrefix):
+		return fmt.Errorf("CB_BRIDGE_GOALS_PREFIX %q is no subject token: letters, digits, - and _ only", c.GoalsPrefix)
+	case c.GoalsPrefix == c.BusPrefix || c.GoalsPrefix == c.ReqPrefix || c.GoalsPrefix == c.Deliver:
+		return fmt.Errorf("CB_BRIDGE_GOALS_PREFIX %q overlaps the bus, the requests or the deliveries", c.GoalsPrefix)
 	}
 	return nil
 }

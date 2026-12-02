@@ -81,6 +81,40 @@ before 0.5.0 are described in the git history.
   the old bridge stops asks, replies, files and permission DMs until a record it understands
   arrives. The release's `Needs:` line says hosts and bridge first.
 
+- **The goal record: a home's goals on the bus** (#326, RT-6.46). The coordinator keeps
+  its home's goals on a new stream `GOALS`, one subject per home
+  (`<goals>.<home>.v1`, `CB_AUTH_GOALS_PREFIX`, default `goals`; 90 days, 1000 updates,
+  32 KiB): each goal with its title, state, ordered steps and the coordinator's estimate
+  of percent and end, naming who estimated and when. The bridge is its only writer: the
+  MCP server's new `goal` tool sends `<req>.goal.<agent>`, and the bridge stores it only
+  when its crown claims name the sender the home's crown holder — no agent's credential
+  has a publish right on the goals prefix. The home's agents read the current record
+  through a consumer of their own (last per subject, so a new session carries it over);
+  the console's Progress page, its read on the same stream and the visit of the owner's
+  design come after. **Rights to grant before this starts:** the login service's JetStream
+  user needs `$JS.API.STREAM.CREATE.GOALS`, `$JS.API.STREAM.INFO.GOALS`,
+  `$JS.API.CONSUMER.*.GOALS` and `$JS.API.CONSUMER.*.GOALS.>`; without them it starts all
+  the same with the goal records off, logs one line that names them (again at most every
+  5 minutes) and makes the stream once a reload of the NATS server grants them, no
+  restart; a goals consumer that cannot be made fails no login, its line throttled alike,
+  and an agent's credential may read `deliver.<agent>.goals` only when its login made or
+  checked the goals consumer for its home, so a consumer the service could not remove or
+  update never hands an old home's record to a new login (a credential issued before
+  reads it at most until it expires, 15 minutes); the MCP server takes that refused
+  subscription as "no goal record", not as a name mismatch; an existing `GOALS` with
+  unsafe settings found at the first try stops the start, one found later keeps the goal
+  records off with an error line of its own; the bridge's user needs `goals.<HOME>.v1` for every home
+  it serves, and the bridge now reads the crown claims (`bridge_crown`) at every start
+  (its request prefix is set by default), whatever piece 9's switches say, so a bridge whose user lacks that right
+  logs that once a minute from the start and refuses goal
+  records and writes no header line until it is granted. The prefixes:
+  `CB_AUTH_GOALS_PREFIX` and `CB_BRIDGE_GOALS_PREFIX`, both default `goals`.
+  A write counts as stored only when the session's own goals consumer delivers a new
+  record by it, with the `at` the bridge answered and the sent goals as the bridge keeps
+  them (empty fields left out, each estimate's `by`/`at` the bridge's); a refused publish
+  is answered as an error, but only one refused during that write, so a right granted
+  later works without a restart of the bridge; a link with whitespace is refused.
+
 ### Changed
 
 - **One OpenCode session per location carries the bus, also outside corral (#469).** The

@@ -238,7 +238,8 @@ func TestAFailedAttestationRefusesTheLogin(t *testing.T) {
 func TestOnlyTheServiceWritesTheAttestation(t *testing.T) {
 	l := newLabCfg(t, nil, 2800*time.Millisecond, nil)
 	adm, js := l.admin()
-	for name, cfg := range map[string]string{"BUS": busStreamCfg, "PRESENCE": presenceStreamCfg} {
+	for name, cfg := range map[string]string{"BUS": busStreamCfg, "PRESENCE": presenceStreamCfg,
+		"GOALS": goalsStreamCfg} {
 		if r, err := adm.Request("$JS.API.STREAM.CREATE."+name, []byte(cfg), 3*time.Second); err != nil || strings.Contains(string(r.Data), `"error"`) {
 			t.Fatalf("stream %s: %v", name, err)
 		}

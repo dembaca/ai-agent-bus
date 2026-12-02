@@ -31,6 +31,7 @@ var (
 	busStreamCfg      = consumers.BusStreamJSON("bus", 0)
 	presenceStreamCfg = consumers.PresenceStreamJSON("presence", 0)
 	statsStreamCfg    = consumers.StatsStreamJSON("stats", 0)
+	goalsStreamCfg    = consumers.GoalsStreamJSON("goals", 0)
 )
 
 type tapped struct {

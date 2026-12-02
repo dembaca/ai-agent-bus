@@ -115,7 +115,7 @@ func refusal(oldName, newName string) string {
 }
 
 // Since 0.106.0 a deployment that still sets an old name without its new
-// one does not start: every one of the 20 refuses Load, naming both and no
+// one does not start: every one of the 21 refuses Load, naming both and no
 // value, also beside an environment that loads under the new names.
 func TestEveryOldNameAloneRefusesLoad(t *testing.T) {
 	for oldName, newName := range map[string]string{
@@ -124,7 +124,7 @@ func TestEveryOldNameAloneRefusesLoad(t *testing.T) {
 		"BRIDGE_MM_ALLOW_HTTP": "CB_BRIDGE_MM_ALLOW_HTTP", "BRIDGE_MM_TOKEN_FILE": "CB_BRIDGE_MM_TOKEN_FILE",
 		"BRIDGE_MM_TEAM": "CB_BRIDGE_MM_TEAM", "BRIDGE_HOMES": "CB_BRIDGE_HOMES", "BRIDGE_PROPS_PREFIX": "CB_BRIDGE_PROPS_PREFIX",
 		"BRIDGE_KV_BUCKET": "CB_BRIDGE_KV_BUCKET", "BRIDGE_SEEN_BUCKET": "CB_BRIDGE_SEEN_BUCKET", "BRIDGE_STREAM": "CB_BRIDGE_STREAM",
-		"BRIDGE_BUS_PREFIX": "CB_BRIDGE_BUS_PREFIX", "BRIDGE_REQ_PREFIX": "CB_BRIDGE_REQ_PREFIX", "BRIDGE_DELIVER": "CB_BRIDGE_DELIVER",
+		"BRIDGE_BUS_PREFIX": "CB_BRIDGE_BUS_PREFIX", "BRIDGE_REQ_PREFIX": "CB_BRIDGE_REQ_PREFIX", "BRIDGE_GOALS_PREFIX": "CB_BRIDGE_GOALS_PREFIX", "BRIDGE_DELIVER": "CB_BRIDGE_DELIVER",
 		"BRIDGE_INBOX": "CB_BRIDGE_INBOX", "BRIDGE_LISTEN_ADDR": "CB_BRIDGE_LISTEN_ADDR",
 		"BRIDGE_MM_ADMIN_TOKEN_FILE": "CB_BRIDGE_MM_ADMIN_TOKEN_FILE",
 		"BRIDGE_BOT_PREFIX":          "CB_BRIDGE_MM_BOT_PREFIX", "BRIDGE_HIDE_BOT_DM": "CB_BRIDGE_MM_HIDE_BOT_DM",
@@ -253,9 +253,9 @@ func TestTheRenamesAreTheDocsTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, section, ok := strings.Cut(string(doc), "\n### The bridge (33)\n")
+	_, section, ok := strings.Cut(string(doc), "\n### The bridge (34)\n")
 	if !ok {
-		t.Fatal("docs/env-names.md has no section \"The bridge (33)\"")
+		t.Fatal("docs/env-names.md has no section \"The bridge (34)\"")
 	}
 	section, _, _ = strings.Cut(section, "\n### ")
 	row := regexp.MustCompile("(?m)^\\| `([A-Z0-9_]+)` \\| `(CB_[A-Z0-9_]+)` \\|")
@@ -263,8 +263,8 @@ func TestTheRenamesAreTheDocsTable(t *testing.T) {
 	for _, m := range row.FindAllStringSubmatch(section, -1) {
 		want[m[1]] = m[2]
 	}
-	if len(want) != 33 {
-		t.Fatalf("the doc's bridge table has %d rows, want 33: %v", len(want), want)
+	if len(want) != 34 {
+		t.Fatalf("the doc's bridge table has %d rows, want 34: %v", len(want), want)
 	}
 	var looked []string
 	if _, err := Load(NewEnv(func(n string) (string, bool) { looked = append(looked, n); return "", false }, nil)); err == nil {
