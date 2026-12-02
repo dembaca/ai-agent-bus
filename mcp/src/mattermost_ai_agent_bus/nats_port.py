@@ -2415,7 +2415,7 @@ class NatsPort:
             try:
                 await self._history_thread_at(ch, post_id)
             except Exception as exc:  # noqa: BLE001 — not this channel, or this read cannot tell
-                if not (isinstance(exc, bridge_requests.RequestError) and self._thread_not_in(exc, ch)):
+                if not (isinstance(exc, bridge_requests.RequestError) and self._thread_not_in(exc)):
                     log.info("nats: where the post %s is was not read in ~%s (%s)", post_id, ch,
                              str(exc)[:200])
                 continue
@@ -2524,13 +2524,20 @@ class NatsPort:
                 log.warning("nats: dropped a post of %s in ~%s: its root is in ~%s",
                             ev.sender, ch, at)
                 return
-            if at is None:
+            if at is not None:
+                root = post_id(ch, m.root)
+            elif m.root < ev.stream_seq:
                 # A root from before this session's memory (a guest's consumer starts at new
-                # posts, RT-6.22 step 7): the reply stays in its thread by the id the root has in
-                # this channel (#430), never a top-level post.
+                # posts, RT-6.22 step 7): the reply stays in its thread by the root's id in this
+                # channel (#430). A real root is always a lower sequence than its reply, so this
+                # holds for the first message a session gets in a channel too, and a root at or
+                # above the reply's own sequence names no earlier post (#437's review).
                 log.debug("nats: the root of post %d in ~%s is not in the memory: kept by its id",
                           ev.stream_seq, ch)
-            root = post_id(ch, m.root)
+                root = post_id(ch, m.root)
+            else:
+                log.info("nats: the root of post %d in ~%s is not before it: a top-level post",
+                         ev.stream_seq, ch)
         elif m.mm_root is not None and ch != DM_SINCE and self._piece7(ch):
             # Plan B piece 7 (RT-6.42 step 13): an agent's reply in a person's Mattermost thread;
             # with the piece off it reads as before, top-level. The id is the sender's word, not
@@ -3712,25 +3719,29 @@ class NatsPort:
         return [ch for ch in self._channels() if self._piece5(ch)]
 
     @staticmethod
-    def _thread_not_in(exc: BaseException, home: str) -> bool:
-        """The bridge's answers for a channel that cannot serve this read — the thread is
-        another channel's, the agent's bot is not in it yet (`agentbots.NotInChannel`), or the
-        agent announced no membership of it (`errNotChannel`) — each means "not this one"."""
+    def _thread_not_in(exc: BaseException) -> bool:
+        """The bridge's "not this channel" answers: its code says one of them (the thread lies
+        elsewhere, the agent's bot is not a member, the agent announced no membership of the
+        channel), never its words. While a bridge from before this release is still met, its
+        three texts answer too — one release, then the code alone (#437's review: an old bridge
+        sends none, and a session must not raise where it once fell back)."""
+        if getattr(exc, "code", "") == "not_this_channel":
+            return True
         text = str(exc)
-        return (f"the thread is not in ~{home}" in text
-                or "not a channel of that agent" in text
+        return ("the thread is not in ~" in text or "not a channel of that agent" in text
                 or "the agent's bot is not in " in text)
 
     async def _history_thread_any(self, post_id: str) -> Thread | None:
         """The thread of a post id the session never read, from the piece-5 channel it belongs to:
-        each such home is asked (the bridge's request needs a channel). Only the bridge's
-        "the thread is not in ~<channel>" means "not this one"; any other failure raises, never
-        Mattermost's read. None means no piece-5 channel has the post."""
+        each such channel is asked (the bridge's request needs one). Only an answer coded
+        `not_this_channel` means "not this one" - whether the thread lies elsewhere, the agent's
+        bot is not a member, or the agent announced no membership of the channel; any other
+        failure raises, never Mattermost's read. None means no piece-5 channel has the post."""
         for home in self._piece5_homes():
             try:
                 return await self._history_thread_at(home, post_id)
             except bridge_requests.RequestError as exc:
-                if self._thread_not_in(exc, home):
+                if self._thread_not_in(exc):
                     continue
                 raise
         return None
@@ -3742,7 +3753,7 @@ class NatsPort:
             try:
                 thread = await self._history_thread_at(home, post_id)
             except bridge_requests.RequestError as exc:
-                if self._thread_not_in(exc, home):
+                if self._thread_not_in(exc):
                     continue
                 raise
             return [reaction for post in thread.posts if post.id == post_id

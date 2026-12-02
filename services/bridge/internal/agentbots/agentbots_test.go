@@ -744,6 +744,10 @@ func TestTheClientNeverJoinsTheChannel(t *testing.T) {
 	if !errors.As(err, &notIn) || err.Error() != "the agent's bot is not in guest" || c != nil {
 		t.Fatalf("a read before the join: %v %v", c, err)
 	}
+	// the answer's code names the case, so a caller acts on it, not on the words
+	if notIn.Code() != NotThisChannelCode || notIn.Code() != "not_this_channel" {
+		t.Fatalf("the refusal's code: %q", notIn.Code())
+	}
 	f.mu.Lock()
 	joined := len(f.members["c-guest"])
 	f.mu.Unlock()

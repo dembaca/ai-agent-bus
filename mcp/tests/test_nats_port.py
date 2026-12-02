@@ -617,9 +617,35 @@ async def test_the_memory_is_bounded_per_channel_and_the_oldest_go() -> None:
     with pytest.raises(NotFound):
         await port.thread("n1:home:1")
     # a reply to a post that went: its root is not in the memory, it stays in that thread by
-    # the id (RT-6.22 step 7, #430)
+    # the id while the channel has numbered it (RT-6.22 step 7, #430)
     await arrive(port, "home", BOB, 200, Message("post", "late reply", root=1))
     assert (await port.channel_posts(WORK))[0].root_id == "n1:home:1"
+
+
+async def test_an_unknown_root_past_the_channels_sequence_stays_top_level(
+        caplog: pytest.LogCaptureFixture) -> None:
+    """#437: a root the memory lacks is kept only while the channel's stream has reached it
+    (RT-6.22 step 7); one above the highest sequence seen names no post yet, so the reply is
+    top-level rather than sitting under whatever takes that number later."""
+    port, _, _ = make()
+    await arrive(port, "home", ALICE, 10, Message("post", "root"))
+    with caplog.at_level(logging.INFO):
+        await arrive(port, "home", BOB, 11, Message("post", "older root", root=9))  # at or below: kept
+        await arrive(port, "home", BOB, 12, Message("post", "future root", root=99))  # above: not kept
+    by_message = {p.message: p for p in await port.channel_posts(WORK)}
+    assert by_message["older root"].root_id == "n1:home:9"
+    assert by_message["future root"].root_id == ""
+    assert "is not before it" in caplog.text
+
+
+async def test_the_first_message_in_a_channel_keeps_its_thread() -> None:
+    """#437's review: a real root is always a lower sequence than its reply, so the bound
+    holds for the first message a session gets in a channel too — a guest's consumer starts at
+    new posts, and its first message is often a person's reply (#430)."""
+    port, _, _ = make(homes=("home", "other"))
+    await arrive(port, "other", ALICE, 11, Message("post", "first here", root=1))
+    (post,) = await port.channel_posts(OTHER)
+    assert post.root_id == "n1:other:1"
 
 
 # --- root and ref ----------------------------------------------------------------------------------------
@@ -680,12 +706,12 @@ async def test_a_post_whose_root_is_in_another_channel_is_dropped_and_logged_wit
     await events.open()
     with caplog.at_level(logging.INFO):
         await arrive(port, "home", BOB, 12, Message("post", "SECRET-TEXT", root=11))
-        # unknown: kept in its thread by the id it names here (RT-6.22 step 7, #430)
+        # above the channel's sequence 13: no earlier post, so no root (#437)
         await arrive(port, "home", BOB, 13, Message("post", "top", root=999))
     assert "SECRET-TEXT" not in caplog.text and "its root is in ~other" in caplog.text
     assert [p.message for p in await port.channel_posts(WORK)] == ["top"]
     (top,) = await port.channel_posts(WORK)
-    assert top.root_id == "n1:home:999" and top.id == "n1:home:13"
+    assert top.root_id == "" and top.id == "n1:home:13"
     assert (await events.events().__anext__()).post.id == "n1:home:13"  # the dropped one never was an event
 
 

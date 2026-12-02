@@ -9,9 +9,11 @@ subscription right covers. No stream carries either subject, so nothing is kept:
 lost message fails the request and the caller gets an error, never a silent success.
 
 The body is JSON, ``{"v": 1, "request": "<id>", "kind": "<kind>", "payload": ...}``,
-the answer ``{"v": 1, "request": "<id>", "kind": "<kind>", "error": "..."}`` or the
-same with a result the kind defines. An answer may come in parts: each carries
-``part`` (from 1) and ``last``, and the call reads until a part says ``last``. The request id is 16 characters of ``[a-z0-9]``
+the answer ``{"v": 1, "request": "<id>", "kind": "<kind>", "error": "...", "code": "..."}``
+or the same with a result the kind defines; ``code`` is the error's machine-readable
+case when the bridge has one, left out otherwise. An answer may come in parts: each
+carries ``part`` (from 1) and ``last``, and the call reads until a part says ``last``.
+The request id is 16 characters of ``[a-z0-9]``
 and is made here, since the agent has no inbox right: the bridge never answers onto a
 subject the request names.
 """
@@ -20,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import secrets
 import time
 from typing import Any, Mapping
@@ -37,11 +40,23 @@ FILE_BODY = 1 << 20  # the kind "file" alone: a part carries bytes, and the brid
 # stream's MAX_BODY, for the bridge keeps those small (an anchor, never the messages).
 FILE_TOTAL = 8 * 1024 * 1024  # and its parts may add up to an image's base64 (IMAGE_MAX 5 MB)
 _REQUEST_ID = 16
+_CODE = re.compile(r"[a-z0-9_]{1,64}")  # an answer's code: a short token, never text
 
 
 class RequestError(NatsBusError):
     """A request did not get an answer: the bridge is away, answered "not built" for
-    that kind, or the answer did not hold together. The text never holds a token."""
+    that kind, or the answer did not hold together. The text never holds a token.
+
+    ``code`` is the answer's machine-readable case when it carried one (the bridge's
+    ``code`` field, e.g. ``not_this_channel``), else empty: a caller that must tell one
+    refusal from another matches the code, never the text, which a reword would break
+    (RT-6.42 step 11)."""
+
+    code: str
+
+    def __init__(self, message: str, *, code: str = "") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 def default_timeout(kind: str) -> float:
@@ -68,7 +83,13 @@ def _decode_answer(body: bytes | bytearray, request: str, kind: str) -> dict[str
         raise RequestError("the bridge's answer names another kind")
     error = answer.get("error")
     if error is not None:
-        raise RequestError(str(error)[:200])
+        # The bridge's code names the error's case, if it has one: a caller matches
+        # the code rather than the words (RT-6.42 step 11). Only a short token of
+        # ours is taken; anything else counts as no code.
+        code = answer.get("code")
+        if not isinstance(code, str) or not _CODE.fullmatch(code):
+            code = ""
+        raise RequestError(str(error)[:200], code=code)
     return answer
 
 
