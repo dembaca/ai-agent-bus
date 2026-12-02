@@ -61,8 +61,12 @@ if curl -s -o /dev/null --max-time 2 "$URL"; then
   die "something already answers on $URL: set OC_PORT to a free port"
 fi
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/opencode-469.XXXXXX")"
-WORK="$(cd "$WORK" && pwd -P)"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/opencode-469.XXXXXX")" || die "mktemp failed: no temporary directory"
+[[ -n "$WORK" && -d "$WORK" ]] || die "mktemp gave no directory"
+WORK="$(cd "$WORK" && pwd -P)" || die "the temporary directory is not reachable"
+# Only a directory this script made is ever changed or removed.
+[[ "${WORK##*/}" == opencode-469.?????? && "$WORK" != "$HOME" && "$WORK" != "$PWD" && "$WORK" != / ]] ||
+  die "the temporary directory is not the one mktemp made: $WORK"
 WS="$WORK/ws"
 OCHOME="$WORK/oc-home"          # the service's HOME: its config, data, cache and state
 SRVHOME="$WORK/server-home"     # the bus MCP server's HOME (a file key store there)
@@ -79,14 +83,14 @@ cleanup() {
   # the service, and wait for it before anything is removed.
   local spid
   spid="$(kv "$ENDPOINT" CB_BUS_PID)"
-  [[ "$spid" =~ ^[0-9]+$ ]] && kill "$spid" 2>/dev/null
+  [[ "$spid" =~ ^[0-9]+$ ]] && (( spid > 1 )) && kill "$spid" 2>/dev/null
   if [[ -n "$SERVE_PID" ]]; then
     kill "$SERVE_PID" 2>/dev/null
     for _ in $(seq 20); do kill -0 "$SERVE_PID" 2>/dev/null || break; sleep 0.5; done
     kill -9 "$SERVE_PID" 2>/dev/null
     wait "$SERVE_PID" 2>/dev/null
   fi
-  if [[ "${OC_KEEP:-}" == 1 || "$FAILED" != 0 ]]; then
+  if [[ "${OC_KEEP:-}" == 1 || "$FAILED" != 0 || "${WORK##*/}" != opencode-469.?????? ]]; then
     echo "kept: $WORK (serve.log, the sessions' exports, the state directory; the server's home and the service's data hold the test login's tokens and any credentials you passed, so remove it when done)"
   else
     rm -rf "$WORK"
@@ -123,6 +127,11 @@ OCENV=(
 )
 for name in ${OC_PASS_ENV:-}; do
   [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "OC_PASS_ENV names a variable: $name"
+  # A name here would win over the isolation: never the stack's, the home's or the harnesses'.
+  case "$name" in
+    CB_*|MM_*|OPENCODE*|XDG_*|CLAUDE*|PI_*|CURSOR*|CORRAL*|HOME|PATH|TMPDIR|LANG|LC_*|LD_*|DYLD_*|BASH_*|ENV|SHELL|IFS|PWD|OLDPWD)
+      die "OC_PASS_ENV may name a model provider's variable only, not $name" ;;
+  esac
   [[ -n "${!name:-}" ]] && OCENV+=("$name=${!name}")
 done
 oce() { env -i "${OCENV[@]}" "$@"; }
@@ -174,7 +183,7 @@ done
 # 1. The bound session's bus tools.
 run --session "$ONE" --format json \
   "Call the tool ai-agent-bus_bus_info exactly once, then reply with its version field only." >"$WORK/one-b.out" 2>&1
-if [[ "$(kv "$ENDPOINT" CB_TIE)" == "$TIE" ]] && grep -q 'on_bus' "$WORK/one-b.out" &&
+if [[ "$(kv "$ENDPOINT" CB_TIE)" == "$TIE" ]] && grep -qE 'on_bus[\\"]*[[:space:]]*:[[:space:]]*true' "$WORK/one-b.out" &&
    ! grep -q 'No bus in this session' "$WORK/one-b.out"; then
   result 1 PASS "session one binds; its server serves it ($TIE) and bus_info answers"
 else
@@ -189,26 +198,28 @@ notes=0 refusals=0
 if [[ -n "$TWO" ]]; then
   (cd "$WS" && oce opencode session export "$TWO" --server "$URL") >"$WORK/two-export.json" 2>/dev/null
   notes="$(grep -o 'No bus in this session: this OpenCode server already carries the bus' "$WORK/two-export.json" | wc -l | tr -d ' ')"
-  # The refusal: the call went to the plugin's refusal tool, or the text came back more than
-  # the note alone says it, and bus_info never answered.
+  # The refusal: the call went to the plugin's refusal tool, by its name.
   refusals="$(grep -o 'ai_agent_bus_not_in_this_session' "$WORK/two-export.json" | wc -l | tr -d ' ')"
 fi
-if [[ -n "$TWO" ]] && (( notes >= 1 )) && ! grep -q 'on_bus' "$WORK/two-export.json" &&
-   { (( refusals >= 1 )) || (( notes >= 2 )); }; then
-  result 2 PASS "session two is told 'No bus in this session' ($notes times in its export) and its bus tool call is refused ($refusals refusal-tool mentions); bus_info never answered"
+if [[ -n "$TWO" ]] && (( notes >= 1 )) && (( refusals >= 1 )) &&
+   ! grep -qE 'on_bus[\\"]*[[:space:]]*:[[:space:]]*(true|false)' "$WORK/two-export.json"; then
+  result 2 PASS "session two is told 'No bus in this session' ($notes times in its export) and its bus tool call went to the refusal tool ($refusals mentions); bus_info never answered"
 else
-  result 2 FAIL "session two (${TWO:-not created}): notes $notes, refusal-tool mentions $refusals, bus_info answered: $(grep -c 'on_bus' "$WORK/two-export.json" 2>/dev/null) (two.out, two-export.json)"
+  result 2 FAIL "session two (${TWO:-not created}): notes $notes, refusal-tool mentions $refusals (both must be 1 or more; the model quoting the note is no refusal), bus_info answered: $(grep -cE 'on_bus[\\"]*[[:space:]]*:' "$WORK/two-export.json" 2>/dev/null) (two.out, two-export.json)"
 fi
 
 # 3. A shell of the checkout without session one's id: exit 3, and the home shows no post of it.
 (cd "$WS" && env -i "${OCENV[@]}" bash "$REPO/bin/mm-agent-post.sh" "opencode-469 probe: must not be posted") >"$WORK/post.out" 2>"$WORK/post.err"
 rc=$?
-home_posts="$(api "$ONE" GET '/v1/posts?channel=web-app&limit=50' 2>/dev/null | sed '$d')"
+home_raw="$(api "$ONE" GET '/v1/posts?channel=web-app&limit=50' 2>/dev/null)"
+home_code="${home_raw##*$'\n'}"
+home_posts="${home_raw%$'\n'*}"
+[[ "$home_code" == 200 ]] || home_posts=""
 if (( rc == 3 )) && grep -q "belongs to another session (opencode)" "$WORK/post.err" &&
    [[ -n "$home_posts" ]] && ! grep -q 'opencode-469 probe' <<<"$home_posts"; then
   result 3 PASS "mm-agent-post.sh exits 3 ($(head -n1 "$WORK/post.err")) and the home shows no probe"
 else
-  result 3 FAIL "mm-agent-post.sh exit $rc (want 3): $(head -n1 "$WORK/post.err"); the home read $([[ -n "$home_posts" ]] && echo worked || echo failed)"
+  result 3 FAIL "mm-agent-post.sh exit $rc (want 3): $(head -n1 "$WORK/post.err"); the home read $([[ -n "$home_posts" ]] && echo worked || echo "failed (HTTP ${home_code:-none})")"
 fi
 
 # 4. The endpoint file after the reload: the live server of session one.
