@@ -75,6 +75,13 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **Without a bot, `coordinator("roster")` and `coordinator("tasks")` answer again** (#479).
+  The home's 14-day task window holds posts by the bots of sessions from before the switch,
+  whose records lapsed. Their ids were asked of Mattermost, which a session without a bot
+  cannot read: the tool failed after a while with a hidden `RuntimeError` ("bot token
+  required"). Such an id is now named by itself and counts as no agent (fail closed), with no
+  Mattermost call (RT-6.37 step 6).
+
 - **A handover over NATS reaches the agent it names (#454 part 1).** In a home over NATS
   the holder's `release` re-claimed, so the crown went to the oldest other claim, not to the
   agent its `HANDOVER` named: three agents held it in turn before the named one did. Now
