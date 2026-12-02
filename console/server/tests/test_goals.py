@@ -165,11 +165,11 @@ def test_the_homes_are_capped() -> None:
 
 def test_without_a_record_the_answer_is_empty_with_its_reason() -> None:
     """#326, Fable's L1: three reasons — not reading, all refused, none arrived (the login
-    service makes no goals consumer for a person yet); never a goal at 0."""
+    service has the goal records off, or no home keeps one); never a goal at 0."""
     v = view_with()
     doc = answer(v, "dion")
     assert doc["groups"] == [] and doc["finished"] == []
-    assert doc["reading"]["records"] == 0 and "goals consumer" in doc["reading"]["reason"]
+    assert doc["reading"]["records"] == 0 and "goal records off" in doc["reading"]["reason"]
     v.goal_book.on_delivery("goals.dev.v1", b"{}", goals_ack(9), GOALS_CONSUMER)
     assert "all were refused" in answer(v, "dion")["reading"]["reason"]
     v.bus = lambda: {"state": "waiting: for the login's record"}  # type: ignore[method-assign]

@@ -72,6 +72,12 @@ func PersonNoticesName(person, login string) string {
 	return person + "_" + login + "_notices"
 }
 
+// PersonGoalsName is the login's goals consumer, on GOALS (RT-6.46 step 4).
+// Service-side only, like the others.
+func PersonGoalsName(person, login string) string {
+	return person + "_" + login + "_goals"
+}
+
 // PersonDeliver is the deliver subject of one of a login's consumers
 // ("presence", "stats" or "notices"): deliver.person.<login>.<what>.
 func PersonDeliver(login, what string) string {
@@ -152,6 +158,55 @@ func (m *Manager) EnsurePerson(ctx context.Context, person, anchor, login string
 		return err
 	}
 	return m.ensureNotices(ctx, person, anchor, login, meta())
+}
+
+// PersonGoalsHistory is how far back the goals consumer starts: the whole GOALS stream, the
+// updates the console draws a goal's trend and pace from (RT-6.43 step 13).
+const PersonGoalsHistory = GoalsMaxAge
+
+// EnsurePersonGoals makes or keeps the login's goals consumer on GOALS: the records of the
+// last PersonGoalsHistory for exactly the channels it is handed, the ones the login's
+// presence consumer reads and nothing wider (RT-6.46 step 4), delivered on
+// deliver.person.<login>.goals. It says whether
+// this login made or checked it with no error swallowed: only then may the credential read
+// that subject (callout). None without the GOALS stream's rights (GoalsOn) or without a
+// channel (a consumer with no filter would read every home). A channel the person left
+// changes the filters, so the consumer is made anew and its record is gone at the next
+// login. Only a consumer of that name that is someone else's fails the login; any other
+// failure is logged like an agent's (goalsSoft) and the next login tries again.
+func (m *Manager) EnsurePersonGoals(ctx context.Context, person, login string, channels []string) (bool, error) {
+	if !personRE.MatchString(person) || !personLoginRE.MatchString(login) {
+		return false, fmt.Errorf("consumers: person %q or login %q is not valid", person, login)
+	}
+	channels = slices.Compact(slices.Sorted(slices.Values(channels)))
+	for _, ch := range channels {
+		if !channelRE.MatchString(ch) {
+			return false, fmt.Errorf("consumers: channel %q is not valid", ch)
+		}
+	}
+	if !m.GoalsOn() || len(channels) == 0 {
+		return false, nil
+	}
+	filters := make([]string, 0, len(channels))
+	for _, ch := range channels {
+		filters = append(filters, m.cfg.Goals+"."+ch+".v1")
+	}
+	start := m.cfg.Now().Add(-PersonGoalsHistory)
+	cfg := &nats.ConsumerConfig{
+		Durable: PersonGoalsName(person, login), DeliverSubject: PersonDeliver(login, "goals"),
+		AckPolicy: nats.AckNonePolicy, DeliverPolicy: nats.DeliverByStartTimePolicy, OptStartTime: &start,
+		FilterSubjects: filters, InactiveThreshold: PersonInactiveThreshold,
+		Metadata:      map[string]string{metaPerson: person, metaPersonLogin: login, metaChannels: strings.Join(channels, ",")},
+		MemoryStorage: true,
+	}
+	defer m.lock("person\x00" + person)()
+	verified := false
+	err := m.goalsSoft(ctx, person, func(ctx context.Context) error {
+		err := m.ensurePersonConsumer(ctx, GoalsStream, cfg, person)
+		verified = err == nil
+		return err
+	})
+	return verified, err
 }
 
 // SetNoticesOpen says whether the notices bucket is open (RT-6.35 step 6): a

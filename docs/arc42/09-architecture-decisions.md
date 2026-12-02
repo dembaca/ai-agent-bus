@@ -6579,7 +6579,7 @@ shown with "answer in the terminal"; and the bounds of 8 prompts, 1,000
 characters and 4 MiB, to be measured at the build.
 
 *The Progress view and the goal record (the addition of 2026-11-28, #326;
-record built, page decided and not built).* The console's fourth view draws the goals
+record, page and the person consumer built, 0.108.0).* The console's fourth view draws the goals
 of the homes an operator may see: percent, steps and the estimated end, as the
 coordinator estimates them, with a chip when a step waits for the operator and a
 stale mark after two hours. The record it reads lives on the bus, one subject per
