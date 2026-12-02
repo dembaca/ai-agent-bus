@@ -481,6 +481,24 @@ func TestAFailureBacksOffPerName(t *testing.T) {
 	}
 }
 
+// #505: a later read inside the backoff still names what failed the first time, so a history
+// read says why its bot is missing instead of "its bot failed before" alone.
+func TestTheBackoffNamesTheCauseOfTheFirstFailure(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	b := newBots(t, f, aliceAgent())
+	delete(f.users, "alice") // the owner cannot be resolved: the first failure
+	_, first := b.Client(ctx, "agent-a", "home")
+	if first == nil {
+		t.Fatal("the first read did not fail")
+	}
+	_, second := b.Client(ctx, "agent-a", "home")
+	if second == nil || !strings.Contains(second.Error(), "its bot failed before (") ||
+		!strings.Contains(second.Error(), first.Error()[:min(len(first.Error()), 40)]) {
+		t.Fatalf("the second read inside the backoff: %v (the first: %v)", second, first)
+	}
+}
+
 // RT-6.44: many posts of a new agent at once make one bot.
 func TestOneCreationPerNameAtATime(t *testing.T) {
 	f := newFake(t)

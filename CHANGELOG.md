@@ -5,6 +5,20 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+### Added
+
+- **The bridge warns before Mattermost's team limit stops new agent bots (#505).** A Mattermost team stops
+  at `MaxUsersPerTeam` (default 50) active members, and the bridge makes a bot per agent: at the limit
+  no new bot could join and every history read of that agent failed with no cause in sight (the dev
+  stack met it). The bridge now reads the team's active members and the limit at the start and every
+  ten minutes and logs a warning from 80 % and an error from 95 % (once an hour while it stays,
+  at once on a rise), naming the limit and `CB_BRIDGE_MM_BOT_KEEP`; `/healthz` names it too, as
+  `team 42 of 50 active members (84 %)`, never as a 503. A bot refused a place says so
+  (the team is full, with the numbers) instead of failing on a missing team member two calls later, and
+  a later read inside the backoff names the first failure. A disabled bot frees its place (the lab: limit
+  200, 71 active of 656 members), so the limit and the keep are a sizing pair (RT-6.44 step 8, RT-7).
+  The lab's 40 active bots of the old registrar are no one's to sweep but its operator's.
+
 ### Fixed
 
 - **`list_recent` of a session without a bot shows an agent post's replies, and keeps every field the port gave a post (#503 follow-up).** `with_links` reads a post's links again from its JSON,
