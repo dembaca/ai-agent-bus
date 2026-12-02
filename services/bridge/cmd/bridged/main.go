@@ -186,6 +186,10 @@ func run(log *slog.Logger) error {
 			// Mattermost keeps, which only the admin token reads (#461 review)
 			relay.Owners = adminOwners{mm.New(cfg.MMURL, cfg.AdminToken)}
 		}
+		// ... and by the anchor the login service's account record binds that
+		// owner's account to (#472): without it the bot stays foreign to a
+		// bot-less session whose owners are compared by anchors.
+		relay.Anchors = accounts
 		if me, err := client.Me(ctx); err == nil {
 			relay.BridgeBotID = me
 		} else {

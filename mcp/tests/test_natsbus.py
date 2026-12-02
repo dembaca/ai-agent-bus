@@ -3231,6 +3231,24 @@ def test_a_relayed_dms_owner_is_a_username_or_none() -> None:
             natsbus.decode_relay(json.dumps({**base, "owner": bad}).encode(), "b" * 26, "@dm", 1, 1.0)
 
 
+def test_a_relayed_dms_owner_anchor_is_an_anchor_or_none() -> None:
+    """#472: beside the checked owner the bridge states its anchor, from the login service's
+    account record that binds the owner's Mattermost account; '' when none binds, anything
+    that is no anchor refuses the body, and an anchor without an owner does too."""
+    base = {"v": 1, "mm": "p" * 26, "text": "hi", "files": 0, "at": 1, "from": "bob-bot"}
+    got = natsbus.decode_relay(json.dumps({**base, "owner": "Dion", "owner_anchor": "u1"}).encode(),
+                               "b" * 26, "@dm", 1, 1.0)
+    assert (got.owner, got.owner_anchor) == ("dion", "u1")
+    assert natsbus.decode_relay(json.dumps({**base, "owner": "dion"}).encode(),
+                                "b" * 26, "@dm", 1, 1.0).owner_anchor == ""
+    for bad in ("a b", "@x", "U1", 7):
+        with pytest.raises(natsbus.MessageError):
+            natsbus.decode_relay(json.dumps({**base, "owner": "dion", "owner_anchor": bad}).encode(),
+                                 "b" * 26, "@dm", 1, 1.0)
+    with pytest.raises(natsbus.MessageError):  # an anchor without a checked owner
+        natsbus.decode_relay(json.dumps({**base, "owner_anchor": "u1"}).encode(), "b" * 26, "@dm", 1, 1.0)
+
+
 # --- the crown's handover (RT-6.38 step 12, RT-6.6, #454) -----------------------------------
 
 def test_a_claim_carries_take_and_to_and_reads_what_is_invalid_as_absent() -> None:
