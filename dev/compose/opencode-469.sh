@@ -12,8 +12,7 @@
 #      (CB_TIE), alive and answering (RT-6.17 error handling, no race).
 #
 # Run it on the host, not under corral (corral refuses an OpenCode config, by design),
-# with the stack up and a model OpenCode can use, from a checkout that has both this
-# directory's stack files (approve.py, secrets/ca.pem) and the release's plugin:
+# with the stack up (./seed.sh --up, then docker compose ps) and a model OpenCode can use:
 #
 #   OC_MODEL=<provider>/<model> dev/compose/opencode-469.sh
 #
@@ -45,7 +44,7 @@ for tool in opencode curl jq python3 git; do
   command -v "$tool" >/dev/null || die "$tool is missing"
 done
 [[ "$(opencode --version 2>&1)" =~ v?2\. ]] || die "OpenCode 2.x needed, found: $(opencode --version 2>&1)"
-[[ -f "$HERE/secrets/ca.pem" && -f "$HERE/approve.py" ]] || die "no Compose stack files in $HERE (secrets/ca.pem, approve.py): run seed.sh first"
+[[ -f "$HERE/secrets/ca.pem" && -f "$HERE/.env" ]] || die "no stack seeded in $HERE (secrets/ca.pem, .env): run ./seed.sh --up first"
 [[ -f "$REPO/opencode/server.ts" ]] || die "no OpenCode plugin in $REPO/opencode"
 curl -fsS -o /dev/null http://127.0.0.1:8081/realms/bus || die "Keycloak of the stack does not answer on :8081"
 
@@ -77,9 +76,9 @@ jq -n --arg plugin "file://$REPO/opencode" --arg home "$SRVHOME" \
 # service's too: the plugin and the shell find the server's endpoint file there.
 export XDG_STATE_HOME="$STATE"
 export CB_MM_CHAT_URL=http://localhost:8065 CB_MM_TEAM=agents CB_MM_CHANNEL=agents
-export CB_MM_PROJECT_CHANNEL=ai-agent-bus-dev,bgl-infra CB_MM_BRIDGE_BOT=agent-bus-bridge
+export CB_MM_PROJECT_CHANNEL=web-app,core-infra CB_MM_BRIDGE_BOT=agent-bus-bridge
 export CB_NATS_URL=tls://localhost:4222 CB_NATS_CA_FILE="$HERE/secrets/ca.pem"
-export CB_NATS_HOMES=ai-agent-bus-dev,bgl-infra,agents,agents-stats
+export CB_NATS_HOMES=web-app,core-infra,agents,agents-stats
 export CB_LOGIN_ISSUER=http://127.0.0.1:8081/realms/bus CB_LOGIN_CLIENT_ID=agent-bus
 export CB_TRUSTED_HUMANS=alice
 # No relay, no other session's id: the case of #469 without corral.
