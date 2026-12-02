@@ -243,6 +243,12 @@ func run(log *slog.Logger) error {
 		}
 	}()
 	postLinks := newPostLinker(cfg, client, kv, log)
+	// The post map refuses every write once it is full (discard: new): say so before it is.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		kv.WatchSize(ctx, log)
+	}()
 	for _, home := range cfg.Homes {
 		home := home
 		cid := channelOnce(cfg.MMTeam, home, client)
