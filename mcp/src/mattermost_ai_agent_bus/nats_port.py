@@ -265,6 +265,7 @@ class BusLike(Protocol):
     def anchor_of(self, agent: str) -> str: ...
 
     def attestation_of(self, agent: str) -> Attestation | None: ...
+    def attestation_covering(self, agent: str, at: float) -> Attestation | None: ...
     def attestation_known(self, agent: str) -> bool: ...
     def records_on(self) -> bool: ...
 
@@ -4168,7 +4169,9 @@ class NatsPort:
         asked = await self.inner.agents(rest) if rest and not identity.bot_less(self) else set()
         return (known & set(bots)) | relayed | asked | nats
 
-    async def agent_owner(self, user_id: str) -> str | None:
+    async def agent_owner(self, user_id: str, *, at: float | None = None) -> str | None:
+        # `at` (server time) judges a post read back by the record that covered its time
+        # (#438); no approval path passes it, and without it the live rule holds.
         # A bot whose DM the bridge relayed (RT-6.47): its owner is the one the bridge checked
         # against the owner Mattermost keeps (dmrelay.CheckedOwner, as owners.decide does on
         # the Mattermost path), never the description alone; '' (foreign) when the bridge names
@@ -4185,9 +4188,9 @@ class NatsPort:
             if known:
                 # plan B piece 2: no Mattermost read; the bridge's bot of a NATS name is judged
                 # as the name is, a person's account has no owner (RT-6.37 step 6)
-                return await self.agent_owner(bots[user_id][0]) if user_id in bots else ""
+                return (await self.agent_owner(bots[user_id][0], at=at)) if user_id in bots else ""
         if self._piece4():
-            return await self._owner4(user_id)
+            return await self._owner4(user_id, at=at)
         if not is_nats_user(user_id):
             return await self.inner.agent_owner(user_id)
         if self._bus is None or self._fatal is not None:
@@ -4240,13 +4243,17 @@ class NatsPort:
             return ""  # a fresh record: foreign for another reason, never 'unknown'
         return "record expired" if bus.attestation_known(name) else "no record"
 
-    def _circle(self, agent: str) -> AttestedCircle | None:
-        """The agent's circle by anchors: its fresh attestation, when the owner anchor in it is
-        the one its presence subject pins; None otherwise (no usable attestation)."""
+    def _circle(self, agent: str, *, at: float | None = None) -> AttestedCircle | None:
+        """The agent's circle by anchors: its attestation, when the owner anchor in it is the
+        one its presence subject pins; None otherwise (no usable attestation). With `at` (a post
+        read from history, #438), the record that covered that time when the session kept one -
+        it alone then, also against today's; when it kept none (the time is older than the
+        short history, or before the session's start), the fresh one, as for a live post
+        (decision 11 as corrected on 2026-12-02): never wider than the live judgement."""
         bus = self._bus if self._fatal is None else None
         if bus is None:
             return None
-        att = bus.attestation_of(agent)
+        att = (bus.attestation_covering(agent, at) if at is not None else None) or bus.attestation_of(agent)
         anchor = bus.anchor_of(agent)
         if att is None or not anchor or att.owner_anchor != anchor:
             return None
@@ -4264,10 +4271,10 @@ class NatsPort:
         att = bus.attestation_of(bus.name) if bus is not None else None
         return frozenset(a for a, _ in att.trusted) if att is not None else None
 
-    async def attested_circle(self, user_id: str) -> AttestedCircle | None:
+    async def attested_circle(self, user_id: str, *, at: float | None = None) -> AttestedCircle | None:
         if self._piece4():
-            return await self._circle4(user_id)
-        return self._circle(user_id) if is_nats_user(user_id) else None
+            return await self._circle4(user_id, at=at)
+        return self._circle(user_id, at=at) if is_nats_user(user_id) else None
 
     async def own_anchors(self) -> frozenset[str] | None:
         return self._own_anchors()
@@ -4433,28 +4440,28 @@ class NatsPort:
         if anchor:
             self._judge(key, anchor, self._account_approves(uid))
 
-    async def _owner4(self, user_id: str) -> str | None:
+    async def _owner4(self, user_id: str, *, at: float | None = None) -> str | None:
         """Piece 4: an agent's owner from the login service alone, never a bot's description
         (RT-6.24) nor a bare presence subject: the owner's name in the circle _circle4 finds.
         '' (no owner: foreign) without one; None (not readable: in doubt the owner split stays
         on, owners.mine) only for this session's own bot, so that a missing own attestation
-        never turns the split off."""
-        circle = await self._circle4(user_id)
+        never turns the split off. With `at`, the record that covered the post's time (#438)."""
+        circle = await self._circle4(user_id, at=at)
         if circle is not None:
             return circle.owner_name or circle.owner_anchor
         me = identity.key_now(self)
         return None if me and user_id == me else ""  # an unknown own key ('') is nobody's own
 
-    async def _circle4(self, user_id: str) -> AttestedCircle | None:
+    async def _circle4(self, user_id: str, *, at: float | None = None) -> AttestedCircle | None:
         """Piece 4: the circle of the agent behind `user_id` from the login service's
         attestation (RT-6.41): a NATS sender's own; a Mattermost bot's that of the NATS name
         linked to it (_linked_name); a person's none."""
         if is_person(user_id):
             return None
         if is_nats_user(user_id):
-            return self._circle(user_id)
+            return self._circle(user_id, at=at)
         name = await self._linked_name(user_id)
-        return self._circle(name) if name else None
+        return self._circle(name, at=at) if name else None
 
     async def _linked_name(self, user_id: str) -> str:
         """Piece 4: the fresh NATS name linked to the Mattermost bot `user_id`, '' for none.

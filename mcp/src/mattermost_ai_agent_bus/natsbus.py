@@ -38,6 +38,7 @@ import re
 import ssl
 import time
 from urllib.parse import urlsplit
+from collections import deque
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from typing import AbstractSet, Any, Protocol
@@ -1306,6 +1307,12 @@ def decode_channel_record_full(data: bytes, agent: str) -> tuple[dict[str, str],
 
 _BOT_RECORD_KEYS = {"v", "agent", "bot", "username", "owner_account", "iat", "exp"}
 BOT_RECORD_MAX_SEC = 180.0  # a bot record counts at most this long after it was published
+# How many attestations of one agent the session keeps, and how far back, so a post read from
+# history can be judged by the record that covered its time (#438): a credential lives 15
+# minutes, and 8 records cover every renewal of a two-hour conversation.
+ATTEST_KEEP = 8
+ATTEST_KEEP_SEC = 2 * 60 * 60
+ATTEST_LEEWAY_SEC = 60.0  # clock skew allowed at a record's edges
 
 
 @dataclass(frozen=True)
@@ -1918,7 +1925,7 @@ class NatsBus:
         # agent -> the card its newest presence states (the roster's usage and version)
         self._cards: dict[str, PresenceCard] = {}
         # agent -> (stream sequence, server time, record): the newest attestation of the login service
-        self._attest: dict[str, tuple[int, float, Attestation]] = {}
+        self._attest: dict[str, deque[tuple[int, float, Attestation]]] = {}
         # A valid attestation was seen in this process: the login service writes them, and
         # from then on no NATS sender is judged by name again until a restart (ADR-016).
         self._records_on = False
@@ -2779,15 +2786,47 @@ class NatsBus:
     def attestation_of(self, agent: str) -> Attestation | None:
         """The login service's newest attestation of the agent, None when there is none or it
         has expired by the server's clock (never this host's)."""
-        seen = self._attest.get(agent)
-        if seen is None or seen[2].exp <= self._server_now:
+        kept = self._attest.get(agent)
+        if not kept:
+            return None
+        seen = kept[-1]
+        if seen[2].exp <= self._server_now:
             return None
         return seen[2]
+
+    def attestation_covering(self, agent: str, at: float) -> Attestation | None:
+        """The attestation that covered `at` (server time, epoch s): the newest record written
+        at or before it (ATTEST_LEEWAY_SEC earlier for clock skew), and only when its `exp` still
+        reached it (with the same leeway). An older record never stands in for a newer one that
+        did not reach the time. None when no record the session kept covers the time - the
+        port then judges by the live record, never wider than a live post (#438)."""
+        for _seq, written, att in reversed(self._attest.get(agent) or ()):
+            if written - ATTEST_LEEWAY_SEC <= at:
+                return att if at <= att.exp + ATTEST_LEEWAY_SEC else None
+        return None
+
+    def _keep_attestation(self, agent: str, seq: int, at: float, att: Attestation) -> None:
+        """Adds a newer attestation to the agent's short history (#438), bounded by count and age:
+        a post older than this is nobody's peer now."""
+        kept = self._attest.setdefault(agent, deque())
+        if kept and (at, seq) <= (kept[-1][1], kept[-1][0]):
+            return
+        kept.append((seq, at, att))
+        while len(kept) > ATTEST_KEEP:
+            kept.popleft()
+        while kept and kept[0][1] < at - ATTEST_KEEP_SEC:
+            kept.popleft()
+
+    def _prune_attestations(self, cut: float) -> None:
+        """Drops the agents whose newest attestation was written before `cut`."""
+        for agent, kept in list(self._attest.items()):
+            if not kept or kept[-1][1] < cut:
+                del self._attest[agent]
 
     def attestation_known(self, agent: str) -> bool:
         """Whether an attestation of the agent was seen in this process at all, fresh or not
         (#429 point 3: tells `record expired` from `no record` in the event's owner label)."""
-        return self._attest.get(agent) is not None
+        return bool(self._attest.get(agent))
 
     def home_of(self, agent: str) -> str | None:
         """The home the agent's attestation states (RT-6.41, #255): a channel token, '' when the
@@ -3036,9 +3075,7 @@ class NatsBus:
         for agent, (_, t, _b) in list(self._bot_records.items()):
             if t < cut:
                 del self._bot_records[agent]
-        for agent, (_, t, _a) in list(self._attest.items()):
-            if t < cut:
-                del self._attest[agent]
+        self._prune_attestations(cut)
         for account, (_, t, _r) in list(self._accounts.items()):
             if t < cut:
                 del self._accounts[account]
@@ -3461,9 +3498,7 @@ class NatsBus:
                     self._bot_records[t[2]] = (ack.stream_seq, ack.time, brec)
             elif len(t) == 4 and t[0] == p and t[1] == "attest" and t[3] == "v1" and self.agent_ok(t[2]):
                 att = decode_attestation(msg.data, t[2])
-                seq0, at0, _old = self._attest.get(t[2], (0, 0.0, att))
-                if (ack.time, ack.stream_seq) > (at0, seq0):
-                    self._attest[t[2]] = (ack.stream_seq, ack.time, att)
+                self._keep_attestation(t[2], ack.stream_seq, ack.time, att)
                 self._records_on = True
             else:
                 log.warning("nats bus: dropped a presence message with an unexpected subject")

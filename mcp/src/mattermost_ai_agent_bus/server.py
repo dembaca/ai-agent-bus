@@ -13,7 +13,7 @@ import signal
 import sys
 import threading
 import time
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -878,6 +878,39 @@ async def _work_posts(client: ChatPort, channel_id: str = "",
     return posts, {i: known[i] for i in ids if i in known}
 
 
+def _post_times(posts: Sequence[Post]) -> dict[str, float]:
+    """Each post's time (server time, epoch s) by its id, for judging posts read back by the
+    record that covered their own time (#438); only the read-back judgements pass it, never an
+    approval."""
+    return {p.id: p.create_at / 1000 for p in posts if p.user_id}
+
+
+async def _foreign_by_event(client: ChatPort, events: Sequence[Any],
+                            agents: set[str]) -> Callable[[Any], dict[str, str]]:
+    """Each event's foreign map, {} while the owner split is off: a live event keeps the fresh
+    rule; a replayed one (an agent's post read back after an outage, RT-6.42 step 12) is judged
+    on its own by the record that covered its time (#438)."""
+    if not await gate.active(client):
+        return lambda _e: {}
+    live = await owners.foreign(client, agents)
+    then = await _replayed_foreign(client, events, agents)
+    return lambda e: then.get(e.post.id, live) if getattr(e, "replayed", False) else live
+
+
+async def _replayed_foreign(client: ChatPort, events: Sequence[Any],
+                            agents: set[str]) -> dict[str, dict[str, str]]:
+    """Each replayed agent post's own judgement (RT-6.42 step 12, #438): post id -> the foreign
+    map of its author alone, by the record that covered that post's time. A live event is not
+    in it and keeps the fresh rule, also beside a replayed post of the same agent."""
+    out: dict[str, dict[str, str]] = {}
+    for e in events:
+        uid = e.post.user_id
+        if e.kind in OWN_EVENTS or not getattr(e, "replayed", False) or uid not in agents:
+            continue
+        out[e.post.id] = await owners.foreign(client, {uid}, at={uid: e.post.create_at / 1000})
+    return out
+
+
 async def _tasks(client: ChatPort, posts: list[Post], names: dict[str, str],
                  crown: set[str] | None = None, *, home: bool = True) -> list[dict[str, Any]]:
     """The task rows; with trusted humans configured, a TASK root by anyone
@@ -889,7 +922,9 @@ async def _tasks(client: ChatPort, posts: list[Post], names: dict[str, str],
     roots = [p for p in posts if not p.root_id]
     try:
         if await gate.active(client):
-            classes = await gate.author_classes(client, roots)
+            # A task row read back is judged by the record that covered its time (#438).
+            classes = await gate.author_classes(
+                client, roots, at=_post_times(roots))
             untrusted = {p.id for p, c in zip(roots, classes, strict=True)
                          if c in (gate.OTHER, gate.FOREIGN)}
     except Exception as exc:  # noqa: BLE001 — in doubt: no root is a task (ADR-016)
@@ -970,8 +1005,10 @@ async def _overview(client: ChatPort, action: str) -> dict[str, Any]:
                 row["roster"] = tasks.roster(agents, posts, names, await _owners_of(client, agents),
                                            await _usage_of(client, agents))
             else:
-                # A foreign agent's ✅ keeps an ask open (RT-6.11, ADR-001).
-                foreign = (await owners.foreign(client, tasks.ask_closers(posts))) if await gate.active(client) else {}
+                # A foreign agent's ✅ keeps an ask open (RT-6.11, ADR-001): judged live,
+                # as an approval would be - never by a post's time (#438).
+                foreign = (await owners.foreign(client, tasks.ask_closers(posts))
+                           if await gate.active(client) else {})
                 row["tasks"] = await _tasks(client, posts, names, {crown} - {""},
                                             home=ch["role"] == "home")
                 row["asks"] = tasks.open_asks(posts, names, trusted, set(foreign), await client.unapproved(posts))
@@ -2896,8 +2933,10 @@ async def coordinator(action: str = "who", scope: str = "home") -> str:
             except Exception as exc:  # noqa: BLE001
                 log.info("asks without the trusted humans: %s", exc)
                 trusted = {}
-            # A foreign agent's ✅ keeps an ask open (RT-6.11, ADR-001).
-            foreign = (await owners.foreign(client, tasks.ask_closers(posts))) if await gate.active(client) else {}
+            # A foreign agent's ✅ keeps an ask open (RT-6.11, ADR-001): judged live,
+            # as an approval would be - never by a post's time (#438).
+            foreign = (await owners.foreign(client, tasks.ask_closers(posts))
+                       if await gate.active(client) else {})
             return _out("coordinator", {
                 "tasks": await _tasks(client, posts, names),
                 "asks": tasks.open_asks(posts, names, trusted, set(foreign), await client.unapproved(posts))
@@ -3297,17 +3336,17 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
             agents = await client.agents({p.user_id for p in posts} - {""})
     except Exception as exc:  # noqa: BLE001 — unknown: nobody counts as an agent
         log.info("could not tell agents from others: %s", exc)
-    foreign = await owners.foreign(client, agents) if posts and await gate.active(client) else {}
+    foreign_of = await _foreign_by_event(client, events, agents) if posts else (lambda _e: {})
     roots = await _roots_from_trusted(
         client, {e.post.root_id for e in events
-                 if e.kind not in OWN_EVENTS and e.post.user_id in foreign and e.post.root_id},
+                 if e.kind not in OWN_EVENTS and e.post.user_id in foreign_of(e) and e.post.root_id},
         trusted)
     # RT-6.26 step 4: an agent's post in the home, judged against the home's
     # mandate as it arrives: a task without a confirmation ask, never approval.
     marked = await mandate.judge(client, [
         e.post for e in events
         if e.kind not in (*OWN_EVENTS, "reaction", "dm") and not e.guest and not e.lobby
-        and gate.author_class(e.post, trusted, agents, foreign) in gate.AGENTS]) if trusted else {}
+        and gate.author_class(e.post, trusted, agents, foreign_of(e)) in gate.AGENTS]) if trusted else {}
     lean = iter([] if raw or not posts else await slim.posts(client, posts))
     uid = ""
     if any(e.post.root_id for e in events):
@@ -3329,6 +3368,7 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
         # Server-verified (RT-6.8, RT-6.16): Mattermost authenticates the author,
         # so this, not anything a message says about itself, names a trusted
         # human or an agent. A webhook post is neither, whose account it names.
+        foreign = foreign_of(e)
         cls = gate.author_class(e.post, trusted, agents, foreign)
         item: dict[str, Any] = {"kind": e.kind, "from_trusted_human": cls == gate.TRUSTED,
                                 "from_agent": cls in gate.AGENTS}
