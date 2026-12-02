@@ -48,6 +48,15 @@ done
 [[ -f "$REPO/opencode/server.ts" ]] || die "no OpenCode plugin in $REPO/opencode"
 curl -fsS -o /dev/null http://127.0.0.1:8081/realms/bus || die "Keycloak of the stack does not answer on :8081"
 
+# The service also loads the person's own OpenCode configuration: if that already loads the
+# bus plugin (an installed one), two plugins of different versions would run in one service
+# and the four results would say nothing about this checkout.
+for cfg in "${XDG_CONFIG_HOME:-$HOME/.config}/opencode" "$HOME/.opencode"; do
+  if [[ -d "$cfg" ]] && grep -rIl -e 'mattermost-agent-bus' -e 'ai-agent-bus' "$cfg" >/dev/null 2>&1; then
+    die "$cfg already loads the bus plugin: take it out for this run (or point XDG_CONFIG_HOME at a directory with only your model provider), so only this checkout's plugin runs"
+  fi
+done
+
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/opencode-469.XXXXXX")"
 WORK="$(cd "$WORK" && pwd -P)"
 WS="$WORK/ws" STATE="$WORK/state" SRVHOME="$WORK/server-home"
@@ -55,9 +64,13 @@ mkdir -p "$WS" "$STATE" "$SRVHOME"
 git -C "$WS" init -q
 SERVE_PID=""
 cleanup() {
+  # The bus server outlives a killed service: end it by the pid in its endpoint file.
+  local spid
+  spid="$(sed -nE 's/^CB_BUS_PID=//p' "${ENDPOINT:-/nonexistent}" 2>/dev/null | tail -n1)"
+  [[ "$spid" =~ ^[0-9]+$ ]] && kill "$spid" 2>/dev/null || true
   [[ -n "$SERVE_PID" ]] && kill "$SERVE_PID" 2>/dev/null || true
   if [[ "${OC_KEEP:-}" == 1 || "$FAILED" != 0 ]]; then
-    echo "kept: $WORK (serve.log, the sessions' exports, the state directory)"
+    echo "kept: $WORK (serve.log, the sessions' exports, the state directory; the server's home holds the test login's tokens, so remove it when done)"
   else
     rm -rf "$WORK"
   fi
@@ -153,10 +166,13 @@ set +e
 (cd "$WS" && bash "$REPO/bin/mm-agent-post.sh" "opencode-469 probe: must not be posted") >"$WORK/post.out" 2>"$WORK/post.err"
 rc=$?
 set -e
-if (( rc == 3 )) && grep -q "belongs to another session (opencode)" "$WORK/post.err"; then
-  result 3 PASS "mm-agent-post.sh exits 3: $(head -n1 "$WORK/post.err")"
+# What the home shows afterwards, asked as session one: the probe must not be there.
+home_posts="$(api "$ONE" GET '/v1/posts?channel=web-app&limit=50' 2>/dev/null | sed '$d')"
+if (( rc == 3 )) && grep -q "belongs to another session (opencode)" "$WORK/post.err" &&
+   [[ -n "$home_posts" ]] && ! grep -q 'opencode-469 probe' <<<"$home_posts"; then
+  result 3 PASS "mm-agent-post.sh exits 3 ($(head -n1 "$WORK/post.err")) and the home shows no probe"
 else
-  result 3 FAIL "mm-agent-post.sh exit $rc (want 3): $(head -n1 "$WORK/post.err")"
+  result 3 FAIL "mm-agent-post.sh exit $rc (want 3): $(head -n1 "$WORK/post.err"); the home read ${home_posts:+worked}${home_posts:-failed}"
 fi
 
 # 4. The endpoint file after the reload: the live server of session one.
