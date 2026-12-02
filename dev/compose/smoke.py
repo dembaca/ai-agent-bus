@@ -26,6 +26,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -658,7 +659,37 @@ ROWS: dict[str, Callable[[], Awaitable[None]]] = {
     "1": row1, "2": row2, "3": row3, "4": row4, "5": row5, "6": row6, "7": row7, "8": row8, "9": row9}
 
 
+# The bridge waits up to 35 s after each start for the consumers of its earlier start to go
+# (plan B, attestations, memberships, accounts), and carries no person's post onto NATS before:
+# a row that starts sooner loses its first mention.
+BRIDGE_SETTLE_SEC = 45
+
+
+def bridge_age() -> float | None:
+    """Seconds since the bridge container started, None when it is not found."""
+    ids = subprocess.run(["docker", "compose", "ps", "-q", "bridge"], cwd=HERE, capture_output=True,
+                         text=True, check=False).stdout.split()
+    if not ids:
+        return None
+    started = subprocess.run(["docker", "inspect", "-f", "{{.State.StartedAt}}", ids[0]],
+                             capture_output=True, text=True, check=False).stdout.strip()
+    try:
+        then = datetime.fromisoformat(re.sub(r"(\.\d{6})\d*Z$", r"\1+00:00", started))
+    except ValueError:
+        return None
+    return (datetime.now(timezone.utc) - then).total_seconds()
+
+
+async def settle_bridge() -> None:
+    age = bridge_age()
+    if age is not None and age < BRIDGE_SETTLE_SEC:
+        say(f"the bridge started {age:.0f} s ago and takes people's posts onto NATS after about 35 s: "
+            f"waiting {BRIDGE_SETTLE_SEC - age:.0f} s")
+        await asyncio.sleep(BRIDGE_SETTLE_SEC - age)
+
+
 async def main(which: list[str]) -> int:
+    await settle_bridge()
     if not SERVER.exists():
         say(f"no MCP server at {SERVER}: run `uv sync --locked --directory mcp` first")
         return 2

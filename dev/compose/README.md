@@ -98,9 +98,10 @@ settings or state), its device login answered as alice, every channel in
 Run on 2026-12-02, against `release/0.108.0` with #476 and the plan B switches 1 to 13 and 15
 on in the four channels: 64 checks passed in the full run, none failed, 5 not run (row 6, the
 negative checks of open item 1, and the history-read checks of row 7 in three channels). Row 4's
-mention before the first wait failed once in an earlier full run of an earlier build of the branch
-and passed in two reruns alone and in the later full runs: a timing flake right after the seed,
-not a regression.
+mention before the first wait used to fail when the rows started within a minute of the bridge's
+start: the bridge waits up to 35 s for the consumers of its earlier start to go before it carries
+a person's post onto NATS. `smoke.py` now waits for that (45 s after the bridge container started)
+before the first row.
 
 ### Rows that cannot pass locally
 

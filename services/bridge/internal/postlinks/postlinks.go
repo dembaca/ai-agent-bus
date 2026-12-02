@@ -129,7 +129,8 @@ func (i info) text(dest string) string {
 
 type entry struct {
 	info  info
-	ok    bool // false: an id that is no post to link
+	ok    bool   // false: an id that is no post to link
+	copy  string // for a NATS id: the Mattermost post that is its copy
 	until time.Time
 }
 
@@ -162,8 +163,8 @@ func (l *Linker) prose(ctx context.Context, dest, s string, q *quota) string {
 	var b strings.Builder
 	last := 0
 	for _, loc := range idPattern.FindAllStringIndex(s, -1) {
-		if q.links == 0 || q.lookups == 0 || ctx.Err() != nil {
-			break
+		if q.links == 0 || ctx.Err() != nil {
+			break // an id already cached still links after the lookups are spent
 		}
 		if !standalone(s, loc[0], loc[1]) || within(skip, loc[0]) {
 			continue
@@ -208,6 +209,9 @@ func (l *Linker) link(ctx context.Context, dest, tok string, q *quota) (string, 
 
 // copyOf is the Mattermost copy of a NATS id of the bridge's map.
 func (l *Linker) copyOf(ctx context.Context, nats string, q *quota) (string, bool) {
+	if e, hit := l.cached(nats); hit {
+		return e.copy, e.copy != ""
+	}
 	parts := strings.Split(nats, ":")
 	if len(parts) != 3 || l.Copies == nil || q.lookups == 0 {
 		return "", false
@@ -221,6 +225,9 @@ func (l *Linker) copyOf(ctx context.Context, nats string, q *quota) (string, boo
 	if err != nil {
 		l.note("the copy of a NATS id was not read", nats, err)
 		return "", false
+	}
+	if ok {
+		l.keep(nats, entry{copy: id}, hitTTL) // a copy never changes; a missing one may still come
 	}
 	return id, ok
 }
@@ -375,23 +382,60 @@ func letters(rs []rune) int {
 }
 
 // standalone says whether the id at s[i:j] is a word of its own: not part of a
-// longer word, a path, a query or an address, not an image (`!<id>`), not
-// followed by another `:<digit>` of a longer NATS id, and neither the text nor
-// the target of a markdown link (`[<id>](…)`, `](<id>)`).
+// longer word, a path, a query, an address, an e-mail address or a piece of
+// HTML, not an image (`!<id>`), not followed by another `:<digit>` of a longer
+// NATS id, and neither inside the brackets of a link (`[… <id> …](…)`, `[…][ref]`)
+// nor the target of one (`](<id>)`).
 func standalone(s string, i, j int) bool {
-	if i > 0 && (strings.ContainsRune("_-/=?#&@~%+[!", rune(s[i-1])) || isAlnum(s[i-1])) {
+	return startsWord(s, i) && endsWord(s, j) && !inBrackets(s, i, j)
+}
+
+func startsWord(s string, i int) bool {
+	if i == 0 {
+		return true
+	}
+	if strings.ContainsRune("_-/=?#&@~%+[!<>", rune(s[i-1])) || isAlnum(s[i-1]) || strings.HasSuffix(s[:i], "mailto:") {
 		return false
 	}
-	if i >= 2 && s[i-2:i] == "](" {
+	// after a dot that ends a word (`example.<id>`, a bare domain), not after one that ends a sentence
+	if s[i-1] == '.' && i >= 2 && s[i-2] != ' ' && s[i-2] != '\n' {
 		return false
 	}
+	return !(i >= 2 && s[i-2:i] == "](")
+}
+
+func endsWord(s string, j int) bool {
 	if j >= len(s) {
 		return true
 	}
-	if isAlnum(s[j]) || s[j] == '_' || s[j] == '-' || s[j] == '/' {
+	if isAlnum(s[j]) || strings.ContainsRune("_-/@>", rune(s[j])) {
 		return false
 	}
 	return !(s[j] == ':' && j+1 < len(s) && isAlnum(s[j+1]))
+}
+
+// inBrackets says whether the id lies inside a `[` … `]` of its paragraph: the
+// text of a link, nested or not, a reference-style link, or a link text over a
+// line break. A bare `[` with no `]` after the id does not count.
+func inBrackets(s string, i, j int) bool {
+	start := strings.LastIndex(s[:i], "\n\n") + 1
+	depth := 0
+	for _, c := range s[start:i] {
+		switch c {
+		case '[':
+			depth++
+		case ']':
+			depth = max(depth-1, 0)
+		}
+	}
+	if depth == 0 {
+		return false
+	}
+	end := strings.Index(s[j:], "\n\n")
+	if end < 0 {
+		end = len(s) - j
+	}
+	return strings.Contains(s[j:j+end], "]")
 }
 
 func isAlnum(c byte) bool {

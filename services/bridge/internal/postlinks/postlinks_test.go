@@ -50,10 +50,15 @@ func (f *fakeReader) total() int {
 	return n
 }
 
-type fakeCopies map[string]string // "home:seq" -> the Mattermost post
+// fakeCopies is the bridge's map: "home:seq" -> the Mattermost post, and how often it was asked.
+type fakeCopies struct {
+	copies map[string]string
+	calls  int
+}
 
-func (f fakeCopies) Copy(_ context.Context, h string, seq uint64) (string, bool, error) {
-	id, ok := f[h+":"+strconv.FormatUint(seq, 10)]
+func (f *fakeCopies) Copy(_ context.Context, h string, seq uint64) (string, bool, error) {
+	f.calls++
+	id, ok := f.copies[h+":"+strconv.FormatUint(seq, 10)]
 	return id, ok, nil
 }
 
@@ -67,7 +72,7 @@ func newLinker() (*Linker, *fakeReader) {
 		id26("empty"):   {ID: id26("empty"), ChannelID: "c2", Message: "👍", CreateAt: 1796200120000},
 	}}
 	return &Linker{Team: "agents", Reader: rd,
-		Copies: fakeCopies{"home:7": idA, "other:3": idB},
+		Copies: &fakeCopies{copies: map[string]string{"home:7": idA, "other:3": idB}},
 		Channels: func(context.Context) (map[string]string, error) {
 			return map[string]string{"c1": "web-app", "c2": "core-infra"}, nil
 		}}, rd
@@ -171,6 +176,15 @@ func TestCodeLinksAndWordsThatRunIntoAnIdStayAsWritten(t *testing.T) {
 		"![alt " + idA + "](https://example.com/i.png)",
 		"[a link](https://example.com \"title " + idA + "\")",
 		"[ref]: https://example.com/" + idA,
+		"<b>" + idA + "</b>",
+		"<span title=\"x\">" + idA,
+		idA + "@example.com",
+		"mailto:" + idA,
+		"user.name." + idA,
+		"example." + idA,
+		"[nested [brackets] " + idA + " here](https://example.com)",
+		"[text over\na line " + idA + " break](https://example.com)",
+		"[reference " + idA + " text][ref]\n\n[ref]: https://example.com",
 		"abc" + idA,
 		idA + "abc",
 		"x_" + idA,
@@ -249,6 +263,34 @@ func TestLookupsAreCachedAndCountedNotOnlyTheLinks(t *testing.T) {
 	var nilLinker *Linker
 	if got := nilLinker.Rewrite(context.Background(), home, idA); got != idA {
 		t.Fatal("a nil linker must leave the text")
+	}
+}
+
+func TestAnIdAlreadyCachedStillLinksAfterTheLookupsAreSpentAndACopyIsCached(t *testing.T) {
+	l, rd := newLinker()
+	_ = rewrite(l, idA+" n1:home:7") // both cached now
+	var misses []string
+	for i := 0; i < maxLookups+5; i++ {
+		misses = append(misses, fmt.Sprintf("%026d", i))
+	}
+	text := strings.Join(misses, " ") + " then " + idA + " and n1:home:7 and " + idB
+	got := rewrite(l, text)
+	if strings.Count(got, "(/agents/pl/"+idA+")") != 2 {
+		t.Fatalf("a cached id after ten misses must link, and so its copy: %q", got[len(got)-200:])
+	}
+	if strings.Contains(got, "(/agents/pl/"+idB+")") {
+		t.Fatal("an uncached id after the lookups were spent was read")
+	}
+	if rd.reads[idA] != 1 {
+		t.Fatalf("idA was read %d times", rd.reads[idA])
+	}
+	// a NATS id's copy is asked of the map once, then it is cached
+	l, _ = newLinker()
+	copies := l.Copies.(*fakeCopies)
+	_ = rewrite(l, "n1:home:7")
+	_ = rewrite(l, "n1:home:7 and n1:home:7")
+	if copies.calls != 1 {
+		t.Fatalf("the map was asked %d times for one copy", copies.calls)
 	}
 }
 

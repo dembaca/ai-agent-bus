@@ -340,7 +340,8 @@ func (m *Mirror) linkIDs(ctx context.Context, cid, text string) string {
 		return text
 	}
 	linked := m.PostLinks.Rewrite(ctx, cid, text)
-	if utf8.RuneCountInString(linked) > MaxPost {
+	// measured as it is posted: defusing a mention adds a character to each @
+	if utf8.RuneCountInString(DefuseMentions(linked)) > MaxPost {
 		return text
 	}
 	return linked

@@ -468,6 +468,19 @@ func TestPostIdsAreLinkedInTheBridgeBotsTextAndTheOwnBotsAlike(t *testing.T) {
 	}
 }
 
+func TestALinkThatWouldPassTheLimitOnlyAfterTheMentionsAreDefusedLeavesTheIdsAsText(t *testing.T) {
+	m, sink, _ := newMirror(t)
+	m.PostLinks = &fakePostLinks{}
+	// linked it is 5 runes under MaxPost; ten @ each take a zero-width space when the post is made
+	text := strings.Repeat("x", MaxPost-35) + strings.Repeat("@", 10) + " ID"
+	if err := m.Handle(context.Background(), channel, "agent-a", 4, message.Msg{Kind: message.Post, Text: text}); err != nil {
+		t.Fatal(err)
+	}
+	if got := sink.posts[0].text; strings.Contains(got, "/team/pl/") {
+		t.Fatalf("a link was cut or made past the limit: %q", got[len(got)-60:])
+	}
+}
+
 func TestALinkThatWouldMakeThePostTooLongLeavesTheIdsAsText(t *testing.T) {
 	m, sink, _ := newMirror(t)
 	m.PostLinks = &fakePostLinks{}
