@@ -157,11 +157,12 @@ class FakeNats:
         return att if att is not None and att.exp > self.server_now else None
 
     def attestation_covering(self, agent: str, at: float) -> Attestation | None:
-        """As NatsBus.attestation_covering (#438): the record that covered `at`, the tests'
-        writes times in `attestation_written` (agent -> list of (written, attestation))."""
+        """As NatsBus.attestation_covering (#438): the newest record written by `at` (60 s of
+        leeway), and only when it still reached `at`; never an older one behind it. The tests
+        write the times in `attestation_written` (agent -> list of (written, attestation))."""
         for written, att in reversed(self.attestation_written.get(agent, [])):
-            if written - 60 <= at <= att.exp + 60:
-                return att
+            if written - 60 <= at:
+                return att if at <= att.exp + 60 else None
         return None
 
     def attestation_known(self, agent: str) -> bool:

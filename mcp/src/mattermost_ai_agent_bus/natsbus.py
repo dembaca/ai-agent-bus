@@ -2806,8 +2806,8 @@ class NatsBus:
         return None
 
     def _keep_attestation(self, agent: str, seq: int, at: float, att: Attestation) -> None:
-        """Adds a newer attestation to the agent's short history (#438), bounded by count and age:
-        a post older than this is nobody's peer now."""
+        """Adds a newer attestation to the agent's short history (#438), bounded by count and age.
+        A post older than what is kept is judged by the live record, as a live post is."""
         kept = self._attest.setdefault(agent, deque())
         if kept and (at, seq) <= (kept[-1][1], kept[-1][0]):
             return
