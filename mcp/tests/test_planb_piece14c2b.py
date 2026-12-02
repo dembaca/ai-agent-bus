@@ -584,3 +584,17 @@ async def test_a_persons_reaction_before_the_first_wait_is_kept(bl: BotLess) -> 
     got = q.get_nowait()
     assert isinstance(got, ReactionEvent) and got.reaction.emoji_name == "+1" and q.empty()
     assert bl.calls == []
+
+
+async def test_an_id_in_no_record_is_never_asked_of_mattermost_without_a_bot(bl: BotLess) -> None:
+    """#479: the home's task window holds posts by bots of sessions from before the switch whose
+    records lapsed. Without a bot their ids are named by themselves and are no agents; nothing is
+    asked of Mattermost, which cannot be read (it raised "bot token required", hidden)."""
+    old_bot = "b" * 26
+    for name, default in (("account_person", None), ("bot_records", {})):
+        if not hasattr(bl.world.fake, name):
+            setattr(bl.world.fake, name, lambda *_a, _d=default: _d)
+    assert await bl.port.usernames({old_bot}) == {old_bot: old_bot}
+    assert await bl.port.username(old_bot) == old_bot
+    assert await bl.port.agents({old_bot}) == set()
+    assert bl.calls == []
