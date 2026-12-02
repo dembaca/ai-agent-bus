@@ -672,6 +672,21 @@ RELAY_TEXT_MAX = 16383  # Mattermost's post limit; the bridge cuts at 48 KiB and
 RELAY_DESCRIPTION_MAX = 1024  # the bot description as the registrar bound it (ADR-003)
 
 
+def _relay_owner_anchor(obj: dict[str, Any]) -> tuple[str, str]:
+    """A relayed DM's `owner` and `owner_anchor`: the owner the bridge checked, a
+    username or '' beside its anchor, from the login service's account record (#472),
+    '' for none; anything else raises MessageError, and an anchor without an owner
+    does too (its checked owner is the only thing an anchor may name)."""
+    owner, anchor = obj.get("owner", ""), obj.get("owner_anchor", "")
+    if not isinstance(owner, str) or (owner and not USERNAME_RE.fullmatch(owner.lower())):
+        raise MessageError("owner is not a username")
+    if not isinstance(anchor, str) or (anchor and not OWNER_RE.fullmatch(anchor)):
+        raise MessageError("owner_anchor is not an anchor")
+    if anchor and not owner:
+        raise MessageError("owner_anchor without an owner")
+    return owner.lower(), anchor
+
+
 def decode_relay(data: bytes, bot: str, where: str, stream_seq: int, time: float) -> RelayEvent:
     """The bridge's relayed DM (RT-6.47 step 4), strict: `v` 1, `mm` a Mattermost post id, `text`
     a string within Mattermost's limit (the bridge cuts longer text and says `cut`), `files` a
@@ -688,7 +703,7 @@ def decode_relay(data: bytes, bot: str, where: str, stream_seq: int, time: float
     mm, text = obj.get("mm"), obj.get("text", "")
     files, at = obj.get("files", 0), obj.get("at", 0)
     name, description = obj.get("from", ""), obj.get("description", "")
-    owner, anchor = obj.get("owner", ""), obj.get("owner_anchor", "")
+    owner, anchor = _relay_owner_anchor(obj)
     if not (isinstance(mm, str) and BOT_RE.fullmatch(mm)):
         raise MessageError("mm is not a Mattermost post id")
     if not isinstance(text, str) or len(text) > RELAY_TEXT_MAX or not _wellformed(text):
@@ -701,16 +716,8 @@ def decode_relay(data: bytes, bot: str, where: str, stream_seq: int, time: float
         raise MessageError("from is not a username")
     if not isinstance(description, str) or len(description) > RELAY_DESCRIPTION_MAX:
         raise MessageError("description is too long")
-    if not isinstance(owner, str) or (owner and not USERNAME_RE.fullmatch(owner.lower())):
-        raise MessageError("owner is not a username")
-    if not isinstance(anchor, str) or (anchor and not OWNER_RE.fullmatch(anchor)):
-        # the anchor of the checked owner's account record, as the bridge states it
-        # beside the owner (#472); '' when none binds, so the bot stays foreign
-        raise MessageError("owner_anchor is not an anchor")
-    if anchor and not owner:
-        raise MessageError("owner_anchor without an owner")
     return RelayEvent(where, bot, name, description, mm, text, files, at,
-                      obj.get("cut") is True, stream_seq, time, owner.lower(), anchor)
+                      obj.get("cut") is True, stream_seq, time, owner, anchor)
 
 
 def link_tag(name: str) -> str:

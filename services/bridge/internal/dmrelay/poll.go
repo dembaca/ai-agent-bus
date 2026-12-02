@@ -147,22 +147,7 @@ func (h *Handler) pollOne(ctx context.Context, k rkey, r *relay) error {
 	}
 	subject := h.BusPrefix + ".relay.dm." + k.agent + "." + other
 	desc := bounded(u.Description, MaxDescription)
-	var native Native
-	owner, anchor := "", ""
-	if h.Owners != nil {
-		var ok bool
-		native, ok = h.Owners.NativeOwner(ctx, other)
-		owner = CheckedOwner(u.Description, native.Username, ok)
-		if owner != "" && h.Anchors != nil {
-			// #472, #486 review: only from records the consumer has caught up with —
-			// the carried posts wait for it — so a record gone stale in a re-read
-			// after a NATS gap states no anchor; '' without a fresh binding keeps
-			// the MCP server's bot foreign in doubt.
-			if h.Anchors.CaughtUp() {
-				anchor = h.Anchors.Bound(native.UserID, native.AuthService, native.AuthData)
-			}
-		}
-	}
+	owner, anchor := h.checkedOwner(ctx, u)
 	newest := since
 	for _, post := range todo {
 		data, err := encode(post, name, desc, owner, anchor)
@@ -211,6 +196,25 @@ func encode(post mm.Post, name, desc, owner, anchor string) ([]byte, error) {
 		runes := []rune(rep.Text)
 		rep.Text, rep.Cut = string(runes[:len(runes)*3/4]), true
 	}
+}
+
+// checkedOwner is the recipient bot's owner as checked against the one
+// Mattermost keeps (CheckedOwner), and beside it the anchor of the login
+// service's account record that binds that owner's account (#472, #486
+// review): only from records the consumer has caught up with — the carried
+// posts wait for it — so a record gone stale in a re-read after a NATS gap
+// states no anchor. ” for either, in doubt, so the MCP server keeps the
+// bot foreign.
+func (h *Handler) checkedOwner(ctx context.Context, u mm.User) (owner, anchor string) {
+	if h.Owners == nil {
+		return "", ""
+	}
+	native, ok := h.Owners.NativeOwner(ctx, u.ID)
+	owner = CheckedOwner(u.Description, native.Username, ok)
+	if owner == "" || h.Anchors == nil || !h.Anchors.CaughtUp() {
+		return owner, ""
+	}
+	return owner, h.Anchors.Bound(native.UserID, native.AuthService, native.AuthData)
 }
 
 // carries says whether a post of the channel is the recipient bot's own new,
