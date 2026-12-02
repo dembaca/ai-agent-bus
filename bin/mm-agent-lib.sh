@@ -564,8 +564,13 @@ mm_load_session_file() {
 # A workspace named by a variable is taken exactly. The walk can still reach an
 # outer workspace's server from a directory that is in no repository of its
 # own below it (RT-6.17 step 2). The file is the hook API's endpoint file.
+# A workspace's file is this shell's only when the session it serves (CB_TIE,
+# #469) is the workspace or this shell's own OpenCode or pi session
+# (mm_bus_tie_ok): another session in the same checkout is refused, never
+# spoken for. --any-tie skips that check, for mm_bus_explain's reason only.
 mm_bus_file() {
-  local prefix=endpoint dir state key f sid v
+  local prefix=endpoint dir state key f sid v any=""
+  [[ "${1:-}" == --any-tie ]] && any=1
   state="${XDG_STATE_HOME:-$HOME/.local/state}/mm-agent-bus"
   sid="${CLAUDE_CODE_SESSION_ID:-}"
   sid="${sid//[[:space:]]/}"
@@ -582,6 +587,7 @@ mm_bus_file() {
     key="$(printf '%s' "$dir" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
     f="${state}/${prefix}-${key}.env"
     [[ -n "$key" && -f "$f" ]] || return 1
+    [[ -n "$any" ]] || mm_bus_tie_ok "$f" || return 1
     printf '%s' "$f"
     return 0
   done
@@ -590,12 +596,43 @@ mm_bus_file() {
     key="$(printf '%s' "$dir" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
     f="${state}/${prefix}-${key}.env"
     if [[ -n "$key" && -f "$f" ]]; then
+      [[ -n "$any" ]] || mm_bus_tie_ok "$f" || return 1
       printf '%s' "$f"
       return 0
     fi
     [[ "$dir" == "/" || -e "$dir/.git" ]] && return 1
     dir="$(dirname "$dir")"
   done
+}
+
+# This shell's harness session as the server writes it (CB_TIE,
+# session_file.session_tie and tie): `opencode:` or `pi:` and the first 16 hex
+# of sha1 of OPENCODE_SESSION_ID or PI_SESSION_ID, the first one set; empty
+# without one. CLAUDE_CODE_SESSION_ID needs none: it keys its own file.
+mm_shell_tie() {
+  local pair var v
+  for pair in opencode:OPENCODE_SESSION_ID pi:PI_SESSION_ID; do
+    var="${pair#*:}"
+    v="${!var:-}"
+    v="${v//[[:space:]]/}"
+    [[ -n "$v" ]] || continue
+    printf '%s:%s' "${pair%%:*}" "$(printf '%s' "$v" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
+    return 0
+  done
+}
+
+# Whether the workspace-keyed endpoint file $1 is this shell's (#469, RT-6.17
+# step 2): its server serves the workspace (`workspace:`), or names no session
+# (a server before 0.108.0), or the session it serves is this shell's own. A
+# server of a harness session (`claude:`, `opencode:`, `pi:`) another shell in
+# the same checkout found refuses it: that shell would speak as another agent.
+mm_bus_tie_ok() {
+  local tie
+  tie="$(mm_kv "$1" CB_TIE)"
+  case "$tie" in
+    "" | workspace:*) return 0 ;;
+  esac
+  [[ "$tie" == "$(mm_shell_tie)" ]]
 }
 
 # For hooks: read the hook's JSON input once into CB_HOOK_INPUT and take the
@@ -626,8 +663,8 @@ mm_read_hook_input() {
 # seconds, default 3), and none runs past CB_BUS_DEADLINE (epoch seconds)
 # when a hook set one for its whole run.
 mm_bus() {
-  local method="$1" path="$2" payload="${3:-}" ep="${CB_BUS_ENDPOINT:-}" key="${CB_BUS_KEY:-}" f k v resp oep="" okey=""
-  CB_BUS_STATUS="" CB_BUS_BODY="" CB_BUS_FROM=env
+  local method="$1" path="$2" payload="${3:-}" ep="${CB_BUS_ENDPOINT:-}" key="${CB_BUS_KEY:-}" f k v resp oep="" okey="" sid
+  CB_BUS_STATUS="" CB_BUS_BODY="" CB_BUS_FROM=env mm_bus_session_refused=""
   if [[ -z "$ep" || -z "$key" ]]; then
     CB_BUS_FROM=""
     f="$(mm_bus_file)" || return 1
@@ -650,6 +687,11 @@ mm_bus() {
     (( left < max )) && max="$left"
   fi
   local args=(-sS --max-time "$max" -w $'\n%{http_code}' -X "$method")
+  # The OpenCode session this shell is of, when it has one: a server that serves an
+  # OpenCode session refuses a call that names none or another (#469, RT-6.18 step 6).
+  sid="${OPENCODE_SESSION_ID:-}"
+  sid="${sid//[[:space:]]/}"
+  [[ "$sid" =~ ^[A-Za-z0-9_.-]{1,128}$ ]] && args+=(-H "X-Bus-Client-Session: $sid")
   if [[ -n "${CB_BUS_UPLOAD:-}" ]]; then
     # A file's bytes as the body (POST /v1/files, RT-6.33): curl reads it here,
     # in the sandbox, with the agent's own rights; the server opens no path.
@@ -660,6 +702,12 @@ mm_bus() {
   resp="$(mm_curl_auth "$key" "${args[@]}" "${ep%/}${path}" 2>/dev/null)" || return 1
   CB_BUS_STATUS="${resp##*$'\n'}"
   CB_BUS_BODY="${resp%$'\n'*}"
+  # Refused as another session's caller (#469): no server of this session answered,
+  # which every script reports as such (exit 3), not as a refused request.
+  if [[ "$CB_BUS_STATUS" == 403 && "$(jq -r '.client_session // empty | strings' <<<"$CB_BUS_BODY" 2>/dev/null)" == refused ]]; then
+    mm_bus_session_refused=1 CB_BUS_STATUS=""
+    return 1
+  fi
   [[ "$CB_BUS_STATUS" == 200 ]]
 }
 
@@ -667,7 +715,13 @@ mm_bus() {
 # scripts an agent runs by hand have no other way onto the bus: no token.
 mm_bus_explain() {
   local how="start the MCP server of this session: Claude Code, Cursor and OpenCode start it from their MCP config (adapters/, arc42 §7.2); the shell finds it by the session id, CLAUDE_PROJECT_DIR / CURSOR_PROJECT_DIR / CB_WORKSPACE, else from the workspace directory (RT-6.17)"
-  if [[ -z "${CB_BUS_FROM:-}" ]]; then
+  local other
+  if [[ -n "${mm_bus_session_refused:-}" ]]; then
+    echo "mm-bus: this MCP server serves an OpenCode session this shell does not name (OPENCODE_SESSION_ID unset here, or another); use the bus tools of your session (RT-6.17)" >&2
+  elif [[ -z "${CB_BUS_FROM:-}" ]] && other="$(mm_bus_file --any-tie 2>/dev/null)"; then
+    # #469: the workspace's server serves another session (mm_bus_tie_ok).
+    echo "mm-bus: this workspace's MCP server belongs to another session ($(mm_kv "$other" CB_TIE | cut -d: -f1)); use the bus tools of your session (RT-6.17)" >&2
+  elif [[ -z "${CB_BUS_FROM:-}" ]]; then
     echo "mm-bus: no MCP server of this session found — ${how}" >&2
   elif [[ -z "${CB_BUS_STATUS:-}" || "${CB_BUS_STATUS}" == 000 ]]; then
     echo "mm-bus: the MCP server of this session does not answer (${CB_BUS_FROM}) — ${how}" >&2
