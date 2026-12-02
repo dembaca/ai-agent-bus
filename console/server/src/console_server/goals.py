@@ -197,52 +197,61 @@ def decode_record(data: bytes) -> dict[str, Any]:
     goals = rec["goals"]
     if not isinstance(goals, list) or not 1 <= len(goals) <= GOALS_MAX:
         raise Refused(f"the record carries 1 to {GOALS_MAX} goals")
-    out, ids = [], set()
+    out: list[dict[str, Any]] = []
+    ids: set[str] = set()
     for i, g in enumerate(goals, 1):
-        where = f"goal {i}"
-        g = _keys(g, _GOAL_KEYS, {"id", "title", "state"}, where)
-        if not isinstance(g["id"], str) or not _ID_RE.fullmatch(g["id"]) or g["id"] in ids:
-            raise Refused(f"{where}: no id, or one given twice")
-        ids.add(g["id"])
-        repo = _str(g, "repo", where)
-        if repo and (len(repo) > REPO_MAX or not _REPO_RE.fullmatch(repo)):
-            raise Refused(f"{where}: the repo is no owner/name")
-        if g["state"] not in GOAL_STATES:
-            raise Refused(f"{where}: an unknown state")
-        start = _str(g, "start", where)
-        est = None
-        if g.get("estimate") is not None:
-            e = _keys(g["estimate"], _ESTIMATE_KEYS, {"percent"}, f"{where}'s estimate")
-            end, e_by, e_at = (_str(e, k, f"{where}'s estimate") for k in ("end", "by", "at"))
-            est = {"percent": _int(e["percent"], 0, 100, "the percent"),
-                   "end": _day(end, "the end") if end else None,
-                   # unset, the record's by and at are the estimate's (RT-6.43 step 13)
-                   "by": _who(e_by, "the estimate's by") if e_by else by,
-                   "at": _time(e_at, "the estimate's at") if e_at else at}
-        out_steps = []
-        for s in _list(g, "steps", STEPS_MAX, where):
-            s = _keys(s, _STEP_KEYS, {"name", "state"}, f"{where}'s step")
-            if s["state"] not in STEP_STATES:
-                raise Refused(f"{where}: a step's state is unknown")
-            weight = _int(s["weight"], 0, WEIGHT_MAX, "a weight") if "weight" in s else 0
-            who = _who(_str(s, "who", f"{where}'s step"), "who")
-            out_steps.append({
-                "name": _text(s["name"], "a step's name"),
-                "state": s["state"],
-                "weight": weight or 1,
-                "who": who or None,
-                "links": [_link(k) for k in _list(s, "links", LINKS_MAX, f"{where}'s step")],
-            })
-        out.append({
-            "id": g["id"],
-            "title": _text(g["title"], f"{where}'s title"),
-            "repo": repo or None,
-            "state": g["state"],
-            "start": _day(start, f"{where}'s start") if start else None,
-            "estimate": est,
-            "steps": out_steps,
-        })
+        out.append(_decode_goal(g, f"goal {i}", ids, by, at))
     return {"home": home, "by": by, "at": at, "goals": out}
+
+
+def _decode_goal(g: Any, where: str, ids: set[str], by: str, at: float) -> dict[str, Any]:
+    """One goal of a record; `ids` holds the ids already seen, `by`/`at` the record's."""
+    g = _keys(g, _GOAL_KEYS, {"id", "title", "state"}, where)
+    if not isinstance(g["id"], str) or not _ID_RE.fullmatch(g["id"]) or g["id"] in ids:
+        raise Refused(f"{where}: no id, or one given twice")
+    ids.add(g["id"])
+    repo = _str(g, "repo", where)
+    if repo and (len(repo) > REPO_MAX or not _REPO_RE.fullmatch(repo)):
+        raise Refused(f"{where}: the repo is no owner/name")
+    if g["state"] not in GOAL_STATES:
+        raise Refused(f"{where}: an unknown state")
+    start = _str(g, "start", where)
+    est = _decode_estimate(g["estimate"], where, by, at) if g.get("estimate") is not None else None
+    steps = [_decode_step(s, where) for s in _list(g, "steps", STEPS_MAX, where)]
+    return {
+        "id": g["id"],
+        "title": _text(g["title"], f"{where}'s title"),
+        "repo": repo or None,
+        "state": g["state"],
+        "start": _day(start, f"{where}'s start") if start else None,
+        "estimate": est,
+        "steps": steps,
+    }
+
+
+def _decode_estimate(raw: Any, where: str, by: str, at: float) -> dict[str, Any]:
+    e = _keys(raw, _ESTIMATE_KEYS, {"percent"}, f"{where}'s estimate")
+    end, e_by, e_at = (_str(e, k, f"{where}'s estimate") for k in ("end", "by", "at"))
+    return {"percent": _int(e["percent"], 0, 100, "the percent"),
+            "end": _day(end, "the end") if end else None,
+            # unset, the record's by and at are the estimate's (RT-6.43 step 13)
+            "by": _who(e_by, "the estimate's by") if e_by else by,
+            "at": _time(e_at, "the estimate's at") if e_at else at}
+
+
+def _decode_step(raw: Any, where: str) -> dict[str, Any]:
+    s = _keys(raw, _STEP_KEYS, {"name", "state"}, f"{where}'s step")
+    if s["state"] not in STEP_STATES:
+        raise Refused(f"{where}: a step's state is unknown")
+    weight = _int(s["weight"], 0, WEIGHT_MAX, "a weight") if "weight" in s else 0
+    who = _who(_str(s, "who", f"{where}'s step"), "who")
+    return {
+        "name": _text(s["name"], "a step's name"),
+        "state": s["state"],
+        "weight": weight or 1,
+        "who": who or None,
+        "links": [_link(k) for k in _list(s, "links", LINKS_MAX, f"{where}'s step")],
+    }
 
 
 @dataclass
@@ -268,6 +277,18 @@ class _Home:
     points: deque[_Point] = field(default_factory=lambda: deque(maxlen=HISTORY_MAX))
 
 
+def _record_of(subject: str, data: bytes) -> dict[str, Any]:
+    """The record a delivery carries, refused unless its subject is `<goals>.<home>.v1` and the
+    record names that home."""
+    t = subject.split(".")
+    if len(t) != 3 or t[0] != GOALS_PREFIX or t[2] != "v1":
+        raise Refused("not a goal record's subject")
+    rec = decode_record(data)
+    if rec["home"] != t[1]:
+        raise Refused("the record names another home than its subject")
+    return rec
+
+
 class GoalBook:
     """One session's goal records by home: the newest in full (the home's state), every
     update reduced to a point of the trend, oldest first."""
@@ -285,25 +306,23 @@ class GoalBook:
         ack = parse_ack(reply, self.stream, consumer)
         if ack is None or ack.stream_seq in self._seqs:
             return False
-        t = subject.split(".")
         try:
-            if len(t) != 3 or t[0] != GOALS_PREFIX or t[2] != "v1":
-                raise Refused("not a goal record's subject")
-            rec = decode_record(data)
-            if rec["home"] != t[1]:
-                raise Refused("the record names another home than its subject")
+            rec = _record_of(subject, data)
         except Refused as exc:
             self.refused += 1
             if self.count is not None:
                 self.count()
             log.warning("console: a goal record dropped: %s", exc)
             return False
-        seq = ack.stream_seq
-        home = self._homes.get(t[1])
+        return self._keep(ack.stream_seq, rec)
+
+    def _keep(self, seq: int, rec: dict[str, Any]) -> bool:
+        """Takes one decoded record of delivery `seq` into its home's newest and trend."""
+        home = self._homes.get(rec["home"])
         if home is None:
             if len(self._homes) >= HOMES_MAX:
                 return False
-            home = self._homes[t[1]] = _Home((seq, rec))
+            home = self._homes[rec["home"]] = _Home((seq, rec))
         elif seq > home.newest[0]:
             home.newest = (seq, rec)
         points = home.points
@@ -441,29 +460,39 @@ def answer(book: GoalBook, *, visible: Collection[str],
         return [g for g in shown if homes is None or g["home"] in homes]
 
     counts = {s: sum(1 for g in within(s) if g["state"] not in FINISHED) for s in scope_homes}
+    groups, finished = _grouped(within(scope), by)
+    return {"by": by, "scope": scope, "counts": counts, "groups": groups, "finished": finished,
+            "reading": {"records": records, "refused": book.refused,
+                        "reason": _why_empty(reading, records, book.refused)}}
+
+
+def _grouped(goals: list[dict[str, Any]], by: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The unfinished goals in groups of `by`, the groups with a step that waits on the operator
+    first, then by name; and the finished ones, the newest write first."""
     keyed: dict[str, tuple[str, list[dict[str, Any]]]] = {}
     finished = []
-    for g in within(scope):
+    for g in goals:
         if g["state"] in FINISHED:
             finished.append(g)
             continue
         key, label = _key(g, by)
         keyed.setdefault(key, (label, []))[1].append(g)
     groups: list[dict[str, Any]] = []
-    for key, (label, goals) in keyed.items():
-        goals.sort(key=lambda g: (_STATE_ORDER.get(g["state"], 2), g["title"].lower()))
-        groups.append({"key": key, "label": label, "goals": goals})
-    # the groups with a step that waits on the operator first, then by name
+    for key, (label, members) in keyed.items():
+        members.sort(key=lambda g: (_STATE_ORDER.get(g["state"], 2), g["title"].lower()))
+        groups.append({"key": key, "label": label, "goals": members})
     groups.sort(key=lambda gr: (not any(g["waitsOnYou"] for g in gr["goals"]), gr["label"].lower()))
     finished.sort(key=lambda g: -g["writtenAt"])
-    reason = None
+    return groups, finished
+
+
+def _why_empty(reading: str, records: int, refused: int) -> str | None:
+    """Why the page may be empty: the reader is not reading, or no record of a home in view arrived."""
     if reading != "reading":
-        reason = f"the console is not reading the bus for this login ({reading})"
-    elif records == 0 and book.refused:
-        reason = (f"{book.refused} goal records arrived and all were refused: not within the"
-                  " rules of the record")
-    elif records == 0:
-        reason = ("no goal record of a home in view has arrived: the login service makes no"
-                  " goals consumer for a person yet, or no home in view keeps one")
-    return {"by": by, "scope": scope, "counts": counts, "groups": groups, "finished": finished,
-            "reading": {"records": records, "refused": book.refused, "reason": reason}}
+        return f"the console is not reading the bus for this login ({reading})"
+    if records == 0 and refused:
+        return f"{refused} goal records arrived and all were refused: not within the rules of the record"
+    if records == 0:
+        return ("no goal record of a home in view has arrived: the login service makes no"
+                " goals consumer for a person yet, or no home in view keeps one")
+    return None

@@ -112,14 +112,9 @@ function stamp(at: number): string {
   return new Date(at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
 }
 
-export function Progress({ api, prefs, onPrefs, onFail, initial = null }: {
-  api: ConsoleApi
-  prefs: Prefs
-  onPrefs: (patch: Partial<Prefs>) => void
-  onFail: (what: string, error: unknown) => void
-  /** The first answer, for a test's static render. */
-  initial?: GoalsAnswer | null
-}) {
+/** The goals answer, read again every 30 s, and the time of its reading. */
+function useGoals(api: ConsoleApi, prefs: Prefs, onFail: (what: string, error: unknown) => void,
+  initial: GoalsAnswer | null): { answer: GoalsAnswer | null; now: number } {
   const [answer, setAnswer] = useState<GoalsAnswer | null>(initial)
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -137,10 +132,20 @@ export function Progress({ api, prefs, onPrefs, onFail, initial = null }: {
     const timer = setInterval(load, 30_000)
     return () => { gone = true; clearInterval(timer) }
   }, [api, onFail, prefs.goalsBy, prefs.scope])
+  return { answer, now }
+}
 
+export function Progress({ api, prefs, onPrefs, onFail, initial = null }: {
+  api: ConsoleApi
+  prefs: Prefs
+  onPrefs: (patch: Partial<Prefs>) => void
+  onFail: (what: string, error: unknown) => void
+  /** The first answer, for a test's static render. */
+  initial?: GoalsAnswer | null
+}) {
+  const { answer, now } = useGoals(api, prefs, onFail, initial)
   const fold = (key: string, folded: boolean) => onPrefs({ goalsFolded: { ...prefs.goalsFolded, [key]: folded } })
   const shown = answer ? answer.groups.reduce((n, g) => n + g.goals.length, 0) : 0
-  const first = answer?.groups[0]?.goals[0]?.key
   return (
     <>
       <div className="page-head">
@@ -151,25 +156,7 @@ export function Progress({ api, prefs, onPrefs, onFail, initial = null }: {
             {answer ? ` · ${shown} ${shown === 1 ? "goal" : "goals"}` : ""}
           </span>
         </div>
-        <div className="progress-controls">
-          <div className="seg" role="group" aria-label="Group the goals by">
-            <span className="seg__label">Group by</span>
-            {(Object.keys(GOAL_BY_LABEL) as GoalBy[]).map((id) => (
-              <button key={id} type="button" aria-pressed={prefs.goalsBy === id}
-                className={"seg__btn" + (prefs.goalsBy === id ? " seg__btn--on" : "")}
-                onClick={() => onPrefs({ goalsBy: id })}>{GOAL_BY_LABEL[id]}</button>
-            ))}
-          </div>
-          <div className="seg" role="group" aria-label="Whose goals">
-            {(Object.keys(SCOPE_LABEL) as Scope[]).map((id) => (
-              <button key={id} type="button" aria-pressed={prefs.scope === id}
-                className={"seg__btn" + (prefs.scope === id ? " seg__btn--on" : "")}
-                onClick={() => onPrefs({ scope: id })}>
-                {SCOPE_LABEL[id]}{answer && <span className="seg__count"> {answer.counts[id]}</span>}
-              </button>
-            ))}
-          </div>
-        </div>
+        <ProgressControls prefs={prefs} onPrefs={onPrefs} answer={answer} />
       </div>
 
       <div className="goal-legend" aria-label="Step states">
@@ -178,16 +165,72 @@ export function Progress({ api, prefs, onPrefs, onFail, initial = null }: {
         ))}
       </div>
 
-      {answer === null && <p className="goal-empty">Reading the goals…</p>}
-      {answer !== null && shown === 0 && (
-        <p className="goal-empty" role="status">
-          {answer.reading.reason ?? (prefs.scope === "everyone"
-            ? "No goal in the homes you may see."
-            : `No goal in "${SCOPE_LABEL[prefs.scope]}": pick Everyone to see every home you may see.`)}
-        </p>
+      <Emptiness answer={answer} shown={shown} scope={prefs.scope} />
+      {answer && <GoalGroups answer={answer} prefs={prefs} now={now} fold={fold} />}
+      {answer && answer.finished.length > 0 && (
+        <FinishedGoals answer={answer} prefs={prefs} now={now} onPrefs={onPrefs} fold={fold} />
       )}
 
-      {answer?.groups.map((group) => (
+      <p className="goal-note">
+        Every figure here is an estimate by a coordinator, not a measurement; each card says who
+        estimated it and when, and a goal without an estimate says n/a. A coordinator publishes a
+        goal as data: its steps, their state and weight, and its estimate. An estimate older than
+        two hours is marked stale.
+      </p>
+    </>
+  )
+}
+
+/** Group by, and whose goals (the agents list's scope), each with the count of its goals. */
+function ProgressControls({ prefs, onPrefs, answer }: {
+  prefs: Prefs
+  onPrefs: (patch: Partial<Prefs>) => void
+  answer: GoalsAnswer | null
+}) {
+  return (
+    <div className="progress-controls">
+      <div className="seg" role="group" aria-label="Group the goals by">
+        <span className="seg__label">Group by</span>
+        {(Object.keys(GOAL_BY_LABEL) as GoalBy[]).map((id) => (
+          <button key={id} type="button" aria-pressed={prefs.goalsBy === id}
+            className={"seg__btn" + (prefs.goalsBy === id ? " seg__btn--on" : "")}
+            onClick={() => onPrefs({ goalsBy: id })}>{GOAL_BY_LABEL[id]}</button>
+        ))}
+      </div>
+      <div className="seg" role="group" aria-label="Whose goals">
+        {(Object.keys(SCOPE_LABEL) as Scope[]).map((id) => (
+          <button key={id} type="button" aria-pressed={prefs.scope === id}
+            className={"seg__btn" + (prefs.scope === id ? " seg__btn--on" : "")}
+            onClick={() => onPrefs({ scope: id })}>
+            {SCOPE_LABEL[id]}{answer && <span className="seg__count"> {answer.counts[id]}</span>}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/** "Reading the goals…" before the first answer, why the page is empty after it. */
+function Emptiness({ answer, shown, scope }: { answer: GoalsAnswer | null; shown: number; scope: Scope }) {
+  if (answer === null) return <p className="goal-empty">Reading the goals…</p>
+  if (shown > 0) return null
+  return (
+    <p className="goal-empty" role="status">
+      {answer.reading.reason ?? (scope === "everyone"
+        ? "No goal in the homes you may see."
+        : `No goal in "${SCOPE_LABEL[scope]}": pick Everyone to see every home you may see.`)}
+    </p>
+  )
+}
+
+type Fold = (key: string, folded: boolean) => void
+
+/** The groups with their cards; the first goal and those that wait on the operator are open. */
+function GoalGroups({ answer, prefs, now, fold }: { answer: GoalsAnswer; prefs: Prefs; now: number; fold: Fold }) {
+  const first = answer.groups[0]?.goals[0]?.key
+  return (
+    <>
+      {answer.groups.map((group) => (
         <section key={group.key} className="goal-group" aria-label={group.label}>
           {answer.by !== "none" && (
             <div className="goal-group__head">
@@ -201,28 +244,30 @@ export function Progress({ api, prefs, onPrefs, onFail, initial = null }: {
           ))}
         </section>
       ))}
-
-      {answer !== null && answer.finished.length > 0 && (
-        <section className="goal-finished" aria-label="Done and dropped">
-          <button type="button" className="goal-finished__head" aria-expanded={prefs.finished === "open"}
-            onClick={() => onPrefs({ finished: prefs.finished === "open" ? "folded" : "open" })}>
-            <span className={"goal-chev" + (prefs.finished === "open" ? " goal-chev--open" : "")} aria-hidden="true">›</span>
-            Done and dropped <span className="goal-group__count">{answer.finished.length}</span>
-          </button>
-          {prefs.finished === "open" && answer.finished.map((goal) => (
-            <GoalCard key={goal.key} goal={goal} by={answer.by} now={now}
-              folded={prefs.goalsFolded[goal.key] ?? true} onFold={(f) => fold(goal.key, f)} />
-          ))}
-        </section>
-      )}
-
-      <p className="goal-note">
-        Every figure here is the coordinator's estimate, not a measurement; each card says who
-        estimated it and when, and a goal without an estimate says n/a. A coordinator publishes a
-        goal as data: its steps, their state and weight, and its estimate. An estimate older than
-        two hours is marked stale.
-      </p>
     </>
+  )
+}
+
+/** The done and dropped goals, in a list folded at the bottom. */
+function FinishedGoals({ answer, prefs, now, onPrefs, fold }: {
+  answer: GoalsAnswer
+  prefs: Prefs
+  now: number
+  onPrefs: (patch: Partial<Prefs>) => void
+  fold: Fold
+}) {
+  return (
+    <section className="goal-finished" aria-label="Done and dropped">
+      <button type="button" className="goal-finished__head" aria-expanded={prefs.finished === "open"}
+        onClick={() => onPrefs({ finished: prefs.finished === "open" ? "folded" : "open" })}>
+        <span className={"goal-chev" + (prefs.finished === "open" ? " goal-chev--open" : "")} aria-hidden="true">›</span>
+        Done and dropped <span className="goal-group__count">{answer.finished.length}</span>
+      </button>
+      {prefs.finished === "open" && answer.finished.map((goal) => (
+        <GoalCard key={goal.key} goal={goal} by={answer.by} now={now}
+          folded={prefs.goalsFolded[goal.key] ?? true} onFold={(f) => fold(goal.key, f)} />
+      ))}
+    </section>
   )
 }
 
@@ -236,37 +281,9 @@ export function GoalCard({ goal, by, now, folded, onFold, initialStep }: {
 }) {
   const [picked, setPicked] = useState<number | null>(initialStep ?? null)
   const sel = Math.min(picked ?? currentStep(goal.steps), Math.max(0, goal.steps.length - 1))
-  const cur: GoalStep | undefined = goal.steps[sel]
-  const pct = goal.estimate?.percent ?? null
-  const where = whereOf(goal, by)
-  const waits = waitsText(goal.waitsOnYou)
   return (
     <section className={`goal goal--${goal.state}`} aria-label={goal.title}>
-      <button type="button" className="goal__head" aria-expanded={!folded}
-        title={folded ? "Unfold this goal" : "Fold this goal"} onClick={() => onFold(!folded)}>
-        <span className="goal__line">
-          <span className="goal__name">
-            <span className={"goal-chev" + (folded ? "" : " goal-chev--open")} aria-hidden="true">›</span>
-            <span className="goal__title">{goal.title}</span>
-          </span>
-          {where && <span className="goal__where">{where}</span>}
-          {goal.state !== "active" && <span className={`goal-chip goal-chip--${goal.state}`}>{goal.state}</span>}
-          {waits && <span className="goal-chip goal-chip--you">{waits}</span>}
-          {goal.stale && (
-            <span className="goal-chip goal-chip--stale">
-              stale: no update for {since(goal.estimate?.at ?? goal.writtenAt, now)}
-            </span>
-          )}
-          <span className="goal__end">{endText(goal)}</span>
-        </span>
-        <span className="goal__bar-row">
-          <span className="goal__bar" role="img"
-            aria-label={pct === null ? "no estimate: n/a" : `${pct} % as estimated`}>
-            {pct !== null && <span className="goal__bar-fill" style={{ width: `${pct}%` }} />}
-          </span>
-          <span className={"goal__pct" + (pct === null ? " goal__pct--na" : "")}>{pct === null ? "n/a" : `${pct} %`}</span>
-        </span>
-      </button>
+      <GoalHead goal={goal} by={by} now={now} folded={folded} onFold={onFold} />
       {!folded && (
         <>
           <div className="goal__meta">
@@ -274,55 +291,112 @@ export function GoalCard({ goal, by, now, folded, onFold, initialStep }: {
             <span>{startText(goal, now)}</span>
             <span>{paceText(goal)}</span>
           </div>
-          {goal.steps.length > 0 && (
-            <div className="goal__steps">
-              {goal.steps.map((s, i) => (
-                <button key={i} type="button" className="goal-step" style={{ flexGrow: s.weight }}
-                  title={`${s.name}: ${STEP_LABEL[s.state]}`} aria-pressed={i === sel}
-                  onClick={() => setPicked(i)}>
-                  <span className={`goal-step__box goal-step__box--${s.state}` + (i === sel ? " goal-step__box--on" : "")}>
-                    {i + 1}
-                  </span>
-                  <span className="goal-step__name">{s.name}</span>
-                </button>
-              ))}
-            </div>
-          )}
+          <StepBoxes steps={goal.steps} sel={sel} onPick={setPicked} />
           <div className="goal__below">
-            <div className="goal__detail">
-              {cur ? (
-                <>
-                  <div className="goal__kicker">Step {sel + 1} · {STEP_LABEL[cur.state]}{cur.weight > 1 ? ` · weight ${cur.weight}` : ""}</div>
-                  <div className="goal__long">{cur.name}</div>
-                  <div className="goal__who">
-                    {cur.who ?? (cur.state === "open" ? "nobody yet" : cur.state === "done" ? "finished" : "nobody named")}
-                  </div>
-                  {cur.links.length > 0 && (
-                    <div className="goal__links">
-                      {cur.links.map((l) => l.startsWith("https://")
-                        ? <a key={l} href={l} target="_blank" rel="noopener noreferrer">{linkText(l)}</a>
-                        : <span key={l}>{l}</span>)}
-                    </div>
-                  )}
-                </>
-              ) : <div className="goal__who">No steps in the record.</div>}
-            </div>
-            <div className="goal__trend">
-              <div className="goal__kicker">How the estimate moved</div>
-              <div className="goal-trend" aria-label="percent over the updates">
-                {goal.trend.map((p, i) => (
-                  <span key={i}
-                    className={"goal-trend__bar" + (p.percent === null ? " goal-trend__bar--na"
-                      : i === goal.trend.length - 1 ? " goal-trend__bar--last" : "")}
-                    title={`${stamp(p.at)}: ${p.percent === null ? "n/a" : `${p.percent} %`}`}
-                    style={{ height: `${p.percent === null ? 100 : Math.max(4, p.percent)}%` }} />
-                ))}
-              </div>
-              <div className="goal__note">{endNote(goal.trend)}</div>
-            </div>
+            <StepDetail step={goal.steps[sel]} sel={sel} />
+            <TrendPane trend={goal.trend} />
           </div>
         </>
       )}
     </section>
+  )
+}
+
+/** The card's head: title, place, chips, estimated end and the percent bar; a click folds it. */
+function GoalHead({ goal, by, now, folded, onFold }: {
+  goal: Goal
+  by: GoalBy
+  now: number
+  folded: boolean
+  onFold: (folded: boolean) => void
+}) {
+  const pct = goal.estimate?.percent ?? null
+  const where = whereOf(goal, by)
+  const waits = waitsText(goal.waitsOnYou)
+  return (
+    <button type="button" className="goal__head" aria-expanded={!folded}
+      title={folded ? "Unfold this goal" : "Fold this goal"} onClick={() => onFold(!folded)}>
+      <span className="goal__line">
+        <span className="goal__name">
+          <span className={"goal-chev" + (folded ? "" : " goal-chev--open")} aria-hidden="true">›</span>
+          <span className="goal__title">{goal.title}</span>
+        </span>
+        {where && <span className="goal__where">{where}</span>}
+        {goal.state !== "active" && <span className={`goal-chip goal-chip--${goal.state}`}>{goal.state}</span>}
+        {waits && <span className="goal-chip goal-chip--you">{waits}</span>}
+        {goal.stale && (
+          <span className="goal-chip goal-chip--stale">
+            stale: no update for {since(goal.estimate?.at ?? goal.writtenAt, now)}
+          </span>
+        )}
+        <span className="goal__end">{endText(goal)}</span>
+      </span>
+      <span className="goal__bar-row">
+        <span className="goal__bar" role="img"
+          aria-label={pct === null ? "no estimate: n/a" : `${pct} % as estimated`}>
+          {pct !== null && <span className="goal__bar-fill" style={{ width: `${pct}%` }} />}
+        </span>
+        <span className={"goal__pct" + (pct === null ? " goal__pct--na" : "")}>{pct === null ? "n/a" : `${pct} %`}</span>
+      </span>
+    </button>
+  )
+}
+
+/** The steps as boxes in their state's colour, as wide as their weight. */
+function StepBoxes({ steps, sel, onPick }: { steps: GoalStep[]; sel: number; onPick: (i: number) => void }) {
+  if (steps.length === 0) return null
+  return (
+    <div className="goal__steps">
+      {steps.map((s, i) => (
+        <button key={i} type="button" className="goal-step" style={{ flexGrow: s.weight }}
+          title={`${s.name}: ${STEP_LABEL[s.state]}`} aria-pressed={i === sel}
+          onClick={() => onPick(i)}>
+          <span className={`goal-step__box goal-step__box--${s.state}` + (i === sel ? " goal-step__box--on" : "")}>
+            {i + 1}
+          </span>
+          <span className="goal-step__name">{s.name}</span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** The picked step: state, weight, name, who and links. */
+function StepDetail({ step, sel }: { step: GoalStep | undefined; sel: number }) {
+  if (!step) return <div className="goal__detail"><div className="goal__who">No steps in the record.</div></div>
+  return (
+    <div className="goal__detail">
+      <div className="goal__kicker">Step {sel + 1} · {STEP_LABEL[step.state]}{step.weight > 1 ? ` · weight ${step.weight}` : ""}</div>
+      <div className="goal__long">{step.name}</div>
+      <div className="goal__who">
+        {step.who ?? (step.state === "open" ? "nobody yet" : step.state === "done" ? "finished" : "nobody named")}
+      </div>
+      {step.links.length > 0 && (
+        <div className="goal__links">
+          {step.links.map((l) => l.startsWith("https://")
+            ? <a key={l} href={l} target="_blank" rel="noopener noreferrer">{linkText(l)}</a>
+            : <span key={l}>{l}</span>)}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** One bar per update of the estimate, and a line on how the end moved. */
+function TrendPane({ trend }: { trend: Goal["trend"] }) {
+  return (
+    <div className="goal__trend">
+      <div className="goal__kicker">How the estimate moved</div>
+      <div className="goal-trend" aria-label="percent over the updates">
+        {trend.map((p, i) => (
+          <span key={i}
+            className={"goal-trend__bar" + (p.percent === null ? " goal-trend__bar--na"
+              : i === trend.length - 1 ? " goal-trend__bar--last" : "")}
+            title={`${stamp(p.at)}: ${p.percent === null ? "n/a" : `${p.percent} %`}`}
+            style={{ height: `${p.percent === null ? 100 : Math.max(4, p.percent)}%` }} />
+        ))}
+      </div>
+      <div className="goal__note">{endNote(trend)}</div>
+    </div>
   )
 }

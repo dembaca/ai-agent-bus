@@ -394,8 +394,7 @@ export function App({ api }: { api: ConsoleApi }) {
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}
               notices={<Notices notices={notices} onSeen={seeNotice} />}
               onThread={(row) => setThreadAsk(row.id)} />}
-            {view === "progress" && <Progress api={api} prefs={prefs} onPrefs={setPrefs} onFail={fail} />}
-            {view === "stats" && <Stats api={api} onFail={fail} range={prefs.range} onRange={(range) => setPrefs({ range })} />}
+            <ProgressOrStats view={view} api={api} prefs={prefs} onPrefs={setPrefs} onFail={fail} />
           </div>
         </div>
       </main>
@@ -420,4 +419,17 @@ function inColumnOrder(all: AgentCard[]): AgentCard[] {
   const rank = new Map(AGENT_STATES.map((s, i) => [s, i]))
   return [...all].sort((a, b) =>
     (rank.get(a.state) ?? 99) - (rank.get(b.state) ?? 99) || a.name.localeCompare(b.name))
+}
+
+/** The Progress (#326) or the Stats view, whichever is the place's; neither for another view. */
+function ProgressOrStats({ view, api, prefs, onPrefs, onFail }: {
+  view: View
+  api: ConsoleApi
+  prefs: Prefs
+  onPrefs: (patch: Partial<Prefs>) => void
+  onFail: (what: string, error: unknown) => void
+}) {
+  if (view === "progress") return <Progress api={api} prefs={prefs} onPrefs={onPrefs} onFail={onFail} />
+  if (view === "stats") return <Stats api={api} onFail={onFail} range={prefs.range} onRange={(range) => onPrefs({ range })} />
+  return null
 }
