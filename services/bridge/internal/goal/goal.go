@@ -362,7 +362,7 @@ func step(s Step) error {
 	}
 	for _, l := range s.Links {
 		u, err := url.Parse(l)
-		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || len(l) > maxLink || !printable(l) ||
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || len(l) > maxLink || !printable(l) ||
 			strings.ContainsFunc(l, unicode.IsSpace) {
 			return fmt.Errorf("a link is an https URL with a host, no userinfo and no space, at most %d bytes", maxLink)
 		}

@@ -209,6 +209,10 @@ func TestRefusals(t *testing.T) {
 		{name: "a link without a host", payload: payload(edit(func(g map[string]any) {
 			g["steps"] = []map[string]any{{"name": "s", "state": "open", "links": []string{"https:///x"}}}
 		})), text: "host"},
+		// url.Parse reads a port alone as Host ":443"; Hostname is empty, so it has no host (#364).
+		{name: "a link whose host is a port alone", payload: payload(edit(func(g map[string]any) {
+			g["steps"] = []map[string]any{{"name": "s", "state": "open", "links": []string{"https://:443/x"}}}
+		})), text: "host"},
 		// url.Parse and printable both take a space in the path; a reader's link does not.
 		{name: "a link with a space", payload: payload(edit(func(g map[string]any) {
 			g["steps"] = []map[string]any{{"name": "s", "state": "open", "links": []string{"https://example.org/a b"}}}
