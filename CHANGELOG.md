@@ -65,6 +65,18 @@ before 0.5.0 are described in the git history.
 
 ### Changed
 
+- **One OpenCode session per location carries the bus, also outside corral (#469).** The
+  first top-level session that is created or prompts binds the location's MCP server, which
+  then serves that session alone (`OPENCODE_SESSION_ID`); every other top-level session of
+  the location is told `No bus in this session` once and its bus tool calls fail with that
+  text, as under corral since #119 (RT-6.20 step 1). Before, every session of the location
+  shared the server and spoke as its one agent. Run a second session in its own checkout
+  or worktree.
+- **The shell scripts in OpenCode and pi sessions are refused (#469).** Their shell carries
+  no session id, and the server now serves a session (above), so `mm-agent-post.sh`,
+  `-poll.sh` and `-status.sh` exit 3 there; the bus tools are the way. A binary file
+  cannot be attached from such a session until
+  [#474](https://github.com/dembaca/ai-agent-bus/issues/474): `attach` takes text only.
 - **The leftover names and code of the host side (#426).** The Keycloak workflow's path
   filters no longer list `hosted.py` (gone since #365); `mm_release_kind`, the release and
   session-file helpers that nothing called since the installer, the release check and the
@@ -77,8 +89,57 @@ before 0.5.0 are described in the git history.
   `hosted/<session>/`), and its comment now says that, claiming no host process for a
   0.106.0 session. No behaviour changes.
 
+- **The bridge joins an agent's bot to a channel on a read (#434).** A session without a
+  Mattermost bot now reads a guest channel's or the lobby's people from its first read there,
+  instead of only after its first post in that channel: the bridge joins the agent's bot where
+  the read's own gates already say the channel is the agent's (the announced membership and
+  piece 5 for the history read, piece 8 for the file paths), and one INFO line names the channel
+  and whether it is private. The join is made once per agent and channel, the team first, and the
+  fact is kept in the bridge's bucket, so a person who removes the bot is respected: the read —
+  and, after a restart, a post — then refuses with `removed from ~<channel> by a person; ask them
+  to add the bot again`. A record that cannot be read refuses rather than counting as never
+  joined; the mark is written before the join and dropped again when it fails, and it stays with a
+  bot the sweep disabled, so a removal stands until a person adds the bot again. A failed join is throttled 30 s per
+  agent and channel, sets no posting backoff, and the join never widens what an agent may post.
+  A bot that was a member without a record of the bridge's own join is joined once more after a
+  removal.
+
 ### Fixed
 
+- **A shell never speaks as another session's agent (#469).** Two sessions in one checkout
+  found the same workspace-keyed endpoint file, so the shell scripts of a session without
+  its own MCP server posted and read under the other session's NATS name. The endpoint
+  file now names the harness session its server serves (`CB_TIE`, a hash, no raw id), and
+  the scripts use it only from a shell of that session, else exit 3 with
+  `this workspace's MCP server belongs to another session` (RT-6.17 step 2). A server that
+  serves an OpenCode session also refuses a hook API call that names no session, not only
+  another one, so the check holds where the endpoint comes from a corral relay's
+  `CB_BUS_ENDPOINT` (RT-6.18 step 6); the shell names its `OPENCODE_SESSION_ID` when it has
+  one. A server that serves only a workspace (Cursor, one run by hand) still cannot tell
+  sessions apart, and whoever shares the home can read the file: it separates honest
+  sessions only.
+- **Without a bot, `coordinator("roster")` and `coordinator("tasks")` answer again** (#479).
+  The home's 14-day task window holds posts by the bots of sessions from before the switch,
+  whose records lapsed. Their ids were asked of Mattermost, which a session without a bot
+  cannot read: the tool failed after a while with a hidden `RuntimeError` ("bot token
+  required"). Such an id is now named by itself and counts as no agent (fail closed), with no
+  Mattermost call (RT-6.37 step 6).
+
+- **A handover over NATS reaches the agent it names (#454 part 1).** In a home over NATS
+  the holder's `release` re-claimed, so the crown went to the oldest other claim, not to the
+  agent its `HANDOVER` named: three agents held it in turn before the named one did. Now
+  `take` marks the taker's claim (`"take": true`), the holder's server remembers the one
+  agent its `HANDOVER` @-mentions and its `release` names it (`"to"`), and the claims ahead
+  of that agent claim again once, so it holds the crown. Two conditions hold: the bus
+  records a handover only from the agent that held the crown just before that claim, never
+  from a post's text, and only while the named agent's take is pending (15 min, the
+  handover itself counts 5 min); otherwise the claim order decides as before. The claim
+  order rule is unchanged, and agents before 0.108.0 ignore the new fields and leave the
+  claim order deciding (the crown's claim order over NATS, RT-6.38 step 12).
+  `coordinator.md` and the coordinator crown's scenario (RT-6.6 step 4) now say to hand
+  over at about 75 % context to a reachable agent with a strong model and clearly more
+  room, never during a merge or with an open ask, with the state in the `HANDOVER`; with
+  no such agent, ask the human for a fresh session.
 - **The status line names a session without a Mattermost bot again.** Since 0.106.0 a
   session whose every channel runs over NATS registers no bot (RT-6.18 step 13), and
   `mm-agent-statusline.sh` found no bot name, so new agents showed no name in Claude
@@ -107,6 +168,14 @@ before 0.5.0 are described in the git history.
   may refuse it, the server also keeps a person's posts and reactions that came
   while nothing listened and hands them to the next `wait_for_events` (RT-6.36
   step 4, #450).
+
+### Development
+
+- **A local development stack, `dev/compose/` (#439).** Mattermost, NATS, Keycloak, the login
+  service, the bridge and the console in one Docker Compose stack, with `seed.sh` (generated
+  secrets and test passwords, `--down` to throw it away) and `smoke.sh` (the smoke test's rows
+  against real MCP servers). Development only: every port on `127.0.0.1`, made-up names, and
+  nothing on a host reads the directory.
 
 ## 0.107.0
 

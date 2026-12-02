@@ -73,6 +73,9 @@ class FakeNats:
         self.linked_bot = ""
         self.announced: list[str] = []
         self.claimed_homes: list[str] = []
+        self.claim_marks: list[tuple[bool, str]] = []  # (take, to) of each own claim (RT-6.38 step 12)
+        self.flags: dict[str, dict[str, tuple[bool, str]]] = {}  # channel -> agent -> (take, to)
+        self.handovers: dict[str, tuple[str, str, float]] = {}  # channel -> (holder, taker, server time)
         self.server_now = 0.0  # the newest server time seen (RT-6.38)
         self.claims: dict[str, dict[str, tuple[int, float]]] = {}  # channel -> agent -> (sequence, server time)
         self.echo_age = 0.0  # monotonic seconds since the own presence came back (RT-6.38 step 2)
@@ -114,11 +117,26 @@ class FakeNats:
     def own_echo_age(self) -> float:
         return self.echo_age
 
-    async def claim(self, channel: str) -> None:
-        """A claim, as the stream would number it: a new, higher sequence at the server's time."""
+    def claim_flags(self, channel: str) -> dict[str, tuple[bool, str]]:
+        return {a: self.flags.get(channel, {}).get(a, (False, "")) for a in self.claims.get(channel, {})}
+
+    def handover(self, channel: str) -> tuple[str, str, float] | None:
+        return self.handovers.get(channel)
+
+    async def claim(self, channel: str, take: bool = False, to: str = "") -> None:
+        """A claim, as the stream would number it: a new, higher sequence at the server's time.
+        One naming `to` records a handover when this agent's claim was first among the fresh
+        members' (natsbus's rule, RT-6.38 step 12)."""
         self.claimed_homes.append(channel)
+        self.claim_marks.append((take, to))
+        claims = self.claims.setdefault(channel, {})
+        order = sorted((t, s, a) for a, (s, t) in claims.items()
+                       if self.presence.get(a, "offline") != "offline" and (channel, a) in self.members)
         self.seq += 1
-        self.claims.setdefault(channel, {})[self.name] = (self.seq, self.server_now)
+        claims[self.name] = (self.seq, self.server_now)
+        self.flags.setdefault(channel, {})[self.name] = (take, to)
+        if to and order and order[0][2] == self.name and to != self.name:
+            self.handovers[channel] = (self.name, to, self.server_now)
 
     async def member(self, channel: str) -> None:
         self.announced.append(channel)

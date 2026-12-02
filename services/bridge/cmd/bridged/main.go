@@ -87,7 +87,7 @@ func run(log *slog.Logger) error {
 	// The account records map a person's account to the anchor (RT-6.42) and,
 	// the other way round, an agent bot's owner to the account (RT-6.44).
 	accounts := &inbound.Accounts{Log: log, Deliver: cfg.Deliver + ".accounts", Stream: "PRESENCE"}
-	bots, err := agentBots(ctx, cfg, snapshot, accounts, nc, log)
+	bots, err := agentBots(ctx, cfg, snapshot, accounts, nc, kv, log)
 	if err != nil {
 		return err
 	}
@@ -466,7 +466,8 @@ func run(log *slog.Logger) error {
 // agentBots is the agents' own bots (RT-6.44) when CB_BRIDGE_MM_ADMIN_TOKEN_FILE
 // is set, after the start checks; nil keeps the one bridge bot.
 func agentBots(ctx context.Context, cfg config.Config, snapshot *presence.Snapshot,
-	accounts *inbound.Accounts, nc *nats.Conn, log *slog.Logger) (*agentbots.Bots, error) {
+	accounts *inbound.Accounts, nc *nats.Conn, joins agentbots.Joins,
+	log *slog.Logger) (*agentbots.Bots, error) {
 	if cfg.AdminToken == "" {
 		return nil, nil
 	}
@@ -477,7 +478,7 @@ func agentBots(ctx context.Context, cfg config.Config, snapshot *presence.Snapsh
 		return nil, err
 	}
 	bots := &agentbots.Bots{Admin: adm, Presence: snapshot, Owners: accounts, Prefix: cfg.BotPrefix, URL: cfg.MMURL, Log: log,
-		NATS: inbound.Confirmed{NC: nc}}
+		NATS: inbound.Confirmed{NC: nc}, Joins: joins}
 	if err := bots.Check(ctx, cfg.MMToken); err != nil {
 		return nil, err
 	}

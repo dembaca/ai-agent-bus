@@ -492,3 +492,24 @@ func TestRT644AnInterruptedReturnIsRepaired(t *testing.T) {
 		t.Fatalf("description %v, toggled %v, created %d", f.description("b1"), f.toggled, f.created)
 	}
 }
+
+// #434, the crown's decision: the join record stays with the bot that went, so
+// a person's removal stands after a sweep and a re-enable too.
+func TestTheSweepKeepsTheJoinRecord(t *testing.T) {
+	f, b, snap, c, _ := sweepWorld(t)
+	_ = f
+	ctx := context.Background()
+	joins := &fakeJoins{m: map[string]bool{}}
+	b.Joins = joins
+	if err := joins.MarkJoined(ctx, "agent-a", "guest"); err != nil {
+		t.Fatal(err)
+	}
+	s := &Sweeper{Bots: b, Keep: 24 * time.Hour, Start: t0}
+	c.at(25 * time.Hour)
+	if n := pass(s, snap, c); n != 1 {
+		t.Fatalf("swept %d, want 1", n)
+	}
+	if joined, err := joins.Joined(ctx, "agent-a", "guest"); err != nil || !joined {
+		t.Fatalf("the sweep dropped the join record: %v %v", joined, err)
+	}
+}
