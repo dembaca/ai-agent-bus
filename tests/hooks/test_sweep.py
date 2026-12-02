@@ -504,6 +504,20 @@ def test_a_running_server_keeps_the_name_it_keys_by(mm, run):
     assert f"removed {len(others)} state file(s) keyed by a NATS name" in r.stderr
 
 
+@pytest.mark.parametrize("force", [False, True])
+def test_a_live_bot_less_session_idle_for_days_keeps_its_state(mm, run, force):
+    """#516 (fcae45's question): a session without a bot keys its state by its NATS name
+    (25 characters, so the bot-id pattern STATE_RE never matches it); its running MCP server
+    names that key in its endpoint file (CB_STATE_KEY). Idle for two days, with no marker and no
+    bot id anywhere, every file it keeps - the read marks, the unanswered list, the reminders,
+    the threads, the asks and their locks - stays, also with --force."""
+    files = name_state(run, NAME, uid=None, days_old=2)
+    endpoint_file(run, pid=str(os.getpid()), key=NAME)
+    args = ("--apply", "--force") if force else ("--apply",)
+    r = run(SWEEP, *args, CB_MM_BOT_TOKEN=None, CB_MM_BOT_USER_ID=None)
+    assert all((run.state_dir / f).exists() for f in files), r.stderr
+    assert "keyed by a NATS name" not in r.stderr and "of bots without a session" not in r.stderr
+
 def test_a_gone_servers_state_key_keeps_nothing(mm, run):
     """RT-6.1 step 7: an endpoint file whose CB_BUS_PID is dead ties neither its key nor
     its bot: the name's files go by the marker's and the day's rule."""
