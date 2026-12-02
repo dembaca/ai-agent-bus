@@ -1053,3 +1053,48 @@ async def test_an_unknown_post_id_raises_on_another_code(
             assert inner.log == []  # never Mattermost
         finally:
             await port.stop()
+
+
+async def test_the_unknown_post_walk_lives_under_one_deadline(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#481 (a low of #471's review): each piece-5 channel's thread read may take the bridge up
+    to HISTORY_SEC, so a stale one cost that per channel. The walk gives the whole of it one
+    deadline and asks the next channel only while that holds."""
+    from mattermost_ai_agent_bus import nats_port
+
+    port, _inner = await _setup(rig, monkeypatch, [5])
+    monkeypatch.setattr(nats_port.bridge_requests, "HISTORY_SEC", 0.2)
+    asked: list[str] = []
+
+    async def slow(channel: str, post_id: str) -> Any:
+        asked.append(channel)
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(port, "_history_thread_at", slow)
+    started = time.monotonic()
+    try:
+        with pytest.raises(nats_port.NatsPortError, match="within"):
+            await port.thread("y" * 26)
+        assert time.monotonic() - started < 2  # one wait, not one per channel
+        assert len(asked) == 1
+    finally:
+        await port.stop()
+
+
+async def test_the_unknown_post_walk_asks_nothing_with_no_piece_5_channel(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#481: with no channel switched on there is nothing to ask, so the walk returns at once
+    (Mattermost's read decides, as before)."""
+    port, inner = await _setup(rig, monkeypatch, [])
+    asked: list[str] = []
+
+    async def slow(channel: str, post_id: str) -> Any:
+        asked.append(channel)
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(port, "_history_thread_at", slow)
+    try:
+        await port.thread("y" * 26)  # nothing to ask: the walk returns without a wait
+        assert asked == []
+    finally:
+        await port.stop()
