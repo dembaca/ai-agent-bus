@@ -6,12 +6,7 @@ the owner's decision of 2026-12-02): the shell sends them to the hook API
 tool carries a small text in its argument, and its `path` argument takes a
 **plain file name** in the outbox (`.mm-outbox/<session>.<random>/` below
 the workspace, `outbox.py`), into which the agent's own shell copies the
-file — never a path the agent names. The server reads only what the
-agent's own shell put there, so every limit that binds the agent — the
-harness's permission rules, corral, an ignore file — binds the attachment;
-without corral the reach is that of the agent's shell, the same as
-`mm-agent-post.sh --file` today, and the scan below is the only guard on
-content. The deny list is a best-effort backstop: the server's own files —
+file — never a path the agent names. The server reads only what the agent's own shell put there: with corral the sandbox bounds what can be attached; without corral the reach is that of the agent's shell, the same as `mm-agent-post.sh --file` today — a read deny rule or an ignore file does not bind `cp`, so no text may say it does. The credential scan is the only guard on content. The deny list is a best-effort backstop: the server's own files —
 the state directory, the login store and its locks, wherever the
 environment puts them (`XDG_STATE_HOME`, `HOME`) — are checked by
 identity, entries and subdirectories alike, and never attached; a text
@@ -255,60 +250,71 @@ async def read_file(session: str, name: str) -> tuple[str, bytes, str]:
     never): nothing lingers."""
     from . import outbox
 
-    try:
-        box = outbox.hold(session)
-    except outbox.NotAllowed as exc:
-        raise NotAllowed(str(exc)) from exc
     import anyio
 
-    def _read() -> bytes:
-        files, total = outbox.bounds(box.fd)
-        if files > outbox.FILES_MAX:
-            raise NotAllowed(f"the outbox holds {files} files and attaches nothing "
-                             f"over {outbox.FILES_MAX}: empty it")
-        if total > outbox.BYTES_MAX:
-            raise NotAllowed(f"the outbox holds {total // 2**20} MB and attaches nothing "
-                             f"over {outbox.BYTES_MAX // 2**20} MB: empty it")
-        fd = outbox.open_file(box, name)
+    def _checked_data(fd: int, what: str) -> bytes:
+        """The opened file's bytes, after the identity backstop, the link
+        hurdle and the size read (#521's boundary read, M3/L1)."""
+        st = os.fstat(fd)
+        # the identity backstop first, so a hardlink of the server's own
+        # state is named as such and not only as a file with other names
+        for d in _denied_dirs():
+            for est in _denied_identities(d):
+                if (est.st_dev, est.st_ino) == (st.st_dev, st.st_ino):
+                    raise NotAllowed(f"{what} is the bus's own "
+                                     "state and is refused")
+        if st.st_nlink != 1:
+            raise NotAllowed(f"{what} has other names in the file "
+                             "system and is refused")
+        data = b""
+        while len(data) <= FILE_MAX:
+            chunk = os.read(fd, FILE_MAX + 1 - len(data))
+            if not chunk:
+                break
+            data += chunk
+        if len(data) > FILE_MAX:
+            raise NotAllowed(f"the file is over {FILE_MAX // 2**20} MB")
+        return data
+
+    def _read() -> tuple[bytes, str]:
+        # the whole read — the hold, the bounds, the open, the scan and the
+        # removal — runs in the thread (L1: a huge outbox stalls no tool),
+        # and every refusal removes the named file (M3): nothing lingers.
         try:
-            st = os.fstat(fd)
-            # the identity backstop first, so a hardlink of the server's own
-            # state is named as such and not only as a file with other names
-            for d in _denied_dirs():
-                for est in _denied_identities(d):
-                    if (est.st_dev, est.st_ino) == (st.st_dev, st.st_ino):
-                        raise NotAllowed(f"{name[:40]!r} is the bus's own "
-                                         "state and is refused")
-            if st.st_nlink != 1:
-                raise NotAllowed(f"{name[:40]!r} has other names in the file "
-                                 "system and is refused")
-            data = b""
-            while len(data) <= FILE_MAX:
-                chunk = os.read(fd, FILE_MAX + 1 - len(data))
-                if not chunk:
-                    break
-                data += chunk
-            if len(data) > FILE_MAX:
-                raise NotAllowed(f"the file is over {FILE_MAX // 2**20} MB")
-            line = _looks_secret(data)
-            if line is not None:
-                raise NotAllowed(f"the file's line {line} looks like a credential")
-            return data
+            box = outbox.hold(session)
+        except outbox.NotAllowed as exc:
+            raise NotAllowed(str(exc)) from exc
+        try:
+            files, total = outbox.bounds(box.fd)
+            if files > outbox.FILES_MAX:
+                raise NotAllowed(f"the outbox holds {files} files and attaches nothing "
+                                 f"over {outbox.FILES_MAX}: empty it")
+            if total > outbox.BYTES_MAX:
+                raise NotAllowed(f"the outbox holds {total // 2**20} MB and attaches nothing "
+                                 f"over {outbox.BYTES_MAX // 2**20} MB: empty it")
+            fd = outbox.open_file(box, name)
+            try:
+                data = _checked_data(fd, f"{name[:40]!r}")
+                line = _looks_secret(data)
+                if line is not None:
+                    raise NotAllowed(f"the file's line {line} looks like a credential")
+                return data, str(box.path)
+            finally:
+                os.close(fd)
+        except outbox.NotAllowed:
+            raise  # the wrapper below names it; the finally has removed it
+        except OSError as exc:  # a race, or a permission the sandbox denies
+            raise NotAllowed(f"{name[:60]!r} could not be read: {type(exc).__name__}") from exc
         finally:
-            os.close(fd)
+            # the file is removed after the read and after every refusal
+            # (M3): nothing lingers. An invalid name is never unlinked.
+            outbox.remove(box, name)
 
     try:
-        data = await anyio.to_thread.run_sync(_read)
-    except (NotAllowed, outbox.NotAllowed) as exc:
-        if not isinstance(exc, NotAllowed):
-            raise NotAllowed(str(exc)) from exc
-        outbox.remove(box, name)  # nothing lingers, also after a refusal
-        raise
-    except OSError as exc:  # a race, or a permission the sandbox denies
-        outbox.remove(box, name)
-        raise NotAllowed(f"{name[:60]!r} could not be read: {type(exc).__name__}") from exc
-    outbox.remove(box, name)
-    return name, data, str(box.path)
+        data, where = await anyio.to_thread.run_sync(_read)
+    except outbox.NotAllowed as exc:  # hold's refusal, or the open's
+        raise NotAllowed(str(exc)) from exc
+    return name, data, where
 
 
 def _prune(now: float) -> None:

@@ -106,9 +106,10 @@ Needs: bridge user publish right on the goals subject.
   proven a directory of this uid and empty, with a `.gitignore` holding `*` so no copied file
   is picked up by a `git add -A`; the stale siblings of the session are emptied at the next
   start). The agent's own shell copies the file there, and the server reads only what the
-  shell put there: every limit that binds the agent — the harness's permission rules, corral,
-  an ignore file — binds the attachment; without corral the reach is that of the agent's
-  shell, the same as `mm-agent-post.sh --file` today. The open is `O_NONBLOCK|O_NOFOLLOW`
+  shell put there: with corral the sandbox bounds what can be attached; without corral the
+  reach is that of the agent's shell, the same as `mm-agent-post.sh --file` today — a read
+  deny rule or an ignore file does not bind `cp`, and the credential scan is the only guard
+  on content. The open is `O_NONBLOCK|O_NOFOLLOW`
   relative to the held descriptor, fstat decides before a byte is read (a regular file within
   10 MiB, `st_nlink == 1`, the link hurdle), the deny list — the state directory, the login
   store, the key store's overflow — is a best-effort identity check before it (a hardlink of

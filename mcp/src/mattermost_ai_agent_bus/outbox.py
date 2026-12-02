@@ -4,12 +4,7 @@
 owner's decision of 2026-12-02): the agent's own shell copies the file into
 a directory this server makes for the session, and the tool takes a plain
 file name in it. The server reads only what the agent's own shell put
-there, so every limit that binds the agent — the harness's permission
-rules, corral, an ignore file — binds the attachment without the server
-re-implementing any of them. Without corral the reach is that of the
-agent's shell, the same as `mm-agent-post.sh --file` today, and the
-credential scan (`attach`) is the only guard on content; nothing may
-promise more.
+there. with corral the sandbox bounds what can be attached; without corral the reach is that of the agent's shell, the same as `mm-agent-post.sh --file` today — a read deny rule or an ignore file does not bind `cp`, so no text may say it does. The credential scan is the only guard on content. Nothing may promise more.
 
 The directory is never adopted (the plan read, #508 review): a fresh
 `<workspace>/.mm-outbox/<session>.<random>/` per server start, made with
@@ -27,10 +22,12 @@ from __future__ import annotations
 
 import errno
 import fcntl
+import hashlib
 import os
 import secrets
 import stat as stat_mod
 import threading
+import time
 from pathlib import Path
 
 from . import session_file
@@ -52,6 +49,9 @@ _IGNORE = b"*\n"
 # nothing is attached from it.
 FILES_MAX = 10
 BYTES_MAX = 50 * 1024 * 1024
+# A sibling younger than this is left alone by the sweep (M4): a second
+# start of the same session may have just made it and hold its lock.
+FRESH_SEC = 60
 
 _held: "Outbox | None" = None
 _make_lock = threading.Lock()
@@ -75,19 +75,19 @@ class Outbox:
 
 
 def _clean_key(session: str) -> str:
-    """A session's name as a directory part of the outbox: lower-case, the
-    name's own characters kept where they fit a plain name, else '-'; the
-    random part of the directory does the real separating."""
-    key = "".join(ch if ch in "abcdefghijklmnopqrstuvwxyz0123456789._-" else "-"
-                  for ch in session.lower()).strip("-")
-    return key[:48] or "session"
+    """A session's name as a directory part of the outbox: the first 12
+    hex characters of SHA-256 of the lower-cased name, so no name is a
+    prefix of another's (M4 of the boundary read: `sess` and `sess.2` must
+    never share a sweep) and no long name is truncated into another's."""
+    return hashlib.sha256(session.lower().encode()).hexdigest()[:12]
 
 
 def name_ok(name: str) -> bool:
     """A plain file name of the outbox: not empty, no separator, no parent,
     and no dot-name — the marker ignore file is the server's, and a name
     that must not be unlinked is refused before anything opens."""
-    return bool(name) and "/" not in name and name not in (".", "..") and not name.startswith(".")
+    return (bool(name) and "/" not in name and name not in (".", "..")
+            and not name.startswith(".") and "\x00" not in name)
 
 
 def _marker_fd(rootfd: int, key: str) -> tuple[int, str, int] | None:
@@ -97,7 +97,7 @@ def _marker_fd(rootfd: int, key: str) -> tuple[int, str, int] | None:
     just made and holds is read. Returns (fd, name, the ignore file's fd,
     held locked); None when the workspace refuses."""
     for _ in range(8):  # a taken name costs a new random part, nothing else
-        name = f"{key}.{secrets.token_hex(4)}"
+        name = f"{key}.{secrets.token_hex(4)}"  # 8 hex: _sibling's exact form
         try:
             os.mkdir(name, 0o700, dir_fd=rootfd)
         except OSError as exc:
@@ -127,6 +127,15 @@ def _marker_fd(rootfd: int, key: str) -> tuple[int, str, int] | None:
     return None
 
 
+def _sibling(name: str, key: str) -> bool:
+    """The exact form of this session's outbox directories (M4):
+    `<key>.<8 hex>`, nothing else — a prefix match would also take another
+    session whose name extends this one's."""
+    part = name.split(".")
+    return (len(part) == 2 and part[0] == key
+            and len(part[1]) == 8 and all(c in "0123456789abcdef" for c in part[1]))
+
+
 def _open_dir(dirfd: int, name: str) -> int | None:
     """`name` below `dirfd` opened as a directory without following a
     symlink (ELOOP on one), None when it refuses."""
@@ -141,7 +150,8 @@ def _plain_empty(fd: int) -> bool:
     """The opened directory is this uid's and holds nothing (never adopt)."""
     try:
         st = os.fstat(fd)
-        return stat_mod.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid() and not os.listdir(fd)
+        return (stat_mod.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid()
+                and st.st_mode & 0o077 == 0 and not os.listdir(fd))
     except OSError:
         return False
 
@@ -157,7 +167,12 @@ def _stale(rootfd: int, key: str, mine: str) -> None:
     except OSError:
         return
     for name in names:
-        if name == mine or not name.startswith(f"{key}."):
+        if name == mine or not _sibling(name, key):
+            continue
+        try:
+            if os.stat(name, dir_fd=rootfd, follow_symlinks=False).st_mtime > time.time() - FRESH_SEC:
+                continue  # just made (a second start racing this one): left alone
+        except OSError:
             continue
         fd = _open_dir(rootfd, name)
         if fd is None:
@@ -249,10 +264,11 @@ def _held_still_there(box: Outbox) -> bool:
     if not stat_mod.S_ISDIR(st.st_mode) or st.st_nlink == 0:
         return False
     try:
-        os.stat(box.path, follow_symlinks=False)
+        st = os.stat(box.path, follow_symlinks=False)
     except OSError:
         return False
-    return True
+    held = os.fstat(box.fd)
+    return (st.st_dev, st.st_ino) == (held.st_dev, held.st_ino)  # L3: a recreated path is not ours
 
 
 def _make(session: str) -> Outbox:
@@ -296,7 +312,8 @@ def _make(session: str) -> Outbox:
 def bounds(fd: int) -> tuple[int, int]:
     """(files, bytes) the outbox holds, the marker not counted — the refusal
     rule is the caller's: while it holds more than FILES_MAX files or
-    BYTES_MAX bytes, nothing is attached from it."""
+    BYTES_MAX bytes, nothing is attached from it. The walk stops at
+    FILES_MAX + 1 files: a huge outbox costs no full listing (L4)."""
     files, total = 0, 0
     try:
         entries = os.listdir(fd)
@@ -306,6 +323,8 @@ def bounds(fd: int) -> tuple[int, int]:
         if entry == ".gitignore":
             continue
         files += 1
+        if files > FILES_MAX:
+            return files, total  # already over: the reason is the count
         try:
             total += os.stat(entry, dir_fd=fd, follow_symlinks=False).st_size
         except OSError:

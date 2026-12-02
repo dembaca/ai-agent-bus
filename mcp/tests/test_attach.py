@@ -392,13 +392,22 @@ async def test_a_bot_less_session_refuses_attach_to_a_dm(monkeypatch):
 
 async def _held(session: str, tmp_path: Path, monkeypatch) -> "object":
     """The outbox held for `session` below `tmp_path` as the workspace, fresh
-    for each test (the module holds one per process)."""
+    for each test (the module holds one per server start)."""
     from mattermost_ai_agent_bus import outbox
 
     monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
     outbox._held = None
     return outbox, outbox.hold(session)
 
+
+
+def _sibling_of(session: str, suffix: str) -> str:
+    """The exact outbox directory name of `session` (M4): <12 hex of the
+    key's hash>.<8 hex>."""
+    import hashlib
+
+    key = hashlib.sha256(session.lower().encode()).hexdigest()[:12]
+    return f"{key}.{suffix}"
 
 async def test_the_outbox_is_made_fresh_and_never_adopted(tmp_path, monkeypatch):
     """#508's plan read, 1: a fresh `<session>.<random>` per server start,
@@ -409,7 +418,7 @@ async def test_the_outbox_is_made_fresh_and_never_adopted(tmp_path, monkeypatch)
     outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
     assert box.path.parent == tmp_path / ".mm-outbox"
     name = box.path.name
-    assert name.startswith("kohry2.") and len(name.split(".")) == 2
+    assert name == _sibling_of("kohry2", name.split(".")[1])  # <hash12>.<8 hex>
     st = os.stat(box.path)
     assert st.st_mode & 0o777 == 0o700
     assert os.listdir(box.path) == [".gitignore"]
@@ -425,14 +434,23 @@ async def test_the_outbox_is_made_fresh_and_never_adopted(tmp_path, monkeypatch)
     assert r.returncode == 0, "the outbox's file is not ignored by git"
     os.unlink(box.path / "chart.png")
     # a planted sibling of the same session with a forged marker: not adopted
-    planted = tmp_path / ".mm-outbox" / "kohry2.planted"
+    planted = tmp_path / ".mm-outbox" / _sibling_of("kohry2", "aaaa1111")
     planted.mkdir()
     (planted / ".gitignore").write_bytes(outbox._MARKER + outbox._IGNORE)
     (planted / "key.txt").write_text("secret = hunter2\n")
+    os.utime(planted, (0, 0))  # older than FRESH_SEC: the sweep may take it
     outbox._held = None  # a new server start
     box2 = outbox.hold("kohry2")
     assert box2.path != planted and box2.path != box.path
     assert not planted.exists()  # emptied as a stale sibling, never read
+    # a prefix of another session's name never sweeps it (M4)
+    other = tmp_path / ".mm-outbox" / _sibling_of("kohry2x", "aaaa1111")
+    other.mkdir()
+    os.utime(other, (0, 0))
+    (other / "x.txt").write_text("x")
+    outbox._held = None
+    outbox.hold("kohry2")
+    assert (other / "x.txt").exists()  # kohry2x is not kohry2
 
 
 async def test_a_planted_mm_outbox_link_is_refused(tmp_path, monkeypatch):
@@ -477,7 +495,7 @@ async def test_read_file_takes_a_regular_file_and_refuses_the_rest(tmp_path, mon
     os.mkfifo(box.path / "pipe")
     with pytest.raises(attach.NotAllowed, match="no regular file"):
         await attach.read_file("kohry2", "pipe")
-    os.unlink(box.path / "pipe")
+    assert os.listdir(box.path) == [".gitignore"]  # M3: removed after the refusal
     (box.path / "elsewhere").mkdir()
     (box.path / "elsewhere" / "x.txt").write_text("hi")
     with pytest.raises(attach.NotAllowed):
@@ -487,6 +505,7 @@ async def test_read_file_takes_a_regular_file_and_refuses_the_rest(tmp_path, mon
     (box.path / "link.txt").symlink_to(target)
     with pytest.raises(attach.NotAllowed):
         await attach.read_file("kohry2", "link.txt")
+    assert "link.txt" not in os.listdir(box.path)  # M3: removed after the refusal
     shutil.rmtree(box.path / "elsewhere")
 
 
@@ -595,17 +614,18 @@ async def test_stale_siblings_of_the_session_are_emptied(tmp_path, monkeypatch):
     from mattermost_ai_agent_bus import outbox
 
     monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
-    stale = tmp_path / ".mm-outbox" / "kohry2.deadbeef"
+    stale = tmp_path / ".mm-outbox" / _sibling_of("kohry2", "deadbeef")
     stale.mkdir(parents=True)
     (stale / "old.txt").write_text("old")
-    other = tmp_path / ".mm-outbox" / "another.ffff"
+    os.utime(stale, (0, 0))
+    other = tmp_path / ".mm-outbox" / _sibling_of("another", "ffffaaaa")
     other.mkdir()
     (other / "keep.txt").write_text("keep")
     outbox._held = None
     box = outbox.hold("kohry2")
     assert not stale.exists()
     assert (other / "keep.txt").exists()  # another session's stays
-    assert box.path.name.startswith("kohry2.")
+    assert box.path.name == _sibling_of("kohry2", box.path.name.split(".")[1])
 
 
 async def test_read_file_refuses_a_text_file_that_holds_a_credential(tmp_path, monkeypatch):
@@ -744,19 +764,21 @@ async def test_a_live_sibling_of_the_same_session_is_left_alone(tmp_path, monkey
     monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
     from mattermost_ai_agent_bus import outbox
 
-    live = tmp_path / ".mm-outbox" / "kohry2.live00"
+    live = tmp_path / ".mm-outbox" / _sibling_of("kohry2", "live00aa")
     live.mkdir(parents=True)
     ign = os.open(str(live / ".gitignore"), os.O_WRONLY | os.O_CREAT, 0o600)
     os.write(ign, outbox._MARKER + outbox._IGNORE)
     _fcntl.flock(ign, _fcntl.LOCK_EX | _fcntl.LOCK_NB)  # the other server holds it
-    dead = tmp_path / ".mm-outbox" / "kohry2.dead00"
+    os.utime(live, (0, 0))  # idle far beyond FRESH_SEC: the lock alone protects it
+    dead = tmp_path / ".mm-outbox" / _sibling_of("kohry2", "dead00bb")
     dead.mkdir()
     os.write(os.open(str(dead / ".gitignore"), os.O_WRONLY | os.O_CREAT, 0o600),
              outbox._MARKER + outbox._IGNORE)
     (dead / "old.txt").write_text("old")
+    os.utime(dead, (0, 0))
     outbox._held = None
     outbox.hold("kohry2")
-    assert (live / ".gitignore").exists()  # a live server's stays
+    assert (live / ".gitignore").exists()  # a live server's stays, however idle
     assert not dead.exists()  # a dead one's goes
     _fcntl.flock(ign, _fcntl.LOCK_UN)
     os.close(ign)
@@ -776,3 +798,76 @@ async def test_a_short_read_still_attaches_the_whole_file(tmp_path, monkeypatch)
     monkeypatch.setattr(os, "read", short)
     name, data, _ = await attach.read_file("kohry2", "all.txt")
     assert data == b"the whole file, in one piece" and reads["n"] > 1
+
+
+def test_the_made_directory_is_ours_and_empty_and_plain(tmp_path, monkeypatch):
+    """L5 of the boundary read: a directory that is not 0700, not this uid's
+    or not empty is not the server's — each guard proven alone (dropping one
+    passes without this test)."""
+    from mattermost_ai_agent_bus import outbox
+
+    d = tmp_path / "d"
+    d.mkdir()
+    os.chmod(d, 0o700)  # the server's own form; a plain mkdir is 0755
+    fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        assert outbox._plain_empty(fd)  # the honest case
+        os.chmod(d, 0o770)
+        assert not outbox._plain_empty(fd)  # group bits: not plain
+        os.chmod(d, 0o700)
+        (d / "x").write_text("not empty")
+        assert not outbox._plain_empty(fd)
+        (d / "x").unlink()
+        monkeypatch.setattr(os, "geteuid", lambda: -1)
+        assert not outbox._plain_empty(fd)  # another uid's: never adopted
+    finally:
+        os.close(fd)
+
+
+async def test_a_nul_in_the_name_is_refused_not_raised(tmp_path, monkeypatch):
+    """L2: a NUL in the name never reaches the kernel — a raw ValueError is
+    not an answer the agent can read."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    with pytest.raises(attach.NotAllowed, match="no plain file name"):
+        await attach.read_file("kohry2", "bad\x00name")
+
+
+async def test_a_recreated_outbox_path_gets_a_fresh_one(tmp_path, monkeypatch):
+    """L3: on APFS a removed-then-recreated path can hold a live descriptor;
+    the held directory is compared with its path's identity — a recreated
+    path means a fresh outbox, never the old descriptor's files."""
+    from mattermost_ai_agent_bus import outbox
+
+    monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
+    outbox._held = None
+    box = outbox.hold("kohry2")
+    (box.path / "note.txt").write_text("hello")
+    import shutil
+
+    shutil.rmtree(box.path)
+    (tmp_path / ".mm-outbox" / box.path.name).mkdir()  # the name back, another dir
+    (tmp_path / ".mm-outbox" / box.path.name / "planted.txt").write_text("planted")
+    # note.txt is gone with the old directory: the read fails closed, the
+    # refusal names the outbox — and the next hold is a fresh directory,
+    # never the old descriptor reading a path that is not its own
+    with pytest.raises(attach.NotAllowed, match="is not in the outbox"):
+        await attach.read_file("kohry2", "note.txt")
+    fresh = outbox.hold("kohry2")
+    assert fresh.path != box.path
+    assert (tmp_path / ".mm-outbox" / box.path.name / "planted.txt").exists()
+
+
+async def test_the_bounds_stop_at_the_limit(tmp_path, monkeypatch):
+    """L4: a huge outbox costs no full walk — the count stops at the limit
+    and the refusal names it."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    for i in range(11):
+        (box.path / f"f{i}.txt").write_text("x")
+    fd = os.open(box.path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        files, _ = outbox.bounds(fd)
+        assert files == 11  # listed only to the limit
+    finally:
+        os.close(fd)
+    for i in range(11):
+        (box.path / f"f{i}.txt").unlink(missing_ok=True)
