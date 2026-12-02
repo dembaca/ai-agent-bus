@@ -2029,6 +2029,68 @@ The rule that an operator reads the guest channels of agents that trust them onl
     first read); it loads the graph and
     its drawing libraries only when the strip unfolds. An unknown `scope` is a
     400; the route is behind the login and counted under its own bucket.
+13. **The Progress page** (#326, ADR-015 point 10).
+    `GET /v1/goals?by=home|repo|owner|none&scope=mine|trusting|everyone` answers
+    the console's fourth view, between Asks and Stats, from the session's own
+    reading: the goals of the homes this login may see, as the coordinators
+    estimate them. A home's goal record (the bridge's, one subject per home,
+    `<goals>.<home>.v1` in the stream `GOALS`, the record of #364) reaches a
+    session only through the login's own goals consumer on
+    `deliver.person.<login>.goals`, which the person's subscribe right
+    `deliver.person.<login>.>` already covers; the console subscribes there at
+    each connect. **Not built yet: the login service makes no goals consumer for
+    a person** (beside the presence and stats consumers of step 3, filter
+    `<goals>.<channel>.v1` for each channel the person may see, from 90 days
+    back for the trend), so until it does no record arrives and the answer is
+    empty with `reading.reason` saying why, never a goal at 0 (the reason also
+    says when the session is not reading the bus, or when every record that
+    arrived was refused). Each record is
+    decoded strictly with the bridge's bounds (1 to 16 goals, 32 steps, the five step
+    states, https links, no unknown or doubled key, no control or direction
+    character, a blank title, no RFC 3339 time, a `v` other than the integer 1)
+    and dropped whole otherwise. The stream `GOALS` and the prefix `goals` are
+    fixed for now. **Who sees a goal**, by the owner's decision of 2026-11-29 (ask
+    `n1:ai-agent-bus-dev:2318`): the same rule as the Agents page, a record counts
+    only when its subject's home is one this login's presence consumer delivers a
+    membership of (`Fleet.channels`: the homes the person is a member of, public
+    homes and the homes and guest channels of agents that trust the person, step
+    3's rule), whatever a consumer delivered. Memberships count for 24 h, so (a)
+    a home whose agents have all been gone for more than 24 h drops off the page,
+    though the stream keeps its record for 90 days, and (b) a person who loses a
+    home still sees its goals for up to 24 h in a running session. The scopes are step 11's (`groups.scope_agents`): "mine" the homes of the
+    operator's own agents, "trusting" those of the agents that name it as owner
+    or trusted, "everyone" every home in view. The newest record of a home is
+    its state, kept in full; every update (at most 200 a home) is kept reduced to
+    what the trend and the pace read: per goal its percent, end and the names of
+    its done steps. A session keeps at most 500 homes (`HOMES_MAX`): the records
+    of a 501st home are dropped silently. `reading.records` counts the updates of homes in view. Per goal the
+    answer gives the record's own estimate with who estimated it and when (unset,
+    the record's `by` and `at`), null without one (n/a, never 0); `stale` when
+    that estimate, else the record, is older than two hours; `waitsOnYou`, the
+    steps in `waits-human` whose `who` is the operator's anchor, so `who` must be
+    the bare login name to count (null without the anchor, and 0 for a record an
+    agent of another owner wrote: it is data for the operator, never a step that
+    waits on them); the owner, the attested owner of the agent that wrote the
+    newest record (its anchor keys the Owner grouping, its name labels it), and
+    `foreign` (the writer's owner is not the operator, null without the anchor),
+    which the card shows as "written by an agent of <owner>" in place of "owner
+    <owner>"; the steps as stated; the trend (percent and end of each update,
+    at most 48); and the pace, the steps the records state as done since the
+    newest record a day old (else the oldest one). The console computes no
+    percent: how much a started step counts is the coordinator's; its only
+    numbers are counts of the stated steps (those waiting on the operator, the
+    pace). The groups
+    come with their goals, those with a step that waits on the operator first,
+    then by name; done and dropped goals apart in `finished`; `counts` gives
+    each scope's open goals. The page draws one card per goal (title line with
+    the chips "n steps wait on you", "stale" and the estimated end, the percent
+    bar, who estimated and when, the start and the time so far, the pace, the
+    steps as boxes as wide as their weight with a legend of the five states, a
+    click on a step showing its name, state, who and links, the trend with one
+    line on how the end moved); a click on the card's head folds it, remembered
+    per person like the other choices, and the finished goals sit in a folded
+    list at the bottom. An unknown `by` or `scope` is a 400; the route is
+    behind the login and counted under its own bucket.
 
 ### Error Handling
 
@@ -2070,6 +2132,13 @@ The rule that an operator reads the guest channels of agents that trust them onl
 | 8 | An agent's parts without `tok`, with an empty `all`, `ovh` or `coord`, or with more overhead than their own total | Its token row or that field n/a; the overhead held to each part's total |
 | 8 | One agent's row breaks the arithmetic | That row's numbers n/a, with a warning; the other rows and the endpoint stay |
 | 10 | A STATS line or a presence record breaks the rules of its format | Dropped whole, counted on the page (`choirbus_console_stats_lines_refused_total`, `choirbus_console_fleet_records_refused_total`) at the event, never shown; a group whose report arithmetic fails is skipped, no series |
+| 13 | No goals consumer for the login (the login service makes none yet), or no home in view keeps a goal record | `/v1/goals` answers no goal and `reading.reason` says why; the page shows that sentence, never a goal at 0 |
+| 13 | A goal record outside the bridge's bounds, with an unknown or doubled key, or on a subject of another home than it names | Dropped whole with a warning that carries none of it, counted in `reading.refused` |
+| 13 | A goal record of a home this login's presence consumer does not deliver | Not shown, and not counted in `reading.records` |
+| 13 | Every agent of a home gone for more than 24 h | Its memberships age out: the home leaves `Fleet.channels` and its goals drop off the page, though `GOALS` keeps the record for 90 days (the owner's decision of 2026-11-29 keeps the rule) |
+| 13 | A person loses a home (the directory drops the membership) | The next renewal's presence consumer no longer delivers it, but memberships already read count for up to 24 h: the goals stay visible that long in a running session |
+| 13 | Goal records of more than 500 homes reach one session | The 501st home's records are dropped silently; the first 500 stay |
+| 13 | A goal without an estimate | Percent and end n/a, never 0; the card says no one estimated yet |
 
 ## 6.44 An agent's own bot in Mattermost
 
