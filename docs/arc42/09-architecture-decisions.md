@@ -2607,7 +2607,10 @@ hooks, the relay and the signed host copy are gone, and the server is a
 stdio child of the harness — inside the sandbox under corral. Decision 1
 is narrowed, not dropped: **the server never opens a path the agent names
 outside its own sandbox** (a future host process keeps the old rule whole).
-Inside the sandbox, three bounds hold (RT-6.33 step 1, #508's review):
+Inside the sandbox, three bounds hold (RT-6.33 step 1, #508's review; the
+deny list among them is **best effort** — it names the server's own files
+so no ordinary mistake leaks one, and cannot promise a path outside the
+confined roots holds nothing worth protecting):
 
 - **The confinement is the boundary:** the resolved path must lie in the
   workspace or the temp directory, under corral as well. Without corral
@@ -2634,11 +2637,15 @@ transcript shows what left the machine.
 
 **Decision:**
 
-1. **The server never opens a path the agent names.** The bytes come from
-   inside the sandbox: `mm-agent-post.sh --file PATH` reads the file with the
-   agent's own rights (curl, in the sandbox, where corral's rules apply) and
-   sends it as the body of `POST /v1/files` to the hook API (RT-6.17, the
-   session's key). The same single path holds without corral: no second mode.
+1. **The server opens a path the agent names only inside its own confined
+   roots.** The bytes come from inside the sandbox: `mm-agent-post.sh --file
+   PATH` reads the file with the agent's own rights (curl, in the sandbox,
+   where corral's rules apply) and sends it as the body of `POST /v1/files`
+   to the hook API (RT-6.17, the session's key); the `attach` tool's `path`
+   argument reads a file confined to the workspace and the temp directory,
+   through a per-component no-follow walk, with a best-effort deny list for
+   the server's own files (the amendment above). The same holds without
+   corral: no second mode.
 2. **Small text files without a shell:** the `attach(name, text)` tool
    carries the text in its argument, at most 100 KB. Base64 in a tool
    argument would be safe too, but costs about one token per three bytes (a

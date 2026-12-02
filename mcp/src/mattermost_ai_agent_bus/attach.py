@@ -1,19 +1,21 @@
 """Files an agent attaches to its posts (RT-6.33, ADR-012).
 
-The bytes an agent sends always come from inside the sandbox: the shell sends
-them to the hook API (`POST /v1/files`, read by curl with the agent's own
-rights), or the `attach` tool carries a small text in its argument — and,
-since the plan B cutover removed the host side (RT-6.18 step 15, #474), the
-`attach` tool also reads a **path** the agent names: the server is a child
-of the harness inside the same sandbox (under corral) or the same process
-user (without it), so it never reads more than the agent itself; the old
-rule against opening agent-named paths held a host process outside the
-sandbox, and none exists (ADR-012 amendment, drafted). What the rule keeps
-is the deny list: the server's own files — the state directory, the login
+The bytes an agent sends come from a confined path: the shell sends them
+to the hook API (`POST /v1/files`, read by curl with the agent's own
+rights), the `attach` tool carries a small text in its argument, and,
+since the plan B cutover removed the host side (RT-6.18 step 15, #474),
+the `attach` tool also reads a **path** the agent names — confined to the
+workspace and the temp directory (the harness's own permission rules bound
+the agent, never a server, so the confinement is the boundary, with and
+without corral; ADR-012 amendment, drafted) and opened through a
+per-component `O_NOFOLLOW` walk from an allowed root, so a parent swapped
+for a symlink cannot hand the read a file outside them. The deny list is
+best effort: the server's own files — the state directory, the login
 store and its locks, wherever the environment puts them (`XDG_STATE_HOME`,
-`HOME`) — are never attached, so no session file, endpoint key or login
-credential leaves through a post. Symlinks are resolved first, so a link
-that names a denied file stays denied (`read_file`).
+`HOME`) — are checked by identity, entries and subdirectories alike, and
+never attached; a text file is scanned for credentials and refused by line
+number. The confinement bounds where a file may come from; it does not
+decide whether its content is safe to post.
 
 Before anything goes to Mattermost the bytes are checked here: the type by
 its magic bytes, never by the name (PNG, JPEG, GIF, WebP, PDF; a text type
@@ -32,7 +34,7 @@ import time
 import unicodedata
 from pathlib import Path
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Iterator
 
 if TYPE_CHECKING:
     from .port import ChatPort
@@ -162,11 +164,16 @@ def _denied_dirs() -> list[Path]:
 # them a path could reach a file the agent may not read (a key, a config
 # outside the workspace). The confinement is the boundary.
 def _allowed_dirs() -> list[Path]:
+    import os as _os
     import tempfile
 
     from . import session_file
 
-    dirs = [Path(session_file.workspace()[0]), Path(tempfile.gettempdir())]
+    dirs = [Path(session_file.workspace()[0])]
+    # only the environment's own temp dir: without TMPDIR a shared /tmp is
+    # not the agent's, and Python's fallback to the cwd is never allowed
+    if _os.environ.get("TMPDIR") or _os.environ.get("TEMP") or _os.environ.get("TMP"):
+        dirs.append(Path(tempfile.gettempdir()))
     return [d.resolve() for d in dirs if d]
 
 
@@ -179,25 +186,88 @@ def _under(path: Path, directory: Path) -> bool:
 # A private key block: PEM or OPENSSH (the server's error-line detector has
 # no need of it; a file's content does — #508's review, point 6).
 _KEY_BLOCK = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+# The word half of the server's detector, tuned to `key=value` shapes for a
+# file's content (#508's review, 3): prose that merely names a concept
+# ("the design of the page") passes; a line that assigns one does not.
+_ASSIGNED = re.compile(r"(?i)(?:token|secret|password|passwd|pwd|credential|"
+                      r"authorization|auth|cookie|bearer|basic|api_key|apikey|"
+                      r"access_key|private_key|client_secret)\s*[:=]\s*\S")
+# A bare credential the words need not name: a JWT (three base64url parts),
+# an AWS key id, a GitHub token, or a long base64 body under a key block.
+_JWT = re.compile(r"ey[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
+_AWS_KEY = re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}")
+_GH_TOKEN = re.compile(r"gh[pousr]_[A-Za-z0-9]{30,}")
+
+
+# A userinfo URL (the server's detector has the same; a password in a URL).
+_USERINFO = re.compile(r"[a-z][a-z0-9+.-]*://[^\s/@]+@")
 
 
 def _looks_secret(data: bytes) -> int | None:
     """The first line of a text file that holds what looks like a credential
-    (a token word, a bearer, a password in a URL, a private key block), else
-    None. Binary types are not scanned: only their magic bytes decide them
+    — the server's whole detector, tuned for a file's content (#508's
+    review, 3): a `key=value` shape, a userinfo URL, a bare JWT, an AWS key
+    id, a GitHub token, a private key block; prose that only names a concept
+    passes. Binary types are not scanned: only their magic bytes decide them
     (check). The refusal names the line, never the content."""
     if sniff(data) != "text":
         return None
-    from . import server  # late: server imports this module first
-
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         return None
     for no, line in enumerate(text.splitlines(), start=1):
-        if server._SECRETISH.search(line) or _KEY_BLOCK.search(line):
+        if (_ASSIGNED.search(line) or _KEY_BLOCK.search(line) or _JWT.search(line)
+                or _AWS_KEY.search(line) or _GH_TOKEN.search(line)
+                or _USERINFO.search(line)):
             return no
     return None
+
+
+def _open_confined(resolved: Path, allowed: list[Path]) -> int | None:
+    """Open the resolved file through a per-component walk with `O_NOFOLLOW`
+    from an allowed root (#508's review, the race): every component is opened
+    relative to its parent's dir_fd and refuses to be a symlink, so a parent
+    swapped between the resolve and the open cannot hand the read a file
+    outside the allowed roots — it raises ELOOP or ENOENT instead. None when
+    the resolved path lies in no allowed root (the caller refuses)."""
+    for d in allowed:
+        try:
+            rel = resolved.relative_to(d)
+        except ValueError:
+            continue
+        parts = list(rel.parts)
+        if not parts:
+            return None  # the root itself is no file
+        dirfd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        try:
+            for part in parts[:-1]:
+                nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+                              | os.O_CLOEXEC, dir_fd=dirfd)
+                os.close(dirfd)
+                dirfd = nxt
+            return os.open(parts[-1], os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+                           | os.O_CLOEXEC, dir_fd=dirfd)
+        finally:
+            os.close(dirfd)
+    return None
+
+
+def _denied_identities(d: Path, depth: int = 0) -> "Iterator[os.stat_result]":
+    """The stat of every entry of a denied dir and, bounded, of its
+    subdirectories (#508's review, low: the identity check covers them
+    too; the state dir is flat today, so the walk is cheap and bounded)."""
+    try:
+        entries = list(os.scandir(d))
+    except OSError:
+        return
+    for e in entries:
+        try:
+            yield os.stat(e.path, follow_symlinks=False)
+        except OSError:
+            continue
+        if e.is_dir(follow_symlinks=False) and depth < 2:
+            yield from _denied_identities(Path(e.path), depth + 1)
 
 
 async def read_file(path: str) -> tuple[str, bytes]:
@@ -224,7 +294,14 @@ async def read_file(path: str) -> tuple[str, bytes]:
         raise NotAllowed(f"path {path[:60]!r} does not name a file: {type(exc).__name__}") from exc
     if not resolved.is_file():
         raise NotAllowed(f"path {path[:60]!r} is no regular file")
-    if not any(_under(resolved, d) for d in _allowed_dirs()):
+    allowed = _allowed_dirs()
+    from . import session_file
+
+    if any(session_file.too_broad(str(d)) for d in allowed):
+        # the confinement is the boundary: a workspace of / or the home
+        # directory is no workspace, and a path would reach everything
+        raise NotAllowed("no workspace to confine a path to; set CB_WORKSPACE")
+    if not any(_under(resolved, d) for d in allowed):
         raise NotAllowed(f"path {path[:60]!r} lies outside the workspace "
                          "and the temp directory")
     denied = _denied_dirs()
@@ -233,30 +310,26 @@ async def read_file(path: str) -> tuple[str, bytes]:
             raise NotAllowed(f"path {path[:60]!r} is the bus's own state and is refused")
     import anyio
 
-    def _open_and_check() -> bytes:
+    def _open_and_check() -> tuple[bytes, str]:
         import stat as stat_mod
 
-        # O_NOFOLLOW: the resolved name is what was checked; a swap of it
-        # for a link raises ELOOP instead of opening another file.
-        fd = os.open(resolved, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
+        # the per-component walk opens exactly the resolved path or fails;
+        # a parent swapped for a symlink since the resolve raises here
+        fd = _open_confined(resolved, allowed)
+        if fd is None:
+            raise NotAllowed(f"path {path[:60]!r} lies outside the workspace "
+                             "and the temp directory")
         try:
             st = os.fstat(fd)
             if not stat_mod.S_ISREG(st.st_mode):
                 raise NotAllowed(f"path {path[:60]!r} is no regular file")
             if st.st_size > FILE_MAX:
                 raise NotAllowed(f"the file is over {FILE_MAX // 2**20} MB")
-            # identity: an entry of a denied dir with the opened file's
-            # device and inode is the same file — a case variant, a hardlink
+            # identity, best effort: a file of a denied dir (or its subdirs,
+            # bounded) with the opened device and inode is the same file —
+            # a case variant, a hardlink
             for d in denied:
-                try:
-                    entries = list(os.scandir(d))
-                except OSError:
-                    continue
-                for e in entries:
-                    try:
-                        est = os.stat(e.path, follow_symlinks=False)
-                    except OSError:
-                        continue
+                for est in _denied_identities(d):
                     if (est.st_dev, est.st_ino) == (st.st_dev, st.st_ino):
                         raise NotAllowed(f"path {path[:60]!r} is the bus's own "
                                          "state and is refused")
@@ -265,19 +338,18 @@ async def read_file(path: str) -> tuple[str, bytes]:
                 raise NotAllowed(f"the file is over {FILE_MAX // 2**20} MB")
             line = _looks_secret(data)
             if line is not None:
-                raise NotAllowed(f"the file's line {line} looks like a credential; "
-                                 "redact it and send it with text")
-            return data
+                raise NotAllowed(f"the file's line {line} looks like a credential")
+            return data, str(resolved)
         finally:
             os.close(fd)
 
     try:
-        data = await anyio.to_thread.run_sync(_open_and_check)
+        data, real = await anyio.to_thread.run_sync(_open_and_check)  # the walk opened exactly this
     except NotAllowed:
         raise
     except OSError as exc:  # a race, or a permission the sandbox denies
         raise NotAllowed(f"path {path[:60]!r} could not be read: {type(exc).__name__}") from exc
-    return resolved.name, data
+    return os.path.basename(real), data
 
 
 def _prune(now: float) -> None:

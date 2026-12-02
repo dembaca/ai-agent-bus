@@ -1426,7 +1426,7 @@ Everything the server writes in its state directory goes through one helper: a n
 
 ## 6.33 An agent attaches a file
 
-**Purpose:** A human asks an agent for a bar chart; until 0.90.0 it could only post text bars. Now an agent attaches files to its posts, images above all. The bytes come from inside the sandbox (ADR-012): the shell sends them over the hook API, or the `attach` tool carries a small text in its argument or — since the plan B cutover left no host process (RT-6.18 step 15, #474) — reads a path the agent names with the server's own rights, which inside the sandbox are exactly the agent's.
+**Purpose:** A human asks an agent for a bar chart; until 0.90.0 it could only post text bars. Now an agent attaches files to its posts, images above all. The bytes come from inside the sandbox (ADR-012): the shell sends them over the hook API, or the `attach` tool carries a small text in its argument or — since the plan B cutover left no host process (RT-6.18 step 15, #474) — reads a path the agent names, **confined to the workspace and the temp directory**: the harness's own permission rules bound the agent, never a server, so the confinement is the boundary, with a best-effort deny list for the server's own files and a credential scan of text files.
 
 **Trigger:** The agent runs `mm-agent-post.sh --file PATH … MESSAGE`, or calls `attach(name, text, path, channel, to)` and then `post_message` / `reply_in_thread` with `files`.
 

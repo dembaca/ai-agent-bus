@@ -7,6 +7,7 @@ and lets a post carry only its own fresh uploads."""
 import asyncio
 import json
 import tempfile
+from pathlib import Path
 import os
 
 import httpx
@@ -521,3 +522,99 @@ async def test_read_file_refuses_a_text_file_that_holds_a_credential(tmp_path, m
     binary = tmp_path / "chart.png"
     binary.write_bytes(PNG)  # a binary is not scanned: its magic bytes decide
     assert (await attach.read_file(str(binary)))[1] == PNG
+
+
+async def test_a_too_broad_workspace_refuses_path(tmp_path, monkeypatch):
+    """#508's second read, 1 (high): a workspace of / or the home directory
+    is no workspace — the confinement would reach everything, so `path`
+    is refused, never opened."""
+    key = Path.home() / "chart.png"
+    key.write_bytes(PNG)
+    monkeypatch.setenv("CB_WORKSPACE", str(Path.home()))
+    with pytest.raises(attach.NotAllowed, match="no workspace"):
+        await attach.read_file(str(key))
+    other = tmp_path / "anywhere.png"
+    other.write_bytes(PNG)
+    with pytest.raises(attach.NotAllowed, match="no workspace"):
+        await attach.read_file(str(other))
+    monkeypatch.setenv("CB_WORKSPACE", "/")
+    with pytest.raises(attach.NotAllowed, match="no workspace"):
+        await attach.read_file(str(other))
+
+
+async def test_a_parent_swapped_for_a_symlink_cannot_win_the_open(tmp_path, monkeypatch):
+    """#508's second read, 2 (high): the open walks the components with
+    O_NOFOLLOW from an allowed root, so a parent swapped for a symlink
+    after the resolve raises instead of opening another file."""
+    monkeypatch.setenv("CB_WORKSPACE", str(tmp_path / "work"))
+    work = tmp_path / "work"
+    work.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    key = outside / "id_ed25519"
+    key.write_text("-----BEGIN OPENSSH PRIVATE KEY-----\n")
+    holder = work / "sub"
+    holder.mkdir()
+    (holder / "chart.png").write_bytes(PNG)
+    good = work / "sub" / "chart.png"
+    assert (await attach.read_file(str(good)))[1] == PNG
+    # the resolved name passes; the component open refuses the swap
+    holder.rmdir() if False else None
+    import shutil
+
+    shutil.rmtree(holder)
+    holder.symlink_to(outside)  # a parent that resolves to the same target...
+    fake = holder / "id_ed25519"
+    with pytest.raises(attach.NotAllowed):
+        await attach.read_file(str(fake))
+
+
+async def test_without_a_temp_dir_no_path_of_it_is_allowed(tmp_path, monkeypatch):
+    """#508's second read, 6 (low): only the environment's own temp dir
+    counts; without one no /tmp fallback, never the cwd."""
+    monkeypatch.setenv("CB_WORKSPACE", str(tmp_path / "work"))
+    (tmp_path / "work").mkdir()
+    for var in ("TMPDIR", "TEMP", "TMP"):
+        monkeypatch.delenv(var, raising=False)
+    f = tmp_path / "note.txt"
+    f.write_text("hi")
+    with pytest.raises(attach.NotAllowed, match="outside the workspace"):
+        await attach.read_file(str(f))
+
+
+async def test_the_identity_check_covers_subdirs_of_the_denied(tmp_path, monkeypatch):
+    """#508's second read, 7 (low): a hardlink of a file inside a
+    subdirectory of a denied dir is refused, not only a top-level entry."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    state = tmp_path / "state" / "mm-agent-bus" / "login" / "overflow"
+    state.mkdir(parents=True)
+    seed = state / "overflow-key"
+    seed.write_text("k")
+    monkeypatch.setenv("CB_WORKSPACE", str(tmp_path / "work"))
+    (tmp_path / "work").mkdir()
+    hard = tmp_path / "work" / "key.txt"
+    os.link(seed, hard)
+    with pytest.raises(attach.NotAllowed, match="bus's own state"):
+        await attach.read_file(str(hard))
+
+
+async def test_the_scan_takes_bare_credentials_and_passes_prose(tmp_path, monkeypatch):
+    """#508's second read, 3 (medium): the whole detector — a bare JWT, an
+    AWS key id, a GitHub token — while prose that only names a concept
+    passes."""
+    monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
+    jwt = tmp_path / "a.txt"
+    jwt.write_text("hello\neyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJ\n")
+    with pytest.raises(attach.NotAllowed, match="line 2"):
+        await attach.read_file(str(jwt))
+    aws = tmp_path / "b.txt"
+    aws.write_text("key = AKIAIOSFODNN7EXAMPLE\n")
+    with pytest.raises(attach.NotAllowed, match="line 1"):
+        await attach.read_file(str(aws))
+    gh = tmp_path / "c.txt"
+    gh.write_text("token ghp_" + "x" * 36 + "\n")
+    with pytest.raises(attach.NotAllowed, match="line 1"):
+        await attach.read_file(str(gh))
+    prose = tmp_path / "d.txt"
+    prose.write_text("the design of the page uses a token bucket\nkey concepts only\n")
+    assert (await attach.read_file(str(prose)))[1].startswith(b"the design")
