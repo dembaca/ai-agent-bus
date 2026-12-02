@@ -23,7 +23,7 @@ from fakes import FakeBus, FakeRegistrar
 from test_natsbus import _login_service
 from test_planb_piece12 import rig  # noqa: F401 — the real nats-server's fixture
 
-from mattermost_ai_agent_bus import compose, nobot, sandbox, server, stats
+from mattermost_ai_agent_bus import compose, identity, lease, nobot, sandbox, server, stats
 from mattermost_ai_agent_bus.client import MattermostAdapter
 from mattermost_ai_agent_bus.nats_port import NatsPort
 from mattermost_ai_agent_bus.natsbus import NatsSettings
@@ -45,6 +45,11 @@ class Bus:
     linked: list[tuple[str, str]] = field(default_factory=list)
     dm_source: Any = None
     shown_source: Any = None
+    # the credential's granted channels (name -> id); None while no record was read (#428)
+    granted: dict[str, str] | None = None
+
+    def channel_ids(self) -> dict[str, str] | None:
+        return self.granted
 
     def planb_pieces(self, channel: str) -> frozenset[int]:
         return self.pieces.get(channel, frozenset()) if channel in self.channels else frozenset()
@@ -128,6 +133,35 @@ def test_a_channel_not_over_nats_needs_a_bot(channel: str) -> None:
     bus.channels.remove(channel)  # not asked for, or not granted by the login service
     port, _, _ = _port(bus)
     assert port.bot_needed() == f"~{channel} does not run over NATS"
+
+
+def test_a_channel_not_over_nats_is_named_before_the_grant() -> None:
+    """#428's review: a channel CB_NATS_HOMES does not list is not "not granted" — the two
+    reasons differ, and the first is the one the operator acts on."""
+    bus = Bus()
+    bus.channels.remove("lobby")
+    bus.granted = {"home": "h" * 26, "guest": "g" * 26}
+    port, _, _ = _port(bus)
+    assert port.bot_needed() == "~lobby does not run over NATS"
+
+
+def test_a_channel_the_credential_does_not_grant_says_so() -> None:
+    """#428: a wanted channel the credential does not grant has no record, so the old reason
+    said "piece 1 is off" and named the wrong cause. It says it was not granted instead."""
+    bus = Bus()
+    bus.granted = {"home": "h" * 26, "lobby": "l" * 26}
+    port, _, _ = _port(bus)
+    assert port.bot_needed() == "~guest was not granted by the login service"
+
+
+def test_an_ungranted_lobby_names_the_setting_that_decides_it() -> None:
+    """#428: the lobby is the usual one, because the login service grants it from CB_AUTH_LOBBY,
+    which is unset by default: the reason names that setting, not plan B piece 1."""
+    bus = Bus()
+    bus.granted = {"home": "h" * 26, "guest": "g" * 26}
+    port, _, _ = _port(bus)
+    assert port.bot_needed() == ("~lobby was not granted: the login service's CB_AUTH_LOBBY is "
+                                 "unset or names another channel")
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -274,7 +308,8 @@ def mcp(monkeypatch: pytest.MonkeyPatch) -> Any:
     return use
 
 
-async def test_session_start_registers_no_bot_when_all_is_on(mcp: Any) -> None:
+async def test_session_start_registers_no_bot_when_all_is_on(
+        mcp: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     port, inner, _ = _port()
     mcp(port)
     out = json.loads(await server.session_start("x"))
@@ -290,6 +325,16 @@ async def test_session_start_registers_no_bot_when_all_is_on(mcp: Any) -> None:
     inner.get_me = no_token  # type: ignore[method-assign]
     info = json.loads(await server.bus_info())
     assert info["on_bus"] is True and info["bot"] is None and info["home"] == "home"
+    # #429 point 6: the runbook's "Crown election" row reads bus_info.crown, also without a bot.
+    assert info["crown"] is False
+
+    async def crowned(_client: Any, _name: str) -> bool:
+        return True
+
+    monkeypatch.setattr(lease, "crown_here", crowned)
+    monkeypatch.setattr(identity, "nats_name", lambda _client: "agent-name")
+    info = json.loads(await server.bus_info())
+    assert info["nats_name"] == "agent-name" and info["crown"] == "~home"
 
 
 async def test_in_a_corral_sandbox_session_start_decides_before_it_refuses(
@@ -359,6 +404,9 @@ async def test_in_a_corral_sandbox_the_server_decides_at_its_start(
     assert inner.registrar.calls == []
     # with a piece off the start decided too, and found a bot needed (none registered from inside)
     assert ("no-bot decision at the server's start: a bot is needed" in caplog.text) is (off is not None)
+    # #427 point 3: at warning, since Claude Code's MCP log keeps warnings and errors only
+    said = [r for r in caplog.records if r.getMessage().startswith("no-bot decision at the server's start")]
+    assert [r.levelno for r in said] == ([logging.WARNING] if off is not None else [])
 
 
 async def test_outside_a_sandbox_the_server_decides_at_its_start_too(

@@ -829,3 +829,52 @@ func TestCreateWithFilesFileFactsAndPatch(t *testing.T) {
 	}
 	var _ mirror.FileSink = c // the agents' own bots post files
 }
+
+// #460: UserByName reads a user by username with a bot's description, and
+// tells an unknown name (ErrNoSuchUser) from a failed read.
+func TestUserByName(t *testing.T) {
+	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v4/users/username/lab-agent":
+			json.NewEncoder(w).Encode(map[string]any{"id": "u42", "username": "lab-agent", "is_bot": true,
+				"bot_description": "owner: @alice", "delete_at": 0})
+		case "/api/v4/users/username/broken":
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	u, err := c.UserByName(context.Background(), "lab-agent")
+	if err != nil || u.ID != "u42" || !u.IsBot || u.Description != "owner: @alice" || u.Deactivated {
+		t.Fatalf("got %+v %v", u, err)
+	}
+	if _, err := c.UserByName(context.Background(), "nobody"); !errors.Is(err, ErrNoSuchUser) {
+		t.Fatalf("an unknown name: %v", err)
+	}
+	if _, err := c.UserByName(context.Background(), "broken"); err == nil || errors.Is(err, ErrNoSuchUser) {
+		t.Fatalf("a failed read: %v", err)
+	}
+}
+
+// #461 review: BotOwner reads the owner Mattermost keeps for a bot.
+func TestBotOwner(t *testing.T) {
+	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v4/bots/b1":
+			json.NewEncoder(w).Encode(map[string]any{"user_id": "b1", "owner_id": "u7"})
+		case "/api/v4/bots/b2":
+			json.NewEncoder(w).Encode(map[string]any{"user_id": "b2"})
+		default:
+			w.WriteHeader(http.StatusForbidden)
+		}
+	})
+	if got, err := c.BotOwner(context.Background(), "b1"); err != nil || got != "u7" {
+		t.Fatalf("b1: %q %v", got, err)
+	}
+	if _, err := c.BotOwner(context.Background(), "b2"); err == nil {
+		t.Fatal("a bot without an owner")
+	}
+	if _, err := c.BotOwner(context.Background(), "b3"); err == nil {
+		t.Fatal("a refused read")
+	}
+}

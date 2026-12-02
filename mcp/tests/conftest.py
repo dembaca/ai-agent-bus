@@ -92,6 +92,8 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     from mattermost_ai_agent_bus import keystore as _keystore
 
     monkeypatch.setattr(_keystore, "_chosen", _keystore.HostFile(tmp_path / "login-store"))
+    monkeypatch.setattr(_keystore, "_chosen_info", None)
+    monkeypatch.setattr(_keystore, "_file_warned", False)
     # The NATS link tag a started port registers for the status (RT-6.37).
     from mattermost_ai_agent_bus import lease as _lease
 

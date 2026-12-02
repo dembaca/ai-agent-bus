@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"strings"
 
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/agentbots"
+	"github.com/dembaca/ai-agent-bus/services/bridge/internal/dmrelay"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/permission"
 )
@@ -24,3 +26,38 @@ func (p permissionBots) Bot(ctx context.Context, agent, home string) permission.
 }
 
 var _ permission.Poster = (*mm.Client)(nil)
+
+// relayBots gives an agent's own bot to the DM relay (#460, RT-6.47), with no
+// channel step, nil while it has none: the relay never posts as the bridge bot.
+type relayBots struct{ b *agentbots.Bots }
+
+func (r relayBots) Own(ctx context.Context, agent string) dmrelay.Poster {
+	if r.b == nil {
+		return nil
+	}
+	if c := r.b.Own(ctx, agent); c != nil {
+		return c
+	}
+	return nil
+}
+
+var _ dmrelay.Poster = (*mm.Client)(nil)
+
+// adminOwners reads a bot's native owner with the admin token for the DM
+// relay's owner check (dmrelay.CheckedOwner): the owner's username, lower
+// case, only for an active person; ok false for anything it cannot say.
+type adminOwners struct{ c *mm.Client }
+
+func (a adminOwners) NativeOwner(ctx context.Context, botID string) (string, bool) {
+	ownerID, err := a.c.BotOwner(ctx, botID)
+	if err != nil {
+		return "", false
+	}
+	u, err := a.c.GetUser(ctx, ownerID)
+	if err != nil || u.IsBot || u.Deactivated || u.Username == "" {
+		return "", false
+	}
+	return strings.ToLower(u.Username), true
+}
+
+var _ dmrelay.Owners = adminOwners{}

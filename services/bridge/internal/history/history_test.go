@@ -101,6 +101,22 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		// newest first, then the page, as Mattermost's channel read answers
 		sort.SliceStable(posts, func(i, j int) bool { return at(posts[i]) > at(posts[j]) })
+		if before := q.Get("before"); before != "" {
+			// strictly older than the cursor's create_at, as sqlstore getPostsAround
+			var cut int64 = -1
+			for _, p := range posts {
+				if p["id"] == before {
+					cut = at(p)
+				}
+			}
+			older := []map[string]any{}
+			for _, p := range posts {
+				if cut >= 0 && at(p) < cut {
+					older = append(older, p)
+				}
+			}
+			posts = older
+		}
 		page, _ := strconv.Atoi(q.Get("page"))
 		per, _ := strconv.Atoi(q.Get("per_page"))
 		if per <= 0 {
@@ -960,5 +976,217 @@ func TestAThreadPagesPastItsDroppedPosts(t *testing.T) {
 	}
 	if len(r.mm.asked()) < 2 {
 		t.Fatalf("the read asked once for a thread of dropped posts: %v", r.mm.asked())
+	}
+}
+
+// pid is a Mattermost-shaped post id (26 characters), as a newest read's
+// cursor must be.
+func pid(i int) string { return fmt.Sprintf("p%025d", i) }
+
+// #457: a newest read walks the window from its newest post back, one
+// Mattermost page per request, and its cursor goes on below the oldest post
+// it answered. The window is read whole, no post twice, and no request walks
+// more than its own page.
+func TestANewestReadWalksBackOnePagePerRequest(t *testing.T) {
+	r := newRig(t, 5)
+	base := r.now.Add(-12 * time.Hour).UnixMilli()
+	for i := 0; i < 450; i++ {
+		r.mm.posts[cid] = append(r.mm.posts[cid], post(pid(i), "u-alice", base+int64(i)))
+	}
+	since := base + 30 // p0..p29 are older than the window
+	seen := map[string]bool{}
+	before := ""
+	for req := 1; ; req++ {
+		payload := fmt.Sprintf(`{"channel":%q,"since":%d,"newest":true}`, channel, since)
+		if before != "" {
+			payload = fmt.Sprintf(`{"channel":%q,"since":%d,"newest":true,"before":%q}`, channel, since, before)
+		}
+		replies, err := r.ask(t, payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts := results(t, replies)
+		last := parts[len(parts)-1]
+		for _, p := range parts {
+			for i, post := range p.Posts {
+				if seen[post.ID] || post.CreateAt < since {
+					t.Fatalf("request %d: post %s twice or before since", req, post.ID)
+				}
+				if i > 0 && post.CreateAt > p.Posts[i-1].CreateAt {
+					t.Fatalf("request %d: not newest first at %s", req, post.ID)
+				}
+				seen[post.ID] = true
+			}
+			if p.Next != 0 {
+				t.Fatalf("a newest read names no forward cursor: %+v", p)
+			}
+		}
+		// 199: the page's oldest post may begin a run below the page; it goes to the next
+		if req == 1 && (len(parts[0].Posts) != 199 || parts[0].Posts[0].ID != pid(449)) {
+			t.Fatalf("the first page: %d posts, newest %s", len(parts[0].Posts), parts[0].Posts[0].ID)
+		}
+		if len(r.mm.asked()) != req {
+			t.Fatalf("request %d made %d channel reads in all", req, len(r.mm.asked()))
+		}
+		if !last.More {
+			if last.Before != "" {
+				t.Fatalf("the end names a cursor: %+v", last)
+			}
+			break
+		}
+		if last.Before == "" || req > 5 {
+			t.Fatalf("request %d: more without a cursor, or no end: %+v", req, last)
+		}
+		before = last.Before
+	}
+	if len(seen) != 420 {
+		t.Fatalf("read %d posts of the window, want 420", len(seen))
+	}
+	for i, q := range r.mm.asked() {
+		if strings.Contains(q, "?page=") || strings.Contains(q, "&page=") || strings.Contains(q, "since=") || strings.Contains(q, "before=") != (i > 0) {
+			t.Fatalf("read %d: %s", i, q)
+		}
+	}
+}
+
+// #457: Mattermost's `before` is strict, so a run of one create_at at a full
+// page's old end would lose its part below the page: the run goes to the next
+// page whole, and the cursor is the oldest post above it.
+func TestANewestReadCarriesAPageEndsRunToTheNextPage(t *testing.T) {
+	r := newRig(t, 5)
+	base := r.now.Add(-12 * time.Hour).UnixMilli()
+	for i := 0; i < 300; i++ {
+		at := base + int64(i)
+		if i >= 95 && i <= 105 { // eleven posts in one millisecond across the page's old end (p100)
+			at = base + 95
+		}
+		r.mm.posts[cid] = append(r.mm.posts[cid], post(pid(i), "u-alice", at))
+	}
+	replies, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d,"newest":true}`, channel, base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := results(t, replies)[0]
+	for _, p := range first.Posts {
+		if p.CreateAt == base+95 {
+			t.Fatalf("a post of the page end's run in the first answer: %s", p.ID)
+		}
+	}
+	if !first.More || first.Before != pid(106) {
+		t.Fatalf("the cursor: %+v, want before %s", first.Before, pid(106))
+	}
+	replies, err = r.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d,"newest":true,"before":%q}`,
+		channel, base, first.Before))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := results(t, replies)[0]
+	run := 0
+	for _, p := range second.Posts {
+		if p.CreateAt == base+95 {
+			run++
+		}
+	}
+	if run != 11 || len(first.Posts)+len(second.Posts) != 300 || second.More {
+		t.Fatalf("the run %d of 11, %d+%d posts of 300, more %v", run, len(first.Posts), len(second.Posts), second.More)
+	}
+}
+
+// #457: before is a newest read's cursor and nothing else.
+func TestANewestReadsBoundsAreRefused(t *testing.T) {
+	r := newRig(t, 5)
+	since := r.now.Add(-time.Hour).UnixMilli()
+	for _, payload := range []string{
+		fmt.Sprintf(`{"channel":%q,"since":%d,"before":%q}`, channel, since, pid(1)),
+		fmt.Sprintf(`{"channel":%q,"thread":%q,"newest":true}`, channel, pid(1)),
+		fmt.Sprintf(`{"channel":%q,"since":%d,"newest":true,"before":"not-an-id"}`, channel, since),
+	} {
+		if _, err := r.ask(t, payload); err == nil {
+			t.Fatalf("not refused: %s", payload)
+		}
+	}
+	if len(r.mm.asked()) != 0 {
+		t.Fatalf("a refused read asked Mattermost: %v", r.mm.asked())
+	}
+}
+
+// #457: a newest page whose posts are all dropped (system posts) still names
+// its cursor with more, so the walk goes on below it.
+func TestANewestPageOfDroppedPostsStillMovesTheCursor(t *testing.T) {
+	r := newRig(t, 5)
+	base := r.now.Add(-12 * time.Hour).UnixMilli()
+	for i := 0; i < 300; i++ {
+		p := post(pid(i), "u-alice", base+int64(i))
+		if i >= 100 {
+			p["type"] = "system_join_channel"
+		}
+		r.mm.posts[cid] = append(r.mm.posts[cid], p)
+	}
+	replies, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d,"newest":true}`, channel, base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := results(t, replies)
+	last := first[len(first)-1]
+	if len(first) != 1 || len(last.Posts) != 0 || !last.More || last.Before != pid(101) {
+		t.Fatalf("an all-dropped page: %+v", last)
+	}
+	replies, err = r.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d,"newest":true,"before":%q}`, channel, base, last.Before))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := results(t, replies)[0]
+	if len(second.Posts) != 100 || second.More || second.Posts[0].ID != pid(99) {
+		t.Fatalf("below the dropped page: %d posts, more %v", len(second.Posts), second.More)
+	}
+}
+
+// #457, #459 cross-review L4: a newest read whose answer the byte bound cuts
+// keeps the newest posts in whole runs, names the oldest one it kept as
+// `before`, and the next request returns the rest: none read twice, none lost.
+func TestANewestReadCutByBytesGoesOnBelowTheOldestKept(t *testing.T) {
+	r := newRig(t, 5)
+	base := r.now.Add(-12 * time.Hour).UnixMilli()
+	big := strings.Repeat("x", 15000)
+	for i := 0; i < 60; i++ {
+		p := post(pid(i), "u-alice", base+int64(i))
+		p["message"] = big
+		r.mm.posts[cid] = append(r.mm.posts[cid], p)
+	}
+	seen := map[string]bool{}
+	before := ""
+	for req := 1; req <= 5; req++ {
+		payload := fmt.Sprintf(`{"channel":%q,"since":%d,"newest":true}`, channel, base)
+		if before != "" {
+			payload = fmt.Sprintf(`{"channel":%q,"since":%d,"newest":true,"before":%q}`, channel, base, before)
+		}
+		replies, err := r.ask(t, payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts := results(t, replies)
+		var oldest string
+		for _, p := range parts {
+			for _, post := range p.Posts {
+				if seen[post.ID] {
+					t.Fatalf("request %d: %s twice", req, post.ID)
+				}
+				seen[post.ID] = true
+				oldest = post.ID
+			}
+		}
+		last := parts[len(parts)-1]
+		if req == 1 {
+			if !last.More || last.Before != oldest || len(seen) >= 60 {
+				t.Fatalf("the cut answer: more %v, before %q, oldest kept %q, %d posts", last.More, last.Before, oldest, len(seen))
+			}
+		}
+		if !last.More {
+			break
+		}
+		before = last.Before
+	}
+	if len(seen) != 60 {
+		t.Fatalf("read %d of 60 posts", len(seen))
 	}
 }
