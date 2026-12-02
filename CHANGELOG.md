@@ -93,8 +93,28 @@ before 0.5.0 are described in the git history.
   is answered as an error, but only one refused during that write, so a right granted
   later works without a restart of the bridge; a link with whitespace is refused.
 
+### Changed
+
+- **The leftover names and code of the host side (#426).** The Keycloak workflow's path
+  filters no longer list `hosted.py` (gone since #365); `mm_release_kind`, the release and
+  session-file helpers that nothing called since the installer, the release check and the
+  shell's registration clients went (`mm_release_withdrawn`, `mm_release_latest`,
+  `mm_release_target`, `mm_release_notice`, `mm_release_needs_ok`, `mm_release_newer`,
+  `mm_release_newest`, `mm_emit_session_exports`, `mm_write_session_file`,
+  `mm_warn_profile_trusted`), with the shell's copy of the `Needs:` grammar and the one date
+  helper the notice used. `mm-agent-sweep.sh` keeps removing the files a host process of a
+  release before 0.106.0 left (`CB_BUS_HOST_PID`, `*.host.json`, `*.host.log`,
+  `hosted/<session>/`), and its comment now says that, claiming no host process for a
+  0.106.0 session. No behaviour changes.
 ### Fixed
 
+- **The status line names a session without a Mattermost bot again.** Since 0.106.0 a
+  session whose every channel runs over NATS registers no bot (RT-6.18 step 13), and
+  `mm-agent-statusline.sh` found no bot name, so new agents showed no name in Claude
+  Code's status line. It now shows the session's NATS name (`@<name>`, `👑` while it
+  coordinates), read from the endpoint file its running MCP server writes
+  (`CB_STATE_KEY`), locally and without a call to the server; its context and limit
+  numbers reach the server again too (RT-6.10 step 3).
 - **The bridge's "not this channel" answers carry a code (#437).** The three history
   answers that mean "not this channel" — `not a channel of that agent`, `the agent's bot
   is not in <channel>` and `the thread is not in ~<channel>` — now come with
@@ -108,6 +128,14 @@ before 0.5.0 are described in the git history.
   sequence is lower than the reply's own; a reply naming one at or above it is a top-level
   post, never one that later sits under whatever post takes that number (RT-6.22 step 7,
   RT-6.36 step 4).
+- **A session without a Mattermost bot no longer loses a person's mention that
+  came before its first `wait_for_events`.** Nothing listened yet, and the backfill
+  skipped the channel: without a bot no Mattermost read dated the lane a person's
+  posts are in. Now the newest person's post delivered over NATS dates it, and the
+  backfill reads the post; and since that read goes to the bridge's history, which
+  may refuse it, the server also keeps a person's posts and reactions that came
+  while nothing listened and hands them to the next `wait_for_events` (RT-6.36
+  step 4, #450).
 
 ## 0.107.0
 

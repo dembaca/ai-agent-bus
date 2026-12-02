@@ -337,10 +337,9 @@ older sweep or kept session file may meet one of
 What the bus hands a process of its own version is new names only since
 0.106.0, since such a reader no longer reads the old ones:
 
-- the variables set for children (`config.put` in the MCP server,
-  `mm_env_set` and `mm_emit_session_exports` in `bin/mm-agent-lib.sh`; they
-  unset the old names, so none inherited is left to disagree; the export
-  lines start with an `unset` of the old names);
+- the variables set for children (`config.put` in the MCP server and
+  `mm_env_set` in `bin/mm-agent-lib.sh`; they unset the old names, so none
+  inherited is left to disagree);
 - the server entry the OpenCode and pi plugins write (OpenCode's
   `environment`: `CB_WORKSPACE` and `CB_CHANNEL_PUSH`).
 
@@ -518,12 +517,8 @@ name with `MM_` for `CB_`):
 - under `CB_…`: `CB_ANSWER`, `CB_AUTO_FILE`, `CB_AUTO_LOG`, `CB_BUS_BODY`,
   `CB_BUS_CHANNEL`, `CB_BUS_FROM`, `CB_BUS_PROJECT`, `CB_BUS_STATUS`,
   `CB_CREDS_FROM_FD`, `CB_CROWN`, `CB_CROWN_UNTIL`, `CB_HOLD_FILE`,
-  `CB_HOOK_INPUT`, `CB_INBOX`, `CB_LISTENING`, `CB_NEEDS_RE`,
-  `CB_REL_ALLOWED`, `CB_REL_COMMIT`, `CB_REL_ENFORCE`, `CB_REL_ERR`,
-  `CB_REL_FROM`, `CB_REL_FROM_TEXT`, `CB_REL_KEYS`, `CB_REL_PARSED`,
-  `CB_REL_PINNED`, `CB_REL_REPLACE`, `CB_REL_SIGNER`, `CB_REL_URL`,
-  `CB_SIGNERS_FILE`, `CB_SIGNERS_MAX`, `CB_SIGNOFF`, `CB_UPDATE`,
-  `CB_WITHDRAWN_FILE`;
+  `CB_HOOK_INPUT`, `CB_INBOX`, `CB_LISTENING`,
+  `CB_SIGNOFF`, `CB_UPDATE`;
 - kept: `BUS_KEY` (a shell local in the session-start hook, the bus's key passed
   from fd; it reaches the server as `CB_BUS_KEY`);
 - new with the rename, the reading rule's own state in `bin/mm-agent-lib.sh`:
@@ -823,14 +818,13 @@ set and read inside one script; they are covered by
 
 A CHANGELOG entry may say what its release needs first, in a `Needs:` line.
 Every agent's update notice shows it, so its grammar is narrow. Today it
-allows only `MM_*` names, versions and short lowercase words. The grammar
-lives in four places:
+allows `CB_*` and `MM_*` names, versions and short lowercase words. The grammar
+lives in three places:
 
 - `CLAUDE.md`, section "Releasing";
 - `NEEDS_PATTERN` in `mcp/src/mattermost_ai_agent_bus/release.py`;
-- `MM_NEEDS_RE` in `bin/mm-agent-lib.sh`, the same text;
 - `scripts/doc-check.py`, which reads the pattern from `release.py`; its
-  error text (line 251, "Needs: takes MM_* variables, …") names `MM_*`
+  error text ("Needs: takes CB_* and MM_* variables, …") names the names
   itself and changes with the pattern.
 
 The change: the grammar allows `CB_*` names, and `MM_*` names too while the
