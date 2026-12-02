@@ -16,7 +16,11 @@ before 0.5.0 are described in the git history.
   `relay` or `mattermost`, and a NATS DM to an agent that is offline says
   `recipient offline: read when it returns` (RT-6.36 step 7, RT-6.47, #460). A relayed
   bot's owner is only the one the bridge checked against Mattermost's, never its
-  description alone, and a DM read back after a restart comes marked `replayed`.
+  description alone — with plan B piece 4 on it is judged by that owner's anchor, from the
+  login service's account record that binds their Mattermost account, the checked owner
+  alone (a trust named beyond it, or a cut list, keeps the bot foreign), and without a
+  stated anchor the bot stays foreign (#472) — and a DM read back after a restart comes
+  marked `replayed`.
 
 - **The login service carries the DM relay's replies to the agent (#460 part 2,
   RT-6.47).** The agent's `<agent>_dm` consumer gets a third filter,

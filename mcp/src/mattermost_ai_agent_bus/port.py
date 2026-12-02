@@ -198,6 +198,14 @@ class ChatPort(Protocol):
         (the Mattermost adapter always)."""
         ...
 
+    async def agent_anchor(self, user_id: str) -> str | None:
+        """A relayed bot's checked owner as the login service's anchor (#472, RT-6.47
+        step 9): the anchor of the account record that binds the owner's Mattermost
+        account, as the bridge stated it beside the checked owner ('' when none binds,
+        an older bridge included). None for every other agent, and while owners are
+        compared by names (plan B piece 4 off: the checked owner's username decides)."""
+        ...
+
     async def bot_accounts(self, user_ids: set[str]) -> set[str]:
         """The ids among ``user_ids`` of bot accounts, bus agents or not; raises when the
         accounts cannot be read. People over NATS (RT-6.42) are none."""
