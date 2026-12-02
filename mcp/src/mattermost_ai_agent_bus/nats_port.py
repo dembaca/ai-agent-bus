@@ -4032,7 +4032,13 @@ class NatsPort:
         rest = set(user_ids) - nats - people
         bots, known = self._known2(rest)
         rest -= known
-        out = {i: self._name2(i, bots) for i in known} | (await self.inner.usernames(rest) if rest else {})
+        if rest and identity.bot_less(self):
+            # Without a bot Mattermost cannot be read (#479): an id in no record (the bot of a
+            # session from before the switch whose record lapsed, another bot) is named by itself.
+            unread = {i: i for i in rest}
+        else:
+            unread = await self.inner.usernames(rest) if rest else {}
+        out = {i: self._name2(i, bots) for i in known} | unread
         return relayed | out | {i: i for i in nats} | {i: self._person_name(i) for i in people}
 
     async def username(self, user_id: str) -> str:
@@ -4043,7 +4049,10 @@ class NatsPort:
         if is_nats_user(user_id):
             return user_id
         bots, known = self._known2({user_id})
-        return self._name2(user_id, bots) if known else await self.inner.username(user_id)
+        if known:
+            return self._name2(user_id, bots)
+        # without a bot no Mattermost read (#479): an id in no record is named by itself
+        return user_id if identity.bot_less(self) else await self.inner.username(user_id)
 
     async def agents(self, user_ids: set[str]) -> set[str]:
         nats = {i for i in user_ids if is_nats_user(i)}
@@ -4056,7 +4065,10 @@ class NatsPort:
         # session without a bot cannot ask; gate.author_classes asks for every event)
         relayed = {i for i in rest if i in self._relay_descriptions}
         rest -= relayed
-        return (known & set(bots)) | relayed | (await self.inner.agents(rest) if rest else set()) | nats
+        # Without a bot no Mattermost read (#479): an id in no record is no agent (fail closed, as
+        # an owner that cannot be read is foreign).
+        asked = await self.inner.agents(rest) if rest and not identity.bot_less(self) else set()
+        return (known & set(bots)) | relayed | asked | nats
 
     async def agent_owner(self, user_id: str) -> str | None:
         # A bot whose DM the bridge relayed (RT-6.47): its owner is the one the bridge checked
