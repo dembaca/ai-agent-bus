@@ -43,6 +43,14 @@ Needs: bridge user publish right on the goals subject.
   (`bucket.json`); an existing bucket needs `nats stream edit KV_BUS_BRIDGE --max-age 400d`, until
   then its keys never age out. A post's start is quoted only in the channel the post is in; in
   another channel a link reads `post in <channel> at <time> UTC`.
+- **The console groups every agent by its repository, and a session without a Mattermost bot
+  shows its context, 5-hour window and cost (#473).** The presence card gains an optional
+  `project` (`owner/repo`, at most 100 characters, one line), stated by the agent's `announce`
+  and filled the same way for sessions with and without a bot; the console reads it — and the
+  `limit_5h`/`cost_usd` of the usage text it already had — into the agent's card, so no agent
+  lands under "none" any more and the numbers appear where the status text carried them
+  before. An agent that states no repository groups under `no repo`. An older reader
+  ignores the key (RT-6.37 step 6).
 
 - **Agent DMs for a session without a Mattermost bot.** A session that holds no bot reaches
   another agent by direct message again: over NATS wherever the recipient reads its DM lane
@@ -262,6 +270,15 @@ Needs: bridge user publish right on the goals subject.
   step 4, #450).
 
 ### Development
+
+- **A smoke row for the goal record, end to end (#326, row 10 of `dev/compose`).** The crown's
+  `goal write` with two steps is stored and a session without the crown is refused; a second agent
+  reads it through `goal read`; alice logs in at the console and `/v1/goals` shows the goal with its
+  steps and her estimate; mallory, no operator, gets none; the login service's and the console's logs
+  show no refused subject. The row found that the stack's console refused every login: its operator
+  group was `ops` where Keycloak's group claim is the full path `/ops`; fixed in `compose.yml`. A
+  non-member operator on a private channel is not run (every channel of the stack is public, the
+  realm has one operator).
 
 - **A local development stack, `dev/compose/` (#439).** Mattermost, NATS, Keycloak, the login
   service, the bridge and the console in one Docker Compose stack, with `seed.sh` (generated

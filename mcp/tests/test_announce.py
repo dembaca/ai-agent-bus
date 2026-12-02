@@ -154,7 +154,7 @@ async def test_the_presence_states_what_the_hello_states(monkeypatch):
                           branch="console-card-data")
     assert server._presence_card() == natsbus.PresenceCard(
         harness="opencode", model="OpenCode · GLM 5.3", task="console card data",
-        branch="console-card-data", asks=0)
+        branch="console-card-data", project="bus", asks=0)
     asks.add("b" * 26, "p" * 26, human="dembaca")
     assert server._presence_card().asks == 1
 
@@ -211,7 +211,7 @@ async def test_a_restarted_server_states_the_kept_hello_before_any_announce(monk
     monkeypatch.setattr(server, "_hello", {})  # the new process
     assert server._presence_card() == natsbus.PresenceCard(
         harness="claude-code", model="Claude Code · Opus 5.5", task="resume test",
-        branch="fix/352", asks=0)
+        branch="fix/352", project="bus", asks=0)
     await server.announce(project="bus", task="next", model="Claude Code · Opus 5.5")
     monkeypatch.setattr(server, "_hello", {})
     card = server._presence_card()

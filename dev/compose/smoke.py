@@ -24,12 +24,14 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import approve
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
@@ -655,8 +657,126 @@ async def row9() -> None:
         await a.__aexit__()
 
 
+def console_goals(user: str, timeout: float = 45) -> tuple[int, Any]:
+    """The console's `/v1/goals?by=home&scope=everyone` for `user`, who logs in at the console as a
+    browser would (Keycloak's form), polled until a goal shows or the time ends; (status, JSON or text)."""
+    browser = approve._Browser()  # noqa: SLF001 - the stack's own helper, as the device login uses it
+    status, url, page = browser.go("GET", "http://localhost:8747/login")
+    for _ in range(4):
+        parser = approve._Form()  # noqa: SLF001
+        parser.feed(page)
+        if not parser.forms:
+            break
+        form = parser.forms[0]
+        data = dict(form["fields"])
+        if "username" in data or "password" in data:
+            data["username"], data["password"] = user, approve.password(user)
+        elif form["buttons"]:
+            data.update({k: v for k, v in form["buttons"].items() if k.lower() in ("accept", "login", "yes")})
+        action = urllib.parse.urljoin(url, form["action"])
+        status, url, page = browser.go("POST", action, data)
+    end = time.monotonic() + timeout
+    status, body = 0, None
+    while time.monotonic() < end:
+        status, _url, text = browser.go("GET", "http://localhost:8747/v1/goals?by=home&scope=everyone")
+        try:
+            body = json.loads(text)
+        except ValueError:
+            body = text[:200]
+        if status != 200 or (isinstance(body, dict) and body.get("groups")):
+            break
+        time.sleep(2)
+    return status, body
+
+
+async def row10() -> None:
+    row = "10"
+    say("\n== 10. (#326) the goal record end to end: goal write, goal read, the console's Progress")
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 2))
+    a = await logged_in("smoke-a", row)
+    b = await logged_in("smoke-b", row) if a else None
+    try:
+        if a is None or b is None:
+            return
+        if not check(row, (await a.on_bus()).get("on_bus") and (await b.on_bus()).get("on_bus"), "both agents on the bus"):
+            return
+        goal_id = f"smoke-10-{int(time.time())}"
+        goals = [{"id": goal_id, "title": "Row 10 goal", "state": "active",
+                  "estimate": {"percent": 40}, "steps": [{"name": "first step", "state": "done"},
+                                                         {"name": "second step", "state": "in-progress"}]}]
+        writer, other, out = None, None, None
+        for _ in range(25):   # the bridge reads the crown claims and the crown settles within a minute
+            for x, y in ((a, b), (b, a)):
+                got = await x.call("goal", action="write", goals=goals)
+                if isinstance(got, dict) and got.get("stored"):
+                    writer, other, out = x, y, got
+                    break
+            if writer is not None:
+                break
+            await asyncio.sleep(3)
+        if not check(row, writer is not None, "the session that holds the crown writes a goal with two steps: stored",
+                     out or got):
+            return
+        refused = await other.call("goal", action="write", goals=goals)
+        check(row, isinstance(refused, dict) and "crown" in str(refused.get("refused", "")),
+              "the other session is refused the write, naming the crown", refused)
+        record = None
+        for _ in range(30):
+            got = await other.call("goal", action="read")
+            rec = got.get("record") if isinstance(got, dict) else None
+            if rec and any(g.get("id") == goal_id for g in rec.get("goals", [])):
+                record = rec
+                break
+            await asyncio.sleep(1)
+        if check(row, record is not None, "a second agent in the home reads it through goal read"):
+            g = next(g for g in record["goals"] if g["id"] == goal_id)
+            check(row, len(g.get("steps", [])) == 2 and record.get("by"), "its two steps and the writer's name are there", record)
+            # The mark follows the label the session gives the writer's ordinary posts (RT-6.16): on
+            # this stack no account record binds an agent's owner (README), so same-owner peers read
+            # foreign in any event, and so does their goal record; a stack that binds them reads both
+            # as peers. The two must agree.
+            me_other = await other.call("get_me")
+            name_other = (me_other or {}).get("username") or (me_other or {}).get("name") if isinstance(me_other, dict) else ""
+            tok = f"smoke-10-label-{int(time.time())}"
+            await writer.call("post_message", message=f"@{name_other} row 10 {tok}")
+            ev = await events_until(other, mentions(tok))
+            if check(row, ev is not None, "the writer's ordinary post reaches the reader, with its label"):
+                check(row, ("written_by_foreign" in got) == bool(ev.get("foreign")),
+                      "the record's foreign mark agrees with the writer's ordinary events",
+                      {"event_foreign": ev.get("foreign"), "mark": got.get("written_by_foreign")})
+        # alice logs in at the console; the page's answer is the console's own reading of the bus.
+        status, body = await asyncio.to_thread(console_goals, "alice")
+        found = None
+        if isinstance(body, dict):
+            found = next((g for grp in body.get("groups", []) for g in grp["goals"] if g["id"] == goal_id), None)
+        if check(row, found is not None, "alice at the console: /v1/goals shows the goal", (status, str(body)[:300])):
+            check(row, len(found["steps"]) == 2 and found["writtenByName"], "with its two steps and the writer", found)
+            check(row, found.get("foreign") is False, "no 'written by an agent of another owner' mark", found)
+            check(row, found["estimate"] and found["estimate"]["percent"] == 40, "the writer's own estimate, 40 %", found)
+            say("   (the stack's channels are public by the directory's flag with no member: alice sees the goal "
+                "of web-app as a public channel's)")
+        # mallory is a person of the realm but no operator: the console refuses her; no goal reaches her.
+        m_status, m_body = await asyncio.to_thread(console_goals, "mallory", 6)
+        check(row, m_status in (401, 403) and goal_id not in str(m_body),
+              "mallory (no operator) gets no goal from the console", (m_status, str(m_body)[:200]))
+        skip(row, "a non-member operator reads no private channel's goal: every channel of the stack is public and the "
+                  "realm has no second operator, so only the unit tests (callout, directory) cover a private channel")
+        log = authd_log(since)
+        check(row, "the goal records are off" not in log, "the login service's log has no 'goal records are off' line")
+        console_log = subprocess.run(["docker", "compose", "logs", "--no-log-prefix", "--since", since, "console"],
+                                     cwd=HERE, capture_output=True, text=True, check=False)
+        text = (console_log.stdout + console_log.stderr).lower()
+        check(row, "permissions violation" not in text and "permission" not in text.split("goals")[-1][:200],
+              "the console's log has no refused subject", text[-300:])
+    finally:
+        for x in (b, a):
+            if x is not None:
+                await x.__aexit__()
+
+
 ROWS: dict[str, Callable[[], Awaitable[None]]] = {
-    "1": row1, "2": row2, "3": row3, "4": row4, "5": row5, "6": row6, "7": row7, "8": row8, "9": row9}
+    "1": row1, "2": row2, "3": row3, "4": row4, "5": row5, "6": row6, "7": row7, "8": row8, "9": row9,
+    "10": row10}
 
 
 # The bridge waits up to 35 s after each start for the consumers of its earlier start to go

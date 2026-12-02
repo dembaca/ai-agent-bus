@@ -76,6 +76,21 @@ def last_post_at(stated: int | None, presence_at: float) -> int | None:
     return int(min(float(stated), presence_at) * 1000)
 
 
+def _limits_text(stated: dict[str, Any]) -> str | None:
+    """The 5-hour window and the cost as one line for the card (#473, ADR-015 point 8):
+    ``5h 40%`` and ``$3.41`` from the usage the agent's presence states, `` · `` between
+    them, None when it states neither (unknown, never 0). Self-stated by the agent, shown
+    as text only."""
+    parts: list[str] = []
+    five = stated.get("limit_5h")
+    if isinstance(five, dict) and isinstance(five.get("used"), (int, float)):
+        parts.append(f"5h {int(five['used'])}%")
+    cost = stated.get("cost_usd")
+    if isinstance(cost, (int, float)) and cost > 0:
+        parts.append(f"${cost:.2f}")
+    return " · ".join(parts) or None
+
+
 @dataclass
 class Fleet:
     """The whole tenant as one read-only view over presence deliveries."""
@@ -395,57 +410,67 @@ class Fleet:
             if holder:
                 crowns[holder] = channel
         for agent in self.agents():
-            att = self._attests.get(agent)
-            record = att[2] if att and att[2].exp > self.server_now else None
-            presence = self._presence.get(agent, (0.0, "offline"))
-            stated = self._cards.get(agent, PresenceCard())
-            # the status text's numbers and version the presence states (RT-6.37 step 6);
-            # unknown (None, "") when an older MCP server states none
-            stated_usage = usage.from_status(stated.usage or "")
-            stated_release = release.from_status(stated.release or "")
-            out.append({
-                "name": agent,
-                "displayName": self.shown_name(agent),
-                # #199: the stated name even when another card states it too,
-                # marked; "" when the presence states none (an older MCP
-                # server, a session without a Mattermost bot)
-                "statedName": self.stated_name(agent),
-                "nameShared": self.name_shared(agent),
-                "home": self.home_of(agent),
-                # the channels beside the home (RT-6.16): the graph draws them apart
-                "guests": self.guests_of(agent),
-                "state": self.state_of(agent),
-                "crown": agent in crowns,
-                # the HELLO card's data the presence states (RT-6.37); n/a when an
-                # older MCP server states none
-                "harness": stated.harness,
-                "model": stated.model or "",
-                "task": stated.task or "",
-                "role": "member",
-                "for": record.owner_name if record else self._owners.get(agent, ""),
-                "autonomous": False,
-                "trusts": [name for _anchor, name in record.trusted] if record else [],
-                "capabilities": [],
-                "project": "",
-                "branch": stated.branch,
-                "pr": None,
-                # per-agent numbers: own or trusted agents only, as `lastPostAt` (#201)
-                "ctx": stated_usage.get("ctx") if agent in mine else None,
-                "limits": None,
-                "version": stated_release.get("version", ""),
-                # unknown is null here, not 0: an older MCP server states no asks
-                "openAsks": stated.asks,
-                "asksForOperator": None,
-                "helloAt": int(presence[0] * 1000),
-                # the agent's last post in its home as its presence states it
-                # (RT-6.37 step 6): a time only, for own or trusted agents only;
-                # null for every other agent and from an older MCP server
-                "lastPostAt": (last_post_at(stated.last_post, presence[0])
-                               if agent in mine else None),
-                "helloPostId": "",
-                "tasks": [],
-            })
+            out.append(self._card_row(agent, mine=mine, crowns=crowns))
         return out
+
+    def _card_row(self, agent: str, *, mine: set[str],
+                  crowns: dict[str, str]) -> dict[str, Any]:
+        """One agent's wire card (#473 split it out of `cards`, which the complexity
+        ratchet keeps at 15): the card's data the presence states, unknown as null."""
+        att = self._attests.get(agent)
+        record = att[2] if att and att[2].exp > self.server_now else None
+        presence = self._presence.get(agent, (0.0, "offline"))
+        stated = self._cards.get(agent, PresenceCard())
+        # the status text's numbers and version the presence states (RT-6.37 step 6);
+        # unknown (None, "") when an older MCP server states none
+        stated_usage = usage.from_status(stated.usage or "")
+        stated_release = release.from_status(stated.release or "")
+        return {
+            "name": agent,
+            "displayName": self.shown_name(agent),
+            # #199: the stated name even when another card states it too,
+            # marked; "" when the presence states none (an older MCP
+            # server, a session without a Mattermost bot)
+            "statedName": self.stated_name(agent),
+            "nameShared": self.name_shared(agent),
+            "home": self.home_of(agent),
+            # the channels beside the home (RT-6.16): the graph draws them apart
+            "guests": self.guests_of(agent),
+            "state": self.state_of(agent),
+            "crown": agent in crowns,
+            # the HELLO card's data the presence states (RT-6.37); n/a when an
+            # older MCP server states none
+            "harness": stated.harness,
+            "model": stated.model or "",
+            "task": stated.task or "",
+            "role": "member",
+            "for": record.owner_name if record else self._owners.get(agent, ""),
+            "autonomous": False,
+            "trusts": [name for _anchor, name in record.trusted] if record else [],
+            "capabilities": [],
+            # the repository the agent's HELLO states (#473): the agent's own word, as
+            # `task` and `branch` are, and read the same way for a session without a bot
+            "project": stated.project or "",
+            "branch": stated.branch,
+            "pr": None,
+            # per-agent numbers: own or trusted agents only, as `lastPostAt` (#201);
+            # a session without a Mattermost bot states them in its presence (RT-6.37
+            # step 6), so the same text fills both kinds (#473)
+            "ctx": stated_usage.get("ctx") if agent in mine else None,
+            "limits": _limits_text(stated_usage) if agent in mine else None,
+            "version": stated_release.get("version", ""),
+            # unknown is null here, not 0: an older MCP server states no asks
+            "openAsks": stated.asks,
+            "asksForOperator": None,
+            "helloAt": int(presence[0] * 1000),
+            # the agent's last post in its home as its presence states it
+            # (RT-6.37 step 6): a time only, for own or trusted agents only;
+            # null for every other agent and from an older MCP server
+            "lastPostAt": (last_post_at(stated.last_post, presence[0])
+                           if agent in mine else None),
+            "helloPostId": "",
+            "tasks": [],
+        }
 
     def card(self, agent: str, anchor: str | None = None) -> dict[str, Any] | None:
         for card in self.cards(anchor):

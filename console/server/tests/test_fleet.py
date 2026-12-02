@@ -573,7 +573,7 @@ def test_the_card_reads_version_and_context_from_the_presence() -> None:
     assert (c["ctx"], c["version"]) == (62, "0.105.0")
     feed(f, (*presence_with("agent-a", PresenceCard(harness="claude-code", usage="soon",
                                                     release="v1")),
-             ack("PRESENCE", "console", 11, 11, 1_700_000_010.0)))
+             ack("PRESENCE", "console", 14, 14, 1_700_000_030.0)))
     c = f.card("agent-a", "dion")
     assert c is not None
     assert (c["ctx"], c["version"]) == (None, "")
@@ -592,3 +592,38 @@ def test_the_context_shows_only_on_own_or_trusted_cards() -> None:
     shown = {c["name"]: (c["ctx"], c["version"]) for c in f.cards("dion")}
     assert shown == {own: (62, "0.105.0"), other: (None, "0.105.0")}
     assert {c["ctx"] for c in f.cards()} == {None}
+
+
+def test_a_bot_less_agent_shows_context_limits_and_its_repo() -> None:
+    """#473: a session without a Mattermost bot states usage and repository in its presence
+    (RT-6.37 step 6), so the card carries ctx, the 5-hour/cost line and `project` the same
+    way a bot-backed one does — never a guessed 0 — and an agent that states no repo groups
+    under "no repo stated" (empty), not "none"."""
+    f = Fleet()
+    card = PresenceCard(harness="opencode", usage="ctx 41% · 5h 70% · $3.42",
+                        project="dembaca/ai-agent-bus")
+    feed(f, (*attestation_of("agent-a", "dion", "dion"), ack("PRESENCE", "console", 1, 1, 1_699_999_000.0)))
+    feed(f, (*presence_with("agent-a", card), ack("PRESENCE", "console", 10, 10, 1_700_000_000.0)))
+    c = f.card("agent-a", "dion")
+    assert c is not None
+    assert (c["ctx"], c["limits"], c["project"]) == (41, "5h 70% · $3.42", "dembaca/ai-agent-bus")
+    # an agent of another owner: the repo is shown with the reach the HELLO's task and
+    # branch already have on the console (never wider), so grouping works across owners
+    feed(f, (*attestation_of("agent-b", "erin", "erin"), ack("PRESENCE", "console", 2, 2, 1_699_999_000.0)))
+    feed(f, (*presence_with("agent-b", PresenceCard(harness="opencode", task="t", branch="b",
+                                                    project="erin/other")),
+             ack("PRESENCE", "console", 12, 12, 1_700_000_005.0)))
+    other = f.card("agent-b", "dion")
+    assert other is not None and (other["project"], other["branch"], other["task"]) == (
+        "erin/other", "b", "t")
+    # a bare name an agent states (no owner) is a repo of its own, not "no repo"
+    feed(f, (*presence_with("agent-a", PresenceCard(harness="opencode", project="bus")),
+             ack("PRESENCE", "console", 13, 13, 1_700_000_020.0)))
+    bare = f.card("agent-a", "dion")
+    assert bare is not None and bare["project"] == "bus"
+    # nothing stated: unknown, and an empty repo rather than the word "none"
+    feed(f, (*presence_with("agent-a", PresenceCard(harness="opencode")),
+             ack("PRESENCE", "console", 14, 14, 1_700_000_030.0)))
+    c = f.card("agent-a", "dion")
+    assert c is not None
+    assert (c["ctx"], c["limits"], c["project"]) == (None, None, "")
