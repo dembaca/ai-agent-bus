@@ -154,7 +154,7 @@ in #295 and #305), and read a merge's CHANGELOG and doc hunks as text.
 ## Complexity ratchet
 
 Production code gets no new function above cyclomatic complexity 15, and a function already above 15 gets no more complex; today's are in `scripts/complexity-baseline.json`, which may only shrink.
-`scripts/complexity.py` checks it and prints the numbers per language; `--update` lowers or drops entries after a refactor, never adds or raises one. A new function above 15 is split, not baselined; a moved one counts as new: say why in the PR.
+`scripts/complexity.py` checks it and prints the numbers per language; `--update` lowers or drops entries after a refactor, never adds or raises one, and `--base <ref>` fails when the baseline holds more than that branch's. A new function above 15 is split, not baselined; a moved one counts as new: say why in the PR.
 No CI job runs it: it is part of "Before you push" and of the reviewer's read.
 
 ## Before you push
@@ -162,7 +162,7 @@ No CI job runs it: it is part of "Before you push" and of the reviewer's read.
 ```bash
 python3 scripts/arc42-lint/arc42-lint.py docs/arc42 --strict
 python3 scripts/doc-check.py --base origin/main
-uv run --no-project --with lizard==1.26.1 scripts/complexity.py   # the complexity ratchet
+uv run --no-project --with lizard==1.26.1 scripts/complexity.py --base origin/main   # the complexity ratchet (the PR's base branch)
 uv run --directory mcp pytest -q
 uv run --directory mcp pytest -q ../tests/hooks
 git ls-files -z '*.sh' '*.sh.example' | xargs -0 shellcheck -S warning
