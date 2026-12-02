@@ -61,6 +61,13 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **The status line names a session without a Mattermost bot again.** Since 0.106.0 a
+  session whose every channel runs over NATS registers no bot (RT-6.18 step 13), and
+  `mm-agent-statusline.sh` found no bot name, so new agents showed no name in Claude
+  Code's status line. It now shows the session's NATS name (`@<name>`, `👑` while it
+  coordinates), read from the endpoint file its running MCP server writes
+  (`CB_STATE_KEY`), locally and without a call to the server; its context and limit
+  numbers reach the server again too (RT-6.10 step 3).
 - **The bridge's "not this channel" answers carry a code (#437).** The three history
   answers that mean "not this channel" — `not a channel of that agent`, `the agent's bot
   is not in <channel>` and `the thread is not in ~<channel>` — now come with
