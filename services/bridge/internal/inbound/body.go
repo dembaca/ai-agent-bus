@@ -9,10 +9,13 @@ import (
 )
 
 // MaxText is where a person's text is cut (RT-6.42 step 2), as the mirror cuts
-// the other way; MaxBody is the BUS stream's message size the body must fit.
+// the other way; MaxBody is the BUS stream's message size the body must fit;
+// MaxFiles is the most files a post's body names (RT-6.33 step 5), the same
+// bound as attach.POST_MAX and the session's MAX_FILES.
 const (
-	MaxText = 16000
-	MaxBody = 64 << 10
+	MaxText  = 16000
+	MaxBody  = 64 << 10
+	MaxFiles = 10
 )
 
 // mmID is a Mattermost id: 26 characters of [a-z0-9].
@@ -31,8 +34,12 @@ type PostBody struct {
 	MM     string `json:"mm"`
 	MMRoot string `json:"mm_root,omitempty"`
 	Root   uint64 `json:"root,omitempty"`
-	Files  int    `json:"files"`
-	Cut    bool   `json:"cut,omitempty"`
+	// Files is the post's file count, or, while plan B piece 15 is on for the
+	// home, the Mattermost ids of the files it carries (RT-6.42 step 2, RT-6.33
+	// step 5): a host counts a list, while an older host's strict decoder
+	// refuses one, so the bridge sends the list only under that switch.
+	Files any  `json:"files"`
+	Cut   bool `json:"cut,omitempty"`
 }
 
 // ReactionBody is a person's reaction or unreaction, format v1.
@@ -57,10 +64,32 @@ func marshal(v any) ([]byte, error) {
 	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
+// carriedFiles keeps the file ids a host may read: ids that are Mattermost
+// ids, at most MaxFiles of them, none twice, in Mattermost's order (RT-6.33
+// step 5). A post whose ids all fail this keeps its count (inbound.post).
+func carriedFiles(ids []string) []string {
+	out := make([]string, 0, min(len(ids), MaxFiles))
+	seen := make(map[string]bool, len(out))
+	for _, id := range ids {
+		if !mmID.MatchString(id) || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+		if len(out) == MaxFiles {
+			break
+		}
+	}
+	return out
+}
+
 // EncodePost cuts the text at MaxText runes, then further until the body fits
 // MaxBody, and marks a cut.
 func EncodePost(b PostBody) ([]byte, error) {
 	b.V, b.Kind = 1, "post"
+	if ids, ok := b.Files.([]string); ok {
+		b.Files = carriedFiles(ids)
+	}
 	if !utf8.ValidString(b.Text) {
 		b.Text = strings.ToValidUTF8(b.Text, "�")
 	}

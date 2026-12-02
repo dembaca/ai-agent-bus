@@ -32,11 +32,12 @@ import asyncio
 import logging
 from typing import Any
 
-from . import planb
-
 log = logging.getLogger(__name__)
 
-ALL_PIECES = frozenset(range(1, planb.MAX_PIECE + 1))
+# The flip's "every plan B piece on" (RT-6.18 step 13): pieces 1 to 13, deliberately not
+# planb.MAX_PIECE, which also counts later switches (15, the file ids on a person's post,
+# RT-6.42 step 2): a home holds no bot whether or not those are on.
+ALL_PIECES = frozenset(range(1, 14))
 # How long a session that may be fully switched waits for its NATS read before it registers as
 # before: the login connects within seconds of the start, and a stored login needs no approval.
 DECIDE_SEC = 60.0

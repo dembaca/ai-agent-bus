@@ -18,7 +18,7 @@ import pytest
 from fakes import BOT, WORK, FakeBus, FakeEvents, FakeRegistrar
 from test_natsbus import FakeLogin, Rig, _login_service, _unit_bus, until  # the rig fixture comes from conftest.py
 
-from mattermost_ai_agent_bus import a2a, compose, gate, identity, login, natsbus, owners, server
+from mattermost_ai_agent_bus import a2a, compose, files, gate, identity, login, natsbus, owners, server
 from mattermost_ai_agent_bus.events import PostEvent, ReactionEvent
 from mattermost_ai_agent_bus.ids import _ID, post_id_arg
 from mattermost_ai_agent_bus.model import ChannelUser, NotFound, Post, Reaction
@@ -34,7 +34,15 @@ from mattermost_ai_agent_bus.nats_port import (
     read_props,
     wire_props,
 )
-from mattermost_ai_agent_bus.natsbus import Attestation, Event, Message, NameMismatch, NatsSettings
+from mattermost_ai_agent_bus.natsbus import (
+    Attestation,
+    Event,
+    Message,
+    NameMismatch,
+    NatsSettings,
+    PersonEvent,
+    PersonMessage,
+)
 from mattermost_ai_agent_bus.websocket_inbox import WebSocketInbox
 
 OTHER = "o" * 26
@@ -520,6 +528,24 @@ async def test_the_other_channels_and_everything_about_people_stay_on_mattermost
     inner.posts.insert(0, {"id": "p" * 26, "channel_id": OTHER, "message": "elsewhere"})
     await port.add_reaction("p" * 26, "eyes")  # a Mattermost post of another channel: Mattermost
     assert inner.reacts["p" * 26][0].emoji_name == "eyes"
+
+
+async def test_a_persons_post_names_its_files_and_their_channel(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.42 step 2, plan B piece 8: the body's ids become the Post's files, kept with their
+    Mattermost channel; with the bridge's people read (piece 5) no Mattermost read replaces
+    them."""
+    monkeypatch.setenv("CB_PLANB_TEST", "5")
+    port, _, _ = make()
+    pid, fid = "p" * 26, "7" * 26
+    files._seen.pop(fid, None)  # noqa: SLF001 - the map is a module's, the test clears it
+    post = port._person_post(PersonEvent("home", "dembaca", 70, 1_800_000_000.0,
+                                         PersonMessage("post", pid, "dembaca", text="see",
+                                                       files=(fid,))), WORK)
+    assert [f.id for f in post.files] == [fid] and post.raw["file_count"] == 1
+    assert files.channel_of(fid) == WORK
+    port._note_mm(post.id, WORK)  # noqa: SLF001 - the live path keeps the post's channel
+    assert await port._with_files(post) is post  # piece 5: no Mattermost read
 
 
 async def test_the_synchronous_posts_go_to_mattermost_also_for_a_nats_home() -> None:
