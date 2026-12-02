@@ -536,6 +536,11 @@ async def row8() -> None:
         roots[ch] = mm("POST", "/posts", {"channel_id": channel_id(ch),
                                           "message": f"row 8 earlier root smoke-8p-{ch}-{int(time.time())}"},
                        token=tok)
+    # #470, the reactions: two more posts the session never sees, one in its guest channel and one
+    # in the private channel it is no member of
+    unseen = {ch: mm("POST", "/posts", {"channel_id": channel_id(ch),
+                                         "message": f"row 8 unseen smoke-8u-{ch}-{int(time.time())}"}, token=tok)
+              for ch in ("core-infra", PRIVATE_CH)}
     await asyncio.sleep(3)
     a = await logged_in("smoke-a", row)
     if a is None:
@@ -601,8 +606,33 @@ async def row8() -> None:
                 await asyncio.sleep(1)
             check(row, copy is not None and copy.get("root_id") == root["id"],
                   f"~{ch}: a reply to the seen post is in alice's thread there", copy and copy.get("root_id"))
+        await _row8_reactions(row, a, unseen)
     finally:
         await a.__aexit__()
+
+
+async def _row8_reactions(row: str, a: Agent, unseen: dict[str, dict]) -> None:
+    """#470, the reactions: an agent's reaction on a Mattermost post goes over NATS naming the
+    post's channel (piece 7). resolve_ask's ✅ is the reaction an agent puts on a post by id, so it
+    stands in for any: on a post never seen in the guest channel, the bridge's read places it there;
+    on a post in a channel the session is in none of, it is refused, and nothing lands anywhere."""
+    done = "white_check_mark"
+    post = unseen["core-infra"]
+    await a.call("resolve_ask", post_id=post["id"])
+    mark = None
+    for _ in range(20):
+        mark = next((r for r in mm("GET", f"/posts/{post['id']}/reactions") or [] if r.get("emoji_name") == done), None)
+        if mark:
+            break
+        await asyncio.sleep(1)
+    check(row, mark is not None, "~core-infra: a reaction on a post the session never saw lands on it there")
+    private = unseen[PRIVATE_CH]
+    sent = await a.call("resolve_ask", post_id=private["id"])
+    say(f"   (resolve_ask on the private post: {str(sent)[:200]})")
+    check(row, "nothing sent" in str(sent), f"~{PRIVATE_CH}: a reaction no read can place is refused, nothing sent", sent)
+    await asyncio.sleep(3)
+    stray = [r for r in mm("GET", f"/posts/{private['id']}/reactions") or [] if r.get("emoji_name") == done]
+    check(row, not stray, f"~{PRIVATE_CH}: and no reaction is on the post", stray)
 
 
 async def row9() -> None:

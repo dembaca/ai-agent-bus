@@ -21,6 +21,13 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **A reaction on a person's post the session never saw goes into that post's channel, or is refused (#470).**
+  The reply half was done in 0.108.0; a reaction still fell back to the home when the session had not
+  seen the post, where the bridge drops it while the tool reported nothing. It now takes the reply's
+  lookup: its own open ask in the home, else the channel whose bridge read finds the post, else it fails
+  saying nothing was sent. Smoke row 8 shows both on the dev stack (a guest channel's post placed, a
+  private channel's post refused).
+
 - **`list_recent` of a session without a bot shows an agent post's replies, and keeps every field the port gave a post (#503 follow-up).** `with_links` reads a post's links again from its JSON,
   which dropped what the port had attached beside the JSON: the reactions (fixed first), also the
   reply count of a NATS post (so `list_recent` showed no `replies`) and the files of a person's post. It
