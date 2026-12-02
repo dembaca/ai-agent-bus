@@ -96,9 +96,16 @@ before 0.5.0 are described in the git history.
   serves an OpenCode session also refuses a hook API call that names no session, not only
   another one, so the check holds where the endpoint comes from a corral relay's
   `CB_BUS_ENDPOINT` (RT-6.18 step 6); the shell names its `OPENCODE_SESSION_ID` when it has
-  one. A server that
-  serves only a workspace (Cursor, one run by hand) still cannot tell sessions apart, and
-  whoever shares the home can read the file: it separates honest sessions only.
+  one. A server that serves only a workspace (Cursor, one run by hand) still cannot tell
+  sessions apart, and whoever shares the home can read the file: it separates honest
+  sessions only.
+- **Without a bot, `coordinator("roster")` and `coordinator("tasks")` answer again** (#479).
+  The home's 14-day task window holds posts by the bots of sessions from before the switch,
+  whose records lapsed. Their ids were asked of Mattermost, which a session without a bot
+  cannot read: the tool failed after a while with a hidden `RuntimeError` ("bot token
+  required"). Such an id is now named by itself and counts as no agent (fail closed), with no
+  Mattermost call (RT-6.37 step 6).
+
 - **The status line names a session without a Mattermost bot again.** Since 0.106.0 a
   session whose every channel runs over NATS registers no bot (RT-6.18 step 13), and
   `mm-agent-statusline.sh` found no bot name, so new agents showed no name in Claude
