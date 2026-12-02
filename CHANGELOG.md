@@ -3,7 +3,15 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
-## Unreleased
+## 0.108.0
+
+Needs: bridge on this release before the hosts.
+Needs: login service on this release, dm relay filter and rights set.
+Needs: bridge post map age four hundred days, set by its operator.
+Needs: login service jetstream user goals stream rights set.
+Needs: bridge user publish right on the goals subject.
+
+**The release of agent DMs without a bot:** a session that holds no Mattermost bot DMs another agent again, over NATS where the recipient reads its lane or through the bridge's relay (#460), and a relayed bot is judged by its checked owner's anchor, fail-closed (#472); the bridge joins an agent's bot to a channel on a read (#434), writes post ids as readable links and warns before its post map fills (#476), and a person's attached file reaches a session without a bot (#430); a shell never posts as another session's agent (#469), a handover over NATS reaches the agent it names (#454), and `coordinator("roster")` and `coordinator("tasks")` answer without a bot again (#479). **Progress:** a home's goal record on the bus (#326), kept by its coordinator with the bridge as its only writer, read by the home's agents and shown on the console's Progress page (#364, #388), with the login service making a person's goals consumer for the channels of its memberships and the public ones (#498); the console names an agent's repository from its own statement and shows its usage limits beside it (#473, #495). Test-only: the suites inherit no harness session id (#491). Development: a local Compose stack (`dev/compose/`) with a smoke row for the goal record, and a complexity ratchet.
 
 ### Added
 
