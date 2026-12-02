@@ -321,9 +321,12 @@ func (m *Manager) desired(agent, anchor string, channels []string) []spec {
 		// The direct-message lane carries the agents' DMs and, since plan B piece 10 (RT-6.13),
 		// a person's direct message to this very agent: the bridge publishes that one on a
 		// subject naming the agent, so only this agent's consumer sees it and the sender is the
-		// person's anchor.
+		// person's anchor. Since #460 (RT-6.47) also the replies the bridge's DM relay carries
+		// to this agent from a Mattermost bot, on <bus>.relay.dm.<agent>.<user id>: a subject
+		// only the bridge's user may publish.
 		spec{stream: BusStream, name: agent + "_dm", dm: true, deliver: DeliverPrefix + "." + agent + ".dm",
-			filters: []string{m.cfg.Bus + ".dm." + agent + ".*", m.cfg.Bus + ".hu.dm." + agent + ".*"}},
+			filters: []string{m.cfg.Bus + ".dm." + agent + ".*", m.cfg.Bus + ".hu.dm." + agent + ".*",
+				m.cfg.Bus + ".relay.dm." + agent + ".*"}},
 		spec{stream: PresenceStream, name: agent + "_presence", presence: true,
 			deliver: DeliverPrefix + "." + agent + ".presence", filters: filters})
 	return out

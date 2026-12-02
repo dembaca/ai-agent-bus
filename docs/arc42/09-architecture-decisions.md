@@ -4489,10 +4489,16 @@ which each piece reads for itself.
        and the agent's own bridge bot, never the bridge bot (RT-6.44), which
        the read joins to the channel when it is not a member there yet: once
        per agent and channel, kept in the bridge's bucket so a person's removal
-       stands (the read, and after a restart a post, then refuse; a record that
-       cannot be read refuses too), with one INFO line naming the channel and
-       whether it is private (the announced membership and the switch above are
-       the gates, #434). One read per agent runs at a
+       stands (the read, and after a restart a post, then refuse, uncoded, so
+       the session raises rather than falls back; a record that cannot be read
+       refuses too), with one INFO line naming the channel and whether it is
+       private (the announced membership and the switch above are the gates,
+       #434); no announced membership is the code `not_this_channel`, and so is
+       a thread in another channel. Each of those answers
+       - no announced membership, no bot in the channel, the thread in
+       another channel - carries the code `not_this_channel` in its answer,
+       so the session matches the code, never the words, which a reword
+       would break. One read per agent runs at a
        time; a second meanwhile answers `busy: a history read for this agent
        is already running, ask again`. A channel read pages Mattermost's
        posts with `page`/`per_page` (200 a page) from the newest back to
@@ -4500,7 +4506,8 @@ which each piece reads for itself.
        in no set order, and keeps the oldest `limit` posts from `since` on,
        so `next` walks forward; a window of more than 20,000 posts is
        refused, not answered in part. A thread read pages the root's thread
-       too, past the posts it drops, and refuses one in another channel. The
+       too, past the posts it drops, and refuses one in another channel,
+       coded `not_this_channel` alike. The
        answer's result is `{"v":1,"channel","channel_id",
        "thread","posts"}`; each post is Mattermost's fields the reads
        use (`create_at`, `update_at`, `edit_at`, `delete_at` among them),
@@ -4901,7 +4908,8 @@ which each piece reads for itself.
         does not name is not reachable (refused, its events on both sides
         dropped), never Mattermost instead; a read of such a channel holds
         its NATS posts alone and people's posts there are not caught up on
-        Mattermost, both people's history (piece 5); the join at the start
+        Mattermost, both people's history (piece 5; since 0.107.0, #430,
+        piece 5 reads a guest and the lobby as a home, RT-6.22 step 7); the join at the start
         (the host hook and `session_start`) stays, as it runs before the
         switch is read; replies and reactions to a person's post stay
         piece 7's. A real `nats-server` test in

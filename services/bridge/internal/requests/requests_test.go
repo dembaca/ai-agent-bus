@@ -31,6 +31,7 @@ type answer struct {
 	Last    bool            `json:"last"`
 	Result  json.RawMessage `json:"result"`
 	Error   string          `json:"error"`
+	Code    string          `json:"code"`
 }
 
 // start is an in-process nats-server and one client. Its payload limit leaves
@@ -243,6 +244,44 @@ func TestAPiecesErrorIsTheAnswer(t *testing.T) {
 	}
 	if a.Error != "no anchor in the request" || len(a.Result) != 0 || a.Part != 1 || !a.Last {
 		t.Fatalf("the piece's error: %s", m.Data)
+	}
+	if a.Code != "" {
+		t.Fatalf("an uncoded error carried a code: %s", m.Data)
+	}
+}
+
+// codedError is a piece's refusal with a machine-readable case.
+type codedError struct{ text, code string }
+
+func (e codedError) Error() string { return e.text }
+func (e codedError) Code() string  { return e.code }
+
+// A piece's error that names its case carries the code in the answer, also
+// wrapped: the caller acts on the code, never on the words (RT-6.42 step 11).
+func TestAPiecesCodedErrorCarriesItsCode(t *testing.T) {
+	srv, nc := start(t)
+	ch := watch(t, nc)
+	calls := 0
+	startHandler(t, srv, nc, &Handler{Log: quiet, Prefix: "req",
+		Handlers: map[string]Piece{"history": func(context.Context, string, Request) ([]Reply, error) {
+			calls++
+			if calls == 1 {
+				return nil, codedError{text: "the thread is not in ~home", code: "not_this_channel"}
+			}
+			return nil, fmt.Errorf("the agent's bot: %w",
+				codedError{text: "the agent's bot is not in home", code: "not_this_channel"})
+		}}})
+
+	for i := 1; i <= 2; i++ {
+		publish(t, nc, "req.history.alice", body("history", fmt.Sprintf("%016d", i)))
+		m := want(t, ch, time.Second)
+		var a answer
+		if err := json.Unmarshal(m.Data, &a); err != nil {
+			t.Fatal(err)
+		}
+		if a.Code != "not_this_channel" || a.Error == "" || a.Error == "not_this_channel" {
+			t.Fatalf("answer %d: %s", i, m.Data)
+		}
 	}
 }
 
@@ -502,6 +541,13 @@ func TestRT613PermissionIsAScaffoldKind(t *testing.T) {
 		t.Fatalf("the permission answer: %s", m.Data)
 	}
 	if !kindOK("permission") || kindOK("permissions") {
+		t.Fatal("kindOK")
+	}
+}
+
+// RT-6.47 (#460): "dm" is a scaffold kind, the DM relay's.
+func TestRT647DMIsAScaffoldKind(t *testing.T) {
+	if !kindOK("dm") || kindOK("dms") || kindOK("DM") {
 		t.Fatal("kindOK")
 	}
 }

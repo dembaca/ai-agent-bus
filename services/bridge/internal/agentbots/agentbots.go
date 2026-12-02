@@ -227,10 +227,27 @@ func (b *Bots) warnAdminPerson() {
 	}
 }
 
+// NotInChannel is a read's refusal: the agent's bot is not a member of the
+// channel named and the read may not join it (#434: a read joins the bot where
+// its own gates said the channel is the agent's; a bot the bridge never joined
+// is still refused here). Kept for the callers that answer with the code.
+type NotInChannel struct{ Channel string }
+
+func (e *NotInChannel) Error() string { return "the agent's bot is not in " + e.Channel }
+
+// NotThisChannelCode is the code this refusal's answer carries: the MCP server
+// matches it, never the words, to try the next channel (RT-6.42 step 11). It
+// lives here because history imports agentbots; history.NotThisChannel names
+// it for the piece's own answers.
+const NotThisChannelCode = "not_this_channel"
+
+// Code names the refusal's case for the answer (requests.Coder).
+func (e *NotInChannel) Code() string { return NotThisChannelCode }
+
 // Bot returns a poster for name's own bot, joined to home, or nil: the
 // caller then posts with the bridge bot (RT-6.44).
 func (b *Bots) Bot(ctx context.Context, name, home string) mirror.Sink {
-	c, err := b.client(ctx, name, home, true)
+	c, err := b.client(ctx, name, home, joinChannel)
 	if err != nil {
 		return nil
 	}
@@ -249,13 +266,35 @@ func (b *Bots) Bot(ctx context.Context, name, home string) mirror.Sink {
 // agent was granted the channel, and it never falls back to the bridge bot,
 // since a read in the agent's name has no other token (RT-6.44, #434).
 func (b *Bots) Client(ctx context.Context, name, channel string) (*mm.Client, error) {
-	return b.client(ctx, name, channel, false)
+	return b.client(ctx, name, channel, checkChannel)
 }
 
-// client is Bot and Client: join true joins the bot to channel without looking
-// first; false checks the membership and joins only when the bot is missing,
-// so a read does not ask Mattermost for a join it already has.
-func (b *Bots) client(ctx context.Context, name, channel string, join bool) (*mm.Client, error) {
+// Own returns name's own bot with no channel step: neither joined nor checked
+// anywhere, for a DM it opens itself (the DM relay, #460). nil while it has
+// none; never the bridge bot.
+func (b *Bots) Own(ctx context.Context, name string) *mm.Client {
+	c, err := b.client(ctx, name, "", noChannel)
+	if err != nil {
+		return nil
+	}
+	return c
+}
+
+// step is what client does with the channel: join it (Bot), check the
+// membership and join the bot only when it is missing, under the read's own
+// throttles (Client), or nothing at all (Own).
+type step int
+
+const (
+	joinChannel step = iota
+	checkChannel
+	noChannel
+)
+
+// client is Bot, Client and Own, by the step: an empty channel is never taken
+// as "no step", so a caller's empty channel still fails the membership check.
+func (b *Bots) client(ctx context.Context, name, channel string, how step) (*mm.Client, error) {
+	join := how == joinChannel
 	if !b.CanHave(name) {
 		// before any lookup: Mattermost finds usernames regardless of case, so
 		// "Agent-A" must never reach the bot of "agent-a"
@@ -336,7 +375,7 @@ func (b *Bots) client(ctx context.Context, name, channel string, join bool) (*mm
 			return nil, b.fail(e, name, fmt.Errorf("join %s: %w", channel, err))
 		}
 		b.logJoin(name, channel, private)
-	} else {
+	} else if how == checkChannel {
 		member, err := b.Admin.MemberOf(ctx, e.agent, channel)
 		switch {
 		case err != nil:

@@ -778,6 +778,9 @@ func TestAReadJoinsTheBotsBotAndLogsItOnce(t *testing.T) {
 	if err != nil || c == nil {
 		t.Fatalf("a read on a channel the bot is not in: %v %v", c, err)
 	}
+	// A read joins, so no NotInChannel comes out of it here; its code is still
+	// what the refusal carries (agentbots.NotThisChannelCode), pinned by the
+	// history read's own test of a bot outside the channel.
 	f.mu.Lock()
 	joined := len(f.members["c-guest"])
 	f.mu.Unlock()
@@ -1014,5 +1017,33 @@ func TestAFailedMarkStillRemembersTheJoinInThisRun(t *testing.T) {
 	if _, err := b.Client(ctx, "agent-a", "guest"); err == nil ||
 		!strings.Contains(err.Error(), "removed from ~guest") {
 		t.Fatalf("a removal after a failed mark: %v", err)
+	}
+}
+
+// #460, RT-6.47: Own is the agent's own bot with no channel step - neither
+// joined anywhere nor checked - for the DM relay, which opens its DM itself;
+// nil without an owner, never the bridge bot.
+func TestOwnTakesNoChannelStep(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	b := newBots(t, f, aliceAgent())
+	c := b.Own(ctx, "agent-a")
+	if c == nil {
+		t.Fatal("no own bot")
+	}
+	f.mu.Lock()
+	joined := 0
+	for _, m := range f.members {
+		joined += len(m)
+	}
+	f.mu.Unlock()
+	if joined != 0 {
+		t.Fatalf("Own joined the bot somewhere: %d", joined)
+	}
+	if id, err := c.Me(ctx); err != nil || id != "bot1" {
+		t.Fatalf("the own bot is %q %v", id, err)
+	}
+	if newBotsOf(t, f, aliceAgent(), owners{}).Own(ctx, "agent-a") != nil {
+		t.Fatal("an own bot without an owner")
 	}
 }

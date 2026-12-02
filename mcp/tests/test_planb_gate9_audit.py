@@ -335,6 +335,9 @@ class Bridge:
             return {"changed": True}
         if payload.get("op") == "prompt":  # the permission kind: the prompt's post id
             return {"post": "p" * 26}
+        if set(payload) == {"to", "text", "props"}:
+            # the dm kind, exactly {to, text, props} (#461): the post and the direct channel
+            return {"v": 1, "post": "p" * 26, "channel": "d" * 26}
         return {}
 
 
@@ -792,6 +795,9 @@ async def _(a: Audit) -> None:
 
 @row("get_file")
 async def _(a: Audit) -> None:
+    """A file a post named is served over the bridge (RT-6.23 step 2): the row seeds what a
+    person's post over NATS harvests (a live one names its file ids, #430), since no bridge
+    runs here to deliver one."""
     fid = json.loads(await server.attach_text(name="note.txt", text="the audit"))[
         "file_id"
     ]
@@ -803,11 +809,15 @@ async def _(a: Audit) -> None:
 @row("get_file_unknown_id")
 async def _(a: Audit) -> None:
     """Gate 3's case (RT-6.23), on an id no seen post named and no row seeded (files._seen is
-    reset per row): a session without a bot refuses it, with no Mattermost call."""
+    reset per row): a session without a bot refuses it, with no Mattermost call. A person's
+    post names its own ids, so an id none named is a DM's or one nobody posted (#430)."""
     out = await server.get_file(file_id=OTHER_FILE_ID)
     refused = json.loads(out[0])["refused"]
-    assert refused == (f"file {OTHER_FILE_ID} was not named by a post this session saw; "
-                       "a session without a bot reads no Mattermost file")
+    assert refused == (f"file {OTHER_FILE_ID} was not named by a post this session saw (a "
+                       "post that carries only a file count names no ids: plan B piece 15 is "
+                       "off in its home, the bridge is older, or the post came back over REST "
+                       "after a bridge reconnect); a session without a bot reads no Mattermost "
+                       "file")
 
 
 @row("attach_to_dm")
@@ -829,10 +839,15 @@ async def _(a: Audit) -> None:
 
 @row("dm_from_bot_less")
 async def _(a: Audit) -> None:
-    """#402 (RT-6.36 step 7): `post_message(to=...)` of a session without a bot to a name that
-    no DM over NATS reaches is refused with its own reason, before any DM lookup."""
+    """#402, #460 (RT-6.36 step 7, RT-6.47): `post_message(to=...)` of a session without a bot
+    to a name that no DM over NATS reaches goes through the bridge, which posts with the
+    agent's own bot: no Mattermost call here, and the answer says it went that way."""
     out = json.loads(await server.post_message(message="`FYI` · the audit row", to="peer-bot"))
-    assert out["posted"] is False and "this session has no bot to DM from" in out["refused"]
+    assert (out["posted"], out["over"], out["to"]) == (True, "relay", "peer-bot")
+    assert "bridge" in out["message"]
+    kind, payload = a.bridge.asked[-1]  # the bridge was asked for the DM, and answered it
+    assert (kind, payload["to"]) == ("dm", "peer-bot") and "op" not in payload
+    assert payload["text"] == "`FYI` · the audit row" and payload["props"] == {}
 
 
 @row("list_recent")

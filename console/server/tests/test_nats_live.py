@@ -81,7 +81,7 @@ def reader_for(url: str, renew_sec: float = 600.0) -> PersonReader:
     return view.reader
 
 
-def person_user(public_key: str, grant: str, anchor: str = "dembaca") -> str:
+def person_user(public_key: str, grant: str, anchor: str = "dion") -> str:
     """The rights the login service writes into a person's user JWT
     (``callout.personPermissions``), as a static nkey user: publish only the
     login's own confirmation subject (RT-6.34), subscribe only ``grant``."""
@@ -93,12 +93,12 @@ async def make_consumers(admin: NatsClient, r: PersonReader) -> None:
     """What the login service makes at a person's first issue
     (``consumers.EnsurePerson``)."""
     for stream, name, deliver, policy, subject in (
-            ("PRESENCE", f"person-dembaca_{r.login}_presence", r.deliver_presence,
+            ("PRESENCE", f"person-alex_{r.login}_presence", r.deliver_presence,
              "last_per_subject", "presence.>"),
-            ("STATS", f"person-dembaca_{r.login}_stats", r.deliver_stats, "all", "stats.>"),
+            ("STATS", f"person-alex_{r.login}_stats", r.deliver_stats, "all", "stats.>"),
             # the theft notices of the own anchor (RT-6.34)
-            (notices.STREAM, f"person-dembaca_{r.login}_notices", r.deliver_notices,
-             "last_per_subject", f"$KV.{notices.BUCKET}.{notices.anchor_key('dembaca')}.*")):
+            (notices.STREAM, f"person-alex_{r.login}_notices", r.deliver_notices,
+             "last_per_subject", f"$KV.{notices.BUCKET}.{notices.anchor_key('dion')}.*")):
         spec = {"stream_name": stream, "config": {
             "name": name, "ack_policy": "none", "deliver_policy": policy,
             "deliver_subject": deliver, "filter_subject": subject,
@@ -112,7 +112,7 @@ async def publish_record(admin: NatsClient, r: PersonReader) -> None:
     """The login's own record, as the login service writes it into PRESENCE
     at each issue; the reader is "reading" only once it came."""
     await admin.publish(r.record_subject, json.dumps(
-        {"v": 1, "name": "person-dembaca", "anchor": "dembaca",
+        {"v": 1, "name": "person-dion", "anchor": "dion",
          "iat": int(time.time()), "exp": int(time.time()) + 900}).encode())
     await admin.flush()
 
@@ -181,10 +181,10 @@ async def test_the_login_reads_the_fleet_its_consumers_deliver(rig) -> None:
     and crown from the replay and live; a STATS line arrives too."""
     admin: NatsClient = rig["admin"]
     r: PersonReader = rig["good"]
-    await admin.publish("presence.dembaca.agent-one", encode_presence("online", "bot1"))
+    await admin.publish("presence.dion.agent-one", encode_presence("online", "bot1"))
     await admin.publish("presence.member.dev.agent-one", b'{"v": 1}')
     await admin.publish("presence.crown.dev.agent-one", b'{"v": 1}')
-    await admin.publish("presence.dembaca.agent-two", encode_presence("away"))
+    await admin.publish("presence.dion.agent-two", encode_presence("away"))
     await admin.publish("stats.agent-one", b'{"v": "0.101.0"}')
     await admin.flush()
     await make_consumers(admin, r)
@@ -194,10 +194,10 @@ async def test_the_login_reads_the_fleet_its_consumers_deliver(rig) -> None:
     await until(lambda: card(r, "agent-one").get("crown") is True, what="the replay")
     await until(lambda: r.state == "reading", what="the own record")
     one = card(r, "agent-one")
-    assert one["state"] == "online" and one["home"] == "dev" and one["for"] == "dembaca"
+    assert one["state"] == "online" and one["home"] == "dev" and one["for"] == "dion"
     assert card(r, "agent-two")["state"] == "away"
     await until(lambda: r.view.stats_lines >= 1, what="the STATS line")
-    await admin.publish("presence.dembaca.agent-two", encode_presence("online"))
+    await admin.publish("presence.dion.agent-two", encode_presence("online"))
     await until(lambda: card(r, "agent-two").get("state") == "online", what="a change")
 
 
@@ -209,7 +209,7 @@ async def test_seen_goes_out_on_the_own_subject_and_comes_back_confirmed(rig) ->
     admin: NatsClient = rig["admin"]
     r: PersonReader = rig["good"]
     key = "k3x9q2m4n5p6r7s8"
-    kv_subject = f"$KV.{notices.BUCKET}.{notices.anchor_key('dembaca')}.{key}"
+    kv_subject = f"$KV.{notices.BUCKET}.{notices.anchor_key('dion')}.{key}"
     now = int(time.time())
     rec = {"v": 1, "key": key, "kind": "session", "verdict": "copied", "agent": "agent-one",
            "iat": now, "exp": now + 30 * 86400, "state": "open"}
@@ -233,12 +233,12 @@ async def test_seen_goes_out_on_the_own_subject_and_comes_back_confirmed(rig) ->
     await admin.subscribe("notice.confirm.>", cb=service)
     await admin.flush()
     assert await r.view.confirm_notice(key) == "confirmed"
-    assert seen == [(f"notice.confirm.dembaca.{r.login}", json.dumps({"v": 1, "key": key}).encode())]
+    assert seen == [(f"notice.confirm.dion.{r.login}", json.dumps({"v": 1, "key": key}).encode())]
     assert r.view.notices() == []
     # a publish on another login's subject is no right of this credential
     nc = r._nc
     assert nc is not None
-    await nc.publish(f"notice.confirm.dembaca.{rig['wrong'].login}", b"{}")
+    await nc.publish(f"notice.confirm.dion.{rig['wrong'].login}", b"{}")
     await nc.publish(f"notice.confirm.bob.{r.login}", b"{}")
     await nc.flush()
     await asyncio.sleep(0.3)
@@ -275,7 +275,7 @@ async def test_a_renewal_keeps_the_consumers_position(rig) -> None:
     once (no consumer sequence seen twice, no claims forgotten)."""
     admin: NatsClient = rig["admin"]
     r: PersonReader = rig["good"]
-    await admin.publish("presence.dembaca.agent-one", encode_presence("online"))
+    await admin.publish("presence.dion.agent-one", encode_presence("online"))
     await admin.publish("presence.crown.dev.agent-one", b'{"v": 1}')
     await admin.flush()
     await make_consumers(admin, r)
@@ -283,11 +283,11 @@ async def test_a_renewal_keeps_the_consumers_position(rig) -> None:
     r.start()
     await until(lambda: card(r, "agent-one").get("crown") is True, what="the replay")
     await until(lambda: r.connects >= 3, what="two renewals")
-    await admin.publish("presence.dembaca.agent-three", encode_presence("online"))
+    await admin.publish("presence.dion.agent-three", encode_presence("online"))
     await until(lambda: card(r, "agent-three").get("state") == "online", what="after renewal")
     assert card(r, "agent-one").get("crown") is True   # not forgotten
     await until(lambda: r.state == "reading", what="reading after renewals")
-    assert r.name == "person-dembaca"
+    assert r.name == "person-dion"
 
 
 async def test_the_login_learns_its_name_from_its_own_record(rig) -> None:
@@ -302,10 +302,10 @@ async def test_the_login_learns_its_name_from_its_own_record(rig) -> None:
     await until(lambda: r.connects >= 1, what="the connect")
     # the login service writes it into PRESENCE at each issue
     await admin.publish(r.record_subject, json.dumps(
-        {"v": 1, "name": "person-dembaca", "anchor": "dembaca",
+        {"v": 1, "name": "person-dion", "anchor": "dion",
          "iat": int(time.time()), "exp": int(time.time()) + 900}).encode())
-    await until(lambda: r.name == "person-dembaca", what="the record")
-    assert r.anchor == "dembaca" and r.state == "reading"
+    await until(lambda: r.name == "person-dion", what="the record")
+    assert r.anchor == "dion" and r.state == "reading"
 
 
 async def test_a_login_whose_subjects_are_not_granted_reads_nothing(rig) -> None:
@@ -313,7 +313,7 @@ async def test_a_login_whose_subjects_are_not_granted_reads_nothing(rig) -> None
     subscriptions, and nothing reaches the fleet."""
     admin: NatsClient = rig["admin"]
     r: PersonReader = rig["wrong"]
-    await admin.publish("presence.dembaca.agent-one", encode_presence("online"))
+    await admin.publish("presence.dion.agent-one", encode_presence("online"))
     r.start()
     await asyncio.sleep(1.0)
     assert r.view.fleet.cards() == []
@@ -348,7 +348,7 @@ async def test_a_hard_death_ages_the_card_offline_and_no_other(rig, monkeypatch)
 
     async def peer() -> None:
         while beating:
-            await admin.publish("presence.dembaca.agent-live", encode_presence("online"))
+            await admin.publish("presence.dion.agent-live", encode_presence("online"))
             await asyncio.sleep(0.5)
 
     beat = asyncio.ensure_future(peer())
@@ -358,7 +358,7 @@ async def test_a_hard_death_ages_the_card_offline_and_no_other(rig, monkeypatch)
         for n in range(3):  # a few heartbeats, then the kill: silence, no bye
             if n:
                 await asyncio.sleep(0.3)
-            await admin.publish("presence.dembaca.agent-dead", encode_presence("online"))
+            await admin.publish("presence.dion.agent-dead", encode_presence("online"))
             await admin.flush()
         died = time.monotonic()  # right after the last presence reached the server
         await until(lambda: _states(r).get("agent-dead") == "online"
@@ -399,7 +399,7 @@ async def test_a_lone_hard_death_ages_without_a_delivery(rig, monkeypatch) -> No
     await publish_record(admin, r)
     r.renew_sec = 600.0
     r.start()
-    await admin.publish("presence.dembaca.agent-lone", encode_presence("online"))
+    await admin.publish("presence.dion.agent-lone", encode_presence("online"))
     await admin.flush()
     sent = time.monotonic()
     await until(lambda: _states(r).get("agent-lone") == "online", what="online")
@@ -433,7 +433,7 @@ async def _stream_holder(admin: NatsClient, agents: list[str]) -> str | None:
     for agent in agents:
         seq, t, _ = await _last(admin, f"presence.crown.dev.{agent}")
         claims[agent], at[agent] = seq, t
-        _seq, pt, data = await _last(admin, f"presence.dembaca.{agent}")
+        _seq, pt, data = await _last(admin, f"presence.dion.{agent}")
         presence[agent] = (pt, decode_presence(data))
         now = max(now, t, pt)
     return natsbus.crown_holder(claims, presence, now, at=at)
@@ -451,7 +451,7 @@ async def test_an_explicit_release_moves_the_one_crown(rig) -> None:
     r: PersonReader = rig["good"]
     agents = ["agent-one", "agent-two"]
     for agent in agents:
-        await admin.publish(f"presence.dembaca.{agent}", encode_presence("online"))
+        await admin.publish(f"presence.dion.{agent}", encode_presence("online"))
         await admin.publish(f"presence.member.dev.{agent}", b'{"v": 1}')
     await admin.publish("presence.crown.dev.agent-one", natsbus.encode_claim())
     await asyncio.sleep(0.01)  # a later server stamp: the claim order

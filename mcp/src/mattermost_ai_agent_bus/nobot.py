@@ -32,11 +32,12 @@ import asyncio
 import logging
 from typing import Any
 
-from . import planb
-
 log = logging.getLogger(__name__)
 
-ALL_PIECES = frozenset(range(1, planb.MAX_PIECE + 1))
+# The flip's "every plan B piece on" (RT-6.18 step 13): pieces 1 to 13, deliberately not
+# planb.MAX_PIECE, which also counts later switches (15, the file ids on a person's post,
+# RT-6.42 step 2): a home holds no bot whether or not those are on.
+ALL_PIECES = frozenset(range(1, 14))
 # How long a session that may be fully switched waits for its NATS read before it registers as
 # before: the login connects within seconds of the start, and a stored login needs no approval.
 DECIDE_SEC = 60.0
@@ -44,9 +45,16 @@ POLL_SEC = 0.1
 
 # The decision once taken without a bot: why (the error text of what needs Mattermost).
 _held = ""
+# Why a bot is needed, once the decision said so: bus_info names it (#427).
+_needed = ""
 def reason() -> str:
     """Why this session holds no Mattermost bot; '' when it registered or has not decided."""
     return _held
+
+
+def needed() -> str:
+    """Why this session needs a Mattermost bot, once the decision said so; '' before."""
+    return _needed
 
 
 def held() -> bool:
@@ -61,8 +69,9 @@ def status() -> str:
 
 def reset() -> None:
     """Tests only."""
-    global _held
+    global _held, _needed
     _held = ""
+    _needed = ""
 
 
 def _show(client: Any, text: str) -> None:
@@ -122,6 +131,7 @@ async def decide(client: Any, timeout: float | None = None) -> str:
     """'' when this session needs no Mattermost bot, else why it does (it then registers as
     before). Waits up to `timeout` for the NATS bus to be up and to have read the plan B records;
     never raises. Keeps a decision without a bot (`hold`)."""
+    global _needed
     if _held:
         return ""
     port = _port(client)
@@ -146,6 +156,11 @@ async def decide(client: Any, timeout: float | None = None) -> str:
             hold(client)
             return ""
         if why != port.NOT_READ or loop.time() >= end:
+            # Kept for bus_info (#427): the decision's reason, so a session that needs a bot can
+            # say why instead of the generic "bot token required". A bot that appeared while this
+            # call polled needs none, so it sets no reason.
+            if not has_bot(client):
+                _needed = why
             return why
         await asyncio.sleep(POLL_SEC)
 

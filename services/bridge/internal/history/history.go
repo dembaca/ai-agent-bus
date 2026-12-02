@@ -15,7 +15,13 @@
 // The request's payload is JSON:
 //
 //	{"channel": "<channel token>", "since": <epoch ms>, "limit": <posts>}
+//	{"channel": "<channel token>", "since": <epoch ms>, "newest": true, "before": "<post id>", "limit": <posts>}
 //	{"channel": "<channel token>", "thread": "<Mattermost post id>", "limit": <posts>}
+//
+// The newest read (#457, RT-6.42 step 11) is one Mattermost page from the
+// newest post back: the newest limit posts below `before` (none: the
+// channel's newest), those before since left out, newest first; its last part
+// names the next `before` with `more` (mm.NewestRead), never `next`.
 //
 // channel is the channel's token on the bus, the same the membership
 // (presence.member.<channel>.<name>) and the plan B switch carry; the bridge
@@ -94,6 +100,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dembaca/ai-agent-bus/services/bridge/internal/agentbots"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/inbound"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/requests"
@@ -130,9 +137,31 @@ const (
 // posts than the client takes in one answer.
 var errRunTooLarge = errors.New("too large: the posts of one millisecond are more than an answer may carry")
 
+// NotThisChannel is the answer's code for every way the bridge says "this read
+// is not this channel's": the agent announced no membership of it, its bot is
+// not a member, or the thread lies elsewhere. The MCP server matches the code,
+// never the words, to move on to the next channel (RT-6.42 step 11).
+const NotThisChannel = agentbots.NotThisChannelCode
+
 // errNotChannel is the answer for a channel the agent did not announce a
 // membership of. It names neither the channel's switch nor its posts.
-var errNotChannel = errors.New("not a channel of that agent")
+var errNotChannel = codedErr(NotThisChannel, errors.New("not a channel of that agent"))
+
+// coded is an answer whose case has a machine-readable code beside its text:
+// the scaffold publishes both (requests.Coder), so a caller that must tell
+// "not this channel" from another refusal does not read the words. It wraps
+// the error, so errors.Is and errors.As still find it.
+type coded struct {
+	err  error
+	code string
+}
+
+func (e *coded) Error() string { return e.err.Error() }
+func (e *coded) Unwrap() error { return e.err }
+func (e *coded) Code() string  { return e.code }
+
+// codedErr names err's case with code for the answer.
+func codedErr(code string, err error) error { return &coded{err: err, code: code} }
 
 // errBusy is the answer to a second read from an agent whose first one still
 // runs: one read per agent at a time bounds the bridge's Mattermost work.
@@ -140,6 +169,9 @@ var errBusy = errors.New("busy: a history read for this agent is already running
 
 // channelRE is a channel's token on the bus, the same presence and plan B use.
 var channelRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+// postIDRE is a Mattermost post id: a newest read's cursor.
+var postIDRE = regexp.MustCompile(`^[a-z0-9]{26}$`)
 
 // BotClient is the agents' own bots: a Mattermost client for the agent's own
 // token. It is agentbots.Bots (its Client method), and it must never be the
@@ -260,10 +292,28 @@ func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request)
 
 	var (
 		shaped      []answerPost
-		capped      bool  // the read hit its own bound: posts may remain
-		readThrough int64 // the last post read (dropped included), the cursor then
+		capped      bool   // the read hit its own bound: posts may remain
+		readThrough int64  // the last post read (dropped included), the cursor then
+		readBefore  string // a newest read's cursor: the post its next page reads below
 	)
-	if p.Thread != "" {
+	if p.Newest {
+		posts, before, more, err := bot.NewestRead(ctx, cid, p.Since, p.Before, limit)
+		if err != nil {
+			return nil, err
+		}
+		capped, readBefore = more, before
+		// Newest first, so a part that cuts the answer keeps the newest posts
+		// and the next page goes on below the oldest one it kept.
+		for i := len(posts) - 1; i >= 0; i-- {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if drop(posts[i]) {
+				continue
+			}
+			shaped = append(shaped, h.shape(ctx, bot, posts[i]))
+		}
+	} else if p.Thread != "" {
 		root, posts, more, err := h.threadRead(ctx, bot, cid, p.Channel, p.Thread, limit)
 		if err != nil {
 			return nil, err
@@ -299,7 +349,7 @@ func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request)
 		}
 	}
 
-	return h.parts(p, cid, shaped, limit, capped, readThrough)
+	return h.parts(p, cid, shaped, limit, capped, readThrough, readBefore)
 }
 
 // maxThreadPages bounds one thread read's pages (200 posts each): a thread of
@@ -330,7 +380,7 @@ func (h *Handler) threadRead(ctx context.Context, bot *mm.Client, cid, channel, 
 			var refused *mm.StatusError
 			if first && errors.As(err, &refused) &&
 				(refused.Status == http.StatusForbidden || refused.Status == http.StatusNotFound) {
-				return "", nil, false, fmt.Errorf("the thread is not in ~%s", channel)
+				return "", nil, false, codedErr(NotThisChannel, fmt.Errorf("the thread is not in ~%s", channel))
 			}
 			return "", nil, false, err
 		}
@@ -348,7 +398,7 @@ func (h *Handler) threadRead(ctx context.Context, bot *mm.Client, cid, channel, 
 			seen[post.ID] = true
 			fresh++
 			if post.ChannelID != cid {
-				return "", nil, false, fmt.Errorf("the thread is not in ~%s", channel)
+				return "", nil, false, codedErr(NotThisChannel, fmt.Errorf("the thread is not in ~%s", channel))
 			}
 			if first {
 				// The thread is the root's, also when a reply's id was asked.
@@ -398,6 +448,10 @@ type payload struct {
 	Since   int64  `json:"since"`
 	Thread  string `json:"thread"`
 	Limit   int    `json:"limit"`
+	// Newest reads a channel's window from its newest post back (#457): one
+	// Mattermost page per request, Before the cursor of the next.
+	Newest bool   `json:"newest"`
+	Before string `json:"before"`
 }
 
 // decode reads the payload strictly: one object, no unknown key, so a caller
@@ -418,6 +472,15 @@ func decode(raw json.RawMessage) (payload, error) {
 	}
 	if !channelRE.MatchString(p.Channel) {
 		return p, fmt.Errorf("channel %q is no channel token", p.Channel)
+	}
+	if p.Before != "" && !p.Newest {
+		return p, errors.New("before is the cursor of a newest read; give newest too")
+	}
+	if p.Newest && p.Thread != "" {
+		return p, errors.New("newest reads a channel, not a thread")
+	}
+	if p.Before != "" && !postIDRE.MatchString(p.Before) {
+		return p, errors.New("before is no Mattermost post id")
 	}
 	return p, nil
 }
@@ -479,6 +542,7 @@ type result struct {
 	Thread    string       `json:"thread,omitempty"`
 	Posts     []answerPost `json:"posts"`
 	Next      int64        `json:"next,omitempty"`
+	Before    string       `json:"before,omitempty"` // a newest read's cursor (#457)
 	More      bool         `json:"more,omitempty"`
 }
 
@@ -574,7 +638,7 @@ func drop(p mm.Post) bool {
 // parts splits the shaped posts into the answer's parts, each within the count
 // and byte bounds, and marks the last with next and more while posts remain.
 func (h *Handler) parts(p payload, cid string, posts []answerPost, limit int, capped bool,
-	readThrough int64) ([]requests.Reply, error) {
+	readThrough int64, readBefore string) ([]requests.Reply, error) {
 	var (
 		chunks [][]answerPost
 		cur    []answerPost
@@ -582,6 +646,7 @@ func (h *Handler) parts(p payload, cid string, posts []answerPost, limit int, ca
 		total  int
 		taken  int
 		lastAt int64
+		lastID string
 	)
 	more := capped
 	for i, post := range posts {
@@ -615,7 +680,7 @@ func (h *Handler) parts(p payload, cid string, posts []answerPost, limit int, ca
 		used += size
 		total += size
 		taken++
-		lastAt = post.CreateAt
+		lastAt, lastID = post.CreateAt, post.ID
 	}
 	if len(cur) > 0 {
 		chunks = append(chunks, cur)
@@ -633,7 +698,16 @@ func (h *Handler) parts(p payload, cid string, posts []answerPost, limit int, ca
 		if i == len(chunks)-1 && more {
 			// A channel answer's cursor is a create_at; a thread read has no
 			// cursor (the request takes none beside the thread), only more.
-			if p.Thread == "" {
+			if p.Newest {
+				// A newest read's posts come newest first, whole runs of one
+				// create_at: a cut goes on below the oldest post kept, and
+				// Mattermost's strict `before` skips none of its run. A read with
+				// nothing cut goes on from the read's own cursor (newestRead).
+				r.Before = lastID
+				if len(posts) <= taken {
+					r.Before = readBefore
+				}
+			} else if p.Thread == "" {
 				// The part cut the answer: the next read starts after the last
 				// post kept. Only a read the GET said had more, with nothing cut
 				// here, starts after the last post read - a run of dropped posts

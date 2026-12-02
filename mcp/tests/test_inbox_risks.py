@@ -305,6 +305,18 @@ async def test_a_reaction_to_an_open_ask_seen_by_backfill_and_live_comes_once(
                                              ("reaction", "-1", ASK, HUMAN)]
 
 
+async def test_a_reaction_without_a_channel_takes_the_posts_own(chat, dial, inbox):
+    """#429 point 4: a reaction_added that names no channel still carries the post's channel,
+    so the event's post says where the answer was given."""
+    asks.add(BOT, ASK)
+    await drain(inbox)  # the socket opens
+    dial.now.feed({"event": "reaction_added", "broadcast": {},
+                   "data": {"reaction": json.dumps(reaction())}})
+    (got,) = await drain(inbox)
+    assert got.kind == "reaction" and got.post.channel_id == WORK
+    assert got.post.message == ":+1:"
+
+
 async def test_a_reaction_handed_over_stays_seen_for_the_next_server(chat, dial, inbox):
     """Risk 2, RT-6.11: what makes a reaction seen outlives the inbox (the
     asks file, not its memory): a new server of the same bot (a second inbox)

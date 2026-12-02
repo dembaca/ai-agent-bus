@@ -16,6 +16,10 @@ import (
 	"testing"
 	"time"
 
+	natsserver "github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+
+	"github.com/dembaca/ai-agent-bus/services/bridge/internal/agentbots"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/inbound"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/presence"
@@ -101,6 +105,22 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		// newest first, then the page, as Mattermost's channel read answers
 		sort.SliceStable(posts, func(i, j int) bool { return at(posts[i]) > at(posts[j]) })
+		if before := q.Get("before"); before != "" {
+			// strictly older than the cursor's create_at, as sqlstore getPostsAround
+			var cut int64 = -1
+			for _, p := range posts {
+				if p["id"] == before {
+					cut = at(p)
+				}
+			}
+			older := []map[string]any{}
+			for _, p := range posts {
+				if cut >= 0 && at(p) < cut {
+					older = append(older, p)
+				}
+			}
+			posts = older
+		}
 		page, _ := strconv.Atoi(q.Get("page"))
 		per, _ := strconv.Atoi(q.Get("per_page"))
 		if per <= 0 {
@@ -294,6 +314,86 @@ func (r *rig) ask(t *testing.T, payload string) ([]requests.Reply, error) {
 		requests.Request{V: 1, Request: goodID, Kind: "history", Payload: json.RawMessage(payload)})
 }
 
+// answer is the body the bridge publishes for one history request: the error
+// the agent gets, and the code that names its case (requests.Coder).
+type answer struct {
+	Error string `json:"error"`
+	Code  string `json:"code"`
+}
+
+// askAnswer runs one history request through the request scaffold, as the
+// bridge does, and returns the answer the agent's own subscription reads: the
+// piece's error and its code, never only the error the piece returned.
+func (r *rig) askAnswer(t *testing.T, payload string) answer {
+	t.Helper()
+	srv, err := natsserver.NewServer(&natsserver.Options{Host: "127.0.0.1", Port: -1,
+		NoLog: true, NoSigs: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.Start()
+	if !srv.ReadyForConnections(5 * time.Second) {
+		t.Fatal("nats-server not ready")
+	}
+	t.Cleanup(srv.Shutdown)
+	nc, err := nats.Connect(srv.ClientURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	r.h.Now = func() time.Time { return r.now }
+	h := &requests.Handler{Log: quiet, Prefix: "req",
+		Handlers: map[string]requests.Piece{"history": r.h.Piece}}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	before := srv.NumSubscriptions()
+	go func() { done <- h.Run(ctx, nc) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("Run: %v", err)
+		}
+	})
+	deadline := time.Now().Add(2 * time.Second)
+	for srv.NumSubscriptions() <= before {
+		if time.Now().After(deadline) {
+			t.Fatal("the handler did not subscribe")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	ch := make(chan *nats.Msg, 4)
+	sub, err := nc.ChanSubscribe("deliver.*.req.>", ch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sub.Unsubscribe() }()
+	if err := nc.Flush(); err != nil { // subscribed before the request goes out
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(requests.Request{V: 1, Request: goodID, Kind: "history",
+		Payload: json.RawMessage(payload)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := nc.Publish("req.history."+agent, body); err != nil {
+		t.Fatal(err)
+	}
+	if err := nc.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case m := <-ch:
+		var a answer
+		if err := json.Unmarshal(m.Data, &a); err != nil {
+			t.Fatalf("answer %s: %v", m.Data, err)
+		}
+		return a
+	case <-time.After(2 * time.Second):
+		t.Fatal("no answer within 2s")
+		return answer{}
+	}
+}
+
 // results decodes the reply's parts.
 func results(t *testing.T, replies []requests.Reply) []result {
 	t.Helper()
@@ -377,9 +477,9 @@ func TestTheAgentsOwnChannelIsReadBack(t *testing.T) {
 // read: another agent's channel is never touched.
 func TestAChannelTheAgentDidNotAnnounceIsRefused(t *testing.T) {
 	r := newRig(t, 5)
-	_, err := r.ask(t, fmt.Sprintf(`{"channel":"elsewhere","since":%d}`, r.now.UnixMilli()))
-	if err == nil || err.Error() != "not a channel of that agent" {
-		t.Fatalf("err %v", err)
+	got := r.askAnswer(t, fmt.Sprintf(`{"channel":"elsewhere","since":%d}`, r.now.UnixMilli()))
+	if got.Error != "not a channel of that agent" || got.Code != NotThisChannel {
+		t.Fatalf("answer %+v", got)
 	}
 	if calls := r.mm.seen(); len(calls) != 0 {
 		t.Fatalf("Mattermost was read: %v", calls)
@@ -389,9 +489,9 @@ func TestAChannelTheAgentDidNotAnnounceIsRefused(t *testing.T) {
 	}
 	// an old membership is no membership either: renewed every 6 h, kept 7 h
 	r.snap.Clock = func() time.Time { return r.now.Add(8 * time.Hour) }
-	if _, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, r.now.UnixMilli())); err == nil ||
-		err.Error() != "not a channel of that agent" {
-		t.Fatalf("an old membership: %v", err)
+	got = r.askAnswer(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, r.now.UnixMilli()))
+	if got.Error != "not a channel of that agent" || got.Code != NotThisChannel {
+		t.Fatalf("an old membership: %+v", got)
 	}
 	r.snap.Clock = func() time.Time { return r.now.Add(6 * time.Hour) }
 	if _, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, r.now.UnixMilli())); err != nil {
@@ -402,9 +502,9 @@ func TestAChannelTheAgentDidNotAnnounceIsRefused(t *testing.T) {
 // Piece 5 off in the channel: the answer says so and nothing is read.
 func TestTheSwitchOffRefusesTheRead(t *testing.T) {
 	r := newRig(t) // no piece 5
-	_, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, r.now.UnixMilli()))
-	if err == nil || err.Error() != "piece 5 is off in home" {
-		t.Fatalf("err %v", err)
+	got := r.askAnswer(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, r.now.UnixMilli()))
+	if got.Error != "piece 5 is off in home" || got.Code != "" {
+		t.Fatalf("answer %+v", got)
 	}
 	if calls := r.mm.seen(); len(calls) != 0 {
 		t.Fatalf("Mattermost was read: %v", calls)
@@ -554,9 +654,9 @@ func TestAThreadOutsideTheChannelIsRefused(t *testing.T) {
 	other := post("root", "u-alice", r.now.UnixMilli())
 	other["channel_id"] = "another00000000000000000001"
 	r.mm.threads["root"] = []map[string]any{other}
-	_, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"thread":"root"}`, channel))
-	if err == nil || !strings.Contains(err.Error(), "not in ~home") {
-		t.Fatalf("err %v", err)
+	got := r.askAnswer(t, fmt.Sprintf(`{"channel":%q,"thread":"root"}`, channel))
+	if got.Error != "the thread is not in ~home" || got.Code != NotThisChannel {
+		t.Fatalf("answer %+v", got)
 	}
 }
 
@@ -567,12 +667,12 @@ func TestAThreadMattermostRefusesIsNotInTheChannel(t *testing.T) {
 	r := newRig(t, 5)
 	// The fake has no thread for "dm-answer", so it answers 404 as Mattermost does
 	// for a post of a DM the bot is in none of.
-	_, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"thread":"dm-answer"}`, channel))
-	if err == nil || !strings.Contains(err.Error(), "the thread is not in ~home") {
-		t.Fatalf("err %v", err)
+	got := r.askAnswer(t, fmt.Sprintf(`{"channel":%q,"thread":"dm-answer"}`, channel))
+	if got.Error != "the thread is not in ~home" || got.Code != NotThisChannel {
+		t.Fatalf("answer %+v", got)
 	}
-	if strings.Contains(err.Error(), "404") || strings.Contains(err.Error(), "mattermost") {
-		t.Fatalf("Mattermost's refusal must not leak: %v", err)
+	if strings.Contains(got.Error, "404") || strings.Contains(got.Error, "mattermost") {
+		t.Fatalf("Mattermost's refusal must not leak: %v", got.Error)
 	}
 }
 
@@ -900,6 +1000,21 @@ func (b *blockingBots) Client(context.Context, string, string) (*mm.Client, erro
 // words, and no Mattermost read follows it (#434: the join lives in agentbots).
 func TestAFailedBotIsTheReadsError(t *testing.T) {
 	r := newRig(t, 5)
+	r.bots.err = &agentbots.NotInChannel{Channel: channel}
+	got := r.askAnswer(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, r.now.UnixMilli()))
+	if !strings.Contains(got.Error, "not in home") || got.Code != NotThisChannel {
+		t.Fatalf("a bot outside the channel: %+v", got)
+	}
+	if calls := r.mm.seen(); len(calls) != 0 {
+		t.Fatalf("Mattermost was read: %v", calls)
+	}
+}
+
+// A join the bridge could not make refuses the read and reads nothing on
+// Mattermost either (#434): the read's gates said the channel is the agent's,
+// so a failed join is the bridge's error, not a reason to fall back.
+func TestAReadWhoseJoinFailsReadsNoMattermost(t *testing.T) {
+	r := newRig(t, 5)
 	r.bots.err = errors.New("join home for a read: denied")
 	_, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, r.now.UnixMilli()))
 	if err == nil || err.Error() != "the agent's bot: join home for a read: denied" {
@@ -968,5 +1083,217 @@ func TestAThreadPagesPastItsDroppedPosts(t *testing.T) {
 	}
 	if len(r.mm.asked()) < 2 {
 		t.Fatalf("the read asked once for a thread of dropped posts: %v", r.mm.asked())
+	}
+}
+
+// pid is a Mattermost-shaped post id (26 characters), as a newest read's
+// cursor must be.
+func pid(i int) string { return fmt.Sprintf("p%025d", i) }
+
+// #457: a newest read walks the window from its newest post back, one
+// Mattermost page per request, and its cursor goes on below the oldest post
+// it answered. The window is read whole, no post twice, and no request walks
+// more than its own page.
+func TestANewestReadWalksBackOnePagePerRequest(t *testing.T) {
+	r := newRig(t, 5)
+	base := r.now.Add(-12 * time.Hour).UnixMilli()
+	for i := 0; i < 450; i++ {
+		r.mm.posts[cid] = append(r.mm.posts[cid], post(pid(i), "u-alice", base+int64(i)))
+	}
+	since := base + 30 // p0..p29 are older than the window
+	seen := map[string]bool{}
+	before := ""
+	for req := 1; ; req++ {
+		payload := fmt.Sprintf(`{"channel":%q,"since":%d,"newest":true}`, channel, since)
+		if before != "" {
+			payload = fmt.Sprintf(`{"channel":%q,"since":%d,"newest":true,"before":%q}`, channel, since, before)
+		}
+		replies, err := r.ask(t, payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts := results(t, replies)
+		last := parts[len(parts)-1]
+		for _, p := range parts {
+			for i, post := range p.Posts {
+				if seen[post.ID] || post.CreateAt < since {
+					t.Fatalf("request %d: post %s twice or before since", req, post.ID)
+				}
+				if i > 0 && post.CreateAt > p.Posts[i-1].CreateAt {
+					t.Fatalf("request %d: not newest first at %s", req, post.ID)
+				}
+				seen[post.ID] = true
+			}
+			if p.Next != 0 {
+				t.Fatalf("a newest read names no forward cursor: %+v", p)
+			}
+		}
+		// 199: the page's oldest post may begin a run below the page; it goes to the next
+		if req == 1 && (len(parts[0].Posts) != 199 || parts[0].Posts[0].ID != pid(449)) {
+			t.Fatalf("the first page: %d posts, newest %s", len(parts[0].Posts), parts[0].Posts[0].ID)
+		}
+		if len(r.mm.asked()) != req {
+			t.Fatalf("request %d made %d channel reads in all", req, len(r.mm.asked()))
+		}
+		if !last.More {
+			if last.Before != "" {
+				t.Fatalf("the end names a cursor: %+v", last)
+			}
+			break
+		}
+		if last.Before == "" || req > 5 {
+			t.Fatalf("request %d: more without a cursor, or no end: %+v", req, last)
+		}
+		before = last.Before
+	}
+	if len(seen) != 420 {
+		t.Fatalf("read %d posts of the window, want 420", len(seen))
+	}
+	for i, q := range r.mm.asked() {
+		if strings.Contains(q, "?page=") || strings.Contains(q, "&page=") || strings.Contains(q, "since=") || strings.Contains(q, "before=") != (i > 0) {
+			t.Fatalf("read %d: %s", i, q)
+		}
+	}
+}
+
+// #457: Mattermost's `before` is strict, so a run of one create_at at a full
+// page's old end would lose its part below the page: the run goes to the next
+// page whole, and the cursor is the oldest post above it.
+func TestANewestReadCarriesAPageEndsRunToTheNextPage(t *testing.T) {
+	r := newRig(t, 5)
+	base := r.now.Add(-12 * time.Hour).UnixMilli()
+	for i := 0; i < 300; i++ {
+		at := base + int64(i)
+		if i >= 95 && i <= 105 { // eleven posts in one millisecond across the page's old end (p100)
+			at = base + 95
+		}
+		r.mm.posts[cid] = append(r.mm.posts[cid], post(pid(i), "u-alice", at))
+	}
+	replies, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d,"newest":true}`, channel, base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := results(t, replies)[0]
+	for _, p := range first.Posts {
+		if p.CreateAt == base+95 {
+			t.Fatalf("a post of the page end's run in the first answer: %s", p.ID)
+		}
+	}
+	if !first.More || first.Before != pid(106) {
+		t.Fatalf("the cursor: %+v, want before %s", first.Before, pid(106))
+	}
+	replies, err = r.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d,"newest":true,"before":%q}`,
+		channel, base, first.Before))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := results(t, replies)[0]
+	run := 0
+	for _, p := range second.Posts {
+		if p.CreateAt == base+95 {
+			run++
+		}
+	}
+	if run != 11 || len(first.Posts)+len(second.Posts) != 300 || second.More {
+		t.Fatalf("the run %d of 11, %d+%d posts of 300, more %v", run, len(first.Posts), len(second.Posts), second.More)
+	}
+}
+
+// #457: before is a newest read's cursor and nothing else.
+func TestANewestReadsBoundsAreRefused(t *testing.T) {
+	r := newRig(t, 5)
+	since := r.now.Add(-time.Hour).UnixMilli()
+	for _, payload := range []string{
+		fmt.Sprintf(`{"channel":%q,"since":%d,"before":%q}`, channel, since, pid(1)),
+		fmt.Sprintf(`{"channel":%q,"thread":%q,"newest":true}`, channel, pid(1)),
+		fmt.Sprintf(`{"channel":%q,"since":%d,"newest":true,"before":"not-an-id"}`, channel, since),
+	} {
+		if _, err := r.ask(t, payload); err == nil {
+			t.Fatalf("not refused: %s", payload)
+		}
+	}
+	if len(r.mm.asked()) != 0 {
+		t.Fatalf("a refused read asked Mattermost: %v", r.mm.asked())
+	}
+}
+
+// #457: a newest page whose posts are all dropped (system posts) still names
+// its cursor with more, so the walk goes on below it.
+func TestANewestPageOfDroppedPostsStillMovesTheCursor(t *testing.T) {
+	r := newRig(t, 5)
+	base := r.now.Add(-12 * time.Hour).UnixMilli()
+	for i := 0; i < 300; i++ {
+		p := post(pid(i), "u-alice", base+int64(i))
+		if i >= 100 {
+			p["type"] = "system_join_channel"
+		}
+		r.mm.posts[cid] = append(r.mm.posts[cid], p)
+	}
+	replies, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d,"newest":true}`, channel, base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := results(t, replies)
+	last := first[len(first)-1]
+	if len(first) != 1 || len(last.Posts) != 0 || !last.More || last.Before != pid(101) {
+		t.Fatalf("an all-dropped page: %+v", last)
+	}
+	replies, err = r.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d,"newest":true,"before":%q}`, channel, base, last.Before))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := results(t, replies)[0]
+	if len(second.Posts) != 100 || second.More || second.Posts[0].ID != pid(99) {
+		t.Fatalf("below the dropped page: %d posts, more %v", len(second.Posts), second.More)
+	}
+}
+
+// #457, #459 cross-review L4: a newest read whose answer the byte bound cuts
+// keeps the newest posts in whole runs, names the oldest one it kept as
+// `before`, and the next request returns the rest: none read twice, none lost.
+func TestANewestReadCutByBytesGoesOnBelowTheOldestKept(t *testing.T) {
+	r := newRig(t, 5)
+	base := r.now.Add(-12 * time.Hour).UnixMilli()
+	big := strings.Repeat("x", 15000)
+	for i := 0; i < 60; i++ {
+		p := post(pid(i), "u-alice", base+int64(i))
+		p["message"] = big
+		r.mm.posts[cid] = append(r.mm.posts[cid], p)
+	}
+	seen := map[string]bool{}
+	before := ""
+	for req := 1; req <= 5; req++ {
+		payload := fmt.Sprintf(`{"channel":%q,"since":%d,"newest":true}`, channel, base)
+		if before != "" {
+			payload = fmt.Sprintf(`{"channel":%q,"since":%d,"newest":true,"before":%q}`, channel, base, before)
+		}
+		replies, err := r.ask(t, payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts := results(t, replies)
+		var oldest string
+		for _, p := range parts {
+			for _, post := range p.Posts {
+				if seen[post.ID] {
+					t.Fatalf("request %d: %s twice", req, post.ID)
+				}
+				seen[post.ID] = true
+				oldest = post.ID
+			}
+		}
+		last := parts[len(parts)-1]
+		if req == 1 {
+			if !last.More || last.Before != oldest || len(seen) >= 60 {
+				t.Fatalf("the cut answer: more %v, before %q, oldest kept %q, %d posts", last.More, last.Before, oldest, len(seen))
+			}
+		}
+		if !last.More {
+			break
+		}
+		before = last.Before
+	}
+	if len(seen) != 60 {
+		t.Fatalf("read %d of 60 posts", len(seen))
 	}
 }

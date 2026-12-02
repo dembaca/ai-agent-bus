@@ -81,6 +81,9 @@ MAX_CAUSE_CHARS = 120  # the error text a cooldown reports, on one line
 # these are ever reported: anything else says "failed".
 COOLDOWN_WHY = ("was declined", "expired", "was refused", "lacked the realm role", "failed")
 LOCK_POLL_SEC = 0.2
+# How long the login waits for another process's store lock before it stops with an error and the
+# next reconnect tries again; a store that cannot lock at all goes on, as before (#427).
+LOCK_WAIT_SEC = 30.0
 NKEY_ENV = "CB_LOGIN_NKEY"
 
 
@@ -150,6 +153,11 @@ class WrongHuman(LoginError):
 
 class NotifyError(LoginError):
     """The approval link could not be delivered to the human."""
+
+
+class NoBot(NotifyError):
+    """No Mattermost bot in this session: the DM is not a way to the human just now, and its
+    absence is no failure (the approval is the machine's, piece 14c-3, #427)."""
 
 
 class _Unreachable(LoginError):
@@ -481,10 +489,22 @@ class Login:
     @contextlib.asynccontextmanager
     async def _file_lock(self, entry: str) -> AsyncIterator[None]:
         """The store's lock for this token's entry (flock for a HostFile), taken
-        without blocking the event loop. Without a lock, the login goes on."""
+        without blocking the event loop. When the store itself cannot lock (`try_lock` raises
+        `KeyStoreError` or `OSError`: there is no lock to take), the login goes on as before;
+        when another process holds the lock for LOCK_WAIT_SEC, a LoginError names it and the login
+        stops — an approval that waits for the device (it holds the lock for `expires_in`) or a
+        stopped server makes the wait, and the session's next NATS reconnect tries again (#427)."""
         handle: object | None = None
+        deadline = time.monotonic() + LOCK_WAIT_SEC
         try:
             while (handle := await self._io(self._store.try_lock, entry)) is None:
+                if time.monotonic() >= deadline:
+                    # Never refresh or approve without the lock: two processes would ask twice,
+                    # and the later refresh would drop the other's token (#427).
+                    raise LoginError(
+                        f"the store's lock for {entry} is held by another process of this user "
+                        f"after {LOCK_WAIT_SEC:.0f} s (an approval waiting for the device, or a "
+                        f"server that did not end); the login stops, the next reconnect tries again")
                 await asyncio.sleep(LOCK_POLL_SEC)
         except (keystore.KeyStoreError, OSError) as exc:
             log.warning("login: the store's lock is not taken (%s)", type(exc).__name__)
@@ -892,7 +912,9 @@ class Login:
                 except Exception as exc:  # noqa: BLE001 - an orphaned ask stays open, no more
                     log.warning("login: an earlier ask was not settled (%s)", type(exc).__name__)
             await self.access_token()
-            log.info("login: ready")
+            # Warning: Claude Code's MCP log keeps warnings and errors, and the login coming
+            # up is exactly what the human waits for (#427).
+            log.warning("login: ready")
         except asyncio.CancelledError:
             raise
         except LoginError as exc:

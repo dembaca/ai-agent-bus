@@ -232,7 +232,7 @@ async def test_a_fleet_stream_counts_per_session() -> None:
         return c.endpoints  # type: ignore[return-value]
     await c.start(discover=fake_discover)
     try:
-        token = c.sessions.issue(auth.Operator(username="dembaca", display="d",
+        token = c.sessions.issue(auth.Operator(username="dion", display="d",
                                                groups=("operators",)), 3600)
         cookie = f"choirbus_session={token}"
         for _ in range(4):
@@ -296,7 +296,7 @@ async def test_the_login_flow_sets_the_cookie(tmp_path) -> None:
         state = parse_qs(urlsplit(where).query)["state"][0]
         assert state in c._pending
 
-        verified = auth.Operator(username="dembaca", display="D", groups=("operators",))
+        verified = auth.Operator(username="dion", display="D", groups=("operators",))
         import unittest.mock as mock
 
         async def fake_exchange(*args, **kwargs):
@@ -322,7 +322,7 @@ async def test_the_login_flow_sets_the_cookie(tmp_path) -> None:
         status, _h, body = await get(c, "/v1/me",
                                      cookie=cookie.split(";")[0])
         assert status == 200
-        assert json.loads(body)["username"] == "dembaca"
+        assert json.loads(body)["username"] == "dion"
 
         # logout ends the session on the server: the cookie, even copied,
         # is worthless afterwards
@@ -371,7 +371,7 @@ async def test_a_busy_stream_ends_with_its_session() -> None:
         return c.endpoints  # type: ignore[return-value]
     await c.start(discover=fake_discover)
     try:
-        token = c.sessions.issue(auth.Operator(username="dembaca", display="d",
+        token = c.sessions.issue(auth.Operator(username="dion", display="d",
                                                groups=("operators",)), 3600)
         cookie = f"choirbus_session={token}"
         reader, writer = await asyncio.open_connection(
@@ -410,7 +410,7 @@ async def test_a_cross_site_page_cannot_log_the_operator_out() -> None:
         return c.endpoints  # type: ignore[return-value]
     await c.start(discover=fake_discover)
     try:
-        token = c.sessions.issue(auth.Operator(username="dembaca", display="d",
+        token = c.sessions.issue(auth.Operator(username="dion", display="d",
                                                groups=("operators",)), 3600)
         cookie = f"choirbus_session={token}"
         status, _h, _b = await get(c, "/logout", cookie=cookie,
@@ -571,12 +571,12 @@ async def test_a_pending_delivery_stamps_no_sync() -> None:
         return (f"$JS.ACK.PRESENCE.console.{sseq}.{sseq}.{cseq}.{int(ts*1e9)}.{pending}")
 
     # presence: pending 2 behind — not synced
-    assert f.on_delivery("presence.dembaca.a", b'{"v":1,"status":"online"}',
+    assert f.on_delivery("presence.dion.a", b'{"v":1,"status":"online"}',
                          ack(1, 1, 1000.0, 2), "PRESENCE", "console")
     assert f.synced is False and f.last_sync_at is None
 
     # the next delivery catches up: pending 0 — synced
-    assert f.on_delivery("presence.dembaca.b", b'{"v":1,"status":"online"}',
+    assert f.on_delivery("presence.dion.b", b'{"v":1,"status":"online"}',
                          ack(2, 2, 1001.0, 0), "PRESENCE", "console")
     assert f.synced is True and f.last_sync_at is not None
 
@@ -655,7 +655,7 @@ async def test_a_logout_before_discovery_ends_the_console_session() -> None:
     await c.start(discover=never)
     try:
         assert c.endpoints is None
-        token = c.sessions.issue(auth.Operator(username="dembaca", display="d",
+        token = c.sessions.issue(auth.Operator(username="dion", display="d",
                                                groups=("operators",)), 3600,
                                  id_token=ID_TOKEN)
         status, headers, body = await get(c, "/logout", cookie=f"{COOKIE}={token}",
