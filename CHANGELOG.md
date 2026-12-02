@@ -140,6 +140,7 @@ before 0.5.0 are described in the git history.
   release before 0.106.0 left (`CB_BUS_HOST_PID`, `*.host.json`, `*.host.log`,
   `hosted/<session>/`), and its comment now says that, claiming no host process for a
   0.106.0 session. No behaviour changes.
+
 - **The bridge joins an agent's bot to a channel on a read (#434).** A session without a
   Mattermost bot now reads a guest channel's or the lobby's people from its first read there,
   instead of only after its first post in that channel: the bridge joins the agent's bot where
@@ -154,6 +155,7 @@ before 0.5.0 are described in the git history.
   agent and channel, sets no posting backoff, and the join never widens what an agent may post.
   A bot that was a member without a record of the bridge's own join is joined once more after a
   removal.
+
 ### Fixed
 
 - **The MCP tests inherit no harness session id (#491).** A test run inside a Claude Code,

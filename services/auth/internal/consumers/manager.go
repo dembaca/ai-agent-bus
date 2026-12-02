@@ -692,7 +692,8 @@ func (r *reconcile) ensureOthers(ctx context.Context) (bool, error) {
 			return m.ensureConsumer(ctx, w, r.agent, r.owner, r.chans, r.starts, r.stamp, r.fresh)
 		})
 	}
-	return verified, parallel(jobs)
+	err := parallel(jobs)
+	return verified, err
 }
 
 type named struct{ stream, name string }

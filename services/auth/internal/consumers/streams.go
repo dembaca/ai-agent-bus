@@ -155,9 +155,6 @@ const DuplicateWindow = 100 * time.Millisecond
 // ErrUnsafeStream: an existing stream differs from the safe configuration.
 var ErrUnsafeStream = errors.New("stream configuration is unsafe")
 
-// checkStream compares the configuration the server kept with the safety
-// settings of the model. Any allow_* switch that is on, anything but
-// no_ack, deny_delete, deny_purge, a size limit and discard old fails.
 // pinned says what of a stream's per-subject cap, message size and storage differs from the
 // one created for the stats and the goal records: a cap within 1 and perSubject, exactly
 // msgSize bytes a message, on file.
@@ -176,6 +173,9 @@ func pinned(got map[string]any, perSubject, msgSize int) []string {
 	return bad
 }
 
+// checkStream compares the configuration the server kept with the safety
+// settings of the model. Any allow_* switch that is on, anything but
+// no_ack, deny_delete, deny_purge, a size limit and discard old fails.
 func checkStream(name, subject string, got map[string]any) error {
 	var bad []string
 	flag := func(k string) bool { v, _ := got[k].(bool); return v }
