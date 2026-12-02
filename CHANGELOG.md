@@ -61,6 +61,18 @@ before 0.5.0 are described in the git history.
 
 ### Changed
 
+- **One OpenCode session per location carries the bus, also outside corral (#469).** The
+  first top-level session that is created or prompts binds the location's MCP server, which
+  then serves that session alone (`OPENCODE_SESSION_ID`); every other top-level session of
+  the location is told `No bus in this session` once and its bus tool calls fail with that
+  text, as under corral since #119 (RT-6.20 step 1). Before, every session of the location
+  shared the server and spoke as its one agent. Run a second session in its own checkout
+  or worktree.
+- **The shell scripts in OpenCode and pi sessions are refused (#469).** Their shell carries
+  no session id, and the server now serves a session (above), so `mm-agent-post.sh`,
+  `-poll.sh` and `-status.sh` exit 3 there; the bus tools are the way. A binary file
+  cannot be attached from such a session until
+  [#474](https://github.com/dembaca/ai-agent-bus/issues/474): `attach` takes text only.
 - **The leftover names and code of the host side (#426).** The Keycloak workflow's path
   filters no longer list `hosted.py` (gone since #365); `mm_release_kind`, the release and
   session-file helpers that nothing called since the installer, the release check and the
@@ -90,6 +102,18 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **A shell never speaks as another session's agent (#469).** Two sessions in one checkout
+  found the same workspace-keyed endpoint file, so the shell scripts of a session without
+  its own MCP server posted and read under the other session's NATS name. The endpoint
+  file now names the harness session its server serves (`CB_TIE`, a hash, no raw id), and
+  the scripts use it only from a shell of that session, else exit 3 with
+  `this workspace's MCP server belongs to another session` (RT-6.17 step 2). A server that
+  serves an OpenCode session also refuses a hook API call that names no session, not only
+  another one, so the check holds where the endpoint comes from a corral relay's
+  `CB_BUS_ENDPOINT` (RT-6.18 step 6); the shell names its `OPENCODE_SESSION_ID` when it has
+  one. A server that serves only a workspace (Cursor, one run by hand) still cannot tell
+  sessions apart, and whoever shares the home can read the file: it separates honest
+  sessions only.
 - **Without a bot, `coordinator("roster")` and `coordinator("tasks")` answer again** (#479).
   The home's 14-day task window holds posts by the bots of sessions from before the switch,
   whose records lapsed. Their ids were asked of Mattermost, which a session without a bot
