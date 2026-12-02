@@ -55,7 +55,9 @@ func (a adminOwners) NativeOwner(ctx context.Context, botID string) (dmrelay.Nat
 		return dmrelay.Native{}, false
 	}
 	u, err := a.c.GetUser(ctx, ownerID)
-	if err != nil || u.IsBot || u.Deactivated || u.Username == "" {
+	// a guest binds an account to nobody, as the carried posts' ProvenAnchor
+	// refuses it (#486 review); so do a bot and a deactivated account.
+	if err != nil || u.IsBot || u.Deactivated || u.Guest || u.Username == "" {
 		return dmrelay.Native{}, false
 	}
 	return dmrelay.Native{Username: strings.ToLower(u.Username), UserID: u.ID,

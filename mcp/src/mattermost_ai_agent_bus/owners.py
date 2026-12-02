@@ -241,9 +241,12 @@ async def read(client: ChatPort, user_id: str) -> Owner | None:
     if anchor is not None:
         # RT-6.47 step 9 (#472): a relayed bot, judged by its checked owner's anchor, as
         # piece 4 judges every other owner. The bridge checked the owner alone, so the
-        # circle is that owner alone — never the description's self-stated trusts — and
-        # without a stated anchor (an older bridge, no fresh account record) no owner:
-        # foreign, fail-closed.
+        # circle is that owner alone — and a description that names a trust beyond the
+        # checked owner, or a cut list, is not the bridge's word: ADR-001 needs everyone
+        # the bot obeys to be mine, so such a bot stays foreign (#486 review), as it does
+        # without a stated anchor (an older bridge, no fresh account record): fail-closed.
+        if set(profile.listed(description)) - {owner} or profile.cut(description):
+            return Owner(owner="", trusts=frozenset(), cut=False, by_anchor=True, shown=owner)
         return Owner(owner=anchor, trusts=frozenset(), cut=False, by_anchor=True, shown=owner)
     if claim is not None:
         # A cut list (trusted_cut) is foreign, as a description's +N is.

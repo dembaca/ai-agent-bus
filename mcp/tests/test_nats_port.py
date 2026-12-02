@@ -2592,9 +2592,10 @@ async def test_a_relayed_bots_owner_is_only_the_one_the_bridge_checked(
 async def test_a_relayed_bots_checked_owner_is_judged_by_its_anchor(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """#472, RT-6.47 step 9: with plan B piece 4 on, a relayed bot is judged by the anchor of
-    its checked owner — the checked owner alone, never the description's self-stated trusts —
-    and without a stated anchor (an older bridge, no fresh account record) it stays foreign,
-    fail-closed; with the switch off, the checked owner's username decides as before."""
+    its checked owner — the checked owner alone; a description that names a trust beyond that
+    owner, or a cut list, is not the bridge's word, so ADR-001 keeps the bot foreign (#486
+    review) — and without a stated anchor (an older bridge, no fresh account record) it stays
+    foreign, fail-closed; with the switch off, the checked owner's username decides as before."""
     monkeypatch.setattr(nats_port.planb, "on", lambda piece, channel: piece == 4)
     port, _, fake = make()
     events = NatsEvents(port)
@@ -2607,23 +2608,40 @@ async def test_a_relayed_bots_checked_owner_is_judged_by_its_anchor(
         "u1", "alice", (("u1", "alice"),), False, fake.server_now + 600)
     desc = "Agent of the shop team · for @dion · trusts @dion, @carol"
 
-    async def relayed(bot: str, name: str, post: str, owner: str, anchor: str, seq: int) -> None:
+    async def relayed(bot: str, name: str, post: str, owner: str, anchor: str, seq: int,
+                      d: str = desc) -> None:
         await port._on_relay_dm(natsbus.RelayEvent(
-            natsbus.DM_SINCE, bot, name, desc, post, "hello", 0,
+            natsbus.DM_SINCE, bot, name, d, post, "hello", 0,
             1_800_000_000_000, False, seq, 1_800_000_000.0, owner, anchor))
 
-    await relayed(BOT_B, "bob-bot", "p" * 26, "dion", "u1", 25)
+    # the owner alone: a peer, its circle the checked owner alone
+    await relayed(BOT_B, "bob-bot", "p" * 26, "dion", "u1", 25,
+                  d="Agent of the shop team · for @dion · trusts @dion")
     agent = await owners.read(port, BOT_B)
     assert agent is not None and agent.by_anchor and agent.owner == "u1"
-    assert agent.circle() == {"u1"}  # the description's trusts do not widen the circle
+    assert agent.circle() == {"u1"}
     assert agent.display() == "dion"
     assert await owners.peer(port, BOT_B)  # type: ignore[arg-type]
-    # another owner's anchor: foreign
+    # a description that names a trust beyond the checked owner: foreign (#486 review)
     other = "o" * 26
-    await relayed(other, "eve-bot", "q" * 26, "dion", "u9", 26)
+    await relayed(other, "eve-bot", "q" * 26, "dion", "u1", 26)
     agent = await owners.read(port, other)
-    assert agent is not None and agent.by_anchor and agent.owner == "u9"
+    assert agent is not None and agent.by_anchor and agent.owner == "" and agent.display() == "dion"
     assert not await owners.peer(port, other)  # type: ignore[arg-type]
+    # a cut list is not the bridge's word either: foreign
+    cutbot = "c" * 26
+    await relayed(cutbot, "cut-bot", "s" * 26, "dion", "u1", 28,
+                  d="Agent of the shop team · for @dion · trusts @dion, @carol +2")
+    agent = await owners.read(port, cutbot)
+    assert agent is not None and agent.by_anchor and agent.owner == ""
+    assert not await owners.peer(port, cutbot)  # type: ignore[arg-type]
+    # another owner's anchor: foreign
+    far = "f" * 26
+    await relayed(far, "far-bot", "t" * 26, "dion", "u9", 29,
+                  d="Agent of the shop team · for @dion · trusts @dion")
+    agent = await owners.read(port, far)
+    assert agent is not None and agent.by_anchor and agent.owner == "u9"
+    assert not await owners.peer(port, far)  # type: ignore[arg-type]
     # no stated anchor: no owner, foreign, fail-closed
     stranger = "x" * 26
     await relayed(stranger, "max-bot", "r" * 26, "dion", "", 27)
@@ -2632,7 +2650,7 @@ async def test_a_relayed_bots_checked_owner_is_judged_by_its_anchor(
     assert not await owners.peer(port, stranger)  # type: ignore[arg-type]
     # the switch off: the checked owner's username decides as before (#472)
     monkeypatch.setattr(nats_port.planb, "on", lambda piece, channel: False)
-    agent = await owners.read(port, BOT_B)
+    agent = await owners.read(port, other)
     assert agent is not None and not agent.by_anchor and agent.owner == "dion"
     assert agent.trusts == {"dion", "carol"}
 

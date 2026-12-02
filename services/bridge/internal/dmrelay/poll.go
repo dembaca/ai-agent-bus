@@ -154,10 +154,13 @@ func (h *Handler) pollOne(ctx context.Context, k rkey, r *relay) error {
 		native, ok = h.Owners.NativeOwner(ctx, other)
 		owner = CheckedOwner(u.Description, native.Username, ok)
 		if owner != "" && h.Anchors != nil {
-			// #472: the checked owner by the anchor the login service's account
-			// record binds their Mattermost account to; "" without a fresh
-			// binding, so the MCP server keeps the bot foreign in doubt.
-			anchor = h.Anchors.Bound(native.UserID, native.AuthService, native.AuthData)
+			// #472, #486 review: only from records the consumer has caught up with —
+			// the carried posts wait for it — so a record gone stale in a re-read
+			// after a NATS gap states no anchor; '' without a fresh binding keeps
+			// the MCP server's bot foreign in doubt.
+			if h.Anchors.CaughtUp() {
+				anchor = h.Anchors.Bound(native.UserID, native.AuthService, native.AuthData)
+			}
 		}
 	}
 	newest := since

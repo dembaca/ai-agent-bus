@@ -137,9 +137,12 @@ type Owners interface {
 // Anchors binds a Mattermost account to the person's anchor: the login
 // service's account record, while the account still logs in as its binding
 // was proven (inbound.Accounts.Bound, RT-6.42 step 3). "" when no fresh
-// record binds the account. nil: no reply names an owner anchor.
+// record binds the account. CaughtUp says the records were all read; no
+// anchor is stated before it, so a record gone stale in a re-read after a
+// NATS gap names nobody (#486 review). nil: no reply names an owner anchor.
 type Anchors interface {
 	Bound(userID, authService, authData string) string
+	CaughtUp() bool
 }
 
 // Publisher publishes and returns once the server took the message

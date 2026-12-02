@@ -458,14 +458,20 @@ func (o owners) NativeOwner(_ context.Context, bot string) (Native, bool) {
 
 // anchors binds the owner's account to the person's anchor as the login
 // service's record would (inbound.Accounts.Bound, #472): the account must
-// still log in as its binding was proven, so another auth answers "".
-type anchors map[string]string // owner user id -> anchor
+// still log in as its binding was proven, so another auth answers "". Not
+// caught up (as after a NATS gap, #486 review), no anchor is stated.
+type anchors struct {
+	bound    map[string]string // owner user id -> anchor
+	caughtUp bool
+}
+
+func (a anchors) CaughtUp() bool { return a.caughtUp }
 
 func (a anchors) Bound(userID, authService, authData string) string {
 	if authService != "openid" || authData == "" {
 		return ""
 	}
-	return a[userID]
+	return a.bound[userID]
 }
 
 // #461 cross-review: the reply states an owner only as checked against the
@@ -533,7 +539,7 @@ func TestARepliesOwnerIsTheCheckedOne(t *testing.T) {
 func TestARepliesOwnerAnchorIsTheBoundOne(t *testing.T) {
 	h, f, p, now := rig(t)
 	h.Owners = owners{lab: "alice"}
-	h.Anchors = anchors{"u-alice": "a-alice"}
+	h.Anchors = anchors{bound: map[string]string{"u-alice": "a-alice"}, caughtUp: true}
 	f.users["lab-agent"] = mm.User{ID: lab, Username: "lab-agent", IsBot: true,
 		Description: "Agent · for @alice · trusts @alice"}
 	if _, err := ask(h, reqID, `{"to":"lab-agent","text":"x"}`); err != nil {
@@ -554,7 +560,7 @@ func TestARepliesOwnerAnchorIsTheBoundOne(t *testing.T) {
 	f.users["lab-agent"] = mm.User{ID: lab, Username: "lab-agent", IsBot: true,
 		Description: "Agent · for @alice · trusts @alice"}
 	f.mu.Unlock()
-	h.Anchors = anchors{}
+	h.Anchors = anchors{bound: map[string]string{}, caughtUp: true}
 	f.reply(lab, "three", nil)
 	*now = now.Add(FastEvery)
 	h.Poll(context.Background())
@@ -563,8 +569,13 @@ func TestARepliesOwnerAnchorIsTheBoundOne(t *testing.T) {
 	f.reply(lab, "four", nil)
 	*now = now.Add(FastEvery)
 	h.Poll(context.Background())
-	var got [4]Reply
-	if len(p.msgs) != 4 {
+	// not caught up (a re-read after a NATS gap, #486 review): no anchor
+	h.Anchors = anchors{bound: map[string]string{"u-alice": "a-alice"}}
+	f.reply(lab, "five", nil)
+	*now = now.Add(FastEvery)
+	h.Poll(context.Background())
+	var got [5]Reply
+	if len(p.msgs) != 5 {
 		t.Fatalf("replies: %d", len(p.msgs))
 	}
 	for i, m := range p.msgs {
@@ -583,6 +594,9 @@ func TestARepliesOwnerAnchorIsTheBoundOne(t *testing.T) {
 	}
 	if got[3].Owner != "alice" || got[3].OwnerAnchor != "" {
 		t.Fatalf("four (no Anchors): %+v", got[3])
+	}
+	if got[4].Owner != "alice" || got[4].OwnerAnchor != "" {
+		t.Fatalf("five (not caught up): %+v", got[4])
 	}
 }
 
