@@ -237,7 +237,7 @@ async def test_the_home_id_without_a_bot_is_the_directorys() -> None:
 
 async def test_the_own_owner_check_compares_with_the_key(monkeypatch: pytest.MonkeyPatch) -> None:
     """NatsPort's own-id comparisons (here the owner of its own bot, piece 4) use the key."""
-    async def no_circle(user_id: str) -> None:
+    async def no_circle(user_id: str, *, at: float | None = None) -> None:
         return None
 
     port = _bot_less()
@@ -253,7 +253,7 @@ async def test_an_unknown_own_key_is_nobodys_own(monkeypatch: pytest.MonkeyPatch
     """Review of #342 (fcae45): `key_now` gives '' where the adapter's bot id could be None, and
     an empty user id must not equal an own id that is merely unknown: `_owner4` and `_linked_name`
     guard with `bool(me)`, as `_on_nats` does. Not own: no owner ('') and no linked name ('')."""
-    async def no_circle(user_id: str) -> None:
+    async def no_circle(user_id: str, *, at: float | None = None) -> None:
         return None
 
     port, _ = _port(bot=False)  # no bot and no decision: key_now is ''

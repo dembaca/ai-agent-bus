@@ -769,6 +769,7 @@ list, so a name here is one the guard accepts in the code without a mapping.
 | `MM_SQLSETTINGS_DRIVERNAME` | Mattermost's own setting, which the local stack (`dev/compose`) sets for its server |
 | `MM_SQLSETTINGS_DATASOURCE` | Mattermost's own setting, which the local stack (`dev/compose`) sets for its server |
 | `MM_TEAMSETTINGS_ENABLEOPENSERVER` | Mattermost's own setting, which the local stack (`dev/compose`) sets for its server |
+| `MM_TEAMSETTINGS_MAXUSERSPERTEAM` | Mattermost's own setting, which the local stack (`dev/compose`) sets for its server |
 | `MM_FILESETTINGS_DIRECTORY` | Mattermost's own setting, which the local stack (`dev/compose`) sets for its server |
 | `PATH` | another product’s variable we read |
 | `TMPDIR` | another product’s variable we read |

@@ -5,6 +5,71 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+### Added
+
+- **The bridge warns before Mattermost's team limit stops new agent bots (#505).** A Mattermost team stops
+  at `MaxUsersPerTeam` (default 50) active members, and the bridge makes a bot per agent: at the limit
+  no new bot could join and every history read of that agent failed with no cause in sight (the dev
+  stack met it). The bridge now reads the team's active members and the limit at the start and every
+  ten minutes and logs a warning from 80 % and an error from 95 % (once an hour while it stays,
+  at once on a rise), naming the limit and `CB_BRIDGE_MM_BOT_KEEP`; `/healthz` names it too, as
+  `team 42 of 50 active members (84 %)`, never as a 503. A bot refused a place says so
+  (the team is full, with the numbers) instead of failing on a missing team member two calls later, and
+  a later read inside the backoff names the first failure. A disabled bot frees its place (the lab: limit
+  200, 71 active of 656 members), so the limit and the keep are a sizing pair (RT-6.44 step 8, RT-7).
+  The lab's 40 active bots of the old registrar are no one's to sweep but its operator's.
+
+### Fixed
+
+- **The sweep removes every per-bot state file of a gone bot (#327).** `bin/mm-agent-sweep.sh` knew only
+  some of the kinds the MCP server keeps per bot id, so a gone bot's `threads-`, `unanswered-`,
+  `remind-`, `read-`, `stall-`, `notice-`, `theft-`, `askmode-` and `channel-` files and its `asks-`,
+  `remind-` and `stats-` locks piled up. It now knows all of `session_file.STATE_KINDS` and the locks
+  (a held lock stays), on the same rule as before: no live session of the bot, untouched for a day. A
+  test keeps the sweep's pattern in step with `STATE_KINDS`.
+
+- **Owners of posts read back (#438).** A post read from history (a task row, a replayed
+  event) is judged by the attestation that **covered its time** (`create_at`), not by today's
+  record: the session keeps a short history (8 records per agent, two hours, 60 s leeway), so an
+  agent that was a peer when it posted stays one after its credential expired, and a time no
+  kept record covers takes the live rule, never wider (a live peer's old task stays a task, a
+  gone agent's reads `owner: "unknown"`). Each post is judged by its own time (two
+  posts of one agent never by one), the newest record written by then decides, and one that cannot
+  be read now leaves the post foreign. No approval path takes a post's time; a live post, also
+  beside a replayed one of the same agent, keeps the fail-closed rule (RT-6.41 step 4). A session without a Mattermost bot links
+  an agent's bot by the bridge's fresh bot record alone (since #479); no fresh record, no link.
+
+- **A reaction on a person's post the session never saw goes into that post's channel, or is refused (#470).**
+  The reply half was done in 0.108.0; a reaction still fell back to the home when the session had not
+  seen the post, where the bridge drops it while the tool reported nothing. It now takes the reply's
+  lookup: its own open ask in the home, else the channel whose bridge read finds the post, else it fails
+  saying nothing was sent. Smoke row 8 shows both on the dev stack (a guest channel's post placed, a
+  private channel's post refused). `resolve_ask` closes the ask whatever its ✅ does: a mark that cannot
+  be set is named in the answer (`mark_not_set`, with the reason), and the ask, its unanswered mark and
+  the queued next ask move on; the login notice's ask the same.
+
+- **`list_recent` of a session without a bot shows an agent post's replies, and keeps every field the port gave a post (#503 follow-up).** `with_links` reads a post's links again from its JSON,
+  which dropped what the port had attached beside the JSON: the reactions (fixed first), also the
+  reply count of a NATS post (so `list_recent` showed no `replies`) and the files of a person's post. It
+  now takes each of those from the post it is given when it has one, else from the JSON (a bot's
+  history post is a bare Post whose JSON carries its reply count and files), and the rest from the
+  new reading.
+
+- **A person's reaction shows in `list_recent` of a session without a bot (#503).** The bridge's history
+  answer carries each post's reactions and the port attaches them to the post, but `list_recent` read
+  every post's links again from its JSON at the end, which dropped them: the person's post showed, its
+  reaction did not (`get_thread` did). `with_links` keeps what the port attached. Found by the dev stack's
+  smoke row 7 once the seed wrote account records.
+
+### Docs
+
+- **The bridge's post map gets its age by a raw stream update (#476 follow-up).** 0.108.0's way to give an
+  existing `BUS_BRIDGE` bucket its 400 days, `nats stream edit KV_BUS_BRIDGE --max-age 400d`, refuses a
+  key-value stream without a terminal to confirm on, as the lab's rollout found. The deployment view now
+  names the way that worked there: a `$JS.API.STREAM.UPDATE.KV_BUS_BRIDGE` request with the stream's live
+  configuration and only `max_age` changed; every key stays. The request writes back the
+  configuration it read, so it runs alone, and `nats stream info` after it shows what holds.
+
 ### Development
 
 - **The dev stack shows membership and the peer label end to end (#500, `dev/compose/`).** `seed.sh`
@@ -15,8 +80,10 @@ before 0.5.0 are described in the git history.
   grows to 33 checks: a goal in the private channel, alice (a member) sees it at the console, bob (an
   operator, no member) does not, nor is it marked on a peer's record; the two "not run" lines of
   0.108.0's row are gone. The checks of row 7 that needed the history read now run: three pass per
-  channel, and alice's reaction in `list_recent` is a known failure (#503): a third outcome of the
-  smoke, a check that ran and failed whose issue is filed, counted apart in the summary line.
+  channel (its reaction check found #503, below). The smoke has a third outcome, the known failure: a
+  check that ran and failed whose issue is filed, counted apart in the summary line. The stack's
+  Mattermost team takes 5000 users (it stopped at 50, and a few runs made enough agent bots to fill it:
+  the bridge could add none and every history read failed).
   bob's password is generated into the git-ignored `.env` like the others.
 
 ## 0.108.0

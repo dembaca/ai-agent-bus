@@ -318,7 +318,10 @@ class DMNotifier:
             return
         me = await client.get_me()
         asks.resolve(me.id, ask)
-        await client.add_reaction(ask, a2a.done_reaction())
+        try:  # the ask is closed already: a mark that cannot be set fails nothing (#470's read)
+            await client.add_reaction(ask, a2a.done_reaction())
+        except Exception as exc:  # noqa: BLE001
+            log.warning("login: the ask got no mark (%s)", type(exc).__name__)
 
     async def refused(self) -> None:
         if await self._with_bot() is None:  # no bot: no DM (piece 14c-3); Shown tells at the machine

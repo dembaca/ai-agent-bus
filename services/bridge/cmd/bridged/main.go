@@ -349,6 +349,12 @@ func run(log *slog.Logger) error {
 			defer wg.Done()
 			bots.RunRecords(ctx, agentbots.RecordEvery)
 		}()
+		// the team's room for the bots (#505): a warning and a note on /healthz before the limit
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			bots.WatchTeam(ctx, cfg.BotKeep, h.teamNote)
+		}()
 	}
 	p9.run(ctx, &wg)
 
