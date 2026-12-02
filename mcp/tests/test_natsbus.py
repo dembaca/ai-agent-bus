@@ -3229,3 +3229,87 @@ def test_a_relayed_dms_owner_is_a_username_or_none() -> None:
     for bad in ("a b", "@x", 7):
         with pytest.raises(natsbus.MessageError):
             natsbus.decode_relay(json.dumps({**base, "owner": bad}).encode(), "b" * 26, "@dm", 1, 1.0)
+
+
+# --- the crown's handover (RT-6.38 step 12, RT-6.6, #454) -----------------------------------
+
+def test_a_claim_carries_take_and_to_and_reads_what_is_invalid_as_absent() -> None:
+    """RT-6.38 step 12: `{"v":1}` still decodes; unknown keys are read past; a `take` that is not
+    `true` or a `to` that is no agent's name reads as absent, never as an error (dropping the
+    claim would change its order against an older agent's)."""
+    assert natsbus.decode_claim(b'{"v":1}') == (False, "")
+    assert encode_claim(True, "agent-x") == b'{"v":1,"take":true,"to":"agent-x"}'
+    assert natsbus.decode_claim(encode_claim(True, "agent-x")) == (True, "agent-x")
+    assert natsbus.decode_claim(encode_claim(to="agent-x")) == (False, "agent-x")
+    assert natsbus.decode_claim(b'{"v":1,"later":{"x":[1]},"take":true}') == (True, "")
+    for bad in (b'{"v":1,"take":"yes","to":5}', b'{"v":1,"take":1,"to":"a.b"}',
+                b'{"v":1,"take":null,"to":""}', b'{"v":1,"to":"_x"}', b'{"v":1,"to":["agent-x"]}'):
+        assert natsbus.decode_claim(bad) == (False, "")
+    with pytest.raises(ValueError):
+        encode_claim(to="a.b")
+
+
+async def _crown_msg(bus: NatsBus, kind: str, who: str, seq: int, t: float, body: bytes) -> None:
+    await bus._on_presence_msg(FakeMsg(f"presence.{kind}.home.{who}", _presence_reply(bus, seq, seq, t), body))
+
+
+async def test_an_invalid_take_or_to_still_counts_as_a_claim() -> None:
+    """RT-6.38 step 12: the claim counts in the order, its flags read as absent."""
+    bus, _ = _unit_bus()
+    await _crown_msg(bus, "crown", "agent-b", 1, T0, b'{"v":1,"take":"yes","to":"a.b"}')
+    assert bus.claimed("home", "agent-b") and bus.claim_flags("home") == {"agent-b": (False, "")}
+    assert bus.handover("home") is None
+
+
+async def _handover_world() -> NatsBus:
+    """agent-h holds the crown of ~home, agent-a and agent-x follow in claim order (x's claim
+    marks a pending take), agent-m last; all fresh members."""
+    bus, _ = _unit_bus()
+    seq = 0
+    for who in ("agent-h", "agent-a", "agent-x", "agent-m"):
+        seq += 2
+        await _presence(bus, who, seq - 1, T0)
+        await _crown_msg(bus, "member", who, seq, T0, encode_claim())
+    for i, who in enumerate(("agent-h", "agent-a", "agent-x", "agent-m")):
+        await _crown_msg(bus, "crown", who, 20 + i, T0 + 1 + i, encode_claim(take=who == "agent-x"))
+    assert bus.candidates("home") == ["agent-h", "agent-a", "agent-x", "agent-m"]
+    return bus
+
+
+async def test_a_handover_is_recorded_only_from_the_agent_that_held_the_crown_just_before() -> None:
+    """RT-6.38 step 12, condition 1: a claim naming `to` from anyone but the holder records
+    nothing and moves nobody but its sender; the holder's re-claim naming the taker records the
+    handover, and once the claim ahead of the taker steps aside the taker holds the crown."""
+    bus = await _handover_world()
+    await _crown_msg(bus, "crown", "agent-m", 30, T0 + 10, encode_claim(to="agent-x"))
+    assert bus.handover("home") is None and bus.holder("home") == "agent-h"
+    await _crown_msg(bus, "crown", "agent-a", 31, T0 + 11, encode_claim(to="agent-a"))  # names itself
+    assert bus.handover("home") is None
+    assert bus.candidates("home") == ["agent-h", "agent-x", "agent-m", "agent-a"]
+    await _crown_msg(bus, "crown", "agent-h", 32, T0 + 12, encode_claim(to="agent-m"))
+    assert bus.handover("home") == ("agent-h", "agent-m", T0 + 12)
+    assert bus.claim_flags("home")["agent-h"] == (False, "agent-m")
+    # the new first one (agent-x) did not hold it when agent-h named another: a claim of the
+    # old holder now records nothing
+    await _crown_msg(bus, "crown", "agent-h", 33, T0 + 13, encode_claim(to="agent-x"))
+    assert bus.handover("home") == ("agent-h", "agent-m", T0 + 12)
+
+
+async def test_the_holders_release_naming_the_taker_hands_it_on_after_the_others_step_aside() -> None:
+    """RT-6.38 step 12: the holder's re-claim names agent-x; agent-a, ahead of it, steps aside
+    (claims again), and agent-x holds the crown."""
+    bus = await _handover_world()
+    await _crown_msg(bus, "crown", "agent-h", 30, T0 + 10, encode_claim(to="agent-x"))
+    assert bus.handover("home") == ("agent-h", "agent-x", T0 + 10)
+    assert bus.holder("home") == "agent-a"  # the claim order alone: the oldest other claim
+    await _crown_msg(bus, "crown", "agent-a", 31, T0 + 11, encode_claim())  # it steps aside
+    assert bus.holder("home") == "agent-x"
+
+
+async def test_a_handover_is_not_recorded_while_the_stored_claims_are_still_replayed() -> None:
+    """RT-6.38 step 12: in a replay an earlier claim may be missing, so nobody is the holder
+    "just before" a claim until the stored claims are read."""
+    bus = await _handover_world()
+    replay = _presence_reply(bus, 40, 1, T0 + 10)[:-1] + "5"  # the consumer made anew, 5 still pending
+    await bus._on_presence_msg(FakeMsg("presence.crown.home.agent-h", replay, encode_claim(to="agent-x")))
+    assert not bus.synced and bus.handover("home") is None
