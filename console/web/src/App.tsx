@@ -15,14 +15,15 @@ import { loadReads, saveReads, type Reads } from "./reads"
 import { Glance } from "./ui/Glance"
 import { GraphStrip, graphPatch, listedMark } from "./ui/GraphStrip"
 import { Stats } from "./ui/Stats"
+import { Progress } from "./ui/Progress"
 import { isOpen, statsByAgent } from "./ui/agents"
 import { agentOf, asPlace, loadedPlace, neighbour, pushPlace, replacePlace, type Place } from "./nav"
 import { DEFAULT_PREFS, loadPrefs, savePrefs, type Prefs } from "./prefs"
 import { useTheme } from "./theme"
 
 /** The whole console (the agreed design, 2026-11-25; #283): a top bar with the
- * three views Agents (the start page, with the graph strip at its right edge,
- * #353), Asks and Stats, one live flock, the asks,
+ * four views Agents (the start page, with the graph strip at its right edge,
+ * #353), Asks, Progress (#326) and Stats, one live flock, the asks,
  * the chosen view, an agent's or an ask's detail as a drawer from the right
  * (not modal, the open agent in the address), and the footer
  * with the console's build (#182). It reads (ADR-015 stage 1) and writes one
@@ -393,7 +394,7 @@ export function App({ api }: { api: ConsoleApi }) {
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}
               notices={<Notices notices={notices} onSeen={seeNotice} />}
               onThread={(row) => setThreadAsk(row.id)} />}
-            {view === "stats" && <Stats api={api} onFail={fail} range={prefs.range} onRange={(range) => setPrefs({ range })} />}
+            <ProgressOrStats view={view} api={api} prefs={prefs} onPrefs={setPrefs} onFail={fail} />
           </div>
         </div>
       </main>
@@ -418,4 +419,17 @@ function inColumnOrder(all: AgentCard[]): AgentCard[] {
   const rank = new Map(AGENT_STATES.map((s, i) => [s, i]))
   return [...all].sort((a, b) =>
     (rank.get(a.state) ?? 99) - (rank.get(b.state) ?? 99) || a.name.localeCompare(b.name))
+}
+
+/** The Progress (#326) or the Stats view, whichever is the place's; neither for another view. */
+function ProgressOrStats({ view, api, prefs, onPrefs, onFail }: {
+  view: View
+  api: ConsoleApi
+  prefs: Prefs
+  onPrefs: (patch: Partial<Prefs>) => void
+  onFail: (what: string, error: unknown) => void
+}) {
+  if (view === "progress") return <Progress api={api} prefs={prefs} onPrefs={onPrefs} onFail={onFail} />
+  if (view === "stats") return <Stats api={api} onFail={onFail} range={prefs.range} onRange={(range) => onPrefs({ range })} />
+  return null
 }

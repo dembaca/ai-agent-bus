@@ -10,7 +10,7 @@ image.
 - **The mock** (`src/api/mock.ts`) serves the API of ADR-015 point 10 behind the
   same `ConsoleApi` interface the real server implements:
   `GET /v1/fleet` as a stream (snapshot, then changes), `/v1/me`, `/v1/asks`,
-  `/v1/groups`, `/v1/stats`, `/v1/threads/<id>`. Its data is shaped like
+  `/v1/groups`, `/v1/goals` (`src/api/mockGoals.ts`), `/v1/stats`, `/v1/threads/<id>`. Its data is shaped like
   today's bus and it changes on its own, so the agents list visibly lives
   without a backend. It is development only: the production bundle carries
   neither the mock nor its sample data.
@@ -104,8 +104,22 @@ image.
   - **Remembered per person** (`src/prefs.ts`, this browser's `localStorage`
     under the operator's name; a storage that refuses is no error): the panel
     open or folded, the grouping, the folded groups, the scope, the Stats
-    time range (7 days by default) and whether the graph strip is open
-    (folded by default).
+    time range (7 days by default), whether the graph strip is open
+    (folded by default), and the Progress page's grouping, folded goals and
+    finished list.
+  - **Progress** (#326, RT-6.43 step 13; `src/ui/Progress.tsx`), between Asks
+    and Stats: one card per goal of the homes in view, grouped by Home, Repo,
+    Owner or None over the same scope as the agents list. The title line with
+    "n steps wait on you", "stale" (older than two hours) and the estimated
+    end; the percent bar; who estimated it and when, the start, the time so
+    far and the pace; the steps as boxes in their state's colour, as wide as
+    their weight, numbered, with a legend of the five states; a click on a
+    step shows its name, state, who and links; a small trend of the percent
+    over the updates and one line on how the end moved. A click on the head
+    folds the card. Percent and end are the record's own estimate, n/a
+    without one, never 0: the page computes no percent; the server's only
+    numbers are counts of the stated steps (those waiting on you, the pace). Done and dropped goals
+    sit in a folded list at the bottom.
   - **Asks** with *for you* / *may answer*, and **Stats** (formerly Reports) —
     one time range at the top right (24 h, 7, 30, 90 days, 12 months) for
     every card, the first card the activity chart (stacked bars of the agents'

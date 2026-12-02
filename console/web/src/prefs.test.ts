@@ -19,11 +19,24 @@ describe("what the console remembers per person (#283)", () => {
   afterEach(() => { vi.unstubAllGlobals() })
 
   it("keeps the panel, the grouping, the folded groups and the scope per person", () => {
-    savePrefs("dion", { panel: "folded", by: "owner", scope: "everyone", folded: { "owner:carol": false }, range: "7d", graph: "folded" })
+    savePrefs("dion", { panel: "folded", by: "owner", scope: "everyone", folded: { "owner:carol": false }, range: "7d", graph: "folded",
+      goalsBy: "repo", goalsFolded: { "dev/plan-b": true }, finished: "open" })
     expect(loadPrefs("dion")).toEqual({ panel: "folded", by: "owner", scope: "everyone",
-      folded: { "owner:carol": false }, range: "7d", graph: "folded" })
+      folded: { "owner:carol": false }, range: "7d", graph: "folded",
+      goalsBy: "repo", goalsFolded: { "dev/plan-b": true }, finished: "open" })
     expect(loadPrefs("carol")).toEqual(DEFAULT_PREFS)  // another person on the same browser
     expect(loadPrefs(null)).toEqual(DEFAULT_PREFS)     // not known yet
+  })
+
+  it("remembers the Progress page's grouping, folded goals and finished list per person (#326)", () => {
+    expect(DEFAULT_PREFS.goalsBy).toBe("home")
+    expect(DEFAULT_PREFS.finished).toBe("folded")
+    window.localStorage.setItem("choirbus.console.x", JSON.stringify({
+      goalsBy: "status", goalsFolded: { "dev/a": true, "dev/b": "yes" }, finished: "wide" }))
+    const got = loadPrefs("x")
+    expect(got.goalsBy).toBe("home")           // status is no grouping of goals
+    expect(got.goalsFolded).toEqual({ "dev/a": true })
+    expect(got.finished).toBe("folded")
   })
 
   it("remembers the Stats range per person, 7 d by default, and drops an unknown one (#284)", () => {
@@ -79,6 +92,7 @@ describe("the address and the places (#283)", () => {
     expect(searchOf({ view: "asks", ask: "p1", agent: "x" })).toBe("?view=asks&agent=x&ask=p1")
     expect(placeOfSearch("?agent=a+b")).toEqual({ view: "agents", agent: "a b" })
     expect(placeOfSearch("?view=stats")).toEqual({ view: "stats" })
+    expect(placeOfSearch("?view=progress")).toEqual({ view: "progress" })   // #326
     expect(placeOfSearch("?view=graph")).toEqual({ view: "agents" })   // a view that is gone
     expect(placeOfSearch("")).toEqual({ view: "agents" })
   })

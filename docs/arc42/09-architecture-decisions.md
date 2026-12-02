@@ -5672,6 +5672,7 @@ The console is the operators' view of the bus itself.
     | `GET /v1/asks` | open asks, `for_me` and `may_answer` marked | the ask rows of `coordinator("tasks")` |
     | `GET /v1/groups?by=…&scope=…` | the agents list's groups with their counts and the panel's numbers (#283) | point 6; the scopes as the per-agent rows below |
     | `GET /v1/graph?scope=…` | the people, channels and agents of the list's scope, for the graph strip (#353; removed by #283, back in part) | point 6's scopes; point 7 in part |
+    | `GET /v1/goals?by=…&scope=…` | the Progress page: the goals of the homes in view, as the coordinators estimate them, with their trend (#326, RT-6.43 step 13) | the goal record of the home; the scopes as `/v1/groups` |
     | `GET /v1/stats` | the reports, filtered | `stats_report` |
     | `GET /v1/threads/<post id>` | one thread from the server's memory, paged, when the detail opens | the bus's thread of that post |
     | `POST /v1/asks/<post id>/answer` | the operator's reaction or reply, published on NATS under that person's name; refused for a post that is no open ask | RT-6.11 step 3 |
