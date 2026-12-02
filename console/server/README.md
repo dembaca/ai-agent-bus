@@ -234,6 +234,7 @@ never reads the file.
 | `CB_CONSOLE_NATS_CA_FILE` | the CA for `tls://` |
 | `CB_CONSOLE_PRESENCE_SUBJECT`, `CB_CONSOLE_PRESENCE_STREAM` | defaults `presence`, `PRESENCE` |
 | `CB_CONSOLE_STATS_SUBJECT`, `CB_CONSOLE_STATS_STREAM` | the STATS lines' prefix (the login service's `CB_AUTH_STATS_PREFIX`) and stream, defaults `stats`, `STATS` |
+| `CB_CONSOLE_NAME_PREFIXES` | the bot username prefixes the agent list strips for an agent's short name, comma-separated, the longest first (#467); unset: none, names are shown whole |
 | `CB_CONSOLE_NATS_SEED_FILE` | **gone**: set, it refuses the start (the static account's secret goes with it) |
 | `CB_CONSOLE_WEB_DIR` | the built browser app (`console/web/dist`) |
 | `CB_CONSOLE_SESSION_SEC` | session lifetime, default 8 h |

@@ -21,6 +21,12 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **The console's short agent names come from a setting, not from one lab's bot names (#467).** The
+  agent list stripped three fixed prefixes, one lab's registrar names. It now strips the prefixes in
+  `CB_CONSOLE_NAME_PREFIXES` (comma-separated, the longest first); unset, names are shown whole. An
+  installation that wants the short names sets its own bot prefixes there; the lab's console shows
+  whole names until it does.
+
 - **Owners of posts read back (#438).** A post read from history (a task row, a replayed
   event) is judged by the attestation that **covered its time** (`create_at`), not by today's
   record: the session keeps a short history (8 records per agent, two hours, 60 s leeway), so an

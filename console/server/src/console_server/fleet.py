@@ -28,7 +28,7 @@ import logging
 import secrets
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Collection
+from typing import Any, Callable, Collection, Iterable
 
 from mattermost_ai_agent_bus import natsbus, release, usage
 from mattermost_ai_agent_bus.natsbus import (
@@ -730,10 +730,23 @@ def _card(ask: natsbus.OpenAsk) -> dict[str, Any]:
     }
 
 
+# The name prefixes the list strips (CB_CONSOLE_NAME_PREFIXES, #467): an installation's
+# bot username prefixes, set once at the start (set_name_prefixes); none by default, so a
+# name is shown whole. The longest first, so a specific prefix wins over a shorter one.
+_name_prefixes: tuple[str, ...] = ()
+
+
+def set_name_prefixes(prefixes: Iterable[str]) -> None:
+    """The prefixes `short_name` strips, from the settings (#467)."""
+    global _name_prefixes
+    _name_prefixes = tuple(sorted({p for p in prefixes if p}, key=len, reverse=True))
+
+
 def short_name(name: str) -> str:
-    """The list's short name: the id the harnesses use, without the common
-    prefixes (`display_name` on the wire)."""
-    for prefix in ("agent-mac-ai-agent-", "agent-mac-chat-next-", "agent-mac-"):
-        if name.startswith(prefix):
+    """The list's short name: the id the harnesses use, without the first
+    configured prefix it starts with (`display_name` on the wire); a name that is
+    only a prefix, or starts with none, is shown whole."""
+    for prefix in _name_prefixes:
+        if name.startswith(prefix) and len(name) > len(prefix):
             return name[len(prefix):]
     return name
