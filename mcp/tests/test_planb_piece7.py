@@ -302,6 +302,22 @@ async def test_off_another_agents_message_naming_a_mattermost_post_reads_as_befo
     assert not [e for e in got if isinstance(e, ReactionEvent)]
 
 
+async def test_a_reply_to_a_post_seen_in_a_channel_without_piece_7_is_refused(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """#481 (a low of #471's review): a reply to a person's post the session saw in a channel
+    that takes no piece-7 reply was sent to the home, where the bridge drops it while the tool
+    reports a post. With more than one channel replying, the tool refuses with the reason and
+    posts nothing."""
+    port, inner, fake = _world(monkeypatch, homes=("home", "other"))
+    port._ids = {"home": WORK, "other": "c" * 26}
+    fake.carries = {"home", "other"}
+    fake.switched.update({"home", "other"})
+    port._saw_mm(PERSON_POST, "guest")  # a channel that is no home of the session's: no reply
+    with pytest.raises(NatsPortError, match="channel of the root post is not known"):
+        await port.post("a reply", root_id=PERSON_POST)
+    assert not _sent(fake, "post")
+
+
 # --- against a real server -------------------------------------------------------------------
 
 async def test_against_a_real_server_a_reply_and_a_reaction_go_out_naming_the_persons_post(

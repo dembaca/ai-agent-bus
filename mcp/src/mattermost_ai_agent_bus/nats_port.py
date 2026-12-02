@@ -2073,7 +2073,8 @@ class NatsPort:
                 # error whole as a possible credential (server._cause_text).
                 raise NatsPortError(
                     "the channel of the root post is not known here (the post was seen in none of "
-                    "your channels, and the bridge's read found it in none): pass channel_id, the "
+                    "your channels that take replies, and the bridge's read found it in none of "
+                    "them): pass channel_id, the "
                     "~name of the post's channel; nothing sent")
             if where != name:
                 name, cid = where, (self._ids or {})[where]
@@ -2434,13 +2435,16 @@ class NatsPort:
         """The NATS channel a reply without channel_id to the Mattermost post `post_id` goes to
         (#470): with piece 7 on in more than one of the session's channels, the one the session
         saw the post in, else the one whose bridge read finds its thread; `name` (the home) when
-        only one channel can take it, or the session saw the post in a channel that does not
-        (the old path decides); None when no read finds it: the bridge would drop the reply.
+        only one channel can take it, or a session with a bot whose home runs no piece 7 (its
+        Mattermost path: Mattermost puts the reply into the root's thread).
 
-        Unchanged as before #470: a session with a bot whose home runs no piece 7 keeps its
-        Mattermost path (Mattermost puts the reply into the root's thread), and the session's own
-        open ask, which is in the home also after a restart, needs no lookup (its reminder;
-        resolve_ask's note, posted once the ask is closed, names the home itself)."""
+        None when the post is not to be replied to over NATS, so `post()` refuses it with the
+        reason (#481): seen in a channel that takes no piece-7 reply, found by the bridge's read
+        in such a channel, or found in none. A bridge that does not answer within the walk's one
+        deadline raises instead of reading as "nowhere": the reason must not claim it looked.
+
+        The session's own open ask, which is in the home also after a restart, needs no lookup
+        (its reminder; resolve_ask's note, posted once the ask is closed, names the home)."""
         replying = [ch for ch in self._channels() if ch in (self._ids or {}) and self._piece7(ch)]
         if len(replying) < 2:
             return name
@@ -2450,17 +2454,31 @@ class NatsPort:
             return name  # the reminder of an open ask after a restart (the resolve note names the home)
         seen = self._mm_where.get(post_id, self._mm_post_channel.get(post_id))
         if seen is not None:
-            return seen if seen in replying else name
-        for ch in self._piece5_homes():
-            try:
-                await self._history_thread_at(ch, post_id)
-            except Exception as exc:  # noqa: BLE001 — not this channel, or this read cannot tell
-                if not (isinstance(exc, bridge_requests.RequestError) and self._thread_not_in(exc)):
-                    log.info("nats: where the post %s is was not read in ~%s (%s)", post_id, ch,
-                             str(exc)[:200])
-                continue
-            return ch if ch in replying else name
-        return None
+            # #481: seen in a channel that takes no piece-7 reply - posting it into the home
+            # would be dropped by the bridge while the tool reports a post. Refuse instead.
+            return seen if seen in replying else None
+        channels = self._piece5_homes()
+        try:
+            async with asyncio.timeout(bridge_requests.HISTORY_SEC):
+                for ch in channels:
+                    try:
+                        await self._history_thread_at(ch, post_id)
+                    except Exception as exc:  # noqa: BLE001 — not this channel, or this read cannot tell
+                        if not (isinstance(exc, bridge_requests.RequestError)
+                                and self._thread_not_in(exc)):
+                            log.info("nats: where the post %s is was not read in ~%s (%s)", post_id,
+                                     ch, str(exc)[:200])
+                        continue
+                    # #481: found by the bridge's read in a channel that takes no piece-7 reply:
+                    # the home would drop it (the same fallback the seen case refuses).
+                    return ch if ch in replying else None
+                return None
+        except TimeoutError:
+            log.warning("nats: the bridge did not answer the root's channel lookup within %.0f s",
+                        bridge_requests.HISTORY_SEC)
+            raise NatsPortError(
+                "the bridge did not answer the lookup of the root post's channel within "
+                f"{bridge_requests.HISTORY_SEC:.0f} s: ask again, or pass channel_id") from None
 
     def _mm_seen_in(self, post_id: str, channel: str) -> bool:
         """Whether the session saw the Mattermost post in `channel` (plan B piece 7)."""
@@ -3790,29 +3808,56 @@ class NatsPort:
         each such channel is asked (the bridge's request needs one). Only an answer coded
         `not_this_channel` means "not this one" - whether the thread lies elsewhere, the agent's
         bot is not a member, or the agent announced no membership of the channel; any other
-        failure raises, never Mattermost's read. None means no piece-5 channel has the post."""
-        for home in self._piece5_homes():
-            try:
-                return await self._history_thread_at(home, post_id)
-            except bridge_requests.RequestError as exc:
-                if self._thread_not_in(exc):
-                    continue
-                raise
-        return None
+        failure raises, never Mattermost's read. None means no piece-5 channel has the post.
+
+        One deadline for the whole walk (#481's review, low 3): each read may take the bridge
+        up to the bridge's HISTORY_SEC, so a stale bridge would cost that per channel; the walk asks nothing
+        when no channel is switched, and the deadline makes it one wait in all."""
+        channels = self._piece5_homes()
+        if not channels:
+            return None
+        try:
+            async with asyncio.timeout(bridge_requests.HISTORY_SEC):
+                for home in channels:
+                    try:
+                        return await self._history_thread_at(home, post_id)
+                    except bridge_requests.RequestError as exc:
+                        if self._thread_not_in(exc):
+                            continue
+                        raise
+                return None
+        except TimeoutError:
+            log.warning("nats: the bridge did not answer the thread lookup within %.0f s",
+                        bridge_requests.HISTORY_SEC)
+            raise NatsPortError(
+                "the bridge did not answer the lookup of that post's thread within "
+                f"{bridge_requests.HISTORY_SEC:.0f} s: ask again, or pass the channel it is in") from None
 
     async def _history_reactions_any(self, post_id: str) -> list[Reaction] | None:
         """`_history_reactions` for a post id the session never read, from the piece-5 channel it
-        belongs to; None when no piece-5 channel has it, a failure raises as in `_history_thread_any`."""
-        for home in self._piece5_homes():
-            try:
-                thread = await self._history_thread_at(home, post_id)
-            except bridge_requests.RequestError as exc:
-                if self._thread_not_in(exc):
-                    continue
-                raise
-            return [reaction for post in thread.posts if post.id == post_id
-                    for reaction in post.reactions]
-        return None
+        belongs to; None when no piece-5 channel has it, a failure raises as in
+        `_history_thread_any`, whose one deadline for the whole walk this shares (#481)."""
+        channels = self._piece5_homes()
+        if not channels:
+            return None
+        try:
+            async with asyncio.timeout(bridge_requests.HISTORY_SEC):
+                for home in channels:
+                    try:
+                        thread = await self._history_thread_at(home, post_id)
+                    except bridge_requests.RequestError as exc:
+                        if self._thread_not_in(exc):
+                            continue
+                        raise
+                    return [reaction for post in thread.posts if post.id == post_id
+                            for reaction in post.reactions]
+                return None
+        except TimeoutError:
+            log.warning("nats: the bridge did not answer the thread lookup within %.0f s",
+                        bridge_requests.HISTORY_SEC)
+            raise NatsPortError(
+                "the bridge did not answer the lookup of that post's thread within "
+                f"{bridge_requests.HISTORY_SEC:.0f} s: ask again, or pass the channel it is in") from None
 
     async def _history_reactions(self, channel: str, post_id: str) -> list[Reaction]:
         """A post's reactions from the bridge's thread answer. A failed answer or a post it
