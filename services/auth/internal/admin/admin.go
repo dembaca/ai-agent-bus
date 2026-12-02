@@ -257,7 +257,7 @@ func (h *handler) storeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, directory.ErrBadKey):
 		fail(w, http.StatusBadRequest, "not a valid name or sub")
 	case errors.Is(err, directory.ErrBadPiece):
-		fail(w, http.StatusBadRequest, "planb: plan B pieces are 1 to 13, each once")
+		fail(w, http.StatusBadRequest, "planb: plan B pieces are 1 to 15, each once")
 	case errors.Is(err, directory.ErrNotFound):
 		fail(w, http.StatusNotFound, "not found")
 	default:
@@ -321,7 +321,7 @@ func (h *handler) putChannel(w http.ResponseWriter, r *http.Request, id token.Id
 	ctx := r.Context()
 	pieces, err := directory.NormalPieces(b.PlanB)
 	if err != nil {
-		fail(w, http.StatusBadRequest, "planb: plan B pieces are 1 to 13, each once")
+		fail(w, http.StatusBadRequest, "planb: plan B pieces are 1 to 15, each once")
 		return
 	}
 	c := directory.Channel{Name: name, Owner: b.Owner, Public: b.Public, Bindings: b.Bindings, ChatIDs: b.ChatIDs, PlanB: pieces}

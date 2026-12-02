@@ -25,7 +25,7 @@ from fakes import FakeBus, WORK
 from mattermost_ai_agent_bus import attach, files, natsfiles, planb
 from mattermost_ai_agent_bus.model import FileInfo, Post
 from mattermost_ai_agent_bus.nats_port import NatsPort
-from mattermost_ai_agent_bus.natsbus import NatsBus, NatsSettings
+from mattermost_ai_agent_bus.natsbus import NatsBus, NatsSettings, PersonEvent, PersonMessage
 from mattermost_ai_agent_bus.requests import HISTORY_SEC, RequestError, request
 
 PART = natsfiles.PART_MAX
@@ -364,6 +364,31 @@ def test_an_unseen_file_id_has_no_channel() -> None:
     assert files.channel_of(FILE_ID) == ""
 
 
+async def test_a_person_s_post_names_its_files_and_their_channel(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.42 step 2, RT-6.33 step 5 (gate 3): the ids a person's post names stay with the
+    post and its Mattermost channel, so get_file takes the bridge's file request, as it does
+    for an agent's post."""
+    monkeypatch.setenv("CB_PLANB_TEST", "8")
+    port, _ = _port()
+    ev = PersonEvent("home", "dembaca", 60, 1_800_000_000.0,
+                     PersonMessage("post", PERSON_POST, "dembaca", text="see", files=(FILE_ID,)))
+    post = port._person_post(ev, CID)  # noqa: SLF001 - the live person path's builder
+    assert [f.id for f in post.files] == [FILE_ID]
+    assert post.raw["file_count"] == 1 and files.channel_of(FILE_ID) == CID
+    got = files.Fetched({"author": "dembaca"})
+    asked: list[tuple[str, str]] = []
+
+    async def fake_fetch(bus: Any, file_id: str, channel: str,
+                         author_of: Any = None) -> files.Fetched:
+        asked.append((file_id, channel))
+        return got
+
+    monkeypatch.setattr(natsfiles, "fetch", fake_fetch)
+    assert await files.fetch(port, FILE_ID) is got
+    assert asked == [(FILE_ID, "home")]
+
+
 def test_the_seen_map_stays_bounded() -> None:
     for i in range(files._SEEN_MAX + 10):  # noqa: SLF001 - the bound is the test's
         files.saw([FileInfo(id=f"{i:026}")], CID)
@@ -479,8 +504,10 @@ async def test_attach_upload_goes_through_the_port_and_stays_refused_before_any_
 # --- against a real nats-server (MM_TEST_NATS=1) -------------------------------------------------
 
 
-async def test_upload_and_fetch_over_a_real_nats(rig: Any) -> None:
-    """The wire itself: parts on req.file.<agent>, answers on deliver.<agent>.req.<id>."""
+async def test_upload_and_fetch_over_a_real_nats(rig: Any,
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """The wire itself: parts on req.file.<agent>, answers on deliver.<agent>.req.<id>; and a
+    person's post naming its file takes the same wire (gate 3)."""
     bus, _ = await rig.agent("alice")
     data = b"\x89PNG\r\n\x1a\n" + os.urandom(PART) + os.urandom(10)  # two parts
     digest = hashlib.sha256(data).hexdigest()
@@ -511,6 +538,18 @@ async def test_upload_and_fetch_over_a_real_nats(rig: Any) -> None:
         assert info.id == FILE_ID and info.size == len(data)
         got = await natsfiles.fetch(bus, FILE_ID, "home")
         assert got.meta["author"] == "carol" and got.meta["size"] == len(data)
+        # A person's post names the file and its channel (RT-6.42 step 2, gate 3): the
+        # session's get_file takes the bridge by itself, over the same wire.
+        person, _ = _port()
+        monkeypatch.setenv(planb.TEST_ENV, "8")
+        person.use_bus(bus)  # type: ignore[arg-type]
+        post = person._person_post(  # noqa: SLF001 - the live person path's builder
+            PersonEvent("home", "dembaca", 60, 1_800_000_000.0,
+                        PersonMessage("post", PERSON_POST, "dembaca", text="see",
+                                      files=(FILE_ID,))), CID)
+        assert [f.id for f in post.files] == [FILE_ID]
+        served = await files.fetch(person, FILE_ID)
+        assert served.meta["size"] == len(data) and files.channel_of(FILE_ID) == CID
     finally:
         await sub.unsubscribe()
 

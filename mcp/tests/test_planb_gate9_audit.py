@@ -795,6 +795,9 @@ async def _(a: Audit) -> None:
 
 @row("get_file")
 async def _(a: Audit) -> None:
+    """A file a post named is served over the bridge (RT-6.23 step 2): the row seeds what a
+    person's post over NATS harvests (a live one names its file ids, #430), since no bridge
+    runs here to deliver one."""
     fid = json.loads(await server.attach_text(name="note.txt", text="the audit"))[
         "file_id"
     ]
@@ -806,11 +809,15 @@ async def _(a: Audit) -> None:
 @row("get_file_unknown_id")
 async def _(a: Audit) -> None:
     """Gate 3's case (RT-6.23), on an id no seen post named and no row seeded (files._seen is
-    reset per row): a session without a bot refuses it, with no Mattermost call."""
+    reset per row): a session without a bot refuses it, with no Mattermost call. A person's
+    post names its own ids, so an id none named is a DM's or one nobody posted (#430)."""
     out = await server.get_file(file_id=OTHER_FILE_ID)
     refused = json.loads(out[0])["refused"]
-    assert refused == (f"file {OTHER_FILE_ID} was not named by a post this session saw; "
-                       "a session without a bot reads no Mattermost file")
+    assert refused == (f"file {OTHER_FILE_ID} was not named by a post this session saw (a "
+                       "post that carries only a file count names no ids: plan B piece 15 is "
+                       "off in its home, the bridge is older, or the post came back over REST "
+                       "after a bridge reconnect); a session without a bot reads no Mattermost "
+                       "file")
 
 
 @row("attach_to_dm")

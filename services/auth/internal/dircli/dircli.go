@@ -26,6 +26,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/envname"
 )
 
@@ -44,7 +45,7 @@ commands:
   create <channel> [--owner <sub>] [--public]
   owner <channel> <sub|->             set the owner ("-" clears it)
   public <channel> on|off             make a channel public or private
-  planb <channel> <n,...|->           switch plan B pieces 1 to 13 on, the others off ("-": all off)
+  planb <channel> <n,...|->           switch plan B pieces 1 to 15 on, the others off ("-": all off)
   members add <channel> <sub>...      add members
   members rm <channel> <sub>...       remove members
   import                              copy the Mattermost channels once
@@ -624,17 +625,17 @@ type putBody struct {
 	ChatIDs map[string]string `json:"chat_ids"`
 }
 
-// planBArg reads `planb`'s list: "-" for none, else pieces 1 to 13,
+// planBArg reads `planb`'s list: "-" for none, else pieces 1 to 15,
 // comma-separated, each once (the service checks it again).
 func planBArg(s string) ([]int, error) {
-	bad := usageError("planb wants pieces 1 to 13, comma-separated, each once, or -")
+	bad := usageError("planb wants pieces 1 to 15, comma-separated, each once, or -")
 	if s == "-" {
 		return []int{}, nil
 	}
 	var out []int
 	for _, f := range strings.Split(s, ",") {
 		n, err := strconv.Atoi(strings.TrimSpace(f))
-		if err != nil || n < 1 || n > 13 || slices.Contains(out, n) {
+		if err != nil || n < 1 || n > directory.MaxPiece || slices.Contains(out, n) {
 			return nil, bad
 		}
 		out = append(out, n)
