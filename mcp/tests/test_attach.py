@@ -6,6 +6,8 @@ and lets a post carry only its own fresh uploads."""
 
 import asyncio
 import json
+import tempfile
+import os
 
 import httpx
 import pytest
@@ -388,27 +390,27 @@ async def test_a_bot_less_session_refuses_attach_to_a_dm(monkeypatch):
 
 # --- the path (RT-6.33, #474: the server reads a path inside its own sandbox) -------------
 
-def test_read_file_takes_a_regular_file_and_refuses_the_rest(tmp_path, monkeypatch):
+async def test_read_file_takes_a_regular_file_and_refuses_the_rest(tmp_path, monkeypatch):
     """#474: a path names a regular file within FILE_MAX; no directory, no
     missing file, nothing oversized, and text or path is the agent's choice."""
     png = tmp_path / "chart.png"
     png.write_bytes(PNG)
-    name, data = attach.read_file(str(png))
+    name, data = await attach.read_file(str(png))
     assert name == "chart.png" and data == PNG
     # a symlink to the file is the file it names
     link = tmp_path / "link.png"
     link.symlink_to(png)
-    assert attach.read_file(str(link))[1] == PNG
+    assert (await attach.read_file(str(link)))[1] == PNG
     for bad in (tmp_path, tmp_path / "missing.png", "/dev/null"):
         with pytest.raises(attach.NotAllowed):
-            attach.read_file(str(bad))
+            await attach.read_file(str(bad))
     big = tmp_path / "big.png"
     big.write_bytes(PNG + b"\x00" * attach.FILE_MAX)
     with pytest.raises(attach.NotAllowed, match="over"):
-        attach.read_file(str(big))
+        await attach.read_file(str(big))
 
 
-def test_read_file_refuses_the_bus_own_state_and_a_link_into_it(tmp_path, monkeypatch):
+async def test_read_file_refuses_the_bus_own_state_and_a_link_into_it(tmp_path, monkeypatch):
     """#474, the deny list: the state directory, the login store and the key
     store's overflow are never attached — symlinks resolved first, so a link
     that names a denied file stays denied, whatever the environment names."""
@@ -421,16 +423,16 @@ def test_read_file_refuses_the_bus_own_state_and_a_link_into_it(tmp_path, monkey
     session.write_text("key")
     for denied in (secret, session):
         with pytest.raises(attach.NotAllowed, match="bus's own state"):
-            attach.read_file(str(denied))
+            await attach.read_file(str(denied))
     # a symlink in the workspace that names a denied file stays denied
     link = tmp_path / "innocent.png"
     link.symlink_to(secret)
     with pytest.raises(attach.NotAllowed, match="bus's own state"):
-        attach.read_file(str(link))
+        await attach.read_file(str(link))
     # a file beside them is fine
     beside = tmp_path / "state" / "other.txt"
     beside.write_text("hello")
-    name, data = attach.read_file(str(beside))
+    name, data = await attach.read_file(str(beside))
     assert (name, data) == ("other.txt", b"hello")
 
 
@@ -444,6 +446,7 @@ async def test_attach_takes_a_path_and_only_one_of_text_and_path(monkeypatch, tm
     out = json.loads(await server.attach_text("", path=str(png)))
     assert out["name"] == "chart.png" and out["type"] == "png" and out["channel"] == WORK
     assert out["file_id"] in attach._pending
+    assert out["path"] == str(png.resolve()) and out["size"] == len(PNG)  # #508: what left
     assert c.uploads[-1] == {"channel_id": WORK, "name": "chart.png",
                              "size": len(PNG), "id": out["file_id"]}
     out = json.loads(await server.attach_text("renamed.png", path=str(png)))
@@ -454,3 +457,67 @@ async def test_attach_takes_a_path_and_only_one_of_text_and_path(monkeypatch, tm
         out = json.loads(await server.attach_text("t.md", **kw))
         assert out["posted"] is False and why in out["refused"], out
     assert len(c.uploads) == 2
+
+
+async def test_read_file_is_confined_to_the_workspace_and_the_temp_dir(tmp_path, monkeypatch):
+    """#508's review, the high: without corral the same OS user is not the
+    same reach — the harness's own rules bound the agent, never a server,
+    so the resolved path must lie in the workspace or the temp directory."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret = outside / "id_ed25519"
+    secret.write_text("a private key\n")
+    # the workspace and the temp dir are elsewhere: both refused, directly and by link
+    monkeypatch.setenv("CB_WORKSPACE", str(tmp_path / "work"))
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path / "td"))
+    (tmp_path / "td").mkdir()
+    (tmp_path / "work").mkdir()
+    good = tmp_path / "work" / "chart.png"
+    good.write_bytes(PNG)
+    name, data = await attach.read_file(str(good))
+    assert (name, data) == ("chart.png", PNG)
+    for refused in (secret,):
+        with pytest.raises(attach.NotAllowed, match="outside the workspace"):
+            await attach.read_file(str(refused))
+    link = tmp_path / "work" / "key.png"
+    link.symlink_to(secret)
+    with pytest.raises(attach.NotAllowed, match="outside the workspace"):
+        await attach.read_file(str(link))
+
+
+async def test_read_file_refuses_a_hardlink_into_the_bus_state(tmp_path, monkeypatch):
+    """#508's review: the deny list is checked by identity — an entry of a
+    denied dir with the opened file's device and inode is the same file, so
+    a hardlink in the workspace reaches around no list."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    state = tmp_path / "state" / "mm-agent-bus" / "login"
+    state.mkdir(parents=True)
+    seed = state / "nkey_seed"
+    seed.write_text("S")
+    monkeypatch.setenv("CB_WORKSPACE", str(tmp_path / "work"))
+    (tmp_path / "work").mkdir()
+    hard = tmp_path / "work" / "seed.txt"
+    os.link(seed, hard)
+    with pytest.raises(attach.NotAllowed, match="bus's own state"):
+        await attach.read_file(str(hard))
+
+
+async def test_read_file_refuses_a_text_file_that_holds_a_credential(tmp_path, monkeypatch):
+    """#508's review, point 6 (fcae45): a text file read by path is scanned
+    by the server's secret detector; the refusal names the line, never the
+    content. Binary types are not scanned."""
+    monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
+    creds = tmp_path / "creds.txt"
+    creds.write_text("user = alice\npassword = hunter2\n")
+    with pytest.raises(attach.NotAllowed, match="line 2"):
+        await attach.read_file(str(creds))
+    key = tmp_path / "key.pem.txt"
+    key.write_text("-----BEGIN RSA PRIVATE KEY-----\nabc\n")
+    with pytest.raises(attach.NotAllowed, match="line 1"):
+        await attach.read_file(str(key))
+    clean = tmp_path / "notes.txt"
+    clean.write_text("nothing to see here\njust text\n")
+    assert (await attach.read_file(str(clean)))[1] == b"nothing to see here\njust text\n"
+    binary = tmp_path / "chart.png"
+    binary.write_bytes(PNG)  # a binary is not scanned: its magic bytes decide
+    assert (await attach.read_file(str(binary)))[1] == PNG

@@ -26,6 +26,7 @@ POST_MAX per post, in the post's channel.
 
 from __future__ import annotations
 
+import os
 import re
 import time
 import unicodedata
@@ -154,25 +155,68 @@ def _denied_dirs() -> list[Path]:
     return [d.resolve() for d in dirs if d]
 
 
+# Where a path may come from (#508's review, the high): the workspace (the
+# one the server keys on — CLAUDE_PROJECT_DIR / CB_WORKSPACE / the client's
+# roots / the cwd) and the temp directory, with and without corral: the
+# harness's own permission rules bound the agent, never a server, so without
+# them a path could reach a file the agent may not read (a key, a config
+# outside the workspace). The confinement is the boundary.
+def _allowed_dirs() -> list[Path]:
+    import tempfile
+
+    from . import session_file
+
+    dirs = [Path(session_file.workspace()[0]), Path(tempfile.gettempdir())]
+    return [d.resolve() for d in dirs if d]
+
+
 def _under(path: Path, directory: Path) -> bool:
     """Whether `path` lies inside `directory`, by whole components (never a
     string prefix, so /state is not under /state-2)."""
     return directory == path or directory in path.parents
 
 
-def read_file(path: str) -> tuple[str, bytes]:
+# A private key block: PEM or OPENSSH (the server's error-line detector has
+# no need of it; a file's content does — #508's review, point 6).
+_KEY_BLOCK = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+
+
+def _looks_secret(data: bytes) -> int | None:
+    """The first line of a text file that holds what looks like a credential
+    (a token word, a bearer, a password in a URL, a private key block), else
+    None. Binary types are not scanned: only their magic bytes decide them
+    (check). The refusal names the line, never the content."""
+    if sniff(data) != "text":
+        return None
+    from . import server  # late: server imports this module first
+
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    for no, line in enumerate(text.splitlines(), start=1):
+        if server._SECRETISH.search(line) or _KEY_BLOCK.search(line):
+            return no
+    return None
+
+
+async def read_file(path: str) -> tuple[str, bytes]:
     """A file the agent names by `path`, read by this server inside its own
     sandbox (#474, ADR-012 amendment): (base name, bytes) of a regular file
-    within FILE_MAX, else NotAllowed with the reason.
+    within FILE_MAX, else NotAllowed with the reason. The whole read runs in
+    a thread, so a hung mount or a slow disk stalls no tool (#508's review).
 
-    The deny list: the state directory, the login store and the key store's
-    overflow — the server's own session files, endpoint keys and login
-    credentials never leave through a post, whatever the environment names.
-    Symlinks are resolved first, so a link that names a denied file stays
-    denied; a link to a file beside them is fine, since the file it names is
-    what is read. A path that is no regular file (a directory, a device, a
-    fifo, a socket) is refused; so is one that does not exist.
-    """
+    The confinement is the boundary: the resolved path must lie in the
+    workspace or the temp directory, under corral as well. The deny list
+    holds the server's own files — the state directory, the login store,
+    the key store's overflow, wherever the environment puts them — and is
+    checked **by identity** (each denied dir's entries' device and inode
+    against the opened file's), so neither a case variant of a path (APFS)
+    nor a hardlink reaches around it. The file is opened with O_NONBLOCK
+    and O_NOFOLLOW on the resolved name, and fstat — a regular file within
+    FILE_MAX — decides before a byte is read, so the check-then-open race
+    closes too. A text file that holds what looks like a credential is
+    refused by line number."""
     raw = Path(path).expanduser()
     try:
         resolved = raw.resolve(strict=True)
@@ -180,16 +224,59 @@ def read_file(path: str) -> tuple[str, bytes]:
         raise NotAllowed(f"path {path[:60]!r} does not name a file: {type(exc).__name__}") from exc
     if not resolved.is_file():
         raise NotAllowed(f"path {path[:60]!r} is no regular file")
-    for d in _denied_dirs():
+    if not any(_under(resolved, d) for d in _allowed_dirs()):
+        raise NotAllowed(f"path {path[:60]!r} lies outside the workspace "
+                         "and the temp directory")
+    denied = _denied_dirs()
+    for d in denied:
         if _under(resolved, d):
-            raise NotAllowed(f"path {path[:60]!r} lies in the bus's own state; "
-                             "copy the file out of it first")
+            raise NotAllowed(f"path {path[:60]!r} is the bus's own state and is refused")
+    import anyio
+
+    def _open_and_check() -> bytes:
+        import stat as stat_mod
+
+        # O_NOFOLLOW: the resolved name is what was checked; a swap of it
+        # for a link raises ELOOP instead of opening another file.
+        fd = os.open(resolved, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            st = os.fstat(fd)
+            if not stat_mod.S_ISREG(st.st_mode):
+                raise NotAllowed(f"path {path[:60]!r} is no regular file")
+            if st.st_size > FILE_MAX:
+                raise NotAllowed(f"the file is over {FILE_MAX // 2**20} MB")
+            # identity: an entry of a denied dir with the opened file's
+            # device and inode is the same file — a case variant, a hardlink
+            for d in denied:
+                try:
+                    entries = list(os.scandir(d))
+                except OSError:
+                    continue
+                for e in entries:
+                    try:
+                        est = os.stat(e.path, follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if (est.st_dev, est.st_ino) == (st.st_dev, st.st_ino):
+                        raise NotAllowed(f"path {path[:60]!r} is the bus's own "
+                                         "state and is refused")
+            data = os.read(fd, FILE_MAX + 1)
+            if len(data) > FILE_MAX:
+                raise NotAllowed(f"the file is over {FILE_MAX // 2**20} MB")
+            line = _looks_secret(data)
+            if line is not None:
+                raise NotAllowed(f"the file's line {line} looks like a credential; "
+                                 "redact it and send it with text")
+            return data
+        finally:
+            os.close(fd)
+
     try:
-        data = resolved.read_bytes()
+        data = await anyio.to_thread.run_sync(_open_and_check)
+    except NotAllowed:
+        raise
     except OSError as exc:  # a race, or a permission the sandbox denies
         raise NotAllowed(f"path {path[:60]!r} could not be read: {type(exc).__name__}") from exc
-    if len(data) > FILE_MAX:
-        raise NotAllowed(f"the file is over {FILE_MAX // 2**20} MB")
     return resolved.name, data
 
 

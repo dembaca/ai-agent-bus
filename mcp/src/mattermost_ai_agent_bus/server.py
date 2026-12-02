@@ -2410,6 +2410,13 @@ def _file_ids(ups: list[attach.Upload]) -> dict[str, Any]:
     return {"file_ids": [u.file_id for u in ups]} if ups else {}
 
 
+def _resolved(path: str) -> Path:
+    """The path as the server read it, for the tool's answer (#508's review)."""
+    from pathlib import Path as _Path
+
+    return _Path(path).expanduser().resolve()
+
+
 @tool(name="attach")
 async def attach_text(name: str, text: str = "", path: str = "", channel: str = "",
                       to: str = "") -> str:
@@ -2422,12 +2429,14 @@ async def attach_text(name: str, text: str = "", path: str = "", channel: str = 
     client = _get_client()
     if bool(text) == bool(path):
         return _refused("attach", "text or path, one of them")
+    resolved = ""
     if path:
         try:
-            base, data = attach.read_file(path)
+            base, data = await attach.read_file(path)
         except attach.NotAllowed as exc:
             return _refused("attach", str(exc))
         name = name or base
+        resolved = str(_resolved(path))
     else:
         data = text.encode("utf-8", errors="replace")
         if len(data) > attach.TEXT_MAX:
@@ -2444,7 +2453,10 @@ async def attach_text(name: str, text: str = "", path: str = "", channel: str = 
                 raise hookapi.Forbidden(f"to: {hookapi.NEEDS_BOT}")
             cid = await client.direct_channel_with_bot(to)  # refuses a person, as post_message does
         cid = await hookapi.upload_channel(client, cid or await client.work_channel_id())
-        return _out("attach", await attach.upload(client, name, data, cid))
+        out = await attach.upload(client, name, data, cid)
+        if resolved:  # #508: the transcript shows what left the machine
+            out["path"] = resolved
+        return _out("attach", out)
     except (ValueError, hookapi.Forbidden, Refused) as exc:  # NotAllowed, InvalidId, a person
         return _refused("attach", str(exc))
 

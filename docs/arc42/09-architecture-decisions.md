@@ -2604,20 +2604,33 @@ open), and it must not learn the sandbox's view of the file system.
 **Amendment (draft, #474):** since the plan B cutover (0.106.0, RT-6.18
 step 15) there is no host process: `entry.py` refuses `--host`, the host
 hooks, the relay and the signed host copy are gone, and the server is a
-stdio child of the harness — inside the sandbox under corral, the same
-process user without it — so it never reads more than the agent whose file
-it is (RT-6.33 step 1 names the evidence). Decision 1 is narrowed, not
-dropped: **the server never opens a path the agent names outside its own
-sandbox** (a future host process keeps the old rule whole), and inside the
-sandbox a **deny list** holds what the old rule protected by distance: the
-state directory, the login store and the key store's overflow — the
-server's own session files, endpoint keys and login credentials — never
-leave through a post, symlinks resolved before the comparison so a link
-that names a denied file stays denied. With no host process the
-swap-between-check-and-open race of the context cannot hand a file to a
-process outside the sandbox; within the sandbox the agent could always read
-and paste the file itself, so the rule's purpose (no sandbox escape) stands
-exactly as before.
+stdio child of the harness — inside the sandbox under corral. Decision 1
+is narrowed, not dropped: **the server never opens a path the agent names
+outside its own sandbox** (a future host process keeps the old rule whole).
+Inside the sandbox, three bounds hold (RT-6.33 step 1, #508's review):
+
+- **The confinement is the boundary:** the resolved path must lie in the
+  workspace or the temp directory, under corral as well. Without corral
+  the same OS user is not the same reach — the harness's own permission
+  rules (a Read deny rule, an ignore file) bound the agent, never a
+  server, so a prompt-injected path could otherwise post a key the agent
+  may not read.
+- **The deny list, by identity:** the state directory, the login store
+  and the key store's overflow — the server's own session files, endpoint
+  keys and login credentials — never leave through a post. Each denied
+  dir's entries are compared by device and inode with the opened file, so
+  neither a case variant of a path nor a hardlink reaches around it; the
+  open is non-blocking and no-follow, and fstat decides before a byte is
+  read, so the check-then-open race closes too.
+- **A text file is scanned** by the server's secret detector and refused
+  by line number when it holds what looks like a credential (a binary is
+  judged by its magic bytes only).
+
+**The limit, said plainly:** the confinement bounds where a file may come
+from; it does not make a file's content safe to post. That stays with the
+agent and its person. No refusal names a way around a rule, and the tool's
+answer names the resolved path and the size of what was attached, so the
+transcript shows what left the machine.
 
 **Decision:**
 

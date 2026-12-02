@@ -33,14 +33,19 @@ Needs: bridge user publish right on the goals subject.
 
 - **Binary attachments from a path in OpenCode and pi (#474, RT-6.33, ADR-012 amendment drafted).**
   The `attach` tool takes exactly one of `text` (as before, at most 100 KB) or `path`: the server
-  reads the regular file itself, at most 10 MiB, inside its own sandbox — since the plan B cutover
-  it is a child of the harness there (under corral) or the same process user (without it), so a
-  path the agent names never reads more than the agent. The deny list holds what the old rule
-  protected by distance: the state directory, the login store and the key store's overflow —
-  the server's own session files, endpoint keys and login credentials never leave through a
-  post; symlinks are resolved before the comparison, so a link that names a denied file stays
-  denied. The ADR-012 amendment (the server never opens an agent-named path **outside its own
-  sandbox**) goes to the owner before this merges.
+  reads the regular file itself, at most 10 MiB, in a thread of its own. **The confinement is the
+  boundary**: the resolved path must lie in the workspace or the temp directory, under corral as
+  well — without corral the same OS user is not the same reach, for the harness's own permission
+  rules bound the agent, never a server. The deny list — the state directory, the login store
+  and the key store's overflow, wherever the environment puts them — is checked by identity
+  (device and inode against each denied dir's entries), so neither a case variant of a path nor
+  a hardlink reaches around it; the open is non-blocking and no-follow, fstat decides before a
+  byte is read, and a text file that holds what looks like a credential is refused by line
+  number (a binary is judged by its magic bytes only). No refusal names a way around a rule;
+  the tool's answer carries the resolved path and the size of what was attached. The ADR-012
+  amendment (the server never opens an agent-named path **outside its own sandbox**, the
+  confinement inside it) goes to the owner before this merges: the confinement bounds where a
+  file may come from, not whether its content is safe to post.
 - **The login service makes a person's goals consumer: the Progress page has goals to show (#326, RT-6.43
   step 3, RT-6.46 step 4).** A console login now gets `<name>_<login>_goals` on `GOALS`, from 90 days
   back (for the trend and the pace), filtered to the person's memberships and the public channels and nothing
