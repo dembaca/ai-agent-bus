@@ -4,6 +4,7 @@ session helpers, which stay outside the port."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import os
@@ -159,8 +160,11 @@ def channel_user_of(raw: Mapping[str, Any]) -> ChannelUser:
 
 def with_links(post: Post, post_url: str) -> Post:
     """The post with the bus's permalinks as bare ids and odd links written
-    out (RT-6.15), as the client's read calls give it."""
-    return post_of(read_links(dict(post.raw), post_url))
+    out (RT-6.15), as the client's read calls give it. The post is read again from its
+    JSON, so what the port attached beside the JSON stays: a history read's reactions,
+    which Mattermost's own `metadata.reactions` would carry on a read of its own (#503)."""
+    out = post_of(read_links(dict(post.raw), post_url))
+    return dataclasses.replace(out, reactions=post.reactions) if post.reactions and not out.reactions else out
 
 
 def read_links(post: dict[str, Any], post_url: str) -> dict[str, Any]:

@@ -106,9 +106,9 @@ settings or state), its device login answered as alice, every channel in
 | 10 | the goal record end to end (#326, RT-6.46), in `web-app` (public) and `ops-private` (private): the crown's `goal write` with two steps is stored and a non-crown session is refused naming the crown; a second agent reads it through `goal read`, and neither its ordinary post nor the goal record is marked foreign (the owner is bound by the account records); alice (a member) logs in at the console (Keycloak's form) and `/v1/goals` shows both goals with their steps, the writer and her estimate; bob (an operator, no member of `ops-private`) sees web-app's goal, as a public channel's and marked as written by an agent of another owner, and not the private one; mallory (no operator) gets none; the login service's log has no "goal records are off" line, the console's no refused subject | pass (33 checks) |
 
 Run on 2026-12-02, against `release/0.109.0` (the 0.108.0 release) with the plan B switches 1
-to 13 and 15 on in the five channels: 101 checks passed in the full run, none failed, 5 not
-run (row 6 and the negative checks of open item 1) and 3 known failures (row 7's reaction check,
-below). Row 4's
+to 13 and 15 on in the five channels: 104 checks passed in the full run, none failed, 2 not
+run (row 6 and the negative checks of open item 1) and no known failure (row 7's reaction
+check was one, #503, fixed). Row 4's
 mention before the first wait used to fail when the rows started within a minute of the bridge's
 start: the bridge waits up to 35 s for the consumers of its earlier start to go before it carries
 a person's post onto NATS. `smoke.py` now waits for that (45 s after the bridge container started)
@@ -118,12 +118,15 @@ before the first row.
 
 - **Row 6, a session with a Mattermost bot.** The stack has no registrar: the
   repository publishes no image of it, and plan B's sessions run without a bot.
-- **Row 7, alice's reaction in `list_recent` (a known failure, #503).** With the account
-  records the history read answers: `list_recent` shows alice's post and `get_thread` her
-  reply, in the three channels. Her reaction on the post is in Mattermost (and in the
-  bridge's answer, `metadata.reactions`), but `list_recent` shows none on the post within
-  25 s. The check ran and failed: the summary counts it as a known failure, with its issue,
-  apart from the passed and the not run; a failure without an issue stays a failure.
+- **Known failures.** A check that ran and failed whose issue is filed is counted apart in
+  the summary line (`known(row, what, "#<number>")` in `smoke.py`), with its issue; it does
+  not turn the run red, and a failure without an issue stays a failure. None stands today:
+  row 7's reaction check was one (#503: `list_recent` lost the reactions of a history post),
+  fixed in 0.109.0.
+- **The team's user cap.** Every agent session of a run gets a bot of its own in the team, and
+  Mattermost's default stops at 50 users per team: after a few runs the bridge could add no
+  bot and every history read failed (the stack's `MM_TEAMSETTINGS_MAXUSERSPERTEAM` is 5000
+  now).
 
 ### Found on the first run
 

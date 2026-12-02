@@ -58,6 +58,9 @@ services:
       MM_SERVICESETTINGS_ENABLEBOTACCOUNTCREATION: "true"
       MM_SERVICESETTINGS_ENABLEUSERACCESSTOKENS: "true"
       MM_TEAMSETTINGS_ENABLEOPENSERVER: "true"
+      # Every agent session of a smoke run gets a bot of its own in the team, and Mattermost stops
+      # at 50 users per team: after a few runs the bridge could add no bot, and the history reads failed.
+      MM_TEAMSETTINGS_MAXUSERSPERTEAM: "5000"
       MM_FILESETTINGS_DIRECTORY: /mattermost/data
     ports:
       - "127.0.0.1:8065:8065"

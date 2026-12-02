@@ -5,6 +5,14 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+### Fixed
+
+- **A person's reaction shows in `list_recent` of a session without a bot (#503).** The bridge's history
+  answer carries each post's reactions and the port attaches them to the post, but `list_recent` read
+  every post's links again from its JSON at the end, which dropped them: the person's post showed, its
+  reaction did not (`get_thread` did). `with_links` keeps what the port attached. Found by the dev stack's
+  smoke row 7 once the seed wrote account records.
+
 ### Development
 
 - **The dev stack shows membership and the peer label end to end (#500, `dev/compose/`).** `seed.sh`
@@ -15,8 +23,10 @@ before 0.5.0 are described in the git history.
   grows to 33 checks: a goal in the private channel, alice (a member) sees it at the console, bob (an
   operator, no member) does not, nor is it marked on a peer's record; the two "not run" lines of
   0.108.0's row are gone. The checks of row 7 that needed the history read now run: three pass per
-  channel, and alice's reaction in `list_recent` is a known failure (#503): a third outcome of the
-  smoke, a check that ran and failed whose issue is filed, counted apart in the summary line.
+  channel (its reaction check found #503, below). The smoke has a third outcome, the known failure: a
+  check that ran and failed whose issue is filed, counted apart in the summary line. The stack's
+  Mattermost team takes 5000 users (it stopped at 50, and a few runs made enough agent bots to fill it:
+  the bridge could add none and every history read failed).
   bob's password is generated into the git-ignored `.env` like the others.
 
 ## 0.108.0

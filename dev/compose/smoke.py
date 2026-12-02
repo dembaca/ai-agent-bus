@@ -516,13 +516,7 @@ async def row7() -> None:
                     break
                 await asyncio.sleep(1.5)
                 reacted = await _find(a, ch, t_root, timeout=5)
-            if reacted and reacted.get("reactions"):
-                ok(row, f"~{ch}: alice's reaction is on her post")
-            else:
-                # The check ran and failed: the reaction is in Mattermost and in the bridge's history
-                # answer (metadata.reactions), yet list_recent shows none on the post (#503).
-                known(row, f"~{ch}: alice's reaction is on her post: list_recent shows none within 25 s, though "
-                           "Mattermost holds it", "#503")
+            check(row, bool(reacted and reacted.get("reactions")), f"~{ch}: alice's reaction is on her post", reacted)
             thread = _posts(await a.call("get_thread", post_id=p["id"]))
             check(row, any(t_reply in str(x.get("message", "")) for x in thread),
                   f"~{ch}: get_thread of alice's post holds her reply", [x.get("message") for x in thread][:4])
