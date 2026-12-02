@@ -1754,8 +1754,8 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
         # moves behind it, once per handover; no mirror is armed for the crown meanwhile
         if len(_stepped_aside) >= 64:
             _stepped_aside.discard(min(_stepped_aside, key=lambda h: h[2]))
-        _stepped_aside.add(view.handover)
         await source.claim(name)
+        _stepped_aside.add(view.handover)  # only once the claim is out: a failed one is tried again
         if view.mine or _coord(uid).get("CROWN_UNTIL", 0) > now:
             _save_coord(uid, 0, 0, now + NATS_YIELD_SEC)
             await _render(client)

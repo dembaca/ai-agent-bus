@@ -1064,7 +1064,7 @@ async def test_an_agent_steps_aside_only_once_per_handover(w: World) -> None:
     even when the taker's claim falls behind it once more: the claim order decides."""
     await _handed_to_b(w)
     await w.tick()
-    w.fake.presence[NAME_A] = "offline"
+    w.fake.claims[HOME][NAME_A] = (w.fake.seq + 60, w.fake.server_now)  # the old holder stays last
     _take(w, NAME_B, w.fake.seq + 50)  # agent-b marks its take again: behind this agent once more
     assert w.view().holder == NAME_ME and w.view().handover is not None  # type: ignore[union-attr]
     await w.tick()
@@ -1072,11 +1072,13 @@ async def test_an_agent_steps_aside_only_once_per_handover(w: World) -> None:
     assert w.view().holder == NAME_ME  # type: ignore[union-attr] — the claim order decides
 
 
-@pytest.mark.parametrize("case", ["no take", "stale take", "old handover", "taker gone", "no handover"])
+@pytest.mark.parametrize("case", ["no take", "stale take", "old handover", "taker gone", "no handover",
+                                  "holder does not stand"])
 async def test_without_a_handover_that_counts_the_claim_order_decides(w: World, case: str) -> None:
     """RT-6.38 step 12, condition 2: without a pending take of the named agent (none, or older than
     TAKE_PENDING_SEC), with a handover older than HANDOVER_SEC, a taker that is no candidate or
-    no handover at all, nobody steps aside: the first claim holds the crown as before."""
+    no handover at all, or a holder that recorded it but does not stand (#478's read: a peer by its
+    login record, as any holder), nobody steps aside: the first claim holds the crown as before."""
     if case == "stale take":
         await _three(w, {NAME_ME: 5, NAME_A: 9, NAME_B: 8})
         w.fake.claims[HOME][NAME_ME] = (5, w.fake.server_now - natsbus.TAKE_PENDING_SEC - 100)
@@ -1090,6 +1092,8 @@ async def test_without_a_handover_that_counts_the_claim_order_decides(w: World, 
         w.fake.presence[NAME_B] = "offline"
     elif case == "no handover":
         w.fake.handovers.clear()
+    elif case == "holder does not stand":
+        w.fake.presence[NAME_A] = "offline"
     view = w.view()
     assert view is not None and view.handover is None and not lease._step_aside_due(view)
     await w.tick()

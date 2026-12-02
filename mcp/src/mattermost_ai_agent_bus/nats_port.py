@@ -4454,7 +4454,7 @@ class NatsPort:
         or a claimant's is missing or expired (not read yet, an outage of the login service):
         each session would otherwise see itself as the only claimant and hold the crown. A
         claimant whose fresh attestation names another anchor than its presence does not stand.
-        The handover (step 12): a recorded one younger than HANDOVER_SEC whose taker stands and
+        The handover (step 12): a recorded one younger than HANDOVER_SEC whose holder and taker stand and
         has a claim marked `take` younger than TAKE_PENDING_SEC; take_pending: this session's
         own claim is such a pending take."""
         self._crown_why = ""
@@ -4511,8 +4511,11 @@ class NatsPort:
                     and bus.server_now - got[1] < natsbus.TAKE_PENDING_SEC)
 
         handover = bus.handover(home)
+        # The holder that named the taker must stand too, as any holder does (a peer by its login
+        # record, step 2): the bus recorded it by the raw claim order alone (#478's read).
         if handover is not None and not (bus.server_now - handover[2] < natsbus.HANDOVER_SEC
-                                         and handover[1] in standing and pending(handover[1])):
+                                         and handover[0] in standing and handover[1] in standing
+                                         and pending(handover[1])):
             handover = None
         return lease.CrownView(me=me, holder=standing[0] if standing else "", candidates=tuple(standing),
                                member=bus.is_member(home, me),
