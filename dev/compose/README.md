@@ -93,10 +93,13 @@ settings or state), its device login answered as alice, every channel in
 | 6 | a session with a bot (the registrar) | cannot run locally (below) |
 | 7 | a session without a bot reads the guest channel and the lobby as its home: another agent's posts there (lab row 6, 2a); a person's post, reaction and thread need the history read | agent b's posts pass in the home, the guest channel and the lobby; alice's: not run (below) |
 | 8 | a reply to a root the session does not hold is refused naming `channel_id`, or stays in that thread; a reply to a seen post in the guest channel and the lobby goes there (lab row 6, 2b, #470) | pass |
+| 9 | the post ids in an agent's post become readable permalinks in its Mattermost copy: alice's post and the agent's own NATS id; a code span and a 26-character id that is no post stay as written (#476) | pass |
 
-Run on 2026-12-02, against `release/0.108.0` with the plan B switches 1 to 13 and 15 on in
-the four channels: 51 checks passed in the full run, none failed, 5 not run (row 6, the
-negative checks of open item 1, and the history-read checks of row 7 in three channels).
+Run on 2026-12-02, against `release/0.108.0` with #476 and the plan B switches 1 to 13 and 15
+on in the four channels: 61 checks passed in the full run, none failed, 5 not run (row 6, the
+negative checks of open item 1, and the history-read checks of row 7 in three channels). Row 4's
+mention before the first wait failed once in an earlier full run of the same build and passed
+in two reruns alone: a timing flake right after the seed, not a regression.
 
 ### Rows that cannot pass locally
 

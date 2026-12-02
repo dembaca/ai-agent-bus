@@ -7357,8 +7357,10 @@ registrar's functions can move in later without a second component.
        keys it carried in a bucket of their
        own, `BUS_BRIDGE_SEEN`, with `max_age` one hour (longer than the
        catch-up bound and any key's use) and `discard: old`, so they never
-       fill `BUS_BRIDGE`, whose first-step `pos.<home>` keys have no age
-       limit and whose `discard: new` would then refuse every write; the
+       fill `BUS_BRIDGE`, whose keys have no age limit of their own
+       kind (since #476 one for the whole bucket, 400 days after a key's
+       last write, so the copy of an old post can be linked) and whose
+       `discard: new` would then refuse every write; the
        watermark per home stays in `BUS_BRIDGE`. The MCP server drops an
        event whose key it holds, and keeps its keys for the same hour. Why: in a switched channel the MCP
        server no longer reads people on Mattermost (point 12), so a "go"

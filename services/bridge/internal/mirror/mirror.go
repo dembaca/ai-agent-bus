@@ -113,6 +113,13 @@ type Bots interface {
 	Forget(name string)
 }
 
+// PostLinks turns the post ids of an agent's text into readable permalinks
+// (internal/postlinks, #476, RT-6.15 step 7); what it cannot link stays as it
+// was, and it never fails a post.
+type PostLinks interface {
+	Rewrite(ctx context.Context, text string) string
+}
+
 // Mirror mirrors messages of one home.
 type Mirror struct {
 	Home   string // the home's channel name, for the NATS subject and the id
@@ -132,9 +139,11 @@ type Mirror struct {
 	Directory Directory
 	// Plan B piece 8 (files.go): the copies of the posts, for the sender's
 	// copy request; nil records none.
-	Copies   *Copies
-	people   personCache
-	mentions mentionLimit
+	Copies *Copies
+	// PostLinks links the post ids in a mirrored text; nil leaves them text.
+	PostLinks PostLinks
+	people    personCache
+	mentions  mentionLimit
 }
 
 // Handle mirrors one message; sender is the subject's last token, seq the
@@ -187,6 +196,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		mmTarget = t
 	}
 	id := fmt.Sprintf("n1:%s:%d", m.Home, seq)
+	text := m.linkIDs(ctx, msg.Text)
 	keep, cards, asks := "", []any(nil), msg.Kind == message.Post && (m.asksOn() || msg.MMRoot != "")
 	in := msg.Props
 	if asks {
@@ -230,7 +240,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		create := func(root string) (string, error) {
 			if own := m.own(ctx, sender); own != nil {
 				// The agent's own bot shows who wrote it: no attribution line.
-				text := Cut(DefuseMentionsExcept(unmark(msg.Text), keep))
+				text := Cut(DefuseMentionsExcept(unmark(text), keep))
 				if len(msg.Files) > 0 {
 					pid, in, out, err := m.copyFiles(ctx, own, sender, cid, text, root, props, msg.Files)
 					if err == nil {
@@ -243,7 +253,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 				return pid, err
 			}
 			refusedFiles = refuseAll(msg.Files, WhyNoBot)
-			return m.Sink.Create(ctx, cid, attribution(shown, msg.Text, keep)+notAttached(refusedFiles), root, props)
+			return m.Sink.Create(ctx, cid, attribution(shown, text, keep)+notAttached(refusedFiles), root, props)
 		}
 		pid, err := create(root)
 		var refused *Refused
@@ -320,6 +330,14 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		return errors.New("bridge: unknown message kind")
 	}
 	return m.save(ctx, seq, p)
+}
+
+// linkIDs is the text with its post ids linked, as it is without PostLinks.
+func (m *Mirror) linkIDs(ctx context.Context, text string) string {
+	if m.PostLinks == nil {
+		return text
+	}
+	return m.PostLinks.Rewrite(ctx, text)
 }
 
 // own is the sender's own bot, nil for the bridge bot (RT-6.44).

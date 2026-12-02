@@ -588,8 +588,57 @@ async def row8() -> None:
         await a.__aexit__()
 
 
+async def row9() -> None:
+    row = "9"
+    say("\n== 9. (#476) post ids in an agent's post are readable links in its Mattermost copy")
+    tok = alice_token()
+    alice_post = mm("POST", "/posts", {"channel_id": channel_id(HOME_CH),
+                                       "message": f"row 9 earlier post of alice {int(time.time())}"}, token=tok)
+    a = await logged_in("smoke-a", row)
+    if a is None:
+        return
+    try:
+        if not check(row, (await a.on_bus()).get("on_bus") is True, "on the bus"):
+            return
+        since = int(time.time() * 1000) - 1000
+        first_token = f"smoke-9a-{int(time.time())}"
+        first = await a.call("post_message", message=f"row 9 first {first_token}")
+        first_id = first.get("id") if isinstance(first, dict) else ""
+        check(row, str(first_id).startswith("n1:"), "the agent's first post has a NATS id", first)
+        first_copy = None
+        for _ in range(30):
+            first_copy = next((p for p in mm_posts(HOME_CH, since) if first_token in p.get("message", "")), None)
+            if first_copy:
+                break
+            await asyncio.sleep(1)
+        if not check(row, first_copy is not None, "the first post has its copy in Mattermost"):
+            return
+        user_id = alice_post["user_id"]  # 26 characters, but a user: no post
+        token = f"smoke-9b-{int(time.time())}"
+        since = int(time.time() * 1000) - 1000
+        await a.call("post_message", message=(f"row 9 {token} see {alice_post['id']} and {first_id} "
+                                              f"and `{alice_post['id']}` and {user_id}"))
+        copy = None
+        for _ in range(30):
+            copy = next((p for p in mm_posts(HOME_CH, since) if token in p.get("message", "")), None)
+            if copy:
+                break
+            await asyncio.sleep(1)
+        if not check(row, copy is not None, "the second post has its copy"):
+            return
+        text = copy["message"]
+        say(f"   (the copy: {text[:300]!r})")
+        check(row, f"](/agents/pl/{alice_post['id']})" in text, "alice's post id is a permalink to her post")
+        check(row, f"](/agents/pl/{first_copy['id']})" in text, "the agent's NATS id is a permalink to its copy")
+        check(row, "[row 9 earlier post of alice" in text and "[row 9 first" in text, "the link texts are the posts' starts, not ids")
+        check(row, f"`{alice_post['id']}`" in text, "an id in a code span stays as written")
+        check(row, user_id in text and f"pl/{user_id}" not in text, "a 26-character id that is no post stays text")
+    finally:
+        await a.__aexit__()
+
+
 ROWS: dict[str, Callable[[], Awaitable[None]]] = {
-    "1": row1, "2": row2, "3": row3, "4": row4, "5": row5, "6": row6, "7": row7, "8": row8}
+    "1": row1, "2": row2, "3": row3, "4": row4, "5": row5, "6": row6, "7": row7, "8": row8, "9": row9}
 
 
 async def main(which: list[str]) -> int:

@@ -420,3 +420,49 @@ func TestTheOwnBotsCopyNeutralisesTheSenderMark(t *testing.T) {
 		t.Fatalf("the mark passed: %q", own.posts[0].text)
 	}
 }
+
+type fakePostLinks struct{ seen []string }
+
+func (f *fakePostLinks) Rewrite(_ context.Context, text string) string {
+	f.seen = append(f.seen, text)
+	return strings.ReplaceAll(text, "ID", "[post](/team/pl/ID)")
+}
+
+func TestPostIdsAreLinkedInTheBridgeBotsTextAndTheOwnBotsAlike(t *testing.T) {
+	m, sink, _ := newMirror(t)
+	links := &fakePostLinks{}
+	m.PostLinks = links
+	if err := m.Handle(context.Background(), channel, "agent-a", 4, message.Msg{Kind: message.Post, Text: "see ID now"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := sink.posts[0].text; got != SenderMark+"**agent-a**\n\nsee [post](/team/pl/ID) now" {
+		t.Fatalf("the bridge bot's text: %q", got)
+	}
+	// without PostLinks the text is as it was
+	m.PostLinks = nil
+	if err := m.Handle(context.Background(), channel, "agent-a", 5, message.Msg{Kind: message.Post, Text: "see ID now"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := sink.posts[1].text; got != SenderMark+"**agent-a**\n\nsee ID now" {
+		t.Fatalf("without links: %q", got)
+	}
+	if len(links.seen) != 1 || links.seen[0] != "see ID now" {
+		t.Fatalf("the linker saw %q", links.seen)
+	}
+	// the same under the sender's own bot, which posts the text without the sender line
+	own := &fakeSink{}
+	m.Bots = &fakeBots{own: map[string]*fakeSink{"agent-a": own}}
+	m.PostLinks = links
+	if err := m.Handle(context.Background(), channel, "agent-a", 7, message.Msg{Kind: message.Post, Text: "own ID bot"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(own.posts) != 1 || own.posts[0].text != "own [post](/team/pl/ID) bot" {
+		t.Fatalf("the own bot's text: %+v", own.posts)
+	}
+	// a reaction has no text to link
+	root := uint64(4)
+	if err := m.Handle(context.Background(), channel, "agent-a", 6,
+		message.Msg{Kind: message.Reaction, Ref: &root, Emoji: "eyes"}); err != nil {
+		t.Fatal(err)
+	}
+}
