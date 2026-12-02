@@ -30,6 +30,7 @@ import (
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/config"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/dmrelay"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/files"
+	"github.com/dembaca/ai-agent-bus/services/bridge/internal/goal"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/history"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/inbound"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/links"
@@ -87,7 +88,7 @@ func run(log *slog.Logger) error {
 	// The account records map a person's account to the anchor (RT-6.42) and,
 	// the other way round, an agent bot's owner to the account (RT-6.44).
 	accounts := &inbound.Accounts{Log: log, Deliver: cfg.Deliver + ".accounts", Stream: "PRESENCE"}
-	bots, err := agentBots(ctx, cfg, snapshot, accounts, nc, log)
+	bots, err := agentBots(ctx, cfg, snapshot, accounts, nc, kv, log)
 	if err != nil {
 		return err
 	}
@@ -170,6 +171,14 @@ func run(log *slog.Logger) error {
 			fh.Bots = bots
 		}
 		handlers["file"] = fh.Piece
+		// The goal record (RT-6.46): the home's crown holder writes it, the
+		// claims - read from the start while this writer is wired, whatever piece
+		// 9's switches say (crownClaims) - decide whether
+		// the sender is that holder, and only this write reaches the GOALS
+		// stream.
+		gw := &goal.Writer{Homes: cfg.Homes, Claims: claims, Presence: snapshot,
+			Prefix: cfg.GoalsPrefix, Publisher: goal.NATS{NC: nc}}
+		handlers["goal"] = gw.Piece
 		fileCopies = true
 		// The DM relay (#460, RT-6.47): a session without a Mattermost bot DMs an
 		// agent that reads no NATS DM lane through its OWN bridge-made bot, never
@@ -186,6 +195,10 @@ func run(log *slog.Logger) error {
 			// Mattermost keeps, which only the admin token reads (#461 review)
 			relay.Owners = adminOwners{mm.New(cfg.MMURL, cfg.AdminToken)}
 		}
+		// ... and by the anchor the login service's account record binds that
+		// owner's account to (#472): without it the bot stays foreign to a
+		// bot-less session whose owners are compared by anchors.
+		relay.Anchors = accounts
 		if me, err := client.Me(ctx); err == nil {
 			relay.BridgeBotID = me
 		} else {
@@ -238,13 +251,21 @@ func run(log *slog.Logger) error {
 			stop()
 		}
 	}()
+	postLinks := newPostLinker(cfg, client, kv, log)
+	// The post map refuses every write once it is full (discard: new): say so before it is.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		kv.WatchSize(ctx, log)
+	}()
 	for _, home := range cfg.Homes {
 		home := home
 		cid := channelOnce(cfg.MMTeam, home, client)
 		lk := &links.Resolver{Presence: snapshot, Roster: roster{client: client, cid: cid},
 			Window: 90 * time.Second, TTL: 30 * time.Second}
 		mr := &mirror.Mirror{Home: home, Prefix: cfg.Prefix, Log: log, Sink: client, Store: kv, Links: lk,
-			Switches: planb, People: client, Directory: accounts, Targets: client, Copies: copies}
+			Switches: planb, People: client, Directory: accounts, Targets: client, Copies: copies,
+			PostLinks: postLinks}
 		if bots != nil {
 			mr.Bots = bots
 		}
@@ -379,9 +400,11 @@ func run(log *slog.Logger) error {
 				"(CB_BRIDGE_COMMANDS_ALLOW_HTTP); the command tokens and the records go in clear text")
 		}
 	}
-	crowns := cmds != nil
+	// The goal record's writer (RT-6.46) needs the claims whatever piece 9's
+	// switches say: it is wired with the request prefix.
+	crowns, goals := cmds != nil, cfg.ReqPrefix != ""
 	(&crownClaims{claims: claims, deliver: cfg.Deliver + ".crown", log: log,
-		want: func() bool { return crowns || p9.on() }}).run(ctx, &wg, nc)
+		want: func() bool { return crowns || goals || p9.on() }}).run(ctx, &wg, nc)
 	// The release record (RT-6.30, #151 step 4): the registrar's route is always
 	// answered, with the registrar's exact 404 while no release is set — a host
 	// treats it as normal, and an absent route would count as a failed read. The
@@ -462,7 +485,8 @@ func run(log *slog.Logger) error {
 // agentBots is the agents' own bots (RT-6.44) when CB_BRIDGE_MM_ADMIN_TOKEN_FILE
 // is set, after the start checks; nil keeps the one bridge bot.
 func agentBots(ctx context.Context, cfg config.Config, snapshot *presence.Snapshot,
-	accounts *inbound.Accounts, nc *nats.Conn, log *slog.Logger) (*agentbots.Bots, error) {
+	accounts *inbound.Accounts, nc *nats.Conn, joins agentbots.Joins,
+	log *slog.Logger) (*agentbots.Bots, error) {
 	if cfg.AdminToken == "" {
 		return nil, nil
 	}
@@ -473,7 +497,7 @@ func agentBots(ctx context.Context, cfg config.Config, snapshot *presence.Snapsh
 		return nil, err
 	}
 	bots := &agentbots.Bots{Admin: adm, Presence: snapshot, Owners: accounts, Prefix: cfg.BotPrefix, URL: cfg.MMURL, Log: log,
-		NATS: inbound.Confirmed{NC: nc}}
+		NATS: inbound.Confirmed{NC: nc}, Joins: joins}
 	if err := bots.Check(ctx, cfg.MMToken); err != nil {
 		return nil, err
 	}

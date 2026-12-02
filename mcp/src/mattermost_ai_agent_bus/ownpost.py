@@ -91,14 +91,16 @@ def record(uid: str, channel_id: str, post: Post) -> None:
 
 
 # What the last announce stated, kept in the last-<key>.env record (RT-6.37 step 6).
-HELLO_KEYS = {"model": "HELLO_MODEL", "task": "HELLO_TASK", "branch": "HELLO_BRANCH"}
+HELLO_KEYS = {"model": "HELLO_MODEL", "task": "HELLO_TASK", "branch": "HELLO_BRANCH",
+              "project": "HELLO_PROJECT"}
 _HELLO_CHARS = 200
 
 
 def keep_hello(uid: str, **stated: str) -> None:
-    """Keep what the announce stated (model, task, branch) beside the own post's record, so a
-    server restarted in the same session states it in its presence again (RT-6.37 step 6,
-    #352). Replaces the earlier ones; never raises."""
+    """Keep what the announce stated (model, task, branch, and since 0.108.0 the project,
+    `HELLO_PROJECT`) beside the own post's record, so a server restarted in the same session
+    states it in its presence again (RT-6.37 step 6, #352, #473). Replaces the earlier ones;
+    never raises."""
     if not uid:
         return
     rec = {k: v for k, v in read(uid).items() if k not in HELLO_KEYS.values()}

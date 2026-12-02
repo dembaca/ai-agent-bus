@@ -424,12 +424,12 @@ async def test_turn_end_asks_only_when_the_bus_changed_since_the_idle(api, unrea
     assert (await h.get("/v1/turn-end?push=0")).json()["action"] == "signoff"
 
 
-async def test_hooks_of_another_opencode_session_are_refused(api, monkeypatch, caplog):
+async def test_hooks_of_another_opencode_session_are_refused(api, monkeypatch):
     """RT-6.18 step 6, RT-6.20 step 1 (#119): a server started for one OpenCode
     session serves that one (OPENCODE_SESSION_ID); a hook call naming
-    another one gets 403, marked for the plugin, and changes nothing. The
-    same session and a call without the header (an older plugin, logged once)
-    are served; without OPENCODE_SESSION_ID nothing is compared."""
+    another one gets 403, marked for the plugin, and changes nothing; since #469
+    one naming none too, but for POST /v1/waiting. The same session is served;
+    without OPENCODE_SESSION_ID nothing is compared."""
     client = FakeClient()
     h = await api(client)
     monkeypatch.setenv("OPENCODE_SESSION_ID", "ses_a")
@@ -440,14 +440,17 @@ async def test_hooks_of_another_opencode_session_are_refused(api, monkeypatch, c
     assert "another OpenCode session" in other.json()["error"] and "ses_" not in other.json()["error"]
     assert (await h.get("/v1/wake", params={"since": "0"}, headers={"X-Bus-Client-Session": "ses_b"})).status_code == 403
     assert (await h.get("/v1/me", headers={"X-Bus-Client-Session": "ses_a"})).status_code == 200
-    with caplog.at_level("INFO", logger="mattermost_ai_agent_bus.hookapi"):
-        assert (await h.get("/v1/me")).status_code == 200
-        assert (await h.get("/v1/me")).status_code == 200
-    assert sum("without x-bus-client-session" in r.getMessage() for r in caplog.records) == 1
+    # #469: a call naming no session (another session's shell script, a corral relay's
+    # endpoint) is refused too; only POST /v1/waiting, sent before a session is bound, is not.
+    unnamed = await h.get("/v1/me")
+    assert unnamed.status_code == 403 and unnamed.json()["client_session"] == "refused"
+    assert (await h.post("/v1/waiting", json={})).status_code == 200
     monkeypatch.delenv("OPENCODE_SESSION_ID")
     assert (await h.get("/v1/me", headers={"X-Bus-Client-Session": "ses_b"})).status_code == 200
+    assert (await h.get("/v1/me")).status_code == 200
     assert hookapi.client_session_refusal("ses_b", {"OPENCODE_SESSION_ID": "ses_a"})
-    assert hookapi.client_session_refusal("", {"OPENCODE_SESSION_ID": "ses_a"}) == ""
+    assert hookapi.client_session_refusal("", {"OPENCODE_SESSION_ID": "ses_a"})
+    assert hookapi.client_session_refusal("", {"OPENCODE_SESSION_ID": "ses_a"}, unnamed_ok=True) == ""
 
 
 async def test_a_waiting_plugin_is_answered(api):

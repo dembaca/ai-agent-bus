@@ -103,7 +103,7 @@ func (r *ClaimsReader) Run(ctx context.Context, nc *nats.Conn) error {
 		} else if t := now(); logged.IsZero() || t.Sub(logged) >= claimsRetryMax {
 			logged = t
 			r.Log.Error("crown claims: the claims cannot be read; no crown shown, no header line written, "+
-				"the crown records answer 503; trying again (logged at most once a minute)",
+				"the crown records answer 503, goal records refused; trying again (logged at most once a minute)",
 				"wait", wait.String(), "error", err)
 		} else {
 			r.Log.Debug("crown claims: the claims still cannot be read", "wait", wait.String(), "error", err)

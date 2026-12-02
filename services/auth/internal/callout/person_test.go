@@ -40,6 +40,7 @@ type fakePersons struct {
 	mu         sync.Mutex
 	anchors    map[string]string
 	visible    []string
+	trusted    []string // in visible only by an agent's trust (not in Readable)
 	answerable []string
 }
 
@@ -62,10 +63,25 @@ func (f *fakePersons) Visible(context.Context, string) ([]string, error) {
 	return slices.Clone(f.visible), nil
 }
 
+func (f *fakePersons) Readable(context.Context, string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(f.visible), func(c string) bool { return slices.Contains(f.trusted, c) }), nil
+}
+
 func (f *fakePersons) see(chs ...string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.visible = chs
+	f.visible, f.trusted = chs, nil
+}
+
+// seeByTrust adds channels the person sees only because an agent there trusts them: in
+// Visible, not in Readable.
+func (f *fakePersons) seeByTrust(chs ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.visible = append(f.visible, chs...)
+	f.trusted = append(f.trusted, chs...)
 }
 
 func personLab(t *testing.T) (*cl, *fakePersons) {

@@ -105,6 +105,14 @@ describe("the agents list (#283)", () => {
     expect(byHome).toContain("dion/shop-api</span>")
   })
 
+  it("says that a repo group is the exact string an agent states", async () => {
+    const byRepo = await list({ by: "repo" })
+    expect(byRepo).toContain("A repo group is the exact string an agent states")
+    expect(byRepo).toContain("a group proves no common repository")
+    const byHome = await list({ by: "home" })
+    expect(byHome).not.toContain("A repo group is the exact string")
+  })
+
   it("starts the groups folded in Everyone, except those that need the operator", async () => {
     const html = await list({ scope: "everyone" })
     expect(html).toContain('aria-expanded="true"')            // the operator's ask is in one group

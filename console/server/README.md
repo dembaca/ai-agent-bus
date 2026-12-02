@@ -5,7 +5,7 @@ write**, the owner's "Seen" on their own theft notice (RT-6.34): it reads
 the NATS homes' presence, crown claims and memberships through the
 JetStream consumers the login service makes for each logged-in operator, serves the API of
 [ADR-015 point 10](../../docs/arc42/09-architecture-decisions.md) —
-`GET /v1/fleet` as server-sent events, `/v1/me`, `/v1/asks`, `/v1/groups`, `/v1/graph`,
+`GET /v1/fleet` as server-sent events, `/v1/me`, `/v1/asks`, `/v1/groups`, `/v1/graph`, `/v1/goals`,
 `/v1/stats`, `/v1/agent-stats` (own or trusted agents only), `/v1/notices` (the theft notices about the operator's own anchor, RT-6.34) with `POST /v1/notices/confirm?id=<key>` (the owner's "Seen": the page's own Origin only, an open notice of the operator's own anchor, else 404 and nothing sent; published on `notice.confirm.<anchor>.<login>`, 200 once the confirmed record came back, 202 before; five a session in five seconds), `/v1/threads/<id>`, and `GET /metrics` in the Prometheus text
 format (#158, RT-6.43 step 10: behind the operator's login like the rest,
 the console's own observations and that session's agent numbers, labels
@@ -146,6 +146,27 @@ start and never leaves it, so no owner's anchor is handed out), an edge's
 `<kind>:<from>-><to>`. A person or channel without an agent of the scope is left
 out, so the graph names no more of another owner's agents than the list does. An
 unknown `scope` is a 400.
+`/v1/goals?by=home|repo|owner|none&scope=mine|trusting|everyone` (#326, RT-6.43
+step 13) answers the Progress page: the goal records (the bridge's, one per home on
+`<goals>.<home>.v1`, stream `GOALS`) that the login's own goals consumer delivers on
+`deliver.person.<login>.goals`, decoded strictly (`goals.py`), shown only for a home
+this login's presence consumer delivers (`Fleet.channels`), over the homes of the
+list's scopes (`groups.scope_agents`). Per goal the record's own estimate with who
+estimated it and when (null: n/a, never 0), `stale` past two hours, the steps that
+wait on the operator (a step in `waits-human` whose `who` is the bare login name of
+the operator's anchor), the steps, the trend of the last 48 updates and the pace (steps
+stated done in the last day); the owner is the attested owner of the agent that wrote
+the newest record, the Owner grouping keyed by its anchor; done and dropped goals apart.
+The console computes no percent; its only numbers are counts of stated steps. A home
+counts while this login's presence consumer delivered a membership of it in the last
+24 h (the owner's decision of 2026-11-29, the Agents page's rule). The stream `GOALS`
+and the subject prefix `goals` are fixed for now; a record holds 1 to 16 goals, and a
+session keeps at most 500 homes (`HOMES_MAX`), dropping a 501st home's records
+silently (no setting like
+`CB_CONSOLE_STATS_STREAM` yet). The login service makes the login's goals consumer
+(`<name>_<login>_goals`, from 90 days back, for the person's memberships and the public channels); with the goal records off, or a home in view that keeps none, the answer is empty and
+`reading.reason` says why. An unknown `by` or
+`scope` is a 400.
 
 The asks and the reports (the console on the bus as its operator,
 RT-6.43, steps 6 to 8): every MCP server with a NATS link publishes one

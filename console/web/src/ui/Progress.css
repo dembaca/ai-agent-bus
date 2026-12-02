@@ -1,0 +1,115 @@
+/* The Progress page (#326): the agreed canvas "4 · Progress". The step colours are the
+   console's word colours: green done, amber in check, blue in progress, orange waits on a
+   human, a grey tint open. */
+:root {
+  --step-check: #b98a00;
+  --step-open: rgba(0, 0, 0, .06);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --step-check: #e3c25c; --step-open: rgba(255, 255, 255, .09); }
+}
+:root[data-theme="dark"] { --step-check: #e3c25c; --step-open: rgba(255, 255, 255, .09); }
+
+.progress-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+
+.goal-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--muted); font-size: 12px; }
+.goal-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.goal-dot { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.goal-dot--done, .goal-step__box--done { background: var(--done); }
+.goal-dot--in-check, .goal-step__box--in-check { background: var(--step-check); }
+.goal-dot--in-progress, .goal-step__box--in-progress { background: var(--task); }
+.goal-dot--waits-human, .goal-step__box--waits-human { background: var(--ask-fill); }
+.goal-dot--open, .goal-step__box--open { background: var(--step-open); }
+
+.goal-empty, .goal-note { margin: 0; color: var(--muted); }
+.goal-note { font-size: 12px; }
+
+.goal-group { display: flex; flex-direction: column; gap: 14px; }
+.goal-group__head { display: flex; align-items: baseline; gap: 10px; margin-top: 6px; }
+.goal-group__name { font-weight: 600; }
+.goal-group__count { color: var(--muted); font-size: 12px; font-weight: 400; }
+
+.goal {
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  border-radius: 3px;
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.goal__head {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.goal__line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0; }
+.goal__name { display: inline-flex; align-items: baseline; gap: 12px; min-width: 0; }
+.goal-chev { flex: none; display: inline-block; width: 10px; color: var(--muted); font-weight: 600; transition: transform .12s; }
+.goal-chev--open { transform: rotate(90deg); }
+.goal__title { font-size: 16px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.goal__where { color: var(--muted); }
+.goal__end { margin-left: auto; color: var(--ask-text); font-weight: 600; }
+
+.goal-chip { font-weight: 600; font-size: 11px; padding: 0 6px; border-radius: 2px; line-height: 18px; }
+.goal-chip--you { background: var(--ask-fill); color: var(--on-ask); }
+.goal-chip--stale { border: 1px solid var(--ask-text); color: var(--ask-text); }
+.goal-chip--proposed, .goal-chip--done, .goal-chip--dropped { border: 1px solid var(--line); color: var(--text); font-weight: 500; }
+
+.goal__bar-row { display: flex; align-items: center; gap: 14px; }
+.goal__bar { flex: 1; height: 26px; background: var(--accent-soft); border-radius: 3px; overflow: hidden; display: flex; }
+.goal__bar-fill { background: var(--done); }
+.goal__pct { font-size: 22px; font-weight: 600; min-width: 62px; text-align: right; color: var(--ink); }
+.goal__pct--na { color: var(--muted); font-weight: 500; }
+
+.goal__meta { display: flex; flex-wrap: wrap; gap: 2px 18px; color: var(--muted); font-size: 12px; margin-top: -6px; }
+
+.goal__steps { display: flex; gap: 4px; align-items: flex-start; }
+.goal-step {
+  flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 5px;
+  padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: center;
+}
+.goal-step__box {
+  height: 40px; display: grid; place-items: center; font-weight: 600; border-radius: 2px; color: var(--ink);
+}
+.goal-step__box--done, .goal-step__box--in-progress { color: #fff; }
+:root[data-theme="dark"] .goal-step__box--done, :root[data-theme="dark"] .goal-step__box--in-progress { color: #111; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .goal-step__box--done,
+  :root:not([data-theme="light"]) .goal-step__box--in-progress { color: #111; }
+}
+.goal-step__box--waits-human, .goal-step__box--in-check { color: var(--on-ask); }
+.goal-step__box--on { box-shadow: 0 0 0 2px var(--accent); }
+.goal-step__name { font-size: 11px; line-height: 1.25; overflow-wrap: break-word; hyphens: auto; color: var(--muted); }
+.goal-step[aria-pressed="true"] .goal-step__name { color: var(--ink); font-weight: 600; }
+
+.goal__below {
+  border-top: 1px solid var(--line); padding-top: 10px;
+  display: flex; flex-wrap: wrap; gap: 10px 28px; align-items: flex-start;
+}
+.goal__detail { flex: 1 1 420px; min-width: 0; }
+.goal__trend { flex: 0 1 330px; min-width: 0; }
+.goal__kicker { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.goal__long { font-weight: 600; margin-top: 2px; color: var(--ink); overflow-wrap: anywhere; }
+.goal__who { color: var(--muted); margin-top: 2px; }
+.goal__links { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.goal__links a { color: var(--accent); font-weight: 500; }
+.goal__note { color: var(--muted); font-size: 12px; margin-top: 4px; }
+
+.goal-trend { display: flex; align-items: flex-end; gap: 3px; height: 44px; margin-top: 6px; }
+.goal-trend__bar { flex: 1; background: var(--idle-bg); border-radius: 1px; min-width: 2px; max-width: 24px; }
+.goal-trend__bar--last { background: var(--done); }
+/* n/a: a full-height dashed outline, never a short bar that reads as 0 % */
+.goal-trend__bar--na { background: none; border: 1px dashed var(--line); box-sizing: border-box; }
+
+.goal-finished { display: flex; flex-direction: column; gap: 14px; }
+.goal-finished__head {
+  display: flex; align-items: baseline; gap: 10px; margin-top: 6px; padding: 0; border: 0;
+  background: none; color: inherit; font: inherit; font-weight: 600; cursor: pointer; text-align: left;
+}
+
+@media (max-width: 640px) {
+  .goal { padding: 12px; }
+  .goal__steps { flex-wrap: wrap; }
+  .goal-step { flex-basis: 64px; }
+}

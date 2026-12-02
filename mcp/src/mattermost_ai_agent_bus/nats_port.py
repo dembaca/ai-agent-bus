@@ -251,6 +251,8 @@ class BusLike(Protocol):
 
     def home_of(self, agent: str) -> str | None: ...
 
+    def goal_record(self, home: str) -> dict[str, Any] | None: ...
+
     dm_source: Callable[[], bool] | None  # plan B piece 3: the home's DM switch, in the presence
     shown_source: Callable[[], Mapping[str, Any] | None] | None  # plan B piece 9: the status
 
@@ -319,9 +321,13 @@ class BusLike(Protocol):
 
     async def member(self, channel: str) -> None: ...
 
-    async def claim(self, channel: str) -> None: ...
+    async def claim(self, channel: str, take: bool = False, to: str = "") -> None: ...
 
     def claim_info(self, channel: str) -> dict[str, tuple[int, float]]: ...
+
+    def claim_flags(self, channel: str) -> dict[str, tuple[bool, str]]: ...
+
+    def handover(self, channel: str) -> tuple[str, str, float] | None: ...
 
     def own_echo_age(self) -> float: ...
 
@@ -580,6 +586,41 @@ def _notice_mark(uid: str, key: str, iat: float) -> None:
 
 
 
+# The goal record's optional fields (the bridge's `omitempty`, goal.go): the bridge drops them
+# when empty, so a sent "" or [] or 0 is the stored record's absence (RT-6.46 step 2).
+_GOAL_OPTIONAL = ("repo", "start", "estimate", "steps")
+_STEP_OPTIONAL = ("weight", "who", "links")
+
+
+def _kept_goals(goals: Any) -> Any:
+    """`goals` as the bridge stores them, for the write's read-back: the optional fields that
+    are empty dropped, and the estimate without `by`/`at`, which the bridge writes itself (the
+    sender and its time). Anything not a list of goals is returned as it is."""
+    if not isinstance(goals, list):
+        return goals
+    return [_kept_goal(g) if isinstance(g, dict) else g for g in goals]
+
+
+def _kept_goal(g: dict[str, Any]) -> dict[str, Any]:
+    # The estimate is a pointer in Go: only an absent or null one is dropped, and an object,
+    # also `{}`, is stored with its `percent` (no omitempty, so 0 when not sent).
+    g = {k: v for k, v in g.items()
+         if not (k in _GOAL_OPTIONAL and (v is None if k == "estimate" else not v))}
+    est = g.get("estimate")
+    if isinstance(est, dict):
+        est = {k: v for k, v in est.items() if k not in ("by", "at") and not (k == "end" and not v)}
+        est.setdefault("percent", 0)
+        g["estimate"] = est
+    steps = g.get("steps")
+    if isinstance(steps, list):
+        g["steps"] = [_kept_step(s) for s in steps]
+    return g
+
+
+def _kept_step(s: Any) -> Any:
+    return {k: v for k, v in s.items() if not (k in _STEP_OPTIONAL and not v)} if isinstance(s, dict) else s
+
+
 class NatsPort:
     """The chat port of a session with a home over NATS (module docstring). Members
     not defined here are the Mattermost adapter's (`__getattr__`)."""
@@ -654,6 +695,7 @@ class NatsPort:
         self._relay_names: dict[str, str] = {}
         self._relay_descriptions: dict[str, str] = {}
         self._relay_owners: dict[str, str] = {}  # bot id -> the owner the bridge checked (RT-6.47)
+        self._relay_anchors: dict[str, str] = {}  # bot id -> the checked owner's anchor (#472)
         self._people_ids: dict[str, str] = {}  # channel name -> Mattermost id, for the bus's channels
         self._people_miss: dict[str, float] = {}  # channel name -> monotonic time its id was not readable
         self._switched: set[str] = set()  # channels whose people came over NATS at the last look
@@ -2069,7 +2111,8 @@ class NatsPort:
                 # error whole as a possible credential (server._cause_text).
                 raise NatsPortError(
                     "the channel of the root post is not known here (the post was seen in none of "
-                    "your channels, and the bridge's read found it in none): pass channel_id, the "
+                    "your channels that take replies, and the bridge's read found it in none of "
+                    "them): pass channel_id, the "
                     "~name of the post's channel; nothing sent")
             if where != name:
                 name, cid = where, (self._ids or {})[where]
@@ -2430,13 +2473,16 @@ class NatsPort:
         """The NATS channel a reply without channel_id to the Mattermost post `post_id` goes to
         (#470): with piece 7 on in more than one of the session's channels, the one the session
         saw the post in, else the one whose bridge read finds its thread; `name` (the home) when
-        only one channel can take it, or the session saw the post in a channel that does not
-        (the old path decides); None when no read finds it: the bridge would drop the reply.
+        only one channel can take it, or a session with a bot whose home runs no piece 7 (its
+        Mattermost path: Mattermost puts the reply into the root's thread).
 
-        Unchanged as before #470: a session with a bot whose home runs no piece 7 keeps its
-        Mattermost path (Mattermost puts the reply into the root's thread), and the session's own
-        open ask, which is in the home also after a restart, needs no lookup (its reminder;
-        resolve_ask's note, posted once the ask is closed, names the home itself)."""
+        None when the post is not to be replied to over NATS, so `post()` refuses it with the
+        reason (#481): seen in a channel that takes no piece-7 reply, found by the bridge's read
+        in such a channel, or found in none. A bridge that does not answer within the walk's one
+        deadline raises instead of reading as "nowhere": the reason must not claim it looked.
+
+        The session's own open ask, which is in the home also after a restart, needs no lookup
+        (its reminder; resolve_ask's note, posted once the ask is closed, names the home)."""
         replying = [ch for ch in self._channels() if ch in (self._ids or {}) and self._piece7(ch)]
         if len(replying) < 2:
             return name
@@ -2446,17 +2492,31 @@ class NatsPort:
             return name  # the reminder of an open ask after a restart (the resolve note names the home)
         seen = self._mm_where.get(post_id, self._mm_post_channel.get(post_id))
         if seen is not None:
-            return seen if seen in replying else name
-        for ch in self._piece5_homes():
-            try:
-                await self._history_thread_at(ch, post_id)
-            except Exception as exc:  # noqa: BLE001 — not this channel, or this read cannot tell
-                if not (isinstance(exc, bridge_requests.RequestError) and self._thread_not_in(exc)):
-                    log.info("nats: where the post %s is was not read in ~%s (%s)", post_id, ch,
-                             str(exc)[:200])
-                continue
-            return ch if ch in replying else name
-        return None
+            # #481: seen in a channel that takes no piece-7 reply - posting it into the home
+            # would be dropped by the bridge while the tool reports a post. Refuse instead.
+            return seen if seen in replying else None
+        channels = self._piece5_homes()
+        try:
+            async with asyncio.timeout(bridge_requests.HISTORY_SEC):
+                for ch in channels:
+                    try:
+                        await self._history_thread_at(ch, post_id)
+                    except Exception as exc:  # noqa: BLE001 — not this channel, or this read cannot tell
+                        if not (isinstance(exc, bridge_requests.RequestError)
+                                and self._thread_not_in(exc)):
+                            log.info("nats: where the post %s is was not read in ~%s (%s)", post_id,
+                                     ch, str(exc)[:200])
+                        continue
+                    # #481: found by the bridge's read in a channel that takes no piece-7 reply:
+                    # the home would drop it (the same fallback the seen case refuses).
+                    return ch if ch in replying else None
+                return None
+        except TimeoutError:
+            log.warning("nats: the bridge did not answer the root's channel lookup within %.0f s",
+                        bridge_requests.HISTORY_SEC)
+            raise NatsPortError(
+                "the bridge did not answer the lookup of the root post's channel within "
+                f"{bridge_requests.HISTORY_SEC:.0f} s: ask again, or pass channel_id") from None
 
     def _mm_seen_in(self, post_id: str, channel: str) -> bool:
         """Whether the session saw the Mattermost post in `channel` (plan B piece 7)."""
@@ -3786,29 +3846,56 @@ class NatsPort:
         each such channel is asked (the bridge's request needs one). Only an answer coded
         `not_this_channel` means "not this one" - whether the thread lies elsewhere, the agent's
         bot is not a member, or the agent announced no membership of the channel; any other
-        failure raises, never Mattermost's read. None means no piece-5 channel has the post."""
-        for home in self._piece5_homes():
-            try:
-                return await self._history_thread_at(home, post_id)
-            except bridge_requests.RequestError as exc:
-                if self._thread_not_in(exc):
-                    continue
-                raise
-        return None
+        failure raises, never Mattermost's read. None means no piece-5 channel has the post.
+
+        One deadline for the whole walk (#481's review, low 3): each read may take the bridge
+        up to the bridge's HISTORY_SEC, so a stale bridge would cost that per channel; the walk asks nothing
+        when no channel is switched, and the deadline makes it one wait in all."""
+        channels = self._piece5_homes()
+        if not channels:
+            return None
+        try:
+            async with asyncio.timeout(bridge_requests.HISTORY_SEC):
+                for home in channels:
+                    try:
+                        return await self._history_thread_at(home, post_id)
+                    except bridge_requests.RequestError as exc:
+                        if self._thread_not_in(exc):
+                            continue
+                        raise
+                return None
+        except TimeoutError:
+            log.warning("nats: the bridge did not answer the thread lookup within %.0f s",
+                        bridge_requests.HISTORY_SEC)
+            raise NatsPortError(
+                "the bridge did not answer the lookup of that post's thread within "
+                f"{bridge_requests.HISTORY_SEC:.0f} s: ask again, or pass the channel it is in") from None
 
     async def _history_reactions_any(self, post_id: str) -> list[Reaction] | None:
         """`_history_reactions` for a post id the session never read, from the piece-5 channel it
-        belongs to; None when no piece-5 channel has it, a failure raises as in `_history_thread_any`."""
-        for home in self._piece5_homes():
-            try:
-                thread = await self._history_thread_at(home, post_id)
-            except bridge_requests.RequestError as exc:
-                if self._thread_not_in(exc):
-                    continue
-                raise
-            return [reaction for post in thread.posts if post.id == post_id
-                    for reaction in post.reactions]
-        return None
+        belongs to; None when no piece-5 channel has it, a failure raises as in
+        `_history_thread_any`, whose one deadline for the whole walk this shares (#481)."""
+        channels = self._piece5_homes()
+        if not channels:
+            return None
+        try:
+            async with asyncio.timeout(bridge_requests.HISTORY_SEC):
+                for home in channels:
+                    try:
+                        thread = await self._history_thread_at(home, post_id)
+                    except bridge_requests.RequestError as exc:
+                        if self._thread_not_in(exc):
+                            continue
+                        raise
+                    return [reaction for post in thread.posts if post.id == post_id
+                            for reaction in post.reactions]
+                return None
+        except TimeoutError:
+            log.warning("nats: the bridge did not answer the thread lookup within %.0f s",
+                        bridge_requests.HISTORY_SEC)
+            raise NatsPortError(
+                "the bridge did not answer the lookup of that post's thread within "
+                f"{bridge_requests.HISTORY_SEC:.0f} s: ask again, or pass the channel it is in") from None
 
     async def _history_reactions(self, channel: str, post_id: str) -> list[Reaction]:
         """A post's reactions from the bridge's thread answer. A failed answer or a post it
@@ -4032,7 +4119,13 @@ class NatsPort:
         rest = set(user_ids) - nats - people
         bots, known = self._known2(rest)
         rest -= known
-        out = {i: self._name2(i, bots) for i in known} | (await self.inner.usernames(rest) if rest else {})
+        if rest and identity.bot_less(self):
+            # Without a bot Mattermost cannot be read (#479): an id in no record (the bot of a
+            # session from before the switch whose record lapsed, another bot) is named by itself.
+            unread = {i: i for i in rest}
+        else:
+            unread = await self.inner.usernames(rest) if rest else {}
+        out = {i: self._name2(i, bots) for i in known} | unread
         return relayed | out | {i: i for i in nats} | {i: self._person_name(i) for i in people}
 
     async def username(self, user_id: str) -> str:
@@ -4043,7 +4136,10 @@ class NatsPort:
         if is_nats_user(user_id):
             return user_id
         bots, known = self._known2({user_id})
-        return self._name2(user_id, bots) if known else await self.inner.username(user_id)
+        if known:
+            return self._name2(user_id, bots)
+        # without a bot no Mattermost read (#479): an id in no record is named by itself
+        return user_id if identity.bot_less(self) else await self.inner.username(user_id)
 
     async def agents(self, user_ids: set[str]) -> set[str]:
         nats = {i for i in user_ids if is_nats_user(i)}
@@ -4056,7 +4152,10 @@ class NatsPort:
         # session without a bot cannot ask; gate.author_classes asks for every event)
         relayed = {i for i in rest if i in self._relay_descriptions}
         rest -= relayed
-        return (known & set(bots)) | relayed | (await self.inner.agents(rest) if rest else set()) | nats
+        # Without a bot no Mattermost read (#479): an id in no record is no agent (fail closed, as
+        # an owner that cannot be read is foreign).
+        asked = await self.inner.agents(rest) if rest and not identity.bot_less(self) else set()
+        return (known & set(bots)) | relayed | asked | nats
 
     async def agent_owner(self, user_id: str) -> str | None:
         # A bot whose DM the bridge relayed (RT-6.47): its owner is the one the bridge checked
@@ -4089,6 +4188,17 @@ class NatsPort:
             # service writes none; it never comes back by an expiry (ADR-016).
             return ""
         return self._bus.owner_of(user_id)
+
+    async def agent_anchor(self, user_id: str) -> str | None:
+        """A relayed bot's checked owner as the login service's anchor (#472, RT-6.47 step 9):
+        the anchor of the account record that binds the owner's Mattermost account, as the
+        bridge stated it beside the checked owner; '' when none binds, an older bridge
+        included, and the bot is foreign to this session then. None for a bot no relay
+        named, and while owners are compared by names (piece 4 off: the checked owner's
+        username decides, as before #472)."""
+        if user_id not in self._relay_descriptions or not self._piece4():
+            return None
+        return self._relay_anchors.get(user_id, "")
 
     async def owner_reason(self, user_id: str) -> str:
         """Why no owner was read for `user_id` now (#429 point 3), for the event's
@@ -4355,6 +4465,8 @@ class NatsPort:
         if not any(bus.bot_of(n) == user_id and bus.presence_of(n) != "offline"
                    for n in bus.presence_snapshot()):
             return ""
+        if identity.bot_less(self):
+            return ""  # without a bot no Mattermost read (#479): no link, so the bot has no owner
         try:
             username = (await self.inner.usernames({user_id})).get(user_id, "")
             user = (await self.inner.bots_named({username})).get(username.lower()) if username else None
@@ -4449,7 +4561,10 @@ class NatsPort:
         with records on (RT-6.38 step 1, #397) while this session's own attestation is not usable
         or a claimant's is missing or expired (not read yet, an outage of the login service):
         each session would otherwise see itself as the only claimant and hold the crown. A
-        claimant whose fresh attestation names another anchor than its presence does not stand."""
+        claimant whose fresh attestation names another anchor than its presence does not stand.
+        The handover (step 12): a recorded one younger than HANDOVER_SEC whose holder and taker stand and
+        has a claim marked `take` younger than TAKE_PENDING_SEC; take_pending: this session's
+        own claim is such a pending take."""
         self._crown_why = ""
         bus = self._bus
         if (bus is None or self._fatal is not None or not bus.connected or not bus.synced
@@ -4496,11 +4611,25 @@ class NatsPort:
                    if election.unbound else "the home has an agent of a foreign owner circle")
         mine = info.get(me)
         seen = dict.fromkeys([*info, *bus.presence_snapshot()])
+        flags = bus.claim_flags(home)
+
+        def pending(agent: str) -> bool:
+            got = info.get(agent)
+            return (got is not None and flags.get(agent, (False, ""))[0]
+                    and bus.server_now - got[1] < natsbus.TAKE_PENDING_SEC)
+
+        handover = bus.handover(home)
+        # The holder that named the taker must stand too, as any holder does (a peer by its login
+        # record, step 2): the bus recorded it by the raw claim order alone (#478's read).
+        if handover is not None and not (bus.server_now - handover[2] < natsbus.HANDOVER_SEC
+                                         and handover[0] in standing and handover[1] in standing
+                                         and pending(handover[1])):
+            handover = None
         return lease.CrownView(me=me, holder=standing[0] if standing else "", candidates=tuple(standing),
                                member=bus.is_member(home, me),
                                claim_age=bus.server_now - mine[1] if mine is not None else None,
                                claimants=tuple(order), members=tuple(sorted(a for a in seen if bus.is_member(home, a))),
-                               why=why)
+                               why=why, take_pending=pending(me), handover=handover)
 
     def crown_unknown_why(self, home: str) -> str:
         """Why the last crown_view of a home was unknown for the login records (#397): '' when
@@ -4517,12 +4646,13 @@ class NatsPort:
         known = sorted((info[n][1], info[n][0], n) for n in names if n in info)
         return known[0][2] if known else ""
 
-    async def claim(self, home: str) -> None:
-        """Claim the crown of `home` (again): the claim moves behind every other. Waits a
-        moment for the claim's own copy to come back, so the view that follows has it."""
+    async def claim(self, home: str, take: bool = False, to: str = "") -> None:
+        """Claim the crown of `home` (again): the claim moves behind every other; take marks a
+        pending take, to names the agent this holder hands the crown to (RT-6.38 step 12). Waits
+        a moment for the claim's own copy to come back, so the view that follows has it."""
         bus = self._require()
         before = bus.claim_info(home).get(bus.name)
-        await bus.claim(home)
+        await bus.claim(home, take, to)
         for _ in range(int(CLAIM_ECHO_SEC / 0.05)):
             if bus.claim_info(home).get(bus.name) != before:
                 return
@@ -4646,11 +4776,13 @@ class NatsPort:
             self._relay_names[ev.bot] = ev.name
             self._relay_descriptions[ev.bot] = ev.description
             self._relay_owners[ev.bot] = ev.owner
+            self._relay_anchors[ev.bot] = ev.owner_anchor
             while len(self._relay_names) > RELAY_NAMES_MAX:
                 gone = next(iter(self._relay_names))
                 self._relay_names.pop(gone)
                 self._relay_descriptions.pop(gone, None)
                 self._relay_owners.pop(gone, None)
+                self._relay_anchors.pop(gone, None)
         if ev.cut:
             log.info("nats: a relayed direct message was cut by the bridge at its bound")
         await self._on_event(Event(ev.where, ev.bot, ev.stream_seq, ev.time,
@@ -4663,6 +4795,54 @@ class NatsPort:
         bus = self._bus
         if bus is not None and self._fatal is None:
             bus.presence_soon()
+
+    def nats_home(self) -> str:
+        """The session's home as a NATS name, '' when it is not one of this port's homes."""
+        name = self.inner.work_channel_name.strip().lstrip("~").lower()
+        return name if name in (self._homes or ()) else ""
+
+    def goal_record(self, home: str) -> dict[str, Any] | None:
+        """The goal record of NATS home `home` as the bus delivered it (RT-6.46), or None; no
+        Mattermost call and none for a home that is no NATS home of this port."""
+        bus = self._live()
+        if bus is None or home not in self._homes:
+            return None
+        return bus.goal_record(home)
+
+    async def goal_write(self, home: str, goals: list[dict[str, Any]], *,
+                         confirm_sec: float = 3.0) -> dict[str, Any]:
+        """Store `goals` as `home`'s goal record (RT-6.46) and confirm it: a request to the
+        bridge, `<req>.goal.<agent>`, which publishes it only when the claims name this agent
+        the home's crown holder, and then this session's own goals consumer must deliver the
+        record back — the streams answer no publish (no_ack), so the request alone proves
+        nothing. The record that confirms is a new delivery, by this agent, with the `at` the
+        bridge answered, and its goals equal the sent ones as the bridge keeps them (_kept_goals:
+        empty fields dropped, the estimate's `by`/`at` the bridge's own). Raises RequestError
+        when it refused, did not answer, or did not arrive."""
+        from . import requests  # only a NATS home asks the bridge from here
+
+        bus = self._require()
+        before = bus.goal_record(home)
+        out = await requests.request(bus, "goal",  # type: ignore[arg-type]
+                                      {"v": 1, "home": home, "goals": goals})
+        if not out.get("published"):
+            raise requests.RequestError("the bridge did not answer that it published the record")
+        at = out.get("at")
+        want = _kept_goals(goals)
+        deadline = time.monotonic() + max(0.1, confirm_sec)
+        while True:
+            rec = bus.goal_record(home)
+            if rec is not None and rec is not before and rec.get("by") == bus.name \
+                    and (not isinstance(at, str) or rec.get("at") == at) \
+                    and _kept_goals(rec.get("goals")) == want:
+                return {"v": 1, "stored": True, "confirmed": True}
+            if time.monotonic() >= deadline:
+                raise requests.RequestError(
+                    f"the bridge answered published, but the record did not arrive on this "
+                    f"session's goals consumer within {confirm_sec:g} s: the bridge's "
+                    f"goals.<home>.v1 right, the GOALS stream or this session's goals "
+                    f"consumer is missing, so nothing is stored for readers yet")
+            await asyncio.sleep(0.1)
 
     async def header_line(self, home: str, line: str) -> bool:
         """The bus line of `home`'s header (RT-6.6 step 7) as a request to the bridge,

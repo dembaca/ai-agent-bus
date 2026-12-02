@@ -166,6 +166,12 @@ func TestTheOperatorConfigIsTheBucketTheStoreNeeds(t *testing.T) {
 		len(cfg.Subjects) != 1 || cfg.Subjects[0] != "$KV.BUS_BRIDGE.>" {
 		t.Fatalf("bucket.json: %+v", cfg)
 	}
+	// #476: every key of the bucket (the id map, the way back, the position, the reaction
+	// counts) expires 400 days after its last write, so the link to the copy of an old post
+	// still holds; the operator sets it on an existing bucket (RT-6.15 step 7).
+	if cfg.MaxAge != 400*24*time.Hour {
+		t.Fatalf("bucket.json max_age is %v, want 400 days", cfg.MaxAge)
+	}
 }
 
 // RT-6.42 steps 1 and 5: a mirrored post's way back from its Mattermost id to
@@ -303,5 +309,54 @@ func TestAMirroredReactionLeavesThePostsWayBack(t *testing.T) {
 	}
 	if p, ok, err := kv.Post(ctx, "home", 5); err != nil || !ok || p.ID != "mm1" || p.Reaction {
 		t.Fatalf("the post's entry: %+v %v %v", p, ok, err)
+	}
+}
+
+// #434: the join record is one key per agent and channel, cleared with the bot
+// the sweep disabled, and a key that is no channel token is refused.
+func TestTheJoinRecordPerAgentAndChannel(t *testing.T) {
+	kv, _ := open(t)
+	ctx := context.Background()
+	if joined, err := kv.Joined(ctx, "agentname", "guest"); err != nil || joined {
+		t.Fatalf("before the join: %v %v", joined, err)
+	}
+	if err := kv.MarkJoined(ctx, "agentname", "guest"); err != nil {
+		t.Fatal(err)
+	}
+	if err := kv.MarkJoined(ctx, "agentname", "other"); err != nil {
+		t.Fatal(err)
+	}
+	if joined, err := kv.Joined(ctx, "agentname", "guest"); err != nil || !joined {
+		t.Fatalf("after the join: %v %v", joined, err)
+	}
+	if joined, err := kv.Joined(ctx, "agentname", "elsewhere"); err != nil || joined {
+		t.Fatalf("another channel: %v %v", joined, err)
+	}
+	// a key that is no token reads as not joined and is never written
+	if joined, err := kv.Joined(ctx, "agent.name", "guest"); err != nil || joined {
+		t.Fatalf("a dotted name: %v %v", joined, err)
+	}
+	if err := kv.MarkJoined(ctx, "agent.name", "guest"); err == nil {
+		t.Fatal("a dotted name was written as a key")
+	}
+	// only a failed join's own mark goes; the other channels keep theirs
+	if err := kv.UnmarkJoined(ctx, "agentname", "guest"); err != nil {
+		t.Fatal(err)
+	}
+	if joined, err := kv.Joined(ctx, "agentname", "guest"); err != nil || joined {
+		t.Fatalf("after the unmark: %v %v", joined, err)
+	}
+	if joined, err := kv.Joined(ctx, "agentname", "other"); err != nil || !joined {
+		t.Fatalf("the other channel's mark went too: %v %v", joined, err)
+	}
+}
+
+// #434: a store that is gone is an error, not a "never joined".
+func TestAJoinRecordWithoutTheBucketIsAnError(t *testing.T) {
+	kv, _ := open(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // every further call on this store fails
+	if _, err := kv.Joined(ctx, "agentname", "guest"); err == nil {
+		t.Fatal("a cancelled context read as a join")
 	}
 }

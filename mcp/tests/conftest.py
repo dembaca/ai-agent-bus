@@ -60,6 +60,21 @@ for _name in ("CORRAL_SANDBOX", "MM_BUS_MCP_ENDPOINT", "MM_BUS_ENDPOINT", "MM_BU
     os.environ.pop(_name, None)
 
 
+# The harness session ids the server's session tie reads (session_file.session_tie,
+# #477): a test run inside a Claude Code, OpenCode or pi session inherits the real
+# one, and the server it starts then serves that session and refuses the test's
+# header-less calls (#491). None of them may reach a test; a test that needs one
+# sets it itself.
+_HARNESS_SESSION_ENV = ("CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID", "PI_SESSION_ID")
+
+
+@pytest.fixture(autouse=True)
+def _no_harness_session(monkeypatch):
+    """No test inherits the session id of the harness it runs in (#491)."""
+    for name in _HARNESS_SESSION_ENV:
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture(autouse=True)
 def _isolate_bus_env(monkeypatch, tmp_path, request):
     """Start every test from a clean bus environment and a private state dir."""
@@ -104,6 +119,9 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     monkeypatch.setattr(_lease, "_nats_why", "")
     monkeypatch.setattr(_lease, "_nats_warned", set())
     monkeypatch.setattr(_lease, "_nats_yielded", False)
+    # The crown's handover over NATS (RT-6.38 step 12): the named agent, the step-asides done.
+    monkeypatch.setattr(_lease, "_handover_to", None)
+    monkeypatch.setattr(_lease, "_stepped_aside", set())
     # Plan B piece 9: the status the presence states, and the warning about piece 2.
     monkeypatch.setattr(_lease, "_shown", None)
     monkeypatch.setattr(_lease, "_mirror_warned", set())

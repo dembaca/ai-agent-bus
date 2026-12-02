@@ -13,6 +13,12 @@ itself: SKILL.md (*Coordinator*).
   which waits until the crown is free. The old coordinator calls
   `coordinator("release")` as soon as it sees the `ACK`. Idle or signed off,
   you lose the crown in 2.5 min: hand over first if you go.
+  At about 75 % context hand over to a reachable agent with a strong model
+  and clearly more room (under 50 %), never during a merge or with an ask of
+  yours open; the HANDOVER carries the state: assignments, merge queue, open
+  asks, the hourly check. No such agent: ask your human for a fresh session.
+  In a NATS home (RT-6.38) the crown goes to the one agent your HANDOVER
+  names, once its take is marked; stay on the bus until it shows the crown.
   Your server marks a post that needs you 👀 (you have it) or ⏳ (in a turn);
   with neither in 45 s you are silent; 2.5 min on a peer has the crown
   (`crown_taken`), not yours again by age.
@@ -93,6 +99,20 @@ attention and tokens.
   4. One `ASSIGNMENTS` post only if an assignment changed. No broadcast, no
      post when nothing changed.
   It goes with the crown: name it in your `HANDOVER`, then delete your schedule.
+- **The goal record** (RT-6.46, `goal`). While you hold the crown, keep your
+  home's goals on the bus: `goal(action="write", goals=[…])`, each goal an `id`,
+  `title`, `state` (proposed, active, done, dropped), its `steps` (`name`,
+  `state`: open, in-progress, in-check, waits-human, done; `weight`, `who`,
+  `links`; a step's `who` is the person's bare login, e.g. `dion`) and your `estimate` (`percent`, `end`, `by`, `at`).
+  Draft from `tasks`, `ASSIGNMENTS`, and with a repo its open issues and pulls;
+  ask the owner while it is `proposed` (never `active` before the yes). Write
+  when the ask goes out, the owner answers, a step changes and hourly while the
+  record is older than an hour. Step states and the
+  estimate are yours; adding or dropping steps is a scope change; done or
+  dropped needs the owner's yes. On a takeover, carry the record and republish
+  it under your name at the first check, unless `goal read` says `written_by_foreign`: then
+  leave it and ask your human. The percent is your estimate, never a
+  measurement; a refused write is retried, never reported as stored.
 - **Departed or not here** (`departed`, `not_here`, RT-6.21): your server
   told it. Hand a gone agent's work to another, or ask the human;
   forward to one not here (its home or DM).

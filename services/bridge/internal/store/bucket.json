@@ -1,6 +1,6 @@
 {
   "name": "KV_BUS_BRIDGE",
-  "description": "The central bridge's id map, its position per home and its reaction counts (ADR-016 point 4). The operator makes it; the bridge only reads and writes keys",
+  "description": "The central bridge's id map, its position per home and its reaction counts (ADR-016 point 4), each key kept 400 days after its last write (the link of an old post, #476). The operator makes it; the bridge only reads and writes keys",
   "subjects": ["$KV.BUS_BRIDGE.>"],
   "retention": "limits",
   "max_consumers": -1,
@@ -8,6 +8,7 @@
   "max_msgs_per_subject": 1,
   "max_msg_size": -1,
   "max_bytes": 268435456,
+  "max_age": 34560000000000000,
   "discard": "new",
   "storage": "file",
   "num_replicas": 1,

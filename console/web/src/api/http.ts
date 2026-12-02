@@ -14,8 +14,8 @@
 // cast goes unchecked. A 401 anywhere means the session is gone: the app
 // goes to the server's `/login` route (the mock never 401s).
 import type {
-  AgentCard, AgentStatsRow, Ask, ConsoleApi, TheftNotice, ConnState, FleetEvent, GraphData, GroupBy, GroupsAnswer,
-  NoticeSeen, Post, RangeKey, Report, Scope, ThreadPage,
+  AgentCard, AgentStatsRow, Ask, ConsoleApi, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
+  GroupsAnswer, NoticeSeen, Post, RangeKey, Report, Scope, ThreadPage,
 } from "./types"
 
 /** The wire contract: snake_case where the ADR spells it that way. Only
@@ -180,6 +180,9 @@ export function httpApi(base: string): ConsoleApi {
     },
     async graph(scope: Scope): Promise<GraphData> {
       return await json(strip, `/v1/graph?scope=${scope}`)
+    },
+    async goals(by: GoalBy, scope: Scope): Promise<GoalsAnswer> {
+      return await json(strip, `/v1/goals?by=${by}&scope=${scope}`)
     },
     async stats(range: RangeKey): Promise<Report[]> {
       return await json(strip, `/v1/stats?range=${range}`)
