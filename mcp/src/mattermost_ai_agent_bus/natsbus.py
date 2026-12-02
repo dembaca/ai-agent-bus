@@ -673,7 +673,9 @@ def decode_relay(data: bytes, bot: str, where: str, stream_seq: int, time: float
     count, `at` the post's create time in ms, `from` a username and `description` a bot
     description within its bound, both optional (an older bridge states none, and the agent then
     knows no name), and `owner` the owner the bridge checked, a username or '' (an older bridge
-    states none: the agent is foreign). Anything else raises MessageError, whose text never holds
+    states none: the agent is foreign), beside it `owner_anchor` the checked owner's anchor
+    from the login service's account record (#472), '' when none binds (the agent is foreign
+    under piece 4). Anything else raises MessageError, whose text never holds
     the content."""
     obj = _obj(data)
     if obj.get("v") != 1:
@@ -681,7 +683,7 @@ def decode_relay(data: bytes, bot: str, where: str, stream_seq: int, time: float
     mm, text = obj.get("mm"), obj.get("text", "")
     files, at = obj.get("files", 0), obj.get("at", 0)
     name, description = obj.get("from", ""), obj.get("description", "")
-    owner = obj.get("owner", "")
+    owner, anchor = obj.get("owner", ""), obj.get("owner_anchor", "")
     if not (isinstance(mm, str) and BOT_RE.fullmatch(mm)):
         raise MessageError("mm is not a Mattermost post id")
     if not isinstance(text, str) or len(text) > RELAY_TEXT_MAX or not _wellformed(text):
@@ -696,8 +698,14 @@ def decode_relay(data: bytes, bot: str, where: str, stream_seq: int, time: float
         raise MessageError("description is too long")
     if not isinstance(owner, str) or (owner and not USERNAME_RE.fullmatch(owner.lower())):
         raise MessageError("owner is not a username")
+    if not isinstance(anchor, str) or (anchor and not OWNER_RE.fullmatch(anchor)):
+        # the anchor of the checked owner's account record, as the bridge states it
+        # beside the owner (#472); '' when none binds, so the bot stays foreign
+        raise MessageError("owner_anchor is not an anchor")
+    if anchor and not owner:
+        raise MessageError("owner_anchor without an owner")
     return RelayEvent(where, bot, name, description, mm, text, files, at,
-                      obj.get("cut") is True, stream_seq, time, owner.lower())
+                      obj.get("cut") is True, stream_seq, time, owner.lower(), anchor)
 
 
 def link_tag(name: str) -> str:
@@ -1657,7 +1665,7 @@ class RelayEvent:
     """A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47), from
     `<bus>.relay.dm.<name>.<Mattermost user id>`: the sender is that bot (a Mattermost user id,
     never a NATS name), named for the agent to answer it. The body is the bridge's own
-    (RT-6.47: `{"v":1,"mm","root","text","files","at","from","description","owner"}`)."""
+    (RT-6.47: `{"v":1,"mm","root","text","files","at","from","description","owner","owner_anchor"}`)."""
 
     where: str  # DM_SINCE: a relayed DM has no channel either
     bot: str  # the sender's Mattermost user id (the subject's last token)
@@ -1673,6 +1681,9 @@ class RelayEvent:
     # the owner the bridge checked against the one Mattermost keeps (RT-6.47 step 6); '' for
     # none, an older bridge's included: the agent is then foreign
     owner: str = ""
+    # the checked owner's anchor, from the login service's account record that binds their
+    # Mattermost account (#472); '' when none binds, so the agent is foreign under piece 4
+    owner_anchor: str = ""
 
 
 class LoginLike(Protocol):

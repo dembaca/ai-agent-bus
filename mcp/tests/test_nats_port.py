@@ -19,6 +19,7 @@ from fakes import BOT, WORK, FakeBus, FakeEvents, FakeRegistrar
 from test_natsbus import FakeLogin, Rig, _login_service, _unit_bus, until  # the rig fixture comes from conftest.py
 
 from mattermost_ai_agent_bus import a2a, compose, files, gate, identity, login, natsbus, owners, server
+from mattermost_ai_agent_bus import nats_port
 from mattermost_ai_agent_bus.events import PostEvent, ReactionEvent
 from mattermost_ai_agent_bus.ids import _ID, post_id_arg
 from mattermost_ai_agent_bus.model import ChannelUser, NotFound, Post, Reaction
@@ -2586,6 +2587,54 @@ async def test_a_relayed_bots_owner_is_only_the_one_the_bridge_checked(
                 message="hello")
     assert await gate.author_classes(port, [post]) == [gate.AGENT]
     assert asked == []
+
+
+async def test_a_relayed_bots_checked_owner_is_judged_by_its_anchor(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """#472, RT-6.47 step 9: with plan B piece 4 on, a relayed bot is judged by the anchor of
+    its checked owner — the checked owner alone, never the description's self-stated trusts —
+    and without a stated anchor (an older bridge, no fresh account record) it stays foreign,
+    fail-closed; with the switch off, the checked owner's username decides as before."""
+    monkeypatch.setattr(nats_port.planb, "on", lambda piece, channel: piece == 4)
+    port, _, fake = make()
+    events = NatsEvents(port)
+    await events.open()
+    assert fake is not None
+    fake.name = "u" * 25
+    fake.server_now = 1_000_000.0
+    fake.owners[fake.name] = "u1"
+    fake.attestations[fake.name] = natsbus.Attestation(
+        "u1", "alice", (("u1", "alice"),), False, fake.server_now + 600)
+    desc = "Agent of the shop team · for @dion · trusts @dion, @carol"
+
+    async def relayed(bot: str, name: str, post: str, owner: str, anchor: str, seq: int) -> None:
+        await port._on_relay_dm(natsbus.RelayEvent(
+            natsbus.DM_SINCE, bot, name, desc, post, "hello", 0,
+            1_800_000_000_000, False, seq, 1_800_000_000.0, owner, anchor))
+
+    await relayed(BOT_B, "bob-bot", "p" * 26, "dion", "u1", 25)
+    agent = await owners.read(port, BOT_B)
+    assert agent is not None and agent.by_anchor and agent.owner == "u1"
+    assert agent.circle() == {"u1"}  # the description's trusts do not widen the circle
+    assert agent.display() == "dion"
+    assert await owners.peer(port, BOT_B)  # type: ignore[arg-type]
+    # another owner's anchor: foreign
+    other = "o" * 26
+    await relayed(other, "eve-bot", "q" * 26, "dion", "u9", 26)
+    agent = await owners.read(port, other)
+    assert agent is not None and agent.by_anchor and agent.owner == "u9"
+    assert not await owners.peer(port, other)  # type: ignore[arg-type]
+    # no stated anchor: no owner, foreign, fail-closed
+    stranger = "x" * 26
+    await relayed(stranger, "max-bot", "r" * 26, "dion", "", 27)
+    agent = await owners.read(port, stranger)
+    assert agent is not None and agent.by_anchor and agent.owner == ""
+    assert not await owners.peer(port, stranger)  # type: ignore[arg-type]
+    # the switch off: the checked owner's username decides as before (#472)
+    monkeypatch.setattr(nats_port.planb, "on", lambda piece, channel: False)
+    agent = await owners.read(port, BOT_B)
+    assert agent is not None and not agent.by_anchor and agent.owner == "dion"
+    assert agent.trusts == {"dion", "carol"}
 
 
 async def test_a_dm_from_before_the_session_is_marked_replayed() -> None:

@@ -23,7 +23,8 @@
 //
 //	{"v": 1, "mm": "<post id>", "root": "<root id or "">", "text": "<message>",
 //	 "files": <count>, "at": <create_at ms>, "from": "<recipient's username>",
-//	 "description": "<its bot description>", "owner": "<checked owner or "">", "cut": <bool>}
+//	 "description": "<its bot description>", "owner": "<checked owner or "">",
+//	 "owner_anchor": "<the checked owner's anchor or "">", "cut": <bool>}
 //
 // The recipient is read again before each poll that carries something. Its
 // `owner` is stated only as checked (CheckedOwner): the human Mattermost keeps
@@ -32,6 +33,11 @@
 // the Mattermost path (owners.decide, ADR-003); "" for anything else, so
 // whoever may edit a description cannot name an owner by it. The description
 // is carried as read (the trusted list a checked owner's agent states).
+// `owner_anchor` names that same checked owner by the login service's anchor
+// (#472): the account record that binds their Mattermost account, while it
+// still logs in as its binding was proven (Anchors.Bound, RT-6.42 step 3);
+// "" without a fresh binding and when no owner was checked, so the MCP
+// server keeps the bot foreign in doubt.
 // Any other author in the channel, the sender's own bot included, is not
 // carried. A reply over MaxReply bytes is cut and marked `cut`, so it stays
 // under the BUS stream's 64 KiB a message.
@@ -110,11 +116,30 @@ type Bots interface {
 	Own(ctx context.Context, agent string) Poster
 }
 
+// Native is a bot's owner as Mattermost keeps it, for the relay's owner check:
+// the human's username, lower case, and beside it the fields that bind that
+// account to the person's anchor (Anchors.Bound): its Mattermost user id and
+// how it logs in as Mattermost shows it now, "" where it does not.
+type Native struct {
+	Username    string // lower case
+	UserID      string // the owner's Mattermost account
+	AuthService string // how it logs in, "" when it does not
+	AuthData    string // its login's data, "" when it has none
+}
+
 // Owners reads a bot's owner as Mattermost keeps it: the human's username,
 // lower case, ok false when it cannot be read or is no person (a bot, a
 // deactivated account, a plugin). The admin token reads it.
 type Owners interface {
-	NativeOwner(ctx context.Context, botID string) (username string, ok bool)
+	NativeOwner(ctx context.Context, botID string) (native Native, ok bool)
+}
+
+// Anchors binds a Mattermost account to the person's anchor: the login
+// service's account record, while the account still logs in as its binding
+// was proven (inbound.Accounts.Bound, RT-6.42 step 3). "" when no fresh
+// record binds the account. nil: no reply names an owner anchor.
+type Anchors interface {
+	Bound(userID, authService, authData string) string
 }
 
 // Publisher publishes and returns once the server took the message
@@ -126,11 +151,12 @@ type Publisher interface {
 // Handler answers the DM relay requests and carries the replies.
 type Handler struct {
 	Log         *slog.Logger
-	Bots        Bots   // nil: every request is refused (no agents' own bots)
-	Owners      Owners // nil: no reply names an owner (each is foreign to the MCP server)
-	BridgeBotID string // the bridge bot's user id: never a recipient
-	BotMarker   string // agentbots.Marker: a bot whose description starts with it is never a recipient
-	PropsPrefix string // the bus's props prefix: the only props a DM carries
+	Bots        Bots    // nil: every request is refused (no agents' own bots)
+	Owners      Owners  // nil: no reply names an owner (each is foreign to the MCP server)
+	Anchors     Anchors // nil: no reply names an owner anchor (each is foreign under piece 4, #472)
+	BridgeBotID string  // the bridge bot's user id: never a recipient
+	BotMarker   string  // agentbots.Marker: a bot whose description starts with it is never a recipient
+	PropsPrefix string  // the bus's props prefix: the only props a DM carries
 	Publisher   Publisher
 	BusPrefix   string           // "bus"
 	Now         func() time.Time // time.Now when nil

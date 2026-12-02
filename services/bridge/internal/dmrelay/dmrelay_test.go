@@ -449,9 +449,23 @@ func TestAnUnreadPostTimeStillPollsFromTheBridgesClock(t *testing.T) {
 
 type owners map[string]string // bot id -> native owner username
 
-func (o owners) NativeOwner(_ context.Context, bot string) (string, bool) {
+func (o owners) NativeOwner(_ context.Context, bot string) (Native, bool) {
 	n, ok := o[bot]
-	return n, ok
+	// the account fields as Mattermost would show them, so an anchors fake can
+	// bind the owner (#472)
+	return Native{Username: n, UserID: "u-" + n, AuthService: "openid", AuthData: "k-" + n}, ok
+}
+
+// anchors binds the owner's account to the person's anchor as the login
+// service's record would (inbound.Accounts.Bound, #472): the account must
+// still log in as its binding was proven, so another auth answers "".
+type anchors map[string]string // owner user id -> anchor
+
+func (a anchors) Bound(userID, authService, authData string) string {
+	if authService != "openid" || authData == "" {
+		return ""
+	}
+	return a[userID]
 }
 
 // #461 cross-review: the reply states an owner only as checked against the
@@ -510,6 +524,65 @@ func TestARepliesOwnerIsTheCheckedOne(t *testing.T) {
 	var three Reply
 	if len(p.msgs) != 3 || json.Unmarshal(p.msgs[2].data, &three) != nil || three.Owner != "" {
 		t.Fatalf("without Owners: %+v", three)
+	}
+}
+
+// #472: beside the checked owner the reply states the anchor the login
+// service's account record binds that owner's account to; "" without a fresh
+// binding, for an unchecked owner, and without Anchors (an older bridge).
+func TestARepliesOwnerAnchorIsTheBoundOne(t *testing.T) {
+	h, f, p, now := rig(t)
+	h.Owners = owners{lab: "alice"}
+	h.Anchors = anchors{"u-alice": "a-alice"}
+	f.users["lab-agent"] = mm.User{ID: lab, Username: "lab-agent", IsBot: true,
+		Description: "Agent · for @alice · trusts @alice"}
+	if _, err := ask(h, reqID, `{"to":"lab-agent","text":"x"}`); err != nil {
+		t.Fatal(err)
+	}
+	f.reply(lab, "one", nil)
+	h.Poll(context.Background())
+	// the owner was not checked (the description names another): no anchor
+	f.mu.Lock()
+	f.users["lab-agent"] = mm.User{ID: lab, Username: "lab-agent", IsBot: true,
+		Description: "Agent · for @mallory · trusts @mallory"}
+	f.mu.Unlock()
+	f.reply(lab, "two", nil)
+	*now = now.Add(FastEvery)
+	h.Poll(context.Background())
+	// no account record binds the owner: no anchor
+	f.mu.Lock()
+	f.users["lab-agent"] = mm.User{ID: lab, Username: "lab-agent", IsBot: true,
+		Description: "Agent · for @alice · trusts @alice"}
+	f.mu.Unlock()
+	h.Anchors = anchors{}
+	f.reply(lab, "three", nil)
+	*now = now.Add(FastEvery)
+	h.Poll(context.Background())
+	// without Anchors (an older bridge): no anchor beside the checked owner
+	h.Anchors = nil
+	f.reply(lab, "four", nil)
+	*now = now.Add(FastEvery)
+	h.Poll(context.Background())
+	var got [4]Reply
+	if len(p.msgs) != 4 {
+		t.Fatalf("replies: %d", len(p.msgs))
+	}
+	for i, m := range p.msgs {
+		if json.Unmarshal(m.data, &got[i]) != nil {
+			t.Fatal("reply does not decode")
+		}
+	}
+	if got[0].Owner != "alice" || got[0].OwnerAnchor != "a-alice" {
+		t.Fatalf("one (bound): %+v", got[0])
+	}
+	if got[1].Owner != "" || got[1].OwnerAnchor != "" {
+		t.Fatalf("two (unchecked owner): %+v", got[1])
+	}
+	if got[2].Owner != "alice" || got[2].OwnerAnchor != "" {
+		t.Fatalf("three (no binding): %+v", got[2])
+	}
+	if got[3].Owner != "alice" || got[3].OwnerAnchor != "" {
+		t.Fatalf("four (no Anchors): %+v", got[3])
 	}
 }
 

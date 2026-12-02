@@ -654,6 +654,7 @@ class NatsPort:
         self._relay_names: dict[str, str] = {}
         self._relay_descriptions: dict[str, str] = {}
         self._relay_owners: dict[str, str] = {}  # bot id -> the owner the bridge checked (RT-6.47)
+        self._relay_anchors: dict[str, str] = {}  # bot id -> the checked owner's anchor (#472)
         self._people_ids: dict[str, str] = {}  # channel name -> Mattermost id, for the bus's channels
         self._people_miss: dict[str, float] = {}  # channel name -> monotonic time its id was not readable
         self._switched: set[str] = set()  # channels whose people came over NATS at the last look
@@ -4090,6 +4091,17 @@ class NatsPort:
             return ""
         return self._bus.owner_of(user_id)
 
+    async def agent_anchor(self, user_id: str) -> str | None:
+        """A relayed bot's checked owner as the login service's anchor (#472, RT-6.47 step 9):
+        the anchor of the account record that binds the owner's Mattermost account, as the
+        bridge stated it beside the checked owner; '' when none binds, an older bridge
+        included, and the bot is foreign to this session then. None for a bot no relay
+        named, and while owners are compared by names (piece 4 off: the checked owner's
+        username decides, as before #472)."""
+        if user_id not in self._relay_descriptions or not self._piece4():
+            return None
+        return self._relay_anchors.get(user_id, "")
+
     async def owner_reason(self, user_id: str) -> str:
         """Why no owner was read for `user_id` now (#429 point 3), for the event's
         `owner_reason`: `record expired`, `no record`, or `no bot link without a bot`.
@@ -4646,11 +4658,13 @@ class NatsPort:
             self._relay_names[ev.bot] = ev.name
             self._relay_descriptions[ev.bot] = ev.description
             self._relay_owners[ev.bot] = ev.owner
+            self._relay_anchors[ev.bot] = ev.owner_anchor
             while len(self._relay_names) > RELAY_NAMES_MAX:
                 gone = next(iter(self._relay_names))
                 self._relay_names.pop(gone)
                 self._relay_descriptions.pop(gone, None)
                 self._relay_owners.pop(gone, None)
+                self._relay_anchors.pop(gone, None)
         if ev.cut:
             log.info("nats: a relayed direct message was cut by the bridge at its bound")
         await self._on_event(Event(ev.where, ev.bot, ev.stream_seq, ev.time,
