@@ -176,6 +176,7 @@ before 0.5.0 are described in the git history.
   secrets and test passwords, `--down` to throw it away) and `smoke.sh` (the smoke test's rows
   against real MCP servers). Development only: every port on `127.0.0.1`, made-up names, and
   nothing on a host reads the directory.
+- **A complexity ratchet (decision 8).** `scripts/complexity.py` (lizard, for Python, Go and TypeScript) lets production code have no new function above cyclomatic complexity 15 and no function already above it get more complex; the 242 functions above 15 today are in `scripts/complexity-baseline.json`, which may only shrink. No CI job: it is part of CLAUDE.md's "Before you push".
 
 ## 0.107.0
 
