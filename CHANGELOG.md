@@ -3,6 +3,22 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+### Development
+
+- **The dev stack shows membership and the peer label end to end (#500, `dev/compose/`).** `seed.sh`
+  binds the Mattermost accounts of alice and of a second operator, bob, to their Keycloak ids
+  (OpenID accounts, `PUT /users/{id}/auth`), which is what makes a login write an account record
+  (RT-6.42 step 3): same-owner agents now read as peers, not `foreign`, and the bridge's history
+  read answers. One channel is private, `ops-private`, with alice as its only member. Smoke row 10
+  grows to 33 checks: a goal in the private channel, alice (a member) sees it at the console, bob (an
+  operator, no member) does not, nor is it marked on a peer's record; the two "not run" lines of
+  0.108.0's row are gone. The checks of row 7 that needed the history read now run: three pass per
+  channel, and alice's reaction in `list_recent` is a known failure (#503): a third outcome of the
+  smoke, a check that ran and failed whose issue is filed, counted apart in the summary line.
+  bob's password is generated into the git-ignored `.env` like the others.
+
 ## 0.108.0
 
 Needs: bridge on this release before the hosts.
