@@ -341,7 +341,7 @@ async def test_the_unread_floor_without_a_bot_is_a_day_back(bl: BotLess) -> None
 
 
 async def test_a_persons_post_before_the_first_wait_is_read_without_a_bot(bl: BotLess) -> None:
-    """#450, RT-6.2 step 1: a person's post that comes over NATS before the first wait_for_events
+    """#450, RT-6.36 step 4: a person's post that comes over NATS before the first wait_for_events
     has no subscriber; the backfill must find it, so the home's row dates its Mattermost lane by
     that post (no Mattermost read does without a bot) and the read goes to the bridge's history."""
     mm_id, at_ms = "m" * 26, int(time.time() * 1000) - 5_000

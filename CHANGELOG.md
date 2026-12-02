@@ -46,8 +46,8 @@ before 0.5.0 are described in the git history.
   posts are in. Now the newest person's post delivered over NATS dates it, and the
   backfill reads the post; and since that read goes to the bridge's history, which
   may refuse it, the server also keeps a person's posts and reactions that came
-  while nothing listened and hands them to the next `wait_for_events` (RT-6.2
-  step 1, #450).
+  while nothing listened and hands them to the next `wait_for_events` (RT-6.36
+  step 4, #450).
 
 ## 0.107.0
 

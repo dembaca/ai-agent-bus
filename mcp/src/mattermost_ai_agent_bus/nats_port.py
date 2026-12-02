@@ -3967,7 +3967,7 @@ class NatsPort:
                 else self._extra_ids())
         # Without a bot no Mattermost read dates a row's Mattermost lane, where a person's posts
         # are (their Mattermost id): the newest one delivered over NATS does, or a person's post
-        # that came before the first wait_for_events is never read (#450, RT-6.2 step 1).
+        # that came before the first wait_for_events is never read (#450, RT-6.36 step 4).
         out += [UnreadChannel(cid, "O", name=ch, nats=True, nats_last_post_at=newest.get(cid, 0),
                               last_post_at=self._people_post_at.get(ch, 0) if bot_less else 0)
                 for ch, cid in more.items() if cid not in have]
