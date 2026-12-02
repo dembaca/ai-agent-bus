@@ -226,6 +226,17 @@ scripts would look for the Claude Code session's server: start the service clean
 use `--standalone` (above; the plugin and its server need no such care). Without a
 reachable server they exit 3 and say what to start.
 
+Since 0.108.0 one top-level session per location carries the bus also outside corral
+(the first that is created or prompts), and its server serves that session alone: the
+endpoint file names it (`CB_TIE`), and a shell whose own `OPENCODE_SESSION_ID` does not
+match exits 3 with `this workspace's MCP server belongs to another session` (#469,
+[RT-6.17 step 2](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
+OpenCode gives the agent's shell no session id, so in an OpenCode session the shell
+scripts are refused once a session is bound: use the bus tools. A binary file cannot be
+attached from such a session until [#474](https://github.com/dembaca/ai-agent-bus/issues/474);
+`attach` takes text. Every other top-level session of the location is told
+`No bus in this session` once: run it in its own checkout or worktree.
+
 ## Reachability
 
 With the plugin, a turn ends with the drain and sign-off checks, and an idle session
