@@ -185,31 +185,44 @@ def _under(path: Path, directory: Path) -> bool:
 
 # A private key block: PEM or OPENSSH (the server's error-line detector has
 # no need of it; a file's content does — #508's review, point 6).
-_KEY_BLOCK = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
-# The word half of the server's detector, tuned to `key=value` shapes for a
-# file's content (#508's review, 3): prose that merely names a concept
-# ("the design of the page") passes; a line that assigns one does not.
-_ASSIGNED = re.compile(r"(?i)(?:token|secret|password|passwd|pwd|credential|"
-                      r"authorization|auth|cookie|bearer|basic|api_key|apikey|"
-                      r"access_key|private_key|client_secret)\s*[:=]\s*\S")
-# A bare credential the words need not name: a JWT (three base64url parts),
-# an AWS key id, a GitHub token, or a long base64 body under a key block.
+# A private or PGP key block and an NKey seed (#508's third read, 3).
+_KEY_BLOCK = re.compile(r"-----BEGIN (?:[A-Z0-9 ]*PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----")
+_NKEY_SEED = re.compile(r"^SU[A-Za-z0-9]{54}")
+# Credentials a word need not name: a JWT, an AWS key id, a GitHub token,
+# a Slack token, a bearer, an `sk-` key, a `.netrc` line.
 _JWT = re.compile(r"ey[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
 _AWS_KEY = re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}")
-_GH_TOKEN = re.compile(r"gh[pousr]_[A-Za-z0-9]{30,}")
-
-
-# A userinfo URL (the server's detector has the same; a password in a URL).
+_GH_TOKEN = re.compile(r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,}")
+_SLACK = re.compile(r"xox[abprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9]{20,}")
+_BEARER = re.compile(r"(?i)bearer\s+[A-Za-z0-9._~+/-]{16,}")
+_NETRC = re.compile(r"(?i)^(?:password|login)\s+\S")
+# The word half of the server's own detector (`_SECRETISH`), tuned to
+# `key=value` shapes for a file's content (#508's third read, 3): prose
+# that merely names a concept ("the design of the page") passes; a line
+# that assigns one does not, and a JSON key is an assignment too.
+_ASSIGNED = re.compile(r"(?i)(?:token|secret|password|passwd|pwd|credential|"
+                      r"authorization|api_key|apikey|access_key|private_key|"
+                      r"client_secret|mm_auth|enrollment)\s*[:=]\s*[\x21-\x7e]"
+                      r"|\"(?:password|secret|token|credential|api_key|"
+                      r"client_secret|access_key)\"\s*:\s*\"")
+# A userinfo URL (the server's detector has the same; a password in a URL),
+# anchored on the scheme so a long lowercase line costs one pass (2).
 _USERINFO = re.compile(r"[a-z][a-z0-9+.-]*://[^\s/@]+@")
+# Each line is scanned at this many bytes: a longer line is refused as
+# unscannable rather than passed or ground the scan to a halt (2).
+_SCAN_LINE_MAX = 4096
 
 
 def _looks_secret(data: bytes) -> int | None:
     """The first line of a text file that holds what looks like a credential
-    — the server's whole detector, tuned for a file's content (#508's
-    review, 3): a `key=value` shape, a userinfo URL, a bare JWT, an AWS key
-    id, a GitHub token, a private key block; prose that only names a concept
-    passes. Binary types are not scanned: only their magic bytes decide them
-    (check). The refusal names the line, never the content."""
+    (#508's reviews, 3): a `key=value` shape (the server's own keyword list,
+    tuned to assignments — prose like "the design of the page uses a token
+    bucket" passes), a JSON key, a userinfo URL, a private or PGP key block,
+    an NKey seed, a bare JWT, an AWS key id, a GitHub token, a Slack token,
+    a bearer, a `.netrc` line; each line is scanned at `SCAN_LINE_MAX` bytes
+    and a longer line is refused as unscannable, never passed. Binary types
+    are not scanned: only their magic bytes decide them (check). The refusal
+    names the line, never the content."""
     if sniff(data) != "text":
         return None
     try:
@@ -217,20 +230,51 @@ def _looks_secret(data: bytes) -> int | None:
     except UnicodeDecodeError:
         return None
     for no, line in enumerate(text.splitlines(), start=1):
+        if len(line.encode("utf-8", "ignore")) > _SCAN_LINE_MAX:
+            return no  # too long to scan: refused, never passed
         if (_ASSIGNED.search(line) or _KEY_BLOCK.search(line) or _JWT.search(line)
                 or _AWS_KEY.search(line) or _GH_TOKEN.search(line)
+                or _SLACK.search(line) or _BEARER.search(line)
+                or _NETRC.match(line) or _NKEY_SEED.match(line)
                 or _USERINFO.search(line)):
             return no
     return None
 
 
+def _open_root(d: Path) -> int | None:
+    """An allowed root opened for the walk (#508's third read, the root):
+    opened `O_DIRECTORY|O_NOFOLLOW` at its resolved name, and its identity
+    — `(st_dev, st_ino)` — compared with the resolved name's stat. A root
+    replaced by a symlink (TMPDIR or CB_WORKSPACE pointing at `~/.ssh`) is
+    refused: the open raises ELOOP, or the identity differs, and None comes
+    back. The walk starts from this fd, so the root cannot be swapped under
+    it either."""
+    try:
+        st = os.stat(d, follow_symlinks=False)
+        fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        fst = os.fstat(fd)
+        if (fst.st_dev, fst.st_ino) != (st.st_dev, st.st_ino):
+            os.close(fd)
+            return None  # the root changed between the stat and the open
+        return fd
+    except OSError:
+        os.close(fd)
+        return None
+
+
 def _open_confined(resolved: Path, allowed: list[Path]) -> int | None:
     """Open the resolved file through a per-component walk with `O_NOFOLLOW`
-    from an allowed root (#508's review, the race): every component is opened
-    relative to its parent's dir_fd and refuses to be a symlink, so a parent
-    swapped between the resolve and the open cannot hand the read a file
-    outside the allowed roots — it raises ELOOP or ENOENT instead. None when
-    the resolved path lies in no allowed root (the caller refuses)."""
+    from an allowed root (#508's review, the race): the root itself is
+    opened `O_DIRECTORY|O_NOFOLLOW` and pinned by identity (`_open_root`),
+    and every component below it is opened relative to its parent's dir_fd
+    and refuses to be a symlink, so a parent — the root included — swapped
+    between the resolve and the open cannot hand the read a file outside the
+    allowed roots; it raises ELOOP or ENOENT instead. None when the resolved
+    path lies in no allowed root, or the root is not what it resolved to
+    (the caller refuses)."""
     for d in allowed:
         try:
             rel = resolved.relative_to(d)
@@ -239,7 +283,9 @@ def _open_confined(resolved: Path, allowed: list[Path]) -> int | None:
         parts = list(rel.parts)
         if not parts:
             return None  # the root itself is no file
-        dirfd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        dirfd = _open_root(d)
+        if dirfd is None:
+            return None
         try:
             for part in parts[:-1]:
                 nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW

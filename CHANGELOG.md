@@ -39,9 +39,14 @@ Needs: bridge user publish right on the goals subject.
   rules bound the agent, never a server. The deny list — the state directory, the login store
   and the key store's overflow, wherever the environment puts them — is checked by identity
   (device and inode against each denied dir's entries), so neither a case variant of a path nor
-  a hardlink reaches around it; the open is non-blocking and no-follow, fstat decides before a
-  byte is read, and a text file that holds what looks like a credential is refused by line
-  number (a binary is judged by its magic bytes only). No refusal names a way around a rule;
+  a hardlink reaches around it; the allowed root is opened `O_DIRECTORY|O_NOFOLLOW` and
+  pinned by identity, the open below it is no-follow along every component, fstat decides
+  before a byte is read — so neither a swapped parent nor a swapped root hands the read a
+  file outside them — and a text file that holds what looks like a credential is refused by
+  line number (the server's own keyword list tuned to assignments, plus JSON keys, key
+  blocks, bare JWTs, AWS/GitHub/Slack tokens, `.netrc`; a line too long to scan is refused,
+  not passed; a binary is judged by its magic bytes only). A hardlink in the workspace to a
+  file outside it is read: the confinement is by path. No refusal names a way around a rule;
   the tool's answer carries the resolved path and the size of what was attached. The ADR-012
   amendment (the server never opens an agent-named path **outside its own sandbox**, the
   confinement inside it) goes to the owner before this merges: the confinement bounds where a

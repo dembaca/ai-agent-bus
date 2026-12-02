@@ -2618,16 +2618,23 @@ confined roots holds nothing worth protecting):
   rules (a Read deny rule, an ignore file) bound the agent, never a
   server, so a prompt-injected path could otherwise post a key the agent
   may not read.
-- **The deny list, by identity:** the state directory, the login store
-  and the key store's overflow — the server's own session files, endpoint
-  keys and login credentials — never leave through a post. Each denied
-  dir's entries are compared by device and inode with the opened file, so
-  neither a case variant of a path nor a hardlink reaches around it; the
-  open is non-blocking and no-follow, and fstat decides before a byte is
-  read, so the check-then-open race closes too.
-- **A text file is scanned** by the server's secret detector and refused
-  by line number when it holds what looks like a credential (a binary is
-  judged by its magic bytes only).
+- **The deny list, best effort, by identity:** the state directory, the
+  login store and the key store's overflow — the server's own session
+  files, endpoint keys and login credentials — are not attached. Each
+  denied dir's entries (subdirectories two levels deep included) are
+  compared by device and inode with the opened file, so neither a case
+  variant of a path nor a hardlink of those files reaches around it; the
+  open is non-blocking and no-follow along the whole path, the allowed
+  root opened `O_DIRECTORY|O_NOFOLLOW` and pinned by identity, and fstat
+  decides before a byte is read. **A hardlink in the workspace to a file
+  outside it is still read:** the confinement is by path, and a file
+  someone linked into the workspace counts as the workspace's.
+- **A text file is scanned** by the server's own keyword list tuned to
+  assignments (plus JSON keys, private and PGP key blocks, NKey seeds,
+  bare JWTs, AWS key ids, GitHub and Slack tokens, bearers, `.netrc`
+  lines, userinfo URLs) and refused by line number when a line holds
+  what looks like a credential; a line too long to scan is refused, not
+  passed. A binary is judged by its magic bytes only and not scanned.
 
 **The limit, said plainly:** the confinement bounds where a file may come
 from; it does not make a file's content safe to post. That stays with the

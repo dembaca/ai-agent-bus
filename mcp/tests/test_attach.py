@@ -618,3 +618,88 @@ async def test_the_scan_takes_bare_credentials_and_passes_prose(tmp_path, monkey
     prose = tmp_path / "d.txt"
     prose.write_text("the design of the page uses a token bucket\nkey concepts only\n")
     assert (await attach.read_file(str(prose)))[1].startswith(b"the design")
+
+
+async def test_the_root_of_the_walk_is_pinned_by_identity(tmp_path, monkeypatch):
+    """#508's third read, 1: the root itself is opened O_DIRECTORY|O_NOFOLLOW
+    and pinned by (dev, ino) — a symlinked root is refused at once, and a
+    root swapped for a symlink to an outside dir never hands out its files
+    (tried live, in a swap race: every answer is the good file or a
+    refusal, never the outside key)."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "id_ed25519").write_text("a key\n")
+    link = tmp_path / "link"
+    link.symlink_to(outside)
+    assert attach._open_root(link) is None  # a symlink root: ELOOP, refused
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "note.txt").write_text("hello")
+    fd = attach._open_root(real)
+    assert fd is not None and os.fstat(fd).st_ino == os.stat(real).st_ino
+    os.close(fd)
+
+    monkeypatch.setenv("CB_WORKSPACE", str(real))
+    good = real / "note.txt"
+    away = tmp_path / "real-away"
+    leaked = 0
+    for i in range(300):
+        if i % 2 == 0:
+            os.rename(real, away)          # the root is not there, then a link
+            os.symlink(outside, real)
+            try:
+                _, data = await attach.read_file(str(good))
+                if data != b"hello":
+                    leaked += 1
+            except attach.NotAllowed:
+                pass                        # the refusal is the safe answer
+            finally:
+                os.unlink(real)
+                os.rename(away, real)
+        else:
+            assert (await attach.read_file(str(good)))[1] == b"hello"
+    assert leaked == 0, "the outside file was read through a swapped root"
+
+
+async def test_the_scan_is_bounded_in_time_on_a_huge_line(tmp_path, monkeypatch):
+    """#508's third read, 2: a line over SCAN_LINE_MAX bytes is refused as
+    unscannable, never passed, and the scan stays linear (no stall)."""
+    monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
+    import time as _time
+
+    big = tmp_path / "big.txt"
+    big.write_text("ok\n" + "x" * (attach._SCAN_LINE_MAX + 100) + "\n")
+    t0 = _time.monotonic()
+    with pytest.raises(attach.NotAllowed, match="line 2"):
+        await attach.read_file(str(big))
+    assert _time.monotonic() - t0 < 5  # a huge line must not stall (was ~6 min at 1 MB)
+    # a long lowercase line with no scheme is scanned fast (the old quadratic case)
+    longline = tmp_path / "long.txt"
+    longline.write_text("a" * 200_000 + "\n")
+    with pytest.raises(attach.NotAllowed):
+        await attach.read_file(str(longline))
+
+
+async def test_the_scan_takes_json_keys_and_more_and_passes_prose(tmp_path, monkeypatch):
+    """#508's third read, 3: JSON keys, a PGP block, an NKey seed,
+    github_pat_, sk-, a bearer, a .netrc line — and no false positives."""
+    monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
+    cases = [
+        ('{"password": "hunter2"}\n', 1),          # JSON key
+        ('"client_secret": "shh"\n', 1),
+        ("-----BEGIN PGP PRIVATE KEY BLOCK-----\n", 1),
+        ("SU" + "A" * 54 + "\n", 1),               # an NKey seed
+        ("github_pat_" + "x" * 30 + "\n", 1),
+        ("sk-" + "x" * 24 + "\n", 1),              # a generic key
+        ("Authorization: Bearer abc123def456ghi789\n", 1),
+        ("machine example.com\npassword hunter2\n", 2),  # .netrc
+    ]
+    for i, (content, line) in enumerate(cases):
+        f = tmp_path / f"c{i}.txt"
+        f.write_text(content)
+        with pytest.raises(attach.NotAllowed, match=f"line {line}"):
+            await attach.read_file(str(f))
+    for i, content in enumerate(("auth: none\n", "cookie: chocolate chip\n")):
+        f = tmp_path / f"p{i}.txt"
+        f.write_text(content)
+        assert (await attach.read_file(str(f)))[1].startswith(content[:4].encode())
