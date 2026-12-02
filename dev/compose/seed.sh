@@ -22,7 +22,10 @@ umask 077
 # The home, and every channel the bridge serves (compose.yml's CB_BRIDGE_HOMES):
 # people's posts reach the agents in each, the guest channel and the lobby too.
 HOME_CHANNEL=web-app
-BRIDGE_HOMES=("$HOME_CHANNEL" core-infra agents)
+# ops-private is the one private channel: the directory lists alice alone as its member, so
+# row 10 can show a member reading its goals and an operator who is no member not.
+PRIVATE_CHANNEL=ops-private
+BRIDGE_HOMES=("$HOME_CHANNEL" core-infra agents "$PRIVATE_CHANNEL")
 SECRETS=secrets
 CONF=nats/nats.conf
 # The version services/auth/go.mod pins, so a run builds the same tool.
@@ -45,7 +48,7 @@ mkdir -p "$SECRETS" "$(dirname "$CONF")"
 # volume: after a rename, `docker compose down -v` first).
 touch .env
 for v in DEV_MM_DB_PASSWORD KC_ADMIN_PASSWORD DEV_MM_ADMIN_PASSWORD DEV_MM_ALICE_PASSWORD \
-         DEV_KC_ALICE_PASSWORD DEV_KC_MALLORY_PASSWORD; do
+         DEV_KC_ALICE_PASSWORD DEV_KC_MALLORY_PASSWORD DEV_MM_BOB_PASSWORD DEV_KC_BOB_PASSWORD; do
     if ! grep -q "^$v=" .env; then
         # Mattermost's password rules want a capital, a digit and a symbol.
         printf '%s=Aa1-%s\n' "$v" "$(openssl rand -hex 16)" >> .env
@@ -186,7 +189,7 @@ say "wrote $CONF (gitignored, keys rendered in)"
 # no token is needed to make the first one. Every call is idempotent: an
 # account, team or channel that exists is kept, a token file that exists too.
 TEAM=agents
-CHANNELS=("$HOME_CHANNEL" core-infra agents agents-stats)
+CHANNELS=("$HOME_CHANNEL" core-infra agents agents-stats)  # the public ones; $PRIVATE_CHANNEL is made apart
 bridge_bot=agent-bus-bridge
 
 mm_url=http://localhost:8065
@@ -277,7 +280,36 @@ JSON
     uid=$(kc get users -r bus -q username=alice --fields id | jq -r '.[0].id')
     gid=$(kc get groups -r bus -q search=ops --fields id,name | jq -r '.[] | select(.name == "ops") | .id')
     quiet kc update "users/$uid/groups/$gid" -r bus -n
-    say "Keycloak: client agent-bus-console, group ops with alice"
+    # bob: a second operator (the console's group) who is no member of the private channel
+    if [ -z "$(kc get users -r bus -q username=bob --fields id | jq -r '.[0].id // empty')" ]; then
+        kc create users -r bus -s username=bob -s enabled=true -s emailVerified=true \
+            -s email=bob@example.test -s firstName=Bob -s lastName=Operator >/dev/null
+        kc set-password -r bus --username bob --new-password "$DEV_KC_BOB_PASSWORD"
+    fi
+    uid=$(kc get users -r bus -q username=bob --fields id | jq -r '.[0].id')
+    quiet kc update "users/$uid/groups/$gid" -r bus -n
+    say "Keycloak: client agent-bus-console, group ops with alice and bob"
+}
+
+# kc_sub <username>: the person's Keycloak id, the `sub` of every token of theirs.
+kc_sub() { kc get users -r bus -q "username=$1" --fields id | jq -r '.[0].id'; }
+
+# The account records (RT-6.42 step 3): a login writes one only for a Mattermost account that is
+# proven to be the token's person, an OpenID account whose auth_data is the token's `sub`. The
+# stack's accounts are password accounts, so each person's is converted here, as an operator does
+# on a real server, and an agent of alice's then reads as a peer of her other agents. A second
+# operator, bob, has one too and is a member of nothing private.
+seed_accounts() {
+    local u sub id
+    for u in alice bob; do
+        sub=$(kc_sub "$u")
+        [ -n "$sub" ] && [ "$sub" != null ] || { say "no Keycloak user $u"; return 1; }
+        id=$(api GET "/users/username/$u" | jq -r .id)
+        if [ "$(api GET "/users/$id" | jq -r '.auth_service + "/" + .auth_data')" != "openid/$sub" ]; then
+            api PUT "/users/$id/auth" "{\"auth_data\":\"$sub\",\"auth_service\":\"openid\",\"password\":\"\"}" >/dev/null
+        fi
+    done
+    say "Mattermost: the accounts of alice and bob are OpenID accounts bound to their Keycloak ids"
 }
 
 # The bridge's buckets and push consumers (README): the commands of
@@ -320,9 +352,14 @@ seed_directory() {
     quiet ./dir.sh confirm alice
     # Every channel a session is in, the stats channel too: only then does a
     # session hold no Mattermost bot (plan B piece 14a).
-    for c in "$HOME_CHANNEL" core-infra agents agents-stats; do
+    for c in "$HOME_CHANNEL" core-infra agents agents-stats "$PRIVATE_CHANNEL"; do
         ./dir.sh planb "$c" 1,2,3,4,5,6,7,8,9,10,11,12,13,15 2>&1 | grep -v '^approve' >&2
     done
+    # The private channel comes out of the import as private (Mattermost's type), and its one
+    # member is alice, whose confirmed claim made her a member of every channel she is in; bob is
+    # in none, so he is no member (README).
+    [ "$(./dir.sh ls --json 2>/dev/null | jq -r --arg c "$PRIVATE_CHANNEL" '.[] | select(.name == $c) | .public')" = false ] ||
+        { say "$PRIVATE_CHANNEL is not private in the directory"; return 1; }
 }
 
 seed_stack() {
@@ -337,21 +374,27 @@ seed_stack() {
         --password "$DEV_MM_ADMIN_PASSWORD" --system-admin
     quiet mm user create --email alice@example.test --username alice \
         --password "$DEV_MM_ALICE_PASSWORD"
+    quiet mm user create --email bob@example.test --username bob \
+        --password "$DEV_MM_BOB_PASSWORD"
     quiet mm team create --name "$TEAM" --display-name Agents
     stale "$SECRETS/mm-admin.token"
     keep "$SECRETS/mm-admin.token" mm token generate admin "local stack" --json
     quiet api POST /bots "{\"username\":\"$bridge_bot\",\"display_name\":\"agent bus bridge\"}"
     local bot_id
     bot_id=$(api GET "/users/username/$bridge_bot" | jq -r .id)
-    quiet mm team users add "$TEAM" admin alice "$bridge_bot"
+    quiet mm team users add "$TEAM" admin alice bob "$bridge_bot"
     for c in "${CHANNELS[@]}"; do
         quiet mm channel create --team "$TEAM" --name "$c" --display-name "$c"
         quiet mm channel users add "$TEAM:$c" admin alice "$bridge_bot"
     done
+    # the private channel: alice and the bridge are in it, bob is not
+    quiet mm channel create --team "$TEAM" --name "$PRIVATE_CHANNEL" --display-name "$PRIVATE_CHANNEL" --private
+    quiet mm channel users add "$TEAM:$PRIVATE_CHANNEL" admin alice "$bridge_bot"
     stale "$SECRETS/bridge-mm.token"
     keep "$SECRETS/bridge-mm.token" api POST "/users/$bot_id/tokens" '{"description":"local stack"}'
     say "Mattermost: team $TEAM, channels ${CHANNELS[*]}, admin, alice, $bridge_bot; tokens in $SECRETS/"
     seed_keycloak
+    seed_accounts
     # The services read the tokens at start: the login service first, since it
     # makes the streams the bridge's consumers sit on.
     docker compose restart authd >/dev/null 2>&1
