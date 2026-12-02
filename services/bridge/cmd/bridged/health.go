@@ -21,8 +21,12 @@ type failing interface {
 type health struct {
 	failed   atomic.Bool
 	stuck    atomic.Int32
-	requests failing // nil while the request scaffold is off
+	requests failing                // nil while the request scaffold is off
+	team     atomic.Pointer[string] // the team's near-limit note (#505), "" or nil while there is none
 }
+
+// teamNote is the agentbots' watch's callback: the team's usage when it is near its limit.
+func (h *health) teamNote(s string) { h.team.Store(&s) }
 
 // stuckOn is a reader's Stuck callback. A reader reports the transition, so
 // the count follows and each home counts for itself.
@@ -47,6 +51,10 @@ func (h *health) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 		if err, bad := h.requests.Failure(); bad {
 			b.WriteString("requests: " + err + "\n")
 		}
+	}
+	// Named like the requests', never a reason for a 503: a full team stops new bots, not the bridge.
+	if s := h.team.Load(); s != nil && *s != "" {
+		b.WriteString(*s + "\n")
 	}
 	status := http.StatusOK
 	if h.failed.Load() || h.stuck.Load() > 0 {

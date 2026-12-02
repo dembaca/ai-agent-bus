@@ -133,8 +133,9 @@ type entry struct {
 	// throttled, and it never sets failed, which backs the posting path off.
 	joinFailed map[string]time.Time
 	failed     time.Time
-	noOwner    bool // logged once that no record names the owner
-	off        bool // logged once that an admin disabled the bot
+	why        string // what failed, shown with the backoff so a later read still names its cause (#505)
+	noOwner    bool   // logged once that no record names the owner
+	off        bool   // logged once that an admin disabled the bot
 	// posted is the time of the agent's latest message (Bot), Unix
 	// nanoseconds: a sign for the sweep beside the presence (RT-6.44 step 8)
 	posted atomic.Int64
@@ -326,7 +327,7 @@ func (b *Bots) client(ctx context.Context, name, channel string, how step) (*mm.
 		return e.client, nil
 	}
 	if !e.failed.IsZero() && b.now().Sub(e.failed) < b.backoff() {
-		return nil, fmt.Errorf("its bot failed before; trying again in %s", b.backoff().String())
+		return nil, b.backingOff(e)
 	}
 	if e.client == nil {
 		a, err := b.setUp(ctx, name, owner)
@@ -411,7 +412,7 @@ func (b *Bots) client(ctx context.Context, name, channel string, how step) (*mm.
 			b.logJoin(name, channel, private)
 		}
 	}
-	e.failed = time.Time{}
+	e.failed, e.why = time.Time{}, ""
 	return e.client, nil
 }
 
@@ -522,8 +523,21 @@ func (b *Bots) Forget(name string) {
 	e.client, e.joined, e.failed = nil, map[string]bool{}, b.now()
 }
 
+// backingOff is the error of a read inside the backoff: it names what failed the first time, so a
+// history read says why the agent's bot is missing (#505).
+func (b *Bots) backingOff(e *entry) error {
+	if e.why != "" {
+		return fmt.Errorf("its bot failed before (%s); trying again in %s", e.why, b.backoff().String())
+	}
+	return fmt.Errorf("its bot failed before; trying again in %s", b.backoff().String())
+}
+
 func (b *Bots) fail(e *entry, name string, err error) error {
 	e.failed = b.now()
+	e.why = err.Error()
+	if len(e.why) > 240 {
+		e.why = e.why[:240] + "…"
+	}
 	b.Log.Warn("agentbots: the agent's bot is not available", "agent", name, "error", err)
 	return err
 }
