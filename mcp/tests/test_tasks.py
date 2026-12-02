@@ -510,7 +510,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #460 (PR 465): SKILL.md names a DM without a bot (over NATS or through the bridge, an
 # offline recipient, a replayed DM to check), RT-6.47.
 # #326 (RT-6.46): the new goal tool (its name, docstring and arguments) and coordinator.md's rule.
-_MODEL_TEXT_SHA256 = "72faf730855a4f936d4f3a59b79246a193cace444b7f043b6bbbef6858ba5939"
+_MODEL_TEXT_SHA256 = "fa628f732028344c44a6a1b280456a40b9866c3671716ce483eb5c647efcbfa5"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
