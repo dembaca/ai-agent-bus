@@ -94,6 +94,7 @@ settings or state), its device login answered as alice, every channel in
 | 7 | a session without a bot reads the guest channel and the lobby as its home: another agent's posts there (lab row 6, 2a); a person's post, reaction and thread need the history read | agent b's posts pass in the home, the guest channel and the lobby; alice's: not run (below) |
 | 8 | a reply to a root the session does not hold is refused naming `channel_id`, or stays in that thread; a reply to a seen post in the guest channel and the lobby goes there (lab row 6, 2b, #470) | pass |
 | 9 | the post ids in an agent's post become readable permalinks in its Mattermost copy: alice's post and the agent's own NATS id; a code span and a 26-character id that is no post stay as written; in another channel the link says where and when and quotes nothing of the post (#476) | pass |
+| 10 | the goal record end to end (#326, RT-6.46): the crown's `goal write` with two steps is stored and a non-crown session is refused naming the crown; a second agent reads it through `goal read`, its `written_by_foreign` mark agrees with the writer's ordinary events (on this stack same-owner peers read foreign: no account record binds the owner); alice logs in at the console (Keycloak's form) and `/v1/goals` shows the goal with its steps, the writer and her estimate, no foreign mark; mallory (no operator) gets none; the login service's log has no "goal records are off" line, the console's no refused subject | pass; a non-member operator on a private channel not run (below) |
 
 Run on 2026-12-02, against `release/0.108.0` with #476 and the plan B switches 1 to 13 and 15
 on in the four channels: 64 checks passed in the full run, none failed, 5 not run (row 6, the
@@ -104,6 +105,12 @@ a person's post onto NATS. `smoke.py` now waits for that (45 s after the bridge 
 before the first row.
 
 ### Rows that cannot pass locally
+
+- **Row 10, a non-member operator and a private channel.** Every channel of the stack is public
+  (the directory's flag, no member), and the realm has one operator (alice), so the check that a
+  non-member reads no private channel's goal cannot run here; the unit tests of the login service
+  (`callout`, `directory`) cover it. mallory is a person of the realm but no operator: the console
+  refuses her login.
 
 - **Row 6, a session with a Mattermost bot.** The stack has no registrar: the
   repository publishes no image of it, and plan B's sessions run without a bot.
