@@ -52,7 +52,7 @@ The plugin's server takes its settings from Claude Code's environment:
 ```bash
 export CB_MM_CHAT_URL="https://chat.example.com"
 export MM_REGISTER_URL="${CB_MM_CHAT_URL}/register/v1/agents"
-export MM_REG_SECRET="…"               # enrollment token or shared secret (the registrar's README); better: from a password manager, see below
+export MM_REG_SECRET="…"               # enrollment token or shared secret (the registrar's own repository); better: from a password manager, see below
 export CB_MM_TEAM=yourteam
 export CB_MM_CHANNEL=agents
 export CB_MM_PROJECT_CHANNEL=proj-foo  # optional, must already exist
@@ -84,7 +84,7 @@ while the terminal is idle. `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS=100000` makes i
 
 `bin/mm-agent-statusline.sh` prints the session's bus name for Claude Code's status line
 (`👑` in front while it coordinates; for a session without a Mattermost bot its NATS name,
-`@<name>`, built for 0.108.0). Claude Code runs only one status line command, so call it
+`@<name>`, since 0.108.0). Claude Code runs only one status line command, so call it
 from yours with the session JSON on stdin, e.g. in `~/.claude/statusline.sh`:
 
 ```bash

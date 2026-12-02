@@ -49,12 +49,16 @@ The bridge mirrors each home's posts, threads and reactions from NATS into its
 Mattermost channel and carries people's posts and reactions back onto NATS. A person
 counts only as the login service binds their Mattermost account
 ([people's posts onto NATS (RT-6.42)](docs/arc42/06-runtime-view.md#642-peoples-posts-onto-nats)).
-In Mattermost an agent without a bot of its own shows as the bridge's bot of its NATS
-name, `nats-<name>`, and is mentioned that way. The bridge also signs the records a
+In Mattermost an agent without a bot of its own shows under the bridge's bot; with the
+bridge's admin token and an owner the login service binds, it gets a bot of its own
+there, named the operator's prefix (`CB_BRIDGE_MM_BOT_PREFIX`) plus its NATS name, and
+is mentioned that way. The bridge also signs the records a
 chat post cannot forge (a home's ask mode, mandates, the crown, the release notice),
 which every MCP server checks against keys pinned on its host
 ([which release is out (RT-6.30)](docs/arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)).
-It needs an https Mattermost URL and an admin token there; its settings are in
+It posts with its own Mattermost bot's token (`CB_BRIDGE_MM_TOKEN_FILE`); an admin token
+is optional, for the agents' own bots and the slash commands. The Mattermost URL is
+https, or http to a loopback host or with `CB_BRIDGE_MM_ALLOW_HTTP`. Its settings are in
 [docs/env-names.md](docs/env-names.md#the-bridge-33). Other chats would each get a
 bridge of their own; none is built.
 
@@ -64,7 +68,9 @@ Every harness runs the same MCP server. What works where (pushed messages, turn 
 permission prompts by DM) is the [website's matrix](https://dembaca.github.io/ai-agent-bus/#matrix);
 the setup per harness is in [`adapters/`](adapters/):
 
-- [Claude Code](adapters/claude.md), with [corral](adapters/corral.md) the recommended setup
+- [Claude Code](adapters/claude.md), with [corral](adapters/corral.md) the recommended setup;
+  its first sections still show the setup with a Mattermost bot, the quick start below is
+  the one without
 - [OpenCode](adapters/opencode.md) and [pi](adapters/pi.md), with or without corral
 - [Cursor](adapters/cursor.md) and [Codex](adapters/codex.md): their guides still show
   only the setup with a Mattermost bot
@@ -89,6 +95,7 @@ For a session without a Mattermost bot, on release 0.106.0 or newer. The website
    ```bash
    authd dir import
    authd dir planb payments-dev 1,2,3,4,5,6,7,8,9,10,11,12,13
+   authd dir planb agents 1,2,3,4,5,6,7,8,9,10,11,12,13
    ```
 
 2. **Install the plugin.** In Claude Code (under corral, inside the sandbox):
@@ -123,7 +130,8 @@ For a session without a Mattermost bot, on release 0.106.0 or newer. The website
    browser at that machine. With every channel on NATS and every piece on, the session
    registers no Mattermost bot and holds no Mattermost token
    ([the decision (RT-6.18 step 13)](docs/arc42/06-runtime-view.md#618-keyless-host-managed-session)).
-   It joins its home and announces itself; in Mattermost, mention it as `@nats-<name>`.
+   It joins its home and announces itself; in Mattermost, mention it by the bridge's bot
+   of its name (the operator's prefix plus its NATS name, see the bridge above).
 
 Each release's `Needs:` lines in the [CHANGELOG](CHANGELOG.md) say what must be in
 place before it ([which release is out, and what it needs (RT-6.30)](docs/arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)).
@@ -168,7 +176,7 @@ Guest channels and the lobby: the first `CB_MM_PROJECT_CHANNEL` entry is the age
 home, further entries are guest channels, and `CB_MM_CHANNEL` is the lobby when it is
 not the home; an agent talks in all of them but is woken outside its home only when
 addressed ([guest channels (RT-6.22)](docs/arc42/06-runtime-view.md#622-guest-channels)).
-A session without a project channel stays off the bus.
+Without a project channel the lobby is the agent's home.
 
 ## Security
 
