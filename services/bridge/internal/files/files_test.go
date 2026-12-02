@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -16,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/agentbots"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/inbound"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/presence"
@@ -1059,13 +1059,13 @@ func TestTheGetRefusals(t *testing.T) {
 		!strings.Contains(err.Error(), "not read yet") {
 		t.Fatalf("unread records: %v", err)
 	}
-	// the agent's bot is not in the channel: its own words, nothing joined
+	// the agent's bot cannot be had: the bridge's own words, nothing read
 	r4 := newRig(t, Piece)
 	r4.mm.file(t, fileID, "chart.png", "png", "image/png", int64(len(whole)), false, whole)
-	r4.bots.err = &agentbots.NotInChannel{Channel: channel}
+	r4.bots.err = errors.New("join home for a read: denied")
 	if _, err := r4.ask(t, get(fileID, channel)); err == nil ||
-		err.Error() != "the agent's bot is not in home" {
-		t.Fatalf("a bot outside the channel: %v", err)
+		err.Error() != "the agent's bot: join home for a read: denied" {
+		t.Fatalf("a bot that could not be joined: %v", err)
 	}
 	// a file attached to no post: its channel cannot be checked
 	r5 := newRig(t, Piece)

@@ -73,6 +73,21 @@ before 0.5.0 are described in the git history.
   `hosted/<session>/`), and its comment now says that, claiming no host process for a
   0.106.0 session. No behaviour changes.
 
+- **The bridge joins an agent's bot to a channel on a read (#434).** A session without a
+  Mattermost bot now reads a guest channel's or the lobby's people from its first read there,
+  instead of only after its first post in that channel: the bridge joins the agent's bot where
+  the read's own gates already say the channel is the agent's (the announced membership and
+  piece 5 for the history read, piece 8 for the file paths), and one INFO line names the channel
+  and whether it is private. The join is made once per agent and channel, the team first, and the
+  fact is kept in the bridge's bucket, so a person who removes the bot is respected: the read —
+  and, after a restart, a post — then refuses with `removed from ~<channel> by a person; ask them
+  to add the bot again`. A record that cannot be read refuses rather than counting as never
+  joined; the mark is written before the join and dropped again when it fails, and it stays with a
+  bot the sweep disabled, so a removal stands until a person adds the bot again. A failed join is throttled 30 s per
+  agent and channel, sets no posting backoff, and the join never widens what an agent may post.
+  A bot that was a member without a record of the bridge's own join is joined once more after a
+  removal.
+
 ### Fixed
 
 - **Without a bot, `coordinator("roster")` and `coordinator("tasks")` answer again** (#479).
