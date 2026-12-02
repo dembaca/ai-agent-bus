@@ -228,9 +228,11 @@ func (b *Bots) warnAdminPerson() {
 }
 
 // NotInChannel is a read's refusal: the agent's bot is not a member of the
-// channel named and the read may not join it (#434: a read joins the bot where
-// its own gates said the channel is the agent's; a bot the bridge never joined
-// is still refused here). Kept for the callers that answer with the code.
+// channel named and the read may not join it. No path of this release answers
+// with it - a read joins where its own gates said the channel is the agent's
+// (#434), and a bot a person removed is refused with its own text, uncoded, so
+// the session raises rather than falls back - but the type keeps the code a
+// caller must match (RT-6.42 step 11) for an answer that still names it.
 type NotInChannel struct{ Channel string }
 
 func (e *NotInChannel) Error() string { return "the agent's bot is not in " + e.Channel }
