@@ -1,18 +1,22 @@
-# The local stack for the smoke test (#439): Mattermost with PostgreSQL, NATS with
-# JetStream and the login service's auth callout, Keycloak with the test realm, and
-# the bus's own services — so an agent can run the smoke test's rows itself instead
-# of waiting for a lab deploy.
+# The local development stack for the smoke test (#439), not a deployment:
+# Mattermost with PostgreSQL, NATS with JetStream and the login service's auth
+# callout, Keycloak with the test realm, and the bus's own services, so an agent can
+# run the smoke test's rows itself instead of waiting for a lab deploy. Every port is
+# published on 127.0.0.1 only.
 #
-# Nothing in this directory holds a secret: `./seed.sh` writes `secrets/` (0600),
-# `nats/nats.conf` rendered from services/auth/nats-server.example.conf, and `.env`
-# with the generated passwords, and .gitignore keeps all three out of the tree.
+# Nothing in this directory holds a secret: `./seed.sh` writes `secrets/` (0600, the
+# Keycloak realm with this stack's own test passwords too), `nats/nats.conf` rendered
+# from services/auth/nats-server.example.conf, and `.env` with the generated
+# passwords, and .gitignore keeps all three out of the tree. `./seed.sh --down`
+# removes them with the containers and volumes.
 #
 #   ./seed.sh && docker compose up -d --build
 #
 # Every pulled image is pinned by tag and digest (the first run's versions);
-# the bus's own three are built from this checkout.
+# the bus's own three are built from this checkout. No registrar: sessions with a
+# Mattermost bot are not part of this stack (README, row 6).
 
-name: ai-agent-bus-dev
+name: agent-bus-dev
 
 services:
   # --- Mattermost -----------------------------------------------------------
@@ -52,7 +56,7 @@ services:
       MM_TEAMSETTINGS_ENABLEOPENSERVER: "true"
       MM_FILESETTINGS_DIRECTORY: /mattermost/data
     ports:
-      - "8065:8065"
+      - "127.0.0.1:8065:8065"
     volumes:
       - mm-data:/mattermost/data
     healthcheck:
@@ -71,7 +75,7 @@ services:
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:?run ./seed.sh first}
-      # One issuer for every caller (README, open item 7): tokens always say
+      # One issuer for every caller (README): tokens always say
       # http://127.0.0.1:8081/realms/bus, the address the hosts' device login uses,
       # while services in the network fetch keys over keycloak:8080.
       KC_HOSTNAME: "http://127.0.0.1:8081"
@@ -79,10 +83,11 @@ services:
       KC_HTTP_ENABLED: "true"
     volumes:
       # alice and mallory, the bus's clients (agent-bus, agent-bus-short) and the
-      # approvers group — the realm the login service's tests use.
-      - ../../mcp/tests/keycloak/realm.json:/opt/keycloak/data/import/realm.json:ro
+      # approvers group: the realm the login service's tests use, with this stack's
+      # own generated passwords (seed.sh renders it into secrets/).
+      - ./secrets/realm.json:/opt/keycloak/data/import/realm.json:ro
     ports:
-      - "8081:8080"
+      - "127.0.0.1:8081:8080"
 
   # --- NATS, with the auth callout and JetStream ----------------------------
   nats:
@@ -96,8 +101,8 @@ services:
       - ./secrets:/run/secrets:ro
       - nats-js:/data
     ports:
-      - "4222:4222"
-      - "8222:8222"
+      - "127.0.0.1:4222:4222"
+      - "127.0.0.1:8222:8222"
 
   # --- The bus's own services ----------------------------------------------
   # The network namespace the login service and the console share: they accept
@@ -112,9 +117,9 @@ services:
       - ./loopback.Caddyfile:/etc/caddy/Caddyfile:ro
     ports:
       # 8080 on the host is often taken (a local nginx, another dev server).
-      - "${DEV_AUTHD_PORT:-8090}:8080"   # authd
-      - "8443:8443"                         # authd's admin API (authd dir)
-      - "8747:8747"                         # console
+      - "127.0.0.1:${DEV_AUTHD_PORT:-8090}:8080"   # authd
+      - "127.0.0.1:8443:8443"                         # authd's admin API (authd dir)
+      - "127.0.0.1:8747:8747"                         # console
 
   authd:
     build:
@@ -190,19 +195,21 @@ services:
       CB_BRIDGE_MM_TOKEN_FILE: /run/secrets/bridge-mm.token
       CB_BRIDGE_MM_ADMIN_TOKEN_FILE: /run/secrets/mm-admin.token
       CB_BRIDGE_MM_BOT_PREFIX: agent-
-      CB_BRIDGE_HOMES: ai-agent-bus-dev
+      # Every channel people post in, so their posts in the guest channel and the
+      # lobby reach the agents too (seed.sh grants the bridge each one's subjects).
+      CB_BRIDGE_HOMES: web-app,core-infra,agents
       CB_BRIDGE_LISTEN_ADDR: ":8095"
       # The slash commands (/agent-*) need Mattermost's command tokens
       # (CB_BRIDGE_*_COMMAND_TOKEN_FILE); no smoke row uses them, so their
-      # listener is off until one does (README, open list):
+      # listener is off until one does (README, "Open"):
       # CB_BRIDGE_COMMANDS_LISTEN_ADDR: ":8096"
       # CB_BRIDGE_COMMANDS_ALLOW_HTTP: "true"
       CB_BRIDGE_SIGNING_KEY_FILE: /run/secrets/bridge-signing.key
     volumes:
       - ./secrets:/run/secrets:ro
     ports:
-      - "8095:8095"
-      - "8096:8096"
+      - "127.0.0.1:8095:8095"
+      - "127.0.0.1:8096:8096"
 
   console:
     build:
@@ -229,28 +236,9 @@ services:
       CB_CONSOLE_CLIENT_ID: agent-bus-console
       CB_CONSOLE_OPERATOR_GROUP: ops
       # The unattended metrics page (CB_CONSOLE_METRICS_*) needs a scrape token
-      # beside the nkey seed: off until a row needs it (README, open item 9).
+      # beside the nkey seed: off until a row needs it (README).
     volumes:
       - ./secrets:/run/secrets:ro
-
-  # TODO(first run): the registrar has no published image in this repository.
-  # Either point this at the image the lab uses, or add a checkout and build it:
-  registrar:
-    image: ghcr.io/dembaca/mattermost-agent-registrar:latest
-    restart: unless-stopped
-    depends_on:
-      mattermost:
-        condition: service_started
-    environment:
-      MM_URL: "http://mattermost:8065"
-      MM_ADMIN_TOKEN_FILE: /run/secrets/mm-admin.token
-      MM_TEAM: agents
-      MM_REG_SECRET: ${MM_REG_SECRET:-}
-    volumes:
-      - ./secrets:/run/secrets:ro
-    ports:
-      - "8066:8066"
-    profiles: ["registrar"]  # not needed by the bot-less rows
 
 volumes:
   mm-db:

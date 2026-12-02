@@ -38,7 +38,7 @@ SECRETS = HERE / "secrets"
 RUN = SECRETS / "run"
 SERVER = REPO / "mcp" / ".venv" / "bin" / "mattermost-ai-agent-bus-mcp"
 
-HOME_CH = "ai-agent-bus-dev"
+HOME_CH = "web-app"
 MM = "http://localhost:8065"
 ISSUER = "http://127.0.0.1:8081/realms/bus"
 LINK = re.compile(r"open (http\S+) and log in as yourself")
@@ -139,13 +139,13 @@ def agent_env(home: Path, **extra: str) -> dict[str, str]:
         "CB_MM_CHAT_URL": MM,
         "CB_MM_TEAM": "agents",
         "CB_MM_CHANNEL": "agents",
-        "CB_MM_PROJECT_CHANNEL": f"{HOME_CH},bgl-infra",
+        "CB_MM_PROJECT_CHANNEL": f"{HOME_CH},core-infra",
         "CB_MM_BRIDGE_BOT": "agent-bus-bridge",
         "CB_NATS_URL": "tls://localhost:4222",
         "CB_NATS_CA_FILE": str(SECRETS / "ca.pem"),
         # Every channel the session is in, the lobby and the stats channel
         # included: only then may it run without a Mattermost bot (piece 14a).
-        "CB_NATS_HOMES": f"{HOME_CH},bgl-infra,agents,agents-stats",
+        "CB_NATS_HOMES": f"{HOME_CH},core-infra,agents,agents-stats",
         "CB_LOGIN_ISSUER": ISSUER,
         "CB_LOGIN_CLIENT_ID": "agent-bus",
         "CB_TRUSTED_HUMANS": "alice",
@@ -428,12 +428,157 @@ async def row5() -> None:
 
 async def row6() -> None:
     say("\n== 6. a session with a bot (the registrar)")
-    skip("6", "no registrar image: the repository publishes none (README, open item 1); "
-              "the profile `registrar` waits for the lab's image name")
+    skip("6", "cannot run locally: the stack has no registrar (the repository publishes no image of it), "
+              "and plan B's sessions run without a Mattermost bot (README)")
+
+
+def _posts(val: Any) -> list[dict]:
+    if isinstance(val, dict):
+        val = val.get("posts") or val.get("result") or []
+    return [p for p in val if isinstance(p, dict)] if isinstance(val, list) else []
+
+
+async def _find(a: Agent, ch: str, token: str, timeout: float = 30) -> dict | None:
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        got = _posts(await a.call("list_recent", channel_id=f"~{ch}", per_page=60))
+        hit = next((p for p in got if token in str(p.get("message", ""))), None)
+        if hit:
+            return hit
+        await asyncio.sleep(1.5)
+    return None
+
+
+def _alice_react(post_id: str, emoji: str) -> None:
+    tok = alice_token()
+    uid = mm("GET", "/users/me", token=tok)["id"]
+    mm("POST", "/reactions", {"user_id": uid, "post_id": post_id, "emoji_name": emoji}, token=tok)
+
+
+async def row7() -> None:
+    row = "7"
+    say("\n== 7. (lab row 6, 2a) a session without a bot reads a guest channel and the lobby as its home")
+    a = await logged_in("smoke-a", row)
+    b = await logged_in("smoke-b", row) if a else None
+    try:
+        if a is None or b is None:
+            return
+        ia, ib = await a.on_bus(), await b.on_bus()
+        if not check(row, ia.get("on_bus") and ib.get("on_bus"), "both agents on the bus", (ia, ib)):
+            return
+        check(row, ia.get("bot") in (None, ""), "agent a has no bot", ia.get("bot"))
+        tok = alice_token()
+        for ch in (HOME_CH, "core-infra", "agents"):
+            n = int(time.time())
+            t_root, t_reply, t_agent = f"smoke-7p-{ch}-{n}", f"smoke-7r-{ch}-{n}", f"smoke-7a-{ch}-{n}"
+            root = mm("POST", "/posts", {"channel_id": channel_id(ch), "message": f"row 7 person {t_root}"}, token=tok)
+            mm("POST", "/posts", {"channel_id": channel_id(ch), "root_id": root["id"],
+                                  "message": f"row 7 reply {t_reply}"}, token=tok)
+            _alice_react(root["id"], "eyes")
+            sent = await b.call("post_message", channel_id=f"~{ch}", message=f"row 7 agent {t_agent}")
+            check(row, isinstance(sent, dict) and "_error" not in sent, f"~{ch}: agent b posts there", sent)
+            p = await _find(a, ch, t_root)
+            check(row, p is not None, f"~{ch}: list_recent shows alice's post")
+            check(row, await _find(a, ch, t_agent) is not None, f"~{ch}: list_recent shows agent b's post")
+            if p is None:
+                continue
+            reacted = p
+            for _ in range(15):
+                if reacted and reacted.get("reactions"):
+                    break
+                await asyncio.sleep(1.5)
+                reacted = await _find(a, ch, t_root, timeout=5)
+            check(row, bool(reacted and reacted.get("reactions")), f"~{ch}: alice's reaction is on her post", reacted)
+            thread = _posts(await a.call("get_thread", post_id=p["id"]))
+            check(row, any(t_reply in str(x.get("message", "")) for x in thread),
+                  f"~{ch}: get_thread of alice's post holds her reply", [x.get("message") for x in thread][:4])
+    finally:
+        for x in (b, a):
+            if x is not None:
+                await x.__aexit__()
+
+
+async def row8() -> None:
+    row = "8"
+    say("\n== 8. (lab row 6, 2b) a reply to a post whose root the session does not hold stays in that thread")
+    tok = alice_token()
+    roots: dict[str, dict] = {}
+    for ch in (HOME_CH, "core-infra"):
+        # Posted before the agent starts: its server never saw this root.
+        roots[ch] = mm("POST", "/posts", {"channel_id": channel_id(ch),
+                                          "message": f"row 8 earlier root smoke-8p-{ch}-{int(time.time())}"},
+                       token=tok)
+    await asyncio.sleep(3)
+    a = await logged_in("smoke-a", row)
+    if a is None:
+        return
+    try:
+        if not check(row, (await a.on_bus()).get("on_bus") is True, "on the bus"):
+            return
+        for ch, root in roots.items():
+            since = int(time.time() * 1000) - 1000
+            token = f"smoke-8r-{ch}-{int(time.time())}"
+            sent = await a.call("reply_in_thread", root_id=root["id"], message=f"row 8 reply {token}")
+            say(f"   (reply_in_thread: {str(sent)[:300]})")
+            refused = not isinstance(sent, dict) or "_error" in sent
+            copy = None
+            for _ in range(10 if refused else 30):
+                copy = next((x for x in mm_posts(ch, since) if token in x.get("message", "")), None)
+                if copy:
+                    break
+                await asyncio.sleep(1)
+            if refused:
+                # #470: a root the session never saw and no read can place is refused, naming
+                # channel_id (the local stack's history read fails: no account records)
+                check(row, "channel_id" in str(sent), f"~{ch}: an unplaced root is refused naming channel_id", sent)
+                stray = next((x for x in mm_posts(HOME_CH, since) if token in x.get("message", "")), None)
+                check(row, copy is None and stray is None, f"~{ch}: and nothing is posted anywhere", stray)
+                continue
+            check(row, copy is not None and copy.get("root_id") == root["id"],
+                  f"~{ch}: its Mattermost copy is in alice's thread", copy and {k: copy.get(k) for k in ("root_id", "channel_id")})
+            # The same with the id the session itself lists for that root.
+            seen = await _find(a, ch, root["message"].split()[-1], timeout=15)
+            if seen is None or seen.get("id") == root["id"]:
+                continue
+            since = int(time.time() * 1000) - 1000
+            token = f"smoke-8s-{ch}-{int(time.time())}"
+            await a.call("reply_in_thread", root_id=seen["id"], message=f"row 8 reply by listed id {token}")
+            copy = None
+            for _ in range(30):
+                copy = next((x for x in mm_posts(ch, since) if token in x.get("message", "")), None)
+                if copy:
+                    break
+                await asyncio.sleep(1)
+            check(row, copy is not None and copy.get("root_id") == root["id"],
+                  f"~{ch}: with the listed id {seen['id']} too", copy and copy.get("root_id"))
+        # A post the session saw (a mention delivered in the guest channel and the lobby): the
+        # reply without channel_id goes into that post's thread, not into the home (#470).
+        me = await a.call("get_me")
+        name = me.get("username") or me.get("name") if isinstance(me, dict) else ""
+        for ch in ("core-infra", "agents"):
+            tok_m = f"smoke-8m-{ch}-{int(time.time())}"
+            root = mm("POST", "/posts", {"channel_id": channel_id(ch), "message": f"@{name} row 8 {tok_m}"}, token=tok)
+            ev = await events_until(a, mentions(tok_m))
+            if not check(row, ev is not None, f"~{ch}: alice's mention reaches the agent"):
+                continue
+            since = int(time.time() * 1000) - 1000
+            token = f"smoke-8t-{ch}-{int(time.time())}"
+            sent = await a.call("reply_in_thread", root_id=(ev.get("post") or {}).get("id"), message=f"row 8 seen {token}")
+            say(f"   (reply_in_thread: {str(sent)[:200]})")
+            copy = None
+            for _ in range(30):
+                copy = next((x for x in mm_posts(ch, since) if token in x.get("message", "")), None)
+                if copy:
+                    break
+                await asyncio.sleep(1)
+            check(row, copy is not None and copy.get("root_id") == root["id"],
+                  f"~{ch}: a reply to the seen post is in alice's thread there", copy and copy.get("root_id"))
+    finally:
+        await a.__aexit__()
 
 
 ROWS: dict[str, Callable[[], Awaitable[None]]] = {
-    "1": row1, "2": row2, "3": row3, "4": row4, "5": row5, "6": row6}
+    "1": row1, "2": row2, "3": row3, "4": row4, "5": row5, "6": row6, "7": row7, "8": row8}
 
 
 async def main(which: list[str]) -> int:

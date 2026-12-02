@@ -165,6 +165,14 @@ before 0.5.0 are described in the git history.
   while nothing listened and hands them to the next `wait_for_events` (RT-6.36
   step 4, #450).
 
+### Development
+
+- **A local development stack, `dev/compose/` (#439).** Mattermost, NATS, Keycloak, the login
+  service, the bridge and the console in one Docker Compose stack, with `seed.sh` (generated
+  secrets and test passwords, `--down` to throw it away) and `smoke.sh` (the smoke test's rows
+  against real MCP servers). Development only: every port on `127.0.0.1`, made-up names, and
+  nothing on a host reads the directory.
+
 ## 0.107.0
 
 Needs: login service sets CB_AUTH_LOBBY to the sessions lobby.

@@ -4,7 +4,7 @@
 #
 #   ./dir.sh ls
 #   ./dir.sh import
-#   ./dir.sh planb ai-agent-bus-dev 1,2,3,4,5,6,7,8,9,10,11,12,13
+#   ./dir.sh planb web-app 1,2,3,4,5,6,7,8,9,10,11,12,13
 #
 # It builds authd from this checkout into secrets/.bin once (needs Go), and
 # rebuilds with DIR_REBUILD=1. alice is in the admin group (approvers, see
