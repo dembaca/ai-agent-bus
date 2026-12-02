@@ -337,6 +337,41 @@ def test_the_walk_stops_at_the_repository(mm, ws, run):
     assert not [w for w in mm.writes if w[1] == "/api/v4/posts"]
 
 
+@pytest.mark.parametrize("var", ["OPENCODE_SESSION_ID", "PI_SESSION_ID"])
+def test_a_shell_of_another_session_refuses_the_workspaces_server(mm, ws, run, var):
+    """RT-6.17 step 2, #469: a server that serves an OpenCode or pi session names it in its
+    endpoint file (CB_TIE). A shell in the same checkout uses it only with that session's own
+    id; another session's shell, or one without an id, exits 3 with the reason and posts
+    nothing: it never speaks as another agent."""
+    state, one = ws / "state", ws / "one"
+    with server(mm, state, one, **{var: "ses_A"}) as a:
+        assert found(state, one / "src", **{var: "ses_A"}) == a.endpoint
+        assert found(state, one / "src", **{var: "ses_B"}) == ""
+        assert found(state, one / "src") == ""
+        r = run(POST, "hello", bus=None, cwd=str(one))
+        assert r.code == 3, r.stderr
+        harness = "opencode" if var == "OPENCODE_SESSION_ID" else "pi"
+        assert f"this workspace's MCP server belongs to another session ({harness})" in r.stderr
+        r = run(POLL, bus=None, cwd=str(one), **{var: "ses_B"})
+        assert r.code == 3 and "belongs to another session" in r.stderr
+    assert not [w for w in mm.writes if w[1] == "/api/v4/posts"]
+
+
+def test_a_workspace_server_or_an_older_one_serves_every_shell_there(mm, ws):
+    """RT-6.17 step 2, #469: a server that serves the workspace (no session id: Cursor, a
+    hand-run server) and one from before CB_TIE are found as before, with or without an id
+    in the shell: the shell cannot tell sessions apart there (the documented limit)."""
+    state, one = ws / "state", ws / "one"
+    with server(mm, state, one) as a:
+        assert session_file.parse(a._file)["CB_TIE"].startswith("workspace:")
+        assert found(state, one, OPENCODE_SESSION_ID="ses_B") == a.endpoint
+        assert found(state, one) == a.endpoint
+    with server(mm, state, one, OPENCODE_SESSION_ID="ses_A") as b:
+        lines = [x for x in b._file.read_text().splitlines() if not x.startswith("CB_TIE=")]
+        b._file.write_text("\n".join(lines) + "\n")
+        assert found(state, one) == b.endpoint
+
+
 def test_a_symlinked_workspace(mm, ws):
     """RT-6.17 step 2: server and shell key on the real path, whichever name
     of the workspace each one is given."""

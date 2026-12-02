@@ -385,7 +385,11 @@ class HookAPI:
                       # The NATS name the kept state is keyed by (plan B piece 2b): the sweep
                       # keeps that name's files while CB_BUS_PID lives (RT-6.1 step 7).
                       **({"CB_STATE_KEY": key} if (key := session_file.nats_state_key()) else {}),
-                      **({"CB_BUS_CLIENT": self.client} if self.client else {})}
+                      **({"CB_BUS_CLIENT": self.client} if self.client else {}),
+                      # The harness session this server serves, hashed as the latch's marker
+                      # (#469): a shell of another session in the same workspace finds this
+                      # file and must refuse it (mm_bus_file, RT-6.17 step 2).
+                      "CB_TIE": session_file.tie()}
             fh.write("".join(f"{k}={v}\n" for name, value in values.items()
                              for k, v in config.both(name, value).items()))
         # `_file` names the path before the file can exist: the exit work

@@ -404,12 +404,14 @@ export function bindings(): Map<string, Bound> {
 
 // What a top-level session that does not carry the bus is told (RT-6.20 step 1).
 export const NO_BUS = "No bus in this session: this OpenCode server already carries the bus for another session " +
-  "(one agent, one bot). Start `opencode` on its own for this session, in its own corral session (adapters/opencode.md)."
-// What the bound session is told when the host serves another OpenCode
-// session (RT-6.18 step 6): a restart with a new session, a second process.
-export const HOST_REFUSED = "No bus in this session: this corral session's bus already serves another OpenCode " +
-  "session (one agent, one bot). Continue that session (`opencode --continue` or `--session <id>`) or start a new " +
-  "corral session (adapters/opencode.md)."
+  "(one agent, one bot), and the shell scripts in bin/ refuse its MCP server too. Start `opencode` on its own for " +
+  "this session, in its own checkout or worktree (under corral: its own corral session; adapters/opencode.md)."
+// What the bound session is told when the bus server it reaches serves
+// another OpenCode session (RT-6.18 step 6, #469): a restart with a new
+// session, a second process in the same workspace or corral session.
+export const HOST_REFUSED = "No bus in this session: the bus server it reaches already serves another OpenCode " +
+  "session (one agent, one bot). Continue that session (`opencode --continue` or `--session <id>`) or start this " +
+  "one in its own checkout or worktree (under corral: a new corral session; adapters/opencode.md)."
 // The tool a refused bus tool call is pointed at (RT-6.20 step 1): it fails
 // with the reason, so the call never reaches the bus server.
 export const REFUSAL_TOOL = "ai_agent_bus_not_in_this_session"
@@ -566,10 +568,11 @@ export async function setup(ctx: Plugin.Context) {
   const realDir = real(directory) || directory
   const env = process.env as Env
   // One bus session per process under relay variables (RT-6.20 step 1,
-  // #119): not the server's command line, which may be spelt in any way,
-  // decides, but which session prompted first.
+  // #119), else one per location (#469): not the server's command line, which
+  // may be spelt in any way, decides, but which session prompted first.
   const relay = relayVars(env)
-  const bound = (): Bound | undefined => (relay ? bindings().get("process") : undefined)
+  const bindKey = relay ? "process" : `location:${realDir}`
+  const bound = (): Bound | undefined => bindings().get(bindKey)
   const storeKey = `${SERVER}/${sha16(realDir)}`
   let unkeyed = false // a hand-configured server without CB_WORKSPACE
   let warned = false
@@ -664,10 +667,9 @@ export async function setup(ctx: Plugin.Context) {
     }
   }
 
-  // The session this instance serves: under relay variables the bound one, if
-  // it is of this location and the host serves it; else any top-level one.
+  // The session this instance serves: the bound one, if it is of this
+  // location and its server serves it (RT-6.20 step 1, #469).
   const carries = (id: string): boolean => {
-    if (!relay) return Boolean(id)
     const b = bound()
     return Boolean(id) && b?.id === id && b.dir === realDir && !b.refused
   }
@@ -676,7 +678,7 @@ export async function setup(ctx: Plugin.Context) {
   // servers, awaited (at most RELOAD_MS) before the prompt's turn runs.
   const bind = async (id: string) => {
     if (bound()) return
-    bindings().set("process", { id, dir: realDir })
+    bindings().set(bindKey, { id, dir: realDir })
     const reload = (ctx.mcp as any).reload
     if (typeof reload !== "function") return
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -1064,7 +1066,12 @@ export async function setup(ctx: Plugin.Context) {
         if (id) {
           tops.set(id, !d.parentID && ours(d.location))
           parents.set(id, String(d.parentID || ""))
-          if (!d.parentID && ours(d.location)) void loginLine(id) // a waiting grant (#198)
+          if (!d.parentID && ours(d.location)) {
+            // Without relay variables the location's first top-level session binds
+            // its bus when it is created, so its start sees the login line (#469).
+            if (!relay && !bound()) await bind(id)
+            void loginLine(id) // a waiting grant (#198)
+          }
         }
         break
       case "session.deleted":
@@ -1114,7 +1121,10 @@ export async function setup(ctx: Plugin.Context) {
     for (const [n, cfg] of editor.list()) if (n === SERVER || runsBus(cfg)) busNames.add(n)
     if (refused) return
     if (!relay) {
-      unkeyed = addMcp(editor, options, root, directory, env)
+      // Every location runs its server from the start; once a session is bound
+      // the server gets its id (a reload restarts it), so the endpoint file names
+      // that session and no other session's shell uses it (#469, RT-6.17 step 2).
+      unkeyed = addMcp(editor, options, root, directory, env, bound()?.id || "")
       return
     }
     // Under relay variables only the location of the bound session runs the
@@ -1124,7 +1134,7 @@ export async function setup(ctx: Plugin.Context) {
     if (b && b.dir === realDir) unkeyed = addMcp(editor, options, root, directory, env, b.id)
     else dropMcp(editor)
   }))
-  if (relay) {
+  {
     // A second top-level session of the bound one's location shares the
     // location's MCP server, which speaks as the bound session's bot: its bus
     // tool calls are pointed at a tool that fails with the reason (RT-6.20
@@ -1164,9 +1174,9 @@ export async function setup(ctx: Plugin.Context) {
     // The plugin's own input (marked, or the text it just sent) is not the human's.
     if (ev?.metadata?.[MARK] || ev?.prompt?.metadata?.[MARK] || (t?.sent && ev?.prompt?.text === t.sent)) return
     const id = String(ev?.sessionID || "")
-    // Under relay variables the first top-level session that prompts binds
-    // the bus, before its turn runs (RT-6.20 step 1).
-    if (relay && !bound() && (await topLevel(id))) await bind(id)
+    // The first top-level session that prompts binds the bus, before its turn
+    // runs (RT-6.20 step 1; without relay variables per location, #469).
+    if (!bound() && (await topLevel(id))) await bind(id)
     void humanTurn(id, String(ev?.prompt?.text ?? ""))
   }))
 

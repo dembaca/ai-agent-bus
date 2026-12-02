@@ -427,7 +427,7 @@ test("RT-6.20, RT-6.2 step 2: a bus post without an answer in its thread: one ro
   // The server cannot mark the post: no block, so it never blocks in a loop; the post stays due.
   answers["/v1/turn-end"] = answer
   await fx.ended()
-  assert.deepEqual(rest()[1], { method: "POST", path: "/v1/reminded", body: { post_ids: ["p1"] } })
+  assert.deepEqual(rest()[1], { method: "POST", path: "/v1/reminded", body: { post_ids: ["p1"] }, session: "s1" })
   assert.equal(fx.sent.length, 0)
   await fx.prompt()
   calls = []
@@ -443,7 +443,8 @@ test("RT-6.20, RT-6.2 step 2: a bus post without an answer in its thread: one ro
   await fx.ended()
   // The sign-off was not asked yet: the server may still ask for it.
   assert.match(rest()[0].path, /drains=0&signoff_asked=0&by_bus=0&push=1&unanswered=1$/)
-  // Another session's prompt while the check was out (`last` moved on): nothing is marked.
+  // Another top-level session's prompt while the check was out: it carries no bus (one
+  // session per location, #469), so `last` stays and the bound session's post is marked.
   await fx.prompt()
   calls = []
   answers["/v1/turn-end"] = HOLD
@@ -454,7 +455,8 @@ test("RT-6.20, RT-6.2 step 2: a bus post without an answer in its thread: one ro
   held = held.filter((x) => x !== h)
   h.res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(answer))
   await ending
-  assert.deepEqual(calls.filter((c) => c.path === "/v1/reminded"), [])
+  assert.deepEqual(calls.filter((c) => c.path === "/v1/reminded").map((c) => c.body), [{ post_ids: ["p1"] }])
+  assert.equal(fx.sent.at(-1).sessionID, "s1")
   await fx.cleanup()
 })
 
@@ -588,27 +590,28 @@ test("RT-6.20: a counter the woken turn cannot clear wakes again only after 1, 2
   await fx.cleanup()
 })
 
-test("RT-6.20: nothing is asked while another session works, without gates or after an interrupt", async () => {
+test("RT-6.20: nothing is asked without gates or after an interrupt; a second session is no turn (#469)", async () => {
   const fx = await start()
   await fx.prompt("s1")
-  await fx.prompt("s2")
-  await fx.ended("s1")
-  await settle(150)
-  assert.equal(wakes().length, 0) // s2 is at work: its human is there
   answers["/v1/turn-end"] = { action: "idle" } // no gates (not a project channel, BYE, MM_LISTEN_SEC=0)
   calls = []
-  await fx.ended("s2")
+  await fx.ended("s1")
   assert.deepEqual(rest().slice(-1).map((c) => c.body), [{ state: "idle", label: "ws" }])
   await settle(150)
-  assert.equal(wakes().length, 0) // s2 ended its turn last, without gates: idle, nothing to wake
+  assert.equal(wakes().length, 0) // ended without gates: idle, nothing to wake
+  // A second top-level session carries no bus (#469): its prompt is no turn of the bus.
+  calls = []
+  await fx.prompt("s2")
+  assert.deepEqual(rest(), [])
+  assert.deepEqual(fx.sent.map((m) => [m.sessionID, m.text]), [["s2", NO_BUS]])
   // A prompt makes its session the current one.
   answers["/v1/turn-end"] = idleIn(10)
   await fx.prompt("s1")
   await fx.ended("s1")
   await until(() => held.length === 1, "s1 is listening")
   answerWake({ wake: true, reason: "addressed", count: 1, text: "Mattermost: 1 new post(s) …" })
-  await until(() => fx.sent.length === 1, "s1 woken")
-  assert.equal(fx.sent[0].sessionID, "s1")
+  await until(() => fx.sent.length === 2, "s1 woken")
+  assert.equal(fx.sent[1].sessionID, "s1")
   // The window's length is not used: past it the session is still asked for.
   await fx.ran("s1")
   answers["/v1/turn-end"] = { action: "idle", listen_since: nowSec() - 100, listen_until: nowSec() + 7 }
@@ -624,7 +627,7 @@ test("RT-6.20: nothing is asked while another session works, without gates or af
   await settle(150)
   assert.deepEqual(paths(), ["POST /v1/presence"])
   assert.deepEqual(rest()[0].body, { state: "idle", label: "ws" })
-  assert.equal(fx.sent.length, 1)
+  assert.equal(fx.sent.length, 2)
   // Superseded: a newer execution takes over, the turn goes on.
   await fx.prompt("s1")
   calls = []
@@ -872,15 +875,31 @@ test("RT-6.18 step 11, RT-6.20 step 1: before a session prompts the plugin tells
   })
 })
 
-test("RT-6.20: without relay variables every top-level session of the location keeps its server, no header", async () => {
-  const fx = await start()
-  await fx.prompt("s1")
-  await fx.prompt("s2")
-  assert.equal(fx.sent.length, 0)
-  assert.equal(rest().filter((c) => c.body?.state === "working").length, 2)
-  assert.ok(calls.every((c) => c.session === undefined))
-  assert.equal(fx.hooks["tool:execute.before"], undefined)
-  await fx.cleanup()
+test("RT-6.20 step 1, #469: without relay variables one top-level session per location carries the bus", async () => {
+  const warn = mock.method(console, "warn", () => {})
+  try {
+    const fx = await start()
+    // The server is there from the start, before any session is bound.
+    assert.equal(fx.mcpServers.has(SERVER), true)
+    await fx.prompt("s1")
+    await fx.prompt("s2")
+    // One bus session: s1's turn; s2 is told once, and its hooks call nothing.
+    assert.equal(rest().filter((c) => c.body?.state === "working").length, 1)
+    assert.deepEqual(fx.sent.map((m) => [m.sessionID, m.text]), [["s2", NO_BUS]])
+    // Every hook call names the bound session, which the server checks (RT-6.18 step 6).
+    assert.ok(rest().every((c) => c.session === "s1"))
+    // s2's bus tool calls go to the refusal tool; s1's stay.
+    const hook = fx.hooks["tool:execute.before"]
+    const refused = { tool: `${SERVER}_post_message`, sessionID: "s2", input: { message: "x" } }
+    await hook(refused)
+    assert.equal(refused.tool, REFUSAL_TOOL)
+    const ok = { tool: `${SERVER}_post_message`, sessionID: "s1", input: { message: "x" } }
+    await hook(ok)
+    assert.notEqual(ok.tool, REFUSAL_TOOL)
+    await fx.cleanup()
+  } finally {
+    warn.mock.restore()
+  }
 })
 
 test("RT-6.20 step 3: a changed bot for the same session is said in it, old → new (#119)", async () => {
@@ -1003,6 +1022,8 @@ test("RT-6.20: the turn state survives OpenCode unloading the location", async (
 test("RT-6.20: state kept by a plugin from before ADR-009 (a window going on) keeps listening", async () => {
   const store = new Map<string, any>()
   store.set(`${SERVER}/${sha16(ws)}`, { last: "s1", turns: { s1: { idleAt: Date.now() - 1000, listenUntil: nowSec() + 600 } } })
+  // Loaded again in the same process: s1's binding outlives the unload (RT-6.20 step 1, #469).
+  bindings().set(`location:${realpathSync(ws)}`, { id: "s1", dir: realpathSync(ws) })
   const fx = await start({}, {}, store)
   await until(() => held.length === 1, "asked again")
   await fx.cleanup()
