@@ -15,6 +15,17 @@ Needs: bridge user publish right on the goals subject.
 
 ### Added
 
+- **The login service makes a person's goals consumer: the Progress page has goals to show (#326, RT-6.43
+  step 3, RT-6.46 step 4).** A console login now gets `<name>_<login>_goals` on `GOALS`, from 90 days
+  back (for the trend and the pace), filtered to the person's memberships and the public channels and nothing
+  wider, delivered on `deliver.person.<login>.goals`. The credential reads that subject only when this
+  login made or checked the consumer (the GOALS rights lost, the goal records off or a person with no
+  channel: denied, as for an agent); a channel the person left is gone at the next login; no person
+  publishes on the stream. The channels are the person's memberships and the public channels (the
+  directory's own `public` flag, never an agent's word), the owner's rule on #326; not those of agents
+  that merely trust the person, which the presence consumer still shows. A console of 0.107.0 against this login service simply gets one more consumer it never subscribes
+  to.
+
 - **The bridge warns when its post map nears its limit (#476 follow-up).** The bucket `BUS_BRIDGE` has
   `discard: new`, so once it holds `max_bytes` (256 MiB) it refuses every write and the bridge stops
   mirroring. The bridge reads its size every ten minutes and logs a warning from 80 % of `max_bytes`
@@ -134,8 +145,7 @@ Needs: bridge user publish right on the goals subject.
   `GET /v1/goals` reads the goal records (the bridge's, stream `GOALS`, the record of
   #364) through the login's own goals consumer, decodes them strictly, shows only homes
   this login's presence consumer delivers and computes no percent: without an estimate
-  it says n/a, never 0. The login service makes no goals consumer for a person yet, so
-  until it does the page is empty and says why.
+  it says n/a, never 0.
   A record an agent of another owner wrote is marked "written by an agent of <owner>" on
   its card and counts no step as waiting on the operator: it is data, never a task.
 

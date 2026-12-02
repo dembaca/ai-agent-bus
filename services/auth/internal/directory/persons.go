@@ -41,6 +41,28 @@ func (p Persons) Visible(ctx context.Context, sub string) ([]string, error) {
 	if err := checkKey(sub); err != nil {
 		return nil, err
 	}
+	out, err := p.Readable(ctx, sub)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := p.trust(ctx, sub, p.Store.TrustOpened)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, opened...)
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
+// Readable lists, sorted, the channels whose goal records the identity `sub` may read
+// (RT-6.46 step 4, the owner's rule on #326): the ones it is a member of, and the public
+// ones by the directory's own `public` flag. Not the channels of agents that merely trust
+// the person: a goal record carries a home's whole plan and work, and an agent's word on
+// whom it obeys is no membership. Fails closed like Visible.
+func (p Persons) Readable(ctx context.Context, sub string) ([]string, error) {
+	if err := checkKey(sub); err != nil {
+		return nil, err
+	}
 	all, err := p.Store.ListChannels(ctx)
 	if err != nil {
 		return nil, err
@@ -51,11 +73,6 @@ func (p Persons) Visible(ctx context.Context, sub string) ([]string, error) {
 			out = append(out, c.Name)
 		}
 	}
-	opened, err := p.trust(ctx, sub, p.Store.TrustOpened)
-	if err != nil {
-		return nil, err
-	}
-	out = append(out, opened...)
 	slices.Sort(out)
 	return slices.Compact(out), nil
 }

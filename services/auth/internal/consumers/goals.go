@@ -145,9 +145,9 @@ func (s GoalsStarter) off(err error) {
 		"; the agents' goals consumers need $JS.API.CONSUMER.*." + GoalsStream + " and $JS.API.CONSUMER.*." + GoalsStream + ".>; trying again")
 }
 
-// goalsSoft runs one step on an agent's goals consumer within half the time
-// left, so the login's other consumers keep theirs. Only a consumer of the
-// agent's name that is another agent's fails the login; any other failure (a
+// goalsSoft runs one step on an agent's or a person's goals consumer within half
+// the time left, so the login's other consumers keep theirs. Only a consumer of
+// the name that is another's fails the login; any other failure (a
 // missing right on $JS.API.CONSUMER.*.GOALS, no answer) is logged, at most
 // every notices.OffLogEvery with the number unlogged since, and the agent's
 // next login tries again (RT-6.46).
@@ -158,7 +158,7 @@ func (m *Manager) goalsSoft(ctx context.Context, agent string, step func(context
 		defer cancel()
 	}
 	err := step(ctx)
-	if err == nil || errors.Is(err, errOtherAgent) {
+	if err == nil || errors.Is(err, errOtherAgent) || errors.Is(err, errNotTheirs) {
 		return err
 	}
 	m.goalsFailed(agent, err)
@@ -176,6 +176,6 @@ func (m *Manager) goalsFailed(agent string, err error) {
 	quiet := m.gquiet
 	m.glogged, m.gquiet = now, 0
 	m.gmu.Unlock()
-	m.log.Warn("consumers", "event", "an agent's goals consumer not made or removed; its next login tries again",
-		"agent", agent, "unlogged", quiet, "err", fmt.Sprint(err))
+	m.log.Warn("consumers", "event", "a goals consumer not made or removed; the next login tries again",
+		"who", agent, "unlogged", quiet, "err", fmt.Sprint(err))
 }
