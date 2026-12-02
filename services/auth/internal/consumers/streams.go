@@ -1,5 +1,5 @@
 // Package consumers is the login service's consumer management (ADR-014,
-// point 16): it creates the three streams of the bus with the settings the
+// point 16): it creates the streams of the bus with the settings the
 // permission model was proven with, makes the push consumers an agent reads
 // from, and removes them again at sign-off, when a channel is dropped from
 // the credential and when the emergency brake holds the agent's owner.
@@ -15,18 +15,30 @@ import (
 	"time"
 )
 
-// Names of the three streams.
+// Names of the streams.
 const (
 	BusStream      = "BUS"
 	PresenceStream = "PRESENCE"
 	// StatsStream keeps the agents' STATS lines on <stats>.<agent>, apart
 	// from the chat's BUS stream (RT-6.43): no channel consumer delivers them.
 	StatsStream = "STATS"
+	// GoalsStream keeps the homes' goal records on <goals>.<home>.v1, apart
+	// from the chat's BUS stream (RT-6.46): the bridge writes one for the
+	// home's crown holder, the home's agents and the console read it.
+	GoalsStream = "GOALS"
 )
 
 // DefaultStatsPrefix is the STATS lines' subject prefix when none is set
 // (CB_AUTH_STATS_PREFIX).
 const DefaultStatsPrefix = "stats"
+
+// DefaultGoalsPrefix is the goal records' subject prefix when none is set
+// (CB_AUTH_GOALS_PREFIX).
+const DefaultGoalsPrefix = "goals"
+
+// DefaultReqPrefix is the request subjects' prefix when none is set
+// (CB_AUTH_REQ_PREFIX, as the bridge's CB_BRIDGE_REQ_PREFIX defaults to it).
+const DefaultReqPrefix = "req"
 
 // Limits and defaults of the streams.
 const (
@@ -54,15 +66,33 @@ const (
 	statsAgeCeiling        = 365 * 24 * time.Hour
 	statsPerSubjectCeiling = 500
 
+	// GoalsMaxAge is how long a goal record stays: 90 days of updates, enough
+	// for a goal that runs for weeks to keep its trend (RT-6.46). Change it
+	// here: like the STATS limits, an existing GOALS stream is refused when it
+	// is longer than the ceiling, and a shorter one is left as it is.
+	GoalsMaxAge = 90 * 24 * time.Hour
+	// GoalsMaxMsgsPerSubject is how many updates one home's record keeps: an
+	// hourly check for a goal that runs weeks needs more than the STATS cap.
+	GoalsMaxMsgsPerSubject = 1000
+
+	// goalsAgeCeiling and goalsPerSubjectCeiling are what checkStream allows
+	// an existing GOALS, like the STATS ceilings (RT-6.45).
+	goalsAgeCeiling        = 90 * 24 * time.Hour
+	goalsPerSubjectCeiling = 1000
+
 	DefaultBusMaxBytes      int64 = 1 << 30
 	DefaultPresenceMaxBytes int64 = 16 << 20
 	DefaultStatsMaxBytes    int64 = 1 << 30
+	DefaultGoalsMaxBytes    int64 = 1 << 30
 )
 
 const (
 	busMaxMsgSize      = 65536
 	presenceMaxMsgSize = 4096
 	statsMaxMsgSize    = 8192
+	// goalsMaxMsgSize holds a home's whole snapshot: several goals with their
+	// steps, links and estimate (RT-6.46).
+	goalsMaxMsgSize = 32768
 )
 
 // BusStreamJSON is the creation request of the BUS stream for the subject
@@ -98,6 +128,18 @@ func StatsStreamJSON(prefix string, maxBytes int64) string {
 		int64(StatsMaxAge), StatsMaxMsgsPerSubject, maxBytes, statsMaxMsgSize))
 }
 
+// GoalsStreamJSON is the creation request of the GOALS stream (RT-6.46): the
+// homes' goal records, 90 days of updates, at most 1000 per home,
+// 32 KiB each, the oldest discarded. maxBytes <= 0 takes
+// DefaultGoalsMaxBytes.
+func GoalsStreamJSON(prefix string, maxBytes int64) string {
+	if maxBytes <= 0 {
+		maxBytes = DefaultGoalsMaxBytes
+	}
+	return streamJSON(GoalsStream, prefix+".>", fmt.Sprintf(`"max_age":%d,"max_msgs_per_subject":%d,"max_bytes":%d,"max_msg_size":%d`,
+		int64(GoalsMaxAge), GoalsMaxMsgsPerSubject, maxBytes, goalsMaxMsgSize))
+}
+
 func streamJSON(name, subject, limits string) string {
 	return fmt.Sprintf(`{"name":%q,"subjects":[%q],"retention":"limits","storage":"file","discard":"old",
 %s,"num_replicas":1,"no_ack":true,"duplicate_window":%d,
@@ -112,6 +154,24 @@ const DuplicateWindow = 100 * time.Millisecond
 
 // ErrUnsafeStream: an existing stream differs from the safe configuration.
 var ErrUnsafeStream = errors.New("stream configuration is unsafe")
+
+// pinned says what of a stream's per-subject cap, message size and storage differs from the
+// one created for the stats and the goal records: a cap within 1 and perSubject, exactly
+// msgSize bytes a message, on file.
+func pinned(got map[string]any, perSubject, msgSize int) []string {
+	var bad []string
+	num := func(k string) float64 { v, _ := got[k].(float64); return v }
+	if n := num("max_msgs_per_subject"); n <= 0 || n > float64(perSubject) {
+		bad = append(bad, fmt.Sprintf("max_msgs_per_subject is not within 1 and %d", perSubject))
+	}
+	if num("max_msg_size") != float64(msgSize) {
+		bad = append(bad, fmt.Sprintf("max_msg_size is not %d", msgSize))
+	}
+	if got["storage"] != "file" {
+		bad = append(bad, "storage is not file")
+	}
+	return bad
+}
 
 // checkStream compares the configuration the server kept with the safety
 // settings of the model. Any allow_* switch that is on, anything but
@@ -155,6 +215,8 @@ func checkStream(name, subject string, got map[string]any) error {
 		limit = PresenceMaxAge
 	case StatsStream:
 		limit = statsAgeCeiling
+	case GoalsStream:
+		limit = goalsAgeCeiling
 	}
 	if maxAge <= 0 || maxAge > limit {
 		bad = append(bad, fmt.Sprintf("max_age is not within 0 and %s", limit))
@@ -170,16 +232,11 @@ func checkStream(name, subject string, got map[string]any) error {
 	if name == PresenceStream && num("max_msgs_per_subject") != 1 {
 		bad = append(bad, "max_msgs_per_subject is not 1")
 	}
-	if name == StatsStream { // RT-6.43: pinned as created
-		if n := num("max_msgs_per_subject"); n <= 0 || n > statsPerSubjectCeiling {
-			bad = append(bad, fmt.Sprintf("max_msgs_per_subject is not within 1 and %d", statsPerSubjectCeiling))
-		}
-		if num("max_msg_size") != statsMaxMsgSize {
-			bad = append(bad, fmt.Sprintf("max_msg_size is not %d", statsMaxMsgSize))
-		}
-		if got["storage"] != "file" {
-			bad = append(bad, "storage is not file")
-		}
+	switch name {
+	case StatsStream: // RT-6.43: pinned as created
+		bad = append(bad, pinned(got, statsPerSubjectCeiling, statsMaxMsgSize)...)
+	case GoalsStream: // RT-6.46: pinned as created
+		bad = append(bad, pinned(got, goalsPerSubjectCeiling, goalsMaxMsgSize)...)
 	}
 	if set(got["subject_transform"]) {
 		bad = append(bad, "subject_transform is set")

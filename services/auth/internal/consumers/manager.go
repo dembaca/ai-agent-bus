@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -54,8 +55,10 @@ type Config struct {
 	Bus      string // subject prefix of channels and direct messages
 	Presence string // subject prefix of presence and crown claims
 	Stats    string // subject prefix of the STATS lines (RT-6.43); "": DefaultStatsPrefix
+	Goals    string // subject prefix of the goal records (RT-6.46); "": DefaultGoalsPrefix
+	Req      string // the request subjects' prefix (RT-6.46 checks the goals prefix against it); "": req
 	// Sizes of the streams in bytes; 0 takes the defaults.
-	BusMaxBytes, PresenceMaxBytes, StatsMaxBytes int64
+	BusMaxBytes, PresenceMaxBytes, StatsMaxBytes, GoalsMaxBytes int64
 	// InactiveThreshold: JetStream removes a push consumer nobody listens
 	// to after this long; 0 takes an hour.
 	InactiveThreshold time.Duration
@@ -107,6 +110,14 @@ type Manager struct {
 	nmu       sync.Mutex
 	nlogged   time.Time
 	nquiet    int64
+
+	// The goal records (RT-6.46): off while a GoalsStarter has not made the
+	// GOALS stream; an agent's goals consumer that fails is logged at most
+	// every notices.OffLogEvery with the number unlogged since.
+	noGoals atomic.Bool
+	gmu     sync.Mutex
+	glogged time.Time
+	gquiet  int64
 }
 
 type agentLock struct {
@@ -117,28 +128,9 @@ type agentLock struct {
 // New returns a Manager on nc, a connection in the tenant account with
 // JetStream API rights.
 func New(nc *nats.Conn, cfg Config) (*Manager, error) {
-	if cfg.Stats == "" {
-		cfg.Stats = DefaultStatsPrefix
-	}
-	for what, v := range map[string]string{"bus prefix": cfg.Bus, "presence prefix": cfg.Presence, "stats prefix": cfg.Stats} {
-		if !prefixRE.MatchString(v) || v == DeliverPrefix {
-			return nil, fmt.Errorf("consumers: %s %q: letters, digits, - and _, not %q", what, v, DeliverPrefix)
-		}
-	}
-	if cfg.Bus == cfg.Presence {
-		return nil, errors.New("consumers: bus and presence prefix must differ")
-	}
-	if cfg.Stats == cfg.Bus || cfg.Stats == cfg.Presence {
-		return nil, errors.New("consumers: the stats prefix must differ from the bus and the presence prefix")
-	}
-	if cfg.InactiveThreshold <= 0 {
-		cfg.InactiveThreshold = DefaultInactiveThreshold
-	}
-	if cfg.BrakeInterval <= 0 {
-		cfg.BrakeInterval = DefaultBrakeInterval
-	}
-	if cfg.Now == nil {
-		cfg.Now = time.Now
+	cfg.defaults()
+	if err := cfg.checkPrefixes(); err != nil {
+		return nil, err
 	}
 	log := cfg.Log
 	if log == nil {
@@ -149,6 +141,50 @@ func New(nc *nats.Conn, cfg Config) (*Manager, error) {
 		return nil, fmt.Errorf("consumers: %w", err)
 	}
 	return &Manager{nc: nc, js: js, cfg: cfg, log: log, locks: map[string]*agentLock{}}, nil
+}
+
+// defaults fills what the operator left out.
+func (cfg *Config) defaults() {
+	if cfg.Stats == "" {
+		cfg.Stats = DefaultStatsPrefix
+	}
+	if cfg.Goals == "" {
+		cfg.Goals = DefaultGoalsPrefix
+	}
+	if cfg.Req == "" {
+		cfg.Req = DefaultReqPrefix
+	}
+	if cfg.InactiveThreshold <= 0 {
+		cfg.InactiveThreshold = DefaultInactiveThreshold
+	}
+	if cfg.BrakeInterval <= 0 {
+		cfg.BrakeInterval = DefaultBrakeInterval
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+}
+
+// checkPrefixes refuses a prefix that is no subject token, or that two streams share.
+func (cfg *Config) checkPrefixes() error {
+	for what, v := range map[string]string{"bus prefix": cfg.Bus, "presence prefix": cfg.Presence, "stats prefix": cfg.Stats, "goals prefix": cfg.Goals} {
+		if !prefixRE.MatchString(v) || v == DeliverPrefix {
+			return fmt.Errorf("consumers: %s %q: letters, digits, - and _, not %q", what, v, DeliverPrefix)
+		}
+	}
+	if cfg.Bus == cfg.Presence {
+		return errors.New("consumers: bus and presence prefix must differ")
+	}
+	if cfg.Stats == cfg.Bus || cfg.Stats == cfg.Presence {
+		return errors.New("consumers: the stats prefix must differ from the bus and the presence prefix")
+	}
+	if cfg.Goals == cfg.Bus || cfg.Goals == cfg.Presence || cfg.Goals == cfg.Stats {
+		return errors.New("consumers: the goals prefix must differ from the bus, the presence and the stats prefix")
+	}
+	if cfg.Goals == cfg.Req {
+		return errors.New("consumers: the goals prefix must differ from the request prefix: the bridge answers requests there")
+	}
+	return nil
 }
 
 // apiError is an error answer of the JetStream API.
@@ -207,10 +243,20 @@ func isAPI(err error, code int) bool {
 	return errors.As(err, &e) && e.ErrCode == code
 }
 
-// EnsureStreams creates the streams BUS, PRESENCE and STATS when they are missing.
-// A stream that exists is read back and refused with ErrUnsafeStream when a
-// safety setting differs.
+// EnsureStreams creates the streams BUS, PRESENCE, STATS and GOALS when they
+// are missing. A stream that exists is read back and refused with
+// ErrUnsafeStream when a safety setting differs.
 func (m *Manager) EnsureStreams(ctx context.Context) error {
+	if err := m.EnsureCoreStreams(ctx); err != nil {
+		return err
+	}
+	return m.EnsureGoals(ctx)
+}
+
+// EnsureCoreStreams is EnsureStreams without GOALS, which the login service
+// makes with a GoalsStarter: a server without its rights does not stop the
+// start (RT-6.46).
+func (m *Manager) EnsureCoreStreams(ctx context.Context) error {
 	for _, s := range []struct{ name, cfg, subject string }{
 		{BusStream, BusStreamJSON(m.cfg.Bus, m.cfg.BusMaxBytes), m.cfg.Bus + ".>"},
 		{PresenceStream, PresenceStreamJSON(m.cfg.Presence, m.cfg.PresenceMaxBytes), m.cfg.Presence + ".>"},
@@ -278,10 +324,13 @@ type spec struct {
 	dm                    bool   // the direct-message consumer (since key SinceDM)
 	hu                    bool   // a channel's people (RT-6.42): no since key, made with its channel consumer
 	presence              bool
+	goals                 bool // the home's goal record (RT-6.46)
 	filters               []string
 }
 
-func (m *Manager) desired(agent, anchor string, channels []string) []spec {
+// desired: goals is GoalsOn as the caller read it once (ReconcileGoals), so
+// the consumers it wants and those it looks for agree.
+func (m *Manager) desired(agent, anchor, home string, channels []string, goals bool) []spec {
 	var out []spec
 	// every agent: owner token and name; everyone's attestation (the login
 	// service's vouching for an agent's owner and trust list)
@@ -317,6 +366,15 @@ func (m *Manager) desired(agent, anchor string, channels []string) []spec {
 	}
 	// the agent's own channel record: the chat's ids of its channels (RT-6.39 step 6)
 	filters = append(filters, m.cfg.Presence+".directory."+agent+".v1")
+	if home != "" && slices.Contains(channels, home) && goals {
+		// The home's goal record (RT-6.46): one subject, the home's own, so a
+		// guest of the home reads nothing there and the lobby none. Last per
+		// subject, since a new session needs the record it carries over. None
+		// while the GOALS stream is not there (GoalsStarter).
+		out = append(out, spec{stream: GoalsStream, name: agent + "_goals", goals: true,
+			deliver: DeliverPrefix + "." + agent + ".goals",
+			filters: []string{m.cfg.Goals + "." + home + ".v1"}})
+	}
 	out = append(out,
 		// The direct-message lane carries the agents' DMs and, since plan B piece 10 (RT-6.13),
 		// a person's direct message to this very agent: the bridge publishes that one on a
@@ -346,7 +404,7 @@ func (m *Manager) config(w spec, agent, owner string, channels []string) *nats.C
 	} else {
 		c.FilterSubjects = w.filters
 	}
-	if w.presence {
+	if w.presence || w.goals {
 		c.DeliverPolicy = nats.DeliverLastPerSubjectPolicy
 	}
 	return c
@@ -418,22 +476,72 @@ func (m *Manager) lock(agent string) func() {
 }
 
 // Reconcile makes the push consumers of an agent so that they match its
-// credential: one per channel, one for direct messages, one for presence.
+// credential: one per channel, one for direct messages, one for presence and,
+// when the hello named a home it is granted, one for that home's goal record.
 // A consumer with the right configuration is kept with its position; one of
 // a channel no longer in channels is deleted; the presence consumer is
 // updated when its filters differ. since maps a channel to the stream
 // sequence to start from (the agent's last seen); it counts only for a channel
 // in channels (or the key SinceDM, for the direct-message consumer), and never reaches back further than MaxHistory. It returns
 // when everything is done or ctx ends.
-func (m *Manager) Reconcile(ctx context.Context, agent, owner, anchor string, channels []string, since map[string]uint64) error {
+func (m *Manager) Reconcile(ctx context.Context, agent, owner, anchor string, channels []string, home string, since map[string]uint64) error {
+	_, err := m.ReconcileGoals(ctx, agent, owner, anchor, channels, home, since)
+	return err
+}
+
+// ReconcileGoals is Reconcile, and it says whether this login made or checked
+// the agent's goals consumer for its current home: the goal records on, the
+// home granted and the consumer's step done with no error swallowed. Only then
+// may the credential read deliver.<agent>.goals (callout, RT-6.46 step 4): a
+// goals consumer this login could not remove or update (the GOALS rights lost,
+// no answer) may still carry another home's record.
+func (m *Manager) ReconcileGoals(ctx context.Context, agent, owner, anchor string, channels []string, home string, since map[string]uint64) (bool, error) {
 	if !agentRE.MatchString(agent) {
-		return fmt.Errorf("consumers: invalid agent name")
+		return false, fmt.Errorf("consumers: invalid agent name")
 	}
+	chans, seen, err := channelSet(channels)
+	if err != nil {
+		return false, err
+	}
+	r := &reconcile{m: m, agent: agent, owner: owner, chans: chans, starts: m.startsOf(agent, since, seen)}
+	defer m.lock(agent)()
+	if err := r.plan(ctx, anchor, home); err != nil {
+		return false, err
+	}
+	// A new session of the same name (the hello's "@presence") recreates the
+	// consumers that start over: the presence one and the goals one, both last
+	// per subject. Captured here, since the presence consumer's start is used up
+	// before the others are made (RT-6.35, RT-6.46 step 4).
+	r.fresh = r.starts[SincePresence] > 0
+	if err := m.ensureConsumer(ctx, r.presence, agent, owner, r.both, r.starts, r.stamp, r.fresh); err != nil {
+		return false, err
+	}
+	delete(r.starts, SincePresence) // read afresh once per login, not again at the final update
+	if err := r.removeOld(ctx); err != nil {
+		return false, err
+	}
+	verified, err := r.ensureOthers(ctx)
+	if err != nil {
+		return false, err
+	}
+	if m.cfg.BeforeRecord != nil {
+		if err := m.cfg.BeforeRecord(agent); err != nil {
+			return false, err
+		}
+	}
+	if err := m.ensureConsumer(ctx, r.presence, agent, owner, r.chans, r.starts, r.stamp, r.fresh); err != nil {
+		return false, err
+	}
+	return verified, nil
+}
+
+// channelSet validates channels and returns them sorted without duplicates, and as a set.
+func channelSet(channels []string) ([]string, map[string]bool, error) {
 	seen := map[string]bool{}
 	var chans []string
 	for _, ch := range channels {
 		if !channelRE.MatchString(ch) {
-			return fmt.Errorf("consumers: invalid channel name %.64q", ch)
+			return nil, nil, fmt.Errorf("consumers: invalid channel name %.64q", ch)
 		}
 		if !seen[ch] {
 			seen[ch] = true
@@ -441,6 +549,12 @@ func (m *Manager) Reconcile(ctx context.Context, agent, owner, anchor string, ch
 		}
 	}
 	sort.Strings(chans)
+	return chans, seen, nil
+}
+
+// startsOf keeps the positions of since that count: a channel of the credential, the
+// direct messages and presence; the others are logged (a few) and ignored.
+func (m *Manager) startsOf(agent string, since map[string]uint64, seen map[string]bool) map[string]uint64 {
 	starts := map[string]uint64{}
 	ignored := 0
 	for ch, seq := range since {
@@ -455,85 +569,131 @@ func (m *Manager) Reconcile(ctx context.Context, agent, owner, anchor string, ch
 			}
 		}
 	}
+	return starts
+}
 
-	defer m.lock(agent)()
-	want := m.desired(agent, anchor, chans)
-	wanted := map[string]bool{}
-	for _, w := range want {
-		wanted[w.stream+"/"+w.name] = true
+// reconcile is one login's plan of an agent's consumers (ReconcileGoals): what the
+// credential wants, what the agent had before and the channels of both.
+type reconcile struct {
+	m        *Manager
+	agent    string
+	owner    string
+	chans    []string
+	starts   map[string]uint64
+	goalsOn  bool
+	want     []spec
+	wanted   map[string]bool
+	prev     []named
+	both     []string
+	stamp    string
+	fresh    bool
+	presence spec
+}
+
+// plan reads what the agent had before (its presence consumer says which channels) and
+// fills the rest of r.
+func (r *reconcile) plan(ctx context.Context, anchor, home string) error {
+	m := r.m
+	r.goalsOn = m.GoalsOn() // read once: what is wanted and what is looked for agree
+	r.want = m.desired(r.agent, anchor, home, r.chans, r.goalsOn)
+	r.wanted = map[string]bool{}
+	for _, w := range r.want {
+		r.wanted[w.stream+"/"+w.name] = true
 	}
-	// What the agent had before: the presence consumer says which channels.
-	pres, err := m.info(ctx, PresenceStream, agent+"_presence")
+	pres, err := m.info(ctx, PresenceStream, r.agent+"_presence")
 	if err != nil {
 		return err
 	}
-	if pres != nil && pres.Config.Metadata[metaAgent] != agent {
+	if pres != nil && pres.Config.Metadata[metaAgent] != r.agent {
 		return fmt.Errorf("consumers: %s belongs to another agent", pres.Name)
 	}
-	stamp := ""
 	if pres != nil && !pres.Ts.IsZero() {
-		stamp = pres.Ts.UTC().Format(time.RFC3339Nano) // the server's time of this login
+		r.stamp = pres.Ts.UTC().Format(time.RFC3339Nano) // the server's time of this login
 	}
-	prev := m.previous(ctx, agent, pres)
-	// First record the old and the new channels together, then make and
-	// remove, then record only the new ones: a step that fails in between
-	// leaves every channel consumer that may exist in the record, so a later
-	// reconcile or bye finds it.
-	both := append([]string(nil), chans...)
+	r.prev = m.previous(ctx, r.agent, pres, r.goalsOn)
+	r.both = r.bothChannels()
+	r.presence = r.want[len(r.want)-1]
+	return nil
+}
+
+// bothChannels is the old and the new channels together: first record both, then make
+// and remove, then record only the new ones, so a step that fails in between leaves every
+// channel consumer that may exist in the record and a later reconcile or bye finds it.
+func (r *reconcile) bothChannels() []string {
+	both := append([]string(nil), r.chans...)
 	inBoth := map[string]bool{}
-	for _, ch := range chans {
+	for _, ch := range r.chans {
 		inBoth[ch] = true
 	}
-	for _, c := range prev {
-		if ch, ok := strings.CutPrefix(c.name, agent+"_ch_"); ok && c.stream == BusStream && !inBoth[ch] {
+	for _, c := range r.prev {
+		if ch, ok := strings.CutPrefix(c.name, r.agent+"_ch_"); ok && c.stream == BusStream && !inBoth[ch] {
 			inBoth[ch] = true
 			both = append(both, ch)
 		}
 	}
 	sort.Strings(both)
-	presence := want[len(want)-1]
-	if err := m.ensureConsumer(ctx, presence, agent, owner, both, starts, stamp); err != nil {
-		return err
-	}
-	delete(starts, SincePresence) // read afresh once per login, not again at the final update
+	return both
+}
+
+// removeOld deletes the consumers of before that the credential no longer wants.
+func (r *reconcile) removeOld(ctx context.Context) error {
 	var jobs []func() error
-	for _, c := range prev {
-		if wanted[c.stream+"/"+c.name] {
+	for _, c := range r.prev {
+		if r.wanted[c.stream+"/"+c.name] {
 			continue
 		}
-		jobs = append(jobs, func() error {
-			if m.cfg.BeforeRemove != nil {
-				if err := m.cfg.BeforeRemove(c.name); err != nil {
-					return err
-				}
-			}
-			if ok, err := m.deleteOwned(ctx, c.stream, c.name, agent, time.Time{}); err != nil || !ok {
-				return err
-			}
-			m.log.Info("consumers", "event", "removed", "agent", agent, "consumer", c.name, "reason", "no longer in the credential")
-			return nil
-		})
+		jobs = append(jobs, func() error { return r.remove(ctx, c) })
 	}
 	// The consumers are independent, and each call waits for the server to
 	// write to disk: do them at once, a login has little time.
-	if err := parallel(jobs); err != nil {
-		return err
-	}
-	jobs = nil
-	for _, w := range want[:len(want)-1] {
-		jobs = append(jobs, func() error {
-			return m.ensureConsumer(ctx, w, agent, owner, chans, starts, stamp)
-		})
-	}
-	if err := parallel(jobs); err != nil {
-		return err
-	}
-	if m.cfg.BeforeRecord != nil {
-		if err := m.cfg.BeforeRecord(agent); err != nil {
+	return parallel(jobs)
+}
+
+func (r *reconcile) remove(ctx context.Context, c named) error {
+	m := r.m
+	if m.cfg.BeforeRemove != nil {
+		if err := m.cfg.BeforeRemove(c.name); err != nil {
 			return err
 		}
 	}
-	return m.ensureConsumer(ctx, presence, agent, owner, chans, starts, stamp)
+	ok := false
+	del := func(ctx context.Context) (err error) {
+		ok, err = m.deleteOwned(ctx, c.stream, c.name, r.agent, time.Time{})
+		return err
+	}
+	var err error
+	if c.stream == GoalsStream { // a missing right on GOALS does not fail the login (RT-6.46)
+		err = m.goalsSoft(ctx, r.agent, del)
+	} else {
+		err = del(ctx)
+	}
+	if err != nil || !ok {
+		return err
+	}
+	m.log.Info("consumers", "event", "removed", "agent", r.agent, "consumer", c.name, "reason", "no longer in the credential")
+	return nil
+}
+
+// ensureOthers makes the consumers but the presence one, at once, and says whether the
+// goals consumer was made or checked with no error swallowed.
+func (r *reconcile) ensureOthers(ctx context.Context) (bool, error) {
+	m := r.m
+	var jobs []func() error
+	verified := false // written by the goals job alone, read after parallel's wait
+	for _, w := range r.want[:len(r.want)-1] {
+		jobs = append(jobs, func() error {
+			if w.goals { // a missing right on GOALS does not fail the login (RT-6.46)
+				return m.goalsSoft(ctx, r.agent, func(ctx context.Context) error {
+					err := m.ensureConsumer(ctx, w, r.agent, r.owner, r.chans, r.starts, r.stamp, r.fresh)
+					verified = err == nil
+					return err
+				})
+			}
+			return m.ensureConsumer(ctx, w, r.agent, r.owner, r.chans, r.starts, r.stamp, r.fresh)
+		})
+	}
+	err := parallel(jobs)
+	return verified, err
 }
 
 type named struct{ stream, name string }
@@ -542,17 +702,21 @@ type named struct{ stream, name string }
 // channel consumers its presence consumer records, or, when that is missing
 // or records nothing, the ones found by a bounded scan of the names. Callers
 // check each one's metadata.
-func (m *Manager) previous(ctx context.Context, agent string, pres *consumerInfo) []named {
+func (m *Manager) previous(ctx context.Context, agent string, pres *consumerInfo, goals bool) []named {
 	if pres != nil {
 		if chs, ok := pres.Config.Metadata[metaChannels]; ok {
 			var out []named
 			for _, ch := range splitChannels(chs) {
 				out = append(out, named{BusStream, agent + "_ch_" + ch}, named{BusStream, agent + "_hu_" + ch})
 			}
-			return append(out, named{BusStream, agent + "_dm"}, named{PresenceStream, agent + "_presence"})
+			out = append(out, named{BusStream, agent + "_dm"})
+			if goals {
+				out = append(out, named{GoalsStream, agent + "_goals"})
+			}
+			return append(out, named{PresenceStream, agent + "_presence"})
 		}
 	}
-	return m.scan(ctx, agent)
+	return m.scan(ctx, agent, goals)
 }
 
 func splitChannels(s string) []string {
@@ -565,14 +729,23 @@ func splitChannels(s string) []string {
 	return out
 }
 
-// scan is the fallback: the consumers of both streams whose name starts with
+// scan is the fallback: the consumers of the streams whose name starts with
 // the agent's (candidates only: they are checked by their metadata), looking
 // at no more than maxScanned names of a stream.
-func (m *Manager) scan(ctx context.Context, agent string) []named {
+func (m *Manager) scan(ctx context.Context, agent string, goals bool) []named {
 	var out []named
-	for _, st := range []string{BusStream, PresenceStream} {
-		names, truncated, err := m.names(ctx, st, maxScanned)
-		if err != nil {
+	for _, st := range agentStreams(goals) {
+		var names []string
+		var truncated bool
+		list := func(ctx context.Context) (err error) {
+			names, truncated, err = m.names(ctx, st, maxScanned)
+			return err
+		}
+		if st == GoalsStream { // within half the time left, its failure throttled (RT-6.46)
+			if err := m.goalsSoft(ctx, agent, list); err != nil || names == nil {
+				continue
+			}
+		} else if err := list(ctx); err != nil {
 			m.log.Warn("consumers", "event", "scan failed", "stream", st, "reason", err.Error())
 			continue
 		}
@@ -621,7 +794,27 @@ func (m *Manager) info(ctx context.Context, stream, name string) (*consumerInfo,
 	return &ci, nil
 }
 
-func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent, owner string, chans []string, starts map[string]uint64, stamp string) error {
+// updateFilters updates a consumer in place when only its filters differ (a release that adds
+// one, such as the people consumer's <bus>.ans filter, issue 285), so it keeps its position and
+// loses nothing published meanwhile. It says whether it did: anything NATS cannot update falls
+// back to a new consumer.
+func (m *Manager) updateFilters(ctx context.Context, w spec, agent string, ci *consumerInfo, cfg *nats.ConsumerConfig) bool {
+	if !onlyFilters(ci.Config, *cfg) {
+		return false
+	}
+	upd := ci.Config
+	upd.FilterSubject, upd.FilterSubjects = cfg.FilterSubject, cfg.FilterSubjects
+	_, err := m.js.UpdateConsumer(w.stream, &upd, nats.Context(ctx))
+	if err == nil {
+		m.log.Info("consumers", "event", "filters updated", "agent", agent, "consumer", w.name)
+		return true
+	}
+	m.log.Warn("consumers", "event", "filter update refused, made anew", "agent", agent, "consumer", w.name, "reason", err.Error())
+	return false
+}
+
+func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent, owner string, chans []string, starts map[string]uint64,
+	stamp string, freshSession bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -632,14 +825,16 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent, owner strin
 	}
 	seq, restart := starts[key]
 	restart = restart && key != ""
-	fresh := w.presence && starts[SincePresence] > 0
+	// A new session of the same name starts over both: the presence replay and the
+	// home's goal record, which is kept last per subject too (RT-6.46 step 4).
+	fresh := (w.presence || w.goals) && freshSession
 	ci, err := m.info(ctx, w.stream, w.name)
 	if err != nil {
 		return err
 	}
 	if ci != nil {
 		if ci.Config.Metadata[metaAgent] != agent {
-			return fmt.Errorf("consumer %s belongs to another agent", w.name)
+			return fmt.Errorf("consumer %s %w", w.name, errOtherAgent)
 		}
 		if w.presence && !restart && !fresh {
 			// Kept or updated, with the time of this login: a bye the server
@@ -657,20 +852,8 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent, owner strin
 			if same(ci.Config, *cfg) {
 				return nil
 			}
-			// Only the filters differ (a release that adds one, such as the
-			// people consumer's <bus>.ans filter, issue 285): updated in
-			// place, so it keeps its position and loses nothing published
-			// meanwhile. Anything NATS cannot update falls back to a new
-			// consumer below.
-			if onlyFilters(ci.Config, *cfg) {
-				upd := ci.Config
-				upd.FilterSubject, upd.FilterSubjects = cfg.FilterSubject, cfg.FilterSubjects
-				_, err := m.js.UpdateConsumer(w.stream, &upd, nats.Context(ctx))
-				if err == nil {
-					m.log.Info("consumers", "event", "filters updated", "agent", agent, "consumer", w.name)
-					return nil
-				}
-				m.log.Warn("consumers", "event", "filter update refused, made anew", "agent", agent, "consumer", w.name, "reason", err.Error())
+			if m.updateFilters(ctx, w, agent, ci, cfg) {
+				return nil
 			}
 		}
 		if err := m.delete(ctx, w.stream, w.name); err != nil {
@@ -689,6 +872,15 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent, owner strin
 		return fmt.Errorf("consumer %s: %w", w.name, err)
 	}
 	return nil
+}
+
+// agentStreams are the streams that hold agents' consumers: GOALS only while
+// it is there (goals: GoalsOn as the caller read it).
+func agentStreams(goals bool) []string {
+	if goals {
+		return []string{BusStream, PresenceStream, GoalsStream}
+	}
+	return []string{BusStream, PresenceStream}
 }
 
 // parallel runs the jobs at once and returns the first error.
@@ -812,8 +1004,18 @@ func (m *Manager) RemoveBefore(ctx context.Context, agent string, before time.Ti
 		}
 	}
 	n := 0
-	for _, c := range m.previous(ctx, agent, pres) {
-		ok, err := m.deleteOwned(ctx, c.stream, c.name, agent, before)
+	for _, c := range m.previous(ctx, agent, pres, m.GoalsOn()) {
+		ok := false
+		del := func(ctx context.Context) (err error) {
+			ok, err = m.deleteOwned(ctx, c.stream, c.name, agent, before)
+			return err
+		}
+		var err error
+		if c.stream == GoalsStream { // a missing right on GOALS does not stop the sign-off (RT-6.46)
+			err = m.goalsSoft(ctx, agent, del)
+		} else {
+			err = del(ctx)
+		}
 		if err != nil {
 			return err
 		}
@@ -844,7 +1046,7 @@ func (m *Manager) SweepBrake(ctx context.Context, b BrakeCheck) error {
 // owner in their metadata) whose owner is chosen.
 func (m *Manager) sweep(ctx context.Context, choose func(owner string) bool, reason string) error {
 	var firstErr error
-	for _, st := range []string{BusStream, PresenceStream} {
+	for _, st := range agentStreams(m.GoalsOn()) {
 		cis, err := m.list(ctx, st)
 		if err != nil {
 			return err
