@@ -27,6 +27,13 @@ before 0.5.0 are described in the git history.
   installation that wants the short names sets its own bot prefixes there; the lab's console shows
   whole names until it does.
 
+- **The sweep removes every per-bot state file of a gone bot (#327).** `bin/mm-agent-sweep.sh` knew only
+  some of the kinds the MCP server keeps per bot id, so a gone bot's `threads-`, `unanswered-`,
+  `remind-`, `read-`, `stall-`, `notice-`, `theft-`, `askmode-` and `channel-` files and its `asks-`,
+  `remind-` and `stats-` locks piled up. It now knows all of `session_file.STATE_KINDS` and the locks
+  (a held lock stays), on the same rule as before: no live session of the bot, untouched for a day. A
+  test keeps the sweep's pattern in step with `STATE_KINDS`.
+
 - **Owners of posts read back (#438).** A post read from history (a task row, a replayed
   event) is judged by the attestation that **covered its time** (`create_at`), not by today's
   record: the session keeps a short history (8 records per agent, two hours, 60 s leeway), so an
