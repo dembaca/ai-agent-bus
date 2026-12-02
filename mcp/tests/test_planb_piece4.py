@@ -740,7 +740,7 @@ def test_no_approval_path_passes_a_posts_time() -> None:
     # the two read-back judgements: the task rows (through the gate) and a replayed event
     assert server.count("gate.author_classes(") == 2  # the signature's use in _tasks and the call
     assert "gate.author_classes(\n                client, roots, at=" in server
-    assert "at=when or None" in server  # _event_items, only for `replayed` events
+    assert "at=_replayed_times(events)" in server  # _event_items, only for `replayed` events
 
 
 async def test_a_bot_less_session_links_a_bot_by_its_record_alone(
@@ -764,3 +764,129 @@ async def test_a_bot_less_session_links_a_bot_by_its_record_alone(
     monkeypatch.setattr(port, "_known2", lambda ids: ({}, set()))
     assert await port.agent_owner(PEERBOT) == ""
     assert await port.attested_circle(PEERBOT) is None
+
+
+# --- decision 11 (#448): a read-back post may only make the label right, never wider -----------------
+
+async def _history_world(monkeypatch: pytest.MonkeyPatch) -> tuple[NatsPort, FakeNats, float]:
+    """A peer agent NAME_A whose earlier record, written 1600 s ago and expired 1000 s ago, the
+    session kept (attestation_covering); today's record is fresh unless a test takes it away."""
+    port, inner, fake = _world()
+    _no_mattermost_trust(monkeypatch, inner)
+    monkeypatch.setattr(owners, "_last", {})  # no grace from an earlier test
+    now = fake.server_now
+    _attest(fake, NAME_A, ("u1", "alice"), ALICE)
+    fake.attestation_written[NAME_A] = [(now - 1600, Attestation("u1", "alice", ALICE, False, now - 1000))]
+    return port, fake, now
+
+
+async def test_decision_11_a_time_no_record_covered_stays_foreign(on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Decision 11 (1): a post from a time no kept record covered is foreign, even while today's
+    record is fresh and would make the agent a peer; the covered time is a peer."""
+    port, _fake, now = await _history_world(monkeypatch)
+    assert NAME_A in await owners.foreign(port, {NAME_A}, at={NAME_A: now - 5000})  # type: ignore[arg-type]
+    assert await owners.foreign(port, {NAME_A}, at={NAME_A: now - 1300}) == {}  # type: ignore[arg-type]
+
+
+async def test_decision_11_a_record_of_that_time_naming_another_owner_is_never_todays_peer(
+        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Decision 11 (2): a record that covered the post's time but names another owner than the one
+    the agent's presence pins today. The case cannot arise honestly: a NATS name is a hash over
+    the owner and the host key (services/auth/internal/callout/service.go, `name`), so one name
+    has one owner for good, and the presence subject pins that owner's anchor (perms.go);
+    `_circle` takes a record only when its owner anchor is the pinned one. So such a record is
+    refused and the post is foreign: never a peer of today's owner, never another owner's word
+    taken - the fail-closed reading of "judged by that time's owner"."""
+    port, fake, now = await _history_world(monkeypatch)
+    fake.attestation_written[NAME_A] = [(now - 1600, Attestation("u5", "carol", (("u5", "carol"),), False, now - 1000))]
+    assert NAME_A in await owners.foreign(port, {NAME_A}, at={NAME_A: now - 1300})  # type: ignore[arg-type]
+    assert await owners.foreign(port, {NAME_A}) == {}  # type: ignore[arg-type]  # the live read: today's record
+
+
+async def test_decision_11_a_record_that_cannot_be_read_now_keeps_the_post_foreign(
+        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Decision 11 (3): when the record cannot be judged now - the agent's presence no longer pins
+    an anchor, or the bus is down - a covered time is foreign, never "no record, so a peer"."""
+    port, fake, now = await _history_world(monkeypatch)
+    fake.owners.pop(NAME_A)  # no presence anchor to compare the record with
+    assert NAME_A in await owners.foreign(port, {NAME_A}, at={NAME_A: now - 1300})  # type: ignore[arg-type]
+    port, fake, now = await _history_world(monkeypatch)
+    port._fatal = RuntimeError("the bus is down")  # no bus at all
+    assert NAME_A in await owners.foreign(port, {NAME_A}, at={NAME_A: now - 1300})  # type: ignore[arg-type]
+
+
+async def test_decision_11_nothing_read_from_history_approves_or_lifts_a_live_judgement(
+        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Decision 11 (4): a covered time makes the read-back label right, and nothing more. With
+    today's record gone, the read-back post is a peer, but the live power checks (`peer`, the
+    live `foreign`) stay foreign right after the history judgement, and no approval path takes a
+    time (test_no_approval_path_passes_a_posts_time)."""
+    port, fake, now = await _history_world(monkeypatch)
+    del fake.attestations[NAME_A]  # today's record is gone
+    assert await owners.foreign(port, {NAME_A}, at={NAME_A: now - 1300}) == {}  # type: ignore[arg-type]
+    assert not await owners.peer(port, NAME_A)  # type: ignore[arg-type]
+    assert NAME_A in await owners.foreign(port, {NAME_A})  # type: ignore[arg-type]
+
+
+async def test_decision_11_a_history_peer_still_approves_nothing(on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Decision 11 (4), as named: a post read from history that is judged a peer at its time still
+    approves nothing - whatever its label. An agent never approves (no ✅ and no ask answer count
+    from it: only a trusted human's, `may_approve`), and a mandate takes its holder by the live
+    check (`mandate._nats_peer` through `owners.peer`), which no time reaches."""
+    from mattermost_ai_agent_bus import mandate
+
+    port, fake, now = await _history_world(monkeypatch)
+    del fake.attestations[NAME_A]  # today's record is gone; the time the post was written is covered
+    assert await owners.foreign(port, {NAME_A}, at={NAME_A: now - 1300}) == {}  # type: ignore[arg-type]
+    assert not await port.may_approve(NAME_A)  # an agent approves no ask, history or not
+    assert not await mandate._nats_peer(port, NAME_A, None)  # type: ignore[arg-type]  # no mandate holder
+    assert not await mandate._nats_peer(port, NAME_A, "u1")  # type: ignore[arg-type]
+
+
+async def test_a_judgement_of_an_old_time_feeds_no_grace_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#448 (6qqn47u2's edge case): `owners.known` keeps the owner it last read live for a short
+    grace when a later read fails; a judgement of an old time (`at`) must not feed it, or reading
+    back an old record would widen a later live judgement. A live read still does (the control)."""
+    cache: dict[str, tuple[float, owners.Owner]] = {}
+    monkeypatch.setattr(owners, "_last", cache)
+    peer = owners.Owner(owner="u1", trusts=frozenset(), cut=False, by_anchor=True)
+    readable = {"history": True, "live": False}
+
+    async def read(_client: Any, _uid: str, *, at: float | None = None) -> owners.Owner | None:
+        return peer if readable["history" if at is not None else "live"] else None
+
+    monkeypatch.setattr(owners, "read", read)
+    assert await owners.known(None, NAME_A, at=1_000.0) is peer  # type: ignore[arg-type]
+    assert NAME_A not in cache
+    assert await owners.known(None, NAME_A) is None  # type: ignore[arg-type]  # no grace from history
+    readable["live"] = True
+    assert await owners.known(None, NAME_A) is peer  # type: ignore[arg-type]  # a live read is cached
+    readable["live"] = False
+    assert await owners.known(None, NAME_A) is peer  # type: ignore[arg-type]  # and holds its grace
+
+
+def test_the_attestation_history_window_and_its_bounds() -> None:
+    """#448 (6qqn47u2's edge case), on the bus's own code: a record covers `written - 60 <= at <=
+    exp + 60`; the history keeps the newest ATTEST_KEEP records and none older than ATTEST_KEEP_SEC
+    before the newest; an older record that arrives late is not taken; a time outside every kept
+    record is no record (foreign, decision 11 test 1)."""
+    from types import SimpleNamespace
+
+    from mattermost_ai_agent_bus import natsbus
+
+    bus = SimpleNamespace(_attest={})
+    keep = natsbus.NatsBus._keep_attestation
+    cover = natsbus.NatsBus.attestation_covering
+    att = Attestation("u1", "alice", ALICE, False, 2_000.0)
+    keep(bus, NAME_A, 1, 1_000.0, att)  # type: ignore[arg-type]
+    assert cover(bus, NAME_A, 940.0) is att and cover(bus, NAME_A, 2_060.0) is att  # type: ignore[arg-type]
+    assert cover(bus, NAME_A, 939.0) is None and cover(bus, NAME_A, 2_061.0) is None  # type: ignore[arg-type]
+    keep(bus, NAME_A, 0, 900.0, Attestation("u9", "x", (), False, 9_999.0))  # type: ignore[arg-type]
+    assert len(bus._attest[NAME_A]) == 1  # an older record arriving late is not taken
+    for i in range(2, natsbus.ATTEST_KEEP + 3):  # more than the count keeps
+        keep(bus, NAME_A, i, 1_000.0 + i, Attestation("u1", "alice", ALICE, False, 2_000.0 + i))  # type: ignore[arg-type]
+    assert len(bus._attest[NAME_A]) == natsbus.ATTEST_KEEP
+    newest = 1_100.0 + natsbus.ATTEST_KEEP_SEC  # every earlier record more than ATTEST_KEEP_SEC before it
+    keep(bus, NAME_A, 99, newest, Attestation("u1", "alice", ALICE, False, newest + 900))  # type: ignore[arg-type]
+    assert len(bus._attest[NAME_A]) == 1  # every record more than ATTEST_KEEP_SEC before the newest is gone
+    assert cover(bus, NAME_A, 1_500.0) is None  # the dropped records cover nothing any more  # type: ignore[arg-type]

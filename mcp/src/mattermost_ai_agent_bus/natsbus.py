@@ -2807,6 +2807,24 @@ class NatsBus:
                 return att
         return None
 
+    def _keep_attestation(self, agent: str, seq: int, at: float, att: Attestation) -> None:
+        """Adds a newer attestation to the agent's short history (#438), bounded by count and age:
+        a post older than this is nobody's peer now."""
+        kept = self._attest.setdefault(agent, deque())
+        if kept and (at, seq) <= (kept[-1][1], kept[-1][0]):
+            return
+        kept.append((seq, at, att))
+        while len(kept) > ATTEST_KEEP:
+            kept.popleft()
+        while kept and kept[0][1] < at - ATTEST_KEEP_SEC:
+            kept.popleft()
+
+    def _prune_attestations(self, cut: float) -> None:
+        """Drops the agents whose newest attestation was written before `cut`."""
+        for agent, kept in list(self._attest.items()):
+            if not kept or kept[-1][1] < cut:
+                del self._attest[agent]
+
     def attestation_known(self, agent: str) -> bool:
         """Whether an attestation of the agent was seen in this process at all, fresh or not
         (#429 point 3: tells `record expired` from `no record` in the event's owner label)."""
@@ -3059,9 +3077,7 @@ class NatsBus:
         for agent, (_, t, _b) in list(self._bot_records.items()):
             if t < cut:
                 del self._bot_records[agent]
-        for agent, (_, t, _a) in [(a, k[-1]) for a, k in list(self._attest.items()) if k]:
-            if t < cut:
-                del self._attest[agent]
+        self._prune_attestations(cut)
         for account, (_, t, _r) in list(self._accounts.items()):
             if t < cut:
                 del self._accounts[account]
@@ -3484,14 +3500,7 @@ class NatsBus:
                     self._bot_records[t[2]] = (ack.stream_seq, ack.time, brec)
             elif len(t) == 4 and t[0] == p and t[1] == "attest" and t[3] == "v1" and self.agent_ok(t[2]):
                 att = decode_attestation(msg.data, t[2])
-                kept = self._attest.setdefault(t[2], deque())
-                if not kept or (ack.time, ack.stream_seq) > (kept[-1][1], kept[-1][0]):
-                    kept.append((ack.stream_seq, ack.time, att))
-                    # bounded by count and age: a post older than this is nobody's peer now
-                    while len(kept) > ATTEST_KEEP:
-                        kept.popleft()
-                    while kept and kept[0][1] < ack.time - ATTEST_KEEP_SEC:
-                        kept.popleft()
+                self._keep_attestation(t[2], ack.stream_seq, ack.time, att)
                 self._records_on = True
             else:
                 log.warning("nats bus: dropped a presence message with an unexpected subject")

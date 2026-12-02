@@ -13,7 +13,7 @@ import signal
 import sys
 import threading
 import time
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -878,6 +878,17 @@ async def _work_posts(client: ChatPort, channel_id: str = "",
     return posts, {i: known[i] for i in ids if i in known}
 
 
+def _post_times(posts: Sequence[Post]) -> dict[str, float]:
+    """Each author's post time (server time, epoch s), for judging posts read back by the record
+    that covered their time (#438); only the read-back judgements pass it, never an approval."""
+    return {p.user_id: p.create_at / 1000 for p in posts if p.user_id}
+
+
+def _replayed_times(events: Sequence[Any]) -> dict[str, float]:
+    """`_post_times` of the replayed events alone (RT-6.42 step 12): a live event keeps the fresh rule."""
+    return _post_times([e.post for e in events if e.kind not in OWN_EVENTS and getattr(e, "replayed", False)])
+
+
 async def _tasks(client: ChatPort, posts: list[Post], names: dict[str, str],
                  crown: set[str] | None = None, *, home: bool = True) -> list[dict[str, Any]]:
     """The task rows; with trusted humans configured, a TASK root by anyone
@@ -891,7 +902,7 @@ async def _tasks(client: ChatPort, posts: list[Post], names: dict[str, str],
         if await gate.active(client):
             # A task row read back is judged by the record that covered its time (#438).
             classes = await gate.author_classes(
-                client, roots, at={p.user_id: p.create_at / 1000 for p in roots if p.user_id})
+                client, roots, at=_post_times(roots))
             untrusted = {p.id for p, c in zip(roots, classes, strict=True)
                          if c in (gate.OTHER, gate.FOREIGN)}
     except Exception as exc:  # noqa: BLE001 — in doubt: no root is a task (ADR-016)
@@ -3305,9 +3316,7 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
         log.info("could not tell agents from others: %s", exc)
     # A replayed event (a person's or an agent's post read back after an outage, RT-6.42 step 12)
     # is judged by the record that covered its time (#438); a live event keeps the fresh rule.
-    when = {e.post.user_id: e.post.create_at / 1000 for e in events
-            if e.kind not in OWN_EVENTS and getattr(e, "replayed", False)}
-    foreign = (await owners.foreign(client, agents, at=when or None)
+    foreign = (await owners.foreign(client, agents, at=_replayed_times(events))
                if posts and await gate.active(client) else {})
     roots = await _roots_from_trusted(
         client, {e.post.root_id for e in events
