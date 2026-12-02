@@ -290,6 +290,18 @@ func serveAdmin(ctx context.Context, s Settings, h http.Handler, log *slog.Logge
 	return errc, nil
 }
 
+// WarnLobbyUnset says once, at the service's start, that no lobby is granted: with
+// CB_AUTH_LOBBY unset a hello that asks for the lobby gets none, so a session without a
+// Mattermost bot cannot read or post there and falls back to a bot (RT-6.22 step 7, #428).
+// The setting stays the operator's; the warning only names it and its effect.
+func WarnLobbyUnset(s Settings, log *slog.Logger) {
+	if s.Callout.Lobby != "" || log == nil {
+		return
+	}
+	log.Warn("CB_AUTH_LOBBY is unset: a session without a bot gets no lobby over NATS and "+
+		"falls back to a Mattermost bot", "setting", "CB_AUTH_LOBBY")
+}
+
 // RunCallout starts the callout and serves until ctx ends. Errors before it
 // serves wrap ErrConfig when the configuration is at fault.
 func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {

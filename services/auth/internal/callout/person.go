@@ -179,6 +179,11 @@ func loginOf(key string) string { return strings.ToLower(key) }
 // sender is the last token, the person's anchor, as on <bus>.hu.
 const AnswerToken = "ans"
 
+// RelayToken is the second token of the DM relay's replies,
+// <prefix>.relay.dm.<agent>.<user id> (#460, RT-6.47): the bridge's static user
+// publishes them, and every agent's credential denies them.
+const RelayToken = "relay"
+
 // MaxAnswer is a person's payload limit: an answer is at most 1024 bytes
 // (the MCP server's decode_console_answer refuses more, RT-6.11, PR #392),
 // and a confirmation at most notices.MaxRequest (128), which the notices

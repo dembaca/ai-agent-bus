@@ -11,6 +11,7 @@ account record come from the PRESENCE stream as the login service writes them.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import time
@@ -22,11 +23,12 @@ from test_crown_nats import claimant
 from test_nats_port import FakeNats, make
 from test_natsbus import T0, FakeMsg, Rig, _api, _consumer_specs, _presence_reply, _unit_bus, until  # the rig fixture comes from conftest.py
 
-from mattermost_ai_agent_bus import lease, mandate, owners, planb, server
+from mattermost_ai_agent_bus import gate, lease, mandate, owners, planb, server
 from mattermost_ai_agent_bus.events import PostEvent, ReactionEvent
 from mattermost_ai_agent_bus.model import ChannelUser, Post, Reaction
 from mattermost_ai_agent_bus.nats_port import NatsPort, person_id
 from mattermost_ai_agent_bus.natsbus import UNBOUND, Attestation, NatsSettings
+from mattermost_ai_agent_bus.websocket_inbox import ClassifiedEvent
 
 HUMAN = "h" * 26      # alice's Mattermost account, bound to the anchor u1
 VISITOR = "v" * 26    # a person bound to u9, whom this session does not trust
@@ -379,6 +381,52 @@ async def test_on_a_bot_without_a_proven_link_and_attestation_is_foreign(
         del fake.attestations[NAME_A]
     assert not await owners.peer(port, PEERBOT)  # type: ignore[arg-type]
     assert PEERBOT in await owners.foreign(port, {PEERBOT})  # type: ignore[arg-type]
+
+
+async def test_a_lapsed_record_says_unknown_with_its_reason(
+        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#429 point 3: authority is unchanged — an expired record is foreign — but the event no
+    longer says `owner: "none"`: it says `unknown` with `owner_reason: "record expired"`."""
+    port, inner, fake = _world()
+    _linked_bot(inner, fake, PEERBOT, "agent-peer", NAME_A)
+    _attest(fake, NAME_A, ("u1", "alice"), ALICE)
+    monkeypatch.setattr(server, "_get_client", lambda: port)
+    monkeypatch.setattr(gate, "_coord", None)
+    assert await owners.foreign(port, {PEERBOT}) == {}  # type: ignore[arg-type]  # fresh: a peer
+    fake.attestations[NAME_A] = dataclasses.replace(fake.attestations[NAME_A],
+                                                    exp=fake.server_now - 1)
+    owners.reset()
+    assert await owners.foreign(port, {PEERBOT}) == {PEERBOT: ""}  # type: ignore[arg-type]
+    assert await owners.no_owner_reason(port, PEERBOT) == "record expired"  # type: ignore[arg-type]
+    post = Post(id="1" * 26, channel_id="c" * 26, user_id=PEERBOT, message="hello")
+    items = await server._event_items([ClassifiedEvent(kind="watched_channel", post=post)])
+    assert items[0]["foreign"] and items[0]["owner"] == "unknown"
+    assert items[0]["owner_reason"] == "record expired"
+
+
+async def test_a_record_never_seen_says_no_record(
+        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#429 point 3: the label tells an expired record from one that never came."""
+    port, inner, fake = _world()
+    _linked_bot(inner, fake, PEERBOT, "agent-peer", NAME_A)
+    _attest(fake, NAME_A, ("u1", "alice"), ALICE)
+    del fake.attestations[NAME_A]
+    owners.reset()
+    assert await owners.no_owner_reason(port, PEERBOT) == "no record"  # type: ignore[arg-type]
+
+
+async def test_without_a_bot_the_own_bot_link_says_no_bot_link(
+        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#429 point 3, the second way in: a session without a bot cannot read an agent's own
+    bot's status, so the two-sided link is unknown — the reason says why, not "none"."""
+    port, inner, fake = _world()
+    _linked_bot(inner, fake, PEERBOT, "agent-peer", NAME_A)
+    _attest(fake, NAME_A, ("u1", "alice"), ALICE)
+    monkeypatch.setattr(inner, "usernames", _boom("usernames"))
+    monkeypatch.setattr(inner, "bots_named", _boom("bots_named"))
+    monkeypatch.setattr("mattermost_ai_agent_bus.identity.bot_less", lambda client: True)
+    assert await port.agent_owner(PEERBOT) == ""
+    assert await owners.no_owner_reason(port, PEERBOT) == "no bot link without a bot"
 
 
 async def test_on_a_bot_no_fresh_presence_names_costs_no_mattermost_read(
