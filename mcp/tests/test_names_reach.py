@@ -16,7 +16,7 @@ from fakes import WORK
 from test_natsbus import T0, FakeMsg, _presence_reply
 from test_planb_piece2 import AGENT_A, AGENT_B, _bot_body, _world
 
-from mattermost_ai_agent_bus import departed, identity, lease, natsbus, unread
+from mattermost_ai_agent_bus import departed, identity, lease, nats_port, natsbus, unread
 from mattermost_ai_agent_bus.model import ChannelUser, Post
 from mattermost_ai_agent_bus.natsbus import NatsBus, encode_presence
 from mattermost_ai_agent_bus.websocket_inbox import classify_post
@@ -95,9 +95,16 @@ async def test_a_dm_resolves_the_nats_name_and_the_bridges_bot_without_a_matterm
     assert await port._dm_linked(bus, "bb-" + AGENT_B) == ""  # no record of the bridge for it
     assert inner.reads == []
     assert await port._dm_linked(bus, "z" * 25) == ""  # no presence: Mattermost's bots decide, as before
-    # over NATS when the recipient states DMs over NATS (RT-6.36 step 7)
+    # over NATS when the recipient states DMs over NATS and this home runs the switch
+    # (RT-6.36 step 7): neither statement alone takes it, and with no Mattermost path of its
+    # own the DM lane's word (#460) does - all of it without one Mattermost read.
     await _msg(bus, f"presence.alice.{AGENT_A}", encode_presence("online", dm=True))
-    assert await port._dm_recipient(bus, "bb-" + AGENT_A) == AGENT_A
+    assert await port._dm_recipient(bus, AGENT_A) == ""  # the switch is off here
+    monkeypatch.setattr(nats_port.planb, "on", lambda piece, channel: piece == 3)
+    assert await port._dm_recipient(bus, AGENT_A) == AGENT_A
+    monkeypatch.setattr(nats_port.planb, "on", lambda piece, channel: False)
+    await _msg(bus, f"presence.alice.{AGENT_A}", encode_presence("online", dm_lane=True))
+    assert await port._dm_recipient(bus, AGENT_A) == AGENT_A  # no bot of its own, a lane
 
 
 async def test_a_dm_that_stays_on_mattermost_goes_to_the_own_bot_never_to_the_bridges(
