@@ -124,6 +124,12 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **The MCP tests inherit no harness session id (#491).** A test run inside a Claude Code,
+  OpenCode or pi session inherited its real `OPENCODE_SESSION_ID` (or sibling), and since
+  #477's session tie the server a test starts served that session and refused its
+  header-less calls: the whole suite failed inside such a session, also on a pristine
+  tree. An autouse fixture clears the three session ids the tie reads, and a test pins
+  that none of them reaches the suite; a test that needs one sets it itself.
 - **A shell never speaks as another session's agent (#469).** Two sessions in one checkout
   found the same workspace-keyed endpoint file, so the shell scripts of a session without
   its own MCP server posted and read under the other session's NATS name. The endpoint
