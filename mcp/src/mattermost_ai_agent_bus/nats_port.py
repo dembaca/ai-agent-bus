@@ -4245,12 +4245,15 @@ class NatsPort:
 
     def _circle(self, agent: str, *, at: float | None = None) -> AttestedCircle | None:
         """The agent's circle by anchors: its attestation, when the owner anchor in it is the
-        one its presence subject pins; None otherwise (no usable attestation). With `at`, the
-        record that covered that time (a post read from history, #438); without, the fresh one."""
+        one its presence subject pins; None otherwise (no usable attestation). With `at` (a post
+        read from history, #438), the record that covered that time when the session kept one -
+        it alone then, also against today's; when it kept none (the time is older than the
+        short history, or before the session's start), the fresh one, as for a live post
+        (decision 11 as corrected on 2026-12-02): never wider than the live judgement."""
         bus = self._bus if self._fatal is None else None
         if bus is None:
             return None
-        att = bus.attestation_covering(agent, at) if at is not None else bus.attestation_of(agent)
+        att = (bus.attestation_covering(agent, at) if at is not None else None) or bus.attestation_of(agent)
         anchor = bus.anchor_of(agent)
         if att is None or not anchor or att.owner_anchor != anchor:
             return None

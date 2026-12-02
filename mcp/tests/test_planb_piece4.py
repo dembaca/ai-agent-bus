@@ -684,8 +684,9 @@ async def test_against_a_real_server_the_switch_and_the_records_decide(
 async def test_a_read_back_post_is_judged_by_the_record_that_covered_its_time(
         on: None, monkeypatch: pytest.MonkeyPatch) -> None:
     """#438: a post read from history is judged by the attestation that covered its time, so an
-    agent that was a peer when it posted stays one after its credential expired; a time no
-    record covers is "owner not known now" (''), never a peer. A live read keeps the fresh rule."""
+    agent that was a peer when it posted stays one after its credential expired; a time no kept
+    record covers takes the live rule (decision 11 as corrected), so it is "owner not known now"
+    ('') only when the live record is gone too. A live read keeps the fresh rule."""
     port, inner, fake = _world()
     _no_mattermost_trust(monkeypatch, inner)
     first = Attestation("u1", "alice", ALICE, False, 1_600.0)
@@ -698,12 +699,13 @@ async def test_a_read_back_post_is_judged_by_the_record_that_covered_its_time(
     assert await port.agent_owner(NAME_A) == "alice"                 # live, fresh
     assert await port.agent_owner(NAME_A, at=1_500.0) == "alice"     # the first record covered it
     assert await port.agent_owner(NAME_A, at=2_500.0) == "alice"     # the second one
-    assert await port.agent_owner(NAME_A, at=900.0) == ""            # before every record
+    assert await port.agent_owner(NAME_A, at=900.0) == "alice"       # before every record: the live rule
     # the live record is gone: the live rule fails closed, the history rule still judges
     fake.attestations[NAME_A] = Attestation("u1", "alice", ALICE, False, 2_000.0)
     fake.server_now = 2_100.0
     assert await port.agent_owner(NAME_A) == ""
     assert await port.agent_owner(NAME_A, at=1_500.0) == "alice"
+    assert await port.agent_owner(NAME_A, at=900.0) == ""            # no record then, none now
 
 
 def test_no_approval_path_passes_a_posts_time() -> None:
@@ -781,12 +783,31 @@ async def _history_world(monkeypatch: pytest.MonkeyPatch) -> tuple[NatsPort, Fak
     return port, fake, now
 
 
-async def test_decision_11_a_time_no_record_covered_stays_foreign(on: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Decision 11 (1): a post from a time no kept record covered is foreign, even while today's
-    record is fresh and would make the agent a peer; the covered time is a peer."""
-    port, _fake, now = await _history_world(monkeypatch)
+async def test_decision_11_a_time_no_record_covered_takes_the_live_rule(
+        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Decision 11 (1), as corrected (fcae45, 2026-12-02): a post from a time no kept record
+    covered is judged by the live rule, never wider. A gone agent (no fresh record) stays
+    foreign; a live peer stays a peer, so its old TASK roots are not lost; a covered time is
+    judged by its own record."""
+    port, fake, now = await _history_world(monkeypatch)
+    assert await owners.foreign(port, {NAME_A}, at={NAME_A: now - 5000}) == {}  # type: ignore[arg-type]
+    assert await owners.foreign(port, {NAME_A}, at={NAME_A: now - 1300}) == {}  # type: ignore[arg-type]
+    del fake.attestations[NAME_A]  # gone today
     assert NAME_A in await owners.foreign(port, {NAME_A}, at={NAME_A: now - 5000})  # type: ignore[arg-type]
     assert await owners.foreign(port, {NAME_A}, at={NAME_A: now - 1300}) == {}  # type: ignore[arg-type]
+
+
+async def test_a_live_peers_task_root_older_than_the_kept_history_is_still_a_task(
+        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """fcae45's read of #448: after a session start the session keeps only the newest record of
+    each agent. A live peer's TASK root from hours before, which no kept record covers, is still
+    a peer's (a task row), by the live rule; a gone agent's is not."""
+    port, fake, now = await _history_world(monkeypatch)
+    fake.attestation_written[NAME_A] = [(now - 300, fake.attestations[NAME_A])]  # only the newest
+    root = _post("t", NAME_A, now - 6 * 3600)
+    assert await gate.author_classes(port, [root], at=server._post_times([root])) == [gate.AGENT]  # type: ignore[arg-type]
+    del fake.attestations[NAME_A]
+    assert await gate.author_classes(port, [root], at=server._post_times([root])) == [gate.FOREIGN]  # type: ignore[arg-type]
 
 
 async def test_decision_11_a_record_of_that_time_naming_another_owner_is_never_todays_peer(

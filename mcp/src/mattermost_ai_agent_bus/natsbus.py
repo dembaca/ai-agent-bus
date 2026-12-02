@@ -2799,7 +2799,7 @@ class NatsBus:
         at or before it (ATTEST_LEEWAY_SEC earlier for clock skew), and only when its `exp` still
         reached it (with the same leeway). An older record never stands in for a newer one that
         did not reach the time. None when no record the session kept covers the time - the
-        caller then counts the sender as "owner not known now", never as a peer (#438)."""
+        port then judges by the live record, never wider than a live post (#438)."""
         for _seq, written, att in reversed(self._attest.get(agent) or ()):
             if written - ATTEST_LEEWAY_SEC <= at:
                 return att if at <= att.exp + ATTEST_LEEWAY_SEC else None
