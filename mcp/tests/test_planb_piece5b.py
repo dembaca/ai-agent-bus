@@ -211,6 +211,11 @@ async def test_with_the_switch_on_the_reads_come_from_the_bridge_and_no_mattermo
             assert by_id[ASK].title == "deploy?" and by_id[ASK].props["a2a"]["kind"] == a2a.ASK
             recent = await port.list_recent(channel_id=WORK, per_page=2)
             assert [p.id for p in recent] == [P2, ASK]  # the newest two, oldest first
+            # #503: list_recent reads each post's links again from its JSON, and the reactions
+            # the history answer carried must survive that: the same post has them in channel_posts
+            every = {p.id: p for p in await port.list_recent(channel_id=WORK, per_page=5)}
+            assert [r.user_id for r in every[P1].reactions] == ["hu:bob-anchor"]
+            assert [r.post_id for r in every[P1].reactions] == [P1]
             after = await port.posts_after(base - 2500, channel_id=WORK)
             assert [p.id for p in after] == [P2, ASK]
             thread = await port.thread(P1)
