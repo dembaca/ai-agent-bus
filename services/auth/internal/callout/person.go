@@ -120,6 +120,9 @@ type Persons interface {
 	Anchor(ctx context.Context, sub string) (string, bool, error)
 	// Visible are the channels the person may see.
 	Visible(ctx context.Context, sub string) ([]string, error)
+	// Readable are the channels whose goal records the person may read: their
+	// memberships and the public channels, not those of agents that trust them.
+	Readable(ctx context.Context, sub string) ([]string, error)
 	// Answerable are the homes where the person may answer an ask from the
 	// console: those of the agents that are theirs or trust them directly,
 	// by the trust index, never a channel the person may only read.
@@ -131,6 +134,12 @@ type Persons interface {
 type PersonConsumers interface {
 	// anchor: the person's anchor as a subject token, for its own theft notices (RT-6.34).
 	EnsurePerson(ctx context.Context, person, anchor, login string, channels []string, maxLogins int) error
+}
+
+// PersonGoalsConsumers makes a login's goals consumer (RT-6.46 step 4) and says whether this
+// login made or checked it. A Consumers that offers no such method gives no login the goals.
+type PersonGoalsConsumers interface {
+	EnsurePersonGoals(ctx context.Context, person, login string, channels []string) (bool, error)
 }
 
 type personHooks struct {
@@ -226,6 +235,46 @@ type PersonRecord struct {
 	Exp    int64  `json:"exp"`
 }
 
+// personConsumers makes the login's consumers and, when this login did not make or check its
+// goals consumer (the GOALS rights lost, the goal records off, no channel, or a Consumers
+// without it), denies the credential deliver.person.<login>.goals: a goals consumer it could
+// not remove or update may still carry a home the person has left (RT-6.46 step 4). The deny
+// is part of the credential, so this runs before it is encoded.
+func (s *Service) personConsumers(ctx context.Context, uc *jwt.UserClaims, person, tok, login string, channels, readable []string) error {
+	goals := false
+	if c := s.consumerHook(); c != nil {
+		pc, ok := c.(PersonConsumers)
+		if !ok {
+			return ErrPersonPath
+		}
+		if err := pc.EnsurePerson(ctx, person, tok, login, channels, s.cfg.Console.MaxLogins); err != nil {
+			return fmt.Errorf("consumers could not be made: %w", err)
+		}
+		if pg, ok := c.(PersonGoalsConsumers); ok {
+			var err error
+			if goals, err = pg.EnsurePersonGoals(ctx, person, login, readable); err != nil {
+				return fmt.Errorf("consumers could not be made: %w", err)
+			}
+		}
+	}
+	if !goals {
+		uc.Permissions.Sub.Deny.Add(consumers.PersonDeliver(login, "goals"))
+	}
+	return nil
+}
+
+// visibleAndReadable reads the channels the person may see and, of them, those whose goal
+// records it may read (memberships and public channels).
+func visibleAndReadable(ctx context.Context, dir Persons, sub string) (channels, readable []string, err error) {
+	if channels, err = dir.Visible(ctx, sub); err != nil {
+		return nil, nil, fmt.Errorf("%w: channels: %v", token.ErrDirectory, err)
+	}
+	if readable, err = dir.Readable(ctx, sub); err != nil {
+		return nil, nil, fmt.Errorf("%w: readable channels: %v", token.ErrDirectory, err)
+	}
+	return channels, readable, nil
+}
+
 // authorizePerson issues an operator's credential.
 func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationRequestClaims, raw string, now time.Time) (string, []any, error) {
 	opts := req.ConnectOptions
@@ -259,9 +308,9 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	}
 	person, login := s.cfg.Console.PersonPrefix+tok, loginOf(key)
 	who = append(who, "person", person, "login", login)
-	channels, err := h.dir.Visible(ctx, id.Subject)
+	channels, readable, err := visibleAndReadable(ctx, h.dir, id.Subject)
 	if err != nil {
-		return "", who, fmt.Errorf("%w: channels: %v", token.ErrDirectory, err)
+		return "", who, err
 	}
 	who = append(who, "channels", channels)
 	// Read at every issue, so the right follows the trust index at each
@@ -292,6 +341,9 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	uc.Limits.Payload = MaxAnswer
 	uc.AllowedConnectionTypes.Add(jwt.ConnectionTypeStandard)
 	uc.Tags.Add("person")
+	if err := s.personConsumers(ctx, uc, person, tok, login, channels, readable); err != nil {
+		return "", who, err
+	}
 	vr := jwt.CreateValidationResults()
 	uc.Validate(vr)
 	if errs := vr.Errors(); len(errs) > 0 {
@@ -301,15 +353,6 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	userJWT, err := uc.Encode(s.issuer)
 	if err != nil {
 		return "", who, err
-	}
-	if c := s.consumerHook(); c != nil {
-		pc, ok := c.(PersonConsumers)
-		if !ok {
-			return "", who, ErrPersonPath
-		}
-		if err := pc.EnsurePerson(ctx, person, tok, login, channels, s.cfg.Console.MaxLogins); err != nil {
-			return "", who, fmt.Errorf("consumers could not be made: %w", err)
-		}
 	}
 	if at, _ := s.attestHooks(); at != nil {
 		body, _ := json.Marshal(PersonRecord{V: 1, Name: person, Anchor: tok, IAT: now.Unix(), Exp: uc.Expires})

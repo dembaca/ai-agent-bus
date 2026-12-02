@@ -492,7 +492,7 @@ export interface Goal {
 export interface GoalGroup { key: string; label: string; goals: Goal[] }
 
 /** `GET /v1/goals?by=&scope=`: the goals of the homes in view, grouped by the server; the done
- * and dropped ones apart. `reading.reason` says why there is nothing (no goals consumer yet). */
+ * and dropped ones apart. `reading.reason` says why there is nothing (none arrived, none read). */
 export interface GoalsAnswer {
   by: GoalBy
   scope: Scope

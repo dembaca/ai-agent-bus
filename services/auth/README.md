@@ -387,7 +387,12 @@ signed by the account key, valid 15 minutes from the check:
   may read `deliver.<agent>.goals` only when its login made or checked the goals
   consumer for its home; otherwise the subject is denied, since a consumer the
   service could not remove or update may carry another home's record (RT-6.46
-  steps 1 and 4). The STATS history (RT-6.45): an existing `STATS`
+  steps 1 and 4). A console login gets its own goals consumer the same way
+  (`<name>_<login>_goals`, 90 days, the person's memberships and the public
+  channels, RT-6.43 step 3): its credential reads `deliver.person.<login>.goals`
+  only when that login made or checked it, a consumer of that name that is
+  another person's refuses the login, and one left with no channel is deleted.
+  The STATS history (RT-6.45): an existing `STATS`
   made with other limits gets the age, the cap per subject and a smaller
   size changed in place at the start, up or down (a larger size is kept;
   a stream with an age up to 365 days and a cap up to 500 passes the check,
