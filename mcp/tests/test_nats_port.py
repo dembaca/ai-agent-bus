@@ -2996,3 +2996,19 @@ def test_with_links_keeps_what_the_port_attached_beside_the_json() -> None:
     assert [r.emoji_name for r in again.reactions] == ["eyes"] and [f.id for f in again.files] == ["f" * 26]
     bare = dataclasses.replace(base, title="", kind=None, reactions=(), files=(), reply_count=0)
     assert (with_links(bare, "").title, with_links(bare, "").kind) == ("deploy?", a2a.ASK)  # read from the JSON
+    # a bot's history post is a bare Post whose JSON carries the reply count and the file ids: the
+    # port attached nothing, so both come from the JSON (the crown's probe: 4 and f1, f2 at #506's first head)
+    bots = post_of({**raw, "reply_count": 4, "file_ids": ["f1", "f2"]})
+    bare_bot = dataclasses.replace(bots, reply_count=0, files=(), reactions=())
+    got = with_links(bare_bot, "")
+    assert got.reply_count == 4 and [f.id for f in got.files] == ["f1", "f2"]
+    # a reaction the port attached none of comes back from the JSON with Mattermost's own user id, and a
+    # session over NATS names its trusted humans `hu:<anchor>` (piece 4): it is shown, never trusted
+    from mattermost_ai_agent_bus import slim
+    mm_user = "m" * 26
+    with_json = post_of({**raw, "metadata": {"reactions": [
+        {"user_id": mm_user, "post_id": base.id, "emoji_name": "+1", "create_at": 5}]}})
+    shown = with_links(dataclasses.replace(with_json, reactions=()), "")
+    assert [r.user_id for r in shown.reactions] == [mm_user]  # Mattermost's id, not `hu:`
+    rows = slim._reactions(shown, {}, {"hu:alice-anchor": "alice"})["reactions"]
+    assert [(r["emoji"], r["trusted_human"]) for r in rows] == [("+1", False)]

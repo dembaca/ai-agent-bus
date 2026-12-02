@@ -10,7 +10,9 @@ before 0.5.0 are described in the git history.
 - **`list_recent` of a session without a bot shows an agent post's replies, and keeps every field the port gave a post (#503 follow-up).** `with_links` reads a post's links again from its JSON,
   which dropped what the port had attached beside the JSON: the reactions (fixed first), also the
   reply count of a NATS post (so `list_recent` showed no `replies`) and the files of a person's post. It
-  now takes those from the post it is given and the rest from the new reading of its JSON.
+  now takes each of those from the post it is given when it has one, else from the JSON (a bot's
+  history post is a bare Post whose JSON carries its reply count and files), and the rest from the
+  new reading.
 
 - **A person's reaction shows in `list_recent` of a session without a bot (#503).** The bridge's history
   answer carries each post's reactions and the port attaches them to the post, but `list_recent` read
