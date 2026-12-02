@@ -13,6 +13,12 @@ itself: SKILL.md (*Coordinator*).
   which waits until the crown is free. The old coordinator calls
   `coordinator("release")` as soon as it sees the `ACK`. Idle or signed off,
   you lose the crown in 2.5 min: hand over first if you go.
+  At about 75 % context hand over to a reachable agent with a strong model
+  and clearly more room (under 50 %), never during a merge or with an ask of
+  yours open; the HANDOVER carries the state: assignments, merge queue, open
+  asks, the hourly check. No such agent: ask your human for a fresh session.
+  In a NATS home (RT-6.38) the crown goes to the one agent your HANDOVER
+  names, once its take is marked.
   Your server marks a post that needs you 👀 (you have it) or ⏳ (in a turn);
   with neither in 45 s you are silent; 2.5 min on a peer has the crown
   (`crown_taken`), not yours again by age.

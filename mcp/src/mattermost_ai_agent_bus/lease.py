@@ -31,7 +31,7 @@ import os
 import re
 import time
 import weakref
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -246,6 +246,9 @@ CLAIM_RENEW_SEC = 23 * 3600
 # After a release or a self-yield the file lease is not armed again for this long: the
 # claim's copy takes a moment to come back, and until then the view still names this agent.
 NATS_YIELD_SEC = 10
+# How long a holder's server keeps the agent its HANDOVER named, for the release that follows
+# (RT-6.38 step 12, #454).
+HANDOVER_KEEP_SEC = 1800
 HINT_NATS_DOWN = "crown over NATS not reachable"
 
 
@@ -258,7 +261,10 @@ class CrownView:
     claim is by the server's clock, None without one; claimants: the claims with a fresh
     presence of a member, in claim order, before the standing rule; members: the names among
     the claimants and the fresh presences that announced their membership; why: why nobody
-    stands ('' while somebody does), for `take` and the `crown` debug lines (#243)."""
+    stands ('' while somebody does), for `take` and the `crown` debug lines (#243);
+    take_pending: this session's own claim is a pending take; handover: (holder, taker, server
+    time) of a recorded handover that still counts (step 12: young enough, the taker stands
+    with a pending take), None otherwise."""
 
     me: str
     holder: str = ""
@@ -268,6 +274,8 @@ class CrownView:
     claimants: tuple[str, ...] = ()
     members: tuple[str, ...] = ()
     why: str = ""
+    take_pending: bool = False
+    handover: tuple[str, str, float] | None = None
 
     @property
     def mine(self) -> bool:
@@ -290,7 +298,11 @@ class NatsSource(Protocol):
         """Read what the view needs from Mattermost (the trusted humans)."""
         ...
 
-    async def claim(self, home: str) -> None: ...
+    async def claim(self, home: str, take: bool = False, to: str = "") -> None: ...
+
+    def named(self, to: str) -> str:
+        """The one fresh NATS name `to` names by a name only that session owns, '' for none."""
+        ...
 
     def linked(self, rows: Iterable[Mapping[str, Any]]) -> dict[str, str]: ...
 
@@ -1702,17 +1714,31 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
             return f"no holder: nobody stands ({view.why or 'no reason known'})"
         who = (f"@{holder['username']} holds the crown over NATS" if holder
                else f"a NATS agent without a linked bot holds it ({view.holder})")
-        return f"pending: {who}; the claim order decides and cannot be overtaken, so take waits for it to pass"
+        if not view.member:
+            return f"pending: {who}; the claim order decides, so take waits for it to pass"
+        if not view.take_pending:
+            # step 12: a claim marked take (it moves behind); the others step aside for this
+            # agent once the holder's release names it
+            await source.claim(name, take=True)
+        return (f"pending: {who}; your take is marked: the crown comes to you once the holder releases "
+                "naming you in its HANDOVER, otherwise the claim order decides")
     if action == "release":
         if not view.mine:
             return "not held by you: nothing to release"
         others = [c for c in view.candidates if c != view.me]
+        target = _handover_target(view.me)
+        _forget_handover()
         if view.member:
-            await source.claim(name)  # a new claim moves behind every other
+            # a new claim moves behind every other; one naming the HANDOVER's agent makes the
+            # claims ahead of it step aside while its take is pending (step 12)
+            await source.claim(name, to=target[0] if target else "")
         if not others:
             return "released; no other fresh claim here, the crown stays with you"
         _save_coord(uid, 0, 0, now + NATS_YIELD_SEC)
         await _render(client)
+        if target and view.member:
+            return (f"released, handed to {target[1]}: it holds the crown once its take is marked, "
+                    "otherwise the claim order decides")
         return "released"
 
     # tick: claim, then arm or drop the mirror.
@@ -1723,6 +1749,18 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
             return ""
         view = state.view
         _nats_hold_track(view)
+    if view.handover is not None and _step_aside_due(view):
+        # step 12: a claim ahead of the agent a holder's release named, whose take is pending,
+        # moves behind it, once per handover; no mirror is armed for the crown meanwhile
+        if len(_stepped_aside) >= 64:
+            _stepped_aside.discard(min(_stepped_aside, key=lambda h: h[2]))
+        _stepped_aside.add(view.handover)
+        await source.claim(name)
+        if view.mine or _coord(uid).get("CROWN_UNTIL", 0) > now:
+            _save_coord(uid, 0, 0, now + NATS_YIELD_SEC)
+            await _render(client)
+        log.info("crown: stepped aside for the handover to %s (RT-6.38)", view.handover[1])
+        return ""
     state_file = _coord(uid)
     crown, yield_until = state_file.get("CROWN_UNTIL", 0), state_file.get("YIELD_UNTIL", 0)
     if view.mine:
@@ -1734,6 +1772,74 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
     if cid not in _header_line and crown_held(uid):
         await _header(client, cid, uid)  # once per process while holding (step 7)
     return ""
+
+
+# --- the handover over NATS (RT-6.38 step 12, #454) ---------------------------------------
+
+# The agent this holder's HANDOVER named: (NATS name, the name the post used, epoch s).
+_handover_to: tuple[str, str, float] | None = None
+# The handovers (holder, taker, server time) this session stepped aside for: once each.
+_stepped_aside: set[tuple[str, str, float]] = set()
+
+
+def _handover_target(me: str) -> tuple[str, str] | None:
+    """(NATS name, name the post used) of the agent this holder's last HANDOVER named, younger
+    than HANDOVER_KEEP_SEC; None for none."""
+    got = _handover_to
+    if got is None or time.time() - got[2] >= HANDOVER_KEEP_SEC or got[0] == me:
+        return None
+    return got[0], got[1]
+
+
+def _forget_handover() -> None:
+    global _handover_to
+    _handover_to = None
+
+
+def _step_aside_due(view: CrownView) -> bool:
+    """This agent's claim stands ahead of the taker of a handover that counts (CrownView.handover:
+    the holder's release named it, its take is pending) and it has not stepped aside for that
+    handover yet (RT-6.38 step 12)."""
+    got = view.handover
+    if got is None or got in _stepped_aside or not view.member:
+        return False
+    taker, order = got[1], view.candidates
+    return (taker != view.me and view.me in order and taker in order
+            and order.index(view.me) < order.index(taker))
+
+
+async def note_handover(client: ChatPort, names: Sequence[str], channel_id: str) -> str:
+    """A HANDOVER this session posted (RT-6.38 step 12): while it holds the crown of its home over
+    NATS and the post is in the home, remember the agent it names when the names (`names`, the
+    agents it @-mentions) all resolve to one NATS name: the name itself, the bridge's bot of it
+    or a bot with a proven link. Zero or several agents: nothing is remembered (an earlier one is
+    forgotten). The release that follows names it. Returns the NATS name, '' for none; never
+    raises."""
+    global _handover_to
+    try:
+        source = _nats_source
+        if source is None or not is_nats_home(client.work_channel_name):
+            return ""
+        cid = await home_id(client)
+        if channel_id and channel_id != cid:
+            return ""
+        state = nats_state()
+        if state.kind != "ok" or state.view is None or not state.view.mine:
+            return ""
+        _handover_to = None
+        if not names:
+            return ""
+        rows = _at_home(await _rows(client, cid, client.work_channel_name), client.work_channel_name)
+        links = await _linked_owned(client, source, rows)
+        by_user = {str(r.get("username") or "").lower(): links.get(str(r["id"]), "") for r in rows}
+        got = {source.named(n) or by_user.get(n.lower(), "") for n in names}
+        if len(got) != 1 or "" in got or state.view.me in got:
+            return ""
+        _handover_to = (got.pop(), names[0], time.time())
+        return _handover_to[0]
+    except Exception as exc:  # noqa: BLE001 — the post is out; the claim order decides
+        log.info("handover not noted: %s", type(exc).__name__)
+        return ""
 
 
 # --- the slot (ADR-007 step 2) -----------------------------------------------------------
@@ -2334,10 +2440,13 @@ async def heartbeat(get_client: Callable[[], Awaitable[ChatPort | None]],
 
 def _nats_arm_due(uid: str) -> bool:
     """RT-6.38: in a home over NATS the NATS view says this agent holds the crown, but its
-    mirror is not armed (the crown just passed to it): tick now, not at the next tick."""
+    mirror is not armed (the crown just passed to it), or this agent steps aside for a handover
+    (step 12): tick now, not at the next tick."""
     if not _nats_home:
         return False
     state = nats_state()
+    if state.kind == "ok" and state.view is not None and _step_aside_due(state.view):
+        return True
     if state.kind != "ok" or state.view is None or not state.view.mine:
         return False
     coord = _coord(uid)
