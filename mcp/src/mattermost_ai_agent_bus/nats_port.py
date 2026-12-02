@@ -4367,6 +4367,8 @@ class NatsPort:
         if not any(bus.bot_of(n) == user_id and bus.presence_of(n) != "offline"
                    for n in bus.presence_snapshot()):
             return ""
+        if identity.bot_less(self):
+            return ""  # without a bot no Mattermost read (#479): no link, so the bot has no owner
         try:
             username = (await self.inner.usernames({user_id})).get(user_id, "")
             user = (await self.inner.bots_named({username})).get(username.lower()) if username else None
