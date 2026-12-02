@@ -15,15 +15,19 @@
 //
 // The link is relative (`/<team>/pl/<id>`), which Mattermost resolves against
 // its own site address: the bridge's own address for Mattermost may be an
-// internal one. Its text is readable, never the id: the start of the post, or
-// "post in <channel> at <time>" when it has none worth showing. Code spans and
-// fences, ids inside a URL or a link, and ids a word runs into stay as written.
-// A lookup that fails leaves the id as text: a link is a help, never a reason
-// to hold a post back.
+// internal one. Its text is readable, never the id. The start of a post is
+// quoted only in the channel the post is in: an agent that may write to one
+// channel could otherwise name a post of another (a NATS id is a number) and
+// have its start copied over; there, and for a post with nothing to show, the
+// text says "post in <channel> at <time> UTC". Code (fences, indented blocks,
+// backtick spans of any length), links, images, URLs and an id a word runs into
+// stay as written. A lookup that fails leaves the id as text: a link is a help,
+// never a reason to hold a post back.
 package postlinks
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"regexp"
 	"slices"
@@ -38,11 +42,13 @@ import (
 
 const (
 	maxLinks    = 10                     // ids linked in one post; the rest stay text
+	maxLookups  = 10                     // uncached lookups (a read or a map lookup) for one post
 	labelRunes  = 48                     // the start of a post shown as a link's text
 	budget      = 5 * time.Second        // all lookups of one post
 	readTimeout = 3 * time.Second        // one lookup
 	hitTTL      = 5 * time.Minute        // a post's label is kept
-	missTTL     = 30 * time.Second       // an id that is no post, or a failed read, is not asked again at once
+	missTTL     = 30 * time.Second       // an id that is no post is not asked again at once
+	pauseFor    = 30 * time.Second       // no linking after a lookup that timed out
 	cacheMax    = 1024                   // entries; a full cache starts again
 	timeFormat  = "2006-01-02 15:04 UTC" // the time in a label without a start
 )
@@ -50,6 +56,13 @@ const (
 // idPattern finds the two kinds of id: a NATS id (`n1:<channel>:<seq>`) and a
 // 26-character Mattermost id.
 var idPattern = regexp.MustCompile(`n1:[a-z0-9_-]+:[0-9]+|[a-z0-9]{26}`)
+
+// protected finds what an id inside must not be linked: a link or an image with
+// its text, title and target, an autolink, a URL, and a reference definition.
+var protected = regexp.MustCompile(`(?mi)!?\[[^\]\n]*\]\([^)\n]*\)|<[a-z][a-z0-9+.-]*:[^>\s]*>|(?:https?|ftp)://[^\s<>]+|www\.[^\s<>]+|^ {0,3}\[[^\]\n]+\]:[^\n]*`)
+
+// urlPattern finds an address in the start of a post.
+var urlPattern = regexp.MustCompile(`\S*://\S*`)
 
 // Post is what a link needs of a Mattermost post.
 type Post struct {
@@ -92,48 +105,74 @@ type Linker struct {
 	Channels func(ctx context.Context) (map[string]string, error)
 	Log      *slog.Logger
 
-	mu    sync.Mutex
-	cache map[string]entry
+	mu     sync.Mutex
+	cache  map[string]entry
+	paused time.Time // no linking before this
+}
+
+// info is what is known of a linkable post: where it is, and the two texts a
+// link to it may have.
+type info struct {
+	channelID string
+	start     string // the start of the post, "" when there is nothing to show
+	neutral   string // "post in <channel> at <time> UTC"
+}
+
+// text is the link's text in the channel dest: the start of the post only in
+// the post's own channel.
+func (i info) text(dest string) string {
+	if i.channelID == dest && i.start != "" {
+		return i.start
+	}
+	return i.neutral
 }
 
 type entry struct {
-	label string // "" for an id that is no post to link
+	info  info
+	ok    bool // false: an id that is no post to link
 	until time.Time
 }
 
-// Rewrite returns text with its post ids linked where it can; text it cannot
-// improve comes back as it was.
-func (l *Linker) Rewrite(ctx context.Context, text string) string {
-	if l == nil || l.Reader == nil || l.Channels == nil || !idPattern.MatchString(text) {
+// quota bounds the work for one post: the links made and the uncached lookups.
+type quota struct{ links, lookups int }
+
+// Rewrite returns text, a post of the channel dest, with its post ids linked
+// where it can; text it cannot improve comes back as it was.
+func (l *Linker) Rewrite(ctx context.Context, dest, text string) string {
+	if l == nil || l.Reader == nil || l.Channels == nil || !idPattern.MatchString(text) || l.isPaused() {
 		return text
 	}
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	var b strings.Builder
-	left := maxLinks
+	q := &quota{links: maxLinks, lookups: maxLookups}
 	for _, seg := range segments(text) {
 		if seg.code {
 			b.WriteString(seg.text)
 			continue
 		}
-		b.WriteString(l.prose(ctx, seg.text, &left))
+		b.WriteString(l.prose(ctx, dest, seg.text, q))
 	}
 	return b.String()
 }
 
 // prose links the ids of a stretch of text outside code.
-func (l *Linker) prose(ctx context.Context, s string, left *int) string {
+func (l *Linker) prose(ctx context.Context, dest, s string, q *quota) string {
+	skip := protected.FindAllStringIndex(s, -1)
 	var b strings.Builder
 	last := 0
 	for _, loc := range idPattern.FindAllStringIndex(s, -1) {
-		if *left == 0 || !standalone(s, loc[0], loc[1]) {
+		if q.links == 0 || q.lookups == 0 || ctx.Err() != nil {
+			break
+		}
+		if !standalone(s, loc[0], loc[1]) || within(skip, loc[0]) {
 			continue
 		}
-		link, ok := l.link(ctx, s[loc[0]:loc[1]])
+		link, ok := l.link(ctx, dest, s[loc[0]:loc[1]], q)
 		if !ok {
 			continue
 		}
-		*left--
+		q.links--
 		b.WriteString(s[last:loc[0]])
 		b.WriteString(link)
 		last = loc[1]
@@ -142,32 +181,42 @@ func (l *Linker) prose(ctx context.Context, s string, left *int) string {
 	return b.String()
 }
 
+func within(ranges [][]int, i int) bool {
+	for _, r := range ranges {
+		if i >= r[0] && i < r[1] {
+			return true
+		}
+	}
+	return false
+}
+
 // link is the markdown link for one id, or false: it stays text.
-func (l *Linker) link(ctx context.Context, tok string) (string, bool) {
+func (l *Linker) link(ctx context.Context, dest, tok string, q *quota) (string, bool) {
 	id := tok
 	if strings.HasPrefix(tok, "n1:") {
 		var ok bool
-		if id, ok = l.copyOf(ctx, tok); !ok {
+		if id, ok = l.copyOf(ctx, tok, q); !ok {
 			return "", false
 		}
 	}
-	label, ok := l.label(ctx, id)
+	text, ok := l.text(ctx, dest, id, q)
 	if !ok {
 		return "", false
 	}
-	return "[" + label + "](/" + l.Team + "/pl/" + id + ")", true
+	return "[" + text + "](/" + l.Team + "/pl/" + id + ")", true
 }
 
 // copyOf is the Mattermost copy of a NATS id of the bridge's map.
-func (l *Linker) copyOf(ctx context.Context, nats string) (string, bool) {
+func (l *Linker) copyOf(ctx context.Context, nats string, q *quota) (string, bool) {
 	parts := strings.Split(nats, ":")
-	if len(parts) != 3 || l.Copies == nil {
+	if len(parts) != 3 || l.Copies == nil || q.lookups == 0 {
 		return "", false
 	}
 	seq, err := strconv.ParseUint(parts[2], 10, 64)
 	if err != nil {
 		return "", false
 	}
+	q.lookups--
 	id, ok, err := l.Copies.Copy(ctx, parts[1], seq)
 	if err != nil {
 		l.note("the copy of a NATS id was not read", nats, err)
@@ -176,28 +225,45 @@ func (l *Linker) copyOf(ctx context.Context, nats string) (string, bool) {
 	return id, ok
 }
 
-// label is the readable text of a post's link, "" and false for a post that
-// is not to be linked.
-func (l *Linker) label(ctx context.Context, id string) (string, bool) {
-	if e, ok := l.cached(id); ok {
-		return e.label, e.label != ""
+// text is the link's text for a post in the channel dest, false for a post
+// that is not to be linked.
+func (l *Linker) text(ctx context.Context, dest, id string, q *quota) (string, bool) {
+	e, hit := l.cached(id)
+	if !hit {
+		if q.lookups == 0 {
+			return "", false
+		}
+		q.lookups--
+		e = l.fetch(ctx, id)
 	}
+	if !e.ok {
+		return "", false
+	}
+	return e.info.text(dest), true
+}
+
+// fetch reads a post and judges it. A lookup that was cut short (the post's own
+// budget, or a timeout) is not remembered as a miss, and a timeout pauses
+// linking for a while: a slow Mattermost must not hold every post back.
+func (l *Linker) fetch(ctx context.Context, id string) entry {
 	rctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
 	p, err := l.Reader.Read(rctx, id)
 	if err != nil {
-		l.keep(id, "", missTTL) // a read that fails or finds no post: asked again after a while
-		return "", false
+		if rctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
+			l.pause()
+			return entry{}
+		}
+		return l.keep(id, entry{}, missTTL)
 	}
 	names, err := l.Channels(ctx)
 	name, served := names[p.ChannelID]
 	if err != nil || !served || p.ID != id || p.DeleteAt != 0 || p.Type != "" {
-		l.keep(id, "", missTTL)
-		return "", false
+		return l.keep(id, entry{}, missTTL)
 	}
-	label := Label(p, name)
-	l.keep(id, label, hitTTL)
-	return label, true
+	i := info{channelID: p.ChannelID, start: Start(p.Message),
+		neutral: "post in " + name + " at " + time.UnixMilli(p.CreateAt).UTC().Format(timeFormat)}
+	return l.keep(id, entry{info: i, ok: true}, hitTTL)
 }
 
 func (l *Linker) cached(id string) (entry, bool) {
@@ -207,13 +273,27 @@ func (l *Linker) cached(id string) (entry, bool) {
 	return e, ok && time.Now().Before(e.until)
 }
 
-func (l *Linker) keep(id, label string, ttl time.Duration) {
+func (l *Linker) keep(id string, e entry, ttl time.Duration) entry {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.cache == nil || len(l.cache) >= cacheMax {
 		l.cache = map[string]entry{}
 	}
-	l.cache[id] = entry{label: label, until: time.Now().Add(ttl)}
+	e.until = time.Now().Add(ttl)
+	l.cache[id] = e
+	return e
+}
+
+func (l *Linker) pause() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.paused = time.Now().Add(pauseFor)
+}
+
+func (l *Linker) isPaused() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return time.Now().Before(l.paused)
 }
 
 func (l *Linker) note(msg, id string, err error) {
@@ -222,25 +302,16 @@ func (l *Linker) note(msg, id string, err error) {
 	}
 }
 
-// Label is the readable text of a link to p: the start of the post, else
-// where and when it was written.
-func Label(p Post, channel string) string {
-	if s := Start(p.Message); s != "" {
-		return s
-	}
-	return "post in " + channel + " at " + time.UnixMilli(p.CreateAt).UTC().Format(timeFormat)
-}
-
 // Start is the beginning of a post's text as a link's text: the bridge's own
-// sender line left out, whitespace collapsed, markdown and mention characters
-// dropped so the text cannot break the link or notify anyone, cut at a word
-// with a mark. "" when too little is left to read.
+// sender line left out, addresses dropped, whitespace collapsed, markdown and
+// mention characters dropped so the text cannot break the link or notify anyone,
+// cut at a word with a mark. "" when too little is left to read.
 func Start(message string) string {
 	msg := strings.TrimSpace(message)
 	if strings.HasPrefix(msg, mirror.SenderMark) {
 		_, msg, _ = strings.Cut(msg, "\n")
 	}
-	runes := squeeze(msg)
+	runes := squeeze(urlPattern.ReplaceAllString(msg, " "))
 	if letters(runes) < 3 {
 		return ""
 	}
@@ -303,20 +374,24 @@ func letters(rs []rune) int {
 	return n
 }
 
-// standalone says whether the id at s[i:j] is a word of its own: not part of
-// a longer word, a path, a query or an address, and neither the text nor the
-// target of a markdown link (`[<id>](…)`, `](<id>)`).
+// standalone says whether the id at s[i:j] is a word of its own: not part of a
+// longer word, a path, a query or an address, not an image (`!<id>`), not
+// followed by another `:<digit>` of a longer NATS id, and neither the text nor
+// the target of a markdown link (`[<id>](…)`, `](<id>)`).
 func standalone(s string, i, j int) bool {
-	if i > 0 && (strings.ContainsRune("_-/=?#&@~%+[", rune(s[i-1])) || isAlnum(s[i-1])) {
+	if i > 0 && (strings.ContainsRune("_-/=?#&@~%+[!", rune(s[i-1])) || isAlnum(s[i-1])) {
 		return false
 	}
 	if i >= 2 && s[i-2:i] == "](" {
 		return false
 	}
-	if j < len(s) && (isAlnum(s[j]) || s[j] == '_' || s[j] == '-' || s[j] == '/') {
+	if j >= len(s) {
+		return true
+	}
+	if isAlnum(s[j]) || s[j] == '_' || s[j] == '-' || s[j] == '/' {
 		return false
 	}
-	return true
+	return !(s[j] == ':' && j+1 < len(s) && isAlnum(s[j+1]))
 }
 
 func isAlnum(c byte) bool {
@@ -328,45 +403,119 @@ type segment struct {
 	code bool
 }
 
-// segments cuts a text into prose and code: fenced blocks and backtick spans
-// are code; an unclosed backtick makes the rest of its line code.
+// segments cuts a text into prose and code: fenced blocks (``` or ~~~),
+// indented blocks (four spaces or a tab, after a blank line or more code) and
+// backtick spans of any length, over a line break too. An unclosed span makes
+// the rest of its block code.
 func segments(text string) []segment {
-	var out []segment
-	fence := false
-	for _, line := range strings.SplitAfter(text, "\n") {
-		switch {
-		case strings.HasPrefix(strings.TrimLeft(line, " \t"), "```"):
-			fence = !fence
-			out = append(out, segment{line, true})
-		case fence:
-			out = append(out, segment{line, true})
-		default:
-			out = append(out, spans(line)...)
+	var (
+		out      []segment
+		prose    strings.Builder
+		fence    string
+		prevCode = true // a blank start: indented code may open
+	)
+	flush := func() {
+		if prose.Len() > 0 {
+			out = append(out, spans(prose.String())...)
+			prose.Reset()
 		}
+	}
+	for _, line := range strings.SplitAfter(text, "\n") {
+		blank := strings.TrimSpace(line) == ""
+		switch {
+		case fence != "":
+			out = append(out, segment{line, true})
+			if closesFence(line, fence) {
+				fence = ""
+			}
+		case opensFence(line) != "":
+			flush()
+			fence = opensFence(line)
+			out = append(out, segment{line, true})
+		case prevCode && !blank && indented(line):
+			flush()
+			out = append(out, segment{line, true})
+			prevCode = true
+			continue
+		default:
+			prose.WriteString(line)
+		}
+		prevCode = blank || fence != ""
+	}
+	flush()
+	return out
+}
+
+// opensFence is the fence a line opens (``` or ~~~, three or more), else "".
+func opensFence(line string) string {
+	t := strings.TrimLeft(line, " ")
+	if len(line)-len(t) > 3 || len(t) < 3 || (t[0] != '`' && t[0] != '~') {
+		return ""
+	}
+	n := runLen(t, t[0])
+	if n < 3 || (t[0] == '`' && strings.Contains(t[n:], "`")) {
+		return ""
+	}
+	return t[:n]
+}
+
+// closesFence says whether a line closes the fence: the same character, at least
+// as long, and nothing else on the line.
+func closesFence(line, fence string) bool {
+	t := strings.TrimSpace(line)
+	return len(t) >= len(fence) && runLen(t, fence[0]) == len(t)
+}
+
+func indented(line string) bool {
+	return strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "\t")
+}
+
+func runLen(s string, c byte) int {
+	n := 0
+	for n < len(s) && s[n] == c {
+		n++
+	}
+	return n
+}
+
+// spans cuts a block of prose at its backtick spans: a run of n backticks opens
+// a span that the next run of exactly n closes.
+func spans(s string) []segment {
+	var out []segment
+	for s != "" {
+		i := strings.IndexByte(s, '`')
+		if i < 0 {
+			out = append(out, segment{s, false})
+			break
+		}
+		if i > 0 {
+			out = append(out, segment{s[:i], false})
+		}
+		n := runLen(s[i:], '`')
+		j := closingRun(s[i+n:], n)
+		if j < 0 {
+			out = append(out, segment{s[i:], true})
+			break
+		}
+		end := i + n + j + n
+		out = append(out, segment{s[i:end], true})
+		s = s[end:]
 	}
 	return out
 }
 
-// spans cuts one line at its backtick spans.
-func spans(line string) []segment {
-	var out []segment
-	for line != "" {
-		i := strings.IndexByte(line, '`')
-		if i < 0 {
-			out = append(out, segment{line, false})
-			break
+// closingRun is the index of the next run of exactly n backticks, or -1.
+func closingRun(s string, n int) int {
+	for i := 0; i < len(s); {
+		if s[i] != '`' {
+			i++
+			continue
 		}
-		if i > 0 {
-			out = append(out, segment{line[:i], false})
+		m := runLen(s[i:], '`')
+		if m == n {
+			return i
 		}
-		j := strings.IndexByte(line[i+1:], '`')
-		if j < 0 {
-			out = append(out, segment{line[i:], true})
-			break
-		}
-		end := i + 1 + j + 1
-		out = append(out, segment{line[i:end], true})
-		line = line[end:]
+		i += m
 	}
-	return out
+	return -1
 }

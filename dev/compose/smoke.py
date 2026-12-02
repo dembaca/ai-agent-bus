@@ -633,6 +633,23 @@ async def row9() -> None:
         check(row, "[row 9 earlier post of alice" in text and "[row 9 first" in text, "the link texts are the posts' starts, not ids")
         check(row, f"`{alice_post['id']}`" in text, "an id in a code span stays as written")
         check(row, user_id in text and f"pl/{user_id}" not in text, "a 26-character id that is no post stays text")
+        # A post of another channel is linked, but its start is not quoted there (the agent may
+        # write to the guest channel only, and must not read the home's posts through a link).
+        since = int(time.time() * 1000) - 1000
+        token = f"smoke-9c-{int(time.time())}"
+        await a.call("post_message", channel_id="~core-infra", message=f"row 9 {token} see {alice_post['id']}")
+        guest = None
+        for _ in range(30):
+            guest = next((p for p in mm_posts("core-infra", since) if token in p.get("message", "")), None)
+            if guest:
+                break
+            await asyncio.sleep(1)
+        if check(row, guest is not None, "the guest channel's copy exists"):
+            gt = guest["message"]
+            say(f"   (the guest copy: {gt[:240]!r})")
+            check(row, f"](/agents/pl/{alice_post['id']})" in gt and "[post in web-app at " in gt,
+                  "in another channel the link says where and when")
+            check(row, "earlier post of alice" not in gt, "and quotes nothing of the post")
     finally:
         await a.__aexit__()
 

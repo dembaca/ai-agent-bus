@@ -113,11 +113,11 @@ type Bots interface {
 	Forget(name string)
 }
 
-// PostLinks turns the post ids of an agent's text into readable permalinks
-// (internal/postlinks, #476, RT-6.15 step 7); what it cannot link stays as it
-// was, and it never fails a post.
+// PostLinks turns the post ids of an agent's text, a post of the channel
+// channelID, into readable permalinks (internal/postlinks, #476, RT-6.15
+// step 7); what it cannot link stays as it was, and it never fails a post.
 type PostLinks interface {
-	Rewrite(ctx context.Context, text string) string
+	Rewrite(ctx context.Context, channelID, text string) string
 }
 
 // Mirror mirrors messages of one home.
@@ -196,7 +196,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		mmTarget = t
 	}
 	id := fmt.Sprintf("n1:%s:%d", m.Home, seq)
-	text := m.linkIDs(ctx, msg.Text)
+	text := m.linkIDs(ctx, cid, msg.Text)
 	keep, cards, asks := "", []any(nil), msg.Kind == message.Post && (m.asksOn() || msg.MMRoot != "")
 	in := msg.Props
 	if asks {
@@ -332,12 +332,18 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 	return m.save(ctx, seq, p)
 }
 
-// linkIDs is the text with its post ids linked, as it is without PostLinks.
-func (m *Mirror) linkIDs(ctx context.Context, text string) string {
+// linkIDs is the text of a post of the channel cid with its post ids linked, as
+// it is without PostLinks. Links make a text longer: one that would pass
+// MaxPost keeps its ids as text, so Cut never ends a post inside a link.
+func (m *Mirror) linkIDs(ctx context.Context, cid, text string) string {
 	if m.PostLinks == nil {
 		return text
 	}
-	return m.PostLinks.Rewrite(ctx, text)
+	linked := m.PostLinks.Rewrite(ctx, cid, text)
+	if utf8.RuneCountInString(linked) > MaxPost {
+		return text
+	}
+	return linked
 }
 
 // own is the sender's own bot, nil for the bridge bot (RT-6.44).

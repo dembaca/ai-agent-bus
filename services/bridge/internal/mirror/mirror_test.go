@@ -421,10 +421,11 @@ func TestTheOwnBotsCopyNeutralisesTheSenderMark(t *testing.T) {
 	}
 }
 
-type fakePostLinks struct{ seen []string }
+type fakePostLinks struct{ seen, channels []string }
 
-func (f *fakePostLinks) Rewrite(_ context.Context, text string) string {
+func (f *fakePostLinks) Rewrite(_ context.Context, channelID, text string) string {
 	f.seen = append(f.seen, text)
+	f.channels = append(f.channels, channelID)
 	return strings.ReplaceAll(text, "ID", "[post](/team/pl/ID)")
 }
 
@@ -446,8 +447,8 @@ func TestPostIdsAreLinkedInTheBridgeBotsTextAndTheOwnBotsAlike(t *testing.T) {
 	if got := sink.posts[1].text; got != SenderMark+"**agent-a**\n\nsee ID now" {
 		t.Fatalf("without links: %q", got)
 	}
-	if len(links.seen) != 1 || links.seen[0] != "see ID now" {
-		t.Fatalf("the linker saw %q", links.seen)
+	if len(links.seen) != 1 || links.seen[0] != "see ID now" || links.channels[0] != "chan" {
+		t.Fatalf("the linker saw %q in %q", links.seen, links.channels)
 	}
 	// the same under the sender's own bot, which posts the text without the sender line
 	own := &fakeSink{}
@@ -464,5 +465,18 @@ func TestPostIdsAreLinkedInTheBridgeBotsTextAndTheOwnBotsAlike(t *testing.T) {
 	if err := m.Handle(context.Background(), channel, "agent-a", 6,
 		message.Msg{Kind: message.Reaction, Ref: &root, Emoji: "eyes"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestALinkThatWouldMakeThePostTooLongLeavesTheIdsAsText(t *testing.T) {
+	m, sink, _ := newMirror(t)
+	m.PostLinks = &fakePostLinks{}
+	// 15 990 runes of text and ten ids: linked it would pass MaxPost and Cut would end inside a link
+	text := strings.Repeat("x", MaxPost-10) + strings.Repeat(" ID", 3)
+	if err := m.Handle(context.Background(), channel, "agent-a", 4, message.Msg{Kind: message.Post, Text: text}); err != nil {
+		t.Fatal(err)
+	}
+	if got := sink.posts[0].text; strings.Contains(got, "/team/pl/") {
+		t.Fatalf("a link was cut: %q", got[len(got)-80:])
 	}
 }

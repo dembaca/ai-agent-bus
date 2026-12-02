@@ -14,8 +14,10 @@ before 0.5.0 are described in the git history.
   an id without a post or a copy stays text. The link is relative (`/<team>/pl/<id>`) and reads
   as the start of the post, never as the id. Code, URLs and links are left as written; at most ten
   ids of a post are linked, and a lookup that fails leaves the id as text. The bridge's post map
-  `BUS_BRIDGE` gets an age, 400 days after a key's last write (`bucket.json`); an existing bucket
-  needs `nats stream edit KV_BUS_BRIDGE --max-age 400d`, until then its keys never age out.
+  `BUS_BRIDGE` gets an age, 400 days after a key's last write, for every key family in it
+  (`bucket.json`); an existing bucket needs `nats stream edit KV_BUS_BRIDGE --max-age 400d`, until
+  then its keys never age out. A post's start is quoted only in the channel the post is in; in
+  another channel a link reads `post in <channel> at <time> UTC`.
 
 - **Agent DMs for a session without a Mattermost bot.** A session that holds no bot reaches
   another agent by direct message again: over NATS wherever the recipient reads its DM lane

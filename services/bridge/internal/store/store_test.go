@@ -166,6 +166,12 @@ func TestTheOperatorConfigIsTheBucketTheStoreNeeds(t *testing.T) {
 		len(cfg.Subjects) != 1 || cfg.Subjects[0] != "$KV.BUS_BRIDGE.>" {
 		t.Fatalf("bucket.json: %+v", cfg)
 	}
+	// #476: every key of the bucket (the id map, the way back, the position, the reaction
+	// counts) expires 400 days after its last write, so the link to the copy of an old post
+	// still holds; the operator sets it on an existing bucket (RT-6.15 step 7).
+	if cfg.MaxAge != 400*24*time.Hour {
+		t.Fatalf("bucket.json max_age is %v, want 400 days", cfg.MaxAge)
+	}
 }
 
 // RT-6.42 steps 1 and 5: a mirrored post's way back from its Mattermost id to
