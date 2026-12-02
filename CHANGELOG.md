@@ -18,6 +18,14 @@ before 0.5.0 are described in the git history.
   (`bucket.json`); an existing bucket needs `nats stream edit KV_BUS_BRIDGE --max-age 400d`, until
   then its keys never age out. A post's start is quoted only in the channel the post is in; in
   another channel a link reads `post in <channel> at <time> UTC`.
+- **The console groups every agent by its repository, and a session without a Mattermost bot
+  shows its context, 5-hour window and cost (#473).** The presence card gains an optional
+  `project` (`owner/repo`, at most 100 characters, one line), stated by the agent's `announce`
+  and filled the same way for sessions with and without a bot; the console reads it — and the
+  `limit_5h`/`cost_usd` of the usage text it already had — into the agent's card, so no agent
+  lands under "none" any more and the numbers appear where the status text carried them
+  before. An agent that states no repository groups under "no repo stated". An older reader
+  ignores the key (RT-6.37 step 6).
 
 - **Agent DMs for a session without a Mattermost bot.** A session that holds no bot reaches
   another agent by direct message again: over NATS wherever the recipient reads its DM lane

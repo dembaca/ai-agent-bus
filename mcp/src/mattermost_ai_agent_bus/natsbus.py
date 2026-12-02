@@ -415,6 +415,7 @@ HARNESSES = ("claude-code", "opencode", "cursor", "codex", "pi", "other")
 CARD_MODEL_MAX = 64  # characters
 CARD_TASK_MAX = 120  # characters, one line
 CARD_BRANCH_MAX = 100  # characters, a git ref name
+CARD_PROJECT_MAX = 100  # characters, `owner/repo` (`dembaca/ai-agent-bus`)
 CARD_ASKS_MAX = 999
 # The agent's last post as epoch seconds: an int from 2020 to 2100, else left out. The
 # console also drops a time after the presence that states it (clock skew aside).
@@ -455,6 +456,9 @@ class PresenceCard:
     # coordinator routes by (RT-6.37 step 6); the key is `state`, since `status` is the
     # presence's own. None for an older server, which states none.
     state: str | None = None
+    # The repository the agent's HELLO named (`owner/repo`), for the console's grouping (#473):
+    # the agent's own statement like `task` and `branch`, bounded and shown as text.
+    project: str | None = None
 
 
 CARD_USAGE_MAX = 80
@@ -479,6 +483,23 @@ def card_block(v: object, limit: int) -> str | None:
              for line in v.replace("\r\n", "\n").replace("\r", "\n").split("\n"))
     text = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
     return text[:limit].rstrip()
+
+
+# A repository as a project names it: one owner and one repository, letters, digits and
+# `._-`, at most 64 each (`dembaca/ai-agent-bus`). No scheme, no host, no path beyond one
+# slash: the field is shown as text, never used as a link (#473).
+PROJECT_RE = re.compile(r"[A-Za-z0-9._-]{1,64}/[A-Za-z0-9._-]{1,35}")
+
+
+def card_project(v: object) -> str | None:
+    """A project when it is `owner/repo` as PROJECT_RE allows, '' for none stated; None for
+    anything else (dropped, never repaired). The agent's own statement, like its branch."""
+    if not isinstance(v, str):
+        return None
+    v = v.strip()
+    if not v:
+        return ""
+    return v if PROJECT_RE.fullmatch(v) and len(v) <= CARD_PROJECT_MAX else None
 
 
 def card_branch(v: object) -> str | None:
@@ -530,13 +551,15 @@ def clean_card(card: PresenceCard) -> PresenceCard:
     """The card with every field bounded (the encoder's and the decoder's rule)."""
     return PresenceCard(harness=card_harness(card.harness), model=card_text(card.model, CARD_MODEL_MAX),
                         task=card_text(card.task, CARD_TASK_MAX), branch=card_branch(card.branch),
+                        project=card_project(card.project),
                         asks=card_asks(card.asks), last_post=card_epoch(card.last_post),
                         usage=card_text(card.usage, CARD_USAGE_MAX) or None,
                         release=card_text(card.release, CARD_RELEASE_MAX) or None,
                         state=card_state(card.state))
 
 
-_CARD_KEYS = ("harness", "model", "task", "branch", "asks", "last_post", "usage", "release", "state")
+_CARD_KEYS = ("harness", "model", "task", "branch", "asks", "last_post", "usage", "release",
+              "state", "project")
 
 
 def encode_presence(status: str, bot: str = "", bot_name: str = "",

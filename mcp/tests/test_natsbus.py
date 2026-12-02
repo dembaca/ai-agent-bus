@@ -3331,3 +3331,19 @@ async def test_a_handover_is_not_recorded_while_the_stored_claims_are_still_repl
     replay = _presence_reply(bus, 40, 1, T0 + 10)[:-1] + "5"  # the consumer made anew, 5 still pending
     await bus._on_presence_msg(FakeMsg("presence.crown.home.agent-h", replay, encode_claim(to="agent-x")))
     assert not bus.synced and bus.handover("home") is None
+
+
+def test_the_card_states_the_agents_project_bounded() -> None:
+    """#473: the presence carries the repository the HELLO named as `owner/repo`, one line and
+    bounded, for the console's grouping of a session without a bot; anything else is dropped,
+    never repaired, and an older reader ignores the key (the card's other fields still read)."""
+    body = encode_presence("online", card=PresenceCard(project="dembaca/ai-agent-bus",
+                                                       task="t", branch="b"))
+    assert json.loads(body)["project"] == "dembaca/ai-agent-bus"
+    assert decode_presence_card(body).project == "dembaca/ai-agent-bus"
+    assert decode_presence_card(body).task == "t"  # the rest of the card is untouched
+    for bad in ("repo", "https://github.com/a/b", "a/b/c", "a/\x00b", "a/" + "b" * 40):
+        card = decode_presence_card(encode_presence("online", card=PresenceCard(project=bad)))
+        assert card.project is None, bad
+    assert decode_presence_card(b'{"v":1,"status":"online","project":"a/b"}').project == "a/b"
+    assert decode_presence_card(b"not json").project is None

@@ -390,6 +390,7 @@ def _presence_card(home: str = "") -> natsbus.PresenceCard:
     hello = _hello or ownpost.hello_card(me, home)
     return natsbus.PresenceCard(harness=stats.harness(), model=hello.get("model"),
                                 task=hello.get("task"), branch=hello.get("branch"),
+                                project=hello.get("project"),
                                 asks=len(asks.waiting(me)) if me else None,
                                 last_post=_last_post_sec(me, home),
                                 usage=" · ".join(usage.segments()) or None,
@@ -1967,7 +1968,8 @@ async def announce(
                                               here=await lease.crown_here(client, me.id)),
                              props=a2a.props("HELLO", card=card))
     # the card's data for the next presence of a NATS home (RT-6.37), once the HELLO is out
-    _hello.update(model=_one_line(model), task=_one_line(task), branch=_one_line(branch))
+    _hello.update(model=_one_line(model), task=_one_line(task), branch=_one_line(branch),
+                 project=_one_line(project))
     ownpost.keep_hello(me.id, **_hello)
     out = await slim.post(client, post)
     warning = await _foreign_coordinator(client, me.id)

@@ -91,7 +91,8 @@ def record(uid: str, channel_id: str, post: Post) -> None:
 
 
 # What the last announce stated, kept in the last-<key>.env record (RT-6.37 step 6).
-HELLO_KEYS = {"model": "HELLO_MODEL", "task": "HELLO_TASK", "branch": "HELLO_BRANCH"}
+HELLO_KEYS = {"model": "HELLO_MODEL", "task": "HELLO_TASK", "branch": "HELLO_BRANCH",
+              "project": "HELLO_PROJECT"}
 _HELLO_CHARS = 200
 
 
