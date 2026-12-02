@@ -633,6 +633,10 @@ async def test_threads_and_reads_come_from_the_memory() -> None:
     assert [p.message for p in await port.channel_posts(WORK, per_page=2)] == ["later", "reply"]
     assert [p.message for p in await port.list_recent(per_page=2)] == ["reply", "later"]  # oldest first
     assert [p.message for p in await port.list_recent(channel_id=WORK)] == ["root", "reply", "later"]
+    # #503: list_recent reads each post's links again from its JSON; the reply count and the
+    # reactions the port gave the post beside the JSON must survive it, as thread's do
+    listed = {p.message: p for p in await port.list_recent(channel_id=WORK)}
+    assert listed["root"].reply_count == 1 and [r.emoji_name for r in listed["root"].reactions] == ["eyes"]
     first = (await port.channel_posts(WORK))[-1]
     after = await port.posts_after(first.create_at, channel_id=WORK)
     assert [p.message for p in after] == ["root", "reply", "later"]  # since, inclusive, as Mattermost's
@@ -2972,3 +2976,23 @@ async def test_with_the_piece_off_dm_agent_still_reads_the_link(monkeypatch: pyt
 
     monkeypatch.setattr(inner, "bots_named", counted)
     assert await port.dm_agent("bob-bot") == NAME_A and calls == [{"bob-bot"}]
+
+
+def test_with_links_keeps_what_the_port_attached_beside_the_json() -> None:
+    """#503: with_links reads a post again from its JSON; its reactions, reply count and files are the
+    port's own and stay as the post has them, and a bare Post gets its ask title from the JSON."""
+    from mattermost_ai_agent_bus.client import post_of, with_links
+    from mattermost_ai_agent_bus.model import FileInfo, Reaction
+
+    raw = {"id": "p" * 26, "channel_id": "c" * 26, "user_id": "hu:bob", "create_at": 1, "message": "see x",
+           "props": {"a2a": {"v": 1, "kind": a2a.ASK}, "attachments": [{"title": "deploy?"}]}}
+    base = post_of(raw)
+    assert base.title == "deploy?"  # the JSON alone makes it an ask
+    port_made = dataclasses.replace(
+        base, reply_count=3, reactions=(Reaction(user_id="hu:alice", post_id=base.id, emoji_name="eyes", create_at=2),),
+        files=(FileInfo(id="f" * 26),))
+    again = with_links(port_made, "")
+    assert again.reply_count == 3
+    assert [r.emoji_name for r in again.reactions] == ["eyes"] and [f.id for f in again.files] == ["f" * 26]
+    bare = dataclasses.replace(base, title="", kind=None, reactions=(), files=(), reply_count=0)
+    assert (with_links(bare, "").title, with_links(bare, "").kind) == ("deploy?", a2a.ASK)  # read from the JSON

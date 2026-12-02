@@ -160,11 +160,14 @@ def channel_user_of(raw: Mapping[str, Any]) -> ChannelUser:
 
 def with_links(post: Post, post_url: str) -> Post:
     """The post with the bus's permalinks as bare ids and odd links written
-    out (RT-6.15), as the client's read calls give it. The post is read again from its
-    JSON, so what the port attached beside the JSON stays: a history read's reactions,
-    which Mattermost's own `metadata.reactions` would carry on a read of its own (#503)."""
+    out (RT-6.15), as the client's read calls give it.
+
+    The post is read again from its JSON (the port makes a post from a bare Post and has its
+    kind and title read that way), and what the port attached beside the JSON stays as the
+    post has it: its reactions (a history read's), its reply count (a NATS post's) and its
+    files (a person's, from a thread read); the new reading cannot know them (#503)."""
     out = post_of(read_links(dict(post.raw), post_url))
-    return dataclasses.replace(out, reactions=post.reactions) if post.reactions and not out.reactions else out
+    return dataclasses.replace(out, reactions=post.reactions, files=post.files, reply_count=post.reply_count)
 
 
 def read_links(post: dict[str, Any], post_url: str) -> dict[str, Any]:
