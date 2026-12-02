@@ -3649,11 +3649,11 @@ class NatsPort:
                 or "the agent's bot is not in " in text)
 
     async def _history_thread_any(self, post_id: str) -> Thread | None:
-        """The thread of a post id the session never read, from the piece-5 home it belongs to:
-        each such home is asked (the bridge's request needs a channel). Only an answer coded
+        """The thread of a post id the session never read, from the piece-5 channel it belongs to:
+        each such channel is asked (the bridge's request needs one). Only an answer coded
         `not_this_channel` means "not this one" - whether the thread lies elsewhere, the agent's
         bot is not a member, or the agent announced no membership of the channel; any other
-        failure raises, never Mattermost's read. None means no piece-5 home has the post."""
+        failure raises, never Mattermost's read. None means no piece-5 channel has the post."""
         for home in self._piece5_homes():
             try:
                 return await self._history_thread_at(home, post_id)
