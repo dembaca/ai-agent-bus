@@ -27,7 +27,8 @@ import (
 
 // KV is a Store over JetStream KV.
 type KV struct {
-	kv jetstream.KeyValue
+	kv       jetstream.KeyValue
+	maxBytes int64 // the bucket's max_bytes, -1 when it has no limit
 }
 
 // Open binds to the bucket the operator created (OperatorConfig), and refuses a
@@ -41,49 +42,50 @@ type KV struct {
 // bytes onto any subject — a forged post in another home, a forged attestation.
 // Through the message-get API the same trick delivers wrapped JSON instead.
 func Open(ctx context.Context, nc *nats.Conn, bucket string) (*KV, error) {
-	kv, err := openBucket(ctx, nc, bucket, "services/bridge/internal/store/bucket.json", nil)
+	kv, cfg, err := openBucket(ctx, nc, bucket, "services/bridge/internal/store/bucket.json", nil)
 	if err != nil {
 		return nil, err
 	}
-	return &KV{kv: kv}, nil
+	return &KV{kv: kv, maxBytes: cfg.MaxBytes}, nil
 }
 
 // openBucket binds to an operator's bucket, refusing direct get and whatever else
 // check says is unsafe.
 func openBucket(ctx context.Context, nc *nats.Conn, bucket, file string,
-	check func(jetstream.StreamConfig) error) (jetstream.KeyValue, error) {
+	check func(jetstream.StreamConfig) error) (jetstream.KeyValue, jetstream.StreamConfig, error) {
+	none := jetstream.StreamConfig{}
 	js, err := jetstream.New(nc)
 	if err != nil {
-		return nil, fmt.Errorf("store: %w", err)
+		return nil, none, fmt.Errorf("store: %w", err)
 	}
 	stream, err := js.Stream(ctx, "KV_"+bucket)
 	if errors.Is(err, jetstream.ErrStreamNotFound) {
-		return nil, fmt.Errorf("store: the bucket %q does not exist; the operator creates it "+
+		return nil, none, fmt.Errorf("store: the bucket %q does not exist; the operator creates it "+
 			"from %s (nats stream add --config %s): %w", bucket, file, file, err)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("store: %w", err)
+		return nil, none, fmt.Errorf("store: %w", err)
 	}
 	info, err := stream.Info(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("store: %w", err)
+		return nil, none, fmt.Errorf("store: %w", err)
 	}
 	if info.Config.AllowDirect {
-		return nil, fmt.Errorf("store: the bucket %q has direct get on; the operator creates it "+
+		return nil, none, fmt.Errorf("store: the bucket %q has direct get on; the operator creates it "+
 			"from %s (allow_direct false), "+
 			"since a direct get answers with a key's value onto a reply subject the server does not check",
 			bucket, file)
 	}
 	if check != nil {
 		if err := check(info.Config); err != nil {
-			return nil, fmt.Errorf("store: the bucket %q: %w; the operator creates it from %s", bucket, err, file)
+			return nil, none, fmt.Errorf("store: the bucket %q: %w; the operator creates it from %s", bucket, err, file)
 		}
 	}
 	kv, err := js.KeyValue(ctx, bucket)
 	if err != nil {
-		return nil, fmt.Errorf("store: %w", err)
+		return nil, none, fmt.Errorf("store: %w", err)
 	}
-	return kv, nil
+	return kv, info.Config, nil
 }
 
 // Position is the last stream sequence this home's reader has handled.

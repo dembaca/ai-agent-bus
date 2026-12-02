@@ -7,6 +7,12 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **The bridge warns when its post map nears its limit (#476 follow-up).** The bucket `BUS_BRIDGE` has
+  `discard: new`, so once it holds `max_bytes` (256 MiB) it refuses every write and the bridge stops
+  mirroring. The bridge reads its size every ten minutes and logs a warning from 80 % of `max_bytes`
+  and an error from 95 %, once an hour at most while it stays above, naming
+  `nats stream edit KV_BUS_BRIDGE --max-bytes …` and the age as the ways out (RT-6.36 step 6).
+
 - **Post ids in a mirrored post are readable links (#476, RT-6.15 step 7).** A session without a
   Mattermost bot has no server to link the post ids it writes, so the bridge does it while it
   mirrors: a Mattermost post id becomes a permalink when Mattermost has that post in a channel
