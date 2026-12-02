@@ -663,8 +663,8 @@ mm_read_hook_input() {
 # seconds, default 3), and none runs past CB_BUS_DEADLINE (epoch seconds)
 # when a hook set one for its whole run.
 mm_bus() {
-  local method="$1" path="$2" payload="${3:-}" ep="${CB_BUS_ENDPOINT:-}" key="${CB_BUS_KEY:-}" f k v resp oep="" okey=""
-  CB_BUS_STATUS="" CB_BUS_BODY="" CB_BUS_FROM=env
+  local method="$1" path="$2" payload="${3:-}" ep="${CB_BUS_ENDPOINT:-}" key="${CB_BUS_KEY:-}" f k v resp oep="" okey="" sid
+  CB_BUS_STATUS="" CB_BUS_BODY="" CB_BUS_FROM=env mm_bus_session_refused=""
   if [[ -z "$ep" || -z "$key" ]]; then
     CB_BUS_FROM=""
     f="$(mm_bus_file)" || return 1
@@ -687,6 +687,11 @@ mm_bus() {
     (( left < max )) && max="$left"
   fi
   local args=(-sS --max-time "$max" -w $'\n%{http_code}' -X "$method")
+  # The OpenCode session this shell is of, when it has one: a server that serves an
+  # OpenCode session refuses a call that names none or another (#469, RT-6.18 step 6).
+  sid="${OPENCODE_SESSION_ID:-}"
+  sid="${sid//[[:space:]]/}"
+  [[ "$sid" =~ ^[A-Za-z0-9_.-]{1,128}$ ]] && args+=(-H "X-Bus-Client-Session: $sid")
   if [[ -n "${CB_BUS_UPLOAD:-}" ]]; then
     # A file's bytes as the body (POST /v1/files, RT-6.33): curl reads it here,
     # in the sandbox, with the agent's own rights; the server opens no path.
@@ -697,6 +702,12 @@ mm_bus() {
   resp="$(mm_curl_auth "$key" "${args[@]}" "${ep%/}${path}" 2>/dev/null)" || return 1
   CB_BUS_STATUS="${resp##*$'\n'}"
   CB_BUS_BODY="${resp%$'\n'*}"
+  # Refused as another session's caller (#469): no server of this session answered,
+  # which every script reports as such (exit 3), not as a refused request.
+  if [[ "$CB_BUS_STATUS" == 403 && "$(jq -r '.client_session // empty | strings' <<<"$CB_BUS_BODY" 2>/dev/null)" == refused ]]; then
+    mm_bus_session_refused=1 CB_BUS_STATUS=""
+    return 1
+  fi
   [[ "$CB_BUS_STATUS" == 200 ]]
 }
 
@@ -705,7 +716,9 @@ mm_bus() {
 mm_bus_explain() {
   local how="start the MCP server of this session: Claude Code, Cursor and OpenCode start it from their MCP config (adapters/, arc42 §7.2); the shell finds it by the session id, CLAUDE_PROJECT_DIR / CURSOR_PROJECT_DIR / CB_WORKSPACE, else from the workspace directory (RT-6.17)"
   local other
-  if [[ -z "${CB_BUS_FROM:-}" ]] && other="$(mm_bus_file --any-tie 2>/dev/null)"; then
+  if [[ -n "${mm_bus_session_refused:-}" ]]; then
+    echo "mm-bus: this MCP server serves another OpenCode session; use the bus tools of your session (RT-6.17)" >&2
+  elif [[ -z "${CB_BUS_FROM:-}" ]] && other="$(mm_bus_file --any-tie 2>/dev/null)"; then
     # #469: the workspace's server serves another session (mm_bus_tie_ok).
     echo "mm-bus: this workspace's MCP server belongs to another session ($(mm_kv "$other" CB_TIE | cut -d: -f1)); use the bus tools of your session (RT-6.17)" >&2
   elif [[ -z "${CB_BUS_FROM:-}" ]]; then

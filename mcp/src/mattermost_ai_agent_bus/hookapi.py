@@ -167,14 +167,19 @@ _bells: set[asyncio.Event] = set()
 _ONE_AGENT_HOOKS = ("one agent, one bot (RT-6.18 step 6). Continue that session or start a new corral session")
 
 
-def client_session_refusal(sent: str, environ: Mapping[str, str] | None = None) -> str:
+def client_session_refusal(sent: str, environ: Mapping[str, str] | None = None, *,
+                           unnamed_ok: bool = False) -> str:
     """Why the hook API refuses a caller, or "" (RT-6.18 step 6): a server
     started for one OpenCode session (OPENCODE_SESSION_ID in its environment)
     serves that one; a hook call naming another one is refused, so a second OpenCode process
-    or a restarted one never sets this bot's presence or reads its posts. A
-    call without the header (an older plugin, another harness) is served."""
+    or a restarted one never sets this bot's presence or reads its posts. A call naming
+    none is refused too (#469): the shell scripts of another session in the same checkout,
+    or under a corral relay's CB_BUS_ENDPOINT, name none, and must not speak as this
+    session's agent; the plugin names its session on every call, and a shell script names
+    it when its shell has OPENCODE_SESSION_ID. unnamed_ok: a route that needs no session
+    (POST /v1/waiting, sent before one is bound)."""
     own = (os.environ if environ is None else environ).get("OPENCODE_SESSION_ID", "")
-    if not own or not sent or hmac.compare_digest(sent.encode(), own.encode()):
+    if not own or (not sent and unnamed_ok) or (sent and hmac.compare_digest(sent.encode(), own.encode())):
         return ""
     return ("this bus serves another OpenCode session: " + _ONE_AGENT_HOOKS)
 
@@ -201,14 +206,15 @@ PROBE_TIMEOUT_SEC = 1.0
 def _answers(endpoint: str, key: str) -> bool:
     """The server at this loopback endpoint (http://127.0.0.1:<port>) answers
     an authenticated GET /v1/me within PROBE_TIMEOUT_SEC. Listening is not
-    enough: an orphan whose event loop is stuck still accepts connections."""
+    enough: an orphan whose event loop is stuck still accepts connections. A 403 answers
+    too: a server that serves an OpenCode session refuses a probe that names none (#469)."""
     host, _, port = urlsplit(endpoint).netloc.rpartition(":")
     if host != "127.0.0.1" or not port.isdigit() or not key:
         return False
     conn = http.client.HTTPConnection(host, int(port), timeout=PROBE_TIMEOUT_SEC)
     try:
         conn.request("GET", "/v1/me", headers={"Authorization": f"Bearer {key}"})
-        return conn.getresponse().status == 200
+        return conn.getresponse().status in (200, 403)
     except (OSError, http.client.HTTPException):
         return False
     finally:
@@ -249,7 +255,6 @@ class HookAPI:
         # beside the new one: the exit work removes both (RT-6.10).
         self._moving: Path | None = None
         self._uid = ""
-        self._unnamed_logged = False  # RT-6.18 step 6: a call without the client header, logged once
         self._open = 0
         self._heavy = asyncio.Semaphore(MAX_HEAVY_RUNS)
         self._writes = False
@@ -353,6 +358,12 @@ class HookAPI:
         pid = config.value(data, "CB_BUS_PID")
         key = config.value(data, "CB_BUS_KEY")
         if not data or key == self.key or not _pid_alive(pid):
+            return None
+        # #469: a server of a harness session takes the file over from one that serves only
+        # the workspace: the OpenCode plugin binds a session after the location's server
+        # started, and the reload's new server starts while the old one still answers.
+        if (config.value(data, "CB_TIE").startswith("workspace:")
+                and not session_file.tie().startswith("workspace:")):
             return None
         if not _answers(config.value(data, "CB_BUS_ENDPOINT"), key):
             return None  # a crash or a stuck orphan left it behind; its pid may be reused
@@ -503,12 +514,9 @@ class HookAPI:
         # RT-6.18 step 6: the hooks of another OpenCode session than the one this
         # server serves are refused, marked so the plugin tells its session.
         sent = headers.get(CLIENT_HEADER, "")
-        if why := client_session_refusal(sent):
+        if why := client_session_refusal(sent, unnamed_ok=route is waiting):
             log.warning("hook API %s %s refused: %s", method, url.path, why)
             return 403, {"error": why, "client_session": "refused"}
-        if not sent and route is not waiting and os.environ.get("OPENCODE_SESSION_ID") and not self._unnamed_logged:
-            self._unnamed_logged = True
-            log.info("hook API: a call without %s (an older plugin): served", CLIENT_HEADER)
         query = {k: v[-1] for k, v in parse_qs(url.query).items()}
         payload: Any = {"data": raw} if route is files_route else json.loads(raw) if raw else {}
         if not isinstance(payload, dict):

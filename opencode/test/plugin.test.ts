@@ -902,6 +902,25 @@ test("RT-6.20 step 1, #469: without relay variables one top-level session per lo
   }
 })
 
+test("RT-6.20 step 1, #469: without relay variables the bound session's id reaches the server by a reload", async () => {
+  const fx = await startRelay() // no relay variables here: the location's own server
+  // The server runs from the start, serving the workspace.
+  assert.equal(fx.mcpServers.has(SERVER), true)
+  assert.equal(fx.mcpServers.get(SERVER).environment.OPENCODE_SESSION_ID, undefined)
+  assert.equal(fx.reloads(), 0)
+  // The first top-level session that is created binds it: one reload, with its id.
+  await fx.emit("session.created", { sessionID: "s1", location: { directory: ws } })
+  await settle()
+  assert.equal(fx.reloads(), 1)
+  assert.equal(fx.mcpServers.get(SERVER).environment.OPENCODE_SESSION_ID, "s1")
+  // A second session binds nothing and reloads nothing.
+  await fx.emit("session.created", { sessionID: "s2", location: { directory: ws } })
+  await fx.prompt("s2")
+  assert.equal(fx.reloads(), 1)
+  assert.equal(fx.mcpServers.get(SERVER).environment.OPENCODE_SESSION_ID, "s1")
+  await fx.cleanup()
+})
+
 test("RT-6.20 step 3: a changed bot for the same session is said in it, old → new (#119)", async () => {
   const store = new Map<string, any>()
   answers["/v1/me"] = { username: "oc-old" }

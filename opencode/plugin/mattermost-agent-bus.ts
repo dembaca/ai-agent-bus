@@ -1157,7 +1157,7 @@ export async function setup(ctx: Plugin.Context) {
         if (![...busNames].some((n) => name === n || name.startsWith(`${n}_`))) return
         const b = bound()
         if (b && !b.refused && (await inTree(String(ev?.sessionID || "")))) return
-        if (!b) return // nothing bound: no bus server runs under relay variables
+        if (!b) return // nothing bound yet: no session to refuse in favour of (RT-6.20 step 1)
         ev.tool = REFUSAL_TOOL
         ev.input = {}
       }))

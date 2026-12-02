@@ -93,6 +93,10 @@ before 0.5.0 are described in the git history.
   file now names the harness session its server serves (`CB_TIE`, a hash, no raw id), and
   the scripts use it only from a shell of that session, else exit 3 with
   `this workspace's MCP server belongs to another session` (RT-6.17 step 2). A server that
+  serves an OpenCode session also refuses a hook API call that names no session, not only
+  another one, so the check holds where the endpoint comes from a corral relay's
+  `CB_BUS_ENDPOINT` (RT-6.18 step 6); the shell names its `OPENCODE_SESSION_ID` when it has
+  one. A server that
   serves only a workspace (Cursor, one run by hand) still cannot tell sessions apart, and
   whoever shares the home can read the file: it separates honest sessions only.
 - **The status line names a session without a Mattermost bot again.** Since 0.106.0 a
