@@ -200,6 +200,16 @@ api() {
         -H 'Content-Type: application/json' ${3:+--data "$3"} "$mm_url/api/v4$2"
 }
 
+# stale <file>: empty the token file when Mattermost refuses its token (a stack
+# whose volumes were reset by hand keeps secrets/ with an old database's tokens),
+# so keep() makes a new one.
+stale() {
+    [ -s "$1" ] || return 0
+    curl -fsS -o /dev/null -H "Authorization: Bearer $(cat "$1")" "$mm_url/api/v4/users/me" 2>/dev/null && return 0
+    say "$1: Mattermost refuses this token (an earlier stack's); making a new one"
+    : > "$1"
+}
+
 # keep <file> <command…>: the command's output (a token) into the file, unless
 # the file is there; nothing half-written is left behind.
 keep() {
@@ -311,7 +321,7 @@ seed_directory() {
     # Every channel a session is in, the stats channel too: only then does a
     # session hold no Mattermost bot (plan B piece 14a).
     for c in "$HOME_CHANNEL" core-infra agents agents-stats; do
-        ./dir.sh planb "$c" 1,2,3,4,5,6,7,8,9,10,11,12,13 2>&1 | grep -v '^approve' >&2
+        ./dir.sh planb "$c" 1,2,3,4,5,6,7,8,9,10,11,12,13,15 2>&1 | grep -v '^approve' >&2
     done
 }
 
@@ -328,6 +338,7 @@ seed_stack() {
     quiet mm user create --email alice@example.test --username alice \
         --password "$DEV_MM_ALICE_PASSWORD"
     quiet mm team create --name "$TEAM" --display-name Agents
+    stale "$SECRETS/mm-admin.token"
     keep "$SECRETS/mm-admin.token" mm token generate admin "local stack" --json
     quiet api POST /bots "{\"username\":\"$bridge_bot\",\"display_name\":\"agent bus bridge\"}"
     local bot_id
@@ -337,6 +348,7 @@ seed_stack() {
         quiet mm channel create --team "$TEAM" --name "$c" --display-name "$c"
         quiet mm channel users add "$TEAM:$c" admin alice "$bridge_bot"
     done
+    stale "$SECRETS/bridge-mm.token"
     keep "$SECRETS/bridge-mm.token" api POST "/users/$bot_id/tokens" '{"description":"local stack"}'
     say "Mattermost: team $TEAM, channels ${CHANNELS[*]}, admin, alice, $bridge_bot; tokens in $SECRETS/"
     seed_keycloak

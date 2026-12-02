@@ -83,28 +83,32 @@ is a real MCP server of this checkout in a home of its own under
 settings or state), its device login answered as alice, every channel in
 `CB_NATS_HOMES`, so it runs without a Mattermost bot.
 
-| Row | What it checks | First run |
+| Row | What it checks | Last run |
 | --- | --- | --- |
 | 1 | the device login: the link on stderr, no device code there, on the bus, the home, no warning, no bot, the login service's `issued` | pass |
 | 2 | `handshake_first` in the server's TLS block; an agent's post in the home and the bridge's copy of it in Mattermost | pass |
 | 3 | two agents: a post from one reaches the other, marked `from_agent`; `coordinator who` answers | pass (see below) |
-| 4 | alice from Mattermost: a mention, a reply in its thread, a post with a file reach the agent | two checks fail (findings) |
+| 4 | alice from Mattermost: a mention (also before the agent's first wait), a reply in its thread, a post with a file reach the agent, the file named | pass |
 | 5 | alice presses "No", mallory (no Mattermost account) approves: neither agent gets on the bus | pass |
 | 6 | a session with a bot (the registrar) | cannot run locally (below) |
-| 7 | a session without a bot reads the guest channel and the lobby as its home: people's posts, replies and reactions, and another agent's posts (lab row 6, 2a) | added for #470; the guest channel and the lobby failed while the bridge served only the home |
-| 8 | a reply to a root the session does not hold stays in that thread, or is refused naming `channel_id`; a reply to a seen post in the guest channel and the lobby goes there (lab row 6, 2b, #470) | added for #470: pass (the refusal path, below) |
+| 7 | a session without a bot reads the guest channel and the lobby as its home: another agent's posts there (lab row 6, 2a); a person's post, reaction and thread need the history read | agent b's posts pass in the home, the guest channel and the lobby; alice's: not run (below) |
+| 8 | a reply to a root the session does not hold is refused naming `channel_id`, or stays in that thread; a reply to a seen post in the guest channel and the lobby goes there (lab row 6, 2b, #470) | pass |
 
-The rows have not run since the stack got its made-up names and the bridge its
-three homes: rebuild it and run them before relying on this table.
+Run on 2026-12-02, against `release/0.108.0` with the plan B switches 1 to 13 and 15 on in
+the four channels: 51 checks passed in the full run, none failed, 5 not run (row 6, the
+negative checks of open item 1, and the history-read checks of row 7 in three channels).
 
 ### Rows that cannot pass locally
 
 - **Row 6, a session with a Mattermost bot.** The stack has no registrar: the
   repository publishes no image of it, and plan B's sessions run without a bot.
-- **People as trusted humans.** alice's Mattermost account is a password account,
-  so no account record proves her (RT-6.42 step 3): her posts arrive with
-  `from_trusted_human: false`, and the bridge's history read (plan B piece 5) finds
-  no record for a Mattermost post, so row 8 takes its refusal path. Team Edition has
+- **People as trusted humans and the history read.** alice's Mattermost account is a
+  password account, and the seed writes no account records, so no record binds an
+  agent's owner (RT-6.42 step 3): her posts arrive with `from_trusted_human: false`,
+  and the bridge's history read (plan B piece 5) is refused ("no account record binds
+  the agent's owner"). `list_recent`, `get_thread` and a reaction on her post in a
+  read then show nothing (row 7 reports them as not run), and row 8 takes its refusal
+  path. Team Edition has
   no OpenID login; it would need an `auth_service` of `openid` with her Keycloak
   `sub`.
 
