@@ -23,7 +23,7 @@ permissions:
 # A run the release-branch gate skips cancels nothing.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event_name != 'pull_request' || !startsWith(github.base_ref, 'release/') || (contains(github.event.pull_request.labels.*.name, 'ci') && ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'ci' || github.event.label.name == 'no-doc-change'))) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (!startsWith(github.base_ref, 'release/') || (contains(github.event.pull_request.labels.*.name, 'ci') && ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'ci' || github.event.label.name == 'no-doc-change'))) }}
 
 jobs:
   # Every job has a timeout-minutes so a hang fails in minutes rather than

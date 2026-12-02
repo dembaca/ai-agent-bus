@@ -20,9 +20,9 @@ on:
       - '.github/workflows/keycloak.yml'
   pull_request:
     # A pull request into a release branch (release/**) runs only while it carries
-    # the `ci` label; adding that label starts a run, no other label does
-    # (CLAUDE.md, "Release branches"). Each job's `if` holds the gate.
-    types: [opened, synchronize, reopened, labeled]
+    # the `ci` label (CLAUDE.md, "Release branches"); each job's `if` holds the gate.
+    # No `labeled` type: a label event would start an all-skipped run on every PR,
+    # so the label takes effect at the PR's next push.
     paths:
       - 'mcp/src/mattermost_ai_agent_bus/login*.py'
       - 'mcp/src/mattermost_ai_agent_bus/keystore.py'
@@ -44,7 +44,7 @@ permissions:
 
 jobs:
   keycloak:
-    if: ${{ github.event_name != 'pull_request' || (github.event.action == 'labeled' && github.event.label.name == 'ci') || (github.event.action != 'labeled' && (!startsWith(github.base_ref, 'release/') || contains(github.event.pull_request.labels.*.name, 'ci'))) }}
+    if: ${{ github.event_name != 'pull_request' || !startsWith(github.base_ref, 'release/') || contains(github.event.pull_request.labels.*.name, 'ci') }}
     name: device flow against Keycloak 26.4.2
     runs-on: ubuntu-latest
     timeout-minutes: 15

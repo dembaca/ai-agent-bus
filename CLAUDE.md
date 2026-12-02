@@ -88,10 +88,15 @@ full suite once, and the tag is made on that merge as under *Releasing*.
 
 - **CI there runs at milestones, not per push.** Nothing runs on a push to a release
   branch, and a PR into one runs only while it carries the `ci` label (the jobs' `if`
-  in `checks.yml`, `auth.yml`, `bridge.yml`, `keycloak.yml`, `testrig.yml`), or by hand
-  (`gh workflow run checks.yml --ref release/<version>`). The 👑 sets the label when a
-  feature is complete, before the release PR, and always on a PR that touches login,
-  tokens, rights, NATS permissions, hook trust or release and signing.
+  in `checks.yml`, `auth.yml`, `bridge.yml`, `keycloak.yml`, `testrig.yml`). Setting
+  the label starts `checks.yml` at once; the four path-filtered workflows start at the
+  PR's next push (they take no label events, which would leave all-skipped runs on every
+  PR). The 👑 sets the label when a feature is complete, before the release PR, and
+  always on a PR that touches login, tokens, rights, NATS permissions, hook trust or
+  release and signing.
+- **By hand** (`gh workflow run <file> --ref release/<version>`) runs a branch, not a
+  PR: `checks.yml` that way has no PR base, so its doc map check is not made, and
+  `testrig.yml` by hand starts the hours-long `full-nats` run. Prefer the label.
 - **The gate for a merge into a release branch** is the local checks (*Before you
   push*), the compose smoke rows that cover the change, the cross-review (Fable counts)
   and the owner's go, which names the head. Green CI is needed only where the PR carries
