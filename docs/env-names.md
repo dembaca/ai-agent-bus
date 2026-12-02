@@ -762,6 +762,14 @@ list, so a name here is one the guard accepts in the code without a mapping.
 |---|---|
 | `HOME` | another product’s variable we read |
 | `CONSOLE_METRICS_PUBLIC_NKEY` | the NATS example config's `<…>` placeholder: the nkey is set at the server, never in the env (#168) |
+| `MM_SERVICESETTINGS_SITEURL` | Mattermost's own setting, which the local stack (`dev/compose`) sets for its server |
+| `MM_SERVICESETTINGS_ENABLELOCALMODE` | Mattermost's own setting, which the local stack (`dev/compose`) sets for its server |
+| `MM_SERVICESETTINGS_ENABLEBOTACCOUNTCREATION` | Mattermost's own setting, which the local stack (`dev/compose`) sets for its server |
+| `MM_SERVICESETTINGS_ENABLEUSERACCESSTOKENS` | Mattermost's own setting, which the local stack (`dev/compose`) sets for its server |
+| `MM_SQLSETTINGS_DRIVERNAME` | Mattermost's own setting, which the local stack (`dev/compose`) sets for its server |
+| `MM_SQLSETTINGS_DATASOURCE` | Mattermost's own setting, which the local stack (`dev/compose`) sets for its server |
+| `MM_TEAMSETTINGS_ENABLEOPENSERVER` | Mattermost's own setting, which the local stack (`dev/compose`) sets for its server |
+| `MM_FILESETTINGS_DIRECTORY` | Mattermost's own setting, which the local stack (`dev/compose`) sets for its server |
 | `PATH` | another product’s variable we read |
 | `TMPDIR` | another product’s variable we read |
 | `TZ` | another product’s variable we read |

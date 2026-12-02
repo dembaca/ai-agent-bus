@@ -4487,8 +4487,14 @@ which each piece reads for itself.
        agent's channel is read. Then piece 5's switch (piece 1's record),
        `piece 5 is off in <channel>` without it; a since older than 14 days;
        and the agent's own bridge bot, never the bridge bot (RT-6.44), which
-       the read never joins: a bot that is not a member already is refused
-       (`the agent's bot is not in <channel>`). Each of those three answers
+       the read joins to the channel when it is not a member there yet: once
+       per agent and channel, kept in the bridge's bucket so a person's removal
+       stands (the read, and after a restart a post, then refuse, uncoded, so
+       the session raises rather than falls back; a record that cannot be read
+       refuses too), with one INFO line naming the channel and whether it is
+       private (the announced membership and the switch above are the gates,
+       #434); no announced membership is the code `not_this_channel`, and so is
+       a thread in another channel. Each of those answers
        - no announced membership, no bot in the channel, the thread in
        another channel - carries the code `not_this_channel` in its answer,
        so the session matches the code, never the words, which a reword
@@ -7370,8 +7376,10 @@ registrar's functions can move in later without a second component.
        keys it carried in a bucket of their
        own, `BUS_BRIDGE_SEEN`, with `max_age` one hour (longer than the
        catch-up bound and any key's use) and `discard: old`, so they never
-       fill `BUS_BRIDGE`, whose first-step `pos.<home>` keys have no age
-       limit and whose `discard: new` would then refuse every write; the
+       fill `BUS_BRIDGE`, whose keys have no age limit of their own
+       kind (since #476 one for the whole bucket, 400 days after a key's
+       last write, so the copy of an old post can be linked) and whose
+       `discard: new` would then refuse every write; the
        watermark per home stays in `BUS_BRIDGE`. The MCP server drops an
        event whose key it holds, and keeps its keys for the same hour. Why: in a switched channel the MCP
        server no longer reads people on Mattermost (point 12), so a "go"

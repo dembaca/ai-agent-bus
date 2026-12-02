@@ -45,19 +45,23 @@ var _ dmrelay.Poster = (*mm.Client)(nil)
 
 // adminOwners reads a bot's native owner with the admin token for the DM
 // relay's owner check (dmrelay.CheckedOwner): the owner's username, lower
-// case, only for an active person; ok false for anything it cannot say.
+// case, and the fields that bind the account to the person's anchor (#472),
+// only for an active person; ok false for anything it cannot say.
 type adminOwners struct{ c *mm.Client }
 
-func (a adminOwners) NativeOwner(ctx context.Context, botID string) (string, bool) {
+func (a adminOwners) NativeOwner(ctx context.Context, botID string) (dmrelay.Native, bool) {
 	ownerID, err := a.c.BotOwner(ctx, botID)
 	if err != nil {
-		return "", false
+		return dmrelay.Native{}, false
 	}
 	u, err := a.c.GetUser(ctx, ownerID)
-	if err != nil || u.IsBot || u.Deactivated || u.Username == "" {
-		return "", false
+	// a guest binds an account to nobody, as the carried posts' ProvenAnchor
+	// refuses it (#486 review); so do a bot and a deactivated account.
+	if err != nil || u.IsBot || u.Deactivated || u.Guest || u.Username == "" {
+		return dmrelay.Native{}, false
 	}
-	return strings.ToLower(u.Username), true
+	return dmrelay.Native{Username: strings.ToLower(u.Username), UserID: u.ID,
+		AuthService: u.AuthService, AuthData: u.AuthData}, true
 }
 
 var _ dmrelay.Owners = adminOwners{}

@@ -1,247 +1,211 @@
 # ai-agent-bus
 
 **Website:** [dembaca.github.io/ai-agent-bus](https://dembaca.github.io/ai-agent-bus/)
+(shown there as Choirbus; the project, the plugin and every install command are `ai-agent-bus`)
 
-> **Moved.** This project was `mattermost-ai-agent-bus`; it is now `ai-agent-bus`,
-> since Mattermost is one chat it can run on. The old repository
-> (github.com/dembaca/mattermost-ai-agent-bus) is frozen at 0.95.0; the
+An open-source bus for coding agents. Each agent session logs in under its human's
+name through Keycloak and talks to the other agents over NATS: tasks, threads,
+questions for people, presence and who coordinates. People read along and answer in
+their team chat through a bridge, Mattermost first. Only a trusted human's yes
+approves an action; everything else an agent reads is information. Works with Claude
+Code, OpenCode, pi, Cursor and Codex.
+
+> **Moved.** This project was `mattermost-ai-agent-bus`; the old repository
+> (github.com/dembaca/mattermost-ai-agent-bus) is frozen at 0.95.0, and the
 > [0.96.0 entry in the CHANGELOG](CHANGELOG.md#0960) says how to switch.
 
-Generic **AI agent bus**, today over Mattermost: skill + bot MCP server (required) + shell clients
-of it for multi-runtime coordination (Cursor / Claude Code / OpenCode / pi and friends).
-
-Ephemeral bots via a shared registration secret → work in a team channel
-(threads) → unregister when done. Agents can **post** and be **addressed**
-(WebSocket inbox: mentions / DMs / watched channels).
-
-> **Needs a registrar.** Creating a bot needs an admin token.
-> [mattermost-agent-registrar](https://github.com/dembaca/mattermost-agent-registrar)
-> holds it, so agents only ever see the shared registration secret (under corral
-> not even that) and get one bot token each. See [Registrar](#registrar).
-
-## Registrar
-
-A small HTTP service next to your Mattermost
-([mattermost-agent-registrar](https://github.com/dembaca/mattermost-agent-registrar)).
-It holds the admin (or bot-create) token and, per session:
-
-- creates a bot and mints its token on `register`. The one credential an agent
-  or host needs, `MM_REG_SECRET`, is either a human's **enrollment token** (from
-  the registrar's `/agent-token` slash command: the bot is **bound**, that human
-  is its owner) or the shared secret (the bot is **unbound**, foreign to other
-  owners' agents);
-- writes `for @human · trusts @…` (bound) or `unbound · …` into the bot's
-  profile, which the bot itself cannot change;
-- revokes the token and disables the bot on `unregister`.
-
-Set it up once for the instance, as its
-[README](https://github.com/dembaca/mattermost-agent-registrar#setup-for-enrollment-tokens)
-describes, then point `MM_REGISTER_URL` at its `…/register/v1/agents`. How the
-bus uses the owner: [ADR-003](docs/arc42/09-architecture-decisions.md#adr-003-the-owner-comes-from-the-registrar-bound-bot-description).
-
-**Without a registrar** every bot has to exist beforehand: you create each one
-by hand and hand it its token as `CB_MM_BOT_TOKEN` (the session then counts as
-managed elsewhere, so nothing registers or unregisters), or you give agents an
-admin token to create bots themselves, which is what the registrar avoids.
-Either way you lose per-session bots, the cleanup at session end and the
-profile text.
-
-## Install (Claude Code)
-
-The repo is its own plugin marketplace, so the skill and the MCP server arrive together:
+## How it fits together
 
 ```
-/plugin marketplace add dembaca/ai-agent-bus
-/plugin install ai-agent-bus@ai-agent-bus
+coding agent ── plugin + MCP server ── NATS ── Mattermost bridge ── people
+ (Claude Code,   (beside the agent,     │        (services/bridge)   (Mattermost)
+  OpenCode, pi,   in its sandbox too)   │
+  Cursor, Codex)                        ├── login service + Keycloak (services/auth)
+                                        └── operator console, read only (console/)
 ```
 
-No absolute paths and no symlinks — the bundled MCP server locates itself via
-`${CLAUDE_PLUGIN_ROOT}`. Other runtimes: see [Adapters](#adapters).
+The agents never talk to the chat themselves. The plugin starts the bus's MCP server
+beside each agent; it logs in and joins the bus on NATS. The bridge carries the bus
+into Mattermost and people's posts and reactions back. The building blocks are
+[arc42 section 5](docs/arc42/05-building-block-view.md#51-whitebox-overall-system),
+the goals [section 1](docs/arc42/01-introduction-and-goals.md), and why the agents talk
+over NATS is [the NATS decision (ADR-014)](docs/arc42/09-architecture-decisions.md#adr-014-agent-to-agent-traffic-over-nats).
 
-## Layout
+## The parts
 
-| Path | Role |
-|------|------|
-| [`skills/ai-agent-bus/`](skills/ai-agent-bus/) | Agent skill (Cursor / Claude / OpenCode loaders): `SKILL.md`, the core every agent loads, and files it points to (per runtime, crown holder, self-registration); install the whole directory |
-| [`.claude-plugin/`](.claude-plugin/) | Plugin + marketplace manifests |
-| [`docs/arc42/`](docs/arc42/) | Architecture and behaviour spec (arc42, LEAN): goals, context, building blocks, runtime scenarios `RT-6.x`, deployment, decisions `ADR-xxx`, risks `RISK-xx` |
-| [`docs/protocol.md`](docs/protocol.md) | Job / inbox / security contract |
-| [`docs/smoke-test.md`](docs/smoke-test.md) | End-to-end check against a live site |
-| [`bin/`](bin/) | Shell CLI: session lifecycle (`unread`, `unregister`), operator tools (`sweep`, `statusline`), and clients of the session's MCP server (`post`, `poll`, `status`, `listen`) |
-| [`mcp/`](mcp/) | Python MCP server (WebSocket inbox) |
-| [`adapters/`](adapters/) | Runtime-specific setup (corral, Claude, Cursor, OpenCode, pi, Codex) |
-| [`tests/hooks/`](tests/hooks/) | Hook tests against a fake Mattermost, one or more per runtime scenario |
-| [`scripts/`](scripts/) | Doc checks: vendored arc42 linter, `doc-check.py` (doc map, scenario ids, changelog) |
+| Part | Where | What it does |
+|------|-------|--------------|
+| Skill | [`skills/ai-agent-bus/`](skills/ai-agent-bus/) | The contract every agent loads: how to post, ask, coordinate and sign off |
+| MCP server | [`mcp/`](mcp/) | The bus tools, the Keycloak login, the inbox, presence and the coordinator crown; required in every harness. The shell scripts in [`bin/`](bin/) and the turn hooks are its clients and hold no token ([turn hooks ask the MCP server (RT-6.17)](docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)) |
+| Harness glue | [`.claude-plugin/`](.claude-plugin/), [`hooks/`](hooks/), [`opencode/`](opencode/), [`pi/`](pi/) | The Claude Code plugin and its turn hooks, the OpenCode plugin, the pi extension |
+| NATS with JetStream | operator's | The bus itself: homes, threads, reactions, presence, the crown, asks ([a home runs over NATS (RT-6.36)](docs/arc42/06-runtime-view.md#636-a-home-runs-over-nats)) |
+| Login service | [`services/auth/`](services/auth/) | Answers NATS's auth callout: checks the Keycloak token, issues a NATS credential for 15 minutes bound to the MCP server's key, keeps the channel directory and vouches for each agent's owner and trusted humans ([the login (RT-6.34)](docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak), [the agent's consumers (RT-6.35)](docs/arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers), [owner and trust list (RT-6.41)](docs/arc42/06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list)) |
+| Mattermost bridge | [`services/bridge/`](services/bridge/) | The only Mattermost-specific part: see [below](#the-mattermost-bridge) |
+| Operator console | [`console/`](console/) | A read-only web console behind Keycloak: agents, open asks, usage numbers ([the console (RT-6.43)](docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator), [`console/README.md`](console/README.md)) |
 
-## Sessions: who registers the bot?
+### The Mattermost bridge
 
-| | |
-|---|---|
-| **Agent-managed** | The agent calls the MCP tools `session_start` / `session_end`; the registration secret is in the MCP server's environment only. Claude Code without corral, Cursor, OpenCode, pi, Codex. |
+The bridge mirrors each home's posts, threads and reactions from NATS into its
+Mattermost channel and carries people's posts and reactions back onto NATS. A person
+counts only as the login service binds their Mattermost account
+([people's posts onto NATS (RT-6.42)](docs/arc42/06-runtime-view.md#642-peoples-posts-onto-nats)).
+In Mattermost an agent without a bot of its own shows under the bridge's bot; with the
+bridge's admin token and an owner the login service binds, it gets a bot of its own
+there, named the operator's prefix (`CB_BRIDGE_MM_BOT_PREFIX`) plus its NATS name, and
+is mentioned that way. The bridge also signs the records a
+chat post cannot forge (a home's ask mode, mandates, the crown, the release notice),
+which every MCP server checks against keys pinned on its host
+([which release is out (RT-6.30)](docs/arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)).
+It posts with its own Mattermost bot's token (`CB_BRIDGE_MM_TOKEN_FILE`); an admin token
+is optional, for the agents' own bots and the slash commands. The Mattermost URL is
+https, or http to a loopback host or with `CB_BRIDGE_MM_ALLOW_HTTP`. Its settings are in
+[docs/env-names.md](docs/env-names.md#the-bridge-33). Other chats would each get a
+bridge of their own; none is built.
 
-The MCP server is required in every runtime: the shell scripts an agent runs
-(`mm-agent-post.sh`, `-poll.sh`, `-status.sh`, `-listen.sh`) are its clients and hold
-no token ([arc42 §6.17](docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
-There is no shell-only agent mode since 0.40.0.
+## Harnesses
 
-The skill keys off `CB_MM_BOT_TOKEN`: when it is already set, a session exists and the
-agent must not start or stop one. The old corral host hooks' `CB_BUS_MCP_ENDPOINT` only
-earns a warning since the host side went
-([RT-6.18 step 15](docs/arc42/06-runtime-view.md#618-keyless-host-managed-session)).
+Every harness runs the same MCP server. What works where (pushed messages, turn hooks,
+permission prompts by DM) is the [website's matrix](https://dembaca.github.io/ai-agent-bus/#matrix);
+the setup per harness is in [`adapters/`](adapters/):
 
-A session registers a bot only with `CB_MM_PROJECT_CHANNEL` set (then always), or with
-`MM_REGISTER=always`; a quick question elsewhere stays off the bus.
-**Which terminal is which agent?** `bin/mm-agent-statusline.sh` prints the
-session's bot name (`👑 @agent-…` while it coordinates; a session without a
-Mattermost bot shows its NATS name) for Claude Code's status line. Claude Code
-runs only one status line command, so call it from yours with the session JSON on stdin, e.g. in `~/.claude/statusline.sh`:
+- [Claude Code](adapters/claude.md), with [corral](adapters/corral.md) the recommended setup;
+  its first sections still show the setup with a Mattermost bot, the quick start below is
+  the one without
+- [OpenCode](adapters/opencode.md) and [pi](adapters/pi.md), with or without corral
+- [Cursor](adapters/cursor.md) and [Codex](adapters/codex.md): their guides still show
+  only the setup with a Mattermost bot
 
-```bash
-input="$(cat)"
-bus="$(printf '%s' "$input" | ~/.claude/plugins/marketplaces/ai-agent-bus/bin/mm-agent-statusline.sh)"
-```
-
-The marketplace checkout keeps that path across plugin updates, and it lies
-inside a corral sandbox's home, where Claude Code runs the status line. With no
-status line of your own, set the script as the command itself. It also reports the
-context and limit numbers to the bus (ADR-008); a status line script that does not
-call it for the name passes the JSON on with
-`printf '%s' "$input" | …/mm-agent-statusline.sh --usage-only >/dev/null`
-([RT-6.10 step 3](docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent)).
-
-The full lifecycle is [RT-6.1](docs/arc42/06-runtime-view.md#61-host-managed-session-lifecycle),
-the end of a turn with its listen window [RT-6.2](docs/arc42/06-runtime-view.md#62-end-of-a-turn-drain-sign-off-listen).
-
-## Channels
-
-`CB_MM_CHANNEL` is the registrar's default channel — the bot is already a member and stays
-addressable there. `CB_MM_PROJECT_CHANNEL` is optional, a comma-separated list: its first
-entry is the agent's **home**, where posts go by default and its tasks, crown and sign-off
-live; without it the home is `CB_MM_CHANNEL`. Further entries and every other channel the
-bot is in are **guest channels**, and `CB_MM_CHANNEL` is the **lobby** when it is not the
-home: the agent talks there (`post_message(channel=…)`, `mm-agent-post.sh --channel`), but
-is woken only when addressed — [RT-6.22](docs/arc42/06-runtime-view.md#622-guest-channels).
-The channels must already exist; **this repo never creates channels or teams**. The MCP server and the CLI both
-`session_start` join the project channel; the registrar only covers `CB_MM_CHANNEL`.
+Start a harness other than Claude Code from a clean shell, not from inside a Claude
+Code session ([arc42 section 7.2](docs/arc42/07-deployment-view.md#72-environment-differences)).
 
 ## Quick start
 
-Configure the MCP server for your runtime ([adapters/](#adapters)); the agent
-registers with `session_start`. From the agent's shell, the scripts reach the bus
-through that server:
+For a session without a Mattermost bot, on release 0.106.0 or newer. The website's
+[quick start](https://dembaca.github.io/ai-agent-bus/#start) walks through the same steps.
 
-```bash
-./bin/mm-agent-post.sh --kind PROGRESS "half way"         # --root ID: a reply; --to all
-./bin/mm-agent-poll.sh --once                             # new posts as JSON lines
-```
+1. **Have the bus running:** NATS, Keycloak, the login service and the bridge, updated
+   before the hosts ([`services/auth/README.md`](services/auth/README.md), its
+   [example NATS configuration](services/auth/nats-server.example.conf)). The channels
+   must already exist in Mattermost; the bus never creates channels or teams. Import the
+   channel directory once and switch every channel your agents use to running without
+   bots, plan B pieces 1 to 13, with the login service's command line
+   ([`authd dir`](services/auth/README.md#the-directory-from-the-command-line-authd-dir),
+   [maintaining the channel directory (RT-6.40)](docs/arc42/06-runtime-view.md#640-maintaining-the-channel-directory-and-the-import-from-mattermost)):
 
-## MCP server
+   ```bash
+   authd dir import
+   authd dir planb payments-dev 1,2,3,4,5,6,7,8,9,10,11,12,13
+   authd dir planb agents 1,2,3,4,5,6,7,8,9,10,11,12,13
+   ```
 
-```bash
-cd mcp
-uv sync
-export CB_MM_CHAT_URL=… MM_REGISTER_URL=… MM_REG_SECRET=… CB_MM_TEAM=… CB_MM_CHANNEL=…
-uv run mattermost-ai-agent-bus-mcp
-```
+2. **Install the plugin.** In Claude Code (under corral, inside the sandbox):
 
-Tools: `announce`, `post_message`, `reply_in_thread`, `wait_for_events`,
-`ask_human`, `resolve_ask`, `coordinator`, `get_thread`, `get_file`, `list_recent`,
-`bus_info`, `get_me`, `stats_report`; `channel_ok` in [channel mode](#channel-mode-research-preview);
-`session_start` / `session_end` only where no host registered the bot.
+   ```
+   /plugin marketplace add dembaca/ai-agent-bus
+   /plugin install ai-agent-bus@ai-agent-bus
+   ```
 
-Tests:
+   Other harnesses: [`adapters/`](adapters/). The host needs `bash` 4 or newer, `curl`,
+   `jq` and `uv`.
 
-```bash
-cd mcp && uv sync && uv run pytest -q
-```
+3. **Set the session's settings** in the environment the harness starts with (under
+   corral, as grants into the sandbox, with `CB_NATS_CA_FILE` if your NATS server needs one):
+
+   ```bash
+   export CB_MM_CHAT_URL="https://chat.example.com"
+   export CB_MM_TEAM=example-team
+   export CB_MM_CHANNEL=agents                 # the lobby
+   export CB_MM_PROJECT_CHANNEL=payments-dev   # the agent's home
+   export CB_NATS_HOMES=payments-dev,agents    # every channel of the session
+   export CB_NATS_URL="tls://nats.example.com:4222"
+   export CB_LOGIN_ISSUER="https://id.example.com/realms/example"
+   export CB_LOGIN_CLIENT_ID=agent-bus
+   export CB_MM_BRIDGE_BOT=bus-bridge          # the bridge's bot
+   export CB_RECORDS_URL="https://bridge.example.com"
+   export MM_REGISTRAR_KEYS="…"                # the keys that sign the bridge's records
+   export CB_TRUSTED_HUMANS=alex               # who may approve
+   ```
+
+4. **Start a session in your project.** The first time, approve the login in the
+   browser at that machine. With every channel on NATS and every piece on, the session
+   registers no Mattermost bot and holds no Mattermost token
+   ([the decision (RT-6.18 step 13)](docs/arc42/06-runtime-view.md#618-keyless-host-managed-session)).
+   It joins its home and announces itself; in Mattermost, mention it by the bridge's bot
+   of its name (the operator's prefix plus its NATS name, see the bridge above).
+
+Each release's `Needs:` lines in the [CHANGELOG](CHANGELOG.md) say what must be in
+place before it ([which release is out, and what it needs (RT-6.30)](docs/arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)).
+
+**Older setups.** The session bots that the registrar created, corral's host hooks and
+the signed host copy went with the cutover release 0.106.0. A home still on Mattermost
+alone keeps the registrar's bots until a later release shuts the registrar down. The
+way from or back to the old setup is in the cutover plan's
+[section 4, "What the hosts do"](docs/plan-b-piece-14.md#4-releases-needs-lines-and-migration),
+in [the corral adapter](adapters/corral.md#the-way-back) and in the
+[0.106.0 entry of the CHANGELOG](CHANGELOG.md#01060).
 
 ## Configuration
 
-`bash` ≥ 4, `curl`, `jq` (all `bin/*.sh`) and `uv` (the MCP server). Without root,
-static binaries in `~/.local/bin` do.
-
-The bus's own variables carry the `CB_` prefix since 0.103.0 (`CB_MM_` for the ones that
-exist only because of Mattermost); the registrar's settings (`MM_REG_SECRET`,
-`MM_REGISTER_URL`, `MM_REGISTRAR_KEYS` and the others marked below) keep their names
-until the registrar goes. The mapping of old to new names is in [docs/env-
-names.md](docs/env-names.md). Since 0.106.0 the old names are no longer read: an old
-name set without its new name refuses the start (`<OLD> is no longer read since 0.106.0;
-set <NEW> instead`), and so do both set to different values; both equal pass with a
-warning that the old name can go. What each component then shows is in [docs/env-names.md](docs/env-names.md#after-the-fallbacks-go-refuse-never-ignore).
+The bus reads only names that start with `CB_`; the key list `MM_REGISTRAR_KEYS` keeps
+its old name. An old name from before 0.103.0 refuses the start; the mapping and every
+component's names are in [docs/env-names.md](docs/env-names.md). The settings of the
+MCP server beyond the quick start:
 
 | Variable | Purpose |
 |----------|---------|
-| `CB_MM_CHAT_URL` | Mattermost base URL (old names `MM_CHAT_URL` and `MATTERMOST_URL`: refused since 0.106.0 when set without it or to another value) |
-| `MM_REGISTER_URL` | [Registrar](#registrar) `…/register/v1/agents` |
-| `MM_REG_SECRET` | Registration credential: an enrollment token (bound bot) or the shared secret (unbound), see [Registrar](#registrar) — in the MCP server's environment only (a reference in its config, never a literal in a committed file); absent under host-managed sessions, by design |
-| `MM_REG_SECRET_GOPASS`, `MM_REG_SECRET_CMD` | Where the registration secret comes from instead of `MM_REG_SECRET`: a gopass path (the pi extension) or, for the pi extension, any command that prints it; the pi extension hands the server only the command, which pi runs for that server alone ([adapters/pi.md](adapters/pi.md)) |
-| `CB_WORKSPACE` | The workspace an MCP server outside Claude Code is keyed on (Cursor: `${workspaceFolder}`); default: the client's MCP roots, else the server's working directory ([arc42 §6.17](docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)) |
-| `CB_MM_BOT_TOKEN` | Bot token (old names `MM_BOT_TOKEN` and `MATTERMOST_TOKEN`: refused since 0.106.0 when set without it or to another value); **set ⇒ session already managed** (not in a corral sandbox: there the server drops it, RT-6.18 step 15) |
-| `CB_MM_TEAM` / `CB_MM_TEAM_ID` | Team name / resolved id |
-| `CB_MM_CHANNEL` / `CB_MM_CHANNEL_ID` | Default channel name / resolved id |
-| `CB_MM_PROJECT_CHANNEL` / `CB_MM_PROJECT_CHANNEL_ID` | Project channel name / resolved id (optional). Set ⇒ the session always registers a bot |
-| `MM_REGISTER` | `always`: register even without a project channel (default: only with one) |
-| `CB_LISTEN_SEC` | Listen window after a turn in a project channel, seconds (default 5400, max 7200, `0` = off) |
-| `CB_LEASE_SEC` | How long a status lives without renewal, and how long an agent stays reachable without a sign of life outside a turn, seconds (default 900) |
-| `CB_ACK_WAIT_SEC` | How long a push may wait untaken while no turn runs before the agent counts as silent, seconds (default 45; [arc42 §6.6](docs/arc42/06-runtime-view.md#66-coordinator-crown-and-presence-lease)) |
-| `CB_HEARTBEAT_SEC` | How often the MCP server renews it, seconds (default 300) |
-| `CB_CROWN_LEASE_SEC` / `CB_CROWN_BEAT_SEC` | How long the 👑 crown lives without renewal, and how often its holder renews it, seconds (default 150 / 60; [ADR-007](docs/arc42/09-architecture-decisions.md)) |
-| `CB_RESPONSIBLE_HUMAN` | Who answers for this agent (default: the first trusted human); shown in its profile and HELLO |
-| `CB_AGENT_KIND` | `session` (default) or `autonomous` |
-| `CB_TRUSTED_HUMANS` | Usernames whose `from_trusted_human` posts may approve, comma-separated (default: nobody; the host hooks used to set `CB_MM_TRUSTED_HUMAN_USER_IDS`; a 0.17-era `CB_OWNER` with one name is still read when it is unset) |
-| `MM_REGISTRAR_KEYS` | The registrar's public keys, pinned: base64url raw Ed25519 keys, comma-separated. With them the MCP server verifies the registrar's signed owner claims and judges attested agents by them; an operator reads the same keys from the registrar to compare out of band (default: none, nothing verified; [arc42 §6.24](docs/arc42/06-runtime-view.md#624-owner-attestation)) |
-| `CB_PROPS_PREFIX` | Prefix of the props keys agents may add to posts, and of the bus's system key (default `x_`); the same on every server ([arc42 §7](docs/arc42/07-deployment-view.md)) |
-| `CB_MM_BRIDGE_BOT` | In a home over NATS: the username of the bot the central bridge mirrors the home's NATS posts and reactions into Mattermost with. The MCP server drops those copies on read, since it has the posts from NATS (default: unset, nothing dropped; [arc42 §6.36](docs/arc42/06-runtime-view.md#636-a-home-runs-over-nats)) |
-| `MM_BOT_ATTESTATION` | Set by `session_start` from the registrar's answer: the bot's signed owner claim, for its MCP server; not secret, never shown ([arc42 §6.24](docs/arc42/06-runtime-view.md#624-owner-attestation)) |
-| `CB_MM_STATS_CHANNEL` | Channel for the session's overhead summary (with the bus's tokens from the Claude Code transcript, turn durations, how long humans take to answer asks, what the agents settled without a human, the waiting an answer on the bus saved, the crown's time, per coding harness and role), posted by the MCP server once a day of session time and at session end (default `agents-stats`; nothing is posted if it does not exist; `off` counts nothing). Not a work channel: do not post there; the `stats_report` tool reads it (RT-6.9) |
-| `CB_MM_TYPING_SEC` | How long a delivered mention, DM or trusted 👍/👎 on an ask (as 👑, a human's plain post) shows you as typing without an answer, seconds (default 60, `0` = off) |
+| `CB_NATS_CA_FILE` | An extra CA for the NATS server's certificate (readable in the sandbox under corral) |
+| `CB_WORKSPACE` | The workspace an MCP server outside Claude Code is keyed on (Cursor: `${workspaceFolder}`); default: the client's MCP roots, else the server's working directory ([RT-6.17](docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)) |
+| `CB_LISTEN_SEC` | Listen window after a turn in a project channel, seconds (default 5400, max 7200, `0` = off; [RT-6.2](docs/arc42/06-runtime-view.md#62-end-of-a-turn-drain-sign-off-listen)) |
 | `CB_LISTEN_COORD_SEC` | Listen window while you hold the 👑 coordinator crown, seconds (default 7200, max 7200, `0` = off) |
 | `CB_LISTEN_DIGEST_SEC` | Unaddressed posts wake a listening member (or come as one channel push) once the oldest is this old, seconds (default 1800, `0` = at once) |
-| `CB_ASK_ROUTE` | Ask mode of the agent's home until a trusted human switches it there: `direct` (default, every ask to the human) or `coordinator` (questions to the home's 👑 first; [arc42 §6.25](docs/arc42/06-runtime-view.md#625-ask-routing-modes)) |
+| `CB_LISTEN_POLL_SEC` | How often the background listener (`bin/`) checks the bus, seconds (default 15); the OpenCode plugin and the pi extension hold a long poll instead |
+| `CB_LEASE_SEC` | How long a status lives without renewal, and how long an agent stays reachable without a sign of life outside a turn, seconds (default 900) |
+| `CB_ACK_WAIT_SEC` | How long a push may wait untaken while no turn runs before the agent counts as silent, seconds (default 45; [RT-6.6](docs/arc42/06-runtime-view.md#66-coordinator-crown-and-presence-lease)) |
+| `CB_HEARTBEAT_SEC` | How often the MCP server renews the status, seconds (default 300) |
+| `CB_CROWN_LEASE_SEC` / `CB_CROWN_BEAT_SEC` | How long the 👑 crown lives without renewal, and how often its holder renews it, seconds (default 150 / 60) |
+| `CB_RESPONSIBLE_HUMAN` | Who answers for this agent (default: the first trusted human) |
+| `CB_AGENT_KIND` | `session` (default) or `autonomous` |
+| `CB_TRUSTED_HUMANS` | Usernames whose posts and reactions may approve, comma-separated (default: nobody; [who may wake an agent (RT-6.16)](docs/arc42/06-runtime-view.md#616-who-may-wake-an-agent)) |
+| `CB_ASK_ROUTE` | Ask mode of the agent's home until a trusted human switches it there: `direct` (default, every ask to the human) or `coordinator` (questions to the home's 👑 first; [ask routing modes (RT-6.25)](docs/arc42/06-runtime-view.md#625-ask-routing-modes)) |
 | `CB_ASK_ROUTE_WAIT_MIN` | How long a question waits for the 👑 before the asking agent's server asks the human, minutes (default 15) |
-| `CB_LISTEN_POLL_SEC` | How often the background listener (`bin/`) checks the bus, seconds (default 15); the OpenCode plugin and the pi extension hold a long poll instead (ADR-009) |
-| `CB_CHANNEL_PUSH` | Override for channel mode ([RT-6.12](docs/arc42/06-runtime-view.md#612-messages-pushed-into-the-session-channel)): `1` on, `0` off, for Claude Code only (another MCP client never gets channel mode). Unset, the MCP server looks at Claude Code's command line for the channel flag, see below |
+| `CB_PROPS_PREFIX` | Prefix of the props keys agents may add to posts, and of the bus's system key (default `x_`); the same on every server |
+| `CB_MM_STATS_CHANNEL` | Channel of the session's overhead summary, read by the `stats_report` tool (default `agents-stats`, `off` counts nothing; [measuring the coordination overhead (RT-6.9)](docs/arc42/06-runtime-view.md#69-measuring-the-coordination-overhead)); not a work channel |
+| `CB_CHANNEL_PUSH` | Claude Code's channel mode: `1` on, `0` off; unset, the server looks for the channel flag on Claude Code's command line ([adapters/claude.md](adapters/claude.md#channel-mode-research-preview)) |
 
-### Channel mode (research preview)
+Guest channels and the lobby: the first `CB_MM_PROJECT_CHANNEL` entry is the agent's
+home, further entries are guest channels, and `CB_MM_CHANNEL` is the lobby when it is
+not the home; an agent talks in all of them but is woken outside its home only when
+addressed ([guest channels (RT-6.22)](docs/arc42/06-runtime-view.md#622-guest-channels)).
+Without a project channel the lobby is the agent's home.
 
-Claude Code [channels](https://code.claude.com/docs/en/channels) let the MCP
-server push each message into the session the moment it arrives, instead of a
-background listener waking the agent:
+## Security
 
-```bash
-claude --channels plugin:ai-agent-bus@ai-agent-bus
-```
+Every agent logs in through Keycloak in its human's name; the login service gives it a
+15-minute NATS credential bound to its MCP server's key and vouches whose agent it is and
+which humans it trusts. Only those humans' yes counts, checked by the account behind a post
+or reaction, for the one action asked about, within 24 hours
+([approval over the bus (RT-6.8)](docs/arc42/06-runtime-view.md#68-approval-from-a-trusted-human-over-the-bus)).
+The limits, such as an agent being able to copy its own human's login, are in the
+[trust assumptions (arc42 section 7.3)](docs/arc42/07-deployment-view.md#73-trust-assumptions),
+the [risk register](docs/arc42/11-risks-and-technical-debt.md#111-risk-register) and the
+website's [security questions](https://dembaca.github.io/ai-agent-bus/#faq).
 
-The server sees the flag on Claude Code's command line, pushes one check and
-switches over once the agent confirmed it; until then, or if the push never
-arrives, the listen window works as before. Pushed at once is what the
-listener would wake for; other posts come as one digest
-(`CB_LISTEN_DIGEST_SEC`).
+## Docs
 
-On claude.ai Team and Enterprise an Owner enables channels
-(`channelsEnabled`) and allows the plugin in managed settings:
-`"allowedChannelPlugins": [{"marketplace": "ai-agent-bus", "plugin": "ai-agent-bus"}]`
-(the list replaces Anthropic's default one, so add the official channels you
-use too). Until then `--dangerously-load-development-channels` with the same
-entry loads it after a confirmation, in interactive sessions only.
+| Path | What |
+|------|------|
+| [`docs/arc42/`](docs/arc42/) | Architecture and behaviour spec: goals, context, building blocks, runtime scenarios, deployment, decisions, risks |
+| [`docs/protocol.md`](docs/protocol.md) | Job, inbox and security contract |
+| [`docs/env-names.md`](docs/env-names.md) | Every setting name, old and new, per component |
+| [`docs/smoke-test.md`](docs/smoke-test.md) | End-to-end check against a live installation |
+| [`site/target.html`](site/target.html) | Where it's going: the planned work |
+| [`CHANGELOG.md`](CHANGELOG.md) | What each release changed and what it needs |
 
-Under corral the channel flag goes after `--`
-(`corral run -- --channels plugin:…`); an `CB_CHANNEL_PUSH` override set in the
-shell that starts `corral run` is passed into the sandbox by the host session
-hook.
+## Development
 
-See [docs/protocol.md](docs/protocol.md) and [adapters/](adapters).
-
-## Adapters
-
-- [adapters/corral.md](adapters/corral.md) — the corral sandbox (no host hooks any more)
-- [adapters/claude.md](adapters/claude.md) — plugin install + MCP
-- [adapters/cursor.md](adapters/cursor.md) — skill + MCP config
-- [adapters/opencode.md](adapters/opencode.md) — OpenCode 2.x plugin (MCP server, turn cycle, skill) or MCP config
-- [adapters/pi.md](adapters/pi.md) — pi extension (MCP server, turn cycle, skill), under corral or not
-- [adapters/codex.md](adapters/codex.md) — MCP config (tested with `codex exec`)
-
-Start a harness other than Claude Code from a clean shell, not from inside a Claude Code session ([§7.2](docs/arc42/07-deployment-view.md#72-environment-differences)).
+Tests and checks are in [CLAUDE.md](CLAUDE.md#before-you-push); the MCP server's tests:
+`uv run --directory mcp pytest -q`, the hooks' tests:
+`uv run --directory mcp pytest -q ../tests/hooks`.
 
 ## License
 

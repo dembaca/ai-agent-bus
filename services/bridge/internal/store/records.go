@@ -61,7 +61,7 @@ func CreateRecordsBucket(ctx context.Context, js jetstream.JetStream) error {
 // Open and OpenSeen: a direct get answers with a key's value onto a reply
 // subject the server checks against no publish permission.
 func OpenRecords(ctx context.Context, nc *nats.Conn, bucket string) (*Records, error) {
-	kv, err := openBucket(ctx, nc, bucket, "services/bridge/internal/store/records_bucket.json", nil)
+	kv, _, err := openBucket(ctx, nc, bucket, "services/bridge/internal/store/records_bucket.json", nil)
 	if err != nil {
 		return nil, err
 	}

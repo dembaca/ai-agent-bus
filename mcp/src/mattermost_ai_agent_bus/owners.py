@@ -219,12 +219,14 @@ async def attested(client: ChatPort, user_id: str) -> attest.Claim | None:
 
 
 async def read(client: ChatPort, user_id: str) -> Owner | None:
-    """The bot's owner (``agent_owner``) and trusted list: from its valid
-    attestation (RT-6.24), else from its description; None when neither can
-    be read."""
+    """The bot's owner (``agent_owner``) and trusted list: by the login service's
+    anchor for a NATS sender (``attested_circle``) and a relayed bot's checked
+    owner (``agent_anchor``, #472), else from its valid attestation
+    (RT-6.24), else from its description; None when neither can be read."""
     try:
         description = await client.bot_description(user_id)
         owner = await client.agent_owner(user_id)
+        anchor = await client.agent_anchor(user_id)
         claim = await attested(client, user_id)
         circle = await client.attested_circle(user_id)
     except Exception as exc:  # noqa: BLE001 — unreadable
@@ -236,6 +238,16 @@ async def read(client: ChatPort, user_id: str) -> Owner | None:
         return Owner(owner=circle.owner_anchor, trusts=circle.trusted_anchors, cut=circle.cut,
                      attested=True, by_anchor=True, shown=owner,
                      shown_trusts=circle.trusted_names)
+    if anchor is not None:
+        # RT-6.47 step 9 (#472): a relayed bot, judged by its checked owner's anchor, as
+        # piece 4 judges every other owner. The bridge checked the owner alone, so the
+        # circle is that owner alone — and a description that names a trust beyond the
+        # checked owner, or a cut list, is not the bridge's word: ADR-001 needs everyone
+        # the bot obeys to be mine, so such a bot stays foreign (#486 review), as it does
+        # without a stated anchor (an older bridge, no fresh account record): fail-closed.
+        if set(profile.listed(description)) - {owner} or profile.cut(description):
+            return Owner(owner="", trusts=frozenset(), cut=False, by_anchor=True, shown=owner)
+        return Owner(owner=anchor, trusts=frozenset(), cut=False, by_anchor=True, shown=owner)
     if claim is not None:
         # A cut list (trusted_cut) is foreign, as a description's +N is.
         return Owner(owner=owner, trusts=frozenset(claim.trusted), cut=claim.trusted_cut > 0,

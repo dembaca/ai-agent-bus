@@ -54,7 +54,7 @@ func CreateSeenBucket(ctx context.Context, js jetstream.JetStream) error {
 // is gone while it is still needed and an event goes out twice; none, the keys
 // fill the bucket — and one with `discard: new`, which then refuses every write.
 func OpenSeen(ctx context.Context, nc *nats.Conn, bucket string) (*Seen, error) {
-	kv, err := openBucket(ctx, nc, bucket, "services/bridge/internal/store/seen_bucket.json",
+	kv, _, err := openBucket(ctx, nc, bucket, "services/bridge/internal/store/seen_bucket.json",
 		func(c jetstream.StreamConfig) error {
 			if c.MaxAge < time.Hour || c.MaxAge > 24*time.Hour {
 				return fmt.Errorf("max_age %s, not between an hour and a day", c.MaxAge)

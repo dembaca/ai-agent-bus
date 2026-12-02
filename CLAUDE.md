@@ -86,21 +86,22 @@ decision of 2026-12-02, ask n1:ai-agent-bus-dev:5393). Fix and feature PRs for t
 release target the release branch; the release PR merges it into `main`, which runs the
 full suite once, and the tag is made on that merge as under *Releasing*.
 
-- **CI there runs at milestones, not per push.** Nothing runs on a push to a release
-  branch, and a PR into one runs only while it carries the `ci` label (the jobs' `if`
-  in `checks.yml`, `auth.yml`, `bridge.yml`, `keycloak.yml`, `testrig.yml`). Setting
-  the label starts `checks.yml` at once; the four path-filtered workflows start at the
-  PR's next push (they take no label events, which would leave all-skipped runs on every
-  PR). The 👑 sets the label when a feature is complete, before the release PR, and
-  always on a PR that touches login, tokens, rights, NATS permissions, hook trust or
-  release and signing.
-- **By hand** (`gh workflow run <file> --ref release/<version>`) runs a branch, not a
-  PR: `checks.yml` that way has no PR base, so its doc map check is not made, and
-  `testrig.yml` by hand starts the hours-long `full-nats` run. Prefer the label.
+- **CI is deferred to one consolidated run, never skipped** (the owner's decision of
+  2026-12-02, n1:ai-agent-bus-dev:5633's thread). Nothing runs on a push to a release
+  branch, and a PR into one gets no `ci` label, also not one that touches login, tokens,
+  rights, NATS permissions, hook trust or release and signing. Once most PRs are in, the
+  👑 starts one run of the whole suite on the branch by hand (`gh workflow run <file>
+  --ref release/<version>` for `checks.yml`, `auth.yml`, `bridge.yml`, `keycloak.yml`
+  and `testrig.yml`); its failures go back to the PRs' authors. **The release branch
+  merges into `main` only after that suite ran completely and green on it**, and the
+  release PR into `main` runs the full suite once more. A run by hand covers a branch,
+  not a PR: `checks.yml` that way makes no doc map check (each PR's doc-check is in its
+  local checks), and `testrig.yml` by hand starts the hours-long `full-nats` run. The
+  `ci` label and the jobs' gate stay for a PR that needs a run of its own after all.
 - **The gate for a merge into a release branch** is the local checks (*Before you
   push*), the compose smoke rows that cover the change, the cross-review (Fable counts)
-  and the owner's go, which names the head. Green CI is needed only where the PR carries
-  the `ci` label.
+  and the owner's go, which names the head. That merge does not wait for CI; a go is
+  asked without "once CI is green".
 - `main` is unchanged: every PR into it runs CI as before.
 
 ## Small changes
@@ -150,11 +151,18 @@ the script's `case` on them.
 hand, never with a character- or word-level merge script (one garbled the CHANGELOG
 in #295 and #305), and read a merge's CHANGELOG and doc hunks as text.
 
+## Complexity ratchet
+
+Production code gets no new function above cyclomatic complexity 15, and a function already above 15 gets no more complex; today's are in `scripts/complexity-baseline.json`, which may only shrink.
+`scripts/complexity.py` checks it and prints the numbers per language; `--update` lowers or drops entries after a refactor, never adds or raises one, and `--base <ref>` fails when the baseline holds more than that branch's: the branch the PR targets (a release branch, not `main`, while one exists; `main` has no baseline until a release lands). A new function above 15 is split, not baselined; a moved one counts as new: say why in the PR.
+No CI job runs it: it is part of "Before you push" and of the reviewer's read.
+
 ## Before you push
 
 ```bash
 python3 scripts/arc42-lint/arc42-lint.py docs/arc42 --strict
 python3 scripts/doc-check.py --base origin/main
+uv run --no-project --with lizard==1.26.1 scripts/complexity.py --base origin/release/0.108.0   # the complexity ratchet: origin/<the branch the PR targets>
 uv run --directory mcp pytest -q
 uv run --directory mcp pytest -q ../tests/hooks
 git ls-files -z '*.sh' '*.sh.example' | xargs -0 shellcheck -S warning

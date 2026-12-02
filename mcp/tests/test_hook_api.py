@@ -2,6 +2,7 @@
 (docs/arc42/06-runtime-view.md)."""
 
 import asyncio
+import hashlib
 import json
 import os
 import stat
@@ -484,7 +485,8 @@ async def test_the_file_names_endpoint_and_key_and_goes_at_exit(api, monkeypatch
     # Both names of each key (docs/env-names.md): an older sweep or plugin reads the old.
     assert session_file.parse(f) == {"CB_BUS_ENDPOINT": a.endpoint, "CB_BUS_KEY": a.key,
                                      "CB_BUS_PID": str(os.getpid()), "MM_BUS_ENDPOINT": a.endpoint,
-                                     "MM_BUS_KEY": a.key, "MM_BUS_PID": str(os.getpid())}
+                                     "MM_BUS_KEY": a.key, "MM_BUS_PID": str(os.getpid()),
+                                     "CB_TIE": "claude:" + hashlib.sha1(b"sess-1").hexdigest()[:16]}
     await a.close()
     assert not f.exists()
     b, _ = await api(FakeClient(), write_file=True)
@@ -554,7 +556,27 @@ async def test_the_file_learns_the_bot_id(api, monkeypatch):
     assert session_file.parse(f) == {"CB_BUS_ENDPOINT": b.endpoint, "CB_BUS_KEY": b.key,
                                      "CB_BUS_PID": str(os.getpid()), "CB_MM_BOT_USER_ID": OTHER,
                                      "MM_BUS_ENDPOINT": b.endpoint, "MM_BUS_KEY": b.key,
-                                     "MM_BUS_PID": str(os.getpid()), "MM_BOT_USER_ID": OTHER}
+                                     "MM_BUS_PID": str(os.getpid()), "MM_BOT_USER_ID": OTHER,
+                                     "CB_TIE": session_file.tie()}
+
+
+async def test_the_file_names_the_session_it_serves(api, monkeypatch):
+    """#469, RT-6.17 step 2: the endpoint file names the harness session its server serves,
+    hashed as the latch's marker (no raw id), so a shell of another session in the same
+    workspace refuses it: an OpenCode session's id, a pi session's, else the workspace."""
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    monkeypatch.setenv("OPENCODE_SESSION_ID", "ses_one")
+    a, _ = await api(FakeClient(), write_file=True)
+    f = hookapi.file_path()
+    assert session_file.parse(f)["CB_TIE"] == "opencode:" + hashlib.sha1(b"ses_one").hexdigest()[:16]
+    assert "ses_one" not in f.read_text()
+    monkeypatch.delenv("OPENCODE_SESSION_ID")
+    monkeypatch.setenv("PI_SESSION_ID", "pi-two")
+    a._write_file()
+    assert session_file.parse(f)["CB_TIE"] == "pi:" + hashlib.sha1(b"pi-two").hexdigest()[:16]
+    monkeypatch.delenv("PI_SESSION_ID")
+    a._write_file()
+    assert session_file.parse(f)["CB_TIE"].startswith("workspace:")
 
 
 async def test_the_file_names_the_state_key_for_the_sweep(api, monkeypatch):

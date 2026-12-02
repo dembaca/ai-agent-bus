@@ -88,7 +88,7 @@ func run(log *slog.Logger) error {
 	// The account records map a person's account to the anchor (RT-6.42) and,
 	// the other way round, an agent bot's owner to the account (RT-6.44).
 	accounts := &inbound.Accounts{Log: log, Deliver: cfg.Deliver + ".accounts", Stream: "PRESENCE"}
-	bots, err := agentBots(ctx, cfg, snapshot, accounts, nc, log)
+	bots, err := agentBots(ctx, cfg, snapshot, accounts, nc, kv, log)
 	if err != nil {
 		return err
 	}
@@ -195,6 +195,10 @@ func run(log *slog.Logger) error {
 			// Mattermost keeps, which only the admin token reads (#461 review)
 			relay.Owners = adminOwners{mm.New(cfg.MMURL, cfg.AdminToken)}
 		}
+		// ... and by the anchor the login service's account record binds that
+		// owner's account to (#472): without it the bot stays foreign to a
+		// bot-less session whose owners are compared by anchors.
+		relay.Anchors = accounts
 		if me, err := client.Me(ctx); err == nil {
 			relay.BridgeBotID = me
 		} else {
@@ -247,13 +251,21 @@ func run(log *slog.Logger) error {
 			stop()
 		}
 	}()
+	postLinks := newPostLinker(cfg, client, kv, log)
+	// The post map refuses every write once it is full (discard: new): say so before it is.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		kv.WatchSize(ctx, log)
+	}()
 	for _, home := range cfg.Homes {
 		home := home
 		cid := channelOnce(cfg.MMTeam, home, client)
 		lk := &links.Resolver{Presence: snapshot, Roster: roster{client: client, cid: cid},
 			Window: 90 * time.Second, TTL: 30 * time.Second}
 		mr := &mirror.Mirror{Home: home, Prefix: cfg.Prefix, Log: log, Sink: client, Store: kv, Links: lk,
-			Switches: planb, People: client, Directory: accounts, Targets: client, Copies: copies}
+			Switches: planb, People: client, Directory: accounts, Targets: client, Copies: copies,
+			PostLinks: postLinks}
 		if bots != nil {
 			mr.Bots = bots
 		}
@@ -473,7 +485,8 @@ func run(log *slog.Logger) error {
 // agentBots is the agents' own bots (RT-6.44) when CB_BRIDGE_MM_ADMIN_TOKEN_FILE
 // is set, after the start checks; nil keeps the one bridge bot.
 func agentBots(ctx context.Context, cfg config.Config, snapshot *presence.Snapshot,
-	accounts *inbound.Accounts, nc *nats.Conn, log *slog.Logger) (*agentbots.Bots, error) {
+	accounts *inbound.Accounts, nc *nats.Conn, joins agentbots.Joins,
+	log *slog.Logger) (*agentbots.Bots, error) {
 	if cfg.AdminToken == "" {
 		return nil, nil
 	}
@@ -484,7 +497,7 @@ func agentBots(ctx context.Context, cfg config.Config, snapshot *presence.Snapsh
 		return nil, err
 	}
 	bots := &agentbots.Bots{Admin: adm, Presence: snapshot, Owners: accounts, Prefix: cfg.BotPrefix, URL: cfg.MMURL, Log: log,
-		NATS: inbound.Confirmed{NC: nc}}
+		NATS: inbound.Confirmed{NC: nc}, Joins: joins}
 	if err := bots.Check(ctx, cfg.MMToken); err != nil {
 		return nil, err
 	}

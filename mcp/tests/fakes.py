@@ -244,6 +244,9 @@ class FakeChat:
     async def attested_circle(self, user_id: str) -> AttestedCircle | None:
         return None
 
+    async def agent_anchor(self, user_id: str) -> str | None:
+        return None  # nothing is relayed to a session with a Mattermost bot (RT-6.47)
+
     async def own_anchors(self) -> frozenset[str] | None:
         return None
 
