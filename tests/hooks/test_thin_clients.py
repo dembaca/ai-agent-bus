@@ -337,6 +337,81 @@ def test_the_walk_stops_at_the_repository(mm, ws, run):
     assert not [w for w in mm.writes if w[1] == "/api/v4/posts"]
 
 
+@pytest.mark.parametrize("var", ["OPENCODE_SESSION_ID", "PI_SESSION_ID"])
+def test_a_shell_of_another_session_refuses_the_workspaces_server(mm, ws, run, var):
+    """RT-6.17 step 2, #469: a server that serves an OpenCode or pi session names it in its
+    endpoint file (CB_TIE). A shell in the same checkout uses it only with that session's own
+    id; another session's shell, or one without an id, exits 3 with the reason and posts
+    nothing: it never speaks as another agent."""
+    state, one = ws / "state", ws / "one"
+    with server(mm, state, one, **{var: "ses_A"}) as a:
+        assert found(state, one / "src", **{var: "ses_A"}) == a.endpoint
+        assert found(state, one / "src", **{var: "ses_B"}) == ""
+        assert found(state, one / "src") == ""
+        r = run(POST, "hello", bus=None, cwd=str(one))
+        assert r.code == 3, r.stderr
+        harness = "opencode" if var == "OPENCODE_SESSION_ID" else "pi"
+        assert f"this workspace's MCP server belongs to another session ({harness})" in r.stderr
+        r = run(POLL, bus=None, cwd=str(one), **{var: "ses_B"})
+        assert r.code == 3 and "belongs to another session" in r.stderr
+    assert not [w for w in mm.writes if w[1] == "/api/v4/posts"]
+
+
+def test_a_relayed_endpoint_of_an_opencode_session_needs_its_id(mm, ws, run):
+    """RT-6.18 step 6, RT-6.17 step 2, #469: with the endpoint in the environment (a corral
+    relay's CB_BUS_ENDPOINT / CB_BUS_KEY) no endpoint file is read, so the server itself
+    refuses a call that names no OpenCode session or another: the script exits 3 with the
+    reason and posts nothing. The shell of the session it serves names it and is served."""
+    state, one = ws / "state", ws / "one"
+    with server(mm, state, one, OPENCODE_SESSION_ID="ses_A") as a:
+        relay = {"CB_BUS_ENDPOINT": a.endpoint, "CB_BUS_KEY": a.key}
+        for sid in (None, "ses_B"):
+            r = run(POST, "hello", bus=None, cwd=str(one), OPENCODE_SESSION_ID=sid, **relay)
+            assert r.code == 3, r.stderr
+            assert "this MCP server serves an OpenCode session this shell does not name" in r.stderr
+        assert not [w for w in mm.writes if w[1] == "/api/v4/posts"]
+        r = run(POST, "hello", bus=None, cwd=str(one), OPENCODE_SESSION_ID="ses_A", **relay)
+        assert r.code == 0, r.stderr
+        assert posted(mm)["message"] == "hello"
+
+
+def test_a_sessions_server_takes_the_file_from_the_workspaces(mm, ws):
+    """RT-6.17 error handling, RT-6.20 step 1, #469: the OpenCode plugin binds a session
+    after its location's server started; the reload's new server, which serves that session,
+    takes the endpoint file from the old one while that still answers (it serves only the
+    workspace). A server of a session keeps its file from any later one."""
+    state, one = ws / "state", ws / "one"
+    with server(mm, state, one) as a:
+        assert found(state, one) == a.endpoint
+        with server(mm, state, one, OPENCODE_SESSION_ID="ses_A") as b:
+            assert not b.conflict
+            assert found(state, one, OPENCODE_SESSION_ID="ses_A") == b.endpoint
+            # The displaced server says so, as a second server of the workspace would.
+            assert "which serves a harness session, took" in a.warning()
+            assert b.warning() == ""
+            with server(mm, state, one, OPENCODE_SESSION_ID="ses_B") as c:
+                # (One test process, one environment: b now reads c's id, so the file is checked.)
+                assert c.conflict
+                assert session_file.parse(b._file)["CB_BUS_ENDPOINT"] == b.endpoint
+
+
+def test_a_workspace_server_or_an_older_one_serves_every_shell_there(mm, ws):
+    """RT-6.17 step 2, #469: a server that serves the workspace (no session id: Cursor, a
+    hand-run server) and one from before CB_TIE are found as before, with or without an id
+    in the shell: the shell cannot tell sessions apart there (the documented limit)."""
+    state, one = ws / "state", ws / "one"
+    with server(mm, state, one) as a:
+        assert session_file.parse(a._file)["CB_TIE"].startswith("workspace:")
+        assert found(state, one, OPENCODE_SESSION_ID="ses_B") == a.endpoint
+        assert found(state, one) == a.endpoint
+    with server(mm, state, one, OPENCODE_SESSION_ID="ses_A") as b:
+        lines = [x for x in b._file.read_text().splitlines() if not x.startswith("CB_TIE=")]
+        b._file.write_text("\n".join(lines) + "\n")
+        assert found(state, one, OPENCODE_SESSION_ID="ses_A") == b.endpoint
+        # Without the tie the shell takes the file; the server still refuses another session.
+        assert found(state, one, OPENCODE_SESSION_ID="ses_B") == ""
+
+
 def test_a_symlinked_workspace(mm, ws):
     """RT-6.17 step 2: server and shell key on the real path, whichever name
     of the workspace each one is given."""

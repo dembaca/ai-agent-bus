@@ -400,7 +400,7 @@ _SKILL = Path(server.__file__).resolve().parents[3] / "skills" / "ai-agent-bus"
 # Per-load budgets, about 10 % over the 0.57.0 size (in brackets): SKILL.md is
 # the core every agent loads; the files next to it are read only when they apply.
 _SKILL_BUDGET = {
-    "SKILL.md": 19_680,                # + 120: what a post with files over NATS answers (RT-6.33 step 5, #411); + 120: a `replayed` item: read its thread first (RT-6.42 step 12); + 140: a "Bus warning" line is the human's, no task (RT-6.34); + 40: the old corral host hooks named instead of a host-held token, and the sandbox decides (RT-6.18 step 15); + 80: a reply in an agent's thread wakes only it (RT-6.6 step 5, #207); (16726) was 22,144 before the runtime split; + RT-6.26, + go / no-go (RT-6.11), + 100: no BLOCKED on a human (RT-6.11), + 120: end the turn after an ask (RT-6.11), + 80: only_human (RT-6.25), + 160: the fields of ask_human (RT-6.11), + 120: the 👑's receipts (RT-6.12 step 7), + 80: `debug` grants nothing (RT-6.31), + 60: which fields the floor reads (RT-6.25 step 1), + 90: for_crown (RT-6.6 step 5), + 80: never answer only in the terminal (RT-6.2 step 2), + 220: how to attach a file, headless and offline (RT-6.33), + 180: never self-register in a corral sandbox (RT-6.18), + 310: one terminal sentence once the result is on the bus (RT-6.2 step 2) and the skill back after a compaction (RT-6.7), + 30: people see a NATS home only via a bridge (RT-6.36 step 6), + 30: a `not_approver` yes approves nothing (RT-6.42 step 9), + 120: one OpenCode session per process under corral (RT-6.20 step 1)
+    "SKILL.md": 20_150,                # + 100: OpenCode and pi shell scripts exit 3, no binary attachment there (RT-6.17 step 2, #469, #474); + 250: a DM without a bot goes over NATS or through the bridge, an offline one waits, a replayed one is checked (RT-6.47, #460); + 120 (#429): a foreign agent's `owner` is `unknown` with an `owner_reason` (RT-6.41 step 4), the old 19_680 below;                # + 120: what a post with files over NATS answers (RT-6.33 step 5, #411); + 120: a `replayed` item: read its thread first (RT-6.42 step 12); + 140: a "Bus warning" line is the human's, no task (RT-6.34); + 40: the old corral host hooks named instead of a host-held token, and the sandbox decides (RT-6.18 step 15); + 80: a reply in an agent's thread wakes only it (RT-6.6 step 5, #207); (16726) was 22,144 before the runtime split; + RT-6.26, + go / no-go (RT-6.11), + 100: no BLOCKED on a human (RT-6.11), + 120: end the turn after an ask (RT-6.11), + 80: only_human (RT-6.25), + 160: the fields of ask_human (RT-6.11), + 120: the 👑's receipts (RT-6.12 step 7), + 80: `debug` grants nothing (RT-6.31), + 60: which fields the floor reads (RT-6.25 step 1), + 90: for_crown (RT-6.6 step 5), + 80: never answer only in the terminal (RT-6.2 step 2), + 220: how to attach a file, headless and offline (RT-6.33), + 180: never self-register in a corral sandbox (RT-6.18), + 310: one terminal sentence once the result is on the bus (RT-6.2 step 2) and the skill back after a compaction (RT-6.7), + 30: people see a NATS home only via a bridge (RT-6.36 step 6), + 30: a `not_approver` yes approves nothing (RT-6.42 step 9), + 120: one OpenCode session per process under corral (RT-6.20 step 1)
     "runtime-claude-code.md": 4_850,    # (4417)
     "runtime-no-hooks.md": 2_760,       # (2381) + 160: no ⏳ without turn hooks (RT-6.6 step 10)
     "self-registration.md": 2_460,      # (2234) + 10: never in a corral sandbox (RT-6.18)
@@ -448,7 +448,8 @@ def test_static_budget():
     # + 1,040: the hourly check while the crown is held and DONE closing a task (RT-6.6 step 12)
     # + 150: a human's reply in another agent's thread is that agent's (RT-6.6 step 5, #207)
     # + 50: also in a human's thread naming a peer once it answered there (RT-6.6 step 5, #216)
-    assert len((skill / "coordinator.md").read_text()) <= 8_200  # + the NATS home line (RT-6.38), + `/agent-mandate` (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
+    # + 420: hand over at about 75 % context; over NATS to the agent the HANDOVER names (RT-6.6 step 4, #454)
+    assert len((skill / "coordinator.md").read_text()) <= 8_660  # + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + `/agent-mandate` (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
     # cleandoc: Python 3.13 strips a docstring's indentation, older ones don't.
     # + RT-6.14 step 9: scope="all", the overview across homes (#141)
     assert len(inspect.cleandoc(server.coordinator.__doc__)) <= 425 + 90 + 80
@@ -506,7 +507,15 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # again in #407's merge of cutover/plan-b: the old setting names refused (#169) on top.
 # #411 (PR 414): SKILL.md names what a post with files over NATS answers (files_attached,
 # files_refused; copy_pending, copy_error: do not post again).
-_MODEL_TEXT_SHA256 = "be7555a48a8bc70eeda5f126a0c012f34b2ce930df7ba2b90fcc3942b70ce933"
+# #460 (PR 465): SKILL.md names a DM without a bot (over NATS or through the bridge, an
+# offline recipient, a replayed DM to check), RT-6.47.
+# #454 part 1: coordinator.md says to hand over at about 75 % context and that over NATS the
+# crown goes to the agent the HANDOVER names once its take is marked (RT-6.6 step 4, RT-6.38).
+# #478 review: coordinator.md says to stay on the bus until the taker shows the crown.
+# #469: SKILL.md says OpenCode and pi shell scripts exit 3 (no binary attachment there,
+# #474) and one OpenCode session per location; the plugin's NO_BUS and HOST_REFUSED name a
+# checkout or worktree, not only corral (RT-6.17 step 2, RT-6.20 step 1).
+_MODEL_TEXT_SHA256 = "a9ca8b5230e54e1fd77a99bebce5c0a21ef5fc615f3be607ae1160d8c820b62b"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
@@ -774,6 +783,29 @@ def test_a_cause_that_may_hold_a_credential_names_the_type_only():
     # what must stay readable: a path without a secret word or a long run
     for text in ("post failed with 403", "the thread is gone"):
         assert "details hidden" not in srv._cause_text(RuntimeError(text)), text
+
+
+def test_an_id_in_a_cause_is_no_credential():
+    """#429 point 2: a plain NotFound was hidden because the post id in it matched the
+    long-run guard. The bus's own ids are shown with their message; a key-like run is not."""
+    from mattermost_ai_agent_bus import server as srv
+
+    not_found = type("NotFound", (Exception,), {})  # the type decides, not the message
+    for text in ("NotFound: post 9qftuuwr6tdm5gzfjjx3x1wu6r",
+                 "NotFound: n1:ai-agent-bus-dev:4144"):
+        got = srv._cause_text(not_found(text))
+        assert "details hidden" not in got and text in got, got
+    got = srv._cause_text(RuntimeError("the agent nats-zaw46q5xueykrszja7mp3tu47 is gone"))
+    assert "details hidden" not in got, got
+    # a run that only looks like an id stays hidden, and so does a named secret
+    for text in ("abcdefghijklmnopqrstuvwx", "A1b2C3d4" * 4, "a" * 33, "token=abcdefgh"):
+        assert "details hidden" in srv._cause_text(RuntimeError(text)), text
+    # #441's review: a bare 26-character run is a Mattermost token's shape, not an id — it is
+    # shown only in a NotFound that names it, never bare and never in another cause.
+    bare = "z" * 26
+    assert "details hidden" in srv._cause_text(RuntimeError(f"login failed for {bare}"))
+    assert "details hidden" in srv._cause_text(type("NotFound", (Exception,), {})(bare))
+    assert bare in srv._cause_text(type("NotFound", (Exception,), {})("post " + bare))
 
 
 def test_a_http_status_error_names_the_status_and_hides_the_query_and_body(monkeypatch):

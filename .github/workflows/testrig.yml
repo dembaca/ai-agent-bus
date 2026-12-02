@@ -18,6 +18,10 @@ on:
     branches: [main]
     paths: ["testrig/**", "mcp/**", ".github/workflows/testrig.yml"]
   pull_request:
+    # A pull request into a release branch (release/**) runs only while it carries
+    # the `ci` label (CLAUDE.md, "Release branches"); each job's `if` holds the gate.
+    # No `labeled` type: a label event would start an all-skipped run on every PR,
+    # so the label takes effect at the PR's next push.
     paths: ["testrig/**", "mcp/**", ".github/workflows/testrig.yml"]
   # The full runs of ADR-014 phase 4 (100 messages per fault, 50 hard stops) take
   # hours: by hand and nightly, never on a PR.
@@ -35,7 +39,7 @@ permissions:
 # by-hand run shares nothing to cancel and is never cancelled).
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (!startsWith(github.base_ref, 'release/') || contains(github.event.pull_request.labels.*.name, 'ci')) }}
 
 jobs:
   # The small harness, split into two parallel jobs (the wall-clock analysis of
@@ -45,7 +49,7 @@ jobs:
   harness-suite:
     # A PR or push runs the small harness; the schedule and a manual dispatch run
     # the full job below instead.
-    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    if: ${{ (github.event_name == 'push' || github.event_name == 'pull_request') && (github.event_name != 'pull_request' || !startsWith(github.base_ref, 'release/') || contains(github.event.pull_request.labels.*.name, 'ci')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -101,7 +105,7 @@ jobs:
 
   harness-rigs:
     # The same gate as the suite's job: the rigs are part of the small harness.
-    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    if: ${{ (github.event_name == 'push' || github.event_name == 'pull_request') && (github.event_name != 'pull_request' || !startsWith(github.base_ref, 'release/') || contains(github.event.pull_request.labels.*.name, 'ci')) }}
     runs-on: ubuntu-latest
     # The NATS rigs take a few minutes (the take-over's staleness waits are the
     # finding, ~90-150 s each); 20 keeps room for a slow runner.

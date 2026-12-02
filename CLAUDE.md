@@ -79,6 +79,31 @@ versions and words only, the new names go into the entry's text
 ([docs/env-names.md](docs/env-names.md#the-needs-rule)). A release with a known bad predecessor says
 `Withdrawn: v<x.y.z>[, v<x.y.z>]`. doc-check enforces both forms.
 
+## Release branches
+
+From 0.108.0 a release is built on `release/<version>`, cut from `main` (the owner's
+decision of 2026-12-02, ask n1:ai-agent-bus-dev:5393). Fix and feature PRs for that
+release target the release branch; the release PR merges it into `main`, which runs the
+full suite once, and the tag is made on that merge as under *Releasing*.
+
+- **CI is deferred to one consolidated run, never skipped** (the owner's decision of
+  2026-12-02, n1:ai-agent-bus-dev:5633's thread). Nothing runs on a push to a release
+  branch, and a PR into one gets no `ci` label, also not one that touches login, tokens,
+  rights, NATS permissions, hook trust or release and signing. Once most PRs are in, the
+  👑 starts one run of the whole suite on the branch by hand (`gh workflow run <file>
+  --ref release/<version>` for `checks.yml`, `auth.yml`, `bridge.yml`, `keycloak.yml`
+  and `testrig.yml`); its failures go back to the PRs' authors. **The release branch
+  merges into `main` only after that suite ran completely and green on it**, and the
+  release PR into `main` runs the full suite once more. A run by hand covers a branch,
+  not a PR: `checks.yml` that way makes no doc map check (each PR's doc-check is in its
+  local checks), and `testrig.yml` by hand starts the hours-long `full-nats` run. The
+  `ci` label and the jobs' gate stay for a PR that needs a run of its own after all.
+- **The gate for a merge into a release branch** is the local checks (*Before you
+  push*), the compose smoke rows that cover the change, the cross-review (Fable counts)
+  and the owner's go, which names the head. That merge does not wait for CI; a go is
+  asked without "once CI is green".
+- `main` is unchanged: every PR into it runs CI as before.
+
 ## Small changes
 
 A change of at most about 50 lines, in one area, with no new behaviour and nothing
@@ -94,7 +119,8 @@ NATS permissions or release and signing always take the full way. It keeps:
 - **The merge go** as usual.
 
 **Basis rule** (the merge approver's call, agreed with the ~chat-next coordinator on
-2026-11-28 at the owner's request). A PR whose CI went green on an older `main` may
+2026-11-28 at the owner's request; for PRs into `main` only, a release branch has its
+own gate under *Release branches*). A PR whose CI went green on an older `main` may
 merge without a new run when all of these hold:
 
 - the areas `changes`' script sets for `main`'s commits since the PR's base and those it

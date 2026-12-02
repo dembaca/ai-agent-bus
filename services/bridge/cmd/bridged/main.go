@@ -28,6 +28,7 @@ import (
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/agentbots"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/commands"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/config"
+	"github.com/dembaca/ai-agent-bus/services/bridge/internal/dmrelay"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/files"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/history"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/inbound"
@@ -86,7 +87,7 @@ func run(log *slog.Logger) error {
 	// The account records map a person's account to the anchor (RT-6.42) and,
 	// the other way round, an agent bot's owner to the account (RT-6.44).
 	accounts := &inbound.Accounts{Log: log, Deliver: cfg.Deliver + ".accounts", Stream: "PRESENCE"}
-	bots, err := agentBots(ctx, cfg, snapshot, accounts, nc, log)
+	bots, err := agentBots(ctx, cfg, snapshot, accounts, nc, kv, log)
 	if err != nil {
 		return err
 	}
@@ -170,6 +171,32 @@ func run(log *slog.Logger) error {
 		}
 		handlers["file"] = fh.Piece
 		fileCopies = true
+		// The DM relay (#460, RT-6.47): a session without a Mattermost bot DMs an
+		// agent that reads no NATS DM lane through its OWN bridge-made bot, never
+		// the bridge bot; the recipient bot's replies come back on
+		// <bus>.relay.dm.<agent>.<user id>. Without the agents' own bots every
+		// relay is refused.
+		relay := &dmrelay.Handler{Log: log, BotMarker: agentbots.Marker, PropsPrefix: cfg.Prefix,
+			Publisher: inbound.Confirmed{NC: nc}, BusPrefix: cfg.BusPrefix}
+		if bots != nil {
+			relay.Bots = relayBots{bots}
+		}
+		if cfg.AdminToken != "" {
+			// a reply names its bot's owner only as checked against the owner
+			// Mattermost keeps, which only the admin token reads (#461 review)
+			relay.Owners = adminOwners{mm.New(cfg.MMURL, cfg.AdminToken)}
+		}
+		if me, err := client.Me(ctx); err == nil {
+			relay.BridgeBotID = me
+		} else {
+			log.Warn("bridge: the bridge bot's id was not read; the DM relay cannot refuse it as a recipient", "error", err)
+		}
+		handlers["dm"] = relay.Piece
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			relay.Run(ctx)
+		}()
 		rq := &requests.Handler{Log: log, Prefix: cfg.ReqPrefix, Handlers: handlers}
 		h.requests = rq
 		wg.Add(1)
@@ -435,7 +462,8 @@ func run(log *slog.Logger) error {
 // agentBots is the agents' own bots (RT-6.44) when CB_BRIDGE_MM_ADMIN_TOKEN_FILE
 // is set, after the start checks; nil keeps the one bridge bot.
 func agentBots(ctx context.Context, cfg config.Config, snapshot *presence.Snapshot,
-	accounts *inbound.Accounts, nc *nats.Conn, log *slog.Logger) (*agentbots.Bots, error) {
+	accounts *inbound.Accounts, nc *nats.Conn, joins agentbots.Joins,
+	log *slog.Logger) (*agentbots.Bots, error) {
 	if cfg.AdminToken == "" {
 		return nil, nil
 	}
@@ -446,7 +474,7 @@ func agentBots(ctx context.Context, cfg config.Config, snapshot *presence.Snapsh
 		return nil, err
 	}
 	bots := &agentbots.Bots{Admin: adm, Presence: snapshot, Owners: accounts, Prefix: cfg.BotPrefix, URL: cfg.MMURL, Log: log,
-		NATS: inbound.Confirmed{NC: nc}}
+		NATS: inbound.Confirmed{NC: nc}, Joins: joins}
 	if err := bots.Check(ctx, cfg.MMToken); err != nil {
 		return nil, err
 	}

@@ -9,8 +9,8 @@ import { layout, NODE_SIZE, reconcile, toFlow, type FlowData } from "./model"
 const card = (name: string, over: Partial<AgentCard> = {}): AgentCard => ({
   name, displayName: name.slice(-6), statedName: "", nameShared: false, home: "dev", guests: [], state: "working",
   crown: false, harness: "claude-code", model: "Opus 5.5", task: "a task", role: "member",
-  for: "dembaca", autonomous: false, trusts: ["dembaca"], capabilities: [],
-  project: "dembaca/ai-agent-bus", branch: null, pr: null, ctx: null,
+  for: "dion", autonomous: false, trusts: ["dion"], capabilities: [],
+  project: "dion/shop-api", branch: null, pr: null, ctx: null,
   limits: null, version: "0.105.0", openAsks: 0, asksForOperator: 0,
   helloAt: 0, lastPostAt: null, helloPostId: `hello-${name}`, tasks: [],
   ...over,
@@ -20,12 +20,12 @@ const A = "agent-mac-aaaaaa"
 const B = "agent-mac-bbbbbb"
 const C = "agent-mac-cccccc"
 
-/** The server's answer for "Mine": A and B are dembaca's, C (carol's) is not in it.
+/** The server's answer for "Mine": A and B are dion's, C (carol's) is not in it.
  * Ids carry their kind; a person's is opaque. */
 const ME = "person:5f2b9c0d41e7a3b86c10"
 const mine: GraphData = {
   nodes: [
-    { id: ME, kind: "person", label: "dembaca", you: true },
+    { id: ME, kind: "person", label: "dion", you: true },
     { id: "channel:dev", kind: "channel", label: "dev" },
     { id: "channel:ops", kind: "channel", label: "ops" },
     { id: `agent:${A}`, kind: "agent", label: A, state: "working" },

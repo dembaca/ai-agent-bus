@@ -45,12 +45,14 @@
 # marker says a later start of its session took it over (CB_TAKEN_BY=<name>,
 # RT-6.2 step 9) is tied to no bot: its files go by the day rule.
 #
-# A keyless corral session (RT-6.18) has its MCP server running on the host:
-# its session file records CB_BUS_HOST_PID, and the process keeps its files in
-# <sid>.host.json, <sid>.host.log and hosted/<sid>/. While that process runs,
-# its session is left alone (it ends with its watchdog and unregisters the bot
-# itself); the files go only once the session file is gone: the readiness
-# file at once, the log after a day, the state directory after an hour.
+# A host process of a release before 0.106.0 (RT-6.18) may have left files on
+# this machine, and does while its host has not updated: its session file
+# records CB_BUS_HOST_PID, and the process keeps its files in <sid>.host.json,
+# <sid>.host.log and hosted/<sid>/. No 0.106.0 session writes them any more.
+# While such a process runs, its session is left alone (it ends with its
+# watchdog and unregisters the bot itself); the files go only once the session
+# file is gone: the readiness file at once, the log after a day, the state
+# directory after an hour.
 #
 # Runs on the HOST: session files never enter a sandbox.
 set -uo pipefail
@@ -75,7 +77,7 @@ for arg in "$@"; do
   case "$arg" in
     --apply) APPLY=1 ;;
     --force) FORCE=1 ;;
-    -h|--help) sed -n '2,54p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,56p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -406,7 +408,10 @@ if (( gone > 0 )); then
   fi
 fi
 
-# --- 5. the host process's files of ended sessions (RT-6.18) -------------------
+# --- 5. files of host processes a release before 0.106.0 ran (RT-6.18) --------
+# No 0.106.0 session leaves these: a host process of an older release may have,
+# and still does while its host has not updated. Removed as before, once its
+# session file is gone.
 hostfiles=0
 shopt -s nullglob
 for f in "$STATE_DIR"/*.host.json "$STATE_DIR"/*.host.log; do

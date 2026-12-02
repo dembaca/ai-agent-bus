@@ -131,6 +131,16 @@ Link the extension from the plugin the marketplace installed, inside the corral 
 `.pi/agent/extensions/` (the sandbox's `~`; `echo "$HOME"` in the agent's shell names
 it), and leave out the `mcp.json` entry above. Taking over a kept bot (`--continue`,
 `--resume`) is Claude Code's only: a pi session registers a new one.
+### Shell scripts
+
+The extension's server serves the pi session (`PI_SESSION_ID`), and since 0.108.0 its
+endpoint file names that session (`CB_TIE`): the shell scripts in `bin/` use it only from
+a shell whose own `PI_SESSION_ID` matches, else they exit 3 with
+`this workspace's MCP server belongs to another session` (#469,
+[RT-6.17 step 2](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
+pi gives the agent's shell no session id, so use the bus tools; a binary file cannot be
+attached until [#474](https://github.com/dembaca/ai-agent-bus/issues/474) (`attach` takes text).
+
 ## Without the extension
 
 pi's MCP support carries the tools with a server in `mcp.json` (above); nothing then

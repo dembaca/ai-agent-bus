@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -29,6 +31,65 @@ def test_agent_managed_session_is_found_by_session_id(run):
     r = run(SCRIPT, stdin=json.dumps({"session_id": "sess-1"}),
             CB_MM_BOT_USERNAME=None, CB_MM_BOT_USER_ID=None)
     assert r.stdout == "👑 @agent-y-2" and "secret" not in r.stdout
+
+
+NATS_NAME = "4qeallt2fxkt3ke2psfo5k2zs"
+
+
+def _botless(run, sid: str, pid: int) -> None:
+    """The endpoint file a running MCP server of a session without a Mattermost bot
+    writes: its NATS name as CB_STATE_KEY, no session file with a bot."""
+    run.state_dir.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha1(sid.encode()).hexdigest()[:16]
+    (run.state_dir / f"endpoint-sid-{key}.env").write_text(
+        f"CB_BUS_ENDPOINT=http://127.0.0.1:9\nCB_BUS_KEY=k\nCB_BUS_PID={pid}\n"
+        f"CB_STATE_KEY={NATS_NAME}\n")
+
+
+def test_session_without_a_bot_shows_its_nats_name(run):
+    """RT-6.10 step 3, RT-6.18 step 13: every channel over NATS, no bot: the name the
+    bus shows is the NATS name its running server wrote, the crown from its state file."""
+    _botless(run, "sess-nats", os.getpid())
+    (run.state_dir / f"coord-{NATS_NAME}.env").write_text(f"CROWN_UNTIL={int(time.time()) + 600}\n")
+    r = run(SCRIPT, stdin=json.dumps({"session_id": "sess-nats"}),
+            CB_MM_BOT_USERNAME=None, CB_MM_BOT_USER_ID=None)
+    assert r.stdout == f"👑 @{NATS_NAME}"
+
+
+def test_session_without_a_bot_and_without_the_crown(run):
+    _botless(run, "sess-plain", os.getpid())
+    r = run(SCRIPT, stdin=json.dumps({"session_id": "sess-plain"}),
+            CB_MM_BOT_USERNAME=None, CB_MM_BOT_USER_ID=None)
+    assert r.stdout == f"@{NATS_NAME}"
+
+
+def test_session_without_a_bot_shows_no_crown_with_the_corral_endpoint(run):
+    """The crown file is read only outside a corral session (CB_BUS_MCP_ENDPOINT unset)."""
+    _botless(run, "sess-corral", os.getpid())
+    (run.state_dir / f"coord-{NATS_NAME}.env").write_text(f"CROWN_UNTIL={int(time.time()) + 600}\n")
+    r = run(SCRIPT, stdin=json.dumps({"session_id": "sess-corral"}), CB_MM_BOT_USERNAME=None,
+            CB_MM_BOT_USER_ID=None, CB_BUS_MCP_ENDPOINT="http://127.0.0.1:9")
+    assert "👑" not in r.stdout
+
+
+def test_a_bot_name_wins_over_the_nats_name(run):
+    """The bot's session file names the session; the NATS name is only the fallback."""
+    _botless(run, "sess-1", os.getpid())
+    key = hashlib.sha1(b"sess-1").hexdigest()[:16]
+    (run.state_dir / f"mcp-sid-{key}.env").write_text(f"MM_BOT_USERNAME=agent-y-2\nMM_BOT_USER_ID={ME}\n")
+    r = run(SCRIPT, stdin=json.dumps({"session_id": "sess-1"}),
+            CB_MM_BOT_USERNAME=None, CB_MM_BOT_USER_ID=None)
+    assert r.stdout == "@agent-y-2"
+
+
+def test_session_without_a_bot_whose_server_is_gone_prints_nothing(run):
+    """RT-6.10 step 3: an endpoint file left by a server that is gone names nobody."""
+    child = subprocess.Popen(["true"])  # noqa: S607 - its pid, once reaped, is gone
+    child.wait()
+    _botless(run, "sess-gone", child.pid)
+    r = run(SCRIPT, stdin=json.dumps({"session_id": "sess-gone"}),
+            CB_MM_BOT_USERNAME=None, CB_MM_BOT_USER_ID=None)
+    assert r.code == 0 and r.stdout == ""
 
 
 def test_off_the_bus_prints_nothing(run):
@@ -200,6 +261,20 @@ def test_tap_never_waits_for_a_dead_endpoint(run):
             assert time.time() - t < 1.0
     finally:
         hang.srv.shutdown()
+
+
+def test_tap_reports_for_a_session_without_a_bot(run, api):
+    """RT-6.10 step 3: without a bot the NATS name names the throttle file, and the numbers
+    go to the server the endpoint file names, as for a session with one."""
+    run.state_dir.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha1(b"s").hexdigest()[:16]
+    (run.state_dir / f"endpoint-sid-{key}.env").write_text(
+        f"CB_BUS_ENDPOINT={api.env['MM_BUS_ENDPOINT']}\nCB_BUS_KEY={api.env['MM_BUS_KEY']}\n"
+        f"CB_BUS_PID={os.getpid()}\nCB_STATE_KEY={NATS_NAME}\n")
+    r = run(SCRIPT, stdin=_status(33), CB_MM_BOT_USERNAME=None, CB_MM_BOT_USER_ID=None)
+    assert r.stdout == f"@{NATS_NAME}"
+    assert api.wait(1)[0]["ctx"] == 33
+    assert (run.state_dir / f"usage-sent-{NATS_NAME}.json").exists()
 
 
 def test_tap_finds_the_server_by_its_endpoint_file(run, api):
