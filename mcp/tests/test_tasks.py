@@ -449,7 +449,7 @@ def test_static_budget():
     # + 150: a human's reply in another agent's thread is that agent's (RT-6.6 step 5, #207)
     # + 50: also in a human's thread naming a peer once it answered there (RT-6.6 step 5, #216)
     # + 420: hand over at about 75 % context; over NATS to the agent the HANDOVER names (RT-6.6 step 4, #454)
-    assert len((skill / "coordinator.md").read_text()) <= 8_620  # + the NATS home line (RT-6.38), + `/agent-mandate` (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
+    assert len((skill / "coordinator.md").read_text()) <= 8_660  # + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + `/agent-mandate` (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
     # cleandoc: Python 3.13 strips a docstring's indentation, older ones don't.
     # + RT-6.14 step 9: scope="all", the overview across homes (#141)
     assert len(inspect.cleandoc(server.coordinator.__doc__)) <= 425 + 90 + 80
@@ -511,7 +511,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # offline recipient, a replayed DM to check), RT-6.47.
 # #454 part 1: coordinator.md says to hand over at about 75 % context and that over NATS the
 # crown goes to the agent the HANDOVER names once its take is marked (RT-6.6 step 4, RT-6.38).
-_MODEL_TEXT_SHA256 = "62acfeeeae323c9b06680ca3ab960f1f2e40a3a0f46808427f7fb39559af68f6"
+# #478 review: coordinator.md says to stay on the bus until the taker shows the crown.
+_MODEL_TEXT_SHA256 = "d976101f3ca4953abef551fe9f166dae8832edc4aed26b75071e99c09b6f4f8d"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
