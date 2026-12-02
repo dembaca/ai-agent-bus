@@ -13,23 +13,23 @@ type Raw = Omit<Goal, "key" | "ownerKey" | "estimate" | "trend" | "writtenAt" | 
   trend: [number, number | null, string | null][]   // hours ago, percent, end
   writtenAgoMin: number
   pace: { steps: number; sinceH: number } | null
-  /** Which scopes see it: the mock's operator owns the bus repo's agents, kmeier the lab's. */
+  /** Which scopes see it: the mock's operator owns the bus repo's agents, carol the lab's. */
   scopes: Scope[]
 }
 
 const step = (name: string, state: StepState, more: Partial<GoalStep> = {}): GoalStep =>
   ({ name, state, weight: 1, who: null, links: [], ...more })
 
-const COORD = "agent-mac-ai-agent-25daf7"
-const LAB = "agent-lab-sec-7c21aa"
+const COORD = "agent-mac-ai-agent-bb8f09"
+const LAB = "agent-lab-blue-3f21cd"
 
 function raws(): Raw[] {
   return [
     {
-      id: "plan-b", home: "ai-agent-bus-dev", repo: "dembaca/ai-agent-bus", owner: "dembaca",
+      id: "plan-b", home: "dev", repo: "acme/agent-bus", owner: "dion",
       title: "Plan B: agents without a Mattermost bot", state: "active", start: "2026-11-20",
       estimate: { percent: 86, end: "2026-12-02", agoMin: 12 },
-      writtenBy: "oudzj4bhpl62iahctur5s5sf4", writtenByName: COORD, writtenAgoMin: 12,
+      writtenBy: "q1w2e3r4t5y6u7i8o9p0a1s2d3", writtenByName: COORD, writtenAgoMin: 12,
       waitsOnYou: 0, scopes: ["mine", "trusting", "everyone"],
       pace: { steps: 3, sinceH: 24 },
       trend: [[30, 38, "2026-12-01"], [26, 47, "2026-12-01"], [22, 55, "2026-12-02"], [18, 64, "2026-12-02"],
@@ -41,16 +41,16 @@ function raws(): Raw[] {
         step("Permission DMs", "done"), step("Events without bridge", "done"),
         step("Guest channels, lobby", "done"), step("Stats, shell", "done"),
         step("Registration ends: sessions in a fully switched home register no bot", "in-check", {
-          weight: 2, who: "agent-mac-ai-agent-1049a1",
-          links: ["https://github.com/dembaca/ai-agent-bus/pull/301", "https://github.com/dembaca/ai-agent-bus/pull/313"],
+          weight: 2, who: "agent-mac-ai-agent-164534",
+          links: ["https://github.com/acme/agent-bus/pull/301", "https://github.com/acme/agent-bus/pull/313"],
         }),
       ],
     },
     {
-      id: "console-redesign", home: "ai-agent-bus-dev", repo: "dembaca/ai-agent-bus", owner: "dembaca",
+      id: "console-redesign", home: "dev", repo: "acme/agent-bus", owner: "dion",
       title: "Console redesign", state: "active", start: "2026-11-25",
       estimate: { percent: 72, end: "2026-12-04", agoMin: 190 },
-      writtenBy: "oudzj4bhpl62iahctur5s5sf4", writtenByName: COORD, writtenAgoMin: 190,
+      writtenBy: "q1w2e3r4t5y6u7i8o9p0a1s2d3", writtenByName: COORD, writtenAgoMin: 190,
       waitsOnYou: 1, scopes: ["mine", "trusting", "everyone"],
       pace: { steps: 1, sinceH: 24 },
       trend: [[60, 10, "2026-12-01"], [48, 35, "2026-12-01"], [30, 41, "2026-12-03"], [20, 60, "2026-12-03"],
@@ -58,16 +58,16 @@ function raws(): Raw[] {
       steps: [
         step("Agents start page", "done"), step("Graph strip", "done"), step("Stats with time range", "done"),
         step("Asks view, read-only, answer buttons disabled", "waits-human", {
-          who: "dembaca",
-          links: ["https://github.com/dembaca/ai-agent-bus/pull/292", "https://github.com/dembaca/ai-agent-bus/issues/285"],
+          who: "dion",
+          links: ["https://github.com/acme/agent-bus/pull/292", "https://github.com/acme/agent-bus/issues/285"],
         }),
-        step("The ask card", "in-progress", { who: "agent-mac-ai-agent-1049a1",
-          links: ["https://github.com/dembaca/ai-agent-bus/pull/307"] }),
+        step("The ask card", "in-progress", { who: "agent-mac-ai-agent-164534",
+          links: ["https://github.com/acme/agent-bus/pull/307"] }),
         step("Progress page", "open", { weight: 2 }),
       ],
     },
     {
-      id: "login-assessment", home: "sec-review", repo: null, owner: "kmeier",
+      id: "login-assessment", home: "ops", repo: null, owner: "carol",
       title: "Security assessment of the login service", state: "proposed", start: null,
       estimate: null,
       writtenBy: "pk3l2c7v0x9q8w7e6r5t4y3u2", writtenByName: LAB, writtenAgoMin: 40,
@@ -79,10 +79,10 @@ function raws(): Raw[] {
       ],
     },
     {
-      id: "release-0-105", home: "ai-agent-bus-dev", repo: "dembaca/ai-agent-bus", owner: "dembaca",
+      id: "release-0-105", home: "dev", repo: "acme/agent-bus", owner: "dion",
       title: "Release 0.105.0", state: "done", start: "2026-11-26",
       estimate: { percent: 100, end: "2026-11-28", agoMin: 26 * 60 },
-      writtenBy: "oudzj4bhpl62iahctur5s5sf4", writtenByName: COORD, writtenAgoMin: 26 * 60,
+      writtenBy: "q1w2e3r4t5y6u7i8o9p0a1s2d3", writtenByName: COORD, writtenAgoMin: 26 * 60,
       waitsOnYou: 0, scopes: ["mine", "trusting", "everyone"], pace: null,
       trend: [[50, 40, "2026-11-28"], [26, 100, "2026-11-28"]],
       steps: [step("Changelog", "done"), step("Website", "done"), step("Signed tag", "done")],

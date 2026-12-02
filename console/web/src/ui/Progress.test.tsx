@@ -46,7 +46,7 @@ describe("Progress (#326)", () => {
     const card = renderToStaticMarkup(<GoalCard goal={plan} by="home" now={AT} folded={true} onFold={() => {}} />)
     expect(card).toContain(">86 %<")
     expect(card).toContain('style="width:86%"')
-    expect(byText(plan, AT)).toBe("estimated by the coordinator agent-mac-ai-agent-25daf7, 12 min ago")
+    expect(byText(plan, AT)).toBe("estimated by the coordinator agent-mac-ai-agent-bb8f09, 12 min ago")
   })
 
   it("marks a stale estimate and the steps that wait on the operator", () => {
@@ -69,7 +69,7 @@ describe("Progress (#326)", () => {
     expect(html).toContain('style="flex-grow:2"')
     expect(currentStep(plan.steps)).toBe(13)
     expect(html).toContain("Step 14 · in check · weight 2")
-    expect(html).toContain('href="https://github.com/dembaca/ai-agent-bus/pull/301"')
+    expect(html).toContain('href="https://github.com/acme/agent-bus/pull/301"')
     expect(html).toContain('rel="noopener noreferrer"')
     expect(html).toContain(">PR #301<")
     expect(html).toContain("How the estimate moved")
@@ -78,9 +78,9 @@ describe("Progress (#326)", () => {
 
   it("leaves out of the card what the page is grouped by", () => {
     const plan = byId("plan-b")
-    expect(whereOf(plan, "home")).toBe("dembaca/ai-agent-bus · owner dembaca")
-    expect(whereOf(plan, "repo")).toBe("ai-agent-bus-dev · owner dembaca")
-    expect(whereOf(byId("login-assessment"), "owner")).toBe("sec-review · no repo")
+    expect(whereOf(plan, "home")).toBe("acme/agent-bus · owner dion")
+    expect(whereOf(plan, "repo")).toBe("dev · owner dion")
+    expect(whereOf(byId("login-assessment"), "owner")).toBe("ops · no repo")
   })
 
   it("says in one line how the estimated end moved", () => {
@@ -109,7 +109,7 @@ describe("Progress (#326)", () => {
   })
 
   it("names GitHub links by kind and number, others by host and path", () => {
-    expect(linkText("https://github.com/dembaca/ai-agent-bus/issues/285")).toBe("Issue #285")
+    expect(linkText("https://github.com/acme/agent-bus/issues/285")).toBe("Issue #285")
     expect(linkText("https://docs.example.org/plan")).toBe("docs.example.org/plan")
   })
 
@@ -135,7 +135,7 @@ describe("Progress (#326)", () => {
 
   it("groups like the agents list: the group's name is not repeated on the card", () => {
     const byRepo = mockGoals("repo", "everyone", AT)
-    expect(byRepo.groups.map((g) => g.label).sort()).toEqual(["dembaca/ai-agent-bus", "no repo"])
+    expect(byRepo.groups.map((g) => g.label).sort()).toEqual(["acme/agent-bus", "no repo"])
     expect(mockGoals("none", "mine", AT).groups.map((g) => g.label)).toEqual(["All goals"])
     expect(mockGoals("home", "mine", AT).counts).toEqual({ mine: 2, trusting: 2, everyone: 3 })
   })
