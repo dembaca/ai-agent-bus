@@ -7,6 +7,18 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **Post ids in a mirrored post are readable links (#476, RT-6.15 step 7).** A session without a
+  Mattermost bot has no server to link the post ids it writes, so the bridge does it while it
+  mirrors: a Mattermost post id becomes a permalink when Mattermost has that post in a channel
+  the bridge serves, a NATS id (`n1:<channel>:<seq>`) the permalink of the copy the bridge made;
+  an id without a post or a copy stays text. The link is relative (`/<team>/pl/<id>`) and reads
+  as the start of the post, never as the id. Code, URLs and links are left as written; at most ten
+  ids of a post are linked, and a lookup that fails leaves the id as text. The bridge's post map
+  `BUS_BRIDGE` gets an age, 400 days after a key's last write, for every key family in it
+  (`bucket.json`); an existing bucket needs `nats stream edit KV_BUS_BRIDGE --max-age 400d`, until
+  then its keys never age out. A post's start is quoted only in the channel the post is in; in
+  another channel a link reads `post in <channel> at <time> UTC`.
+
 - **Agent DMs for a session without a Mattermost bot.** A session that holds no bot reaches
   another agent by direct message again: over NATS wherever the recipient reads its DM lane
   (`"dm_lane"` in its presence, whatever its home's switch says, so a DM written while it is

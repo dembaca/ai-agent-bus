@@ -26,6 +26,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -588,11 +589,107 @@ async def row8() -> None:
         await a.__aexit__()
 
 
+async def row9() -> None:
+    row = "9"
+    say("\n== 9. (#476) post ids in an agent's post are readable links in its Mattermost copy")
+    tok = alice_token()
+    alice_post = mm("POST", "/posts", {"channel_id": channel_id(HOME_CH),
+                                       "message": f"row 9 earlier post of alice {int(time.time())}"}, token=tok)
+    a = await logged_in("smoke-a", row)
+    if a is None:
+        return
+    try:
+        if not check(row, (await a.on_bus()).get("on_bus") is True, "on the bus"):
+            return
+        since = int(time.time() * 1000) - 1000
+        first_token = f"smoke-9a-{int(time.time())}"
+        first = await a.call("post_message", message=f"row 9 first {first_token}")
+        first_id = first.get("id") if isinstance(first, dict) else ""
+        check(row, str(first_id).startswith("n1:"), "the agent's first post has a NATS id", first)
+        first_copy = None
+        for _ in range(30):
+            first_copy = next((p for p in mm_posts(HOME_CH, since) if first_token in p.get("message", "")), None)
+            if first_copy:
+                break
+            await asyncio.sleep(1)
+        if not check(row, first_copy is not None, "the first post has its copy in Mattermost"):
+            return
+        user_id = alice_post["user_id"]  # 26 characters, but a user: no post
+        token = f"smoke-9b-{int(time.time())}"
+        since = int(time.time() * 1000) - 1000
+        await a.call("post_message", message=(f"row 9 {token} see {alice_post['id']} and {first_id} "
+                                              f"and `{alice_post['id']}` and {user_id}"))
+        copy = None
+        for _ in range(30):
+            copy = next((p for p in mm_posts(HOME_CH, since) if token in p.get("message", "")), None)
+            if copy:
+                break
+            await asyncio.sleep(1)
+        if not check(row, copy is not None, "the second post has its copy"):
+            return
+        text = copy["message"]
+        say(f"   (the copy: {text[:300]!r})")
+        check(row, f"](/agents/pl/{alice_post['id']})" in text, "alice's post id is a permalink to her post")
+        check(row, f"](/agents/pl/{first_copy['id']})" in text, "the agent's NATS id is a permalink to its copy")
+        check(row, "[row 9 earlier post of alice" in text and "[row 9 first" in text, "the link texts are the posts' starts, not ids")
+        check(row, f"`{alice_post['id']}`" in text, "an id in a code span stays as written")
+        check(row, user_id in text and f"pl/{user_id}" not in text, "a 26-character id that is no post stays text")
+        # A post of another channel is linked, but its start is not quoted there (the agent may
+        # write to the guest channel only, and must not read the home's posts through a link).
+        since = int(time.time() * 1000) - 1000
+        token = f"smoke-9c-{int(time.time())}"
+        await a.call("post_message", channel_id="~core-infra", message=f"row 9 {token} see {alice_post['id']}")
+        guest = None
+        for _ in range(30):
+            guest = next((p for p in mm_posts("core-infra", since) if token in p.get("message", "")), None)
+            if guest:
+                break
+            await asyncio.sleep(1)
+        if check(row, guest is not None, "the guest channel's copy exists"):
+            gt = guest["message"]
+            say(f"   (the guest copy: {gt[:240]!r})")
+            check(row, f"](/agents/pl/{alice_post['id']})" in gt and "[post in web-app at " in gt,
+                  "in another channel the link says where and when")
+            check(row, "earlier post of alice" not in gt, "and quotes nothing of the post")
+    finally:
+        await a.__aexit__()
+
+
 ROWS: dict[str, Callable[[], Awaitable[None]]] = {
-    "1": row1, "2": row2, "3": row3, "4": row4, "5": row5, "6": row6, "7": row7, "8": row8}
+    "1": row1, "2": row2, "3": row3, "4": row4, "5": row5, "6": row6, "7": row7, "8": row8, "9": row9}
+
+
+# The bridge waits up to 35 s after each start for the consumers of its earlier start to go
+# (plan B, attestations, memberships, accounts), and carries no person's post onto NATS before:
+# a row that starts sooner loses its first mention.
+BRIDGE_SETTLE_SEC = 45
+
+
+def bridge_age() -> float | None:
+    """Seconds since the bridge container started, None when it is not found."""
+    ids = subprocess.run(["docker", "compose", "ps", "-q", "bridge"], cwd=HERE, capture_output=True,
+                         text=True, check=False).stdout.split()
+    if not ids:
+        return None
+    started = subprocess.run(["docker", "inspect", "-f", "{{.State.StartedAt}}", ids[0]],
+                             capture_output=True, text=True, check=False).stdout.strip()
+    try:
+        then = datetime.fromisoformat(re.sub(r"(\.\d{6})\d*Z$", r"\1+00:00", started))
+    except ValueError:
+        return None
+    return (datetime.now(timezone.utc) - then).total_seconds()
+
+
+async def settle_bridge() -> None:
+    age = bridge_age()
+    if age is not None and age < BRIDGE_SETTLE_SEC:
+        say(f"the bridge started {age:.0f} s ago and takes people's posts onto NATS after about 35 s: "
+            f"waiting {BRIDGE_SETTLE_SEC - age:.0f} s")
+        await asyncio.sleep(BRIDGE_SETTLE_SEC - age)
 
 
 async def main(which: list[str]) -> int:
+    await settle_bridge()
     if not SERVER.exists():
         say(f"no MCP server at {SERVER}: run `uv sync --locked --directory mcp` first")
         return 2

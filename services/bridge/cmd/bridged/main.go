@@ -242,13 +242,15 @@ func run(log *slog.Logger) error {
 			stop()
 		}
 	}()
+	postLinks := newPostLinker(cfg, client, kv, log)
 	for _, home := range cfg.Homes {
 		home := home
 		cid := channelOnce(cfg.MMTeam, home, client)
 		lk := &links.Resolver{Presence: snapshot, Roster: roster{client: client, cid: cid},
 			Window: 90 * time.Second, TTL: 30 * time.Second}
 		mr := &mirror.Mirror{Home: home, Prefix: cfg.Prefix, Log: log, Sink: client, Store: kv, Links: lk,
-			Switches: planb, People: client, Directory: accounts, Targets: client, Copies: copies}
+			Switches: planb, People: client, Directory: accounts, Targets: client, Copies: copies,
+			PostLinks: postLinks}
 		if bots != nil {
 			mr.Bots = bots
 		}
