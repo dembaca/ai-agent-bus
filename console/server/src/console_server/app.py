@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import auth, build, config, httpd, notices, stats_view, telemetry
+from . import auth, build, config, fleet, httpd, notices, stats_view, telemetry
 from .metrics_service import MetricsService
 from .auth import Endpoints
 from .fleet import Fleet
@@ -85,6 +85,7 @@ CACHE_REVALIDATE = (("Cache-Control", "no-cache"),)
 class Console:
     def __init__(self, settings: config.Settings):
         self.settings = settings
+        fleet.set_name_prefixes(settings.name_prefixes)  # the list's short names (#467)
         # the stand-in view: login off (tests and the mock) and sessions made
         # without one; nothing feeds it — every login has a view of its own
         self.telemetry = telemetry.Telemetry()   # the console's /metrics counters

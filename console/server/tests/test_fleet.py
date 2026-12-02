@@ -7,11 +7,20 @@ from __future__ import annotations
 
 import json
 
+import pytest
 
 from mattermost_ai_agent_bus.natsbus import (
     MAX_AGE_SEC, NAME_HASH_LEN, PRESENCE_FRESH_SEC, PresenceCard, encode_presence,
 )
 from console_server.fleet import LAST_POST_SKEW_SEC, Fleet, last_post_at, short_name
+
+
+@pytest.fixture(autouse=True)
+def _demo_prefix(monkeypatch):
+    """The made-up bot prefix these tests' names carry, as CB_CONSOLE_NAME_PREFIXES would set it."""
+    from console_server import fleet
+
+    monkeypatch.setattr(fleet, "_name_prefixes", ("agent-demo-",))
 
 
 def ack(stream: str, consumer: str, sseq: int, cseq: int, ts: float,
@@ -68,20 +77,20 @@ def test_presence_and_freshness_by_the_servers_clock() -> None:
 
 def test_bye_is_offline_and_cards_mark_unknown() -> None:
     f = Fleet()
-    subject, data = presence("agent-mac-ai-agent-a1b2c3", "dion", "bye")
+    subject, data = presence("agent-demo-a1b2c3", "dion", "bye")
     feed(f, (subject, data, ack("PRESENCE", "console", 1, 1, 1000.0)))
-    (s_att, d_att) = atestation("agent-mac-ai-agent-a1b2c3", "dion",
+    (s_att, d_att) = atestation("agent-demo-a1b2c3", "dion",
                                  [("dion", "dion")], exp=2000.0)
     feed(f, (s_att, d_att, ack("PRESENCE", "console", 2, 2, 1001.0)))
-    s_m, d_m = "presence.member.dev.agent-mac-ai-agent-a1b2c3", b'{"v": 1}'
+    s_m, d_m = "presence.member.dev.agent-demo-a1b2c3", b'{"v": 1}'
     feed(f, (s_m, d_m, ack("PRESENCE", "console", 3, 3, 1002.0)))
     cards = f.cards()
     assert len(cards) == 1
     card = cards[0]
     assert card["state"] == "offline"
-    assert card["name"] == "agent-mac-ai-agent-a1b2c3"
+    assert card["name"] == "agent-demo-a1b2c3"
     assert card["displayName"] == "a1b2c3"
-    assert short_name("agent-mac-ai-agent-a1b2c3") == "a1b2c3"
+    assert short_name("agent-demo-a1b2c3") == "a1b2c3"  # the prefix the fixture sets
     assert card["for"] == "dion"       # from the attestation
     assert card["trusts"] == ["dion"]  # from the attestation
     assert card["home"] == "dev"
@@ -275,12 +284,12 @@ def test_cards_show_the_bot_name_the_presence_states_not_the_bus_id() -> None:
     two = agent_name("dion", "UHOSTTWO")
     assert len(one) == NAME_HASH_LEN  # no prefix (#274)
     for seq, (agent, bot, label) in enumerate([
-            (one, "pxcexeco5fbwmjxqzt3r1ah9yc", "agent-mac-ai-agent-716d72"),
+            (one, "pxcexeco5fbwmjxqzt3r1ah9yc", "agent-demo-716d72"),
             (two, "q1w2e3r4t5y6u7i8o9p0a1s2d3", "agent-himalia-nats-pilo-772844")], 1):
         feed(f, (f"presence.{owner_token('dion')}.{agent}",
                  encode_presence("online", bot, label), ack("PRESENCE", "console", seq, seq, 100.0 + seq)))
     cards = {c["name"]: c for c in f.cards()}
-    assert cards[one]["displayName"] == "agent-mac-ai-agent-716d72"
+    assert cards[one]["displayName"] == "agent-demo-716d72"
     assert cards[two]["displayName"] == "agent-himalia-nats-pilo-772844"
     # not on the wire the console reads: shown as unknown, never guessed
     assert cards[one]["harness"] is None and cards[one]["model"] == ""
@@ -339,8 +348,8 @@ def test_stating_another_agents_bus_name_counts_as_shared() -> None:
     """Fable's point on #199: a username that is another card's name on the
     bus, full or short, is no confirmed name either."""
     f = Fleet()
-    feed(f, name_presence("agent-mac-ai-agent-a1b2c3", "online", "", 1, 100.0))
-    feed(f, name_presence("agent-b", "online", "agent-mac-ai-agent-a1b2c3", 2, 101.0))
+    feed(f, name_presence("agent-demo-a1b2c3", "online", "", 1, 100.0))
+    feed(f, name_presence("agent-b", "online", "agent-demo-a1b2c3", 2, 101.0))
     feed(f, name_presence("agent-c", "online", "a1b2c3", 3, 102.0))
     for agent in ("agent-b", "agent-c"):
         card = f.card(agent)
@@ -355,10 +364,10 @@ def test_an_impostor_after_a_bye_takes_no_name() -> None:
     """Fable's point: once A says bye, B stating A's username shows it on
     neither card, not on B's alone."""
     f = Fleet()
-    feed(f, name_presence("agent-a", "online", "agent-mac-ai-agent-716d72", 1, 100.0))
-    assert f.card("agent-a")["displayName"] == "agent-mac-ai-agent-716d72"
-    feed(f, name_presence("agent-a", "bye", "agent-mac-ai-agent-716d72", 2, 101.0))
-    feed(f, name_presence("agent-b", "online", "agent-mac-ai-agent-716d72", 3, 102.0))
+    feed(f, name_presence("agent-a", "online", "agent-demo-716d72", 1, 100.0))
+    assert f.card("agent-a")["displayName"] == "agent-demo-716d72"
+    feed(f, name_presence("agent-a", "bye", "agent-demo-716d72", 2, 101.0))
+    feed(f, name_presence("agent-b", "online", "agent-demo-716d72", 3, 102.0))
     assert f.state_of("agent-a") == "offline"
     assert f.card("agent-b")["displayName"] == "agent-b"
     assert f.card("agent-a")["displayName"] == "agent-a"
@@ -369,8 +378,8 @@ def test_an_impostor_after_a_goes_stale_takes_no_name() -> None:
     offline by the server's clock; B stating its name still shows it on
     neither card."""
     f = Fleet()
-    feed(f, name_presence("agent-a", "online", "agent-mac-ai-agent-716d72", 1, 100.0))
-    feed(f, name_presence("agent-b", "online", "agent-mac-ai-agent-716d72", 2,
+    feed(f, name_presence("agent-a", "online", "agent-demo-716d72", 1, 100.0))
+    feed(f, name_presence("agent-b", "online", "agent-demo-716d72", 2,
                           100.0 + PRESENCE_FRESH_SEC + 10))
     assert f.state_of("agent-a") == "offline"
     assert f.card("agent-b")["displayName"] == "agent-b"
@@ -627,3 +636,29 @@ def test_a_bot_less_agent_shows_context_limits_and_its_repo() -> None:
     c = f.card("agent-a", "dion")
     assert c is not None
     assert (c["ctx"], c["limits"], c["project"]) == (None, None, "")
+
+
+def test_short_names_strip_only_the_configured_prefixes(monkeypatch):
+    """#467: the list strips the installation's prefixes (CB_CONSOLE_NAME_PREFIXES), the
+    longest first; none set, a name is shown whole; a name that is only a prefix stays whole."""
+    from console_server import fleet
+
+    monkeypatch.setattr(fleet, "_name_prefixes", ())
+    assert short_name("bot-x-team-a1b2c3") == "bot-x-team-a1b2c3"
+    fleet.set_name_prefixes(["bot-x-", "", "bot-x-team-"])
+    assert short_name("bot-x-team-a1b2c3") == "a1b2c3"     # the longer prefix wins
+    assert short_name("bot-x-b4c5d6") == "b4c5d6"
+    assert short_name("bot-x-") == "bot-x-" and short_name("other-1") == "other-1"
+
+
+def test_the_prefixes_come_from_the_setting(monkeypatch):
+    """#467: CB_CONSOLE_NAME_PREFIXES, comma-separated, blanks dropped; unset, none."""
+    from console_server import config
+
+    for k, v in {"CB_CONSOLE_PUBLIC_URL": "https://console.example", "CB_CONSOLE_LOGIN_OFF": "1",
+                 "CB_CONSOLE_NATS_URL": "nats://127.0.0.1:4222"}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("CB_CONSOLE_NAME_PREFIXES", raising=False)
+    assert config.find().name_prefixes == ()
+    monkeypatch.setenv("CB_CONSOLE_NAME_PREFIXES", " bot-x-, ,bot-y- ")
+    assert config.find().name_prefixes == ("bot-x-", "bot-y-")
