@@ -227,3 +227,23 @@ async def test_a_write_confirms_only_by_a_new_record(monkeypatch):
     _bridge(monkeypatch, bus, deliver=False)
     with pytest.raises(bridge_requests.RequestError, match="did not arrive"):
         await _nats_port(bus).goal_write("home", _ESTIMATED, confirm_sec=0.2)
+
+
+@pytest.mark.asyncio
+async def test_a_record_by_a_foreign_agent_is_marked_and_a_peer_is_not(port, monkeypatch):
+    """RT-6.46 step 8: a record whose `by` is foreign gives a reader no task; the crown reads
+    the mark to leave it unrepublished (step 7)."""
+    port(_Port(record=_record()))
+
+    async def foreign(_client, ids):
+        return {"agent-a": "acme"} if "agent-a" in ids else {}
+    monkeypatch.setattr(server.owners, "foreign", foreign)
+    out = json.loads(await server.goal(action="read"))
+    assert out["written_by_foreign"] == "acme" and "no task" in out["note"]
+    assert out["record"]["by"] == "agent-a"
+
+    async def peers(_client, ids):
+        return {}
+    monkeypatch.setattr(server.owners, "foreign", peers)
+    out = json.loads(await server.goal(action="read"))
+    assert "written_by_foreign" not in out
