@@ -479,9 +479,9 @@ export interface Goal {
   writtenAt: number
   /** The estimate (else the record) is older than two hours. */
   stale: boolean
-  /** Steps waiting on a human named as the operator; null without the operator's anchor. */
   /** the writer's owner is not the operator: shown "written by an agent of <owner>"; null without an anchor */
   foreign: boolean | null
+  /** Steps waiting on a human named as the operator (0 for a foreign record); null without the anchor. */
   waitsOnYou: number | null
   steps: GoalStep[]
   trend: GoalPoint[]

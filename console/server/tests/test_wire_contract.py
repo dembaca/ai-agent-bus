@@ -328,13 +328,13 @@ def goals_of(fleet) -> dict:
     v = View("presence")
     v.fleet = fleet
     record = {"v": 1, "home": "dev", "by": FIXTURE["card"]["name"], "at": "2025-11-24T10:38:00Z",
-              "goals": [{"id": "plan-b", "title": "Plan B in the lab", "repo": "dembaca/ai-agent-bus",
+              "goals": [{"id": "plan-b", "title": "Plan B in the lab", "repo": "acme/agent-bus",
                          "state": "active", "start": "2025-11-20",
                          "estimate": {"percent": 64, "end": "2025-12-02"},
                          "steps": [{"name": "gate 3", "state": "done"},
                                    {"name": "gate 9", "state": "waits-human", "weight": 2,
                                     "who": "dion",
-                                    "links": ["https://github.com/dembaca/ai-agent-bus/pull/329"]}]}]}
+                                    "links": ["https://github.com/acme/agent-bus/pull/329"]}]}]}
     consumer = "person-dion_u" + "a" * 55 + "_goals"
     assert v.goal_book.on_delivery(
         "goals.dev.v1", json.dumps(record).encode(),

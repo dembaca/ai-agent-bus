@@ -983,7 +983,7 @@
             "key": "dev/plan-b",
             "id": "plan-b",
             "home": "dev",
-            "repo": "dembaca/ai-agent-bus",
+            "repo": "acme/agent-bus",
             "owner": "dion",
             "ownerKey": "dion",
             "foreign": false,
@@ -1016,7 +1016,7 @@
                 "weight": 2,
                 "who": "dion",
                 "links": [
-                  "https://github.com/dembaca/ai-agent-bus/pull/329"
+                  "https://github.com/acme/agent-bus/pull/329"
                 ]
               }
             ],

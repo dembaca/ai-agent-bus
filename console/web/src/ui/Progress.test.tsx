@@ -80,7 +80,19 @@ describe("Progress (#326)", () => {
     const plan = byId("plan-b")
     expect(whereOf(plan, "home")).toBe("acme/agent-bus · owner dion")
     expect(whereOf(plan, "repo")).toBe("dev · owner dion")
-    expect(whereOf(byId("login-assessment"), "owner")).toBe("ops · no repo")
+    expect(whereOf(byId("login-assessment"), "owner")).toBe("ops · no repo · written by an agent of carol")
+  })
+
+  it("marks a foreign agent's record in every grouping, an unknown owner too", () => {
+    const foreign = byId("login-assessment")
+    expect(foreign.foreign).toBe(true)
+    for (const by of ["home", "repo", "owner", "none"] as const) {
+      expect(whereOf(foreign, by)).toContain("written by an agent of carol")
+    }
+    expect(whereOf({ ...foreign, owner: null, ownerKey: null }, "owner"))
+      .toBe("ops · no repo · written by an agent of an unknown owner")
+    // the operator's own agent: no mark, the owner as the place line had it
+    expect(whereOf(byId("plan-b"), "none")).toBe("dev · acme/agent-bus · owner dion")
   })
 
   it("says in one line how the estimated end moved", () => {

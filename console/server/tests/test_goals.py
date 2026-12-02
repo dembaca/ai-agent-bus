@@ -35,7 +35,7 @@ def goal(gid: str = "plan-b", state: str = "active", percent: int | None = 64,
     g["steps"] = steps if steps is not None else [
         {"name": "gate 3", "state": "done"},
         {"name": "gate 9", "state": "waits-human", "weight": 2, "who": "dion",
-         "links": ["https://github.com/dembaca/ai-agent-bus/pull/329"]},
+         "links": ["https://github.com/acme/agent-bus/pull/329"]},
         {"name": "report", "state": "open"},
     ]
     return g
@@ -76,7 +76,7 @@ def test_the_record_decodes_with_the_estimates_author_and_ms_times() -> None:
     g = rec["goals"][0]
     assert rec["home"] == "dev" and g["estimate"]["by"] == A and g["estimate"]["at"] == rec["at"]
     assert [s["weight"] for s in g["steps"]] == [1, 2, 1]
-    assert g["steps"][1]["links"] == ["https://github.com/dembaca/ai-agent-bus/pull/329"]
+    assert g["steps"][1]["links"] == ["https://github.com/acme/agent-bus/pull/329"]
     # Go's omitempty and nil slices: empty strings and null lists are "none"
     loose = decode_record(record("dev", NOW, goal(repo="", start="", steps=None) | {"steps": None}))
     assert loose["goals"][0]["repo"] is None and loose["goals"][0]["steps"] == []
@@ -230,6 +230,13 @@ def test_the_card_names_who_estimated_and_marks_stale_and_waits_on_you() -> None
     other = answer(v, "carol~x")["groups"][0]["goals"][0]
     assert other["foreign"] is True and other["owner"] == "dion"
     assert answer(v, None)["groups"][0]["goals"][0]["foreign"] is None
+    # a waits-human step that names the operator, in a record of an agent of another owner: still
+    # no step that waits on the operator (the branch is the guard, not who's value)
+    mine = answer(v, "dion")["groups"][0]["goals"][0]
+    assert mine["foreign"] is False and mine["waitsOnYou"] == 1
+    carols = view_with(("goals.dev.v1", record("dev", NOW, goal(), by=B)))   # B is carol's agent
+    theirs = answer(carols, "dion")["groups"][0]["goals"][0]
+    assert theirs["foreign"] is True and theirs["waitsOnYou"] == 0
     fresh = view_with(("goals.dev.v1", record("dev", NOW - 60, goal())))
     assert answer(fresh, "dion")["groups"][0]["goals"][0]["stale"] is False
 
@@ -255,10 +262,10 @@ def test_the_history_gives_the_trend_the_pace_and_the_finished_list() -> None:
 
 def test_groups_by_repo_and_owner_and_an_unknown_grouping_is_refused() -> None:
     """Fable's L5: the Owner group is keyed by the owner's anchor, labelled by the name."""
-    v = view_with(("goals.dev.v1", record("dev", NOW, goal(repo="dembaca/ai-agent-bus"), goal("x"))),
+    v = view_with(("goals.dev.v1", record("dev", NOW, goal(repo="acme/agent-bus"), goal("x"))),
                   ("goals.ops.v1", record("ops", NOW, goal("audit"), by=B)))
     by_repo = answer(v, "dion", by="repo")["groups"]
-    assert sorted(g["label"] for g in by_repo) == ["dembaca/ai-agent-bus", "no repo"]
+    assert sorted(g["label"] for g in by_repo) == ["acme/agent-bus", "no repo"]
     by_owner = answer(v, "dion", by="owner")["groups"]
     assert sorted((g["key"], g["label"]) for g in by_owner) == [("carol~x", "carol"), ("dion", "dion")]
     with pytest.raises(ValueError):

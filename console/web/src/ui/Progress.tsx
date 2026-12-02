@@ -24,9 +24,9 @@ export const STEP_LABEL: Record<StepState, string> = {
 /** The owner part of the place line: "written by an agent of <owner>" for a record of a foreign
  *  agent (RT-6.43 step 13), "owner <owner>" for the operator's own. */
 function ownerText(goal: Goal, by: GoalBy): string {
+  if (goal.foreign) return `written by an agent of ${goal.owner ?? "an unknown owner"}`
   if (by === "owner") return ""
-  if (!goal.owner) return "no owner"
-  return goal.foreign ? `written by an agent of ${goal.owner}` : `owner ${goal.owner}`
+  return goal.owner ? `owner ${goal.owner}` : "no owner"
 }
 
 /** The card's place line, without what the page is grouped by. */
