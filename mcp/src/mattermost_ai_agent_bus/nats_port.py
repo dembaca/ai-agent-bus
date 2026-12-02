@@ -1107,7 +1107,9 @@ class NatsPort:
             self._subs.remove(q)
         if not self._subs:
             # A person's events the closing inbox did not read (a first wait cancelled before its
-            # stream read them) wait for the next one (#450).
+            # stream read them) wait for the next one (#450). Only when the last one closes: the
+            # port has one subscriber at a time (NatsEvents; MergedEvents closes before it opens),
+            # so with two the first one's unread events would go with its queue.
             unread: list[PostEvent | ReactionEvent] = []
             while not q.empty():
                 ev = q.get_nowait()
@@ -2735,7 +2737,10 @@ class NatsPort:
                     self._judge(("reaction", item.post_id, item.emoji_name, anchor), anchor, lift=False)
                     event = ReactionEvent(item, cid, replayed=True)
                 self._people_at[ch] = max(self._people_at.get(ch, 0), at)
-                self._tell(event)
+                if isinstance(event, PostEvent):  # dates the row's Mattermost lane as a live one does
+                    self._people_post_at[ch] = max(self._people_post_at.get(ch, 0), at)
+                # kept while no inbox listens, as a live person's event is (#450)
+                self._tell_person(event)
                 taken = None
                 told += 1
         except Exception as exc:  # noqa: BLE001 — the rest at the next look; delivered ones are held
@@ -3691,7 +3696,8 @@ class NatsPort:
         posts have a read watermark of their own (watermark.lane), and the unread
         count and the inbox's backfill compare each lane's newest with its mark. Without a
         Mattermost bot (identity.bot_less, plan B piece 14c-2b) no Mattermost read: the NATS
-        homes, guests and lobby are the rows, each with its NATS lane only."""
+        homes, guests and lobby are the rows, each with its NATS lane and its Mattermost lane
+        dated by the newest person's post delivered over NATS (#450)."""
         bot_less = identity.bot_less(self)
         rows = [] if bot_less else await self.inner.member_channels()
         ids = await self.resolve()

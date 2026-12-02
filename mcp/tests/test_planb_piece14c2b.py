@@ -31,7 +31,9 @@ from test_planb_piece14 import _real
 from mattermost_ai_agent_bus import (
     channel, hookapi, identity, lease, natsbus, nobot, ownpost, server, session_file, unread, watermark,
 )
-from mattermost_ai_agent_bus.model import Post
+from mattermost_ai_agent_bus import nats_port
+from mattermost_ai_agent_bus.events import PostEvent, ReactionEvent
+from mattermost_ai_agent_bus.model import Post, Reaction
 from mattermost_ai_agent_bus.natsbus import PersonEvent, PersonMessage
 
 ALL = ",".join(str(p) for p in range(1, 14))
@@ -543,3 +545,42 @@ async def test_the_counters_of_a_session_without_a_bot_are_keyed_by_its_name(
     nobot.reset()  # no decision (the key stays set): as before, the env first
     stats.set_user(NAME_ME)
     assert stats.bot_id() == "u" * 26
+
+
+def _person_post(port: Any, mm_id: str, at_ms: int) -> PostEvent:
+    post = Post(id=mm_id, channel_id=HOME_ID, user_id=nats_port.person_id("dembaca"), create_at=at_ms,
+                message="look", root_id="", raw={})
+    return PostEvent(post=post, channel_type=None, edited=False)
+
+
+async def test_the_kept_people_events_are_capped_oldest_first_and_a_day_back(bl: BotLess) -> None:
+    """#450: while no inbox listens the port keeps a person's events, at most
+    MAX_UNHEARD_PEOPLE, the oldest going first, and hands over only those of the last day."""
+    now = int(time.time() * 1000)
+    n = nats_port.MAX_UNHEARD_PEOPLE + 5
+    for i in range(n):
+        bl.port._tell_person(_person_post(bl.port, f"{i:026d}", now - n + i))
+    assert len(bl.port._unheard_people) == nats_port.MAX_UNHEARD_PEOPLE
+    q = bl.port.subscribe()
+    got = [q.get_nowait().post.id for _ in range(q.qsize())]  # type: ignore[union-attr]
+    assert got == [f"{i:026d}" for i in range(5, n)]  # the five oldest went
+    bl.port.unsubscribe(q)
+    bl.port._unheard_people.clear()
+    old = now - nats_port.UNHEARD_PEOPLE_MS - 60_000
+    bl.port._tell_person(_person_post(bl.port, "o" * 26, old))  # older than a day: not handed over
+    bl.port._tell_person(_person_post(bl.port, "n" * 26, now))
+    q = bl.port.subscribe()
+    assert [q.get_nowait().post.id for _ in range(q.qsize())] == ["n" * 26]  # type: ignore[union-attr]
+    assert bl.calls == []
+
+
+async def test_a_persons_reaction_before_the_first_wait_is_kept(bl: BotLess) -> None:
+    """#450: a person's reaction while no inbox listens is handed to the first one too."""
+    at = int(time.time() * 1000)
+    reaction = ReactionEvent(Reaction(user_id=nats_port.person_id("dembaca"), post_id="p" * 26,
+                                      emoji_name="+1", create_at=at), HOME_ID)
+    bl.port._tell_person(reaction)
+    q = bl.port.subscribe()
+    got = q.get_nowait()
+    assert isinstance(got, ReactionEvent) and got.reaction.emoji_name == "+1" and q.empty()
+    assert bl.calls == []
