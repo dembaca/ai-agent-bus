@@ -25,8 +25,10 @@ before 0.5.0 are described in the git history.
   event) is judged by the attestation that **covered its time** (`create_at`), not by today's
   record: the session keeps a short history (8 records per agent, two hours, 60 s leeway), so an
   agent that was a peer when it posted stays one after its credential expired, and a time no
-  record covers reads `owner: "unknown"` - never a peer. No approval path takes a post's time; a
-  live post keeps the fail-closed rule (RT-6.41 step 4). A session without a Mattermost bot links
+  record covers reads `owner: "unknown"` - never a peer. Each post is judged by its own time (two
+  posts of one agent never by one), the newest record written by then decides, and one that cannot
+  be read now leaves the post foreign. No approval path takes a post's time; a live post, also
+  beside a replayed one of the same agent, keeps the fail-closed rule (RT-6.41 step 4). A session without a Mattermost bot links
   an agent's bot by the bridge's fresh bot record alone (since #479); no fresh record, no link.
 
 - **A reaction on a person's post the session never saw goes into that post's channel, or is refused (#470).**

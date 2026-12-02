@@ -2796,15 +2796,13 @@ class NatsBus:
 
     def attestation_covering(self, agent: str, at: float) -> Attestation | None:
         """The attestation that covered `at` (server time, epoch s): the newest record written
-        at or before it whose `exp` still reached it, with ATTEST_LEEWAY_SEC at both edges for
-        clock skew. None when no record the session kept covers the time - the caller then
-        counts the sender as "owner not known now", never as a peer (#438)."""
-        kept = self._attest.get(agent)
-        if not kept:
-            return None
-        for _seq, written, att in reversed(kept):
-            if written - ATTEST_LEEWAY_SEC <= at <= att.exp + ATTEST_LEEWAY_SEC:
-                return att
+        at or before it (ATTEST_LEEWAY_SEC earlier for clock skew), and only when its `exp` still
+        reached it (with the same leeway). An older record never stands in for a newer one that
+        did not reach the time. None when no record the session kept covers the time - the
+        caller then counts the sender as "owner not known now", never as a peer (#438)."""
+        for _seq, written, att in reversed(self._attest.get(agent) or ()):
+            if written - ATTEST_LEEWAY_SEC <= at:
+                return att if at <= att.exp + ATTEST_LEEWAY_SEC else None
         return None
 
     def _keep_attestation(self, agent: str, seq: int, at: float, att: Attestation) -> None:

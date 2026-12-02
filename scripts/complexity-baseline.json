@@ -118,7 +118,7 @@
   "mcp/src/mattermost_ai_agent_bus/release.py::record_state": [17],
   "mcp/src/mattermost_ai_agent_bus/remind.py::_tick": [16],
   "mcp/src/mattermost_ai_agent_bus/requests.py::request": [24],
-  "mcp/src/mattermost_ai_agent_bus/server.py::_event_items": [74],
+  "mcp/src/mattermost_ai_agent_bus/server.py::_event_items": [73],
   "mcp/src/mattermost_ai_agent_bus/server.py::_headline": [16],
   "mcp/src/mattermost_ai_agent_bus/server.py::_http_cause": [16],
   "mcp/src/mattermost_ai_agent_bus/server.py::_note_unanswered": [33],

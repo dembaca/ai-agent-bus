@@ -740,7 +740,8 @@ def test_no_approval_path_passes_a_posts_time() -> None:
     # the two read-back judgements: the task rows (through the gate) and a replayed event
     assert server.count("gate.author_classes(") == 2  # the signature's use in _tasks and the call
     assert "gate.author_classes(\n                client, roots, at=" in server
-    assert "at=_replayed_times(events)" in server  # _event_items, only for `replayed` events
+    assert "async def _replayed_foreign(" in server  # _event_items, only for `replayed` events
+    assert server.count("_replayed_foreign(") == 2  # the definition and its one call
 
 
 async def test_a_bot_less_session_links_a_bot_by_its_record_alone(
@@ -890,3 +891,99 @@ def test_the_attestation_history_window_and_its_bounds() -> None:
     keep(bus, NAME_A, 99, newest, Attestation("u1", "alice", ALICE, False, newest + 900))  # type: ignore[arg-type]
     assert len(bus._attest[NAME_A]) == 1  # every record more than ATTEST_KEEP_SEC before the newest is gone
     assert cover(bus, NAME_A, 1_500.0) is None  # the dropped records cover nothing any more  # type: ignore[arg-type]
+
+
+# --- #448 delta read: one post's time never judges another post ---------------------------------------
+
+def _post(pid: str, author: str, at: float, root: str = "") -> Post:
+    return Post(id=pid * 26, channel_id="c" * 26, user_id=author, message="TASK x", root_id=root,
+                create_at=int(at * 1000))
+
+
+@pytest.mark.parametrize("order", ["old-first", "new-first"])
+async def test_two_read_back_posts_of_one_author_are_judged_each_by_its_own_time(
+        on: None, monkeypatch: pytest.MonkeyPatch, order: str) -> None:
+    """ntag3bx2's read of #448: the time is a post's, never its author's. Of two task roots by one
+    agent, the one from a time no record covered stays foreign and the covered one is a peer's,
+    in either order; a post without a time beside them keeps the live rule."""
+    port, fake, now = await _history_world(monkeypatch)
+    del fake.attestations[NAME_A]  # today's record is gone: live, foreign
+    old, covered, live = _post("o", NAME_A, now - 5000), _post("n", NAME_A, now - 1300), _post("l", NAME_A, now)
+    posts = [old, covered] if order == "old-first" else [covered, old]
+    classes = dict(zip([p.id for p in posts], await gate.author_classes(
+        port, posts, at=server._post_times(posts)), strict=True))  # type: ignore[arg-type]
+    assert classes == {old.id: gate.FOREIGN, covered.id: gate.AGENT}
+    mixed = [covered, live]
+    assert await gate.author_classes(port, mixed, at=server._post_times([covered])) == [  # type: ignore[arg-type]
+        gate.AGENT, gate.FOREIGN]
+
+
+async def test_a_live_event_beside_a_replayed_one_of_the_same_agent_keeps_the_live_rule(
+        on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ntag3bx2's read of #448, tried through `_event_items`: today's record gone, a live event and
+    a replayed one of the same agent in one batch. The replayed one is judged by the record of
+    its time (a peer's); the live one stays foreign, as alone."""
+    port, fake, now = await _history_world(monkeypatch)
+    del fake.attestations[NAME_A]
+    monkeypatch.setattr(server, "_get_client", lambda: port)
+    live = ClassifiedEvent(kind="watched_channel", post=_post("l", NAME_A, now))
+    back = ClassifiedEvent(kind="watched_channel", post=_post("r", NAME_A, now - 1300), replayed=True)
+    alone = await server._event_items([live], raw=True)
+    both = await server._event_items([live, back], raw=True)
+    assert alone[0].get("foreign") is True
+    assert both[0].get("foreign") is True and both[0]["from_agent"]
+    assert not both[1].get("foreign") and both[1]["from_agent"] and both[1]["replayed"]
+
+
+def test_an_older_record_never_stands_in_for_a_newer_one_that_did_not_reach_the_time() -> None:
+    """ntag3bx2's read of #448: the newest record written by the time decides; when it ended
+    before the time, the post is not covered, though an older, longer record would reach it."""
+    from types import SimpleNamespace
+
+    from mattermost_ai_agent_bus import natsbus
+
+    bus = SimpleNamespace(_attest={})
+    older = Attestation("u1", "alice", ALICE, False, 2_000.0)
+    newer = Attestation("u1", "alice", ALICE + (("u7", "dave"),), False, 1_150.0)
+    natsbus.NatsBus._keep_attestation(bus, NAME_A, 1, 1_000.0, older)  # type: ignore[arg-type]
+    natsbus.NatsBus._keep_attestation(bus, NAME_A, 2, 1_100.0, newer)  # type: ignore[arg-type]
+    cover = natsbus.NatsBus.attestation_covering
+    assert cover(bus, NAME_A, 1_500.0) is None  # type: ignore[arg-type]
+    assert cover(bus, NAME_A, 1_120.0) is newer and cover(bus, NAME_A, 1_020.0) is older  # type: ignore[arg-type]
+
+
+async def test_an_old_time_unreadable_now_is_foreign_not_the_live_grace(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Decision 11 (3), on the grace: a live read cached the owner; a judgement at a post's time
+    that cannot read a record gives None (foreign), never the cached live owner."""
+    monkeypatch.setattr(owners, "_last", {})
+    peer = owners.Owner(owner="u1", trusts=frozenset(), cut=False, by_anchor=True)
+    readable = {"live": True}
+
+    async def read(_client: Any, _uid: str, *, at: float | None = None) -> owners.Owner | None:
+        return peer if at is None and readable["live"] else None
+
+    monkeypatch.setattr(owners, "read", read)
+    assert await owners.known(None, NAME_A) is peer  # type: ignore[arg-type]  # cached
+    assert await owners.known(None, NAME_A, at=1_000.0) is None  # type: ignore[arg-type]
+    readable["live"] = False
+    assert await owners.known(None, NAME_A) is peer  # type: ignore[arg-type]  # the live grace still holds
+
+
+@pytest.mark.parametrize("then_wider", [True, False])
+async def test_the_same_owners_circle_of_that_time_decides_not_todays(
+        on: None, monkeypatch: pytest.MonkeyPatch, then_wider: bool) -> None:
+    """Test 2's real case (ntag3bx2): the same owner, another circle then than today. A circle
+    wider than mine then (a human I do not trust) is foreign for a post of that time though the
+    agent is a peer today; a peer's circle then is a peer though today's is wider."""
+    port, fake, now = await _history_world(monkeypatch)
+    wide = ALICE + (("u7", "dave"),)
+    then, today = (wide, ALICE) if then_wider else (ALICE, wide)
+    _attest(fake, NAME_A, ("u1", "alice"), today)
+    fake.attestation_written[NAME_A] = [(now - 1600, Attestation("u1", "alice", then, False, now - 1000))]
+    at = {NAME_A: now - 1300}
+    if then_wider:
+        assert NAME_A in await owners.foreign(port, {NAME_A}, at=at)  # type: ignore[arg-type]
+        assert await owners.foreign(port, {NAME_A}) == {}  # type: ignore[arg-type]  # a peer today
+    else:
+        assert await owners.foreign(port, {NAME_A}, at=at) == {}  # type: ignore[arg-type]
+        assert NAME_A in await owners.foreign(port, {NAME_A})  # type: ignore[arg-type]  # foreign today

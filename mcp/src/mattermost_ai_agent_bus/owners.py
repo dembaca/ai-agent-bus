@@ -262,12 +262,15 @@ async def read(client: ChatPort, user_id: str, *, at: float | None = None) -> Ow
 async def known(client: ChatPort, user_id: str, *, at: float | None = None) -> Owner | None:
     """`read`, and when that cannot read the agent, the owner last read for it
     while that is younger than OWNER_GRACE_SEC; None after that (in doubt,
-    foreign: ADR-016). ``at`` is a post's time, as `read` takes it (#438)."""
+    foreign: ADR-016). ``at`` is a post's time, as `read` takes it (#438): then only
+    `read`'s answer, never the grace."""
     now = monotonic()
     agent = await read(client, user_id, at=at)
+    if at is not None:
+        # A judgement at a post's time (#438): that time's record or nothing. It neither feeds
+        # the live grace cache nor falls back to it: unreadable now, the post is foreign.
+        return agent
     if agent is not None:
-        if at is not None:  # a history judgement never feeds the live grace cache (#438)
-            return agent
         _last.pop(user_id, None)
         _last[user_id] = (now, agent)
         while len(_last) > _LAST_MAX:
