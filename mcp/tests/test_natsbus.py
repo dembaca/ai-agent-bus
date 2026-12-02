@@ -2908,7 +2908,7 @@ async def test_a_plan_b_record_switches_its_pieces_on_for_a_granted_channel() ->
 
 
 @pytest.mark.parametrize("body", [
-    _planb_body(pieces=(1, 14)), _planb_body(pieces=(0,)), _planb_body(pieces=(True,)),
+    _planb_body(pieces=(1, 16)), _planb_body(pieces=(0,)), _planb_body(pieces=(True,)),
     _planb_body(pieces=(1, 1)), _planb_body("other"), _planb_body(extra=1),
     json.dumps({"v": 2, "channel": "home", "pieces": [1]}).encode(), b"nope",
 ])
@@ -2993,8 +2993,9 @@ def test_decode_planb_is_strict() -> None:
     """RT-6.39 step 5: exactly v, channel and pieces."""
     assert natsbus.decode_planb(_planb_body(pieces=()), "home") == frozenset()
     assert natsbus.decode_planb(_planb_body(pieces=range(1, 14)), "home") == frozenset(range(1, 14))
+    assert natsbus.decode_planb(_planb_body(pieces=(1, 15)), "home") == frozenset({1, 15})
     with pytest.raises(natsbus.MessageError):
-        natsbus.decode_planb(_planb_body(pieces=range(1, 15)), "home")
+        natsbus.decode_planb(_planb_body(pieces=range(1, 17)), "home")
     with pytest.raises(natsbus.MessageError):
         natsbus.decode_planb(b'{"v":1,"channel":"home"}', "home")
     with pytest.raises(natsbus.MessageError):

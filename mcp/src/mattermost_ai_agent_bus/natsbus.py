@@ -1089,7 +1089,10 @@ class PersonMessage:
     text: str = ""
     mm_root: str | None = None  # post: the Mattermost id of the thread's root
     root: int | None = None  # post: the root's stream sequence, when it is on NATS
-    files: int = 0  # post: how many files it holds (they stay on Mattermost)
+    # post: the Mattermost ids of its files (plan B piece 15, at most MAX_FILES distinct
+    # ones) while the bridge carries them; empty with the count below.
+    files: tuple[str, ...] = ()
+    file_count: int = 0  # post: how many files it holds, from a body that names only the count
     cut: bool = False  # post: the bridge cut the text
     emoji: str | None = None
     ref: int | None = None  # reaction: the reacted post's stream sequence, when it is on NATS
@@ -1109,7 +1112,9 @@ def _mm_id(v: object, what: str) -> str:
 
 def decode_person(data: bytes) -> PersonMessage:
     """Strict (RT-6.42 step 9): a `<bus>.hu` body of format v1 with exactly the fields of its
-    kind, no `props`, well-formed ids; anything else raises MessageError."""
+    kind, no `props`, well-formed ids; anything else raises MessageError. A post's `files` is
+    its file count, or, while the bridge carries them (plan B piece 15, RT-6.42 step 2), the
+    Mattermost ids of its files: at most MAX_FILES, each one a file id, none twice."""
     obj = _obj(data)
     kind = obj.get("kind")
     if not isinstance(kind, str) or kind not in _PEOPLE_KEYS:
@@ -1127,13 +1132,31 @@ def decode_person(data: bytes) -> PersonMessage:
         root = obj.get("root")
         if root is not None and not _seq(root):
             raise MessageError("root is not a sequence")
-        files = obj.get("files", 0)
-        if isinstance(files, bool) or not isinstance(files, int) or files < 0:
-            raise MessageError("files is not a count")
+        files: tuple[str, ...] = ()
+        file_count = 0
+        raw_files = obj.get("files")
+        if isinstance(raw_files, bool):
+            raise MessageError("files is not a count or a list of file ids")
+        if isinstance(raw_files, int):
+            if raw_files < 0:  # an older bridge names only the count
+                raise MessageError("files is not a count")
+            file_count = raw_files
+        elif isinstance(raw_files, list):
+            if len(raw_files) > MAX_FILES:
+                raise MessageError(f"a post carries at most {MAX_FILES} files")
+            if not all(_mm_post(i) for i in raw_files):
+                raise MessageError("files holds Mattermost file ids")
+            if len(set(raw_files)) != len(raw_files):
+                raise MessageError("files names a file twice")
+            files = tuple(raw_files)
+            file_count = len(files)
+        elif raw_files is not None or "files" in obj:
+            raise MessageError("files is not a count or a list of file ids")
         cut = obj.get("cut", False)
         if not isinstance(cut, bool):
             raise MessageError("cut is not a boolean")
-        return PersonMessage(kind, mm, name, text=text, mm_root=mm_root, root=root, files=files, cut=cut)
+        return PersonMessage(kind, mm, name, text=text, mm_root=mm_root, root=root,
+                             files=files, file_count=file_count, cut=cut)
     emoji = obj["emoji"]
     if (not isinstance(emoji, str) or not emoji or len(emoji) > 64
             or emoji.splitlines() != [emoji] or not _wellformed(emoji)):
