@@ -18,6 +18,10 @@ on:
       - 'mcp/uv.lock'
       - '.github/workflows/keycloak.yml'
   pull_request:
+    # A pull request into a release branch (release/**) runs only while it carries
+    # the `ci` label (CLAUDE.md, "Release branches"); each job's `if` holds the gate.
+    # No `labeled` type: a label event would start an all-skipped run on every PR,
+    # so the label takes effect at the PR's next push.
     paths:
       - 'mcp/src/mattermost_ai_agent_bus/login*.py'
       - 'mcp/src/mattermost_ai_agent_bus/keystore.py'
@@ -30,12 +34,15 @@ on:
       - 'mcp/pyproject.toml'
       - 'mcp/uv.lock'
       - '.github/workflows/keycloak.yml'
+  # By hand, e.g. on a release branch at a milestone.
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   keycloak:
+    if: ${{ github.event_name != 'pull_request' || !startsWith(github.base_ref, 'release/') || contains(github.event.pull_request.labels.*.name, 'ci') }}
     name: device flow against Keycloak 26.4.2
     runs-on: ubuntu-latest
     timeout-minutes: 15
