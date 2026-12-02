@@ -335,6 +335,9 @@ class Bridge:
             return {"changed": True}
         if payload.get("op") == "prompt":  # the permission kind: the prompt's post id
             return {"post": "p" * 26}
+        if set(payload) == {"to", "text", "props"}:
+            # the dm kind, exactly {to, text, props} (#461): the post and the direct channel
+            return {"v": 1, "post": "p" * 26, "channel": "d" * 26}
         return {}
 
 
@@ -829,10 +832,15 @@ async def _(a: Audit) -> None:
 
 @row("dm_from_bot_less")
 async def _(a: Audit) -> None:
-    """#402 (RT-6.36 step 7): `post_message(to=...)` of a session without a bot to a name that
-    no DM over NATS reaches is refused with its own reason, before any DM lookup."""
+    """#402, #460 (RT-6.36 step 7, RT-6.47): `post_message(to=...)` of a session without a bot
+    to a name that no DM over NATS reaches goes through the bridge, which posts with the
+    agent's own bot: no Mattermost call here, and the answer says it went that way."""
     out = json.loads(await server.post_message(message="`FYI` · the audit row", to="peer-bot"))
-    assert out["posted"] is False and "this session has no bot to DM from" in out["refused"]
+    assert (out["posted"], out["over"], out["to"]) == (True, "relay", "peer-bot")
+    assert "bridge" in out["message"]
+    kind, payload = a.bridge.asked[-1]  # the bridge was asked for the DM, and answered it
+    assert (kind, payload["to"]) == ("dm", "peer-bot") and "op" not in payload
+    assert payload["text"] == "`FYI` · the audit row" and payload["props"] == {}
 
 
 @row("list_recent")

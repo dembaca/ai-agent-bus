@@ -18,7 +18,7 @@ import pytest
 from fakes import BOT, WORK, FakeBus, FakeEvents, FakeRegistrar
 from test_natsbus import FakeLogin, Rig, _login_service, _unit_bus, until  # the rig fixture comes from conftest.py
 
-from mattermost_ai_agent_bus import a2a, compose, gate, login, natsbus, server
+from mattermost_ai_agent_bus import a2a, compose, gate, identity, login, natsbus, owners, server
 from mattermost_ai_agent_bus.events import PostEvent, ReactionEvent
 from mattermost_ai_agent_bus.ids import _ID, post_id_arg
 from mattermost_ai_agent_bus.model import ChannelUser, NotFound, Post, Reaction
@@ -77,6 +77,7 @@ class FakeNats:
         # agent DMs over NATS.
         self.dm_source: Any = None
         self.dms: set[str] = set()
+        self.dm_lane: set[str] = set()  # agents whose presence says they read their DM lane
 
     def link_bot(self, bot_id: str, username: str = "") -> None:
         self.linked_bot = bot_id
@@ -125,6 +126,10 @@ class FakeNats:
     def attestation_of(self, agent: str) -> Attestation | None:
         att = self.attestations.get(agent)
         return att if att is not None and att.exp > self.server_now else None
+
+    def attestation_known(self, agent: str) -> bool:
+        """As NatsBus.attestation_known: one was seen, fresh or not (#429 point 3)."""
+        return agent in self.attestations
 
     def records_on(self) -> bool:
         """As NatsBus.records_on: once any record was seen, never off again (expired or not)."""
@@ -198,6 +203,11 @@ class FakeNats:
 
     def dm_of(self, agent: str) -> bool:
         return agent in self.dms and self.presence_of(agent) != "offline"
+
+    def dm_lane_of(self, agent: str) -> bool:
+        """RT-6.36 step 7: the agent's presence says it reads its DM lane (kept a day, so an
+        offline agent still has one)."""
+        return agent in self.dm_lane
 
 
 def _settings(**kw: Any) -> NatsSettings:
@@ -606,9 +616,10 @@ async def test_the_memory_is_bounded_per_channel_and_the_oldest_go() -> None:
     assert 1 not in port._where and 2 not in port._where and 1 not in port._reacts
     with pytest.raises(NotFound):
         await port.thread("n1:home:1")
-    # a reply to a post that went: its root is not known, it is a top-level post
+    # a reply to a post that went: its root is not in the memory, it stays in that thread by
+    # the id (RT-6.22 step 7, #430)
     await arrive(port, "home", BOB, 200, Message("post", "late reply", root=1))
-    assert (await port.channel_posts(WORK))[0].root_id == ""
+    assert (await port.channel_posts(WORK))[0].root_id == "n1:home:1"
 
 
 # --- root and ref ----------------------------------------------------------------------------------------
@@ -620,14 +631,16 @@ async def test_sending_a_reply_needs_a_nats_post_of_the_same_channel() -> None:
     await arrive(port, "other", ALICE, 11, Message("post", "elsewhere"))
     reply = await port.post("ok", root_id="n1:home:10")
     assert reply.root_id == "n1:home:10" and fake.sent[-1][3] == 10
-    with pytest.raises(NatsPortError, match="nothing sent"):
-        await port.post("no", root_id="n1:other:11")  # a NATS post of another channel
+    # #429 point 7: without a channel_id the reply goes to the root's own channel (a guest
+    # here), not into the home; naming another channel than the root's is still refused.
+    guest = await port.post("there", root_id="n1:other:11")
+    assert guest.root_id == "n1:other:11" and fake.sent[-1][3] == 11
     with pytest.raises(NatsPortError, match="nothing sent"):
         await port.post("no", channel_id=OTHER, root_id="n1:home:10")
-    assert len(fake.sent) == 1 and inner.posted == []
+    assert len(fake.sent) == 2 and inner.posted == []
     # a Mattermost root (a person's thread) is no NATS reply: it goes to Mattermost
     await port.post("to a person", root_id=WORK)
-    assert len(fake.sent) == 1 and inner.posted[-1]["message"] == "to a person"
+    assert len(fake.sent) == 2 and inner.posted[-1]["message"] == "to a person"
     inner.posted.clear()
     # a NATS root in a channel that is not a NATS home is no reply there
     plain, pinner, _ = make()
@@ -667,11 +680,12 @@ async def test_a_post_whose_root_is_in_another_channel_is_dropped_and_logged_wit
     await events.open()
     with caplog.at_level(logging.INFO):
         await arrive(port, "home", BOB, 12, Message("post", "SECRET-TEXT", root=11))
-        await arrive(port, "home", BOB, 13, Message("post", "top", root=999))  # unknown: top-level
+        # unknown: kept in its thread by the id it names here (RT-6.22 step 7, #430)
+        await arrive(port, "home", BOB, 13, Message("post", "top", root=999))
     assert "SECRET-TEXT" not in caplog.text and "its root is in ~other" in caplog.text
     assert [p.message for p in await port.channel_posts(WORK)] == ["top"]
     (top,) = await port.channel_posts(WORK)
-    assert top.root_id == "" and top.id == "n1:home:13"
+    assert top.root_id == "n1:home:999" and top.id == "n1:home:13"
     assert (await events.events().__anext__()).post.id == "n1:home:13"  # the dropped one never was an event
 
 
@@ -1521,6 +1535,8 @@ def test_a_post_moves_the_mark_of_its_own_lane() -> None:
 
     assert watermark.lane(WORK, "n1:home:7") == f"{WORK}:nats"
     assert watermark.lane(WORK, "h" * 26) == WORK
+    # RT-6.36 step 7: a direct message has no channel, so it moves the DM lane's mark
+    assert watermark.lane("", "n1:@dm:7") == watermark.DM_LANE == "@dm"
     assert watermark.advance(BOT, f"{WORK}:nats", "n1:home:7", 5)
     # the NATS post id is kept: the next server derives its `since` from it (#213)
     assert watermark.read(BOT)[f"{WORK}:nats"] == watermark.Mark("n1:home:7", 5)
@@ -1574,6 +1590,19 @@ async def test_the_bridges_copies_are_dropped_from_the_reads_of_the_nats_home() 
     assert await port.mirrored(next(p for p in await inner.channel_posts(WORK) if p.id == "c" * 26))
     # a Mattermost root's thread is Mattermost's, copies and all
     assert [p.message for p in (await port.thread("c" * 26)).posts] == ["**agent-alice**\ncopy"]
+
+
+async def test_the_sessions_own_post_comes_back_under_its_own_bot_as_a_copy() -> None:
+    """#429 point 5: with agent bots on (RT-6.44) the mirror posts this session's own post
+    under its own bot, not the bridge bot: that copy is still a copy and no event."""
+    port, inner = bridged()
+    sent = await port.post("mine")
+    home = sent.id.split(":")[1]
+    inner.arrive({"id": "c" * 26, "user_id": BOT, "message": "mine",
+                  "props": {"x_nats_id": sent.id}})
+    copy = next(p for p in await inner.channel_posts(WORK) if p.id == "c" * 26)
+    assert copy.user_id == BOT and await port.mirrored(copy)
+    assert home == "home"
 
 
 async def test_without_a_bridge_bot_nothing_is_dropped() -> None:
@@ -2205,6 +2234,13 @@ def test_the_since_cursor_comes_from_the_read_marks_nats_lane() -> None:
     assert watermark.advance(first, f"{WORK}:nats", "n1:home:2", 100)
     watermark.hold(first, f"{WORK}:nats", 90, "n1:home:1")
     assert _since_from_read_mark(first, {"home"}) == {}
+    # RT-6.36 step 7: the DM lane's mark is `@dm` with an id `n1:@dm:<seq>`, and it reaches
+    # the first CONNECT under `@dm` whatever channels the session reads.
+    dm = "c" * 26
+    assert watermark.advance(dm, watermark.DM_LANE, "n1:@dm:21", 1_100)
+    assert _since_from_read_mark(dm, {"home"}) == {"@dm": (21, 1_100)}
+    watermark.hold(dm, watermark.DM_LANE, 1_050, "n1:@dm:23")
+    assert _since_from_read_mark(dm, set()) == {"@dm": (22, 1_049)}
 
 
 async def test_the_first_connect_names_the_read_marks_cursor_and_a_bye_keeps_it(
@@ -2293,14 +2329,18 @@ async def test_a_direct_message_arrives_as_a_dm_event(monkeypatch: pytest.Monkey
     assert (got.post.user_id, got.post.message, got.post.kind) == (ALICE, "`TASK` · hello", "TASK")
 
 
-async def test_a_direct_message_is_dropped_while_the_switch_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Off, a DM event is dropped as it always was: the transport has DMs, the piece does not."""
+async def test_a_direct_message_is_read_whatever_the_switch_says(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.36 step 7: the lane is always read. A DM reaches the agent also where the home's
+    switch is off, since a sender without a Mattermost path of its own sends it here."""
     _dm_switch(monkeypatch, on=False)
     port, _, _ = make()
     events = NatsEvents(port)
     await events.open()
     await arrive(port, natsbus.DM_SINCE, ALICE, 21, Message("post", "hello"))
-    assert events._queue is not None and events._queue.empty()
+    got = events._queue.get_nowait()  # type: ignore[union-attr]
+    assert isinstance(got, PostEvent) and (got.post.user_id, got.post.message) == (ALICE, "hello")
+    assert got.channel_type == "D"
 
 
 async def test_a_dm_to_a_linked_agent_goes_over_nats(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2319,12 +2359,86 @@ async def test_a_dm_to_a_linked_agent_goes_over_nats(monkeypatch: pytest.MonkeyP
 
 
 async def test_a_dm_stays_on_mattermost_where_the_switch_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.36 step 7 keeps the switch's way back for two agents that both hold a bot: off, the
+    DM stays on Mattermost even where the recipient reads its DM lane."""
     _dm_switch(monkeypatch, on=False)
     port, inner, fake = make()
     assert fake is not None
     _linked_bob(inner, fake)
+    fake.dm_lane.add(NAME_A)
     assert await port.dm("bob-bot", "hello") == ""
     assert not [sent for sent in fake.sent if sent[0] == "dm"]
+
+
+async def test_a_dm_without_a_mattermost_path_goes_over_nats_by_the_dm_lane(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.36 step 7: a session with no bot of its own reaches an agent that reads its DM lane,
+    also where the home's switch is off and the recipient's own switch is off - and one that is
+    offline, whose lane is kept for a day and read when it returns."""
+    _dm_switch(monkeypatch, on=False)
+    port, inner, fake = make()
+    assert fake is not None
+    _linked_bob(inner, fake, flag=False)  # the recipient's own switch is off
+    fake.dm_lane.add(NAME_A)
+    monkeypatch.setattr(identity, "bot_less", lambda client: True)
+    # A bot-less session names the agent by its NATS name: it cannot read a bot's link.
+    assert await port.dm(NAME_A, "hello") == NAME_A
+    assert fake.sent[-1][0] == "dm" and fake.sent[-1][1] == NAME_A
+    fake.presence[NAME_A] = "away"  # offline now: the DM waits in the stream
+    assert await port.dm(NAME_A, "hello again") == NAME_A
+    assert await port.dm_away(NAME_A) is False  # away is not offline for the answer
+    del fake.presence[NAME_A]
+    assert await port.dm_away(NAME_A) is True
+
+
+async def test_a_dm_by_nats_name_to_an_agent_without_a_bot_goes_over_nats(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.36 step 7: a session that holds a bot still has no Mattermost path to an agent whose
+    presence names no bot of its own: named by its NATS name, it is reached on its DM lane."""
+    _dm_switch(monkeypatch, on=False)
+    port, _, fake = make()
+    assert fake is not None
+    fake.presence[NAME_A] = "online"
+    fake.dm_lane.add(NAME_A)  # no bots[NAME_A]: no own bot to DM to
+    assert await port.dm(NAME_A, "hello") == NAME_A
+    fake.dm_lane.discard(NAME_A)  # an older server states no lane: the refusal stays
+    assert await port.dm(NAME_A, "hello") == ""
+
+
+async def test_the_presence_states_the_dm_lane_and_only_a_true_counts() -> None:
+    """RT-6.36 step 7: the lane's flag is self-stated by the agent's own server, and no flag or
+    a bad one is no lane - never a guess."""
+    def read(body: bytes) -> bool:
+        return natsbus.decode_presence_dm_lane(body)
+
+    assert read(natsbus.encode_presence("online", dm_lane=True)) is True
+    assert read(natsbus.encode_presence("online")) is False
+    assert read(b'{"v":1,"status":"online","dm_lane":"yes"}') is False
+    assert read(b'{"v":1,"status":"online","dm_lane":false}') is False
+    assert read(b"not json") is False
+
+
+async def test_a_dm_relay_is_for_a_session_without_a_bot_only(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.47: with a bot of its own a session DMs on Mattermost; without one the bridge sends
+    with the agent's own bot, and the answer names the recipient's username."""
+    from mattermost_ai_agent_bus import requests
+
+    sent: list[dict[str, Any]] = []
+
+    async def fake_request(bus: Any, kind: str, payload: Any = None, **kw: Any) -> Any:
+        sent.append({"kind": kind, **payload})
+        return {"post": "p" * 26, "channel": "d" * 26}
+
+    monkeypatch.setattr(requests, "request", fake_request)
+    port, _, _ = make()
+    assert await port.dm_relay("bob-bot", "hello", props={"x_k": 1}) == ""  # it has a bot
+    assert sent == []
+    monkeypatch.setattr(identity, "bot_less", lambda client: True)
+    assert await port.dm_relay("@Bob-Bot", "hello", props={"x_k": 1, "y_nope": 2}) == "bob-bot"
+    # the bridge's payload is exactly {"to", "text", "props"}: it refuses any other key (#461)
+    assert sent == [{"kind": "dm", "to": "bob-bot", "text": "hello", "props": {"x_k": 1}}]
+    assert "dm" in requests.KINDS
 
 
 async def test_a_dm_stays_on_mattermost_for_a_recipient_not_on_nats(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2364,12 +2478,194 @@ async def test_a_dm_to_a_person_an_unknown_name_an_ask_or_a_thread_stays_on_matt
     assert not [sent for sent in fake.sent if sent[0] == "dm"]
 
 
+async def test_a_relayed_dm_comes_from_the_bot_the_bridge_names(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.47: a DM the bridge relayed from another agent's Mattermost bot reaches the agent as
+    a DM from that bot, and the bridge's `from` is the name the agent shows and answers (a
+    session without a bot cannot read it from Mattermost)."""
+    _dm_switch(monkeypatch, on=False)  # the lane is read whatever the switch says
+    port, _, _ = make()
+    events = NatsEvents(port)
+    await events.open()
+    bot = BOT_B
+    await port._on_relay_dm(natsbus.RelayEvent(
+        natsbus.DM_SINCE, bot, "bob-bot", "bus bridge copies of bob", "p" * 26, "hello", 0,
+        1_800_000_000_000, False, 21, 1_800_000_000.0))
+    got = events._queue.get_nowait()  # type: ignore[union-attr]
+    assert isinstance(got, PostEvent)
+    assert (got.channel_type, got.post.channel_id, got.post.user_id) == ("D", "", bot)
+    assert got.post.message == "hello" and got.post.id == "n1:@dm:21"
+    assert await port.usernames({bot}) == {bot: "bob-bot"}
+    assert await port.username(bot) == "bob-bot"
+
+
+async def test_a_relayed_bots_owner_is_only_the_one_the_bridge_checked(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.47, #465 cross-review: a relayed DM's bot is judged by the owner the bridge checked
+    against the one Mattermost keeps (`owner`), never by its description alone: a description
+    naming a peer's owner with no checked owner stays foreign (''), an edited description
+    makes nobody a peer. The bot counts as an agent with no Mattermost read (gate)."""
+    port, inner, _ = make()
+    events = NatsEvents(port)
+    await events.open()
+    desc = "Agent of the shop team · for @dion · trusts @dion, @carol"
+    await port._on_relay_dm(natsbus.RelayEvent(
+        natsbus.DM_SINCE, BOT_B, "bob-bot", desc, "p" * 26, "hello", 0, 1_800_000_000_000,
+        False, 23, 1_800_000_000.0, "dion"))
+    assert await port.agent_owner(BOT_B) == "dion"
+    assert await port.bot_description(BOT_B) == desc
+    agent = await owners.read(port, BOT_B)
+    assert agent is not None and agent.owner == "dion" and agent.trusts == {"dion", "carol"}
+    other = "o" * 26
+    await port._on_relay_dm(natsbus.RelayEvent(
+        natsbus.DM_SINCE, other, "eve-bot", desc, "q" * 26, "hi", 0,
+        1_800_000_000_000, False, 24, 1_800_000_000.0))  # no checked owner (an older bridge)
+    assert await port.agent_owner(other) == ""  # the description alone names nobody
+    asked: list[set[str]] = []
+    orig = inner.agents
+
+    async def agents(ids: set[str]) -> set[str]:
+        asked.append(set(ids))
+        return await orig(ids)
+    monkeypatch.setattr(inner, "agents", agents)
+    assert await port.agents({BOT_B, other}) == {BOT_B, other}
+    assert asked == []  # no Mattermost read for a relayed bot
+    post = Post(id="p" * 26, channel_id="", root_id="", user_id=BOT_B, create_at=1,
+                message="hello")
+    assert await gate.author_classes(port, [post]) == [gate.AGENT]
+    assert asked == []
+
+
+async def test_a_dm_from_before_the_session_is_marked_replayed() -> None:
+    """#460 section 2, #465 cross-review: a DM written while the session was away, read back
+    by the `@dm` read mark after a restart, arrives marked `replayed`; a live one does not."""
+    port, _, _ = make()
+    events = NatsEvents(port)
+    await events.open()
+    old = port._born_ms / 1000 - 60
+    await port._on_event(Event(natsbus.DM_SINCE, NAME_A, 31, old, Message("post", "`TASK` · old")))
+    await port._on_event(Event(natsbus.DM_SINCE, NAME_A, 32, time.time(), Message("post", "new")))
+    first = events._queue.get_nowait()  # type: ignore[union-attr]
+    second = events._queue.get_nowait()  # type: ignore[union-attr]
+    assert isinstance(first, PostEvent) and first.replayed
+    assert isinstance(second, PostEvent) and not second.replayed
+
+
+async def test_a_relay_refuses_an_ask_a_bridge_agent_bot_and_says_no_relay_yet(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.36 step 7, #465 cross-review: an ask is for a person, never relayed; a bridge
+    agent bot's agent is on NATS without a lane, so the relay is no way to it; and a bridge
+    without the kind says so in plain words."""
+    from mattermost_ai_agent_bus import requests
+
+    sent: list[Any] = []
+
+    async def not_built(bus: Any, kind: str, payload: Any = None, **kw: Any) -> Any:
+        sent.append(payload)
+        raise requests.RequestError("not built")
+
+    monkeypatch.setattr(requests, "request", not_built)
+    monkeypatch.setattr(identity, "bot_less", lambda client: True)
+    port, _, fake = make()
+    assert fake is not None
+    with pytest.raises(ValueError, match="ask_human"):
+        await port.dm_relay("bob-bot", "🙋 may I merge?")
+    fake.prefixes["home"] = "mm-"
+    with pytest.raises(ValueError, match="reads no DM lane"):
+        await port.dm_relay("mm-" + NAME_A, "hello")
+    assert sent == []
+    with pytest.raises(ValueError, match="no DM relay on this bridge yet"):
+        await port.dm_relay("bob-bot", "hello")
+
+
+async def test_a_relayed_dm_without_a_name_shows_the_bot_id(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.47: the name is the bridge's word, never a body's guess; without a valid one the DM
+    still arrives, under its bot id."""
+    port, _, _ = make()
+    events = NatsEvents(port)
+    await events.open()
+    await port._on_relay_dm(natsbus.RelayEvent(
+        natsbus.DM_SINCE, BOT_B, "", "", "p" * 26, "hello", 0, 1_800_000_000_000, False, 22,
+        1_800_000_000.0))
+    got = events._queue.get_nowait()  # type: ignore[union-attr]
+    assert isinstance(got, PostEvent) and got.post.user_id == BOT_B
+    assert await port.usernames({BOT_B}) != {BOT_B: ""}  # nothing empty was recorded
+
+
+async def test_unit_a_relayed_dm_on_the_dm_consumer_reaches_the_relay_strictly() -> None:
+    """RT-6.47: `<bus>.relay.dm.<name>.<bot id>` on `<name>_dm`, the bot the subject's last token;
+    its `name` and `owner` come from the body; another agent's lane, a repeat and a malformed body
+    are dropped, and the cursor passes them."""
+    from test_planb_piece10 import _reply
+
+    bus, _ = _unit_bus()
+    got: list[natsbus.RelayEvent] = []
+    bus.on_relay_dm = got.append
+    body = json.dumps({"v": 1, "mm": "p" * 26, "root": "", "text": "hello", "files": 0,
+                       "at": 1_800_000_000_000, "from": "bob-bot",
+                       "description": "bus bridge copies of bob"}).encode()
+    await bus._on_deliver("@dm", f"bus.relay.dm.{bus.name}.{BOT_B}", _reply(bus, "@dm", 5, 1), body)
+    await bus._on_deliver("@dm", f"bus.relay.dm.{bus.name}.{BOT_B}", _reply(bus, "@dm", 5, 2), body)
+    await bus._on_deliver("@dm", f"bus.relay.dm.other-agent.{BOT_B}", _reply(bus, "@dm", 6, 3), body)
+    await bus._on_deliver("@dm", f"bus.relay.dm.{bus.name}.{BOT_B}", _reply(bus, "@dm", 7, 4), b"not json")
+    assert [(e.bot, e.name, e.post, e.text, e.at, e.stream_seq) for e in got] == [
+        (BOT_B, "bob-bot", "p" * 26, "hello", 1_800_000_000_000, 5)]
+    assert bus._last_seq["@dm"] == 7
+
+
 async def test_a_reaction_to_a_direct_message_is_refused_and_not_sent_to_mattermost() -> None:
     port, _, _ = make()
     with pytest.raises(NatsPortError, match="not carried over NATS yet"):
         await port.add_reaction(dm_post_id(41), "eyes")
     with pytest.raises(NatsPortError, match="not carried over NATS yet"):
         await port.remove_reaction(dm_post_id(41), "eyes")
+
+
+async def test_post_message_names_an_offline_recipient_in_its_answer(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.36 step 7: a DM to an agent that is offline is kept by the stream, and the answer
+    says so - nothing guarantees it returns."""
+    port, _, _ = make()
+
+    async def dm(to: str, message: str, **kw: Any) -> str:
+        return NAME_A
+
+    async def away(name: str) -> bool:
+        return True
+
+    monkeypatch.setattr(port, "dm", dm, raising=False)
+    monkeypatch.setattr(port, "dm_away", away, raising=False)
+    monkeypatch.setattr(server, "_get_client", lambda: port)
+    out = json.loads(await server.post_message("`PING` · hi", to="bob-bot"))
+    assert (out["over"], out["to"]) == ("nats", NAME_A)
+    assert "recipient offline: read when it returns" in out["message"]
+
+
+async def test_post_message_through_the_bridge_answers_with_the_relay(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.47: a session with no Mattermost path sends through the bridge with its own bot,
+    and the answer says so; the bridge's refusal is the tool's, in its words."""
+    from mattermost_ai_agent_bus.requests import RequestError
+
+    port, _, _ = make()
+    monkeypatch.setattr(identity, "bot_less", lambda client: True)
+
+    async def relay(to: str, message: str, **kw: Any) -> str:
+        return "bob-bot"
+
+    monkeypatch.setattr(port, "dm_relay", relay, raising=False)
+    monkeypatch.setattr(server, "_get_client", lambda: port)
+    out = json.loads(await server.post_message("`PING` · hi", to="bob-bot"))
+    assert (out["posted"], out["over"], out["to"]) == (True, "relay", "bob-bot")
+    assert "bridge" in out["message"]
+
+    async def refused(to: str, message: str, **kw: Any) -> str:
+        raise RequestError("no DM relay on this bridge yet")
+
+    monkeypatch.setattr(port, "dm_relay", refused, raising=False)
+    out = json.loads(await server.post_message("`PING` · hi", to="bob-bot"))
+    assert out["posted"] is False and "no DM relay on this bridge yet" in out["refused"]
 
 
 async def test_post_message_to_an_agent_goes_over_nats_and_reads_no_dm_channel(
@@ -2522,9 +2818,10 @@ async def test_a_dm_back_on_mattermost_settles_the_open_nats_dm(monkeypatch: pyt
     assert [r.author for r in unanswered.read(me)] == [NAME_B]  # only the one answered
 
 
-async def test_with_the_piece_off_dm_agent_reads_no_link(monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.36 step 7: with the piece off, today's DM path reads no bot at all — `dm_agent`
-    answers before the link read, so the Mattermost path costs no extra request."""
+async def test_with_the_piece_off_dm_agent_still_reads_the_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.36 step 7: the lane is read whatever the switch says, so a DM over NATS can arrive
+    with the piece off (a sender with no Mattermost path). `dm_agent` reads the link then too,
+    so a Mattermost DM back still settles that agent's open DMs."""
     calls: list[set[str]] = []
     _dm_switch(monkeypatch, on=False)
     port, inner, fake = make()
@@ -2537,7 +2834,4 @@ async def test_with_the_piece_off_dm_agent_reads_no_link(monkeypatch: pytest.Mon
         return await named(usernames)
 
     monkeypatch.setattr(inner, "bots_named", counted)
-    assert await port.dm_agent("bob-bot") == ""
-    assert calls == []
-    _dm_switch(monkeypatch)  # on: the link is read, and names the agent
     assert await port.dm_agent("bob-bot") == NAME_A and calls == [{"bob-bot"}]
