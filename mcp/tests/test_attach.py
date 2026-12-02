@@ -699,3 +699,80 @@ async def test_attach_takes_a_path_and_only_one_of_text_and_path(monkeypatch, tm
         out = json.loads(await server.attach_text("t.md", **kw))
         assert out["posted"] is False and why in out["refused"], out
     assert len(c.uploads) == 2
+
+
+async def test_the_scans_known_misses_are_caught(tmp_path, monkeypatch):
+    """fcae45's point 1 of the outbox read: SECRET_KEY=, sk-ant-…, a JSON
+    "refresh_token", an upper-case HTTPS://user:pw@ and an inline .netrc are
+    each refused — the scan is the only guard on content, no known miss stays."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    cases = [
+        ("SECRET_KEY=hunter2\n", 1),
+        ("sk-ant-api03-" + "a" * 30 + "-x\n", 1),
+        ('{"refresh_token": "abc"}\n', 1),
+        ("go to HTTPS://bob:hunter2@example.com/x\n", 1),
+        ("machine example.com login bob password hunter2\n", 1),
+    ]
+    for i, (content, line) in enumerate(cases):
+        (box.path / f"m{i}.txt").write_text(content)
+        with pytest.raises(attach.NotAllowed, match=f"line {line}"):
+            await attach.read_file("kohry2", f"m{i}.txt")
+
+
+async def test_bus_info_names_and_makes_the_outbox(monkeypatch, tmp_path):
+    """fcae45's point 3, as the crown chose it: `bus_info` names the outbox
+    and makes it on demand, so the agent learns where to copy before the
+    first attach — a first use from nothing."""
+    from mattermost_ai_agent_bus import outbox
+
+    c = Chat()
+    monkeypatch.setattr(server, "_get_client", lambda: c)
+    monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
+    outbox._held = None
+    out = json.loads(await server.bus_info())
+    named = out["outbox"]
+    assert named.startswith(str(tmp_path / ".mm-outbox")) and os.path.isdir(named)
+    assert os.stat(named).st_mode & 0o777 == 0o700  # made, not merely named
+
+
+async def test_a_live_sibling_of_the_same_session_is_left_alone(tmp_path, monkeypatch):
+    """fcae45's point 4: two servers of one session name — a stale sibling
+    whose ignore file is flocked (a live server holds it) is never emptied;
+    one without the lock goes as before."""
+    import fcntl as _fcntl
+
+    monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
+    from mattermost_ai_agent_bus import outbox
+
+    live = tmp_path / ".mm-outbox" / "kohry2.live00"
+    live.mkdir(parents=True)
+    ign = os.open(str(live / ".gitignore"), os.O_WRONLY | os.O_CREAT, 0o600)
+    os.write(ign, outbox._MARKER + outbox._IGNORE)
+    _fcntl.flock(ign, _fcntl.LOCK_EX | _fcntl.LOCK_NB)  # the other server holds it
+    dead = tmp_path / ".mm-outbox" / "kohry2.dead00"
+    dead.mkdir()
+    os.write(os.open(str(dead / ".gitignore"), os.O_WRONLY | os.O_CREAT, 0o600),
+             outbox._MARKER + outbox._IGNORE)
+    (dead / "old.txt").write_text("old")
+    outbox._held = None
+    outbox.hold("kohry2")
+    assert (live / ".gitignore").exists()  # a live server's stays
+    assert not dead.exists()  # a dead one's goes
+    _fcntl.flock(ign, _fcntl.LOCK_UN)
+    os.close(ign)
+
+
+async def test_a_short_read_still_attaches_the_whole_file(tmp_path, monkeypatch):
+    """fcae45's point 5: one os.read may come back short — the read loops
+    until the end or the limit and the attached bytes are the whole file."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    (box.path / "all.txt").write_text("the whole file, in one piece")
+    real_read = os.read
+    reads = {"n": 0}
+
+    def short(fd, n):
+        reads["n"] += 1
+        return real_read(fd, 1)  # a byte at a time, as a slow pipe would
+    monkeypatch.setattr(os, "read", short)
+    name, data, _ = await attach.read_file("kohry2", "all.txt")
+    assert data == b"the whole file, in one piece" and reads["n"] > 1

@@ -2585,11 +2585,11 @@ most that long.
 ## ADR-012: Files an agent attaches come from inside the sandbox
 
 **Status:** Decided 2026-11-14 by the owner, built (0.90.0, RT-6.33).
-**Amended 2026-12-02 by the owner** (the ask of n1:ai-agent-bus-dev:6684,
-answered yes at n1:ai-agent-bus-dev:6692): the `attach` tool's `path`
-argument reads a file the agent names **only from a fresh per-session
-outbox in the workspace** (the outbox design), instead of never reading
-agent-named paths.
+**Amended 2026-12-02 by the owner** (his 👍 on the ask itself,
+n1:ai-agent-bus-dev:6684): the `attach` tool's `path` argument reads a
+file the agent names **only from a fresh per-session outbox in the
+workspace** (the outbox design), instead of never reading agent-named
+paths.
 
 **Context:** Agents could read the files humans post (`get_file`, RT-6.23)
 but post none: asked for a bar chart, an agent posted text bars. When this
@@ -2611,8 +2611,8 @@ away. The owner decided the outbox instead.
 
 **Amendment (decided):** the server reads a file the agent names **only
 from its own outbox** — `<workspace>/.mm-outbox/<session>.<random>/`, a
-directory the server itself makes at the session's first `attach` with a
-path, mode 0700, **never adopted** (a fresh one per server start, opened
+directory the server itself makes at its first use (an `attach` with a
+path, or `bus_info` naming it), mode 0700, **never adopted** (a fresh one per server start, opened
 `O_DIRECTORY|O_NOFOLLOW` and proven a directory of this uid and empty; a
 planted one is emptied as a stale sibling, never read), with a
 `.gitignore` holding `*` so no copied file is picked up by a

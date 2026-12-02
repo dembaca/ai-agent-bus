@@ -167,21 +167,23 @@ _NKEY_SEED = re.compile(r"^SU[A-Za-z0-9]{54}")
 _JWT = re.compile(r"ey[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
 _AWS_KEY = re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}")
 _GH_TOKEN = re.compile(r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,}")
-_SLACK = re.compile(r"xox[abprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9]{20,}")
+_SLACK = re.compile(r"xox[abprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9][A-Za-z0-9-]{19,}")
 _BEARER = re.compile(r"(?i)bearer\s+[A-Za-z0-9._~+/-]{16,}")
-_NETRC = re.compile(r"(?i)^(?:password|login)\s+\S")
+_NETRC = re.compile(r"(?i)^(?:password|login)\s+\S"
+                     r"|(?:machine|account|macdef)\s+\S+.*(?:password|login)\s+\S")
 # The word half of the server's own detector (`_SECRETISH`), tuned to
 # `key=value` shapes for a file's content (#508's third read, 3): prose
 # that merely names a concept ("the design of the page") passes; a line
 # that assigns one does not, and a JSON key is an assignment too.
-_ASSIGNED = re.compile(r"(?i)(?:token|secret|password|passwd|pwd|credential|"
-                      r"authorization|api_key|apikey|access_key|private_key|"
-                      r"client_secret|mm_auth|enrollment)\s*[:=]\s*[\x21-\x7e]"
-                      r"|\"(?:password|secret|token|credential|api_key|"
-                      r"client_secret|access_key)\"\s*:\s*\"")
+_ASSIGNED = re.compile(r"(?i)(?:token|secret|secret_key|refresh_token|password|passwd|"
+                      r"pwd|credential|authorization|api_key|apikey|access_key|"
+                      r"private_key|client_secret|mm_auth|enrollment)\s*[:=]\s*[\x21-\x7e]"
+                      r"|\"(?:password|secret|token|refresh_token|credential|api_key|"
+                      r"client_secret|access_key|secret_key)\"\s*:\s*\"")
 # A userinfo URL (the server's detector has the same; a password in a URL),
-# anchored on the scheme so a long lowercase line costs one pass (2).
-_USERINFO = re.compile(r"[a-z][a-z0-9+.-]*://[^\s/@]+@")
+# anchored on the scheme so a long line costs one pass (2); the scheme in any
+# case, for an upper-case HTTPS://user:pw@ passes as little as a lower-case one.
+_USERINFO = re.compile(r"(?i)[a-z][a-z0-9+.-]*://[^\s/@]+@")
 # Each line is scanned at this many bytes: a longer line is refused as
 # unscannable rather than passed or ground the scan to a halt (2).
 _SCAN_LINE_MAX = 4096
@@ -280,7 +282,12 @@ async def read_file(session: str, name: str) -> tuple[str, bytes, str]:
             if st.st_nlink != 1:
                 raise NotAllowed(f"{name[:40]!r} has other names in the file "
                                  "system and is refused")
-            data = os.read(fd, FILE_MAX + 1)
+            data = b""
+            while len(data) <= FILE_MAX:
+                chunk = os.read(fd, FILE_MAX + 1 - len(data))
+                if not chunk:
+                    break
+                data += chunk
             if len(data) > FILE_MAX:
                 raise NotAllowed(f"the file is over {FILE_MAX // 2**20} MB")
             line = _looks_secret(data)

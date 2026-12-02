@@ -26,6 +26,7 @@ directory that exists and is not the server's is refused, never adopted.
 from __future__ import annotations
 
 import errno
+import fcntl
 import os
 import secrets
 import stat as stat_mod
@@ -62,11 +63,15 @@ class NotAllowed(ValueError):
 
 class Outbox:
     """The server's held outbox directory: its descriptor and its path, the
-    path what the agent's shell is told to copy into."""
+    path what the agent's shell is told to copy into, and the descriptor of
+    its marker ignore file, flocked for this server's life so a second
+    server of the same session name leaves it alone (a stale sibling is
+    emptied only when its ignore file is free)."""
 
-    def __init__(self, fd: int, path: Path) -> None:
+    def __init__(self, fd: int, path: Path, lock_fd: int) -> None:
         self.fd = fd
         self.path = path
+        self.lock_fd = lock_fd
 
 
 def _clean_key(session: str) -> str:
@@ -85,11 +90,12 @@ def name_ok(name: str) -> bool:
     return bool(name) and "/" not in name and name not in (".", "..") and not name.startswith(".")
 
 
-def _marker_fd(rootfd: int, key: str) -> tuple[int, str] | None:
+def _marker_fd(rootfd: int, key: str) -> tuple[int, str, int] | None:
     """A fresh `<session>.<random>` directory below `rootfd`, proven a
     directory of this uid and **empty**, with the marker ignore file written
-    into it alone — the never-adopt rule: only a directory this just made
-    and holds is read. None when the workspace refuses."""
+    and flocked into it alone — the never-adopt rule: only a directory this
+    just made and holds is read. Returns (fd, name, the ignore file's fd,
+    held locked); None when the workspace refuses."""
     for _ in range(8):  # a taken name costs a new random part, nothing else
         name = f"{key}.{secrets.token_hex(4)}"
         try:
@@ -112,12 +118,12 @@ def _marker_fd(rootfd: int, key: str) -> tuple[int, str] | None:
             continue
         try:
             os.write(ign, _MARKER + _IGNORE)
+            fcntl.flock(ign, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
+            os.close(ign)
             os.close(fd)
             continue
-        finally:
-            os.close(ign)
-        return fd, name
+        return fd, name, ign
     return None
 
 
@@ -157,6 +163,8 @@ def _stale(rootfd: int, key: str, mine: str) -> None:
         if fd is None:
             continue
         try:
+            if _live_elsewhere(fd):
+                continue  # a second server of this session still runs
             if os.fstat(fd).st_uid != os.geteuid():
                 continue
             _plain_sweep(fd)
@@ -166,6 +174,24 @@ def _stale(rootfd: int, key: str, mine: str) -> None:
                 pass  # not empty after all (raced, or held): stays
         finally:
             os.close(fd)
+
+
+def _live_elsewhere(fd: int) -> bool:
+    """The sibling's marker ignore file is flocked: another live server of
+    the same session name holds it, and its files are not this start's to
+    empty (fcae45's point 4)."""
+    try:
+        ign = os.open(".gitignore", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+    except OSError:
+        return False  # no marker: no server holds it
+    try:
+        fcntl.flock(ign, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(ign, fcntl.LOCK_UN)
+        return False
+    except OSError:
+        return True
+    finally:
+        os.close(ign)
 
 
 def _plain_sweep(fd: int) -> None:
@@ -199,10 +225,11 @@ def hold(session: str) -> Outbox:
         if _held is not None and _held_still_there(_held):
             return _held
         if _held is not None:
-            try:
-                os.close(_held.fd)
-            except OSError:
-                pass
+            for fd in (_held.fd, _held.lock_fd):
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
             _held = None
         box = _make(session)
         _held = box  # None marks "off" only within this call; a later one retries
@@ -254,9 +281,12 @@ def _make(session: str) -> Outbox:
             if made is None:
                 raise NotAllowed(f"the outbox cannot be made below {ws / DIR_NAME}; "
                                  "path is off")
-            fd, name = made
-            _stale(rootfd, key, name)
-            return Outbox(fd, ws / DIR_NAME / name)
+            fd, name, lock_fd = made
+            try:
+                _stale(rootfd, key, name)
+            except OSError:
+                pass
+            return Outbox(fd, ws / DIR_NAME / name, lock_fd)
         finally:
             os.close(rootfd)
     finally:

@@ -1283,6 +1283,7 @@ async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
         "home": client.work_channel_name, "guests": list(getattr(client, "guest_channel_names", ())),
         "lobby": client.channel_name,
         **({"over_nats": over} if (over := lease.nats_visibility()) else {}),
+        **await _outbox_line(client),
         "release": release.info(VERSION),
         # RT-6.34 step 8: the login's store and why it is the file, once the login chose one.
         **({"key_store": ks} if (ks := keystore.info()) else {}),
@@ -1305,6 +1306,19 @@ async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
                 log.info("bus_info: the crown was not read (%s)", exc)
         out |= {"crown": f"~{client.work_channel_name}" if held else False}
     return out
+
+
+async def _outbox_line(client: Any) -> dict[str, str]:
+    """This session's outbox, made on demand and named for the agent's shell
+    (RT-6.33, fcae45's point 3): where to `cp` a file before `attach(path=…)`.
+    "none: …" when it cannot be made; the tool's refusals name it too."""
+    from . import outbox as _outbox
+
+    try:
+        box = _outbox.hold(await identity.self_name(client))
+        return {"outbox": str(box.path)}
+    except (ValueError, OSError, identity.NoName) as exc:
+        return {"outbox": f"none: {exc}"}
 
 
 @tool()
@@ -1390,6 +1404,7 @@ async def bus_info() -> str:
         # RT-6.36, #66: a home over NATS is not seen by people in Mattermost.
         **({"over_nats": over} if (over := lease.nats_visibility()) else {}),
         "channels": await _own_channels(client),
+        **await _outbox_line(client),
         **({"guests_not_joined": failed}
            if (failed := client.guest_join_failures) else {}),
         # RT-6.6, ADR-002: the home whose crown this agent holds (`~name`, true
@@ -2448,7 +2463,7 @@ def _file_ids(ups: list[attach.Upload]) -> dict[str, Any]:
 
 
 @tool(name="attach")
-async def attach_text(name: str, text: str = "", path: str = "", channel: str = "",
+async def attach_text(name: str = "", text: str = "", path: str = "", channel: str = "",
                       to: str = "") -> str:
     """Upload a file for a post's `files` (RT-6.33): its file_id.
 

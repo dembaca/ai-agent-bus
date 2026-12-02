@@ -521,7 +521,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # checkout or worktree, not only corral (RT-6.17 step 2, RT-6.20 step 1).
 # #326 (RT-6.46): the new goal tool (its name, docstring and arguments) and coordinator.md's rule.
 # #364, decision 6: the goal tool says written_by_foreign and the waiting step's bare login; coordinator.md leaves a foreign writer's record.
-_MODEL_TEXT_SHA256 = "caf058cbb174aad516f75f8246db8b0b30dfe169378dc31dd9fc36459d63dcda"
+_MODEL_TEXT_SHA256 = "022561654aba905b70f38f1357464ff85a7bac0dc53ec036e69cb3f43e8702af"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
