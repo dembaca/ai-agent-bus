@@ -43,7 +43,12 @@ What a corral user sees when the entries are still in `~/.config/corral/config.y
   register a host bot at every session. The plugin in the sandbox gets the old names
   beside the new ones, passes with one warning that they can go, and ignores the bot it
   was handed (one line on stderr, `bus_info`'s warning). It works, and it is not what
-  0.106.0 is for: remove the block.
+  0.106.0 is for: remove the block. That release's host process also sends its "no relay
+  since HH:MM" direct message after 300 s, labelling the session "(claude under corral)"
+  although 0.106.0 serves it as *without* corral — the label comes from the old binary's
+  `CORRAL_AGENT`, not from what the session is, and the message's "the plugin is missing"
+  is wrong for a session that had no relay on purpose (#429). Removing the block stops it;
+  the relay notice itself went with plan B piece 14d step 3.
 - **The sandbox has no `CB_NATS_HOMES` or no `CB_LOGIN_*` grant:** the session runs on
   Mattermost as before, `bus_info` shows no `over_nats`, and unless its home's record
   says every piece is on it registers a bot — the flip is then not what the session

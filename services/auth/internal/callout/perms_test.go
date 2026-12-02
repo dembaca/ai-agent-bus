@@ -21,7 +21,8 @@ func TestAConfiguredPresencePrefixIsWhatTheCredentialGets(t *testing.T) {
 		}
 	}
 	if len(p.Pub.Allow) != 8 || len(p.Sub.Allow) != 1 || !p.Sub.Allow.Contains("deliver.agent-x.>") || len(p.Sub.Deny) != 0 ||
-		len(p.Pub.Deny) != 1 || !p.Pub.Deny.Contains("bus.ans.>") { // the console's answers (issue 285)
+		len(p.Pub.Deny) != 2 || !p.Pub.Deny.Contains("bus.ans.>") || // the console's answers (issue 285)
+		!p.Pub.Deny.Contains("bus.relay.>") { // the DM relay's replies (#460, RT-6.47)
 		t.Errorf("pub %v, sub %v", p.Pub, p.Sub)
 	}
 }
@@ -374,4 +375,46 @@ func TestAnAgentMaySendADirectMessageToAnyAgentAndReadOnlyItsOwn(t *testing.T) {
 	if !b.Pub.Allow.Contains("bus.dm.*.agent-b") || b.Pub.Allow.Contains("bus.dm.*.agent-a") {
 		t.Errorf("agent-b's direct-message rights: %v", b.Pub.Allow)
 	}
+}
+
+// #460, RT-6.47: the DM relay's replies come on <bus>.relay.dm.<agent>.<user id>,
+// which only the bridge's static user publishes. No agent right matches one,
+// under any owner, home, guest or agent name - "relay" and "dm" included - and
+// every credential denies <bus>.relay.> besides, so a later allow cannot open it.
+func TestNoAgentMayPublishARelayedReply(t *testing.T) {
+	s := Config{Account: "BUS"}.WithDefaults().Subjects
+	subjects := []string{"bus.relay.dm.agent-x.u1", "bus.relay.dm.relay.dm", "bus.relay.dm.dm.relay",
+		"bus.relay.dm.agent-y.u1"}
+	for _, agent := range []string{"agent-x", "relay", "dm"} {
+		for _, owner := range []string{"alice", "relay", "dm", "-"} {
+			for _, home := range []string{"home", "relay", "dm"} {
+				p := s.permissions(agent, owner, home, []string{home, "relay", "dm", "ga"})
+				for _, right := range p.Pub.Allow {
+					for _, subject := range subjects {
+						if subjectMatches(right, subject) {
+							t.Errorf("agent %s, owner %s, home %s: %s allows %s", agent, owner, home, right, subject)
+						}
+					}
+				}
+				if !p.Pub.Deny.Contains("bus.relay.>") {
+					t.Errorf("agent %s, owner %s, home %s: no deny on bus.relay.>: %v", agent, owner, home, p.Pub.Deny)
+				}
+			}
+		}
+	}
+}
+
+// subjectMatches says whether the NATS subject pattern matches subject: "*" one
+// token, ">" the rest.
+func subjectMatches(pattern, subject string) bool {
+	pt, st := strings.Split(pattern, "."), strings.Split(subject, ".")
+	for i, tok := range pt {
+		if tok == ">" {
+			return len(st) > i
+		}
+		if i >= len(st) || (tok != "*" && tok != st[i]) {
+			return false
+		}
+	}
+	return len(pt) == len(st)
 }

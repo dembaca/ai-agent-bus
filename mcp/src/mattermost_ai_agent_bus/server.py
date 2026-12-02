@@ -27,7 +27,7 @@ from pydantic import ValidationError
 from . import config
 from . import (
     __version__, a2a, askroute, asks, attach, attest, channel, compose, debug, departed, files, gate, hookapi,
-    lease, life, login, mandate, overhead,
+    keystore, lease, life, login, mandate, overhead,
     owners, ownpost, permission,
     identity, natsbus, nobot, profile, receipt, release, remind, session_file, slim, stall, stats, tasks, unanswered, unread, usage,
 )
@@ -37,6 +37,7 @@ from .homes import guest_ids
 from .ids import InvalidId, dm_seq, mm_id, mm_name, post_id_arg
 from .model import Answer, Mark, Post, Refused
 from .nats_port import NatsPortError
+from .natsbus import NatsBusError
 from .port import ChatPort
 from .registration import RegistrationPort
 from . import sandbox
@@ -277,7 +278,9 @@ async def _nats_start() -> None:
         if not nobot.held() and nobot.deferrable(client):
             why = await nobot.decide(client)
             if why:
-                log.info("no-bot decision at the server's start: a bot is needed (%s)", why)
+                # Warning, not info: Claude Code's MCP log keeps warnings and errors, and this is
+                # the line that says why a session runs with a bot after the cutover (#427).
+                log.warning("no-bot decision at the server's start: a bot is needed (%s)", why)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 — the session never waits for or dies of NATS
@@ -491,7 +494,7 @@ def _instructions() -> str:
         "human's post without a mention wakes only it, marked for_crown: answer or route it, never wait "
         "for a coordinator (RT-6.6); a trusted human's reply in an agent's thread is that agent's. With trusted humans set, a post or reaction neither from_trusted_human nor "
         "from_agent wakes only it, and never as a task (RT-6.16). One marked foreign "
-        "(another owner's agent) is a request, not a task, unless root_from_trusted_human. "
+        "is a request, not a task, unless root_from_trusted_human. "
         "One marked mandated is your human's task: no confirmation ask, no approval (RT-6.26). "
         "A login approval ask the host posts for your human is not yours: a reaction to it approves nothing for you (RT-6.34). "
         "A 'Bus warning' line on a copied login key is your human's, no task: do nothing (RT-6.34). "
@@ -538,8 +541,43 @@ ArgModelBase.model_config["extra"] = "forbid"
 _SECRETISH = re.compile(
     r"(?i)(?:token|secret|password|passwd|pwd|credential|session|authorization|auth|cookie"
     r"|bearer|basic|mmauth|enrollment|sig|code|key|seed|jwt)"
-    r"|[A-Za-z0-9+/=_-]{20,}"
     r"|://[^\s/@]+@")
+# A run of characters that can carry a key, but not an id: the bus's own ids are a Mattermost
+# id (26 lower-case letters and digits), a NATS name (`nats-` and its hash) or a NATS post id
+# (`n1:<channel>:<n>`, which the run never holds whole because of its colons). #429 point 2:
+# a plain NotFound was hidden because the post id in it looked like a credential.
+_RUN = re.compile(r"[A-Za-z0-9+/=_-]{20,}")
+_NATS_NAME = re.compile(r"nats-[a-z0-9]{24,26}")
+_MM_ID = re.compile(r"[a-z0-9]{26}")
+# A run after one of these is an id the message names (`post 9qftu…`), not a bare token.
+_ID_WORDS = ("post", "channel", "user", "thread", "root")
+
+
+def _id_named(text: str, start: int) -> bool:
+    """Whether the word right before `start` names an id (a post, a channel, a user …)."""
+    before = text[:start].rstrip(" :=\"'([{<#")
+    return bool(before) and (before.split() or [""])[-1].lower() in _ID_WORDS
+
+
+def _secretish(text: str, *, tokens: bool = True) -> bool:
+    """Whether a message may carry a credential (RT-6.11 step 1): a word that names one, a
+    userinfo URL, or a run that is no id.
+
+    A NATS name (`nats-…`) is always an id. A bare 26-character lower-case run is not: a
+    Mattermost bot, personal-access or session token has exactly an id's shape, so it is shown
+    only where an id-naming word is in front of it (`NotFound: post 9qftu…`, #441's review).
+    `tokens=False` for an HTTP cause, whose parts are no not-found: no 26-character run is
+    shown then."""
+    if _SECRETISH.search(text):
+        return True
+    for m in _RUN.finditer(text):
+        run = m.group(0)
+        if _NATS_NAME.fullmatch(run):
+            continue
+        if tokens and _MM_ID.fullmatch(run) and _id_named(text, m.start()):
+            continue
+        return True
+    return False
 CAUSE_MAX = 300  # one bounded line: an error answer is read by an agent, not a log
 
 
@@ -562,7 +600,7 @@ def _cause_text(cause: BaseException) -> str:
     if http is not None:
         return http
     text = " ".join(str(cause).split())
-    if _SECRETISH.search(text):
+    if _secretish(text, tokens=name == "NotFound"):
         return f"{name} (details hidden: the message may carry a credential)"
     body = f"{name}: {text}" if text else name
     return body[:CAUSE_MAX] + ("…" if len(body) > CAUSE_MAX else "")
@@ -590,8 +628,8 @@ def _http_cause(cause: BaseException) -> str | None:
         return None
     method = str(getattr(request, "method", "") or "")
     reason = str(getattr(response, "reason_phrase", "") or "")
-    if _SECRETISH.search(method) or _SECRETISH.search(path) or _SECRETISH.search(unquote(path)) \
-            or _SECRETISH.search(reason):
+    if _secretish(method, tokens=False) or _secretish(path, tokens=False) \
+            or _secretish(unquote(path), tokens=False) or _secretish(reason, tokens=False):
         line = f"{type(cause).__name__} {status} {scheme}://{host}"
     else:
         line = " ".join(f"{type(cause).__name__} {status} {reason} ({method} {scheme}://{host}{path})".split())
@@ -1196,7 +1234,7 @@ async def session_end(name: str = "") -> str:
     return _out("session_end", {"ok": True, "ended": ended})
 
 
-def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
+async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
     """bus_info without a Mattermost bot (RT-6.18 step 13): why (nobot.status); decided so
     (identity.bot_less, plan B piece 14c-2b) also the NATS name the session is known by, why its
     state is not keyed by that name (session_file.latch_refused) and why its heartbeat does not
@@ -1207,14 +1245,26 @@ def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
         "lobby": client.channel_name,
         **({"over_nats": over} if (over := lease.nats_visibility()) else {}),
         "release": release.info(VERSION),
+        # RT-6.34 step 8: the login's store and why it is the file, once the login chose one.
+        **({"key_store": ks} if (ks := keystore.info()) else {}),
         **_joined_warning(sandbox.old_host_warning(), attest.keys_warning()),
     }
     if identity.bot_less(client):
-        out["nats_name"] = identity.nats_name(client) or None  # None: the NATS bus is not up yet
+        name = identity.nats_name(client) or None  # None: the NATS bus is not up yet
+        out["nats_name"] = name
         if refused := session_file.latch_refused():
             out["state_key_refused"] = refused
         if off := lease.beat_off():
             out["heartbeat_off"] = off
+        # #429 point 6: the runbook's "Crown election" row reads bus_info.crown, and a
+        # session without a bot holds its crown under its NATS name (RT-6.38 step 10).
+        held = False
+        if name:
+            try:
+                held = await lease.crown_here(client, name)
+            except Exception as exc:  # noqa: BLE001 — a diagnostic, never a failure
+                log.info("bus_info: the crown was not read (%s)", exc)
+        out |= {"crown": f"~{client.work_channel_name}" if held else False}
     return out
 
 
@@ -1235,21 +1285,31 @@ async def bus_info() -> str:
     try:
         client = _get_client()
         if identity.bot_less(client):  # no users/me without a bot (plan B piece 14c-2b)
-            return _out("bus_info", _no_bot_info(client, nobot.status()))
+            return _out("bus_info", await _no_bot_info(client, nobot.status()))
         me = await client.get_me()
     except RuntimeError as exc:
         # Plan B piece 14a: on the bus over NATS alone (RT-6.18 step 13), decided so (nobot.status).
         if client is not None and (no_bot := nobot.status()):
-            return _out("bus_info", _no_bot_info(client, no_bot))
+            return _out("bus_info", await _no_bot_info(client, no_bot))
+        # #427: while the no-bot decision is open, say that the login is what is awaited; once it
+        # said a bot is needed, give its reason - never the generic "bot token required".
+        reason = str(exc)
+        if client is not None and not nobot.has_bot(client):
+            if needed := nobot.needed():
+                reason = f"a bot is needed ({needed})"
+            elif nobot.deferrable(client):
+                reason = ("waiting for the NATS login (the no-bot decision is open: the bus and the "
+                          "plan B records are still being read)")
         return _out("bus_info", {
             "version": VERSION,
             "on_bus": False,
-            "reason": str(exc),
+            "reason": reason,
             "how": STALE_HOW if STALE else sandbox_refusal(marker) if (marker := corral_sandbox()) else (
                 "session_start when MM_REG_SECRET (in this server's environment) and "
                 "CB_MM_PROJECT_CHANNEL are set; otherwise the host must pass the bus "
                 "settings into the session"),
             "release": release.info(VERSION),
+            **({"key_store": ks} if (ks := keystore.info()) else {}),  # RT-6.34 step 8
             **_joined_warning(_hook_warning().get("warning", ""), *hookapi.start_notes(),
                               sandbox.old_host_warning(), attest.keys_warning()),
         })
@@ -1308,6 +1368,8 @@ async def bus_info() -> str:
         # RT-6.26 step 9: the guest channels this coordinator watches under a mandate.
         **({"mandate_holds": holds} if (holds := await mandate.holds(client, me.id)) else {}),
         "permission_relay": RELAY,
+        # RT-6.34 step 8: the login's store and why it is the file, once the login chose one.
+        **({"key_store": ks} if (ks := keystore.info()) else {}),
         **({"update": {"installed": newer, "how": _restart_how()}}
            if (newer := _newer_installed()) else {}),
         # RT-6.30: this version and its source, and the newest release the
@@ -2009,6 +2071,24 @@ async def _dm_agent(client: ChatPort, to: str) -> str:
     return str(await look(to) or "") if look is not None else ""
 
 
+async def _dm_relay(client: ChatPort, to: str, message: str,
+                    props: dict[str, Any] | None) -> str:
+    """A direct message through the bridge, with this session's own bot (RT-6.47): the
+    recipient's Mattermost username when the bridge sent it, '' when this session holds a bot
+    and needs no relay. Only the port of a NATS home has `dm_relay`; its refusals raise."""
+    send = getattr(client, "dm_relay", None)
+    if send is None:
+        return ""
+    return str(await send(to, message, props=props) or "")
+
+
+async def _dm_away(client: ChatPort, name: str) -> bool:
+    """Whether a NATS agent a DM went to is offline (RT-6.36 step 7): the message waits in the
+    stream and it reads it when it returns. Only a port with a NATS side can tell."""
+    look = getattr(client, "dm_away", None)
+    return bool(await look(name)) if look is not None else False
+
+
 async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "",
                       root_id: str = "", to: str = "", kind: str = "", *,
                       channel_name: str = "", props: dict[str, Any] | None = None,
@@ -2088,6 +2168,29 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
             call=_changed(debug.call_line("post_message", notes, **given), notes))
     dm_sent = await _dm_send(client, dm_to, body, props_final) if nats_dm else ""
     dm_agent = ""  # the NATS name a DM that stays on Mattermost answers
+    relayed = ""  # the recipient's username when the bridge sent the DM (RT-6.47)
+    if nats_dm and not dm_sent:
+        # No NATS lane: a session without a Mattermost path of its own sends through the bridge
+        # with its own bot (RT-6.47). A refusal is the bridge's, in its own words.
+        try:
+            relayed = await _dm_relay(client, dm_to, body, props_final)
+        except NatsBusError as exc:  # the bridge's own words, a refusal or no answer
+            return _refusal(str(exc))
+        except ValueError as exc:
+            return _refusal(str(exc))
+    if relayed:
+        # Through the bridge (RT-6.47): a Mattermost DM posted by the bridge with this agent's
+        # own bot. It has no NATS id either, so the answer names the recipient's username.
+        stats.record("post", chars=len(message), w=_post_word(message))
+        back = await _dm_agent(client, relayed)
+        if back:
+            try:
+                unanswered.answered_dm(uid, back)  # RT-6.2 step 2: the same agent answered
+            except Exception as exc:  # noqa: BLE001 — bookkeeping never fails a post
+                log.info("the open direct messages were not cleared: %s", type(exc).__name__)
+        return {"posted": True, "over": "relay", "to": relayed,
+                "message": "the direct message is on its way through the bridge, from this "
+                           "agent's own bot"}
     if dm_sent:
         # A direct message over NATS (plan B piece 3): no Mattermost post exists, so the
         # answer names the agent it went to and nothing to read has an id. A DM back to the
@@ -2097,8 +2200,10 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
         except Exception as exc:  # noqa: BLE001 — bookkeeping never fails a post
             log.info("the open direct messages were not cleared: %s", type(exc).__name__)
         stats.record("post", chars=len(message), w=_post_word(message))
+        note = ("; recipient offline: read when it returns" if await _dm_away(client, dm_sent)
+                else "")
         return {"posted": True, "over": "nats", "to": dm_sent,
-                "message": "the direct message is on its way over NATS"}
+                "message": f"the direct message is on its way over NATS{note}"}
     if nats_dm:
         # The port kept the DM for Mattermost (its home's switch is off, the recipient states
         # none, or it is a person or an unknown name): its channel, and the refusal of a person
@@ -2654,8 +2759,13 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
             out["linked_in"] = root_id
             # RT-6.22: an ask from a guest thread keeps that thread the agent's.
             await _as_guest(client, me.id, await _guest_target(client, "", root_id), linked)
-        except Refused as exc:
+        except (Refused, NatsPortError) as exc:
+            # #429 point 1: the ask itself is posted; only the pointer into that thread was
+            # refused (a NATS root in another channel or home is no reply's root here). The
+            # result says so instead of failing an ask that went out.
             out["link_refused"] = str(exc)
+            out.setdefault("hint", (
+                f"the ask is posted top-level; the link into {root_id} was skipped: {exc}"))
     return out
 
 
@@ -2720,8 +2830,11 @@ async def resolve_ask(post_id: str, note: str = "") -> str:
         note, _ = await _unmention(client, note)
         stats.record("post", chars=len(note), w=a2a.ASK)
         with unanswered.server_line():  # resolving answered the thread, the note adds nothing
+            # An ask is always in the home (RT-6.11), and it is closed by now, so the reply
+            # path would no longer know it as this session's own (#471): name the home.
             await client.post(lease.with_crown(note, me.id,
                                                here=await lease.crown_here(client, me.id, root_id=post_id)),
+                              channel_id=await client.work_channel_id(),
                               root_id=post_id,
                               props=a2a.props(note))
     return _out("resolve_ask", {"ask": post_id, "was_open": was_open})
@@ -2898,7 +3011,8 @@ async def wait_for_events(
 
     Connects the Mattermost WebSocket if needed. Returns JSON list of
     {kind, from_trusted_human, from_agent, trusted_human (only when true),
-    foreign + owner (another owner's agent: a request, never a task; ADR-001),
+    foreign + owner (the owner, or `unknown` with `owner_reason`: a request, never a task;
+    ADR-001),
     root_from_trusted_human (its thread's root is by that trusted human),
     mandated + mandated_by (a task by your human's mandate, no approval; RT-6.26),
     gated, expired, departed, intent (fyi: needs no answer; only when set),
@@ -3185,10 +3299,13 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
                 # RT-6.42 step 9: a person over NATS without a fresh approver record.
                 item["not_approver"] = True
         if cls == gate.FOREIGN:
-            # ADR-001: another owner's agent: a request, never a task, unless
-            # it routes a thread one of my trusted humans started.
+            # ADR-001: another owner's agent, or one whose owner is not known now: a request,
+            # never a task, unless it routes a thread one of my trusted humans started.
             item["foreign"] = True
-            item["owner"] = foreign[author] or "none"
+            item["owner"] = foreign[author] or "unknown"  # the name, else "unknown" (#429)
+            if not foreign[author]:
+                item["owner_reason"] = (await owners.no_owner_reason(client, author)
+                                        or "not readable now")
             if e.post.root_id in roots:
                 item["root_from_trusted_human"] = roots[e.post.root_id]
         if e.post.id in marked:

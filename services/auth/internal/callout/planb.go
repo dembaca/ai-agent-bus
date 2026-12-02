@@ -73,7 +73,7 @@ func (s *Service) planBSubject(channel string) string {
 // Never a reason to refuse the credential: a read or write that fails is
 // logged and leaves the records as the stream has them (off where it has
 // none), and the next credential tries again. A channel whose write fails
-// does not stop the others. An entry outside 1 to 13 is
+// does not stop the others. An entry outside 1 to 15 is
 // dropped and logged.
 func (s *Service) publishPlanB(ctx context.Context, agent string, channels []string, now time.Time) {
 	s.planb.mu.Lock()

@@ -500,6 +500,6 @@ def test_the_bridges_signal_names_its_pieces_strictly() -> None:
     assert decode_bridge_signal_pieces(body(pieces=[6]), "home") == (9.0, "", frozenset({6}))
     assert decode_bridge_signal_pieces(body(), "home")[2] == frozenset()
     assert decode_bridge_signal_full(body(pieces=[6], bot_prefix="bb-"), "home") == (9.0, "bb-")
-    for bad in ([0], [14], [6, 6], ["6"], [True], 6):
+    for bad in ([0], [16], [6, 6], ["6"], [True], 6):
         with pytest.raises(MessageError):
             decode_bridge_signal_pieces(body(pieces=bad), "home")

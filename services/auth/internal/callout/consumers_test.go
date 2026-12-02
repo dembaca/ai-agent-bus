@@ -284,7 +284,8 @@ func TestALoginMakesTheConsumers(t *testing.T) {
 		{"BUS", "_ch_home", "ch.home", []string{"bus.ch.home.*"}},
 		{"BUS", "_ch_secret", "ch.secret", []string{"bus.ch.secret.*"}},
 		// the DM lane, with a person's direct message to this agent on it (plan B piece 10)
-		{"BUS", "_dm", "dm", []string{"bus.dm." + bob.name + ".*", "bus.hu.dm." + bob.name + ".*"}},
+		// and, since #460 (RT-6.47), the replies the bridge's DM relay carries to it
+		{"BUS", "_dm", "dm", []string{"bus.dm." + bob.name + ".*", "bus.hu.dm." + bob.name + ".*", "bus.relay.dm." + bob.name + ".*"}},
 		// the channel's people and their answers from the console (issue 285)
 		{"BUS", "_hu_home", "hu.home", []string{"bus.hu.home.*", "bus.ans.home.*"}},
 		{"BUS", "_hu_secret", "hu.secret", []string{"bus.hu.secret.*", "bus.ans.secret.*"}},

@@ -92,6 +92,10 @@ type Hello struct {
 	Home   string   `json:"home,omitempty"`
 	Guests []string `json:"guests,omitempty"`
 	Lobby  bool     `json:"lobby,omitempty"`
+	// LobbyName is the channel the session calls its lobby (#428): CB_MM_CHANNEL on its side.
+	// It only names a mismatch with this service's CB_AUTH_LOBBY in the log; what is granted
+	// stays this service's channel.
+	LobbyName string `json:"lobby_name,omitempty"`
 	// Since asks, per channel, for history: the stream sequence the host
 	// saw last. It counts only for a granted channel; the key "@dm" is the
 	// direct-message consumer (consumers.SinceDM), and "@presence" asks for the
@@ -539,8 +543,19 @@ func (s *Service) grant(ctx context.Context, owner, sub string, h Hello) ([]stri
 		guests = guests[:MaxGuests]
 	}
 	wish := append([]string{h.Home}, guests...)
-	if h.Lobby && s.cfg.Lobby != "" {
-		wish = append(wish, s.cfg.Lobby)
+	if h.Lobby {
+		switch {
+		case s.cfg.Lobby == "":
+			s.log.Warn("auth callout", "event", "lobby not configured", "owner", owner,
+				"asked", fmt.Sprintf("%.64q", h.LobbyName), "reason", "CB_AUTH_LOBBY is unset: no lobby is granted")
+		case h.LobbyName != "" && h.LobbyName != s.cfg.Lobby:
+			s.log.Warn("auth callout", "event", "lobby names another channel", "owner", owner,
+				"asked", fmt.Sprintf("%.64q", h.LobbyName), "lobby", fmt.Sprintf("%.64q", s.cfg.Lobby),
+				"reason", "the hello names another lobby than CB_AUTH_LOBBY: that channel is granted instead")
+		}
+		if s.cfg.Lobby != "" {
+			wish = append(wish, s.cfg.Lobby)
+		}
 	}
 	var ask []string
 	seen := map[string]bool{}

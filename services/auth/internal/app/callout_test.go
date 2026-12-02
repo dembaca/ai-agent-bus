@@ -1,7 +1,9 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -319,5 +321,35 @@ func TestOldNamesRefuseTheCallout(t *testing.T) {
 	// Even without a NATS URL a disagreement refuses.
 	if _, _, err := LoadSettings(envname.New(envname.Map(map[string]string{"CB_AUTH_LOBBY": "a", "AUTH_LOBBY": "b"}), nil)); !errors.Is(err, ErrConfig) {
 		t.Fatalf("without a NATS URL: %v", err)
+	}
+}
+
+// #428 way 2: with CB_AUTH_LOBBY unset the start warns once, naming the setting and what it
+// costs; set, it says nothing.
+func TestAnUnsetLobbyWarnsOnceAtTheStart(t *testing.T) {
+	var buf bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&buf, nil))
+	WarnLobbyUnset(Settings{}, log)
+	line := strings.TrimSpace(buf.String())
+	if line == "" {
+		t.Fatal("no warning with CB_AUTH_LOBBY unset")
+	}
+	var rec map[string]any
+	if err := json.Unmarshal([]byte(line), &rec); err != nil {
+		t.Fatalf("not JSON: %q (%v)", line, err)
+	}
+	msg, _ := rec["msg"].(string)
+	if rec["level"] != "WARN" || !strings.Contains(msg, "CB_AUTH_LOBBY") ||
+		!strings.Contains(msg, "falls back to a Mattermost bot") {
+		t.Errorf("warning = %v", rec)
+	}
+	if rec["setting"] != "CB_AUTH_LOBBY" {
+		t.Errorf("setting = %v", rec["setting"])
+	}
+
+	buf.Reset()
+	WarnLobbyUnset(Settings{Callout: callout.Config{Lobby: "agents"}}, log)
+	if buf.Len() != 0 {
+		t.Errorf("a set lobby warned: %s", buf.String())
 	}
 }
