@@ -9,8 +9,8 @@
 // body under the scaffold's 1 MiB bound for the kind "file"), and the bridge
 // answers every part with {"ok":true,"part":<i>}, the last with
 // {"file_id","name","size"} once it uploaded the whole with the agent's own
-// bot (agentbots.Client refuses a bot not in the channel and never joins
-// it there, RT-6.44).
+// bot (agentbots.Client joins a bot that is not in the channel yet, once per
+// channel and never again after a person removed it, RT-6.44, #434).
 //
 // A download (the get op) is one request; the bridge answers in parts, the
 // runner numbering them 1..n and marking the last: part 1 is the file's
@@ -71,7 +71,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/agentbots"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/inbound"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/requests"
@@ -151,8 +150,8 @@ var sumRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // BotClient is the agents' own bots: a Mattermost client for the agent's own
 // token. It is agentbots.Bots (its Client method), and it must never be the
-// bridge bot. Client refuses a bot that is not a member of the channel; a
-// transfer never joins it there (agentbots.NotInChannel).
+// bridge bot. Client joins a bot that is not in the channel yet, once per
+// agent and channel, and refuses after a person removed it (#434).
 type BotClient interface {
 	Client(ctx context.Context, name, channel string) (*mm.Client, error)
 }
@@ -349,12 +348,6 @@ func (h *Handler) firstPart(brief, ctx context.Context, agent string, p payload)
 	}
 	bot, err := h.Bots.Client(brief, agent, p.Channel)
 	if err != nil {
-		// The bot's absence from the channel is the upload's own answer, in
-		// its own words; any other failure says whose bot it was.
-		var notIn *agentbots.NotInChannel
-		if errors.As(err, &notIn) {
-			return nil, err
-		}
 		return nil, fmt.Errorf("the agent's bot: %w", err)
 	}
 	cid, err := bot.ChannelIDByName(brief, h.Team, p.Channel)
@@ -530,10 +523,6 @@ func (h *Handler) get(ctx context.Context, agent string, p payload) ([]requests.
 	defer cancel()
 	bot, err := h.Bots.Client(ctx, agent, p.Channel)
 	if err != nil {
-		var notIn *agentbots.NotInChannel
-		if errors.As(err, &notIn) {
-			return nil, err
-		}
 		return nil, fmt.Errorf("the agent's bot: %w", err)
 	}
 	cid, err := bot.ChannelIDByName(ctx, h.Team, p.Channel)

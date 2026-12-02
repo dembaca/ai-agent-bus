@@ -3,6 +3,7 @@ package history
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -523,6 +524,10 @@ func TestTheReadsBoundsAreRefused(t *testing.T) {
 		!strings.Contains(err.Error(), "older than 336h") {
 		t.Fatalf("an old since: %v", err)
 	}
+	// #434: the join is the last gate, so an out-of-window read joins nothing
+	if len(r.bots.called) != 0 {
+		t.Fatalf("an out-of-window read asked for a bot: %v", r.bots.called)
+	}
 	if _, err := r.ask(t, fmt.Sprintf(`{"channel":%q}`, channel)); err == nil ||
 		!strings.Contains(err.Error(), "needs since or a thread") {
 		t.Fatalf("no since: %v", err)
@@ -692,6 +697,10 @@ func TestNoBotRefusesTheRead(t *testing.T) {
 	if _, err := r3.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, r3.now.UnixMilli())); err == nil ||
 		!strings.Contains(err.Error(), "not read yet") {
 		t.Fatalf("unread records: %v", err)
+	}
+	// #434: the join comes after CaughtUp, so a read before the records asks it nothing
+	if len(r3.bots.called) != 0 {
+		t.Fatalf("a read before the records asked for a bot: %v", r3.bots.called)
 	}
 }
 
@@ -987,14 +996,29 @@ func (b *blockingBots) Client(context.Context, string, string) (*mm.Client, erro
 	return b.client, nil
 }
 
-// A read never joins the agent's bot to the channel: a bot that is not a
-// member is refused in the piece's own words, not wrapped.
-func TestTheBotsAbsenceFromTheChannelIsTheReadsAnswer(t *testing.T) {
+// A bot that cannot be had, or joined, is the read's error in the bridge's own
+// words, and no Mattermost read follows it (#434: the join lives in agentbots).
+func TestAFailedBotIsTheReadsError(t *testing.T) {
 	r := newRig(t, 5)
 	r.bots.err = &agentbots.NotInChannel{Channel: channel}
 	got := r.askAnswer(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, r.now.UnixMilli()))
-	if got.Error != "the agent's bot is not in home" || got.Code != NotThisChannel {
+	if !strings.Contains(got.Error, "not in home") || got.Code != NotThisChannel {
 		t.Fatalf("a bot outside the channel: %+v", got)
+	}
+	if calls := r.mm.seen(); len(calls) != 0 {
+		t.Fatalf("Mattermost was read: %v", calls)
+	}
+}
+
+// A join the bridge could not make refuses the read and reads nothing on
+// Mattermost either (#434): the read's gates said the channel is the agent's,
+// so a failed join is the bridge's error, not a reason to fall back.
+func TestAReadWhoseJoinFailsReadsNoMattermost(t *testing.T) {
+	r := newRig(t, 5)
+	r.bots.err = errors.New("join home for a read: denied")
+	_, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, r.now.UnixMilli()))
+	if err == nil || err.Error() != "the agent's bot: join home for a read: denied" {
+		t.Fatalf("a bot that could not be joined: %v", err)
 	}
 	if calls := r.mm.seen(); len(calls) != 0 {
 		t.Fatalf("Mattermost was read: %v", calls)

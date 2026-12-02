@@ -150,6 +150,44 @@ func (s *KV) Seq(ctx context.Context, home, post string) (uint64, bool, error) {
 	return s.uint(ctx, "m."+home+"."+post)
 }
 
+// Joined says whether a bot of name was joined to channel before, across
+// restarts (#434): the bridge joins a bot once per channel, and a later read
+// that finds it gone refuses instead of joining it again, so a person's
+// removal stands. A key that is not one channel's token reads as not joined.
+func (s *KV) Joined(ctx context.Context, name, channel string) (bool, error) {
+	if !validKey(name) || !validKey(channel) {
+		return false, nil
+	}
+	e, err := s.kv.Get(ctx, "j."+name+"."+channel)
+	if errors.Is(err, jetstream.ErrKeyNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return len(e.Value()) > 0, nil
+}
+
+// MarkJoined records that the bot of name was joined to channel. It is written
+// after the join, so a failed join leaves no mark and the next read may try.
+func (s *KV) MarkJoined(ctx context.Context, name, channel string) error {
+	if !validKey(name) || !validKey(channel) {
+		return fmt.Errorf("store: %q or %q is no channel token", name, channel)
+	}
+	_, err := s.kv.Put(ctx, "j."+name+"."+channel, []byte("1"))
+	return err
+}
+
+// UnmarkJoined drops one join mark, for a join that failed after its mark was
+// written (#434); the product of a bot that went keeps its marks, so a
+// person's removal stands until a person adds the bot again.
+func (s *KV) UnmarkJoined(ctx context.Context, name, channel string) error {
+	if !validKey(name) || !validKey(channel) {
+		return nil
+	}
+	return s.kv.Delete(ctx, "j."+name+"."+channel)
+}
+
 // Watermark is the newest `create_at` (ms) of a person's post or reaction this
 // home carried onto NATS (RT-6.42 step 1); false before the first.
 func (s *KV) Watermark(ctx context.Context, home string) (int64, bool, error) {
