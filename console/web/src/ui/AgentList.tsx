@@ -16,6 +16,10 @@ export const BY_LABEL: Record<GroupBy, string> = {
   home: "Home", repo: "Repo", owner: "Owner", status: "Status", none: "None",
 }
 const BY_NOUN: Partial<Record<GroupBy, string>> = { home: "homes", repo: "repos", owner: "owners" }
+// The repo grouping is by the agent's own word (#473): two owners' agents saying `bus` share a
+// group, so a group is no proof of one repository; the list says so under itself.
+export const REPO_NOTE = "A repo group is the exact string an agent states: bus and acme/bus are "
+  + "two groups, and two agents that both say bus share one; a group proves no common repository."
 
 export const SCOPE_LABEL: Record<Scope, string> = {
   mine: "Mine", trusting: "Trusting me", everyone: "Everyone",
@@ -170,6 +174,13 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
             {searching ? "No agent matches this search."
               : prefs.scope === "everyone" ? "No agent on the bus yet."
               : `No agent in "${SCOPE_LABEL[prefs.scope]}": pick Everyone to see the whole flock.`}
+          </p>
+        )}
+        {prefs.by === "repo" && (
+          <p className="agents__note" title={REPO_NOTE}>
+            A repo group is the exact string an agent states: <span className="mono">bus</span> and{" "}
+            <span className="mono">acme/bus</span> are two groups, and two agents that both say{" "}
+            <span className="mono">bus</span> share one — a group proves no common repository.
           </p>
         )}
       </section>
