@@ -2,7 +2,7 @@
 needs from the bridge but that is no channel message.
 
 An agent publishes on ``<req>.<kind>.<agent>``, ``<kind>`` one of ``history``, ``file``,
-``header``, ``permission`` and ``dm``; the agent's name is the last token, as on every bus subject, and the
+``header``, ``permission``, ``goal`` (RT-6.46) and ``dm`` (RT-6.47); the agent's name is the last token, as on every bus subject, and the
 credential lets it publish there only under its own name (``callout/perms.go``). The
 bridge answers on ``deliver.<agent>.req.<request id>``, which only the agent's own
 subscription right covers. No stream carries either subject, so nothing is kept: a
@@ -31,8 +31,9 @@ from .natsbus import MAX_BODY, NatsBus, NatsBusError
 
 REQUEST_SEC = 5.0  # how long a request waits for the bridge's answer, in all
 HISTORY_SEC = 35.0  # a history read may take the bridge up to 30 s: give it headroom
-KINDS = ("history", "file", "header", "permission", "dm")  # permission: plan B piece 10, RT-6.13;
-# dm: a DM through the bridge for a session with no Mattermost path of its own (RT-6.47)
+KINDS = ("history", "file", "header", "permission", "goal", "dm")  # permission: plan B piece 10, RT-6.13;
+# goal: a home's goal record (RT-6.46); dm: a DM through the bridge for a session with no
+# Mattermost path of its own (RT-6.47)
 MAX_PARTS = 64  # an answer's parts: a file's chunks or a history read's pages
 MAX_TOTAL = 4 * 1024 * 1024  # the bytes an answer's parts may add up to
 FILE_BODY = 1 << 20  # the kind "file" alone: a part carries bytes, and the bridge's own

@@ -12,7 +12,7 @@
 // itself run in development only: the production bundle carries neither.
 import {
   AGENT_STATES, HARNESS_LABEL, isNatsPostId, type AgentCard, type AgentStatsRow, type Post, type Report,
-  type GraphData, type GroupsAnswer, type ReportSegment, type ReportStack, type TheftNotice, type ThreadPage,
+  type GraphData, type GroupsAnswer, type GoalsAnswer, STEP_STATES, type ReportSegment, type ReportStack, type TheftNotice, type ThreadPage,
 } from "./types"
 import type { WireAsk, WireMe } from "./http"
 import fixture from "../../../fixtures/console-api.json"
@@ -39,6 +39,7 @@ let shapes: {
   groups: GroupsAnswer
   notice: NoticeShape
   graph: GraphData
+  goals: GoalsAnswer
 } | null = null
 
 // a theft notice (RT-6.34) as the JSON import widens it: the literal words guarded at load
@@ -74,6 +75,15 @@ if (!import.meta.env.PROD) {
   if (!graph.nodes.every((n) => ["person", "channel", "agent"].includes(n.kind))
       || !graph.edges.every((e) => ["trusts", "coordinates", "guest"].includes(e.kind))) {
     throw new Error("wire fixture: an unknown graph node or edge kind")
+  }
+  // #326: the words of the goal and step states are widened by the JSON: a cast, the check follows
+  const goals = fixture.goals as GoalsAnswer
+  const goalList = [...goals.groups.flatMap((g) => g.goals), ...goals.finished]
+  if (goalList.length === 0
+      || !goalList.every((g) => ["proposed", "active", "done", "dropped"].includes(g.state)
+        && g.steps.every((s) => (STEP_STATES as readonly string[]).includes(s.state)))
+      || !goalList.every((g) => g.estimate === null || (g.estimate.by !== "" && g.estimate.at > 0))) {
+    throw new Error("wire fixture: a goal or step state is unknown, or an estimate names no author")
   }
   if (ask.kind !== "approval" && ask.kind !== "question") {
     throw new Error(`wire fixture: unknown ask kind ${ask.kind}`)
@@ -161,7 +171,7 @@ if (!import.meta.env.PROD) {
       }
     }
   }
-  shapes = { card, page, events, ask, askForMe, askOverNats, report, activity, activity24h, activityNoHours, asksBefore, agentStats, groups, notice, graph }
+  shapes = { card, page, events, ask, askForMe, askOverNats, report, activity, activity24h, activityNoHours, asksBefore, agentStats, groups, notice, graph, goals }
 }
 
 export const wire_shapes = shapes

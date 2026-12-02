@@ -60,6 +60,21 @@ for _name in ("CORRAL_SANDBOX", "MM_BUS_MCP_ENDPOINT", "MM_BUS_ENDPOINT", "MM_BU
     os.environ.pop(_name, None)
 
 
+# The harness session ids the server's session tie reads (session_file.session_tie,
+# #477): a test run inside a Claude Code, OpenCode or pi session inherits the real
+# one, and the server it starts then serves that session and refuses the test's
+# header-less calls (#491). None of them may reach a test; a test that needs one
+# sets it itself.
+_HARNESS_SESSION_ENV = ("CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID", "PI_SESSION_ID")
+
+
+@pytest.fixture(autouse=True)
+def _no_harness_session(monkeypatch):
+    """No test inherits the session id of the harness it runs in (#491)."""
+    for name in _HARNESS_SESSION_ENV:
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture(autouse=True)
 def _isolate_bus_env(monkeypatch, tmp_path, request):
     """Start every test from a clean bus environment and a private state dir."""

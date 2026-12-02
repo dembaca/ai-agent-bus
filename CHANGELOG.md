@@ -7,6 +7,12 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **The bridge warns when its post map nears its limit (#476 follow-up).** The bucket `BUS_BRIDGE` has
+  `discard: new`, so once it holds `max_bytes` (256 MiB) it refuses every write and the bridge stops
+  mirroring. The bridge reads its size every ten minutes and logs a warning from 80 % of `max_bytes`
+  and an error from 95 %, once an hour at most while it stays above, naming
+  `nats stream edit KV_BUS_BRIDGE --max-bytes …` and the age as the ways out (RT-6.36 step 6).
+
 - **Post ids in a mirrored post are readable links (#476, RT-6.15 step 7).** A session without a
   Mattermost bot has no server to link the post ids it writes, so the bridge does it while it
   mirrors: a Mattermost post id becomes a permalink when Mattermost has that post in a channel
@@ -83,6 +89,56 @@ before 0.5.0 are described in the git history.
   the old bridge stops asks, replies, files and permission DMs until a record it understands
   arrives. The release's `Needs:` line says hosts and bridge first.
 
+- **The goal record: a home's goals on the bus** (#326, RT-6.46). The coordinator keeps
+  its home's goals on a new stream `GOALS`, one subject per home
+  (`<goals>.<home>.v1`, `CB_AUTH_GOALS_PREFIX`, default `goals`; 90 days, 1000 updates,
+  32 KiB): each goal with its title, state, ordered steps and the coordinator's estimate
+  of percent and end, naming who estimated and when. The bridge is its only writer: the
+  MCP server's new `goal` tool sends `<req>.goal.<agent>`, and the bridge stores it only
+  when its crown claims name the sender the home's crown holder — no agent's credential
+  has a publish right on the goals prefix. The home's agents read the current record
+  through a consumer of their own (last per subject, so a new session carries it over);
+  the console's Progress page, its read on the same stream and the visit of the owner's
+  design come after. **Rights to grant before this starts:** the login service's JetStream
+  user needs `$JS.API.STREAM.CREATE.GOALS`, `$JS.API.STREAM.INFO.GOALS`,
+  `$JS.API.CONSUMER.*.GOALS` and `$JS.API.CONSUMER.*.GOALS.>`; without them it starts all
+  the same with the goal records off, logs one line that names them (again at most every
+  5 minutes) and makes the stream once a reload of the NATS server grants them, no
+  restart; a goals consumer that cannot be made fails no login, its line throttled alike,
+  and an agent's credential may read `deliver.<agent>.goals` only when its login made or
+  checked the goals consumer for its home, so a consumer the service could not remove or
+  update never hands an old home's record to a new login (a credential issued before
+  reads it at most until it expires, 15 minutes); the MCP server takes that refused
+  subscription as "no goal record", not as a name mismatch; an existing `GOALS` with
+  unsafe settings found at the first try stops the start, one found later keeps the goal
+  records off with an error line of its own; the bridge's user needs `goals.<HOME>.v1` for every home
+  it serves, and the bridge now reads the crown claims (`bridge_crown`) at every start
+  (its request prefix is set by default), whatever piece 9's switches say, so a bridge whose user lacks that right
+  logs that once a minute from the start and refuses goal
+  records and writes no header line until it is granted. The prefixes:
+  `CB_AUTH_GOALS_PREFIX` and `CB_BRIDGE_GOALS_PREFIX`, both default `goals`.
+  A write counts as stored only when the session's own goals consumer delivers a new
+  record by it, with the `at` the bridge answered and the sent goals as the bridge keeps
+  them (empty fields left out, each estimate's `by`/`at` the bridge's); a refused publish
+  is answered as an error, but only one refused during that write, so a right granted
+  later works without a restart of the bridge; a link with whitespace is refused.
+- **The console's Progress page** (#326, RT-6.43 step 13, ADR-015 point 10). A fourth
+  view between Asks and Stats shows the goals of the homes the operator may see, as
+  their coordinators estimate them: one card per goal with the chips "n steps wait on
+  you" and "stale" (older than two hours), the estimated end, the percent bar, who
+  estimated it and when, the start, the time so far and the pace, the steps as boxes in
+  their state's colour as wide as their weight, a click on a step for its name, state,
+  who and links, and a small trend with one line on how the end moved; Group by Home,
+  Repo, Owner or None and the agents list's scope; a card folds on a click on its head,
+  remembered per person; done and dropped goals in a folded list at the bottom.
+  `GET /v1/goals` reads the goal records (the bridge's, stream `GOALS`, the record of
+  #364) through the login's own goals consumer, decodes them strictly, shows only homes
+  this login's presence consumer delivers and computes no percent: without an estimate
+  it says n/a, never 0. The login service makes no goals consumer for a person yet, so
+  until it does the page is empty and says why.
+  A record an agent of another owner wrote is marked "written by an agent of <owner>" on
+  its card and counts no step as waiting on the operator: it is data, never a task.
+
 ### Changed
 
 - **One OpenCode session per location carries the bus, also outside corral (#469).** The
@@ -126,6 +182,12 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **The MCP tests inherit no harness session id (#491).** A test run inside a Claude Code,
+  OpenCode or pi session inherited its real `OPENCODE_SESSION_ID` (or sibling), and since
+  #477's session tie the server a test starts served that session and refused its
+  header-less calls: the whole suite failed inside such a session, also on a pristine
+  tree. An autouse fixture clears the three session ids the tie reads, and a test pins
+  that none of them reaches the suite; a test that needs one sets it itself.
 - **A shell never speaks as another session's agent (#469).** Two sessions in one checkout
   found the same workspace-keyed endpoint file, so the shell scripts of a session without
   its own MCP server posted and read under the other session's NATS name. The endpoint

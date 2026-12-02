@@ -27,6 +27,29 @@ func TestAConfiguredPresencePrefixIsWhatTheCredentialGets(t *testing.T) {
 	}
 }
 
+// RT-6.46: an agent has no publish right on the goals prefix — the bridge is the
+// record's only writer — and reads its home's record through its own deliver
+// subject, which its existing subscribe right covers.
+func TestNoAgentMayPublishAGoalRecord(t *testing.T) {
+	p := Subjects{Prefix: "bus", Presence: "presence", Stats: "st", Req: "rq", Goals: "goals"}.
+		permissions("agent-x", "alice", "home", []string{"home", "guest"})
+	for _, got := range p.Pub.Allow {
+		if strings.HasPrefix(got, "goals.") {
+			t.Errorf("a goals publish right: %s", got)
+		}
+	}
+	for _, s := range []string{"goals.home.v1", "goals.guest.v1", "goals.home.agent-x"} {
+		if p.Pub.Allow.Contains(s) {
+			t.Errorf("publish %s", s)
+		}
+	}
+	// The record reaches the agent through its consumer, under its own name: the
+	// one subscribe right, `deliver.<agent>.>`, covers `deliver.<agent>.goals`.
+	if len(p.Sub.Allow) != 1 || !p.Sub.Allow.Contains("deliver.agent-x.>") {
+		t.Errorf("sub %v", p.Sub.Allow)
+	}
+}
+
 func TestSubjectPrefixesAreChecked(t *testing.T) {
 	ok := Config{Account: "BUS"}.WithDefaults()
 	if ok.Subjects.Presence != DefaultPresence {

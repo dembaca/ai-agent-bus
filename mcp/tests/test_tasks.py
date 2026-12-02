@@ -449,7 +449,11 @@ def test_static_budget():
     # + 150: a human's reply in another agent's thread is that agent's (RT-6.6 step 5, #207)
     # + 50: also in a human's thread naming a peer once it answered there (RT-6.6 step 5, #216)
     # + 420: hand over at about 75 % context; over NATS to the agent the HANDOVER names (RT-6.6 step 4, #454)
-    assert len((skill / "coordinator.md").read_text()) <= 8_660  # + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + `/agent-mandate` (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
+    # + 1,050: the goal record and its update rule (RT-6.46)
+    # + 110: a foreign writer's record is left, not republished (RT-6.46 step 7)
+    assert len((skill / "coordinator.md").read_text()) <= 9_760  # + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + `/agent-mandate` (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
+    coord = (skill / "coordinator.md").read_text()
+    assert "`written_by_foreign`" in coord and "ask your human" in coord  # RT-6.46 step 7: the crown-change rule
     # cleandoc: Python 3.13 strips a docstring's indentation, older ones don't.
     # + RT-6.14 step 9: scope="all", the overview across homes (#141)
     assert len(inspect.cleandoc(server.coordinator.__doc__)) <= 425 + 90 + 80
@@ -515,7 +519,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #469: SKILL.md says OpenCode and pi shell scripts exit 3 (no binary attachment there,
 # #474) and one OpenCode session per location; the plugin's NO_BUS and HOST_REFUSED name a
 # checkout or worktree, not only corral (RT-6.17 step 2, RT-6.20 step 1).
-_MODEL_TEXT_SHA256 = "a9ca8b5230e54e1fd77a99bebce5c0a21ef5fc615f3be607ae1160d8c820b62b"
+# #326 (RT-6.46): the new goal tool (its name, docstring and arguments) and coordinator.md's rule.
+# #364, decision 6: the goal tool says written_by_foreign and the waiting step's bare login; coordinator.md leaves a foreign writer's record.
+_MODEL_TEXT_SHA256 = "5de824d07a99a6687383fdd7bab2850a8b9880429507d26a126d3d6ec2e6e799"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

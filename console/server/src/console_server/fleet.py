@@ -591,6 +591,18 @@ class Fleet:
                  "at": r.iat * 1000, "exp": r.exp * 1000, "state": "unconfirmed"}
                 for key, r in sorted(own.items(), key=lambda kv: -kv[1].iat)]
 
+    def owner_of(self, agent: str) -> tuple[str, str]:
+        """(the owner's anchor token, the owner's name): as the fresh attestation names
+        them, else the presence subject's owner token with its name read back (RT-6.37
+        step 1); NO_OWNER when neither names one."""
+        record = self._fresh_attestation(agent)
+        if record:
+            # an attestation's anchor is in name form ("." kept), the login's own
+            # record's in subject form ("." as "~"): the token is what both share
+            return owner_token(record.owner_anchor), record.owner_name
+        name = self._owners.get(agent, "")
+        return owner_token(name), name
+
     def graph(self, anchor: str | None = None,
               allowed: Collection[str] | None = None) -> dict[str, Any]:
         """`/v1/graph` (#353, RT-6.43 step 12): the agents of the list's scope as a graph. Nodes: the agents
@@ -624,14 +636,7 @@ class Fleet:
         # owner token, its name read back (RT-6.37 step 1).
         people: dict[str, str] = {}
         for agent in shown:
-            record = self._fresh_attestation(agent)
-            if record:
-                # an attestation's anchor is in name form ("." kept), the login's own
-                # record's in subject form ("." as "~"): the token is what both share
-                token, name = owner_token(record.owner_anchor), record.owner_name
-            else:
-                name = self._owners.get(agent, "")
-                token = owner_token(name)
+            token, name = self.owner_of(agent)
             if token != natsbus.NO_OWNER:
                 people.setdefault(token, name)
                 edge("trusts", f"agent:{agent}", person_id(token))

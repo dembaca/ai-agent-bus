@@ -140,6 +140,37 @@ async def test_graph_of_an_empty_fleet_and_refuse_an_unknown_scope(console: Cons
     assert status == 400
 
 
+async def test_goals_answer_empty_with_a_reason_and_refuse_an_unknown_grouping(console: Console) -> None:
+    """#326, RT-6.43 step 13: without a goals consumer for the login no record arrives; the
+    answer is empty and says why, never a goal at 0; an unknown grouping or scope is a 400."""
+    status, _headers, body = await get(console, "/v1/goals?by=home&scope=everyone")
+    doc = json.loads(body)
+    assert status == 200 and doc["groups"] == [] and doc["finished"] == []
+    assert doc["reading"]["reason"]
+    for bad in ("/v1/goals?by=status", "/v1/goals?scope=all"):
+        status, _headers, _body = await get(console, bad)
+        assert status == 400, bad
+
+
+async def test_goals_answer_the_records_of_the_homes_in_view(console: Console) -> None:
+    """#326, RT-6.43 step 13: the route answers what the session's book holds for a home in
+    view, grouped as asked; the reader of the stand-in is off, which the reason says."""
+    from mattermost_ai_agent_bus.natsbus import encode_claim
+    from test_asks_stats import A, ack, fleet_with
+    view = console.standin
+    view.fleet = fleet_with()
+    view.fleet.on_delivery(f"presence.member.dev.{A}", encode_claim(),
+                           ack("PRESENCE", "console", 50, 1764061800.0), "PRESENCE", "console")
+    body = json.dumps({"v": 1, "home": "dev", "by": A, "at": "2025-11-25T09:10:00Z",
+                       "goals": [{"id": "g", "title": "A goal", "state": "active",
+                                  "estimate": {"percent": 40}}]}).encode()
+    assert view.goal_book.on_delivery("goals.dev.v1", body, ack("GOALS", "c", 1, 1764061800.0), "c")
+    status, _headers, raw = await get(console, "/v1/goals?by=none&scope=everyone")
+    doc = json.loads(raw)
+    assert status == 200 and doc["groups"][0]["goals"][0]["estimate"]["percent"] == 40
+    assert doc["reading"]["records"] == 1 and "not reading" in doc["reading"]["reason"]
+
+
 async def test_threads_answer_an_empty_page(console: Console) -> None:
     status, _headers, body = await get(console, "/v1/threads/anything")
     assert status == 200
@@ -200,7 +231,7 @@ async def test_every_v1_route_answers_401_without_a_session() -> None:
     await c.start(discover=fake_discover)
     try:
         for path in ("/v1/me", "/v1/asks", "/v1/notices", "/v1/stats", "/v1/agent-stats", "/v1/groups",
-                     "/v1/graph", "/v1/threads/x"):
+                     "/v1/graph", "/v1/goals", "/v1/threads/x"):
             status, headers, _b = await get(c, path)
             assert status == 401, path
             assert headers.get("cache-control") == "no-store", path

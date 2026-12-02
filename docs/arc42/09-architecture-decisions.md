@@ -5674,6 +5674,7 @@ The console is the operators' view of the bus itself.
     | `GET /v1/asks` | open asks, `for_me` and `may_answer` marked | the ask rows of `coordinator("tasks")` |
     | `GET /v1/groups?by=…&scope=…` | the agents list's groups with their counts and the panel's numbers (#283) | point 6; the scopes as the per-agent rows below |
     | `GET /v1/graph?scope=…` | the people, channels and agents of the list's scope, for the graph strip (#353; removed by #283, back in part) | point 6's scopes; point 7 in part |
+    | `GET /v1/goals?by=…&scope=…` | the Progress page: the goals of the homes in view, as the coordinators estimate them, with their trend (#326, RT-6.43 step 13) | the goal record of the home; the scopes as `/v1/groups` |
     | `GET /v1/stats` | the reports, filtered | `stats_report` |
     | `GET /v1/threads/<post id>` | one thread from the server's memory, paged, when the detail opens | the bus's thread of that post |
     | `POST /v1/asks/<post id>/answer` | the operator's reaction or reply, published on NATS under that person's name; refused for a post that is no open ask | RT-6.11 step 3 |
@@ -6578,6 +6579,25 @@ server's new login gets each record's last message again; whether a prompt the
 relay did not send (no bridge for piece 10, the plan B switch not read) is
 shown with "answer in the terminal"; and the bounds of 8 prompts, 1,000
 characters and 4 MiB, to be measured at the build.
+
+*The Progress view and the goal record (the addition of 2026-11-28, #326;
+record built, page decided and not built).* The console's fourth view draws the goals
+of the homes an operator may see: percent, steps and the estimated end, as the
+coordinator estimates them, with a chip when a step waits for the operator and a
+stale mark after two hours. The record it reads lives on the bus, one subject per
+home, `<goals>.<home>.v1` (RT-6.46): written by the bridge alone, after the crown
+claims name the sender the home's holder, and read by the home's agents through a
+consumer of their own and, with the page, by each operator's login through one more
+person consumer over the 90 days of history — the trend comes from the messages,
+not from a picture. The visibility is the rule of #283's open decision: the homes
+the operator is a member of, plus the public homes, built once for both. Read only:
+the console writes no goal until its writing stage (open point 5), and a person
+starts one by writing "new goal: …" in the home. Percent and end are the
+coordinator's estimate and always name it, never a measurement of the console. What
+this gives up: the record is the coordinator's word (RISK-22); the bridge's check is
+the claims' and does not yet apply the owner and standing rule the sessions use
+(RT-6.44 step 9's decided limit), so a foreign owner's first claim can write a
+home's record as it can write its header line.
 
 **Addition, 2026-11-28: the theft notice in the console** (the owner's decision
 of 2026-11-28, ask `kmctukxmuiytxdbctbcbi1s8go`, on #244; built). The login

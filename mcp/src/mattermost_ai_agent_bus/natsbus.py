@@ -98,6 +98,7 @@ RENEW_SEC = 14 * 60.0  # the login service's credential lives 15 minutes: renew 
 SEND_WAIT_SEC = 10.0  # a send waits this long for a planned reconnect
 BUS_STREAM = "BUS"
 PRESENCE_STREAM = "PRESENCE"
+GOALS_STREAM = "GOALS"  # consumers.GoalsStream: the homes' goal records (RT-6.46)
 DELIVER = "deliver"  # consumers.DeliverPrefix / callout.DeliverPrefix
 
 CHANNEL_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")  # Go checkToken
@@ -157,6 +158,17 @@ def owner_of_token(token: str) -> str:
     return owner if token != NO_OWNER and "." not in token and OWNER_RE.fullmatch(owner) else ""
 
 _PUBLISH_DENIED_RE = re.compile(r'permissions violation for publish to "([^"]*)"', re.IGNORECASE)
+_SUBSCRIBE_DENIED_RE = re.compile(r'permissions violation for subscription to "([^"]*)"', re.IGNORECASE)
+
+
+def goals_refused(text: str, name: str) -> bool:
+    """Whether a server error is the refused subscription on `deliver.<name>.goals`
+    alone: the login service denies it when that login did not make or check the
+    agent's goals consumer for its home (RT-6.46 step 4). The session then reads no
+    goal record; any other refused deliver subject still means a name mismatch."""
+    m = _SUBSCRIBE_DENIED_RE.search(text)
+    return m is not None and m.group(1) == f"{DELIVER}.{name}.goals"
+
 _KINDS = ("post", "reaction", "unreaction")
 # Plan B piece 8 (RT-6.33 step 5, #411): a post names at most this many Mattermost files, the
 # same bound as attach.POST_MAX; the bridge attaches them to its copy of the post.
@@ -1365,6 +1377,27 @@ def decode_bridge_signal_pieces(data: bytes, channel: str) -> tuple[float, str, 
     return float(_int(obj, "exp")), prefix, frozenset(pieces)
 
 
+def decode_goal(data: bytes) -> dict[str, Any]:
+    """A goal record (RT-6.46): {"v":1,"home","by","at","goals":[…]} as the bridge stored it.
+    Raises MessageError when it is none: a record a reader cannot trust is no record."""
+    try:
+        rec = json.loads(bytes(data))
+    except (ValueError, UnicodeDecodeError):
+        raise MessageError("a goal record is no JSON") from None
+    if not isinstance(rec, dict) or rec.get("v") != 1:
+        raise MessageError("a goal record is no v 1 object")
+    home, by, at, goals = rec.get("home"), rec.get("by"), rec.get("at"), rec.get("goals")
+    if not isinstance(home, str) or not CHANNEL_RE.fullmatch(home):
+        raise MessageError("a goal record names no home")
+    if not isinstance(by, str) or not isinstance(at, str) or not isinstance(goals, list):
+        raise MessageError("a goal record lacks by, at or the goals")
+    for g in goals:
+        if not isinstance(g, dict) or not isinstance(g.get("id"), str) or not isinstance(g.get("title"), str) \
+                or not isinstance(g.get("state"), str) or not isinstance(g.get("steps", []), list):
+            raise MessageError("a goal in a record is not a goal")
+    return rec
+
+
 def decode_planb(data: bytes, channel: str) -> frozenset[int]:
     """Strict: the login service's v1 record of the plan B pieces switched on for `channel`."""
     obj = _obj(data)
@@ -1938,6 +1971,9 @@ class NatsBus:
         self._bridge_pieces: dict[str, frozenset[int]] = {}  # channel -> plan B pieces its signal names
         # channel -> (stream sequence, server time, pieces) of the plan B switches (RT-6.39 step 5)
         self._planb: dict[str, tuple[int, float, frozenset[int]]] = {}
+        # home -> (stream sequence, server time, record) of the goal records (RT-6.46), as the
+        # goals consumer delivers them: last per subject, so a new session reads the current one
+        self._goal: dict[str, tuple[int, float, dict[str, Any]]] = {}
         # the map before the presence consumer was made anew: read while the replay runs (#244)
         self._planb_prev: dict[str, tuple[int, float, frozenset[int]]] = {}
         # RT-6.39 step 6: the channel record of this credential (stream sequence, server time,
@@ -2110,6 +2146,13 @@ class NatsBus:
 
         async def error(exc: Exception) -> None:
             text = str(exc)
+            if goals_refused(text, self.name):
+                # RT-6.46 step 4: this login did not make or check the agent's goals
+                # consumer for its home, so the credential denies its subject. No goal
+                # record on this connection; not a name mismatch.
+                log.info("nats bus: no goal record on this connection (the login service "
+                         "denies deliver.<name>.goals until it has made the goals consumer)")
+                return
             if "permissions violation" in text.lower():
                 refused.append("permissions violation")
                 m = _PUBLISH_DENIED_RE.search(text)
@@ -2165,6 +2208,7 @@ class NatsBus:
                 await nc.subscribe(f"{DELIVER}.{name}.hu.{ch}", cb=self._person_handler(ch))
             await nc.subscribe(f"{DELIVER}.{name}.dm", cb=self._handler(DM_SINCE))
             await nc.subscribe(f"{DELIVER}.{name}.presence", cb=self._on_presence_msg)
+            await nc.subscribe(f"{DELIVER}.{name}.goals", cb=self._on_goal_msg)
             # The server answers a refused SUB with -ERR before the PONG of a flush: a
             # refusal of the own deliver subjects means the credential carries another name
             # than the computed one (the credential is the authority). Nothing has been
@@ -2756,6 +2800,26 @@ class NatsBus:
         if att is None or not anchor or att.owner_anchor != anchor:
             return None
         return att.home
+
+    async def _on_goal_msg(self, msg: Any) -> None:
+        ack = parse_ack(msg.reply, GOALS_STREAM, f"{self.name}_goals")
+        if ack is None:
+            log.warning("nats bus: dropped a goal record without this consumer's JetStream metadata")
+            return
+        try:
+            rec = decode_goal(msg.data)
+        except MessageError as exc:
+            log.warning("nats bus: a goal record dropped (seq %d): %s", ack.stream_seq, exc)
+            return
+        seq0, at0, _rec = self._goal.get(rec["home"], (0, 0.0, {}))
+        if (ack.time, ack.stream_seq) > (at0, seq0):
+            self._goal[rec["home"]] = (ack.stream_seq, ack.time, rec)
+
+    def goal_record(self, home: str) -> dict[str, Any] | None:
+        """The goal record of `home` as the bus last delivered it (RT-6.46), or None: none for a
+        home without a record, before the consumer's first delivery, or without a bus."""
+        rec = self._goal.get(home)
+        return rec[2] if rec is not None else None
 
     def presence_of(self, agent: str) -> str:
         """online or away while the agent's last presence is younger than

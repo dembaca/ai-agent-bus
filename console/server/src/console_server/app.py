@@ -478,14 +478,16 @@ class Console:
                        else await view.stats.reports_async(span) if path == "/v1/stats"
                        else view.agent_stats())
             return httpd.Response.json(payload, headers=API_HEADERS)
-        if path == "/v1/groups":
+        if path in ("/v1/groups", "/v1/goals"):
             if self._operator(headers) is None:
                 return _unauthorized()
-            # #283: the agents list's groups and "At a glance", counted here
+            # #283: the agents list's groups and "At a glance", counted here; #326, RT-6.43
+            # step 13: the goal records of the homes this login may see, as its own goals
+            # consumer delivers them: read-only, nothing computed here
             view = self._view(self._session_token(headers))
-            return httpd.Response.json(
-                view.groups(query.get("by", "home"), query.get("scope", "mine")),
-                headers=API_HEADERS)
+            read = {"/v1/groups": view.groups, "/v1/goals": view.goals}[path]
+            return httpd.Response.json(read(query.get("by", "home"), query.get("scope", "mine")),
+                                       headers=API_HEADERS)
         if path == "/v1/graph":
             if self._operator(headers) is None:
                 return _unauthorized()

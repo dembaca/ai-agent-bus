@@ -30,6 +30,7 @@ import (
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/config"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/dmrelay"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/files"
+	"github.com/dembaca/ai-agent-bus/services/bridge/internal/goal"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/history"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/inbound"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/links"
@@ -170,6 +171,14 @@ func run(log *slog.Logger) error {
 			fh.Bots = bots
 		}
 		handlers["file"] = fh.Piece
+		// The goal record (RT-6.46): the home's crown holder writes it, the
+		// claims - read from the start while this writer is wired, whatever piece
+		// 9's switches say (crownClaims) - decide whether
+		// the sender is that holder, and only this write reaches the GOALS
+		// stream.
+		gw := &goal.Writer{Homes: cfg.Homes, Claims: claims, Presence: snapshot,
+			Prefix: cfg.GoalsPrefix, Publisher: goal.NATS{NC: nc}}
+		handlers["goal"] = gw.Piece
 		fileCopies = true
 		// The DM relay (#460, RT-6.47): a session without a Mattermost bot DMs an
 		// agent that reads no NATS DM lane through its OWN bridge-made bot, never
@@ -243,6 +252,12 @@ func run(log *slog.Logger) error {
 		}
 	}()
 	postLinks := newPostLinker(cfg, client, kv, log)
+	// The post map refuses every write once it is full (discard: new): say so before it is.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		kv.WatchSize(ctx, log)
+	}()
 	for _, home := range cfg.Homes {
 		home := home
 		cid := channelOnce(cfg.MMTeam, home, client)
@@ -385,9 +400,11 @@ func run(log *slog.Logger) error {
 				"(CB_BRIDGE_COMMANDS_ALLOW_HTTP); the command tokens and the records go in clear text")
 		}
 	}
-	crowns := cmds != nil
+	// The goal record's writer (RT-6.46) needs the claims whatever piece 9's
+	// switches say: it is wired with the request prefix.
+	crowns, goals := cmds != nil, cfg.ReqPrefix != ""
 	(&crownClaims{claims: claims, deliver: cfg.Deliver + ".crown", log: log,
-		want: func() bool { return crowns || p9.on() }}).run(ctx, &wg, nc)
+		want: func() bool { return crowns || goals || p9.on() }}).run(ctx, &wg, nc)
 	// The release record (RT-6.30, #151 step 4): the registrar's route is always
 	// answered, with the registrar's exact 404 while no release is set — a host
 	// treats it as normal, and an absent route would count as a failed read. The
