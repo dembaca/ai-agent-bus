@@ -31,6 +31,16 @@ Needs: bridge user publish right on the goals subject.
 
 ### Added
 
+- **Binary attachments from a path in OpenCode and pi (#474, RT-6.33, ADR-012 amendment drafted).**
+  The `attach` tool takes exactly one of `text` (as before, at most 100 KB) or `path`: the server
+  reads the regular file itself, at most 10 MiB, inside its own sandbox — since the plan B cutover
+  it is a child of the harness there (under corral) or the same process user (without it), so a
+  path the agent names never reads more than the agent. The deny list holds what the old rule
+  protected by distance: the state directory, the login store and the key store's overflow —
+  the server's own session files, endpoint keys and login credentials never leave through a
+  post; symlinks are resolved before the comparison, so a link that names a denied file stays
+  denied. The ADR-012 amendment (the server never opens an agent-named path **outside its own
+  sandbox**) goes to the owner before this merges.
 - **The login service makes a person's goals consumer: the Progress page has goals to show (#326, RT-6.43
   step 3, RT-6.46 step 4).** A console login now gets `<name>_<login>_goals` on `GOALS`, from 90 days
   back (for the trend and the pace), filtered to the person's memberships and the public channels and nothing

@@ -1,7 +1,8 @@
-"""RT-6.33: an agent attaches a file (ADR-012). The bytes come from inside the
-sandbox (the hook API's POST /v1/files, or the attach tool's text), never
-from a path the server opens; the server checks the type by its bytes, the
-name, the channel, and lets a post carry only its own fresh uploads."""
+"""RT-6.33: an agent attaches a file (ADR-012). The bytes come from inside
+the sandbox — the hook API's POST /v1/files, the attach tool's text, or,
+since #474, a path the server reads with its own sandbox rights, never its
+own state; the server checks the type by its bytes, the name, the channel,
+and lets a post carry only its own fresh uploads."""
 
 import asyncio
 import json
@@ -383,3 +384,73 @@ async def test_a_bot_less_session_refuses_attach_to_a_dm(monkeypatch):
     finally:
         nobot.reset()
     assert out["refused"] == f"to: {hookapi.NEEDS_BOT}"
+
+
+# --- the path (RT-6.33, #474: the server reads a path inside its own sandbox) -------------
+
+def test_read_file_takes_a_regular_file_and_refuses_the_rest(tmp_path, monkeypatch):
+    """#474: a path names a regular file within FILE_MAX; no directory, no
+    missing file, nothing oversized, and text or path is the agent's choice."""
+    png = tmp_path / "chart.png"
+    png.write_bytes(PNG)
+    name, data = attach.read_file(str(png))
+    assert name == "chart.png" and data == PNG
+    # a symlink to the file is the file it names
+    link = tmp_path / "link.png"
+    link.symlink_to(png)
+    assert attach.read_file(str(link))[1] == PNG
+    for bad in (tmp_path, tmp_path / "missing.png", "/dev/null"):
+        with pytest.raises(attach.NotAllowed):
+            attach.read_file(str(bad))
+    big = tmp_path / "big.png"
+    big.write_bytes(PNG + b"\x00" * attach.FILE_MAX)
+    with pytest.raises(attach.NotAllowed, match="over"):
+        attach.read_file(str(big))
+
+
+def test_read_file_refuses_the_bus_own_state_and_a_link_into_it(tmp_path, monkeypatch):
+    """#474, the deny list: the state directory, the login store and the key
+    store's overflow are never attached — symlinks resolved first, so a link
+    that names a denied file stays denied, whatever the environment names."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    state = tmp_path / "state" / "mm-agent-bus"
+    (state / "login").mkdir(parents=True)
+    secret = state / "login" / "refresh_token"
+    secret.write_text("token")
+    session = state / "endpoint-x.env"
+    session.write_text("key")
+    for denied in (secret, session):
+        with pytest.raises(attach.NotAllowed, match="bus's own state"):
+            attach.read_file(str(denied))
+    # a symlink in the workspace that names a denied file stays denied
+    link = tmp_path / "innocent.png"
+    link.symlink_to(secret)
+    with pytest.raises(attach.NotAllowed, match="bus's own state"):
+        attach.read_file(str(link))
+    # a file beside them is fine
+    beside = tmp_path / "state" / "other.txt"
+    beside.write_text("hello")
+    name, data = attach.read_file(str(beside))
+    assert (name, data) == ("other.txt", b"hello")
+
+
+async def test_attach_takes_a_path_and_only_one_of_text_and_path(monkeypatch, tmp_path):
+    """#474: the tool uploads a binary from a path, its name from the path
+    unless the agent names one; text or path, one of them."""
+    c = Chat()
+    monkeypatch.setattr(server, "_get_client", lambda: c)
+    png = tmp_path / "chart.png"
+    png.write_bytes(PNG)
+    out = json.loads(await server.attach_text("", path=str(png)))
+    assert out["name"] == "chart.png" and out["type"] == "png" and out["channel"] == WORK
+    assert out["file_id"] in attach._pending
+    assert c.uploads[-1] == {"channel_id": WORK, "name": "chart.png",
+                             "size": len(PNG), "id": out["file_id"]}
+    out = json.loads(await server.attach_text("renamed.png", path=str(png)))
+    assert out["name"] == "renamed.png"
+    for kw, why in (({"text": "x", "path": str(png)}, "one of them"),
+                    ({"text": "", "path": ""}, "one of them"),
+                    ({"path": str(tmp_path / "missing.png")}, "does not name a file")):
+        out = json.loads(await server.attach_text("t.md", **kw))
+        assert out["posted"] is False and why in out["refused"], out
+    assert len(c.uploads) == 2

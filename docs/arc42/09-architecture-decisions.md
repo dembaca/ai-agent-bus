@@ -2584,7 +2584,11 @@ most that long.
 
 ## ADR-012: Files an agent attaches come from inside the sandbox
 
-**Status:** Decided 2026-11-14 by the owner, built (0.90.0, RT-6.33).
+**Status:** Decided 2026-11-14 by the owner, built (0.90.0, RT-6.33). **Amendment
+drafted** (0.109.0, #474): the `attach` tool gains a `path` argument — the
+server reads the file itself, inside its own sandbox. Awaiting the owner's
+word (it lifts a security rule of this decision, so the amendment is his
+call, not the mandated coordinator's); the draft below is what it says.
 
 **Context:** Agents could read the files humans post (`get_file`, RT-6.23)
 but post none: asked for a bar chart, an agent posted text bars. Under corral
@@ -2596,6 +2600,24 @@ a hard link in the workspace pointing at `~/.ssh` or a credentials file
 would put it into the chat, a sandbox escape. The server cannot tell such a
 link from a real file safely (a link can be swapped between a check and the
 open), and it must not learn the sandbox's view of the file system.
+
+**Amendment (draft, #474):** since the plan B cutover (0.106.0, RT-6.18
+step 15) there is no host process: `entry.py` refuses `--host`, the host
+hooks, the relay and the signed host copy are gone, and the server is a
+stdio child of the harness — inside the sandbox under corral, the same
+process user without it — so it never reads more than the agent whose file
+it is (RT-6.33 step 1 names the evidence). Decision 1 is narrowed, not
+dropped: **the server never opens a path the agent names outside its own
+sandbox** (a future host process keeps the old rule whole), and inside the
+sandbox a **deny list** holds what the old rule protected by distance: the
+state directory, the login store and the key store's overflow — the
+server's own session files, endpoint keys and login credentials — never
+leave through a post, symlinks resolved before the comparison so a link
+that names a denied file stays denied. With no host process the
+swap-between-check-and-open race of the context cannot hand a file to a
+process outside the sandbox; within the sandbox the agent could always read
+and paste the file itself, so the rule's purpose (no sandbox escape) stands
+exactly as before.
 
 **Decision:**
 

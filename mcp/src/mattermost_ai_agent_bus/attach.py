@@ -1,11 +1,19 @@
 """Files an agent attaches to its posts (RT-6.33, ADR-012).
 
-The server never opens a path the agent names: under corral it runs on the
-host (RT-6.18), and a path, or a link in the workspace, would hand host files
-to the chat with the host's rights. The bytes come from inside the sandbox
-instead: the shell sends them to the hook API (`POST /v1/files`, read by curl
-with the agent's own rights), or the `attach` tool carries a small text in
-its argument. The same one path holds without corral.
+The bytes an agent sends always come from inside the sandbox: the shell sends
+them to the hook API (`POST /v1/files`, read by curl with the agent's own
+rights), or the `attach` tool carries a small text in its argument — and,
+since the plan B cutover removed the host side (RT-6.18 step 15, #474), the
+`attach` tool also reads a **path** the agent names: the server is a child
+of the harness inside the same sandbox (under corral) or the same process
+user (without it), so it never reads more than the agent itself; the old
+rule against opening agent-named paths held a host process outside the
+sandbox, and none exists (ADR-012 amendment, drafted). What the rule keeps
+is the deny list: the server's own files — the state directory, the login
+store and its locks, wherever the environment puts them (`XDG_STATE_HOME`,
+`HOME`) — are never attached, so no session file, endpoint key or login
+credential leaves through a post. Symlinks are resolved first, so a link
+that names a denied file stays denied (`read_file`).
 
 Before anything goes to Mattermost the bytes are checked here: the type by
 its magic bytes, never by the name (PNG, JPEG, GIF, WebP, PDF; a text type
@@ -21,6 +29,7 @@ from __future__ import annotations
 import re
 import time
 import unicodedata
+from pathlib import Path
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -116,6 +125,72 @@ class Upload:
 
 
 _pending: dict[str, Upload] = {}
+
+
+# The deny list of `read_file` (#474, ADR-012 amendment): the server's own
+# files, wherever the environment puts them (XDG_STATE_HOME, HOME) — the
+# state directory (session files, endpoint keys, per-bot files), the login
+# store (the refresh token, the nkey seed, its locks) and the key store's
+# overflow. Resolved before it is compared, so an env override counts too.
+def _denied_dirs() -> list[Path]:
+    from . import session_file
+    from . import keystore
+
+    dirs = [session_file.state_dir()]
+    try:
+        dirs.append(keystore.store_directory())
+    except Exception:  # noqa: BLE001 — unreadable: deny nothing less
+        pass
+    try:
+        from . import login
+
+        store = login.default_store()
+        for attr in ("directory", "overflow"):
+            d = getattr(store, attr, None)
+            if isinstance(d, (str, Path)):
+                dirs.append(Path(d))
+    except Exception:  # noqa: BLE001 — the store's own choice may fail early
+        pass
+    return [d.resolve() for d in dirs if d]
+
+
+def _under(path: Path, directory: Path) -> bool:
+    """Whether `path` lies inside `directory`, by whole components (never a
+    string prefix, so /state is not under /state-2)."""
+    return directory == path or directory in path.parents
+
+
+def read_file(path: str) -> tuple[str, bytes]:
+    """A file the agent names by `path`, read by this server inside its own
+    sandbox (#474, ADR-012 amendment): (base name, bytes) of a regular file
+    within FILE_MAX, else NotAllowed with the reason.
+
+    The deny list: the state directory, the login store and the key store's
+    overflow — the server's own session files, endpoint keys and login
+    credentials never leave through a post, whatever the environment names.
+    Symlinks are resolved first, so a link that names a denied file stays
+    denied; a link to a file beside them is fine, since the file it names is
+    what is read. A path that is no regular file (a directory, a device, a
+    fifo, a socket) is refused; so is one that does not exist.
+    """
+    raw = Path(path).expanduser()
+    try:
+        resolved = raw.resolve(strict=True)
+    except OSError as exc:  # does not exist, or a loop of symlinks
+        raise NotAllowed(f"path {path[:60]!r} does not name a file: {type(exc).__name__}") from exc
+    if not resolved.is_file():
+        raise NotAllowed(f"path {path[:60]!r} is no regular file")
+    for d in _denied_dirs():
+        if _under(resolved, d):
+            raise NotAllowed(f"path {path[:60]!r} lies in the bus's own state; "
+                             "copy the file out of it first")
+    try:
+        data = resolved.read_bytes()
+    except OSError as exc:  # a race, or a permission the sandbox denies
+        raise NotAllowed(f"path {path[:60]!r} could not be read: {type(exc).__name__}") from exc
+    if len(data) > FILE_MAX:
+        raise NotAllowed(f"the file is over {FILE_MAX // 2**20} MB")
+    return resolved.name, data
 
 
 def _prune(now: float) -> None:
