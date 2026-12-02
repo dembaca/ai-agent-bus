@@ -221,7 +221,10 @@ memory only, so a restarted session takes whatever the bridge serves.
   lab runbook (dembaca/bgl-infra#476), and the brake by anchor (#336) comes before the
   bus leaves the lab. Then
   every plan B piece, 1 to 13, switched on in every home's directory record
-  (`authd dir planb`, RT-6.40 step 5), with gate 10's rights and config.
+  (`authd dir planb`, RT-6.40 step 5), with gate 10's rights and config. A session
+  that runs without a bot needs `CB_AUTH_LOBBY` on the login service set to its
+  `CB_MM_CHANNEL`: unset, the hello's lobby is not granted (the service logs
+  `CB_AUTH_LOBBY is unset`, #428), and the session keeps its bot for the lobby.
 - **(d) A smoke test in the lab** on the head of `cutover/plan-b`, for Claude Code,
   OpenCode and pi, under corral too (network to NATS and the login service, a
   writable keystore in the sandbox's home): the login, the crown's election and

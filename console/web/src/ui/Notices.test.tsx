@@ -84,14 +84,14 @@ describe("the theft notice (RT-6.34)", () => {
   it("is counted in the Asks number, marked as the operator's", () => {
     const html = renderToStaticMarkup(
       <TopBar view="agents" setView={() => {}} openAsks={3} forMe={0} warnings={1} conn="live"
-        operator="dembaca" theme="light" onToggleTheme={() => {}} />)
+        operator="dion" theme="light" onToggleTheme={() => {}} />)
     expect(html).toMatch(/class="topbar__badge topbar__badge--for-me"[^>]*>4<\/span>/)
     expect(badgeTitle(3, 0, 1)).toBe("3 open; 1 warning about your login key")
     expect(badgeTitle(3, 1, 2)).toBe("3 open, 1 for you; 2 warnings about your login key")
     expect(badgeTitle(3, 0, 0)).toBe("3 open")
     const none = renderToStaticMarkup(
       <TopBar view="agents" setView={() => {}} openAsks={3} forMe={0} conn="live"
-        operator="dembaca" theme="light" onToggleTheme={() => {}} />)
+        operator="dion" theme="light" onToggleTheme={() => {}} />)
     expect(none).toMatch(/class="topbar__badge"[^>]*>3<\/span>/)
   })
 

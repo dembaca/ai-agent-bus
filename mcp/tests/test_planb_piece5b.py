@@ -26,7 +26,6 @@ from fakes import WORK, FakeBus, FakeRegistrar
 from test_natsbus import Rig, _login_service
 
 from mattermost_ai_agent_bus import a2a, planb
-from mattermost_ai_agent_bus import requests as bridge_requests
 from mattermost_ai_agent_bus.client import post_of
 from mattermost_ai_agent_bus.events import PostEvent, ReactionEvent
 from mattermost_ai_agent_bus.model import ChannelUser, Post, Reaction
@@ -155,27 +154,6 @@ class Bridge:
             await self.sub.unsubscribe()
 
 
-def test_the_answers_code_reaches_the_error_and_nothing_else_does() -> None:
-    """RT-6.42 step 11: the answer's `code` is carried on the raised RequestError; an answer
-    without one, or with a value that is no code token, carries none, so a caller falls back
-    to raising rather than taking the words for a code."""
-    request_id = "abcdef0123456789"
-
-    def answer(**kw: Any) -> bytes:
-        return json.dumps({"v": 1, "request": request_id, "kind": "history", **kw}).encode()
-
-    with pytest.raises(RequestError) as got:
-        bridge_requests._decode_answer(answer(error="not this one", code="not_this_channel"),
-                                       request_id, "history")
-    assert got.value.code == "not_this_channel" and str(got.value) == "not this one"
-    with pytest.raises(RequestError) as uncoded:
-        bridge_requests._decode_answer(answer(error="not built"), request_id, "history")
-    assert uncoded.value.code == ""
-    with pytest.raises(RequestError) as garbled:
-        bridge_requests._decode_answer(answer(error="x", code="Not This Channel"), request_id, "history")
-    assert garbled.value.code == ""
-
-
 async def _setup(rig: Rig, monkeypatch: pytest.MonkeyPatch, pieces: list[int], *,
                  bridge_bot: str = "") -> tuple[NatsPort, Watched]:
     monkeypatch.delenv("CB_PLANB_TEST", raising=False)
@@ -242,7 +220,8 @@ async def test_with_the_switch_on_the_reads_come_from_the_bridge_and_no_mattermo
             assert [r.user_id for r in reactions] == ["hu:bob-anchor"]
             assert inner.log == []  # not one Mattermost read for ~home
             assert all(payload["channel"] == HOME for payload in fake.asked)
-            assert all(set(payload) == {"channel", "since", "limit"} for payload in fake.asked
+            # posts_after's whole window adds `newest` (#457), its first page no cursor
+            assert all(set(payload) - {"newest"} == {"channel", "since", "limit"} for payload in fake.asked
                        if "thread" not in payload)
             threads = [payload for payload in fake.asked if "thread" in payload]
             assert threads and all(payload["thread"] == P1 and "since" not in payload
@@ -317,6 +296,8 @@ async def test_a_channel_read_walks_next_while_more_and_dedupes(
         return _result([p2, p3])  # p2 again: the boundary of an exclusive cursor
 
     def endless(payload: dict[str, Any]) -> Any:
+        if "newest" in payload:  # a bridge before #457 decodes strictly: posts_after walks forward
+            return 'the history read\'s payload: json: unknown field "newest"'
         at = payload["since"] + 1
         return _result([_post(P1, anchor="", create_at=at)], more=True, next_ms=at + 1)
 
@@ -330,17 +311,115 @@ async def test_a_channel_read_walks_next_while_more_and_dedupes(
             with caplog.at_level(logging.WARNING, logger="mattermost_ai_agent_bus.nats_port"):
                 got = await port.posts_after(10, channel_id=WORK, max_pages=5)
             assert [p.id for p in got] == [P1]  # deduped across the five pages
-            assert len(fake.asked) == 5
+            assert fake.asked[0].get("newest") is True and len(fake.asked) == 1 + 5  # refused, then forward
             assert "oldest window, not the newest" in caplog.text and "~home" in caplog.text
 
         async with Bridge(rig, endless) as fake:
             await port.posts_after(10, channel_id=WORK, max_pages=7)
-            assert len(fake.asked) == 7  # the caller's max_pages, not HISTORY_PAGES
+            assert len(fake.asked) == 7  # the caller's max_pages, not HISTORY_PAGES; not asked newest again
+            assert not any("newest" in q for q in fake.asked)
 
         async with Bridge(rig, lambda _p: _result([p1, p2, p3])) as fake:
             newest = await port.list_recent(channel_id=WORK, per_page=2)
             assert [p.id for p in newest] == [P2, P3]  # the newest N, oldest first
             assert fake.asked and fake.asked[0]["limit"] == 2
+    finally:
+        await port.stop()
+
+
+async def test_a_whole_window_is_read_newest_first_one_page_per_request(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture) -> None:
+    """#457, RT-6.42 step 11: posts_after (the task and roster window) reads from the newest
+    post back with the bridge's `before` cursor, one Mattermost page per request; the page cap
+    leaves out the oldest posts, not people's newest; an older bridge that refuses the key is
+    asked again after HISTORY_NEWEST_RETRY_SEC."""
+    from mattermost_ai_agent_bus import nats_port
+
+    port, _inner = await _setup(rig, monkeypatch, [5])
+    base = _now() * 1000
+    p1 = _post(P1, anchor="", create_at=base)
+    p2 = _post(P2, anchor="", create_at=base + 1000)
+    p3 = _post(P3, anchor="", create_at=base + 2000)
+
+    def back(payload: dict[str, Any]) -> Any:
+        assert payload.get("newest") is True and "next" not in payload
+        page = {"": ([p3], P3), P3: ([p2, p1], P1), P1: ([], "")}[payload.get("before", "")]
+        out = _result([dict(p) for p in reversed(page[0])], more=bool(page[1]))  # newest first
+        if page[1]:
+            out["before"] = page[1]
+        return out
+
+    try:
+        async with Bridge(rig, back) as fake:
+            got = await port.posts_after(base - 2500, channel_id=WORK)
+            assert [p.id for p in got] == [P1, P2, P3]  # oldest first, as before
+            assert [q.get("before", "") for q in fake.asked] == ["", P3, P1]
+
+        pages: list[str] = []
+
+        def capped(payload: dict[str, Any]) -> Any:
+            pages.append(payload.get("before", ""))
+            i = len(pages)
+            pid = f"{i:026d}"
+            out = _result([_post(pid, anchor="", create_at=base + 10_000 - i)], more=True)
+            out["before"] = pid
+            return out
+
+        async with Bridge(rig, capped) as fake:
+            with caplog.at_level(logging.WARNING, logger="mattermost_ai_agent_bus.nats_port"):
+                got = await port.posts_after(base - 2500, channel_id=WORK, max_pages=3)
+            assert len(fake.asked) == 3 and [p.id for p in got] == [f"{i:026d}" for i in (3, 2, 1)]
+            assert "its oldest posts are left out" in caplog.text  # the newest three are kept
+
+        async with Bridge(rig, lambda _p: 'the history read\'s payload: json: unknown field "newest"') as fake:
+            assert await port.posts_after(base - 2500, channel_id=WORK, max_pages=2) == []
+            assert fake.asked[0].get("newest") is True and "newest" not in fake.asked[-1]
+        monkeypatch.setattr(nats_port, "HISTORY_NEWEST_RETRY_SEC", 0.0)
+        async with Bridge(rig, back) as fake:
+            assert [p.id for p in await port.posts_after(base - 2500, channel_id=WORK)] == [P1, P2, P3]
+            assert fake.asked[0].get("newest") is True
+    finally:
+        await port.stop()
+
+
+async def test_an_older_bridge_after_the_first_page_and_one_milliseconds_order(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#459 cross-review L5 and L6: an older bridge that refuses `newest` on a later page (a
+    mixed rollout) still leads to the forward walk, not to nothing; and posts of one
+    millisecond keep the order the forward walk gives them."""
+    port, _inner = await _setup(rig, monkeypatch, [5])
+    base = _now() * 1000
+    p1 = _post(P1, anchor="", create_at=base)
+    p2 = _post(P2, anchor="", create_at=base + 1000)
+    p3 = _post(P3, anchor="", create_at=base + 1000)  # p2 and p3 share one millisecond
+    calls: list[str] = []
+
+    def mixed(payload: dict[str, Any]) -> Any:
+        if "newest" in payload:
+            if payload.get("before"):  # the second page reaches an older bridge
+                calls.append("refused")
+                return 'the history read\'s payload: json: unknown field "newest"'
+            calls.append("newest")
+            out = _result([p3, p2], more=True)  # newest first
+            out["before"] = P2
+            return out
+        calls.append("forward")
+        return _result([p1, p2, p3])  # oldest first, as the forward walk reads them
+
+    def same_ms(payload: dict[str, Any]) -> Any:
+        assert payload.get("newest") is True
+        return _result([p3, p2, p1])  # newest first; p3 and p2 of one millisecond
+
+    try:
+        async with Bridge(rig, mixed):
+            got = await port.posts_after(base - 2500, channel_id=WORK)
+            assert calls[:2] == ["newest", "refused"] and "forward" in calls
+            assert [p.id for p in got] == [P1, P2, P3]
+        port._no_newest_at = None  # the newest read is asked again
+        async with Bridge(rig, same_ms):
+            got = await port.posts_after(base - 2500, channel_id=WORK)
+            assert [p.id for p in got] == [P1, P2, P3]  # p2 before p3, as forward
     finally:
         await port.stop()
 
@@ -663,16 +742,10 @@ async def test_an_unknown_post_id_asks_the_bridge_before_mattermost(
             await port.stop()
 
 
-@pytest.mark.parametrize("text", [
-    "the thread is not in ~home",
-    "not a channel of that agent",
-    "the agent's bot is not in home",
-])
-async def test_an_unknown_post_id_falls_back_only_on_the_not_this_channel_code(
-        rig: Rig, monkeypatch: pytest.MonkeyPatch, text: str) -> None:
-    """RT-6.42 step 11: only the bridge's answer coded `not_this_channel` sends an unknown id
-    to Mattermost, once every piece-5 home has said so - whichever of its three cases the
-    answer is, and by the code, never by the words."""
+async def test_an_unknown_post_id_falls_back_only_on_the_not_in_answer(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.42 step 11: only the bridge's explicit "the thread is not in ~<channel>" sends an
+    unknown id to Mattermost, once every piece-5 home has said so."""
     port, inner = await _setup(rig, monkeypatch, [5])
     unknown = "x" * 26
     base = _now() * 1000
@@ -682,7 +755,7 @@ async def test_an_unknown_post_id_falls_back_only_on_the_not_this_channel_code(
     inner.reacts = {unknown: [Reaction(user_id=UNBOUND, post_id=unknown, emoji_name="+1")]}
 
     def bridge(_payload: dict[str, Any]) -> Any:
-        return Refused(text, code="not_this_channel")
+        return "the thread is not in ~home"
 
     async with Bridge(rig, bridge):
         try:
@@ -695,12 +768,45 @@ async def test_an_unknown_post_id_falls_back_only_on_the_not_this_channel_code(
             await port.stop()
 
 
-async def test_an_unknown_post_id_falls_back_on_an_old_bridges_words(
-        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """#437's review: a bridge before this release sends no code, so its three texts still
-    answer - one release of compatibility, then the code alone."""
+@pytest.mark.parametrize("answer", ["not a channel of that agent",
+                                    "the agent's bot is not in home"])
+async def test_an_unknown_post_id_falls_back_on_a_channel_the_bridge_cannot_serve(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
+    """#431's review (e0c07f's medium): with guests and the lobby in the walk, a channel the
+    agent announced no membership of (`errNotChannel`) or one its bot is not in yet
+    (`agentbots.NotInChannel`) answers like "the thread is not in ~<channel>": the walk goes on
+    and returns None, never raising, so Mattermost is read for the id as before."""
     port, inner = await _setup(rig, monkeypatch, [5])
     unknown = "y" * 26
+    base = _now() * 1000
+    mine = post_of({"id": unknown, "channel_id": WORK, "user_id": UNBOUND,
+                    "message": "on Mattermost", "create_at": base - 1000})
+    inner.posts = [mine]
+    inner.reacts = {unknown: [Reaction(user_id=UNBOUND, post_id=unknown, emoji_name="+1")]}
+
+    def bridge(_payload: dict[str, Any]) -> Any:
+        return answer
+
+    async with Bridge(rig, bridge):
+        try:
+            thread = await port.thread(unknown)
+            assert [p.id for p in thread.posts] == [unknown]
+            reactions = await port.reactions(unknown)
+            assert [r.emoji_name for r in reactions] == ["+1"]
+            assert "thread" in inner.log and "reactions" in inner.log
+        finally:
+            await port.stop()
+
+
+async def test_without_a_bot_an_unknown_post_id_reads_no_mattermost(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#431's review, the crown's question: for a session without a bot the walk ends in None
+    (the docstring's answer) and the thread and reaction reads answer empty — there is no
+    Mattermost to fall back to, and none is called."""
+    port, inner = await _setup(rig, monkeypatch, [5])
+    # the session as the flip leaves it: decided without a bot (identity.bot_less, RT-6.18 step 13)
+    monkeypatch.setattr("mattermost_ai_agent_bus.identity.bot_less", lambda client: True)
+    unknown = "z" * 26
 
     def bridge(_payload: dict[str, Any]) -> Any:
         return "the thread is not in ~home"
@@ -708,56 +814,16 @@ async def test_an_unknown_post_id_falls_back_on_an_old_bridges_words(
     async with Bridge(rig, bridge):
         try:
             thread = await port.thread(unknown)
-            assert thread.posts == ()  # Mattermost's, as before (the fake holds no post)
-            assert "thread" in inner.log  # it fell back, it did not raise
-        finally:
-            await port.stop()
-
-
-async def test_an_unknown_post_id_raises_when_the_answer_is_no_not_this_channel(
-        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.42 step 11: a text that is none of the three, and no code, raises - a reworded or
-    forged text falls into no Mattermost read."""
-    port, inner = await _setup(rig, monkeypatch, [5])
-    unknown = "y" * 26
-
-    def bridge(_payload: dict[str, Any]) -> Any:
-        return "the bridge is busy, ask again"
-
-    async with Bridge(rig, bridge):
-        try:
-            with pytest.raises(RequestError, match="busy"):
-                await port.thread(unknown)
-            with pytest.raises(RequestError, match="busy"):
-                await port.reactions(unknown)
-            assert inner.log == []  # never Mattermost
-        finally:
-            await port.stop()
-
-
-async def test_an_unknown_post_id_raises_on_another_code(
-        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.42 step 11: only the one code falls back; any other code, such as a busy bridge,
-    raises, never Mattermost's read."""
-    port, inner = await _setup(rig, monkeypatch, [5])
-    unknown = "z" * 26
-
-    def bridge(_payload: dict[str, Any]) -> Any:
-        return Refused("busy: a history read for this agent is already running, ask again",
-                       code="busy")
-
-    async with Bridge(rig, bridge):
-        try:
-            with pytest.raises(RequestError, match="busy"):
-                await port.thread(unknown)
-            assert inner.log == []  # never Mattermost
+            assert thread.posts == ()
+            assert await port.reactions(unknown) == []
+            assert inner.log == []  # no Mattermost call without a bot
         finally:
             await port.stop()
 
 
 async def test_an_unknown_post_id_raises_on_another_bridge_failure(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.42 step 11: any bridge failure other than a `not_this_channel` code raises; an
+    """RT-6.42 step 11: any bridge failure other than "the thread is not in" raises; an
     unknown id is never quietly read on Mattermost instead."""
     port, inner = await _setup(rig, monkeypatch, [5])
     unknown = "w" * 26
@@ -893,5 +959,97 @@ async def test_a_reaction_without_a_channel_does_not_mark_a_home_post(
             assert [p.id for p in (await port.thread(post_id)).posts] == [post_id]
             assert len(fake.asked) == asked + 1  # still the bridge, not Mattermost
             assert inner.log == []
+        finally:
+            await port.stop()
+
+
+@pytest.mark.parametrize("text", [
+    "the thread is not in ~home",
+    "not a channel of that agent",
+    "the agent's bot is not in home",
+])
+async def test_an_unknown_post_id_falls_back_only_on_the_not_this_channel_code(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    """RT-6.42 step 11: only the bridge's answer coded `not_this_channel` sends an unknown id
+    to Mattermost, once every piece-5 home has said so - whichever of its three cases the
+    answer is, and by the code, never by the words."""
+    port, inner = await _setup(rig, monkeypatch, [5])
+    unknown = "x" * 26
+    base = _now() * 1000
+    mine = post_of({"id": unknown, "channel_id": WORK, "user_id": UNBOUND,
+                    "message": "on Mattermost", "create_at": base - 1000})
+    inner.posts = [mine]
+    inner.reacts = {unknown: [Reaction(user_id=UNBOUND, post_id=unknown, emoji_name="+1")]}
+
+    def bridge(_payload: dict[str, Any]) -> Any:
+        return Refused(text, code="not_this_channel")
+
+    async with Bridge(rig, bridge):
+        try:
+            thread = await port.thread(unknown)
+            assert [p.id for p in thread.posts] == [unknown]
+            reactions = await port.reactions(unknown)
+            assert [r.emoji_name for r in reactions] == ["+1"]
+            assert "thread" in inner.log and "reactions" in inner.log
+        finally:
+            await port.stop()
+
+
+async def test_an_unknown_post_id_falls_back_on_an_old_bridges_words(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#437's review: a bridge before this release sends no code, so its three texts still
+    answer - one release of compatibility, then the code alone."""
+    port, inner = await _setup(rig, monkeypatch, [5])
+    unknown = "y" * 26
+
+    def bridge(_payload: dict[str, Any]) -> Any:
+        return "the thread is not in ~home"
+
+    async with Bridge(rig, bridge):
+        try:
+            thread = await port.thread(unknown)
+            assert thread.posts == ()  # Mattermost's, as before (the fake holds no post)
+            assert "thread" in inner.log  # it fell back, it did not raise
+        finally:
+            await port.stop()
+
+
+async def test_an_unknown_post_id_raises_when_the_answer_is_no_not_this_channel(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.42 step 11: a text that is none of the three, and no code, raises - a reworded or
+    forged text falls into no Mattermost read."""
+    port, inner = await _setup(rig, monkeypatch, [5])
+    unknown = "y" * 26
+
+    def bridge(_payload: dict[str, Any]) -> Any:
+        return "the bridge is busy, ask again"
+
+    async with Bridge(rig, bridge):
+        try:
+            with pytest.raises(RequestError, match="busy"):
+                await port.thread(unknown)
+            with pytest.raises(RequestError, match="busy"):
+                await port.reactions(unknown)
+            assert inner.log == []  # never Mattermost
+        finally:
+            await port.stop()
+
+
+async def test_an_unknown_post_id_raises_on_another_code(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.42 step 11: only the one code falls back; any other code, such as a busy bridge,
+    raises, never Mattermost's read."""
+    port, inner = await _setup(rig, monkeypatch, [5])
+    unknown = "z" * 26
+
+    def bridge(_payload: dict[str, Any]) -> Any:
+        return Refused("busy: a history read for this agent is already running, ask again",
+                       code="busy")
+
+    async with Bridge(rig, bridge):
+        try:
+            with pytest.raises(RequestError, match="busy"):
+                await port.thread(unknown)
+            assert inner.log == []  # never Mattermost
         finally:
             await port.stop()

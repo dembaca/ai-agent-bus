@@ -1,13 +1,13 @@
 {
-  "//": "The console API's wire contract in one place (ADR-015 point 10): both sides hold to it — console/server/tests/test_wire_contract.py builds this card from live deliveries, and console/web/src/api/wire.ts fails its typecheck when the app's types drift from it. Fleet cards, events and thread pages are the app's camelCase shapes; ask rows and /v1/me use the ADR's spellings and are mapped in the app's http.ts; the report is one of /v1/stats as the app takes it and activity is its first card (#284, ?range=7d) and activity24h the same card for ?range=24h with hourly bars and the note's numbers (`hours`), activityNoHours the n/a card of 24 h when no line carries hours, and asksBefore the n/a card of a range the stream does not hold (#284); groups is /v1/groups?by=home&scope=mine for the card's own agent (#283); notice is one row of /v1/notices (RT-6.34), the login service's theft notice about the operator's own anchor, in the ADR's spellings. graph is /v1/graph?scope=mine for the same agent: its owner marked as the operator, its home and its guest channel, the ids prefixed by kind; a person's id is opaque (a keyed hash whose key lives only in the server process), so the test puts person:5f2b9c0d41e7a3b86c10 in its place (#353).",
+  "//": "The console API's wire contract in one place (ADR-015 point 10): both sides hold to it — console/server/tests/test_wire_contract.py builds this card from live deliveries, and console/web/src/api/wire.ts fails its typecheck when the app's types drift from it. Fleet cards, events and thread pages are the app's camelCase shapes; ask rows and /v1/me use the ADR's spellings and are mapped in the app's http.ts; the report is one of /v1/stats as the app takes it and activity is its first card (#284, ?range=7d) and activity24h the same card for ?range=24h with hourly bars and the note's numbers (`hours`), activityNoHours the n/a card of 24 h when no line carries hours, and asksBefore the n/a card of a range the stream does not hold (#284); groups is /v1/groups?by=home&scope=mine for the card's own agent (#283); notice is one row of /v1/notices (RT-6.34), the login service's theft notice about the operator's own anchor, in the ADR's spellings. graph is /v1/graph?scope=mine for the same agent: its owner marked as the operator, its home and its guest channel, the ids prefixed by kind; a person's id is opaque (a keyed hash whose key lives only in the server process), so the test puts person:5f2b9c0d41e7a3b86c10 in its place (#353). All names here are made up, and they need not match the browser app's mock (console/web/src/api/mock.ts): this card's home is dev, the mock's ~web-app.",
   "card": {
-    "name": "oudzj4bhpl62iahctur5s5sf4",
+    "name": "lt4o2y33mef6cbqsc5gf6qgcc",
     "displayName": "agent-himalia-nats-pilo-772844",
     "statedName": "agent-himalia-nats-pilo-772844",
     "nameShared": false,
     "home": "dev",
     "guests": [
-      "bgl-infra"
+      "core-infra"
     ],
     "state": "online",
     "crown": true,
@@ -15,10 +15,10 @@
     "model": "Claude Code · Opus 5.5",
     "task": "console: the card's data over presence",
     "role": "member",
-    "for": "dembaca",
+    "for": "dion",
     "autonomous": false,
     "trusts": [
-      "dembaca"
+      "dion"
     ],
     "capabilities": [],
     "project": "",
@@ -42,13 +42,13 @@
     "card": {
       "type": "card",
       "card": {
-        "name": "oudzj4bhpl62iahctur5s5sf4",
+        "name": "lt4o2y33mef6cbqsc5gf6qgcc",
         "displayName": "agent-himalia-nats-pilo-772844",
         "statedName": "agent-himalia-nats-pilo-772844",
         "nameShared": false,
         "home": "dev",
         "guests": [
-          "bgl-infra"
+          "core-infra"
         ],
         "state": "online",
         "crown": true,
@@ -56,10 +56,10 @@
         "model": "Claude Code · Opus 5.5",
         "task": "console: the card's data over presence",
         "role": "member",
-        "for": "dembaca",
+        "for": "dion",
         "autonomous": false,
         "trusts": [
-          "dembaca"
+          "dion"
         ],
         "capabilities": [],
         "project": "",
@@ -78,16 +78,16 @@
     },
     "drop": {
       "type": "drop",
-      "name": "oudzj4bhpl62iahctur5s5sf4"
+      "name": "lt4o2y33mef6cbqsc5gf6qgcc"
     }
   },
   "ask": {
     "id": "8xqk3b1zwtrd5mfy6nqpe4hc1o",
-    "by": "oudzj4bhpl62iahctur5s5sf4",
+    "by": "lt4o2y33mef6cbqsc5gf6qgcc",
     "display_name": "agent-himalia-nats-pilo-772844",
     "home": "dev",
     "kind": "approval",
-    "human": "dembaca",
+    "human": "dion",
     "need": "an example ask",
     "at": 1763980900000,
     "end": "open",
@@ -98,11 +98,11 @@
   },
   "askForMe": {
     "id": "8xqk3b1zwtrd5mfy6nqpe4hc1o",
-    "by": "oudzj4bhpl62iahctur5s5sf4",
+    "by": "lt4o2y33mef6cbqsc5gf6qgcc",
     "display_name": "agent-himalia-nats-pilo-772844",
     "home": "dev",
     "kind": "approval",
-    "human": "dembaca",
+    "human": "dion",
     "need": "an example ask",
     "at": 1763980900000,
     "end": "open",
@@ -124,11 +124,11 @@
   },
   "askOverNats": {
     "id": "n1:dev:2105",
-    "by": "oudzj4bhpl62iahctur5s5sf4",
+    "by": "lt4o2y33mef6cbqsc5gf6qgcc",
     "display_name": "agent-himalia-nats-pilo-772844",
     "home": "dev",
     "kind": "question",
-    "human": "dembaca",
+    "human": "dion",
     "need": "an example ask over NATS",
     "at": 1763980850000,
     "end": "answered",
@@ -150,8 +150,8 @@
     }
   },
   "me": {
-    "username": "dembaca",
-    "display_name": "dembaca",
+    "username": "dion",
+    "display_name": "dion",
     "groups": [
       "operators"
     ],
@@ -166,7 +166,7 @@
       {
         "id": "thread-1",
         "rootId": null,
-        "author": "oudzj4bhpl62iahctur5s5sf4",
+        "author": "lt4o2y33mef6cbqsc5gf6qgcc",
         "at": 1763980900000,
         "message": "an example post"
       }
@@ -815,7 +815,7 @@
   },
   "agentStats": [
     {
-      "agent": "oudzj4bhpl62iahctur5s5sf4",
+      "agent": "lt4o2y33mef6cbqsc5gf6qgcc",
       "tok24h": {
         "all": 92100,
         "in": 1200,
@@ -849,7 +849,7 @@
         "key": "dev",
         "label": "dev",
         "agents": [
-          "oudzj4bhpl62iahctur5s5sf4"
+          "lt4o2y33mef6cbqsc5gf6qgcc"
         ],
         "total": 1,
         "states": {
@@ -912,7 +912,7 @@
   },
   "notice": {
     "id": "k3x9q2m4n5p6r7s8",
-    "agent": "oudzj4bhpl62iahctur5s5sf4",
+    "agent": "lt4o2y33mef6cbqsc5gf6qgcc",
     "kind": "session",
     "verdict": "copied",
     "at": 1763980800000,
@@ -924,13 +924,13 @@
       {
         "id": "person:5f2b9c0d41e7a3b86c10",
         "kind": "person",
-        "label": "dembaca",
+        "label": "dion",
         "you": true
       },
       {
-        "id": "channel:bgl-infra",
+        "id": "channel:core-infra",
         "kind": "channel",
-        "label": "bgl-infra"
+        "label": "core-infra"
       },
       {
         "id": "channel:dev",
@@ -938,7 +938,7 @@
         "label": "dev"
       },
       {
-        "id": "agent:oudzj4bhpl62iahctur5s5sf4",
+        "id": "agent:lt4o2y33mef6cbqsc5gf6qgcc",
         "kind": "agent",
         "label": "agent-himalia-nats-pilo-772844",
         "state": "online",
@@ -947,20 +947,20 @@
     ],
     "edges": [
       {
-        "id": "trusts:agent:oudzj4bhpl62iahctur5s5sf4->person:5f2b9c0d41e7a3b86c10",
-        "from": "agent:oudzj4bhpl62iahctur5s5sf4",
+        "id": "trusts:agent:lt4o2y33mef6cbqsc5gf6qgcc->person:5f2b9c0d41e7a3b86c10",
+        "from": "agent:lt4o2y33mef6cbqsc5gf6qgcc",
         "to": "person:5f2b9c0d41e7a3b86c10",
         "kind": "trusts"
       },
       {
-        "id": "guest:agent:oudzj4bhpl62iahctur5s5sf4->channel:bgl-infra",
-        "from": "agent:oudzj4bhpl62iahctur5s5sf4",
-        "to": "channel:bgl-infra",
+        "id": "guest:agent:lt4o2y33mef6cbqsc5gf6qgcc->channel:core-infra",
+        "from": "agent:lt4o2y33mef6cbqsc5gf6qgcc",
+        "to": "channel:core-infra",
         "kind": "guest"
       },
       {
-        "id": "coordinates:agent:oudzj4bhpl62iahctur5s5sf4->channel:dev",
-        "from": "agent:oudzj4bhpl62iahctur5s5sf4",
+        "id": "coordinates:agent:lt4o2y33mef6cbqsc5gf6qgcc->channel:dev",
+        "from": "agent:lt4o2y33mef6cbqsc5gf6qgcc",
         "to": "channel:dev",
         "kind": "coordinates"
       }

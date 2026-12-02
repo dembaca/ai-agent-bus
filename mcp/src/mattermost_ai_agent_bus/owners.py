@@ -358,10 +358,26 @@ async def peer(client: ChatPort, user_id: str) -> bool:
     return agent is not None and is_peer(agent, names, await _anchors(client, agent))
 
 
+async def no_owner_reason(client: ChatPort, user_id: str) -> str:
+    """Why `foreign` gave `user_id` no owner, for the event's `owner_reason` (#429 point 3):
+    the port's own answer where it has one (over NATS: `record expired`, `no record`, or
+    `no bot link without a bot`); a Mattermost-only session's generic one. The label only:
+    `foreign` alone decides, and it stays fail-closed."""
+    fn = getattr(client, "owner_reason", None)
+    if fn is None:
+        return "not readable now"
+    try:
+        return str(await fn(user_id) or "not readable now")
+    except Exception as exc:  # noqa: BLE001 — a label never fails a read
+        log.info("owner reason of %s not read: %s", user_id, exc)
+        return "not readable now"
+
+
 async def foreign(client: ChatPort, agent_ids: Iterable[str]) -> dict[str, str]:
     """The foreign agents among `agent_ids` (bus agents), each with its owner
     ('' when its description names none, or when it cannot be read beyond
-    OWNER_GRACE_SEC: in doubt, foreign); {} while the split is off. Never fails."""
+    OWNER_GRACE_SEC: in doubt, foreign); {} while the split is off. Never fails.
+    `no_owner_reason` says why an empty one is empty (#429 point 3)."""
     ids = set(agent_ids)
     if not ids:
         return {}

@@ -92,9 +92,9 @@ async def test_the_scrape_token_gates_the_service_page(tmp_path) -> None:
         from mattermost_ai_agent_bus.natsbus import encode_presence
         console.metrics.last_delivery = 1.0    # its reading delivered
         console.service.fleet._see(1764061800.0)
-        name2 = agent_name("dembaca", "UDXU4RCSJNZOIQHZNWXHXORDPRTGNJAHAHFRGZNEEJCPQTT2M7NFCNF4")
+        name2 = agent_name("dion", "UDXU4RCSJNZOIQHZNWXHXORDPRTGNJAHAHFRGZNEEJCPQTT2M7NFCNF4")
         assert console.service.fleet.on_delivery(
-            f"presence.dembaca.{name2}", encode_presence("online", "", ""),
+            f"presence.dion.{name2}", encode_presence("online", "", ""),
             ack("PRESENCE", "console-metrics_presence", 2, 1764061800.0),
             "PRESENCE", "console-metrics_presence")
         status, body = await bare(bearer="tok-123456")
@@ -169,9 +169,9 @@ async def test_the_deliver_subjects_feed_the_service_view() -> None:
     assert set(conn.cbs) == {"deliver.metrics.presence", "deliver.metrics.stats"}
 
     NKEY = "UDXU4RCSJNZOIQHZNWXHXORDPRTGNJAHAHFRGZNEEJCPQTT2M7NFCNF4"
-    name = agent_name("dembaca", NKEY)
+    name = agent_name("dion", NKEY)
     now = 1764061800.0
-    msg = SimpleNamespace(subject=f"presence.dembaca.{name}",
+    msg = SimpleNamespace(subject=f"presence.dion.{name}",
                           data=encode_presence("online", "", ""), reply=ack(
                               "PRESENCE", "console-metrics_presence", 1, now))
     view.fleet._see(now)   # the fleet's clock floor: the claims need it

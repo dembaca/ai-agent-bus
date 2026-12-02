@@ -1331,7 +1331,7 @@ def crown_holder(claims: Mapping[str, int], presence: Mapping[str, tuple[float, 
 def build_hello(token: str, home: str, guests: tuple[str, ...], lobby: bool,
                 since: Mapping[str, int | tuple[int, int]], *, fresh_presence: bool = False,
                 trusted: tuple[str, ...] = (), trusted_cut: bool = False,
-                session: str = "") -> str:
+                session: str = "", lobby_name: str = "") -> str:
     """The CONNECT `auth_token` the login service reads (callout.Hello). It holds the
     access token: never log it. A `since` value is a sequence, or the bus's
     (sequence, server time) pair (#213): the hello carries the sequence only."""
@@ -1342,6 +1342,10 @@ def build_hello(token: str, home: str, guests: tuple[str, ...], lobby: bool,
         hello["guests"] = list(guests)
     if lobby:
         hello["lobby"] = True
+        if lobby_name:
+            # the channel itself, so the login service can name a mismatch with its CB_AUTH_LOBBY
+            # instead of silently granting nothing (#428)
+            hello["lobby_name"] = lobby_name
     if trusted:
         hello["trusted"] = list(trusted)
     if trusted_cut:
@@ -1904,7 +1908,8 @@ class NatsBus:
         key = self._login.nkey()
         hello = build_hello(token, self._s.home, self._s.guests, self._s.lobby, self.since(),
                             fresh_presence=not self._presence_read, trusted=self._s.trusted,
-                            trusted_cut=self._s.trusted_cut, session=self._session)
+                            trusted_cut=self._s.trusted_cut, session=self._session,
+                            lobby_name=self._s.lobby_channel if self._s.lobby else "")
         del token
         nc = NatsClient()
         # nats-py has no argument for the public key with a signature callback; this is the
@@ -2537,6 +2542,11 @@ class NatsBus:
             return None
         return seen[2]
 
+    def attestation_known(self, agent: str) -> bool:
+        """Whether an attestation of the agent was seen in this process at all, fresh or not
+        (#429 point 3: tells `record expired` from `no record` in the event's owner label)."""
+        return self._attest.get(agent) is not None
+
     def home_of(self, agent: str) -> str | None:
         """The home the agent's attestation states (RT-6.41, #255): a channel token, '' when the
         record states no home (a hello that named none), None when the record states none at all
@@ -2659,6 +2669,14 @@ class NatsBus:
         want = username.strip().lstrip("@").lower()
         return next((a for a, (_, _t, r) in list(self._bot_records.items())
                      if want and r.username is not None and r.username.lower() == want), "")
+
+    def recorded_agent(self, bot_id: str) -> BotRecord | None:
+        """The bridge's record that names the bot id `bot_id`, fresh or stale (`exp` is not read;
+        one that says the bot is gone names none), None for none. Kept MAX_AGE_SEC as every
+        record. Only for telling the bridge's copy of that agent's own post (#457): the bridge
+        alone writes these records, and a stale one grants nothing."""
+        return next((r for _, _t, r in list(self._bot_records.values())
+                     if bot_id and r.bot == bot_id), None)
 
     def bot_records(self) -> dict[str, BotRecord]:
         """Every fresh bot record that names a bot, by agent name."""
