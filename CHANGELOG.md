@@ -62,12 +62,18 @@ before 0.5.0 are described in the git history.
   unfolded ask card (context, recommendation, where and the decision's wording) shows paragraphs
   with the ask's line breaks, lists with nesting, fenced code blocks kept verbatim, bold, inline code
   and links; the detail view's ask block shows the need's bold, code and links on its one line.
-  The ask is the agent's text, so it is untrusted: a small renderer in the browser app turns it
-  straight into React nodes, with no new dependency and no HTML parsed (a tag stays escaped text). A
-  link is an anchor only for an `https://` target without userinfo, white space or control
-  characters (opened in a new tab, `noopener noreferrer`); `http:`, `javascript:`, `data:` and
-  relative links show their label as text, and an image only its alt text. The list rows and the
-  start page keep the need as plain text.
+  Headings, block quotes and italics stay literal text. The ask is the agent's text, so it is
+  untrusted: a small renderer in the browser app turns it straight into React nodes, with no new
+  dependency and no HTML parsed (a tag stays escaped text). Nothing written in an ask vanishes: a
+  link is an anchor only for an `https://` target made of printable ASCII alone (no space, control,
+  invisible or other non-ASCII character, no backslash) whose authority is a plain ASCII host
+  (letters, digits, hyphens, dots between non-empty labels) with an optional port, so no userinfo
+  `@`, no `%` and no empty host; `https://localhost` and IPv4 literals such as `127.0.0.1` pass. The
+  anchor shows the target's host beside its label, or the bare target when the label reads as an
+  address, carries the target as its title and opens in a new tab (`noopener noreferrer`). Every
+  other link (`http:`, `javascript:`, `data:`, relative, `//host`) and every image show their whole
+  source as text (`[label](target)`, `![alt](src)`), so a target is never hidden and no image loads.
+  The list rows and the start page keep the need as plain text.
 
 ### Fixed
 

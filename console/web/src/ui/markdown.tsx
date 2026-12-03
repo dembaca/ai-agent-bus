@@ -8,10 +8,13 @@ import "./markdown.css"
  * every other tag stay escaped text, and nothing here uses dangerouslySetInnerHTML.
  * It knows paragraphs (the ask's line breaks kept), fenced code blocks (kept whole,
  * verbatim), ordered and unordered lists with nesting, `**bold**`, `` `code` `` and
- * links. A link becomes an anchor only for a plain `https://` target (safeHref);
- * every other one shows its label as text. An image never loads: its alt text
- * stands in its place. The parser is linear: no regular expression that can
- * backtrack, every search either consumes the text it read or is cached. */
+ * links; headings, block quotes and italics stay literal text. Nothing written
+ * may vanish: a link becomes an anchor only for a plain `https://` target with an
+ * ASCII host (safeHref), shown with that host beside its label (or as the bare
+ * target when the label looks like an address); every other link and every image
+ * shows its whole source as text, so nothing loads and no target is hidden. The
+ * parser is linear: no regular expression that can backtrack, every search
+ * either consumes the text it read or is cached. */
 
 type Block =
   | { t: "p"; lines: string[] }
@@ -35,35 +38,33 @@ export function MarkdownInline({ text }: { text: string }) {
   return <>{inline(text, false)}</>
 }
 
+/** The host part of an anchor's authority: ASCII letters, digits, hyphens and
+ * dots between non-empty labels, with an optional port. */
+const HOST = /^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*(:[0-9]{1,5})?$/
+
 /** The target as an anchor's href, or null when it may not be one: only
- * `https://` with a host, no userinfo (`@`) before the host's end, and no white
- * space, control, invisible or direction character, nor a backslash, anywhere. */
+ * `https://`, every character printable ASCII (no space, control, invisible or
+ * non-ASCII character) and no backslash, and an authority that is a plain ASCII
+ * host with an optional port (no userinfo `@`, no `%`, no empty host). Loopback
+ * and IPv4 literals (`https://localhost`, `https://127.0.0.1`) pass; the host
+ * shown beside the label says where the link goes. */
 export function safeHref(target: string): string | null {
   if (!target.startsWith("https://")) return null
   for (let i = 0; i < target.length; i++) {
-    if (unsafeChar(target.charCodeAt(i))) return null
+    const c = target.charCodeAt(i)
+    if (c < 0x21 || c > 0x7e || c === 0x5c) return null
   }
-  const rest = target.slice("https://".length)
-  const end = authorityEnd(rest)
-  const authority = rest.slice(0, end)
-  if (authority === "" || authority.includes("@")) return null
-  return target
+  return HOST.test(hostOf(target)) ? target : null
 }
 
-function unsafeChar(c: number): boolean {
-  if (c <= 0x20 || c === 0x7f || c === 0x5c) return true  // control, space, DEL, backslash
-  if (c >= 0x80 && c <= 0xa0) return true                  // C1 controls, no-break space
-  if (c >= 0x200b && c <= 0x200f) return true              // zero-width, direction marks
-  if (c >= 0x2028 && c <= 0x202e) return true              // line breaks, embeddings
-  return (c >= 0x2066 && c <= 0x2069) || c === 0xfeff      // isolates, BOM
-}
-
-function authorityEnd(rest: string): number {
+/** The authority of an `https://` target: up to its first `/`, `?` or `#`. */
+function hostOf(href: string): string {
+  const rest = href.slice("https://".length)
   for (let i = 0; i < rest.length; i++) {
     const ch = rest[i]
-    if (ch === "/" || ch === "?" || ch === "#") return i
+    if (ch === "/" || ch === "?" || ch === "#") return rest.slice(0, i)
   }
-  return rest.length
+  return rest
 }
 
 /* ---- blocks ---- */
@@ -139,26 +140,43 @@ function parsePara(lines: string[], i: number, depth: number, out: Block[]): num
 }
 
 function endsPara(line: string, depth: number): boolean {
-  return isBlank(line) || fenceOf(line) !== null || (depth < MAX_DEPTH && markerOf(line) !== null)
+  return isBlank(line) || fenceOf(line) !== null || (depth < MAX_DEPTH && interruptsPara(line))
+}
+
+/** As in CommonMark, an ordered item interrupts a paragraph only when it starts at 1,
+ * so a wrapped line such as `2026. weiter` stays in its paragraph. */
+function interruptsPara(line: string): boolean {
+  const m = markerOf(line)
+  return m !== null && (!m.ordered || m.start === 1)
 }
 
 type Marker = { indent: number; ordered: boolean; start: number; col: number; text: string }
 
 /** A list item's marker: `-`, `*` or `+`, or one to nine digits with `.` or `)`,
- * followed by a space or the line's end. */
+ * followed by a space and some content (a line that is only `-` or `2026.` is
+ * no item). */
 function markerOf(line: string): Marker | null {
   const indent = indentOf(line)
-  let end = indent
-  while (end < line.length && end - indent < 9 && line[end] >= "0" && line[end] <= "9") end++
-  const ordered = end > indent
-  const mark = line[end]
-  if (ordered ? mark !== "." && mark !== ")" : mark !== "-" && mark !== "*" && mark !== "+") return null
-  end++
-  if (end < line.length && line[end] !== " ") return null
+  const end = markEnd(line, indent)
+  if (end < 0 || line[end] !== " " || isBlank(line.slice(end))) return null
+  const ordered = isDigit(line[indent])
   const spaces = indentOf(line.slice(end))
-  const col = end + (spaces >= 1 && spaces <= 4 ? spaces : 1)
+  const col = end + (spaces <= 4 ? spaces : 1)
   const start = ordered ? Number(line.slice(indent, end - 1)) : 1
-  return { indent, ordered, start, col, text: line.slice(Math.min(col, line.length)) }
+  return { indent, ordered, start, col, text: line.slice(col) }
+}
+
+function isDigit(ch: string | undefined): boolean {
+  return ch !== undefined && ch >= "0" && ch <= "9"
+}
+
+/** The index just past the marker at `indent`, or -1 when there is none. */
+function markEnd(line: string, indent: number): number {
+  const c = line[indent]
+  if (c === "-" || c === "*" || c === "+") return indent + 1
+  let end = indent
+  while (end - indent < 9 && isDigit(line[end])) end++
+  return end > indent && (line[end] === "." || line[end] === ")") ? end + 1 : -1
 }
 
 /** A list: its items, each item's lines (dedented) parsed again as blocks one
@@ -289,10 +307,12 @@ function emit(sc: Scan, node: ReactNode) {
   sc.out.push(node)
 }
 
-/** A backslash before ASCII punctuation makes that character plain. */
+/** A backslash before a character that would otherwise be markup here (a
+ * backslash, backtick, `*`, `[`, `]` or `!`) makes it plain; every other
+ * backslash stays, so `C:\_tmp` keeps its own. */
 function escaped(sc: Scan): boolean {
   const ch = sc.s[sc.i + 1]
-  if (ch === undefined || !/[!-/:-@[-`{-~]/.test(ch)) return false
+  if (ch === undefined || !"\\`*[]!".includes(ch)) return false
   sc.text += ch
   sc.i += 2
   return true
@@ -315,26 +335,47 @@ function findRun(s: string, from: number, k: number): number {
   return -1
 }
 
+/** Just past the code span whose opening run starts at j, or just past that run
+ * when it has no closing run (then the run is plain text). */
+function pastCode(sc: Scan, j: number): number {
+  const k = runLength(sc.s, j)
+  const close = sc.noRun.has(k) ? -1 : findRun(sc.s, j + k, k)
+  if (close >= 0) return close + k
+  sc.noRun.add(k)
+  return j + k
+}
+
 /** `code`: its content verbatim, nothing inside it is markup. */
 function codeSpan(sc: Scan): boolean {
   const k = runLength(sc.s, sc.i)
-  const close = sc.noRun.has(k) ? -1 : findRun(sc.s, sc.i + k, k)
-  if (close < 0) {
-    sc.noRun.add(k)
-    sc.text += sc.s.slice(sc.i, sc.i + k)
-    sc.i += k
+  const end = pastCode(sc, sc.i)
+  if (end === sc.i + k) {
+    sc.text += sc.s.slice(sc.i, end)
+    sc.i = end
     return true
   }
-  let body = sc.s.slice(sc.i + k, close)
+  let body = sc.s.slice(sc.i + k, end - k)
   if (body.length > 2 && body.startsWith(" ") && body.endsWith(" ") && body.trim() !== "") body = body.slice(1, -1)
   emit(sc, <code key={sc.out.length}>{body}</code>)
-  sc.i = close + k
+  sc.i = end
   return true
 }
 
-/** **bold**: its content parsed again for code and links, not for bold. */
+/** The closing `**` at or after `from`, skipping code spans and escapes, or -1. */
+function boldEnd(sc: Scan, from: number): number {
+  let j = from
+  while (j < sc.s.length - 1) {
+    const c = sc.s[j]
+    if (c === "*" && sc.s[j + 1] === "*") return j
+    j = c === "\\" ? j + 2 : c === "`" ? pastCode(sc, j) : j + 1
+  }
+  return -1
+}
+
+/** **bold**: its content parsed again for code and links, not for bold. A `**`
+ * inside a code span does not close it. */
 function bold(sc: Scan): boolean {
-  const close = sc.noBold ? -1 : sc.s.indexOf("**", sc.i + 2)
+  const close = sc.noBold ? -1 : boldEnd(sc, sc.i + 2)
   if (close < 0) sc.noBold = true
   if (close <= sc.i + 2) return false
   emit(sc, <strong key={sc.out.length}>{inline(sc.s.slice(sc.i + 2, close), true)}</strong>)
@@ -368,21 +409,39 @@ function targetEnd(sc: Scan, close: number): number {
   return at
 }
 
-/** [label](target) and ![alt](target), with `open` at the `[`. A link becomes an
- * anchor only for a safe target (safeHref); otherwise, and for every image, only
- * the label or alt text shows, as plain text. */
+
+/** [label](target) and ![alt](src), with `open` at the `[`. A link becomes an
+ * anchor only for a safe target (safeHref). A refused link and every image show
+ * their whole source as text, so no target is hidden from the reader. A label
+ * holding a `[` is no link: a linked image stays its source. */
 function link(sc: Scan, open: number): boolean {
   const close = nearest(sc, "]", open + 1)
   if (close < 0 || close - open > MAX_LABEL || sc.s[close + 1] !== "(") return false
+  const label = sc.s.slice(open + 1, close)
+  if (label.includes("[")) return false
   const paren = targetEnd(sc, close)
   if (paren < 0) return false
-  const label = sc.s.slice(open + 1, close)
   const href = open === sc.i ? safeHref(sc.s.slice(close + 2, paren).trim()) : null
-  if (href) {
-    emit(sc, <a key={sc.out.length} href={href} rel="noopener noreferrer" target="_blank">{label || href}</a>)
-  } else {
-    sc.text += label
-  }
+  if (href) emit(sc, anchor(label.trim(), href, sc.out.length))
+  else sc.text += sc.s.slice(sc.i, paren + 1)
   sc.i = paren + 1
   return true
+}
+
+/** A label that reads as an address: a scheme, `www.`, an `@`, or a dotted name. */
+function looksLikeAddress(label: string): boolean {
+  return /:\/\/|^www\.|@/i.test(label) || /^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+([/:?#]|$)/.test(label)
+}
+
+/** The anchor always shows where it goes: the label with the target's host
+ * beside it, or the bare target when the label is empty or reads as an
+ * address (it could name another site); the full target is its title too. */
+function anchor(label: string, href: string, key: number): ReactNode {
+  const bare = label === "" || looksLikeAddress(label)
+  return (
+    <Fragment key={key}>
+      <a href={href} title={href} rel="noopener noreferrer" target="_blank">{bare ? href : label}</a>
+      {!bare && <span className="md__host"> ({hostOf(href)})</span>}
+    </Fragment>
+  )
 }

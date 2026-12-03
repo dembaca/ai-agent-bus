@@ -113,10 +113,11 @@ describe("Asks (#285)", () => {
       decision: "Merge <b>PR 118</b>",
     })
     expect(html).toContain("<ul><li><p><strong>merge</strong> <code>PR 118</code> first</p></li>")
-    expect(html).toContain('<a href="https://github.com/o/r/pull/118" rel="noopener noreferrer" target="_blank">the PR</a>')
+    expect(html).toContain('<a href="https://github.com/o/r/pull/118" title="https://github.com/o/r/pull/118" ' +
+      'rel="noopener noreferrer" target="_blank">the PR</a><span class="md__host"> (github.com)</span>')
     expect(html).not.toContain("<script")
-    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt; and click")
-    expect(html).not.toContain("javascript:")
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt; and [click](javascript:alert(1))")
+    expect(html).not.toContain('href="javascript:')
     expect(html).toContain("Merge &lt;b&gt;PR 118&lt;/b&gt;")
   })
 

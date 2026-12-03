@@ -21,3 +21,4 @@
 }
 .md pre code { padding: 0; background: none; }
 .md a { color: var(--task); text-decoration: underline; }
+.md__host { color: var(--muted); }

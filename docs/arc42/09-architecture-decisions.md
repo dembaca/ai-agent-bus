@@ -6848,17 +6848,33 @@ recommendation, where and the decision's wording as Markdown blocks (paragraphs
 with the ask's line breaks, ordered and unordered lists with nesting, fenced code
 blocks kept whole and verbatim as RT-6.11 writes them, bold, inline code and
 links), and the detail view's ask block renders the need inline (bold, code,
-links) on its one line; the list rows and the start page keep it plain text. The
-text is the agent's, so untrusted: a small renderer of its own
+links) on its one line; the list rows and the start page keep it plain text.
+Headings, block quotes and italics are not rendered: they stay literal text.
+Leading tabs count as four spaces, also inside a fenced block. The text is the
+agent's, so untrusted: a small renderer of its own
 (`console/web/src/ui/markdown.tsx`) turns it straight into React nodes and never
 parses HTML, so a tag such as `<script>` or `<img onerror=…>` stays escaped text
-and nothing is executed or loaded. A link becomes an anchor only when its target
-starts with `https://` and holds no userinfo (`@`) in its authority and no white
-space, control, invisible or direction character, opened in a new tab with
-`rel="noopener noreferrer"`; every other target (`http:`, `javascript:`, `data:`,
-relative, `//host`) shows the label as plain text, and an image never loads, its
-alt text stands in its place. The parser stays linear on long or hostile input
-(no backtracking expression, cached searches, lists nested at most eight deep).
+and nothing is executed or loaded. **Nothing written in an ask vanishes**, least
+of all from the decision a human approves. A link becomes an anchor only when its
+target starts with `https://`, every character of it is printable ASCII (no
+space, control, invisible or other non-ASCII character) and none a backslash,
+and its authority is a plain ASCII host (letters, digits and hyphens in non-empty
+labels between dots) with an optional port: so no userinfo `@`, no `%`, no empty
+host and no IPv6 literal. `https://localhost` and IPv4 literals such as
+`https://127.0.0.1` pass, kept simple, since the anchor names its host. The anchor
+always shows where it goes: the target's host beside the label, or the bare
+target when the label is empty or reads as an address (a scheme, `www.`, an `@`
+or a dotted name, which could name another site); the target is its title too,
+and it opens in a new tab with `rel="noopener noreferrer"`. A refused link
+(`http:`, `javascript:`, `data:`, relative, `//host`, or any target above) and
+every image show their whole source as text (`[label](target)`, `![alt](src)`),
+so no target is hidden and no image loads; a label holding a `[` is no link, so a
+linked image stays its source too. Bold does not close inside a code span, a
+backslash is dropped only before a character that would be markup (`\`, a
+backtick, `*`, `[`, `]`, `!`), and a line that is only a list marker (`-`,
+`2026.`) is no list item; an ordered item interrupts a paragraph only from 1. The
+parser stays linear on long or hostile input (no backtracking expression, cached
+searches, lists nested at most eight deep).
 Rejected: a Markdown library with an HTML sanitizer, a new dependency and an HTML
 path where none is needed; escaping everything, which is what made long asks hard
 to read.

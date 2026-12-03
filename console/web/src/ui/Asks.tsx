@@ -191,8 +191,8 @@ const CARD_PARTS = [["Context", "context"], ["Recommendation", "recommendation"]
  * ("may answer"), who also get the answer box; everybody else reads the title and
  * the answers an approval always has (go / no-go) as plain text. The card's
  * texts and the decision's wording are the ask's Markdown, rendered inert (#519,
- * markdown.tsx): no HTML, links only to https, no images; long ones wrap, never
- * cut. The box's buttons are disabled. */
+ * markdown.tsx): no HTML, anchors only to https, a refused link and every image
+ * shown as their source text; long ones wrap, never cut. The box's buttons are disabled. */
 export function Unfolded({ ask, fresh, onThread }: {
   ask: Ask
   fresh: number
