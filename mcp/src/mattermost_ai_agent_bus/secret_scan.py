@@ -176,6 +176,13 @@ def _spans(text: str, named_ids: bool, file: bool) -> Iterator[tuple[int, int]]:
         for m in _FILE_ASSIGNED.finditer(text):
             yield m.span()  # the file scan names the line; nothing of it is shown
         return
+    yield from _error_line_spans(text)
+    yield from _runs(text, named_ids)
+
+
+def _error_line_spans(text: str) -> Iterator[tuple[int, int]]:
+    """The detectors an error line has and a file's line has not: `curl -u`, `-p`, a userinfo
+    with a `/` or without a scheme."""
     for m in _CURL_USER.finditer(text):
         yield m.span(1)
     for m in _DASH_P.finditer(text):
@@ -183,7 +190,6 @@ def _spans(text: str, named_ids: bool, file: bool) -> Iterator[tuple[int, int]]:
     for pattern in (_USERINFO_SLASH, _USERINFO_BARE):
         for m in pattern.finditer(text):
             yield m.span(1)
-    yield from _runs(text, named_ids)
 
 
 def findings(text: str, *, named_ids: bool = False, file: bool = False) -> list[tuple[int, int]] | None:
