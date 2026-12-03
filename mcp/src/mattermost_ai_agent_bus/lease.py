@@ -2014,8 +2014,9 @@ def _waiting_marks(text: str, reachable: bool, uid: str, now: int) -> str:
 def _handed_ids(rows: list[dict[str, Any]], uid: str, home: str, now: float) -> list[str]:
     """The agent the holder this server's own view saw last hands the crown back to by its status
     (point 3), by id, this agent left out: the peers leave a free crown to it while the mark runs.
-    A mark written by any other agent (a guest, a foreign agent, a peer that never held the crown)
-    is worth nothing: only a releasing holder hands back (fcae45's read of 8fef8d30)."""
+    A mark written by any other agent is left out here; one whose writer does not stand for the
+    crown is left out by _taker_waits, which has the election (fcae45's reads of 8fef8d30 and
+    0d9aa031): a crown emoji alone makes an agent the holder seen last, not one that hands back."""
     return [named for _, named in _handed_pairs(rows, uid, home, now)]
 
 
@@ -2122,7 +2123,7 @@ async def _nats_moves(client: ChatPort, uid: str, view: CrownView,
     take of its own, is a move to it (a line and its event); another one named after this agent
     held it, by no release or step aside of its own, is a move from it (its event only). A view
     with no holder changes nothing; an unknown one is never read here."""
-    if not view.holder or (view.handover is not None and view.handover[1] != view.me):
+    if not view.holder or _handover_elsewhere(view):
         return  # none, or a handover to another one pending: the claims have not settled (#539)
     me = crownmove.Agent(view.me, view.me)
     if not view.mine:
@@ -2143,6 +2144,18 @@ async def _nats_moves(client: ChatPort, uid: str, view: CrownView,
             links = await _linked_owned(client, _nats_source, rows)
         row = next((r for r in rows if links.get(str(r["id"])) == old.key or str(r["id"]) == old.key), None)
     _to_tell.append((True, True, old, me, _why_left(row, view, old.key)))
+
+
+def _handover_elsewhere(view: CrownView) -> bool:
+    """A handover to another agent counts: no move to tell. Once its taker holds, that taker is the
+    holder this server saw last, so a later move names it, not the agent that released (the
+    crown's read of 0d9aa031); this agent's own record of a hold it gave up stays as it is."""
+    if view.handover is None or view.handover[1] == view.me:
+        return False
+    last = crownmove.seen()
+    if view.holder == view.handover[1] and (last is None or last.key != view.me):
+        crownmove.saw(crownmove.Agent(view.holder, view.holder))
+    return True
 
 
 async def _tell_moves(client: ChatPort) -> None:

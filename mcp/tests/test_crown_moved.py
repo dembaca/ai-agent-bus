@@ -638,3 +638,26 @@ async def test_a_hand_mark_counts_only_when_its_writer_stands(
     client = types.SimpleNamespace(work_channel_name="agents")
     rows = _hand_rows("w" * 26, "agent-writer", "agent-named")
     assert await lease._taker_waits(client, rows, "u" * 26) is waits  # type: ignore[arg-type]
+
+
+async def test_a_handover_taker_that_holds_is_the_holder_seen_last(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The crown's read of 0d9aa031 (RT-6.38 step 12): agent-a released naming agent-b, whose take
+    landed; while that handover counts, a third agent tells nothing but records agent-b as the holder
+    it saw last. If the crown then comes to it, the move names agent-b, and a later release hands it
+    back to agent-b, not to agent-a."""
+    crownmove.reset()
+    _to_tell: list[Any] = []
+    monkeypatch.setattr(lease, "_to_tell", _to_tell)
+    await lease._nats_moves(None, "u" * 26, lease.CrownView(me=NAME_ME, holder=NAME_A))  # type: ignore[arg-type]
+    assert crownmove.seen().key == NAME_A  # type: ignore[union-attr]
+    handover = (NAME_A, NAME_B, 0.0)
+    await lease._nats_moves(None, "u" * 26,  # type: ignore[arg-type]
+                            lease.CrownView(me=NAME_ME, holder=NAME_A, handover=handover))
+    assert crownmove.seen().key == NAME_A  # type: ignore[union-attr]  # not taken yet
+    await lease._nats_moves(None, "u" * 26,  # type: ignore[arg-type]
+                            lease.CrownView(me=NAME_ME, holder=NAME_B, handover=handover))
+    assert crownmove.seen().key == NAME_B and _to_tell == []  # type: ignore[union-attr]
+    monkeypatch.setattr(lease, "_nats_source", None)
+    await lease._nats_moves(None, "u" * 26, lease.CrownView(me=NAME_ME, holder=NAME_ME))  # type: ignore[arg-type]
+    assert [old.key for _, _, old, _, _ in _to_tell] == [NAME_B]
+    assert crownmove.came_from().key == NAME_B  # type: ignore[union-attr]
