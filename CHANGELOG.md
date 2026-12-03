@@ -16,7 +16,11 @@ before 0.5.0 are described in the git history.
   between identities, not confirmed, no member, no username), and nothing changes; at most 100
   names a call. The answer names each name with the `sub` it resolved to, the log keeps both. A
   name that moves on later leaves the membership with the old `sub`, removed with `--sub`. A
-  call with nothing to add or remove is now refused by the service too (400). The operator
+  call with nothing to add or remove is now refused by the service too (400), and so is one
+  that both adds and removes one identity, by names, by subs or one of each (400, before only
+  the removal held). A refused name is echoed and logged quoted, escaped and cut to about 70
+  characters. A name resolves to whoever last proved it on the bus, so a name Mattermost gave to
+  someone else resolves to its earlier holder until one of them logs in. The operator
   guide's chapter on adding a person by username is written.
 
 - **The login command `/ai-agent-bus:login` (#511, #527 row 9).** A Claude Code plugin command

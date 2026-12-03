@@ -3,7 +3,6 @@ package admin
 import (
 	"errors"
 	"net/http"
-	"regexp"
 
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
@@ -13,7 +12,7 @@ import (
 const accountProduct = "mattermost"
 
 // accountNameRE is a bus username: what the index may hold as a name.
-var accountNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+var accountNameRE = directory.UsernameRE
 
 // accountView is what the account endpoints answer.
 type accountView struct {

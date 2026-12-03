@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -193,7 +194,46 @@ func TestMembersNameFormIsRefused(t *testing.T) {
 	for _, n := range []string{"Bob", "bo b", "bo\x01b", "аlice", "", ".bob"} {
 		b, _ := json.Marshal(membersBody{AddNames: []string{n}})
 		code, body := e.patch(t, e.carol, string(b))
-		wantRefused(t, fmt.Sprintf("%q", n), code, body, n, "bad_name", "is no bus username")
+		wantRefused(t, fmt.Sprintf("%q", n), code, body, strconv.QuoteToASCII(n), "bad_name", "is no bus username")
+	}
+}
+
+// A refused name is echoed and logged cut and escaped, never whole.
+func TestMembersLongNameIsCutInAnswerAndLog(t *testing.T) {
+	var logs bytes.Buffer
+	e := byName(t, Config{Log: slog.New(slog.NewTextHandler(&logs, nil))})
+	long := "A" + strings.Repeat("\u0430", 10000)
+	b, _ := json.Marshal(membersBody{AddNames: []string{long}})
+	code, body := e.patch(t, e.carol, string(b))
+	want(t, "long", code, 422, body)
+	r := refusals(t, body)
+	if len(r.Refused) != 1 || len(r.Refused[0].Name) > 80 || !strings.HasPrefix(r.Refused[0].Name, `"A\u0430`) || !strings.HasSuffix(r.Refused[0].Name, `..."`) {
+		t.Fatalf("refusal: %+v", r.Refused)
+	}
+	if len(body) > 600 || logs.Len() > 2000 || strings.Contains(logs.String(), "\u0430") {
+		t.Fatalf("echoed whole: answer %d bytes, log %d bytes", len(body), logs.Len())
+	}
+}
+
+// A call that both adds and removes one identity, by names or by a sub and
+// a name, is refused and changes nothing.
+func TestMembersContradictoryCallIsRefused(t *testing.T) {
+	e := byName(t, Config{}, "bob")
+	code, body := e.patch(t, e.carol, `{"add_names":["bob"]}`)
+	want(t, "add", code, 200, body)
+	for _, tc := range []struct{ body, names string }{
+		{`{"add_names":["bob"],"remove_names":["bob"]}`, "adds and removes bob;"},
+		{`{"add":["sub-bob"],"remove_names":["bob"]}`, "adds and removes bob and sub-bob;"},
+		{`{"add_names":["bob"],"remove":["sub-bob"]}`, "adds and removes bob and sub-bob;"},
+	} {
+		code, body = e.patch(t, e.carol, tc.body)
+		want(t, tc.body, code, 400, body)
+		if !strings.Contains(body, tc.names) {
+			t.Fatalf("%s: %s", tc.body, body)
+		}
+	}
+	if !slices.Equal(e.members(t), []string{"sub-bob"}) {
+		t.Fatalf("changed: %v", e.members(t))
 	}
 }
 

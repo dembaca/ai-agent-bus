@@ -414,7 +414,12 @@ authd dir members rm payments-dev --sub <sub>         # someone who left, by id
   username (lower case ASCII letters, digits, `.`, `_`, `-`; at most 64). At most 100
   names a call.
 - **The answer names the Keycloak id** each name resolved to, the one `authd dir show`
-  lists: check that it is whom you meant (`added alice → <sub>`).
+  lists: check that it is whom you meant (`added alice → <sub>`). A name resolves to
+  whoever last proved it on the bus: when Mattermost gives a name to someone else, it
+  still resolves to the earlier holder until one of the two logs in on the bus. Checking
+  the name against Mattermost when a person is added is a later option.
+- **A call that adds and removes the same person** (by name, by id, or one of each) is
+  refused and changes nothing.
 - **A word is always a name.** A Keycloak id goes after `--sub`; without it, an id is
   looked up as a name and refused.
 - **A membership belongs to the person, not the name.** If a name later moves to

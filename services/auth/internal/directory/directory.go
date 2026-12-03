@@ -147,6 +147,10 @@ var nameAnchorRE = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
 // productRE: a chat product's name in an account key.
 var productRE = regexp.MustCompile(`^[a-z]{1,16}$`)
 
+// UsernameRE is a bus username, the form of a chat account's name the admin
+// API and `authd dir` take (ASCII only, so no look-alike of another script).
+var UsernameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+
 // MaxTrusted is how many names of a host's trust list are resolved.
 const MaxTrusted = 32
 

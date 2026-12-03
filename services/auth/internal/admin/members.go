@@ -2,7 +2,6 @@ package admin
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -69,6 +68,10 @@ func (h *handler) patchMembers(w http.ResponseWriter, r *http.Request, id token.
 	}
 	if len(refused) > 0 {
 		h.refuseNames(w, id, name, refused)
+		return
+	}
+	if both := contradictions(b, added, removed); len(both) > 0 {
+		fail(w, http.StatusBadRequest, "the call both adds and removes "+strings.Join(both, ", ")+"; nothing changed")
 		return
 	}
 	set := memberSet(cur.Members, b, added, removed)
@@ -169,8 +172,9 @@ func (h *handler) resolveNames(ctx context.Context, b membersBody, members []str
 // the strict reader; a name to remove must resolve to a member.
 func (h *handler) resolveName(ctx context.Context, name string, removing bool, members []string) (nameSub, *nameRefusal, error) {
 	if !accountNameRE.MatchString(name) {
-		return nameSub{}, &nameRefusal{Name: name, Code: "bad_name",
-			Reason: fmt.Sprintf("%+.70q is no bus username (a-z, 0-9, . _ -; at most 64)", name)}, nil
+		shown := shortName(name)
+		return nameSub{}, &nameRefusal{Name: shown, Code: "bad_name",
+			Reason: shown + " is no bus username (a-z, 0-9, . _ -; at most 64)"}, nil
 	}
 	sub, state, err := h.store.ResolveName(ctx, accountProduct, name)
 	if err != nil {
@@ -219,6 +223,44 @@ func (h *handler) refuseNames(w http.ResponseWriter, id token.Identity, channel 
 		"error":   "names refused, nothing changed: " + strings.Join(reasons, "; "),
 		"refused": refused,
 	})
+}
+
+// shortName is a name that breaks the username rule as the answer and the
+// log show it: quoted, escaped to ASCII and cut to about 70 characters, so a
+// long or odd name is never echoed whole.
+func shortName(name string) string {
+	q := strconv.QuoteToASCII(name)
+	if len(q) > 72 {
+		q = q[:70] + `..."`
+	}
+	return q
+}
+
+// contradictions names each identity the call both adds and removes, after
+// the names are resolved: by its names, or by its `sub` when given as one.
+func contradictions(b membersBody, added, removed []nameSub) []string {
+	adds, drops := map[string][]string{}, map[string][]string{}
+	for _, s := range b.Add {
+		adds[s] = append(adds[s], s)
+	}
+	for _, ns := range added {
+		adds[ns.Sub] = append(adds[ns.Sub], ns.Name)
+	}
+	for _, s := range b.Remove {
+		drops[s] = append(drops[s], s)
+	}
+	for _, ns := range removed {
+		drops[ns.Sub] = append(drops[ns.Sub], ns.Name)
+	}
+	var out []string
+	for sub, labels := range adds {
+		if more, ok := drops[sub]; ok {
+			all := uniq(append(slices.Clone(labels), more...))
+			out = append(out, strings.Join(all, " and "))
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // memberSet is the new member list: the removals first, then the additions,

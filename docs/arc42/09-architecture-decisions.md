@@ -7557,7 +7557,11 @@ What the build decided where the text above left it open:
   the name and the `sub` of every change.
 - **`--sub`.** A word is always a name; `--sub` makes the words after it Keycloak
   ids, and the two mix in one call. A name given twice, or beside its own `sub`,
-  counts once.
+  counts once; one identity both added and removed in one call is refused (400).
+- **Whom a name means.** Whoever last proved it on the bus: the index follows
+  Mattermost only at a proven login, so a name given to someone else resolves to its
+  earlier holder until one of them logs in. Asking Mattermost at the time of adding
+  is a later option.
 - **A membership is the identity's.** A name that moves on leaves the membership
   with the old `sub`; removing by that name is refused with "use --sub".
 

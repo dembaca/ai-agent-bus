@@ -18,7 +18,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -278,7 +277,7 @@ func (c *cli) check(pos []string) error {
 }
 
 // accountNameRE is a bus username, as the API wants it.
-var accountNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+var accountNameRE = directory.UsernameRE
 
 // checkMembers validates `members add|rm <channel> <name>... [--sub <sub>...]`.
 func checkMembers(pos []string) error {
