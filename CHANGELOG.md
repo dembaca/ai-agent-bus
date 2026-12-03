@@ -151,20 +151,19 @@ Needs: bridge on this release before the login service.
   `get_file` takes the bridge's file request there, which still checks that the file lies in
   that channel.
 
-- **A tool's error keeps its words and loses only a credential's value (#408).** The error line
-  hid the whole message as soon as it named a secret: `MM_REG_SECRET is required for session_start`
-  reached a session as "details hidden", which cost one session an hour. Now one detector
-  (`secret_scan`) finds the values (a key block, a JWT, an NKey seed, cloud and API tokens, a
-  Bearer or Basic credential, a URL's userinfo, an assignment's value under a secret's name, a long
-  key-like run that is no id) and replaces each with `[redacted]`; and a line holding a secret's stem (`passw`, `token`, `auth`,
-  `sess` …) is redacted from the stem's word to its end, nothing judging where a value ends, unless
-  only a closed list of state and link words, punctuation and the bus's own names follow it. So the
-  issue's two messages read whole and `token expired: abc123` keeps only what came before `token`;
-  `key`, `code` and `seed` count as stems too (`exit code 1` reads, `missing key: channel_id` reads
-  `missing [redacted]`), and `auth` anywhere in a word but `author`, so `oauth=<value>` goes. A
-  text it cannot judge still leaves only the exception's type. `attach`'s file scan (the outbox, #521) moved onto
-  the same module (`secret_lines`, refused by line number), with #521's patterns and tests; a file
-  leaves out the long-run rule, and a `git` remote's userinfo passes.
+- **The bus's own refusals read whole in a tool's error line (#408).** The line hid the whole
+  message as soon as it named a secret: `MM_REG_SECRET is required for session_start` reached a
+  session as "details hidden", which cost one session an hour. Now a refusal the bus writes itself
+  (`BusError`: a literal or a template of named constants, checked at every raise site by a test)
+  is shown as written: that message, `bot token required (… session_start or CB_MM_BOT_TOKEN)`,
+  the registrar's other settings and the `pass channel_id` refusals. Any other text keeps the old
+  word gate, grown by `pass`, `cred`, `enroll`, `priv`, `pw`, `pin` and matched inside a word
+  (`--password`, `oauth`, `unauthorized`); a text without such a word loses every
+  credential-shaped value in place (`secret_scan`: key blocks, JWTs, NKey seeds, cloud and API
+  tokens, Bearer or Basic credentials, a URL's userinfo, `curl -u`, `-p`, long key-like runs that
+  are no id). `attach`'s file scan (the outbox, #521) moved onto the same module
+  (`secret_lines`, refused by line number), with #521's patterns and tests; a `git` remote's
+  userinfo passes there.
 
 - **The console's short agent names come from a setting, not from one lab's bot names (#467).** The
   agent list stripped three fixed prefixes, one lab's registrar names. It now strips the prefixes in

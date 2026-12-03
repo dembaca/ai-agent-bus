@@ -777,7 +777,8 @@ async def test_a_crashing_tool_names_its_cause():
 def test_a_cause_that_may_hold_a_credential_names_the_type_only():
     from mattermost_ai_agent_bus import server as srv
 
-    # #408: the value goes, the words stay (secret_scan; the full list in test_secret_scan)
+    # #408: a secret's word hides the text, a value without one is redacted (secret_scan.error_text;
+    # the full corpus in test_secret_scan, the bus's own refusals in test_bus_error)
     for text, value in (("posting failed token=SECRETSECRET", "SECRETSECRET"),
                         ('{"token": "abc123xyz"}', "abc123xyz"), ("nats://bot:hunter2@host:4222", "hunter2"),
                         ("api_key=abcdefgh", "abcdefgh"), ("Bearer abcdef", "abcdef"),
@@ -787,7 +788,7 @@ def test_a_cause_that_may_hold_a_credential_names_the_type_only():
                         ("password=abc", "=abc"), ("Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
                         ("X-Enrollment-Secret abc123", "abc123"), ("a" * 20, "a" * 20)):
         got = srv._cause_text(RuntimeError(text))
-        assert value not in got and "[redacted]" in got, (text, got)
+        assert value not in got and ("[redacted]" in got or "details hidden" in got), (text, got)
     # a text is judged whole (the crown's read of #530); one over secret_scan.MAX_LINE hides
     assert "details hidden" in srv._cause_text(RuntimeError("x" * 5000))
     assert srv._cause_text(RuntimeError("boom")) == "RuntimeError: boom"
@@ -812,7 +813,7 @@ def test_an_id_in_a_cause_is_no_credential():
     for text, value in (("abcdefghijklmnopqrstuvwx", "abcdefghijklmnopqrstuvwx"), ("A1b2C3d4" * 4, "A1b2C3d4"),
                         ("a" * 33, "a" * 33), ("token=abcdefgh", "abcdefgh")):
         got = srv._cause_text(RuntimeError(text))
-        assert value not in got and "[redacted]" in got, (text, got)
+        assert value not in got and ("[redacted]" in got or "details hidden" in got), (text, got)
     # #441's review: a bare 26-character run is a Mattermost token's shape, not an id — it is
     # shown only in a NotFound that names it, never bare and never in another cause.
     bare = "z" * 26

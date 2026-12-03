@@ -1,9 +1,14 @@
-"""What in a text looks like a credential's value (#408): one set of patterns for every place
-that must not carry one out of the server - a tool's error line (RT-6.11 step 1, redacted in
-place) and, once #508 moves onto it, a file `attach` refuses (by line number, never content).
+"""What in a text looks like a credential (#408): one set of patterns for every place that must
+not carry one out of the server - a tool's error line (RT-6.11 step 1) and a file `attach` refuses
+(by line number, never content, #521).
 
-A value counts, never a name: `CB_MM_BOT_TOKEN` or "the session" in a text stay readable, while
-`MM_REG_SECRET=s3cr3t-Value` loses its value. What counts:
+A tool's error line takes two steps (`error_text`). Text the bus did not write is judged by a word
+gate first: a secret's word anywhere in it, also inside a longer word (`--password`, `oauth`,
+`PGPASSWORD`, `passcode`, `unauthorized`, `nkey`), hides it whole, as before #408 (the crown's cut
+on #530, n1:ai-agent-bus-dev:7236: six rounds of patterns showed that a redactor for text we do
+not control cannot be complete). The bus's own refusals pass that gate by where they come from,
+not by their words (`buserror.BusError`, shown as written by `server._cause_text`). A text
+without such a word still loses every value the detectors find:
 
 - a private key block (`-----BEGIN … PRIVATE KEY-----` to its end), a PGP private key block,
   an NKey seed (`S` and a type letter, then 56 base32 characters);
@@ -15,23 +20,9 @@ A value counts, never a name: `CB_MM_BOT_TOKEN` or "the session" in a text stay 
   one, a 26-character Mattermost id only where a word naming an id stands before it
   (`post 9qftu…`, #429, #441), and a name-shaped run (`CB_BRIDGE_MM_ADMIN_TOKEN_FILE`, words
   joined by `_`, `-`, `.` or `/`) is no value either;
-- `curl -u <user>:<password>`.
+- `curl -u <user>:<password>` and `-p <password>`.
 
-On an error line a secret's stem decides, and nothing judges where a value ends (the crown's
-design call on #530): a line holding one is redacted from the stem's word to the line's end, and
-a quoted string or a credential-like token before it goes too. The stems, matched in any case:
-`passw`, `passphrase`, `pwd`, `secret`, `token`, `cred`, `bearer`, `jwt`, `cookie`, `apikey`,
-`signat`, `mmauth`, `auth` (not `author`) anywhere in a word; `sess`, `private`, `enroll` at a
-word's or a name part's start; `sig`, `pw`, `basic`, `key`, `code`, `seed` as a whole part, `pass`
-as a longer name's part or before `=`/`:` (the verb in `pass channel_id` is none); a `code`
-directly before a number of at most three digits reads (`exit code 1`); `missing key: channel_id`
-reads `missing [redacted]`, the cost the old gate paid too. One exemption, an allow-list and
-no judgement: a stem's word stays when everything after it on the line is a word of the closed
-list (`_CLOSED_WORDS`: states, `is`/`was`/`not`, `or`/`for`/`to` …), punctuation, the bus's own
-`session_start`/`session_end` or a bare `CB_`/`MM_` name. So `bot token required (session_start or
-CB_MM_BOT_TOKEN)` and `MM_REG_SECRET is required for session_start` read whole, while `token
-expired: abc123` loses everything from `token` on. A file's line takes #521's rule instead (its
-key list, any value after `=`/`:`, a JSON key), and no stem.
+A file's line takes #521's rule instead (its key list, any value after `=`/`:`, a JSON key).
 
 Every pattern is anchored at a fixed token or has bounded repeats, so a scan runs in time
 linear in the text (#508's third read: an unbounded `[a-z]*://` was quadratic). A line longer
@@ -83,10 +74,6 @@ _FILE_ASSIGNED = re.compile(
     r"|api_key|apikey|access_key|private_key|client_secret|mm_auth|enrollment)\s*[:=]\s*[\x21-\x7e]"
     r"|\"(?:password|secret|token|refresh_token|credential|api_key|client_secret|access_key"
     r"|secret_key)\"\s*:\s*\"")
-_STATE_WORDS = frozenset({"none", "null", "nil", "true", "false", "yes", "no", "on", "off", "empty",
-                          "unset", "missing", "required", "invalid", "expired", "ok", "set",
-                          "given", "refused", "denied", "unknown", "absent", "present"})
-_LETTER, _DIGIT = re.compile(r"[A-Za-z]"), re.compile(r"[0-9]")
 _RUN = re.compile(r"[A-Za-z0-9+/_.-]{20,}={0,2}")  # `=` only as base64's padding: `K=v` is two
 _NATS_NAME = re.compile(r"nats-[a-z0-9]{24,26}")
 _MM_ID = re.compile(r"[a-z0-9]{26}")
@@ -114,110 +101,16 @@ def _name_shaped(run: str) -> bool:
     return len(parts) > 1 and all(len(p) <= 12 and (p.isalpha() or p.isdigit()) for p in parts)
 
 
-# The stems (the crown's list on #530, n1:ai-agent-bus-dev:7152/7154, and fcae45's n1:…:7156).
-_STEM_ANY = re.compile(r"(?i)passw|passphrase|pwd|secret|token|cred|bearer|jwt|cookie"
-                       r"|api[_-]?key|signat|mmauth|auth(?!or(?!iz))")  # `oauth`; never `author`
-_STEM_START = ("sess", "private", "enroll")      # at a word's or a name part's start
-# `key`, `code`, `seed` are stems like the others (fcae45's read of 65360205: judging their value
-# again leaked); a `code` directly before a number of at most three digits reads (`exit code 1`).
-_STEM_WHOLE = frozenset({"sig", "pw", "basic", "key", "keys", "code", "codes", "seed", "seeds"})
-_SHORT_NUMBER = re.compile(r"[0-9]{1,3}")
-# `pass` only as a longer name's part (`SMTP_PASS`) or before `=`/`:` (`pass=`): the verb in the
-# bus's own errors (`pass channel_id`, `pass human`) is no secret.
-_ASSIGN_NEXT = re.compile(r"[ \t]{0,3}[:=]")
-# The closed list a stem's word may be followed by and still read (each word a test row).
-_CLOSED_WORDS = _STATE_WORDS | frozenset({
-    "is", "was", "are", "were", "be", "been", "not", "has", "had", "now",
-    "or", "and", "for", "to", "of", "in", "on", "at", "by", "with", "from", "the", "a", "an"})
-_BUS_NAMES = frozenset({"session_start", "session_end"})  # the bus's own tools: names, not keys
-_BARE_ENV = re.compile(r"(?:CB|MM)_[A-Z0-9_]+")          # never any upper-case word (the crown)
-_LINE_TOKEN = re.compile(r"[A-Za-z0-9_./-]{1,256}|\S")
-_NAME_PART = re.compile(r"[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])")
-_QUOTED = re.compile(r"'[^'\n]{0,512}'|\"[^\"\n]{0,512}\"")
-
-
-def _parts(word: str) -> list[str]:
-    """A word's name parts, lower case: split at `_`, `.`, `-`, `/` and camelCase humps."""
-    return [w.lower() for piece in re.split(r"[_./-]", word) for w in _NAME_PART.findall(piece)]
-
-
-def _a_stem(word: str, rest: str) -> bool:
-    """Whether a word holds a secret's stem (see the module's list)."""
-    if word.lower() in _BUS_NAMES:
-        return False
-    if _STEM_ANY.search(word):
-        return True
-    parts = _parts(word)
-    for part in parts:
-        if part in _STEM_WHOLE or part.startswith(_STEM_START):
-            return True
-        if part == "pass" and (len(parts) > 1 or _ASSIGN_NEXT.match(rest)):
-            return True
-    return False
-
-
-def _closed(token: str) -> bool:
-    """A token a stem's word may be followed by and still read: punctuation, a word of the closed
-    list, the bus's own name, a bare `CB_`/`MM_` name."""
-    if len(token) == 1 and not token.isalnum() and token not in ("'", "\""):
-        return True
-    return token.lower() in _CLOSED_WORDS or token in _BUS_NAMES or bool(_BARE_ENV.fullmatch(token))
-
-
-def _credential_token(token: str) -> bool:
-    """A token before a stem that may be its value: a letter and a digit, a capital after the first
-    letter beside lower case, or 16 characters and more; never the bus's names."""
-    if token in _BUS_NAMES or _BARE_ENV.fullmatch(token) or not token[0].isalnum():
-        return False
-    mixed = any(c.isupper() for c in token[1:]) and any(c.islower() for c in token)
-    return len(token) >= 16 or mixed or (bool(_LETTER.search(token)) and bool(_DIGIT.search(token)))
-
-
-def _stem_spans(line: str, offset: int) -> Iterator[tuple[int, int]]:
-    """An error line's stem rule: from the first counting stem's word to the line's end, and a
-    quoted string or a credential-like token before it."""
-    toks = list(_LINE_TOKEN.finditer(line))
-    closed_after = [True] * (len(toks) + 1)  # every token from i on is on the closed list
-    for i in range(len(toks) - 1, -1, -1):
-        closed_after[i] = closed_after[i + 1] and _closed(toks[i].group(0))
-    for i, m in enumerate(toks):
-        word = m.group(0)
-        if not (word[0].isalnum() or word[0] == "_") or not _a_stem(word, line[m.end():]):
-            continue
-        # a value before a stem goes, also before one that reads (`'hunter2' is not a valid password`)
-        yield from _before(line, offset, toks[:i], m.start())
-        if not closed_after[i + 1] and not _short_code(word, toks, i):
-            yield offset + m.start(), offset + len(line)
-            return
-
-
-def _short_code(word: str, toks: list[re.Match[str]], i: int) -> bool:
-    """A `code` directly (punctuation aside) before a number of at most three digits: an exit or
-    status code, which reads (`exit code 1`, `status code: 500 from upstream`)."""
-    if "code" not in _parts(word) and "codes" not in _parts(word):
-        return False
-    for m in toks[i + 1:]:
-        tok = m.group(0)
-        if len(tok) == 1 and not tok.isalnum():
-            continue
-        return bool(_SHORT_NUMBER.fullmatch(tok))
-    return False
-
-
-def _before(line: str, offset: int, toks: list[re.Match[str]], end: int) -> Iterator[tuple[int, int]]:
-    """The quoted strings and credential-like tokens of a line before a stem's word."""
-    for q in _QUOTED.finditer(line, 0, end):
-        yield offset + q.start(), offset + q.end()
-    for b in toks:
-        if _credential_token(b.group(0)):
-            yield offset + b.start(), offset + b.end()
-
-
-def _stems(text: str) -> Iterator[tuple[int, int]]:
-    at = 0
-    for line in text.split("\n"):
-        yield from _stem_spans(line, at)
-        at += len(line) + 1
+# The word gate of an error line not written by the bus (`error_text`): the old gate's words
+# (`_SECRETISH`) and the finds of the crown's last read of #530 (`pass` covers `--password`,
+# `passcode`; `auth` covers `oauth`, `unauthorized`; `key` covers `nkey`), matched anywhere in a
+# word and in any case; `pw` and `pin` only as words of their own. Hiding whole is cheap here:
+# it is what 0.108.0 did with every such line.
+_GATE = re.compile(
+    r"(?i)pass|pwd|secret|token|cred|auth|cookie|bearer|basic|jwt|sess|sig|code|key|seed|enroll"
+    r"|priv|(?<![A-Za-z0-9])(?:pw|pin)(?![A-Za-z0-9])"
+    r"|://[^\s/@]+@")
+_DASH_P = re.compile(r"(?<!\S)-p[ \t]{1,8}(\S{1,256})")  # a client's `-p <password>`
 
 
 def _key_blocks(text: str) -> Iterator[tuple[int, int]]:
@@ -269,7 +162,8 @@ def _spans(text: str, named_ids: bool, file: bool) -> Iterator[tuple[int, int]]:
         return
     for m in _CURL_USER.finditer(text):
         yield m.span(1)
-    yield from _stems(text)
+    for m in _DASH_P.finditer(text):
+        yield m.span(1)
     yield from _runs(text, named_ids)
 
 
@@ -293,12 +187,8 @@ def findings(text: str, *, named_ids: bool = False, file: bool = False) -> list[
 
 
 def redact(text: str, *, named_ids: bool = False) -> str | None:
-    """`text` with every credential-shaped value and every line's tail from a secret's stem
-    replaced by REDACTED, the rest unchanged; None when it cannot be judged (a line over
-    MAX_LINE): the caller hides the whole text then. Named limits: a line is judged alone, so a
-    value on the line after a stem's line is not this rule's (`_cause_text` joins a cause's lines
-    into one first); an unquoted all-lower-case value before a stem that reads is shown; `pass` as
-    a bare word before a value is no stem (the bus's own `pass channel_id`)."""
+    """`text` with every value the detectors find replaced by REDACTED, the rest unchanged; None
+    when it cannot be judged (a line over MAX_LINE). No word gate: see `error_text`."""
     spans = findings(text, named_ids=named_ids)
     if spans is None:
         return None
@@ -308,6 +198,16 @@ def redact(text: str, *, named_ids: bool = False) -> str | None:
         at = end
     out.append(text[at:])
     return "".join(out)
+
+
+def error_text(text: str, *, named_ids: bool = False) -> str | None:
+    """What a tool's error line may show of a text the bus did not write: None (the caller shows
+    only the type) when a secret's word stands anywhere in it (`_GATE`) or a line is too long to
+    judge, else the text with every value the detectors find redacted. A refusal the bus wrote
+    itself does not come here (`buserror.BusError`)."""
+    if _GATE.search(text):
+        return None
+    return redact(text, named_ids=named_ids)
 
 
 def http_gate(text: str) -> bool:

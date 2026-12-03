@@ -134,6 +134,7 @@ from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from . import a2a, config, files, identity, lease, natsbus, natsfiles, owners, planb, session_file
 from . import requests as bridge_requests
+from .buserror import BusError
 from .events import ChatEvent, EventSource, EventStream, MembershipEvent, PostEvent, ReactionEvent
 from .ids import _ID, NATS_POST, dm_seq
 from .model import Channel, FileInfo, NotFound, Post, Reaction, Thread, UnreadChannel
@@ -204,6 +205,10 @@ MM_CHANNEL_MAX = 10_000  # Mattermost post ids whose channel is kept for thread 
 class NatsPortError(Exception):
     """A NATS operation of the port failed. The text never holds content, a token
     or a seed."""
+
+
+class NatsPortRefusal(NatsPortError, BusError):
+    """A refusal of the port whose text the bus wrote (`buserror`): shown as written (#408)."""
 
 
 class _EchoLost(NatsPortError):
@@ -2189,7 +2194,7 @@ class NatsPort:
             if where is None:
                 # Neither the id nor a word like "session" in the text: either hides a tool's
                 # error whole as a possible credential (server._cause_text).
-                raise NatsPortError(
+                raise NatsPortRefusal(
                     "the channel of the root post is not known here (the post was seen in none of "
                     "your channels that take replies, and the bridge's read found it in none of "
                     "them): pass channel_id, the "
@@ -2554,7 +2559,7 @@ class NatsPort:
             return ""
         ch = await self._mm_root_channel(post_id, self._s.home)
         if ch is None:
-            raise NatsPortError(
+            raise NatsPortRefusal(
                 "the channel of that post is not known here (it was seen in none of your channels "
                 "that take reactions, and the bridge's read found it in none of them): react to a "
                 "post you have read in its channel; nothing sent")
@@ -2605,7 +2610,7 @@ class NatsPort:
         except TimeoutError:
             log.warning("nats: the bridge did not answer the root's channel lookup within %.0f s",
                         bridge_requests.HISTORY_SEC)
-            raise NatsPortError(
+            raise NatsPortRefusal(
                 "the bridge did not answer the lookup of the root post's channel within "
                 f"{bridge_requests.HISTORY_SEC:.0f} s: ask again, or pass channel_id") from None
 

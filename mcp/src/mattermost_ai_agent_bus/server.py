@@ -32,6 +32,7 @@ from . import (
     identity, natsbus, nobot, profile, receipt, release, remind, session_file, slim, stall, stats, tasks, unanswered, unread, usage,
 )
 from .a2a import attachment_props, props_view, with_debug
+from .buserror import BusError
 from .compose import BusClient
 from .homes import guest_ids
 from .ids import InvalidId, dm_seq, mm_id, mm_name, post_id_arg
@@ -549,10 +550,12 @@ def _cause_text(cause: BaseException) -> str:
     """A crash as one bounded line: its type and its own text, never a credential.
 
     Found in the NATS pilot: 0.98.0 answered "Error executing tool announce" with no
-    cause at all, and only the host log named it. The text a tool raises can carry what
-    a person pasted into it, so every value that looks like a token, a password or a long
-    key is redacted in place (secret_scan, #408): the words around it, a setting's name
-    among them, stay readable. A text secret_scan cannot judge leaves only the type.
+    cause at all, and only the host log named it. A refusal the bus wrote itself
+    (`buserror.BusError`: a literal or a template of constants) is shown as written, so
+    `MM_REG_SECRET is required for session_start` reads whole (#408). Any other text can
+    carry what a person pasted into it: a secret's word anywhere in it leaves only the type,
+    as before #408, and a text without one loses every credential-shaped value in place
+    (`secret_scan.error_text`).
 
     An `httpx.HTTPStatusError` is the exception: its own text carries the URL, so it was
     hidden whole and a 403 from the registrar read like any other failure (#263). Its line
@@ -564,10 +567,13 @@ def _cause_text(cause: BaseException) -> str:
     http = _http_cause(cause)
     if http is not None:
         return http
-    # Judged whole, cut only for showing (a value past the cut is judged in its context, the
-    # crown's read of #530); a text over secret_scan.MAX_LINE is not judged and hides.
     text = " ".join(str(cause).split())
-    shown = secret_scan.redact(text, named_ids=name == "NotFound")
+    if isinstance(cause, BusError):
+        shown: str | None = text  # the bus wrote it: a literal or a template of constants (buserror)
+    else:
+        # judged whole, cut only for showing; a secret's word anywhere, or a text too long to
+        # judge, leaves only the type (the crown's cut on #530)
+        shown = secret_scan.error_text(text, named_ids=name == "NotFound")
     if shown is None:
         return f"{name} (details hidden: the message may carry a credential)"
     body = f"{name}: {shown}" if shown else name
