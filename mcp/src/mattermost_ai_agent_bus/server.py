@@ -3499,13 +3499,23 @@ _confirmed: Path | None = None
 async def channel_ok(code: str) -> str:
     """Confirm the bus channel check: call it with the code the check pushed."""
     global _confirmed
+    uid = await _my_id(_get_client())  # before the confirmation: nothing may end it between the two (#539)
     if not _pusher.confirm(code):
         return _out("channel_ok", {"ok": False, "error": "wrong code: use the one from the channel check"})
-    uid = await _my_id(_get_client())
     if uid:
         _confirmed = channel.confirmed_file(uid)
         session_file.write_private(_confirmed, f"CONFIRMED={int(time.time())}\n")
     return _out("channel_ok", {"ok": True})
+
+
+def _channel_lost() -> None:
+    """A push failed on a confirmed channel (#539): the hooks' sign goes, so the session shows 💤."""
+    if _confirmed is not None:
+        _confirmed.unlink(missing_ok=True)
+        log.warning("channel push failed: the channel is no longer confirmed (RT-6.12)")
+
+
+_pusher.on_lost = _channel_lost
 
 
 async def _push_prepare() -> None:
