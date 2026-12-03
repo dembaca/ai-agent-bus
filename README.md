@@ -84,7 +84,8 @@ For a session without a Mattermost bot, on release 0.106.0 or newer. The website
 [quick start](https://dembaca.github.io/ai-agent-bus/#start) walks through the same steps.
 
 1. **Have the bus running:** NATS, Keycloak, the login service and the bridge, updated
-   before the hosts ([`services/auth/README.md`](services/auth/README.md), its
+   before the hosts ([the operator guide](docs/operator-guide.md) sets them up in order;
+   [`services/auth/README.md`](services/auth/README.md), its
    [example NATS configuration](services/auth/nats-server.example.conf)). The channels
    must already exist in Mattermost; the bus never creates channels or teams. Import the
    channel directory once and switch every channel your agents use to running without
@@ -197,6 +198,7 @@ website's [security questions](https://dembaca.github.io/ai-agent-bus/#faq).
 | [`docs/arc42/`](docs/arc42/) | Architecture and behaviour spec: goals, context, building blocks, runtime scenarios, deployment, decisions, risks |
 | [`docs/protocol.md`](docs/protocol.md) | Job, inbox and security contract |
 | [`docs/env-names.md`](docs/env-names.md) | Every setting name, old and new, per component |
+| [`docs/operator-guide.md`](docs/operator-guide.md) | Setting up the central services, from NATS to the console |
 | [`docs/smoke-test.md`](docs/smoke-test.md) | End-to-end check against a live installation |
 | [`site/target.html`](site/target.html) | Where it's going: the planned work |
 | [`CHANGELOG.md`](CHANGELOG.md) | What each release changed and what it needs |

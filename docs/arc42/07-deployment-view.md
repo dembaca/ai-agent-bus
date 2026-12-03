@@ -10,6 +10,7 @@ outside corral it holds the bot token).
 Mattermost and the registrar run elsewhere and are reached over HTTPS. The split
 realises `#secure` Secret confinement; running every bus part as a short-lived,
 fail-open process next to the agent realises `#reliable`.
+Setting up the central services, in order: [the operator guide](../operator-guide.md).
 
 ---
 
