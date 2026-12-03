@@ -1,5 +1,7 @@
 /* The planned operator console (Console.tsx), a preview inside a Stage:
-   the console's agreed design, a top bar and the agents list. */
+   the console's agreed design, a top bar and the agents list, in the console's
+   own company colours (#547, the tokens of console/web/src/app.css), not the
+   site's palette: the kit's colour tokens are set again inside this stage. */
 
 .cn-fill {
   width: 100%;
@@ -9,6 +11,52 @@
   overflow: hidden;
   background: transparent;
   --ss-font: 'Inter', system-ui, -apple-system, sans-serif;
+
+  /* the console's light tokens: bg, sf, line, tx, mu, ac; work, done and the
+     ask colours on their tints */
+  --ss-canvas: #f3f4f9;
+  --ss-surface: #ffffff;
+  --ss-chrome: #ffffff;
+  --ss-line: rgba(14, 19, 34, .10);
+  --ss-line-faint: rgba(14, 19, 34, .05);
+  --ss-ink-1: rgba(14, 19, 34, .06);
+  --ss-ink-2: rgba(14, 19, 34, .10);
+  --ss-text: #4c5270;
+  --ss-text-faint: #4c5270;
+  --ss-text-strong: #0e1322;
+  --ss-accent: #3450c4;
+  --ss-accent-soft: rgba(38, 98, 195, .09);
+  --ss-accent-text: #2662c3;
+  --ss-success: #1d7446;
+  --ss-success-soft: rgba(29, 116, 70, .09);
+  --ss-success-text: #1d7446;
+  --ss-warning: #e0553e;
+  --ss-warning-soft: rgba(224, 85, 62, .12);
+  --ss-warning-text: #b3361f;
+  --ss-shadow-ground: 0 1px 2px rgba(14, 19, 34, .06), 0 4px 14px rgba(14, 19, 34, .07);
+}
+
+.cn-stage .ss-stage[data-theme="dark"] {
+  --ss-canvas: #0e1322;
+  --ss-surface: #151b2e;
+  --ss-chrome: #151b2e;
+  --ss-line: rgba(143, 160, 240, .14);
+  --ss-line-faint: rgba(143, 160, 240, .07);
+  --ss-ink-1: rgba(143, 160, 240, .10);
+  --ss-ink-2: rgba(143, 160, 240, .14);
+  --ss-text: #a6abc2;
+  --ss-text-faint: #a6abc2;
+  --ss-text-strong: #f2f4fb;
+  --ss-accent: #8fa0f0;
+  --ss-accent-soft: rgba(129, 167, 255, .14);
+  --ss-accent-text: #81a7ff;
+  --ss-success: #5fd39a;
+  --ss-success-soft: rgba(95, 211, 154, .14);
+  --ss-success-text: #5fd39a;
+  --ss-warning: #ff7a5c;
+  --ss-warning-soft: rgba(255, 122, 92, .13);
+  --ss-warning-text: #ff8f75;
+  --ss-shadow-ground: 0 1px 2px rgba(0, 0, 0, .45), 0 8px 24px rgba(0, 0, 0, .35);
 }
 
 .cn-stage {
@@ -46,7 +94,7 @@
   }
 
   & .cn-view[data-on] {
-    color: var(--ss-text-strong);
+    color: var(--ss-accent);
     font-weight: 600;
     box-shadow: inset 0 -2px 0 currentColor;
   }
@@ -65,7 +113,7 @@
     padding: 8px 12px;
     border-radius: 2px;
     background: var(--ss-surface);
-    box-shadow: var(--ss-shadow-ground), inset 3px 0 0 #f09637;
+    box-shadow: var(--ss-shadow-ground), inset 3px 0 0 var(--ss-warning);
   }
 
   & .cn-ask-text {
