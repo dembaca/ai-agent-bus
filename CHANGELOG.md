@@ -159,7 +159,9 @@ Needs: bridge on this release before the login service.
   key-like run that is no id) and replaces each with `[redacted]`; and a line holding a secret's stem (`passw`, `token`, `auth`,
   `sess` …) is redacted from the stem's word to its end, nothing judging where a value ends, unless
   only a closed list of state and link words, punctuation and the bus's own names follow it. So the
-  issue's two messages read whole and `token expired: abc123` keeps only what came before `token`. A
+  issue's two messages read whole and `token expired: abc123` keeps only what came before `token`;
+  `key`, `code` and `seed` count as stems too (`exit code 1` reads, `missing key: channel_id` reads
+  `missing [redacted]`), and `auth` anywhere in a word but `author`, so `oauth=<value>` goes. A
   text it cannot judge still leaves only the exception's type. `attach`'s file scan (the outbox, #521) moved onto
   the same module (`secret_lines`, refused by line number), with #521's patterns and tests; a file
   leaves out the long-run rule, and a `git` remote's userinfo passes.

@@ -324,9 +324,19 @@ STEM_TABLE = [
     ("the channel of the root post is not known here: pass channel_id, the ~name of the post's channel; "
      "nothing sent", None, "pass the verb (#470's refusal, piece 7)"),
     ("bypass mode is off", None, "pass whole only"),
-    ("missing key: channel_id", None, "key: channel_id is no value-like token"),
-    ("exit code 1", None, "code: 1 is no value-like token"),
-    ("status code: 500", None, "code: 500 is no value-like token"),
+    ("missing key: channel_id", f"missing {R}", "key is a stem; the cost the old gate paid (fcae45)"),
+    ("exit code 1", None, "code directly before at most three digits"),
+    ("status code: 500", None, "code directly before at most three digits"),
+    ("status code: 500 from upstream", None, "the short code reads whatever follows"),
+    # fcae45's read of 65360205: the weak stems count whatever follows; auth anywhere
+    ("the code you entered, 482913, is wrong", f"the {R}", "code before a long number"),
+    ("key for user bob is hunter", R, "key a stem: no value judged"),
+    ("seed phrase given was abc", R, "seed"),
+    ("key: word", R, "key"),
+    ("code: word", R, "code before a word"),
+    ("oauth=abc", R, "auth anywhere in a word"),
+    ("OAuth abc", R, "auth anywhere"),
+    ("Authorization: abc", R, "authoriz… is auth"),
     ("keyword: value", None, "key only as a whole part"),
     ("monkey: banana", None, "no stem"),
 ]

@@ -21,11 +21,11 @@ On an error line a secret's stem decides, and nothing judges where a value ends 
 design call on #530): a line holding one is redacted from the stem's word to the line's end, and
 a quoted string or a credential-like token before it goes too. The stems, matched in any case:
 `passw`, `passphrase`, `pwd`, `secret`, `token`, `cred`, `bearer`, `jwt`, `cookie`, `apikey`,
-`signat`, `mmauth` anywhere in a word; `auth` (not `author`), `sess`, `private`, `enroll` at a
-word's or a name part's start; `sig`, `pw`, `basic` as a whole part, `pass` as a longer name's part
-or before `=`/`:` (the verb in `pass channel_id` is none); `key`, `code`, `seed`
-as a whole part when a value-like token follows (quoted, or a digit and four characters, or 16
-characters), so `missing key: channel_id` and `exit code 1` read. One exemption, an allow-list and
+`signat`, `mmauth`, `auth` (not `author`) anywhere in a word; `sess`, `private`, `enroll` at a
+word's or a name part's start; `sig`, `pw`, `basic`, `key`, `code`, `seed` as a whole part, `pass`
+as a longer name's part or before `=`/`:` (the verb in `pass channel_id` is none); a `code`
+directly before a number of at most three digits reads (`exit code 1`); `missing key: channel_id`
+reads `missing [redacted]`, the cost the old gate paid too. One exemption, an allow-list and
 no judgement: a stem's word stays when everything after it on the line is a word of the closed
 list (`_CLOSED_WORDS`: states, `is`/`was`/`not`, `or`/`for`/`to` …), punctuation, the bus's own
 `session_start`/`session_end` or a bare `CB_`/`MM_` name. So `bot token required (session_start or
@@ -116,13 +116,15 @@ def _name_shaped(run: str) -> bool:
 
 # The stems (the crown's list on #530, n1:ai-agent-bus-dev:7152/7154, and fcae45's n1:…:7156).
 _STEM_ANY = re.compile(r"(?i)passw|passphrase|pwd|secret|token|cred|bearer|jwt|cookie"
-                       r"|api[_-]?key|signat|mmauth")
+                       r"|api[_-]?key|signat|mmauth|auth(?!or(?!iz))")  # `oauth`; never `author`
 _STEM_START = ("sess", "private", "enroll")      # at a word's or a name part's start
-_STEM_WHOLE = frozenset({"sig", "pw", "basic"})
+# `key`, `code`, `seed` are stems like the others (fcae45's read of 65360205: judging their value
+# again leaked); a `code` directly before a number of at most three digits reads (`exit code 1`).
+_STEM_WHOLE = frozenset({"sig", "pw", "basic", "key", "keys", "code", "codes", "seed", "seeds"})
+_SHORT_NUMBER = re.compile(r"[0-9]{1,3}")
 # `pass` only as a longer name's part (`SMTP_PASS`) or before `=`/`:` (`pass=`): the verb in the
 # bus's own errors (`pass channel_id`, `pass human`) is no secret.
 _ASSIGN_NEXT = re.compile(r"[ \t]{0,3}[:=]")
-_STEM_IF_VALUE = frozenset({"key", "keys", "code", "codes", "seed", "seeds"})
 # The closed list a stem's word may be followed by and still read (each word a test row).
 _CLOSED_WORDS = _STATE_WORDS | frozenset({
     "is", "was", "are", "were", "be", "been", "not", "has", "had", "now",
@@ -132,22 +134,11 @@ _BARE_ENV = re.compile(r"(?:CB|MM)_[A-Z0-9_]+")          # never any upper-case 
 _LINE_TOKEN = re.compile(r"[A-Za-z0-9_./-]{1,256}|\S")
 _NAME_PART = re.compile(r"[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])")
 _QUOTED = re.compile(r"'[^'\n]{0,512}'|\"[^\"\n]{0,512}\"")
-_NEXT_TOKEN = re.compile(r"[ \t:=]{0,8}(?:(?:is|was|are|were|be)[ \t]{1,8})?(['\"]|[^\s,;)\]}]{1,256})")
 
 
 def _parts(word: str) -> list[str]:
     """A word's name parts, lower case: split at `_`, `.`, `-`, `/` and camelCase humps."""
     return [w.lower() for piece in re.split(r"[_./-]", word) for w in _NAME_PART.findall(piece)]
-
-
-def _value_like(rest: str) -> bool:
-    """Whether the token after a `key`, `code` or `seed` looks like a value: quoted, a digit and
-    four characters or more, or 16 characters and more (fcae45's rule)."""
-    m = _NEXT_TOKEN.match(rest)
-    if not m:
-        return False
-    tok = m.group(1)
-    return tok in ("'", "\"") or len(tok) >= 16 or (len(tok) >= 4 and bool(_DIGIT.search(tok)))
 
 
 def _a_stem(word: str, rest: str) -> bool:
@@ -161,10 +152,6 @@ def _a_stem(word: str, rest: str) -> bool:
         if part in _STEM_WHOLE or part.startswith(_STEM_START):
             return True
         if part == "pass" and (len(parts) > 1 or _ASSIGN_NEXT.match(rest)):
-            return True
-        if part.startswith("auth") and (part.startswith("authoriz") or not part.startswith("author")):
-            return True
-        if part in _STEM_IF_VALUE and _value_like(rest):
             return True
     return False
 
@@ -199,9 +186,22 @@ def _stem_spans(line: str, offset: int) -> Iterator[tuple[int, int]]:
             continue
         # a value before a stem goes, also before one that reads (`'hunter2' is not a valid password`)
         yield from _before(line, offset, toks[:i], m.start())
-        if not closed_after[i + 1]:
+        if not closed_after[i + 1] and not _short_code(word, toks, i):
             yield offset + m.start(), offset + len(line)
             return
+
+
+def _short_code(word: str, toks: list[re.Match[str]], i: int) -> bool:
+    """A `code` directly (punctuation aside) before a number of at most three digits: an exit or
+    status code, which reads (`exit code 1`, `status code: 500 from upstream`)."""
+    if "code" not in _parts(word) and "codes" not in _parts(word):
+        return False
+    for m in toks[i + 1:]:
+        tok = m.group(0)
+        if len(tok) == 1 and not tok.isalnum():
+            continue
+        return bool(_SHORT_NUMBER.fullmatch(tok))
+    return False
 
 
 def _before(line: str, offset: int, toks: list[re.Match[str]], end: int) -> Iterator[tuple[int, int]]:
@@ -295,7 +295,10 @@ def findings(text: str, *, named_ids: bool = False, file: bool = False) -> list[
 def redact(text: str, *, named_ids: bool = False) -> str | None:
     """`text` with every credential-shaped value and every line's tail from a secret's stem
     replaced by REDACTED, the rest unchanged; None when it cannot be judged (a line over
-    MAX_LINE): the caller hides the whole text then."""
+    MAX_LINE): the caller hides the whole text then. Named limits: a line is judged alone, so a
+    value on the line after a stem's line is not this rule's (`_cause_text` joins a cause's lines
+    into one first); an unquoted all-lower-case value before a stem that reads is shown; `pass` as
+    a bare word before a value is no stem (the bus's own `pass channel_id`)."""
     spans = findings(text, named_ids=named_ids)
     if spans is None:
         return None
