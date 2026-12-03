@@ -84,7 +84,7 @@ lower-case hex digits or whose `pins.txt` is missing or empty, the plugin adds n
 and says why once in OpenCode's log; it never starts one without its pins. A first start that cannot
 fetch (no network, github.com or PyPI unreachable, a slow clone) ends within 180 s (the server's `timeout.startup`) with
 uv's reason in OpenCode's MCP status; git never prompts for a password and gives up below 1 kB/s for
-30 s. The server itself refuses to start when an installed dependency's version is not
+30 s. The server itself refuses to start when an installed dependency is not in the lock or its version is not
 the one its commit's `uv.lock` names, so a constraint that was not applied shows. The
 pins are exact versions, no hashes: `uvx` checks none (measured with uv 0.13.4, #464);
 whether they stay that way is pending the owner's answer (bus ask

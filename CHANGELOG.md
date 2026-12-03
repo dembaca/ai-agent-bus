@@ -187,7 +187,7 @@ before 0.5.0 are described in the git history.
   and say why. Measured before the build: `uvx` from git does not install what `uv.lock` pins (19 of
   42 packages floated) and checks no hashes, so the pins are a constraints file of exact versions
   for now, the form pending the owner's answer (bus ask n1:ai-agent-bus-dev:7933), and the MCP
-  server refuses to start when an installed dependency's version is not the one its commit's
+  server refuses to start when an installed dependency is not in the lock or its version is not the one its commit's
   `uv.lock` names. The server's wheel carries the skill and that lock; it reads the skill only
   from its own package, takes its version from the installed package without a checkout, and
   `bus_info`'s pin compares tag and commit when the package names the commit. Needs uv 0.6.5 or

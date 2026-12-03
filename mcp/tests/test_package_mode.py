@@ -135,8 +135,20 @@ def test_rt_6_20_installed_versions_are_compared_with_the_lock():
     """RT-6.20 and RT-6.27 step 1: uvx applies the package's constraints (exact
     versions) but no hashes, so the server checks what it got."""
     assert release.pins_differ(LOCK, {"httpx": "0.28.1", "typing-extensions": "4.16.0",
-                                      "mattermost-ai-agent-bus": "9.9.9", "other": "1"}) == []
+                                      "mattermost-ai-agent-bus": "9.9.9"}) == []
     assert release.pins_differ(LOCK, {"httpx": "0.29.0", "typing_extensions": "4.16.0"}) == [
+        "httpx 0.29.0 (lock: 0.28.1)"]
+
+
+def test_rt_6_20_a_distribution_the_lock_does_not_name_refuses():
+    """A constraint binds only a package that is asked for: a dependency that came in
+    another way (a new transitive one, an extra index's, a pins file with a line
+    removed) is refused at the start as well, since the commit's lock names every
+    package the server may run with (fcae45's read of #557)."""
+    assert release.pins_differ(LOCK, {"httpx": "0.28.1", "typing-extensions": "4.16.0",
+                                      "smuggled": "1.0"}) == ["smuggled 1.0 (not in the lock)"]
+    # a pins file with httpx's line removed: uvx resolves it freely; the lock still names it
+    assert release.pins_differ(LOCK, {"httpx": "0.29.0", "typing-extensions": "4.16.0"}) == [
         "httpx 0.29.0 (lock: 0.28.1)"]
 
 
@@ -144,8 +156,15 @@ def test_rt_6_20_a_start_with_other_dependencies_is_refused(tmp_path, monkeypatc
     assert release.check_pins(tmp_path / "missing.lock") == ""  # a checkout: no lock in the package
     assert release.check_pins() == ""  # this checkout's package directory holds none
     lock = tmp_path / "uv.lock"
-    real = {d.metadata["Name"]: d.version for d in importlib.metadata.distributions()}
-    lock.write_text(LOCK.replace("0.28.1", real["httpx"]))
+
+    class Dist:
+        def __init__(self, name: str, version: str) -> None:
+            self.metadata = {"Name": name}
+            self.version = version
+    installed = [Dist("httpx", "0.28.1"), Dist("typing_extensions", "4.16.0"),
+                 Dist("mattermost-ai-agent-bus", "0.110.0")]
+    monkeypatch.setattr(release.importlib.metadata, "distributions", lambda: iter(installed))
+    lock.write_text(LOCK)
     assert release.check_pins(lock) == ""
     lock.write_text(LOCK.replace("0.28.1", "0.0.1"))
     why = release.check_pins(lock)

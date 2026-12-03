@@ -150,12 +150,22 @@ def _norm(name: str) -> str:
 
 
 def pins_differ(lock_text: str, installed: Mapping[str, str]) -> list[str]:
-    """`name have (lock: want)` for each installed distribution whose version the lock
-    does not name; names the lock does not hold are not judged."""
+    """Each installed distribution the lock does not allow: `name have (lock: want)` for a
+    version the lock does not name, `name have (not in the lock)` for a distribution it
+    does not name at all. The lock at the commit names every package the server may run
+    with, so a dependency that came in another way (a constraint does not bind a package
+    nobody asked for) refuses the start too; the project itself is left out."""
     want = _lock_versions(lock_text)
-    return [f"{name} {have} (lock: {', '.join(sorted(want[_norm(name)]))})"
-            for name, have in sorted(installed.items())
-            if _norm(name) in want and have not in want[_norm(name)]]
+    out = []
+    for name, have in sorted(installed.items()):
+        key = _norm(name)
+        if key == _norm(DIST):
+            continue
+        if key not in want:
+            out.append(f"{name} {have} (not in the lock)")
+        elif have not in want[key]:
+            out.append(f"{name} {have} (lock: {', '.join(sorted(want[key]))})")
+    return out
 
 
 def check_pins(lock: Path | None = None) -> str:
