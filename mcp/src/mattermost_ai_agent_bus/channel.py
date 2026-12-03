@@ -384,6 +384,13 @@ class Pusher:
         self.digest_sec = digest_sec
         self.held: list[dict[str, Any]] = []
         self.held_since = 0.0
+        # Called once when a confirmed channel's push fails (server._channel_lost).
+        self.on_lost: Callable[[], None] = lambda: None
+
+    def _lost(self) -> None:
+        if self.confirmed.is_set():
+            self.confirmed.clear()
+            self.on_lost()
 
     def confirm(self, code: str) -> bool:
         if code.strip() != self.code:
@@ -395,9 +402,12 @@ class Pusher:
         """Push `params` on the live connection; True once the connection took
         it, False when there is none or it failed: then nothing went out. A
         push that `wakes` (not the channel check) waits to be taken up
-        (ADR-007 amendment step 1, life.pushed)."""
+        (ADR-007 amendment step 1, life.pushed). A confirmed channel whose push
+        fails is no longer confirmed (ADR-007 amendment 2 point 1, #539): the
+        session shows 💤 and, holding the crown, loses it after one crown lease."""
         conn = self.connection
         if conn is None:
+            self._lost()
             return False
         try:
             await conn.notify(METHOD, params)
@@ -405,6 +415,7 @@ class Pusher:
             raise
         except Exception as exc:  # noqa: BLE001 — a dropped connection
             log.info("push not sent: %s", exc)
+            self._lost()
             return False
         if wakes:
             life.pushed()

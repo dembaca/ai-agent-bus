@@ -29,6 +29,17 @@ before 0.5.0 are described in the git history.
   comes first, then the previous holder if it is reachable, otherwise the election. The build
   starts with a test of why confirmed, listening holders lost the crown on 2026-12-02 and 03.
 
+- **A listening coordinator keeps the crown over NATS (#539, ADR-007 amendment 2 point 1).** A
+  coordinator idle as a confirmed channel session lost the crown in a home over NATS when the NATS
+  view was unknown for a moment (a reconnect, its own presence echo late, a claimant without its
+  login record) or when its heartbeat woke late, and the crown log showed `lapsed` and `gained`
+  lines on a half-hour and six-minute rhythm. Now an unknown view keeps such a holder's crown for
+  at most one crown lease after the view last said it holds it, so a server cut off from NATS still
+  lets it go; a mirror that ran out while the view still says so is armed again without a new
+  `gained` line; and a channel push that fails ends the channel's confirmation, so that session
+  shows 💤 and loses the crown after one lease. The claim renewal after 23 h still rotates the
+  crown (RT-6.38 step 1), as the decided amendment says.
+
 ## 0.109.0
 
 Needs: bridge on this release before the login service.

@@ -541,7 +541,37 @@ def crown_held(user_id: str, home: str | None = None) -> bool:
     if not _nats_home or (home is not None and _home[0] and home != _home[0]):
         return True
     state = nats_state()
-    return state.kind == "ok" and state.view is not None and state.view.mine
+    if _view_known(state):
+        return _note_view(state)
+    return _unknown_kept(user_id)
+
+
+def _view_known(state: NatsState) -> bool:
+    return state.kind == "ok" and state.view is not None
+
+
+def _note_view(state: NatsState) -> bool:
+    """A known view's word on this agent's crown, remembered for _unknown_kept."""
+    global _nats_mine_at
+    mine = bool(state.view is not None and state.view.mine)
+    _nats_mine_at = time.time() if mine else 0.0
+    return mine
+
+
+def _unknown_kept(user_id: str) -> bool:
+    """ADR-007 amendment 2 point 1 (#539): an unknown NATS view (a reconnect, the replay after it,
+    an own echo older than 75 s, a claimant without its login record) keeps a listening holder's
+    crown for at most one crown lease after the last known view that said it holds it, and only
+    while its channel is confirmed, so a working push (a failed push ends the confirmation,
+    server._channel_lost). Past that the mirror lapses as before: a server cut off from NATS never
+    keeps a crown the claims may have given to another agent meanwhile."""
+    return (bool(_nats_mine_at) and time.time() - _nats_mine_at <= crown_lease_sec()
+            and _judged(user_id)[1])
+
+
+def _nats_mine(user_id: str, state: NatsState) -> bool:
+    """The beat's test (RT-6.38): the known view says mine, or an unknown one keeps it (#539)."""
+    return _note_view(state) if _view_known(state) else _unknown_kept(user_id)
 
 
 def crown_until(user_id: str) -> int:
@@ -873,7 +903,7 @@ async def _set_status(client: ChatPort, state: str, label: str = "") -> None:
     elif state != "offline" and crown > now:
         # In a home over NATS (RT-6.38) the beat extends the mirror only while the NATS view
         # says this agent holds the crown; unknown or down, it runs out on its own.
-        if reachable and (nats is None or (nats.view is not None and nats.view.mine)):
+        if reachable and (nats is None or _nats_mine(uid, nats)):
             crown = now + crown_lease_sec()  # ADR-007 step 1: the beat renews it
         # The marker (ADR-007 amendment, decided 2026-11-12): this holder's server sets
         # the receipts, so the others may claim over a post without one (receipt.py). The
@@ -1562,6 +1592,9 @@ async def _command(client: ChatPort, action: str, passed: list[bool] | None = No
 _nats_yielded = False
 # The view said this agent holds the crown at the last look: a hold begins when it turns true.
 _nats_hold = False
+# When a known NATS view last said this agent holds the crown (epoch s); 0 when the last known
+# view said another or nobody. Bounds how long an unknown view keeps a listening holder's crown.
+_nats_mine_at = 0.0
 # Set by receipt.py: forget the posts owed a receipt (those of an earlier hold).
 hold_began: Callable[[], None] = lambda: None  # noqa: E731
 
@@ -1694,7 +1727,8 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
         _crown_since = now
         await _render(client)
         if before <= now:
-            crownlog.note("gained", "nats")
+            if not crownlog.holding():  # a mirror armed again for a crown still held: no gain (#539)
+                crownlog.note("gained", "nats")
             if passed is not None:
                 passed.append(True)
             await _header(client, cid, uid)

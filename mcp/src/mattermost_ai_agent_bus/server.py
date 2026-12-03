@@ -3508,6 +3508,16 @@ async def channel_ok(code: str) -> str:
     return _out("channel_ok", {"ok": True})
 
 
+def _channel_lost() -> None:
+    """A push failed on a confirmed channel (#539): the hooks' sign goes, so the session shows 💤."""
+    if _confirmed is not None:
+        _confirmed.unlink(missing_ok=True)
+        log.warning("channel push failed: the channel is no longer confirmed (RT-6.12)")
+
+
+_pusher.on_lost = _channel_lost
+
+
 async def _push_prepare() -> None:
     """Forget a confirmation an earlier server of this bot left behind."""
     uid = await lease._user_id(_get_client())

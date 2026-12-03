@@ -80,6 +80,12 @@ def note(event: str, way: str, by: str = "", since: float = 0.0) -> None:
         log.warning("crown log not written: %s", type(exc).__name__)
 
 
+def holding() -> bool:
+    """The crown log's last line is a gain: the crown counts as held, so a mirror armed again
+    for it (a late wake, #539) is no new gain."""
+    return not _explained
+
+
 def lapsed() -> None:
     """The heartbeat saw the crown end: a line `lapsed` unless the loss has its own."""
     if not _explained:
