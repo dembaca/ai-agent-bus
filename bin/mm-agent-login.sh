@@ -2,7 +2,7 @@
 # This session's NATS login, for the person at the machine (RT-6.34 step 10): what
 # bus_info.login says, as lines, through this session's MCP server (RT-6.17).
 #
-#   mm-agent-login.sh          # the state: on the bus, waiting (and how), cooling, error, none
+#   mm-agent-login.sh          # the state: a token held, waiting (and how), cooling, error, none
 #   mm-agent-login.sh again    # a new approval now, unless one waits, a token is held or the
 #                              # cooldown runs (never shortened); at most 4 an hour
 #
@@ -58,7 +58,7 @@ field() {
 
 state="$(field state)"
 case "$state" in
-  on_bus | waiting | cooling | error | starting | none) ;;
+  token | waiting | cooling | error | starting | none) ;;
   *)
     echo "mm-agent-login.sh: the MCP server gave no login state (HTTP ${status})" >&2
     exit 1

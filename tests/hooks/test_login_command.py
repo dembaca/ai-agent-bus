@@ -139,6 +139,10 @@ def test_the_command_runs_the_script_and_keeps_the_link_off_the_bus():
     keys = {line.split(":", 1)[0] for line in head.splitlines() if ":" in line}
     assert {"description", "argument-hint", "allowed-tools", "disable-model-invocation"} <= keys
     assert "disable-model-invocation: true" in head
+    # the two exact forms, no wildcard: the model cannot run anything else in the command's
+    # turn (the crown's read of c2685467)
+    allowed = next(line for line in head.splitlines() if line.startswith("allowed-tools:"))
+    assert "*" not in allowed and allowed.count("mm-agent-login.sh") == 2
     assert '"${CLAUDE_PLUGIN_ROOT}/bin/mm-agent-login.sh" $ARGUMENTS' in body
     assert "Never" in body and "post them" in body and "RT-6.34" in body
     assert "/ai-agent-bus:login again" in body

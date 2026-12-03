@@ -1,7 +1,7 @@
 ---
 description: This session's bus login - its state, a waiting approval's link and code, or a new approval (again)
 argument-hint: "[again]"
-allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/bin/mm-agent-login.sh" *), Bash("${CLAUDE_PLUGIN_ROOT}/bin/mm-agent-login.sh")
+allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/bin/mm-agent-login.sh"), Bash("${CLAUDE_PLUGIN_ROOT}/bin/mm-agent-login.sh" again)
 disable-model-invocation: true
 ---
 

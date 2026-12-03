@@ -7,7 +7,7 @@ before 0.5.0 are described in the git history.
 
 - **The login command `/ai-agent-bus:login` (#511, #527 row 9).** A Claude Code plugin command
   (`commands/login.md`, the plugin's first) runs the new `bin/mm-agent-login.sh`: the session's
-  NATS login state (on the bus, waiting for the device login or for the human's approval by
+  NATS login state (a token held, waiting for the device login or for the human's approval by
   direct message, cooling down, failed, under way, none) with its reason, a waiting approval's
   link and code and how long they are good for, and when a new approval can start; with
   `again` a new approval now instead of at the next reconnect, never while one waits, a token is

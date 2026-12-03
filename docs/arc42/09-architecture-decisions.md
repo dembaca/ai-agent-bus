@@ -7513,10 +7513,12 @@ steps 8 to 14). What the build decided where the text above left it open:
 
 **Built (0.110.0): the login command** (plan row 9, #511; RT-6.34 steps 9 to 11).
 `/ai-agent-bus:login`, the plugin's first command, runs `bin/mm-agent-login.sh`, and
-`bus_info.login` carries the same state for OpenCode and pi. What the build decided
-where the text above left it open:
+`bus_info.login` carries the same state for OpenCode and pi, the waiting link and code
+included: the owner's decision of 2026-12-03 (bus ask n1:ai-agent-bus-dev:7894) over
+only "a link waits", with the outbound refusal of RT-6.34 step 11 beside it. What the
+build decided where the text above left it open:
 
-- **The states.** `on_bus`, `waiting` (by the device link at this machine, or by an
+- **The states.** `token` (never `on_bus`: that is `bus_info`'s word for the whole session), `waiting` (by the device link at this machine, or by an
   approval the responsible human was asked for by direct message), `cooling`, `error`,
   `starting` and `none`, each with a reason; the error's text only through the server's
   cause rule. While a grant waits the state carries its link and code, checked as the

@@ -553,7 +553,7 @@ class HookAPI:
             log.warning("hook API %s %s refused: %s", method, url.path, why)
             return 403, {"error": why, "client_session": "refused"}
         query = {k: v[-1] for k, v in parse_qs(url.query).items()}
-        payload, refused = _body(route, method, raw)
+        payload, refused = _body(route, method, raw, query)
         if refused is not None:
             return refused
         if route in _NO_CLIENT_ROUTES:
@@ -706,18 +706,19 @@ class _Poll:
         return {**turnend.no_wake(), "reason": REPLACED} if self.replaced else turnend.no_wake()
 
 
-def _body(route: Route, method: str, raw: bytes) -> tuple[dict[str, Any], Reply | None]:
+def _body(route: Route, method: str, raw: bytes,
+          query: Mapping[str, str] | None = None) -> tuple[dict[str, Any], Reply | None]:
     """The request's body as its route takes it (a file's bytes as `data`, else a JSON object),
-    or the reply that refuses it: no JSON object (400), or a body the shell posts - a post, a
-    reply, a file, a status label - that carries the waiting login approval's code or link
-    (RT-6.34 step 11, 422; the login's own routes carry none)."""
+    or the reply that refuses it: no JSON object (400), or a body or query the shell posts - a
+    post, a reply, a file and its name, a status label - that carries the waiting login
+    approval's code or link (RT-6.34 step 11, 422; the login's own routes carry none)."""
     from . import login as login_mod
 
     payload: Any = {"data": raw} if route is files_route else json.loads(raw) if raw else {}
     if not isinstance(payload, dict):
         return {}, (400, {"error": "body must be a JSON object"})
     if method == "POST" and route not in _LOGIN_ROUTES and (
-            refusal := login_mod.outbound_refusal(*login_mod.texts_in(payload))):
+            refusal := login_mod.refusal_in(payload, dict(query or {}))):
         return payload, (422, {"error": refusal})
     return payload, None
 

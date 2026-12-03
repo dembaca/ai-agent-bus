@@ -106,7 +106,7 @@ async def test_waiting_by_approval_when_the_human_was_asked_by_dm():
     await lg.access_token()
     assert seen[0]["state"] == "waiting" and seen[0]["by"] == "approval"
     assert "direct message" in seen[0]["reason"]
-    assert login.describe(lg.state()) == {"state": "on_bus", "reason": "the NATS login holds a token"}
+    assert login.describe(lg.state()) == {"state": "token", "reason": login._REASONS["token"]}
 
 
 async def test_the_dm_notifier_and_combined_say_approval():
@@ -213,6 +213,20 @@ async def test_the_count_survives_a_restart_and_an_old_mark_still_reads(tmp_path
     assert await _decline(third, clock) == 300
 
 
+async def test_a_removed_mark_keeps_the_count_in_this_process(tmp_path):
+    """The crown's read of c2685467: the decline count lives in memory too; a removed mark (the
+    agent's shell can write the store under corral) resets it only across a restart, and only
+    an approval resets it within one (RT-6.34 step 10 and its row)."""
+    clock, store = [1000.0], keystore.HostFile(tmp_path / "login")
+    entry = keystore.cooldown_entry(ISSUER, "agent-bus", "alice")
+    lg = _clocked(store, Declines(), clock)
+    for wait in (60, 300, 900):
+        assert await _decline(lg, clock) == wait
+        clock[0] += wait + 1
+    store.delete(entry)
+    assert await _decline(lg, clock) == 3600
+
+
 async def test_a_restart_inside_the_backoff_keeps_its_length(tmp_path):
     """The cap against a clock that went back is the mark's own span, not 60 s."""
     clock, store = [1000.0], keystore.HostFile(tmp_path / "login")
@@ -307,7 +321,7 @@ async def test_again_starts_an_approval_after_an_error_and_is_starting_at_once()
     assert lg.state().state == "starting"
     assert lg._again_task is not None
     await lg._again_task
-    assert note.events == ["waiting", "settled:approved"] and lg.state().state == "on_bus"
+    assert note.events == ["waiting", "settled:approved"] and lg.state().state == "token"
 
 
 async def test_at_most_four_new_approvals_an_hour():
@@ -509,6 +523,35 @@ def test_a_missing_membership_is_named_by_the_home_alone(monkeypatch):
     assert "no member" in out["reason"] and "bot token required" not in out["reason"]
 
 
+def test_a_token_held_with_the_home_not_granted_is_not_on_the_bus(monkeypatch):
+    """fcae45's read of c2685467 (RT-6.34 step 9 and its row): the login holds a token, the
+    session's home was not granted: `bus_info` reads `on_bus: false` with the reason, and the
+    login's own state is `token`, never `on_bus`."""
+    class Port:
+        NOT_READ = "the plan B records are not read"
+
+        def bot_needed(self) -> str:
+            return ("~home was not granted by the login service: this session's person is no "
+                    "member of it in its directory")
+
+    class Held:
+        def state(self) -> login.LoginState:
+            return login.LoginState("token")
+
+    nobot.reset()
+    monkeypatch.setattr(server, "_client", _NoBotClient())
+    monkeypatch.setattr(nobot, "_port", lambda client: Port())
+    monkeypatch.setattr(nobot, "has_bot", lambda client: False)
+    monkeypatch.setattr(login, "current", lambda: Held())
+    try:
+        asyncio.run(nobot.decide(_NoBotClient(), timeout=0))
+        out = json.loads(asyncio.run(server.bus_info()))
+    finally:
+        nobot.reset()
+    assert out["on_bus"] is False and "not granted" in out["reason"]
+    assert out["login"]["state"] == "token" and "on_bus" not in out["login"].values()
+
+
 # --- the hook API's login routes (RT-6.34 step 10) -------------------------------------------
 
 @pytest.fixture
@@ -559,7 +602,7 @@ async def test_again_answers_the_state_and_refuses_while_waiting_or_held(api, mo
     assert r.status_code == 200 and r.json()["state"] == "waiting" and note.events == []
     lg._pending, lg._ok = None, True
     r = await h.post("/v1/login/again", json={})
-    assert r.json() == {"state": "on_bus", "reason": "the NATS login holds a token"}
+    assert r.json() == {"state": "token", "reason": login._REASONS["token"]}
     assert note.events == [] and lg._again_task is None
 
 
@@ -606,6 +649,32 @@ async def test_the_shells_file_is_refused(api, monkeypatch):
     assert r.status_code == 422 and r.json() == {"error": login.OUTBOUND_REFUSAL}
 
 
+async def test_the_shells_file_name_is_checked(api, monkeypatch):
+    """The crown's read of c2685467: a hook API POST's query values are checked as its body is,
+    so `mm-agent-post.sh --file <code>.txt` is refused while that code waits (RT-6.34 step 11)."""
+    h = await api()
+    monkeypatch.setattr(login, "_current", _waiting(mk()))
+    r = await h.post(f"/v1/files?name={CODE}.txt", content=b"nothing here",
+                     headers={"Content-Type": "application/octet-stream"})
+    assert r.status_code == 422 and r.json() == {"error": login.OUTBOUND_REFUSAL}
+
+
+async def test_a_code_split_over_two_fields_of_one_call_is_refused(monkeypatch):
+    """The crown's read of c2685467: one call's texts are also checked joined, so the code split
+    over a post's text and a prop, or over an ask's options, is caught (RT-6.34 step 11)."""
+    monkeypatch.setattr(login, "_current", _waiting(mk()))
+
+    def no_client() -> Any:
+        raise AssertionError("the tool ran")
+
+    monkeypatch.setattr(server, "_get_client", no_client)
+    for name, args in (("post_message", {"message": "see BCDF", "props": {"x_b": "GHJK"}}),
+                       ("ask_human", {"need": "which?", "answers": ["BCDF", "GHJK"]})):
+        with pytest.raises(ToolError) as err:
+            await server.mcp.call_tool(name, args)
+        assert login.OUTBOUND_REFUSAL in str(err.value)
+
+
 async def test_a_shell_post_without_the_code_passes_the_check(api, monkeypatch):
     h = await api()
     monkeypatch.setattr(login, "_current", _waiting(mk()))
@@ -626,3 +695,14 @@ def test_served_settings_not_confirmed_say_so_in_the_login(monkeypatch: pytest.M
     assert "fingerprint does not match" not in str(state)
     monkeypatch.setattr(hostsettings, "gate", lambda: "")
     assert server.login_info() == {"state": "none", "reason": login.NONE_REASON}
+
+
+def test_a_code_shorter_than_eight_is_not_checked() -> None:
+    """RT-6.34 step 11: a code under MIN_CODE_CHARS would refuse ordinary text holding those
+    letters in a row (across word borders), so the check looks only for 8 and more."""
+    short = login.DeviceGrant(verification_uri=LINK, verification_uri_complete="", user_code="AB-CD",
+                              expires_in=600)
+    assert not login.grant_in(short, "please read ab cd before you start")
+    eight = login.DeviceGrant(verification_uri=LINK, verification_uri_complete="", user_code=CODE,
+                              expires_in=600)
+    assert login.grant_in(eight, "the code is bcdf ghjk")

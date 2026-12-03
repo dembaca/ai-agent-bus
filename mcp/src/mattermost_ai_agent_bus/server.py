@@ -647,7 +647,7 @@ def _outbound_check(name: str, arguments: dict[str, Any]) -> None:
     """RT-6.34 step 11: no tool takes the waiting login approval's code or link anywhere - every
     text of every tool's arguments, before the tool runs (a post, a DM, an ask, a note, a file's
     text, a goal); a file read from the outbox is checked by `attach.read_file` itself."""
-    if refusal := login.outbound_refusal(*login.texts_in(arguments)):
+    if refusal := login.refusal_in(arguments):
         raise ToolError(f"Error executing tool {name}: {refusal}")
 
 
@@ -1291,7 +1291,7 @@ async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
     # client, so this branch is never reached and bus_info goes off the bus with its literal.
     up = bool(identity.key_now(client))
     state = login_info()
-    why = f" ({state['reason']})" if state["state"] not in ("on_bus", "none") else ""
+    why = f" ({state['reason']})" if state["state"] not in ("token", "none") else ""
     out: dict[str, Any] = {
         "version": VERSION, "on_bus": up, "login": state,
         **({} if up else {"reason": f"the NATS bus is not up yet{why}"}),

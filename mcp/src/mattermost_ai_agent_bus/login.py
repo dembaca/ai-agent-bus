@@ -340,7 +340,8 @@ class Notifier(Protocol):
 class LoginState:
     """The login as `bus_info.login` and the login command show it (RT-6.34 step 9): never a token.
 
-    `state` is one of `on_bus` (the last token request gave a token), `waiting` (a grant waits;
+    `state` is one of `token` (the last token request gave a token; never called `on_bus`, which is
+    `bus_info`'s word for the whole session, a home granted and the bus up), `waiting` (a grant waits;
     `by` is "link" for the device link at this machine or "approval" when the responsible human
     was asked by DM; `left` its seconds, `link` and `code` only when they pass `pending_line`'s
     check), `cooling` (no approval before `again_in` s; `why` one of COOLDOWN_WHY, `declines` in a
@@ -817,12 +818,16 @@ class Login:
             raw = self._store.load(keystore.cooldown_entry(
                 self.settings.issuer, self.settings.client_id, human))
             if not raw:
-                self._declines = 0  # no mark: the last login worked, nothing was declined since
+                # No mark: the count this process holds stays; only an approval resets it
+                # (_clear_cooldown), so a removed mark resets it only across a restart (the
+                # crown's read of c2685467, RT-6.34 step 10)
                 return
             until, why, declines = _parse_mark(raw)
         except (keystore.KeyStoreError, OSError, ValueError):
             return
-        self._declines = declines  # also from a mark whose deadline is over: the count lasts
+        # also from a mark whose deadline is over: the count lasts; never lower than this
+        # process's own count, which an edited mark cannot take back
+        self._declines = max(self._declines, declines)
         if not math.isfinite(until) or until == self._mark_seen:
             return  # no deadline, or the mark this object has already taken in
         # Nothing writes a mark further ahead than the cooldown itself, so a later
@@ -1037,7 +1042,7 @@ class Login:
         if self._busy:
             return LoginState("starting")
         if self._ok:
-            return LoginState("on_bus")
+            return LoginState("token")
         if self._last_error is not None:
             return LoginState("error", error=self._last_error)
         return LoginState("starting")
@@ -1048,7 +1053,7 @@ class Login:
         while a grant waits, a cooldown runs (never shortened: the request reads the host's
         mark again), a request is under way or the last one gave a token. '' when started
         or refused by the state, which says why; AGAIN_CAP_REASON over AGAIN_MAX an hour."""
-        if self.state().state in ("waiting", "cooling", "on_bus") or self._busy or self._fresh():
+        if self.state().state in ("waiting", "cooling", "token") or self._busy or self._fresh():
             return ""
         now = self._now()
         self._again_at = [t for t in self._again_at if now - t < AGAIN_WINDOW_SEC]
@@ -1168,6 +1173,9 @@ def _parse_mark(raw: str) -> tuple[float, str, int]:
 
 _SEPARATORS = re.compile(r"[\W_]+")
 MAX_SCAN_DEPTH = 8  # how deep `texts_in` follows nested arguments
+# The shortest user code the check looks for (Keycloak issues 8): a shorter one would refuse
+# ordinary text holding those letters in a row, so it is not checked (RT-6.34 step 11).
+MIN_CODE_CHARS = 8
 
 
 def _spellings(text: str) -> list[str]:
@@ -1203,15 +1211,16 @@ def grant_in(grant: DeviceGrant, text: str) -> bool:
     code = _SEPARATORS.sub("", unicodedata.normalize("NFKC", grant.user_code).casefold())
     links = _link_keys(grant)
     for spelled in _spellings(text):
-        if len(code) >= 4 and code in _SEPARATORS.sub("", spelled):
+        if len(code) >= MIN_CODE_CHARS and code in _SEPARATORS.sub("", spelled):
             return True
         if any(key in spelled for key in links):
             return True
     return False
 
 
-def texts_in(value: Any, depth: int = 0) -> list[str]:
-    """Every string in a tool's arguments or a hook API body, keys included; bytes as UTF-8."""
+def texts_in(value: Any, depth: int = 0, *, keys: bool = True) -> list[str]:
+    """Every string in a tool's arguments or a hook API body, keys included unless `keys` is
+    false; bytes as UTF-8."""
     if isinstance(value, str):
         return [value]
     if isinstance(value, bytes | bytearray):
@@ -1219,9 +1228,10 @@ def texts_in(value: Any, depth: int = 0) -> list[str]:
     if depth >= MAX_SCAN_DEPTH:
         return [json.dumps(value, default=str)]
     if isinstance(value, Mapping):
-        return [t for k, v in value.items() for t in (*texts_in(k, depth + 1), *texts_in(v, depth + 1))]
+        return [t for k, v in value.items()
+                for t in (*(texts_in(k, depth + 1) if keys else ()), *texts_in(v, depth + 1, keys=keys))]
     if isinstance(value, list | tuple | set | frozenset):
-        return [t for v in value for t in texts_in(v, depth + 1)]
+        return [t for v in value for t in texts_in(v, depth + 1, keys=keys)]
     return []
 
 
@@ -1234,6 +1244,16 @@ def outbound_refusal(*texts: str) -> str:
     return OUTBOUND_REFUSAL if any(running.carries(t) for t in texts) else ""
 
 
+def refusal_in(*values: Any) -> str:
+    """outbound_refusal for one call's arguments or one request's body and query: every text,
+    keys included, and the values' texts joined in their order, so a code split over two fields
+    of one call (a post's text and a prop, an ask's options) is caught as well (the crown's
+    read of c2685467, RT-6.34 step 11)."""
+    if _current is None:
+        return ""
+    return outbound_refusal(*texts_in(values), " ".join(texts_in(values, keys=False)))
+
+
 # --- the state as `bus_info.login` and the hook API show it (RT-6.34 step 9) ---
 
 NONE_REASON = "no NATS login runs in this session"
@@ -1241,7 +1261,7 @@ NONE_REASON = "no NATS login runs in this session"
 _URL_QUERY = re.compile(r"(\b[A-Za-z][A-Za-z0-9+.-]*://[^\s?#]*)[?#]\S*")
 _REASONS = {
     "starting": "the NATS login is under way",
-    "on_bus": "the NATS login holds a token",
+    "token": "the NATS login holds a token (whether the session is on the bus is bus_info's on_bus)",
 }
 _WAITING = {
     "link": "waiting for the device login: the link and the code are at this machine",
