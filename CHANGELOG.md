@@ -3,6 +3,24 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+- **The bus's own refusals read whole in a tool's error line (#408).** The line hid the whole
+  message as soon as it named a secret: `MM_REG_SECRET is required for session_start` reached a
+  session as "details hidden", which cost one session an hour. Now a refusal the bus writes itself
+  (`BusError`: a literal or a template of named constants, checked at every raise site by a test)
+  is shown as written: that message, `bot token required (… session_start or CB_MM_BOT_TOKEN)`,
+  the registrar's other settings, the `pass channel_id` refusals and the NATS port's not-found
+  answers (`get_thread`'s `the post is not in this session's NATS memory`, hidden before for the
+  word `session`). Any other text keeps the old word gate, grown by `passw`, `passcode`, `cred`, `enroll`, `priv`, `kennwort`, `geheim`,
+  `schlüssel`, `pass`, `pw`, `pin`, `otp`, `psk` (the last five as words of their own) and matched
+  inside a word (`--password`, `oauth`, `unauthorized`); a text without such a word loses every
+  credential-shaped value in place (`secret_scan`: key blocks, JWTs, NKey seeds, cloud and API
+  tokens, Bearer or Basic credentials, a URL's userinfo, `curl -u`, `-p`, long key-like runs that
+  are no id). `attach`'s file scan (the outbox, #521) moved onto the same module
+  (`secret_lines`, refused by line number), with #521's patterns and tests; a `git` remote's
+  userinfo passes there.
+
 ## 0.109.0
 
 Needs: bridge on this release before the login service.
@@ -150,29 +168,6 @@ Needs: bridge on this release before the login service.
   id, none twice), keeps the count alone for a list that fails, and notes their channel so
   `get_file` takes the bridge's file request there, which still checks that the file lies in
   that channel.
-
-- **The bus's own refusals read whole in a tool's error line (#408).** The line hid the whole
-  message as soon as it named a secret: `MM_REG_SECRET is required for session_start` reached a
-  session as "details hidden", which cost one session an hour. Now a refusal the bus writes itself
-  (`BusError`: a literal or a template of named constants, checked at every raise site by a test)
-  is shown as written: that message, `bot token required (… session_start or CB_MM_BOT_TOKEN)`,
-  the registrar's other settings, the `pass channel_id` refusals and the NATS port's not-found
-  answers (`get_thread`'s `the post is not in this session's NATS memory`, hidden before for the
-  word `session`). Any other text keeps the old
-  word gate, grown by `passw`, `passcode`, `cred`, `enroll`, `priv`, `kennwort`, `geheim`,
-  `schlüssel`, `pass`, `pw`, `pin`, `otp`, `psk` (the last five as words of their own) and matched
-  inside a word (`--password`, `oauth`, `unauthorized`); a text without such a word loses every
-  credential-shaped value in place (`secret_scan`: key blocks, JWTs, NKey seeds, cloud and API
-  tokens, Bearer or Basic credentials, a URL's userinfo, `curl -u`, `-p`, long key-like runs that
-  are no id). `attach`'s file scan (the outbox, #521) moved onto the same module
-  (`secret_lines`, refused by line number), with #521's patterns and tests; a `git` remote's
-  userinfo passes there.
-
-- **The console's short agent names come from a setting, not from one lab's bot names (#467).** The
-  agent list stripped three fixed prefixes, one lab's registrar names. It now strips the prefixes in
-  `CB_CONSOLE_NAME_PREFIXES` (comma-separated, the longest first); unset, names are shown whole. An
-  installation that wants the short names sets its own bot prefixes there; the lab's console shows
-  whole names until it does.
 
 - **The sweep removes every per-bot state file of a gone bot (#327).** `bin/mm-agent-sweep.sh` knew only
   some of the kinds the MCP server keeps per bot id, so a gone bot's `threads-`, `unanswered-`,
