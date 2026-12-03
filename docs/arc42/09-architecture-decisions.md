@@ -26,7 +26,7 @@ code does today and point here where a decision will change them.
 | ADR-014 | Agent-to-agent traffic over NATS JetStream; Mattermost stays the humans' chat behind one central adapter per tenant; agents log in through Keycloak (device flow) and a login service issues 15-minute NATS credentials bound to the host's own key; a clean-room build from Cotal's protocol description with a message format of the bus's own (no wire compatibility with Cotal); tools, hook API and bus logic unchanged behind the ports; parallel operation switched per home channel, the registrar shut down last; the sender NATS-native (last subject token, agents read only through push consumers the login service makes, no signed envelope) | Accepted (2026-11-22) by the owner, with the review's recommendations; three later points open (below), none of them blocks the first NATS code. Phase 2 built; phase 3 built in part in 0.97.0: the login service with the host's Keycloak login, consumers, a home over NATS, owner, presence and crown over NATS (RT-6.34 to RT-6.38), the attestation after 0.97.0 (RT-6.41); phase 1 built in part: the fault-run rig `testrig/` runs against the bus over NATS (first finding: a hard-stopped coordinator's crown passes after 89 to 120 s, target 30 s); not built: the central adapter, the pod path, role addressing, files over NATS, signed human-origin events, shutting the registrar down; agent DMs over NATS built 2026-11-27 behind plan B's switch (#244 piece 3), and every check of a trusted human and of an agent's owner from the login service's records (#244 piece 4), and asks to humans and their answers over NATS (#244 piece 6). Amendment 2026-11-26: phase 5 as plan B (no Mattermost token in any agent), pieces in order, proposed; its switch per channel, a flag in the channel directory, decided by the owner | — |
 | ADR-015 | Operator web console: a web application for the people who look after the agents, with the agents by state, who trusts and who coordinates whom, the bus's statistics as charts, and the open asks answered beside their thread; no chat. It stands alone on the bus on NATS, with Keycloak as its only login and no dependency on Mattermost (decided by the owner on 2026-11-23). Recommended: on NATS as the logged-in operator, with a credential of that person's own from the login service, so NATS says who answered and the asking agent's server still decides whether it approves | Proposed (2026-11-23), not accepted; eight points open for the owner, three decided on 2026-11-23 (ADR-016). Stage 1's read-only pilot is built (2026-11-24): the browser app (#89) and its server (#94) — the login of point 4 and the API of point 10 with its SSE — one read-only NATS account, the pilot's documented deviation, since replaced: the console reads as each logged-in operator with a credential of that person's own from the login service (the addition of 2026-11-25, points 1 to 7, RT-6.43), and the static account is gone. The fleet's "now" carries a monotonic floor: a delivery-silent console ages presence out and drops the crown, a jump of the host's wall clock changes nothing, and only a genuinely newer server stamp re-anchors it (#108). Of the addition of 2026-11-25, the asks and `STATS` on NATS are built too (points 8 to 15, the MCP server's and the console's part, and the login service's stream and rights for them): each MCP server publishes its ask record and its `STATS` parts, the console receives them through each login's own consumers, decodes them strictly and shows the asks read-only and the two reports. #158 adds the metrics page: `GET /metrics` in the Prometheus text format behind the operator's login — the console's own observations aggregated, counted process-wide at the event (requests by bounded route buckets, streams, the readers' connection states, connects, renewals, decoder refusals) and the agent numbers of that session's own reading, served only while it is live, in bounded labels (no agent, owner or home; only the newest versions keep their own label), so a scrape starts nothing and needs no new right; the session cookie is never a scrape credential; the unattended variant the owner approved: a Bearer scrape token gates a listener of the page's own (CB_CONSOLE_METRICS_LISTEN_ADDR, loopback by default), served from a service reading of one fleet and stats book — consumers the login service makes, an account subscribe-only on the two deliver subjects, aggregates only. #201's first piece adds the per-agent numbers the design canvas shows: `GET /v1/agent-stats`, one row per own or trusted agent (its attestation names the logged-in operator as owner or trusted; the owner's decision of 2026-11-27 amending point 15) whose parts the 7-day window holds — the token sums of the last 24 hours and of the window (`all`, the split by token type, the input's bus overhead and coordination over the same parts; n/a without `tok` or for an empty object, never 0, the reports' rule) and the posts, wakes and tool calls of 24 hours, from the same session's own reading as the reports; the aggregate reports (`/v1/stats`, the metrics page) stay visible to every operator for all agents. An agent's version and context on its card come from the presence's `release` and `usage` fields — the 5-hour window and the cost among them, shown as the card's `limits` line, so a session without a Mattermost bot carries the numbers as a bot-backed one does — its repository from the card's optional `project` (added in 0.108.0, #473: `owner/repo`, one line, shown as text and never a link, with the reach `task` and `branch` already have, and an empty one grouped as `no repo`; the list says under itself that a group is the
 exact string an agent states, so two agents saying `bus` share one and a group proves no
-common repository (#473)), and a resumed session's model, task, branch and project from the record its MCP server keeps (#352, RT-6.37 step 6). Permission prompts in the console (the addition of 2026-11-28): decided, not built, read only and for the session's responsible human alone (the agent's owner), on a record of their own in a stream of its own in memory; built after plan B (#244). The theft notice in the console (the additions of 2026-11-28 and 2026-11-29, #373): built; a copied notice stays until its owner says "Seen", which the login service checks and keeps in a bucket of its own and every browser of that owner reads, the console's one write (`notice.confirm.<anchor>.<login>`) before the human review of the risk of a captured console server. The install (the addition of 2026-12-03, #527, #192): decided by the owner, not built — the console serves the settings that hold no secret on a public, read-only endpoint, the bridge's pinned keys are confirmed by hand once, OpenCode and pi install as packages published only from a signed tag, a signature check where the administrator pins the version and none on a host; seven points open for the owner | — |
+common repository (#473)), and a resumed session's model, task, branch and project from the record its MCP server keeps (#352, RT-6.37 step 6). Permission prompts in the console (the addition of 2026-11-28): decided, not built, read only and for the session's responsible human alone (the agent's owner), on a record of their own in a stream of its own in memory; built after plan B (#244). The theft notice in the console (the additions of 2026-11-28 and 2026-11-29, #373): built; a copied notice stays until its owner says "Seen", which the login service checks and keeps in a bucket of its own and every browser of that owner reads, the console's one write (`notice.confirm.<anchor>.<login>`) before the human review of the risk of a captured console server. The install (the addition of 2026-12-03, #527, #192): decided by the owner, not built — the console serves the settings that hold no secret on a public, read-only endpoint, the bridge's pinned keys are confirmed by hand once, OpenCode and pi install as packages published only from a signed tag, a signature check where the administrator pins the version and none on a host; six points open for the owner | — |
 | ADR-016 | The bus without a chat as its source: Keycloak is the root of identity, keyed by `sub`, with chat accounts bound to it per product; a channel directory on NATS that only the login service writes (name, public or not, members, a binding per chat) replaces Mattermost membership behind `callout.Channels`; one bridge per chat product vouches for its humans, and later a Keycloak login on NATS itself; the login service attests trust lists; agents need no chat. Decided by the owner on 2026-11-23: the directory, Mattermost membership behind a replaceable interface until then, and for the console reading only, a Python server and what an operator sees | Accepted (2026-11-23) by the owner, its nine open points decided by the owner the same day; it changes ADR-014 points 6, 10, 11 and 16. Built in part: the channel directory (RT-6.39) and "in doubt, foreign" (RT-6.16) in 0.97.0; after 0.97.0 the admin API with the import from Mattermost (RT-6.40) and the attested trust lists (RT-6.41). Not built: the bridges, `checkChat` as a binding, agents without a chat, the host's agent name from an anchor that is not the username. Addition 2026-11-24: all Mattermost functions in one service, the bridge in `services/bridge`, the registrar's move as an open step; built step by step, the pilot with one bridge bot | — |
 | ADR-017 | The token split attributes tokens by content, not by cause: a request's tokens go to task work, bus overhead or multi-agent coordination by what its context and output hold, never all to the bus because the bus started the turn | Decided 2026-11-26 with the issue on the token split (#139, its proposed defaults); built for Claude Code (the overhead measurement, RT-6.9 step 2, method 1) | #139 |
 
@@ -7154,13 +7154,13 @@ the same one).
 setup through the console, #192). **Status:** the nine answers are decided by
 the owner on 2026-12-03 (bus ask n1:ai-agent-bus-dev:6910, 👍 "take all nine":
 the nine recommendations of the scope note stand as written, with his
-operator-console vision as the frame); the fingerprint's scope over five
+operator-console vision as the frame); the fingerprint's scope over six
 values, the refetch at every start, the release's commit and the pin's failure
 rule are **proposed, pending his go**.
 **Not built.** It touches hook trust and release and signing, so every part
 takes the full way, the security read included. Six points are open for the
 owner (below). The two reads of this addition's draft (PR #540) went in on the
-same day: one fingerprint over five values instead of the keys alone, the
+same day: one fingerprint over six values instead of the keys alone, the
 refetch at every start, the release's commit instead of the tag's name, and
 the rule for a pin that cannot be verified. The base is the amendment proposed for setup through the
 console (PR #193, of 2026-11-26), cut down to what the nine answers took;
@@ -7221,17 +7221,16 @@ serve and change.
      not answer at a start. **A value set by hand wins** over a served one.
      When the fetch fails and no cache holds, `bus_info` and the login command
      (point 5) say why in a readable line; the start is never silent about it.
-   - **What a changed value does.** A change in one of the five fingerprinted
+   - **What a changed value does.** A change in one of the six fingerprinted
      values stops the start and asks again (point 2). The others are followed
-     at the next start, and `bus_info` names what changed: the chat's address
-     (`CB_MM_CHAT_URL`), the team and channel names (`CB_MM_TEAM`,
+     at the next start, and `bus_info` names what changed: the team and
+     channel names (`CB_MM_TEAM`,
      `CB_MM_CHANNEL`, `CB_MM_PROJECT_CHANNEL`, `CB_NATS_HOMES`), the bridge
      bot's name (`CB_MM_BRIDGE_BOT`) and the pinned version. They pick where a
      session posts and listens, not whom it believes: over NATS a person counts
      by the login service's word and the bridge's signed records, and both are
-     under the fingerprint. The security read of the build checks that claim
-     for a home still on Mattermost, where the chat's address is also where a
-     person's post comes from.
+     under the fingerprint, and so is the chat's address, which in a home
+     still on Mattermost is where a person's post comes from.
    - **A rate bound of its own.** The endpoint answers from the console's
      configuration, with no call to NATS or Keycloak per request, and has its
      own bound, separate from the login's budget of 16 a minute (RISK-24), so a
@@ -7241,34 +7240,46 @@ serve and change.
      (RISK-41).
 2. **One fingerprint over the trust anchor, given out of band, compared by the
    MCP server.** Nothing served is trusted at its first fetch.
-   - **What it covers.** Five served values: the issuer (`CB_LOGIN_ISSUER`),
+   - **What it covers.** Six served values: the issuer (`CB_LOGIN_ISSUER`),
      the client id (`CB_LOGIN_CLIENT_ID`), the NATS address (`CB_NATS_URL`),
-     the records address (`CB_RECORDS_URL`) and the bridge's keys
-     (`MM_REGISTRAR_KEYS`). Not the keys alone: the issuer and the NATS address
+     the records address (`CB_RECORDS_URL`), the chat's address
+     (`CB_MM_CHAT_URL`; in a home still on Mattermost it decides whose post
+     counts as a trusted human's) and the bridge's keys (`MM_REGISTRAR_KEYS`). Not the keys alone: the issuer and the NATS address
      also pick the login service, and its word decides who is a trusted human
      over NATS (ADR-016 point 4). A wrong console could otherwise lead a host
      to a foreign bus whose operator tasks and approves the agent, and a trust
      list set by hand would not help, since that login service resolves its
      names.
-   - **How it is computed.** Five lines in the order above, each
-     `<name>=<value>` and one line feed, in UTF-8, the value byte for byte as
-     served; the keys are one value, sorted and joined by commas, so their
-     order does not count. SHA-256 over those bytes, given and shown whole as
+   - **How it is computed.** Six lines in the order above, each
+     `<name>=<value>` and one line feed, in UTF-8, the value as served after
+     JSON decoding; a value holding a line feed or another control character
+     is refused, and a value not served counts as empty. The keys are one
+     value: each entry trimmed, duplicates dropped, sorted by bytes and joined
+     by commas, so their order does not count. The names are the form's
+     labels, fixed with its version: a later rename of a setting (the keys'
+     name is due one, `docs/env-names.md`) keeps the label or versions the
+     form. SHA-256 over those bytes, given and shown whole as
      64 lowercase hex characters: it is pasted, not read aloud, so a shortened
-     form would save nothing.
+     form would save nothing. The given value is trimmed and lowercased before
+     the comparison.
    - **Who compares.** The MCP server computes the fingerprint from what it
      fetched, before a value set by hand replaces a served one, and compares
      it with the one the person gave. On a mismatch, or with none given, it
-     uses none of the five and the session stays off the bus; `bus_info` and
+     uses none of the six and the session stays off the bus; `bus_info` and
      the login command show the computed and the given value and say which of
-     the five differ from the last confirmed set.
-   - **Where it comes from.** The operator computes it with a command from the
-     services' configuration and hands it out by another way than the console
-     (the operator guide's hand-out, a chat message). A fingerprint copied
+     the six differ from the last confirmed set.
+   - **Where it comes from.** The operator computes it with a command that
+     reads the console's served settings, byte-exact as a host will fetch them
+     (so a trailing slash or a default port cannot differ), and prints the six
+     values it hashed beside the fingerprint; the operator guide has the
+     operator compare those six with the services' own configuration before
+     handing it out by another way than the console (the guide's hand-out, a
+     chat message). Otherwise a console taken over before the first hand-out
+     would be vouched for by its own operator. A fingerprint copied
      from the console's page would match whatever that console serves, a wrong
      address included, so the console never serves or shows it. The form in
      which the person gives it is the owner's answer (open point 1).
-   - **A change, a key rotation included.** A start that finds one of the five
+   - **A change, a key rotation included.** A start that finds one of the six
      changed refuses with that reason until the person gives the new
      fingerprint; it never goes on with the old set from the cache. A running
      session keeps its confirmed set, so records signed by a new key do not
@@ -7327,7 +7338,7 @@ serve and change.
      health answer and the served settings. Not the last verified one: that
      would hide the administrator's failed change and could keep naming a
      withdrawn release, and a host loses only a comparison. A pair of tag and
-     commit verified once stays verified, since tags are never moved.
+     commit verified once stays verified, since the pin names the commit.
    - **Beside the bridge's signed release record** (the release notice,
      RT-6.30), not in place of it: the record says which release is out and
      what it needs, under the bridge's keys; the pin says which release this
