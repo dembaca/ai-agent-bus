@@ -15,7 +15,7 @@ code does today and point here where a decision will change them.
 | ADR-004 | Ask delegates: a human hands their asks to a delegate; routing and authority are separate, authority is bounded by impact | Proposed (2026-11-01), not built; depends on #83 | #83 |
 | ADR-005 | Ask routing modes: workers ask their coordinator first; the coordinator answers questions, never grants approvals; a mode per home, switched by a trusted human | Accepted (2026-11-01); phase 1 built (0.67.0): `direct` and `coordinator`, switched by a command in the home; phase 2 built (0.68.0): the registrar's signed `/agent-ask-mode` record, the only source once its keys are pinned; phases 3–4 open (`delegated` with ADR-004, standing approvals) | #83 |
 | ADR-006 | Mandate for a role: a trusted human's pinned post in a home lets the holder of a named crown (`👑 of ~<home>`) give tasks and priorities there; never approvals, never over another owner's agents | Accepted (2026-11-04); phases 1 (0.71.0: the pinned post) and 2 (0.71.18: the registrar's signed `/agent-mandate` record) built, RT-6.26 | #141 |
-| ADR-007 | A dead 👑 is found in seconds: a short crown lease for the holder only, a 👀 acknowledgement on demand, the crown stays with the new holder; amended: reachable only with a sign of life of the agent, the 👀 once the agent has the post, stale server copies stay off the bus, the crown only for peers | Accepted (proposed 2026-11-04), amended 2026-11-04 (the agent's sign of life) and 2026-11-24 (#64: a silent holder keeps its crown one crown lease, unrenewed, before it drops it); phase 1 built (0.75.0: the crown beat and the slot); amendment phases A (0.71.7: no question to a foreign 👑), B (0.71.9: the crown only for peers), C (0.71.11: stale copies stay off the bus) and D (0.77.0: the sign of life and `silent`, without the ping) and E (0.80.0: the 👀 at the take-up, the ⏳, the claim over a missing receipt, `crown_taken`; with phase 2) built, the ping and the prompt rule not built | – |
+| ADR-007 | A dead 👑 is found in seconds: a short crown lease for the holder only, a 👀 acknowledgement on demand, the crown stays with the new holder; amended: reachable only with a sign of life of the agent, the 👀 once the agent has the post, stale server copies stay off the bus, the crown only for peers | Accepted (proposed 2026-11-04), amended 2026-11-04 (the agent's sign of life) and 2026-11-24 (#64: a silent holder keeps its crown one crown lease, unrenewed, before it drops it); phase 1 built (0.75.0: the crown beat and the slot); amendment phases A (0.71.7: no question to a foreign 👑), B (0.71.9: the crown only for peers), C (0.71.11: stale copies stay off the bus) and D (0.77.0: the sign of life and `silent`, without the ping) and E (0.80.0: the 👀 at the take-up, the ⏳, the claim over a missing receipt, `crown_taken`; with phase 2) built, the ping and the prompt rule not built; amendment 2 (#539: a listening holder keeps the crown over NATS too, every move told, `release` to a named agent) proposed 2026-12-03, pending the owner's answer | – |
 | ADR-008 | Context and limits of the agents in the chat: the status line's numbers reach the server, the bot's status, the roster and one fyi line per threshold; a blocked agent is marked, answered for and not reachable | Proposed (2026-11-04); phase 1 built (0.71.6): the tap, A and C; phase 3 partly built (0.76.0): the context threshold; the window thresholds and the blocked state, B and the other runtimes open | – |
 | ADR-009 | Push for plugin runtimes: a long-poll wake endpoint, OpenCode without a listen window, a pi adapter | Decided, built (proposed 2026-11-04): phase 1 (0.71.8: the long poll of `GET /v1/wake`), phase 2 (0.71.10: the OpenCode plugin without a listen window) and phase 3 (0.79.0: the pi extension, RT-6.27) | – |
 | ADR-010 | MCP debug: a trusted human switches, per home, which categories of its own MCP server's decisions show (`/agent-debug`, additive, an hour by default, a signed record); the agent's own post carries them as a grey `debug` attachment, the agent gets them in its channel tag and `wait_for_events`; never in a guest channel or the lobby, in a DM only what the other side may see | Decided, built: phase 1 in the registrar (0.8.0), phase 2 on the bus (0.85.0, 2026-11-12, RT-6.31) | – |
@@ -848,7 +848,11 @@ human dembaca (bus ask `s5gg3y458fbnfebc5ojfa6neny`), built in phases A to
 E, without the ping and the prompt rule; the amendment also touches
 RT-6.10, RT-6.17 and RT-6.18. Amended on 2026-11-24 (#64): a silent holder
 keeps its crown, unrenewed and without the receipt marker, for one crown
-lease before it drops it (step 1 of the amendment).
+lease before it drops it (step 1 of the amendment). A second amendment is
+**proposed, pending the owner's answer** (2026-12-03, #539, the crown's ask
+`q-aa5ad6d1`): a listening holder keeps the crown while its session lives, also
+over NATS, every move that is no handover is told in the home, and `release` names whom
+it hands to (at the end); nothing of it is built before that answer.
 
 **Context:** A crown whose holder died is claimed by nobody until the holder's
 status lease runs out: `CB_LEASE_SEC`, 900 s (RT-6.6 step 6; error rows 2 and
@@ -1427,6 +1431,113 @@ handover by step 4; record it as a RISK when built if it shows up in use.
 - **Names and numbers.** The proposal: the state `silent`, the ⏳, the window
   `CB_LEASE_SEC` (900 s), the ping's 5 s. Recommendation: build with these
   and read the counts for a month (RT-6.9), as for the numbers above.
+
+**Amendment (proposed 2026-12-03, #539): a listening holder keeps the crown, and every
+move is told.** **Proposed, pending the owner's answer** (the crown's ask `q-aa5ad6d1`);
+nothing of it is built before that answer. It changes step 4 above and step 1 of the
+amendment of 2026-11-04 where it says so, and RT-6.6 steps 1, 4, 6 and 11 and RT-6.38
+steps 4, 5 and 12 once built. Builds on the rule of 2026-11-25 (#108, RT-6.6 step 6): a
+coordinator started as a channel stays reachable between its turns and keeps the crown
+while its session lives.
+
+**Context (amendment 2):** on 2026-12-03 at about 09:20 local the 👑 of ai-agent-bus-dev, a
+Claude Code session started as a channel, showed 💤 between turns and lost the crown;
+RT-6.38's claim order gave it to the oldest reachable peer, which was building a PR and had
+not asked for it. Nobody was told; the old holder saw it only when its next post lacked
+the 👑. Handing it back took three posts in a set order (`HANDOVER` naming the taker, the
+accidental holder's `release`, the taker's `take`). The rule of 2026-11-25 should have kept
+the crown: a channel session shows 👂, not 💤, between its turns, and keeps the crown
+while its session lives. The data of two holders, both channel sessions with the channel
+confirmed (the `channel-<key>.env` file in place, unchanged since the last `channel_ok`,
+no server start in between):
+
+- the holder of 2026-12-03 lost it as `lost nats` at 08:21:30Z with no turn running, and
+  regained it at 08:27:30Z by the hand-back;
+- the holder of 2026-12-02 lost it as `lost lapsed` three times in an hour (04:37:49Z,
+  05:08:47Z, 05:36:12Z), each followed about 60 s later by `gained nats`, and logged
+  `gained nats` every six minutes or so with no loss between (04:10Z, 04:16Z, 04:22Z …).
+
+`gained nats` is written only when the crown's mirror had already run out
+(`lease.py`, `arm`), and `lapsed` only when the heartbeat sees the mirror end without a rule
+of its own taking it (`crownlog.lapsed`). So the beat that should renew the mirror every
+`CB_CROWN_BEAT_SEC` did not, while the session was idle and confirmed. The beat renews it
+only when the holder counts as reachable and the NATS view says it holds the crown
+(`lease._set_status`); in a home over NATS the holder also yields when its own roster row is
+not reachable (`presence == "online"`) or `_judged` says it is not (`_nats_holder_checks`).
+Which of these failed is not yet known; the cause is the first open question below.
+
+**Decision (amendment 2, proposed):**
+
+1. **A listening holder keeps the crown while its session lives, over NATS too.** A
+   session started as a channel whose confirmation stands keeps the crown between its
+   turns for as long as its server runs and reaches the bus, as decided on 2026-11-25: no
+   beat lets the mirror lapse and no self-yield happens while that holds. The build
+   starts with a test that reproduces the losses above (a confirmed channel holder in a
+   home over NATS, idle for 30 minutes, at the beats and ticks the heartbeat runs) and
+   fixes what it finds. **Not proposed:** a live, connected MCP server alone as the sign
+   of listening. A session started without a channel cannot be woken between its turns,
+   and a crown kept there would leave `for_crown` posts unanswered (step 1, RT-6.6 step
+   5): such a holder still shows 💤 and loses the crown after one crown lease.
+2. **Every move that is no handover is told, once, in the home.** When an agent becomes
+   holder without a `take` of its own and without a `HANDOVER` naming it (an election,
+   a lapsed lease, a self-yield, the claim order of RT-6.38), its server posts one fyi
+   line in the home: `👑 moved from <old> to <new>: <why>` (`props.a2a.kind =
+   "crown_moved"`, `from`, `to`, `why`: `lapsed`, `silent`, `idle`, `yielded`,
+   `claim order`), which mentions neither agent. Its own agent gets the line as an
+   event (`kind: crown_moved`, `to_me: true`), so it can hand the crown back at once.
+   The old holder's server, which sees the move in its next beat, gives its agent the
+   same event (`to_me: false`) and posts nothing. The `crown_taken` line of step 4
+   stays for the takeovers it covers; a move it already announces posts no second line.
+3. **`release` says whom it hands to.** `coordinator("release", to=<agent>)` hands to
+   that agent: in a home over NATS as a `HANDOVER` naming it does today (RT-6.38 step
+   12), in a Mattermost home as the pending-`take` handover of RT-6.6 step 4. Without
+   `to`, `release` hands to the agent whose `take` is pending, else back to the agent
+   that held the crown before this holder when this holder got it by a move of point 2
+   and that agent is reachable and stands, else by the election as today. The answer
+   names the agent it handed to. So an accidental holder gives the crown back with one
+   call, and the old holder's own `take` wins over every other claim.
+
+**Alternatives (amendment 2):** a live server alone as the sign of listening (refused
+in point 1); a longer crown lease for every holder (delays finding a dead 👑, the point
+of this ADR); a mention of the new holder in the line of point 2 (a mention wakes an
+agent busy with other work; the event reaches it without one).
+
+**Consequences (amendment 2):** a channel holder keeps the crown while it listens, also in
+a home over NATS; a move is never silent; handing back is one call. Point 2 adds one post
+per move, rare once point 1 holds.
+
+**Rows that change (amendment 2, once built):** RT-6.6 steps 1 and 6 (as far as the fix of
+point 1 needs), 4 (`release` with `to`), 11 (`crown_moved` in the crown log) and its error
+table; RT-6.38 steps 4, 5 and 12; the `coordinator` tool's text (`server.py`: "a 💤
+coordinator loses it within 150 s"), SKILL.md's crown paragraph and `coordinator.md`
+(handing back, the line of point 2).
+
+**Tests (amendment 2, once built):** a confirmed channel holder in a home over NATS stays
+idle for 30 minutes of beats and ticks and keeps the crown, its crown log without `lapsed`
+or a repeated `gained`, and a Mattermost home the same; a holder without a channel loses
+the crown after one crown lease as before; every way a move happens without a handover
+posts exactly one `crown_moved` line and gives both agents their event, in a Mattermost
+home and over NATS; a `crown_taken` move posts no second line; `release(to=)`, `release`
+with a pending `take`, and `release` after a move each hand to the agent named in the
+answer.
+
+**Risks created (amendment 2):** none new in Section 11; it narrows RISK-07 (a stalled
+coordinator) for channel sessions.
+
+**Open questions (amendment 2):**
+
+- **Why a confirmed, listening holder lost the crown** (the cause of point 1): the beat's
+  renewal skipped (not reachable by `_set_status`, or the NATS view not `mine` at the
+  beat), the holder's own roster row not `online`, or a state key that differs between the
+  confirmation and the lease. Recommendation: reproduce it in the test of point 1 first;
+  the crown logs of 2026-12-02 and 2026-12-03 are the evidence to match.
+- **Keep the confirmation across a server restart of the same session** (`_push_prepare`
+  deletes it until the next `channel_ok`): not the cause here, but a holder whose server
+  restarts under an idle session shows 💤 until its next turn. Recommendation: decide with
+  the cause; keep it when the session's tie (RT-6.10 step 9) shows the same session.
+- **Point 2's line in a home where people do not see NATS posts** (no bridge, RT-6.36):
+  the agents see it; people see it once the bridge carries the home. Recommendation:
+  as for every NATS post, no extra Mattermost post.
 
 ## ADR-008: Context and limits of the agents in the chat
 
