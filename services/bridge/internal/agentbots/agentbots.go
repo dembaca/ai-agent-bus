@@ -84,6 +84,10 @@ type Presence interface {
 // — the hash-named ones are never renamed (the owner's decision 4).
 type Aliases interface {
 	Alias(agent string) string
+	// Known says whether the stored attestations were read and this agent's
+	// record was observed (#413): until both, no new bot is made — the
+	// bridge bot posts, as for an agent without an owner record.
+	Known(agent string) bool
 }
 
 // Joins remembers, across restarts, that a bot was joined to a channel (#434):
@@ -144,6 +148,7 @@ type entry struct {
 	failed     time.Time
 	why        string // what failed, shown with the backoff so a later read still names its cause (#505)
 	noOwner    bool   // logged once that no record names the owner
+	noRecord   bool   // logged once that the agent's attestation is not read yet (#413)
 	off        bool   // logged once that an admin disabled the bot
 	// posted is the time of the agent's latest message (Bot), Unix
 	// nanoseconds: a sign for the sweep beside the presence (RT-6.44 step 8)
@@ -340,14 +345,19 @@ func (b *Bots) client(ctx context.Context, name, channel string, how step) (*mm.
 	}
 	if e.client == nil {
 		a, err := b.setUp(ctx, name, owner)
+		// both of these log once and fall back to the bridge bot; #413's
+		// no-record costs no backoff — the record may come any moment, as
+		// the owner record may — an admin's disable keeps the backoff.
+		if errors.Is(err, ErrNoRecordYet) {
+			b.once(&e.noRecord, "agentbots: the agent's attestation is not read yet; "+
+				"the bridge bot posts", name)
+			return nil, err
+		}
+		e.noRecord = false
 		if errors.Is(err, errAdminDisabled) {
-			// logged once per name; the backoff spares Mattermost a call per message
 			e.failed = b.now()
 			b.announce(name, nil, "") // no bot to link: the record says so
-			if !e.off {
-				e.off = true
-				b.Log.Warn("agentbots: bot disabled by an admin, posting as the bridge bot", "agent", name)
-			}
+			b.once(&e.off, "agentbots: bot disabled by an admin, posting as the bridge bot", name)
 			return nil, err
 		}
 		if err != nil {
@@ -551,6 +561,16 @@ func (b *Bots) fail(e *entry, name string, err error) error {
 	return err
 }
 
+// once logs msg once per flag: the entry's own-noted booleans' shared
+// pattern (#413's no-record beside #505's no-owner).
+func (b *Bots) once(flag *bool, msg, name string) {
+	if *flag {
+		return
+	}
+	*flag = true
+	b.Log.Info(msg, "agent", name)
+}
+
 // botName is the username a NEW bot of the agent is made under (#413,
 // ADR-018): the readable name its fresh record states when one exists — a
 // bot people and agents recognise at a glance — else the NATS name. The
@@ -566,24 +586,106 @@ func (b *Bots) botName(name string) string {
 	return b.Prefix + name
 }
 
+// aliasUsernameRE is the readable name's form (ADR-018): lower-case, a
+// hyphen held, at most 32 characters — the bridge's own username shape.
+var aliasUsernameRE = regexp.MustCompile(`^[a-z][a-z0-9._-]{1,31}$`)
+
+// itsUsername says whether user is a username the bridge could have made for
+// the agent name (#413, fcae45's fix): the hash form, or a readable form
+// (whatever alias the agent's record stated at the bot's making, a re-formed
+// one included). The mark, not the username, names the agent — this only
+// keeps a username the bridge would never have made out.
+func (b *Bots) itsUsername(user, name string) bool {
+	rest, ok := strings.CutPrefix(user, b.Prefix)
+	if !ok {
+		return false
+	}
+	if rest == name {
+		return true // the hash form
+	}
+	// the readable form: only the alias THIS agent's record states — the mark
+	// names the agent, the username must belong to it (a bot with another
+	// agent's username and this one's mark is not the bridge's, and an alias
+	// the record no longer states leaves its old bot to an admin, not to us)
+	if b.Aliases != nil {
+		return b.Aliases.Alias(name) != "" && rest == b.Aliases.Alias(name)
+	}
+	return false
+}
+
+// recordKnown says whether the agent's attestation is known (#413): the
+// stored records read and this agent observed, or no seam wired at all (the
+// bots carry the NATS names, as before #413).
+func (b *Bots) recordKnown(name string) bool {
+	return b.Aliases == nil || b.Aliases.Known(name)
+}
+
+// ErrNoRecordYet is the start's race (#413, fcae45's read 3): the agent's
+// attestation is not known yet, so no new bot is made and the bridge bot
+// posts — as for an agent without an owner record, retried at once.
+var ErrNoRecordYet = errors.New("the agent's attestation is not read yet; the bridge bot posts")
+
 // ours is name's bot when it is an active bot with the bridge's mark for
 // name, nil when there is none of that name; an error for anything else.
+// createBot makes a new bot under user (#413, fcae45's read 3): never with
+// a bot admin (Mattermost refuses it), never before the agent's attestation
+// is known — a bot born now could carry the NATS name though the record
+// states a readable one; the bridge bot posts meanwhile, as for an agent
+// without an owner record — then bound to the owner and marked.
+func (b *Bots) createBot(ctx context.Context, user, name string, owner *core.Human) (core.Agent, error) {
+	if b.adminBot {
+		return core.Agent{}, errBotAdmin
+	}
+	if !b.recordKnown(name) {
+		return core.Agent{}, ErrNoRecordYet
+	}
+	a, err := b.Admin.CreateAgent(ctx, user, name, Marker+name)
+	if err != nil {
+		return core.Agent{}, fmt.Errorf("create: %w", err)
+	}
+	if err := b.Admin.BindOwner(ctx, a, *owner); err != nil {
+		return core.Agent{}, fmt.Errorf("bind the owner: %w", err)
+	}
+	b.Log.Info("agentbots: created", "agent", name, "bot", a.Username)
+	return a, nil
+}
+
 func (b *Bots) ours(ctx context.Context, name string) (*core.Agent, error) {
-	user := b.Prefix + name
-	found, err := b.Admin.FindAgent(ctx, user)
-	if err != nil || found == nil {
-		return nil, err
+	// #413: the bot may be under the readable name (a new bot) or the hash
+	// one (a reaction posted before the record stated a name lives under
+	// it): the readable form first, the hash form beside it, the mark of
+	// the NATS name accepting either.
+	for _, user := range b.bothBotNames(name) {
+		found, err := b.Admin.FindAgent(ctx, user)
+		if err != nil {
+			return nil, err
+		}
+		if found == nil {
+			continue // not under this form: try the other
+		}
+		bot, err := b.Admin.BotOf(ctx, found.ID)
+		switch {
+		case err != nil:
+			return nil, err
+		case bot == nil:
+			return nil, fmt.Errorf("%s is no active bot", user)
+		case bot.Description != Marker+name:
+			return nil, fmt.Errorf("%s is not the bridge's bot", user)
+		}
+		return found, nil
 	}
-	bot, err := b.Admin.BotOf(ctx, found.ID)
-	switch {
-	case err != nil:
-		return nil, err
-	case bot == nil:
-		return nil, fmt.Errorf("%s is no active bot", user)
-	case bot.Description != Marker+name:
-		return nil, fmt.Errorf("%s is not the bridge's bot", user)
+	return nil, nil
+}
+
+// bothBotNames are the usernames the agent's bot may be under (#413): the
+// form its record states first, the hash form beside it, one entry when the
+// record states no name.
+func (b *Bots) bothBotNames(name string) []string {
+	user := b.botName(name)
+	if user == b.Prefix+name {
+		return []string{user}
 	}
-	return found, nil
+	return []string{user, b.Prefix + name}
 }
 
 // setUp finds the bot, or creates it and binds its owner, the account
@@ -605,18 +707,7 @@ func (b *Bots) setUp(ctx context.Context, name, ownerID string) (core.Agent, err
 		return core.Agent{}, err
 	}
 	if found == nil {
-		if b.adminBot {
-			return core.Agent{}, errBotAdmin
-		}
-		a, err := b.Admin.CreateAgent(ctx, user, name, Marker+name)
-		if err != nil {
-			return core.Agent{}, fmt.Errorf("create: %w", err)
-		}
-		if err := b.Admin.BindOwner(ctx, a, *owner); err != nil {
-			return core.Agent{}, fmt.Errorf("bind the owner: %w", err)
-		}
-		b.Log.Info("agentbots: created", "agent", name, "bot", a.Username)
-		return a, nil
+		return b.createBot(ctx, user, name, owner)
 	}
 	// disabled too: the sweep (sweep.go) disables the bots of idle agents
 	// with the swept mark, and one that comes back gets its bot enabled again

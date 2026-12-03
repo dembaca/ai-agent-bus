@@ -7653,13 +7653,18 @@ that neither a person nor another agent can hold in mind.
    ends with the agent's readable name is the agent's link like the hash
    form (RT-6.44 step 3).
 5. **The bridge's new bots carry it** (decision 4): with the release a
-   bot the bridge makes gets the readable name; today's hash-named bots
-   stay until their agent reconnects and the sweep disables them after
-   the keep. No rename sweep — the owner's word: what needs less effort
-   is perfectly fine. People mention `@<prefix><readable name>`, the bot
-   that exists (decision 5); the roster, `bus_info` and the status line
-   show the bare readable name beside the NATS name, which stays
-   addressable.
+   bot the bridge makes gets the readable name — never before the agent's
+   attestation is known (the stored records read and this agent observed;
+   the bridge bot posts meanwhile, as for an agent without an owner
+   record, #524's reads), and a bot made under a name the record no
+   longer states stays until the record states that alias again or an
+   admin disables it: the sweep never touches a username that is not the
+   agent's own form. Today's hash-named bots stay until their agent
+   reconnects and the sweep disables them after the keep. No rename
+   sweep — the owner's word: what needs less effort is perfectly fine.
+   People mention `@<prefix><readable name>`, the bot that exists
+   (decision 5); the roster, `bus_info` and the status line show the bare
+   readable name beside the NATS name, which stays addressable.
 6. **The form is checked** (decision 2): lower-case, a letter first, at
    most 32 characters (any bridge prefix plus it fits Mattermost's
    username form), always with a hyphen (the owner and the short part),

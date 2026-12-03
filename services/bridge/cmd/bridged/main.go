@@ -117,7 +117,8 @@ func run(log *slog.Logger) error {
 	claims := &presence.Claims{}
 	p9 := newPiece9(cfg, log, client, bots, snapshot, planb, claims)
 	unreadOnDisconnect(nc, claims, attests)
-	if cfg.ReqPrefix != "" || cfg.CommandsListen != "" {
+	if attestReaderOn(cfg) {
+		// the agent bots' readable names (#413) need the records too
 		ar := &presence.AttestReader{Log: log, Deliver: cfg.Deliver + ".attest", Stream: "PRESENCE", Into: attests}
 		wg.Add(1)
 		go func() {
@@ -491,6 +492,14 @@ func run(log *slog.Logger) error {
 
 // agentBots is the agents' own bots (RT-6.44) when CB_BRIDGE_MM_ADMIN_TOKEN_FILE
 // is set, after the start checks; nil keeps the one bridge bot.
+// attestReaderOn says whether the bridge reads the login service's
+// attestations (#413): the request paths do (pieces 10 and the commands),
+// and the agent bots' readable names do too — a bridge that never learns a
+// name silently names every bot by the NATS hash.
+func attestReaderOn(cfg config.Config) bool {
+	return cfg.ReqPrefix != "" || cfg.CommandsListen != "" || cfg.AdminToken != ""
+}
+
 func agentBots(ctx context.Context, cfg config.Config, snapshot *presence.Snapshot,
 	accounts *inbound.Accounts, attests *presence.Attestations, nc *nats.Conn,
 	joins agentbots.Joins, log *slog.Logger) (*agentbots.Bots, error) {

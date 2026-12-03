@@ -1852,13 +1852,23 @@ class NatsPort:
             rec = bus.recorded_agent(user_id) if bus is not None else None
             return (rec is not None and rec.agent in senders
                     and (rec.username or "").lower() == f"{prefix}{rec.agent}".lower())
-        names = {f"{prefix}{s}".lower() for s in senders}
+        # #413 (the crown's read of #524, 4): a bot may carry the readable
+        # name the sender's record states, so both usernames of each sender
+        # are looked up — the hash form and the record's alias.
+        names = self._bot_usernames(prefix, senders)
         try:
             found = await self.inner.bots_named(names)
         except Exception as exc:  # noqa: BLE001 — nothing dropped meanwhile
             log.debug("nats: the agents' bots could not be read (%s): their copies are kept", type(exc).__name__)
             return False
         return any(u.id and u.id == user_id for n, u in found.items() if n in names)
+
+    def _bot_usernames(self, prefix: str, senders: AbstractSet[str]) -> set[str]:
+        """Every username a bot of these senders may be under (#413): the hash
+        form, and the readable form the sender's record states."""
+        names = {f"{prefix}{s}".lower() for s in senders}
+        names |= {f"{prefix}{a}".lower() for s in senders if (a := self.alias_of(s))}
+        return names
 
     async def _copy_of(self, post: Post) -> int | None:
         """The stream sequence a bridge's copy in this session's NATS home mirrors: a post with
