@@ -117,7 +117,7 @@ func (s *Sweeper) Pass(ctx context.Context) int {
 	swept := 0
 	for _, bot := range bots {
 		// #413: the mark names the agent; the username may be either form.
-		name, ok := b.markedAgent(bot)
+		name, ok := b.markedAgent(ctx, bot)
 		if !ok || bot.DeleteAt != 0 {
 			continue // not the bridge's bot for an agent, or disabled already
 		}
@@ -138,14 +138,15 @@ func (s *Sweeper) Pass(ctx context.Context) int {
 // markedAgent is the agent a listed bot's mark names (#413): the NATS name
 // from the description (the swept suffix aside), valid only when the mark is
 // the bridge's for that very name and the username is one of the agent's
-// own forms — the hash name or the alias its record states.
-func (b *Bots) markedAgent(bot mm.Bot) (string, bool) {
+// own forms — the hash name, the alias its record states, or a readable
+// username in this bridge's own list for it (#525).
+func (b *Bots) markedAgent(ctx context.Context, bot mm.Bot) (string, bool) {
 	name, ok := strings.CutPrefix(bot.Description, Marker)
 	if !ok {
 		return "", false
 	}
 	name = strings.TrimSuffix(name, SweptSuffix)
-	if name == "" || !marked(bot.Description, name) || !b.itsUsername(bot.Username, name) {
+	if name == "" || !marked(bot.Description, name) || !b.itsUsername(ctx, bot.Username, name) {
 		return "", false
 	}
 	return name, true
@@ -169,7 +170,7 @@ func (s *Sweeper) sweep(ctx context.Context, name string, a core.Agent, keep tim
 		b.Log.Warn("agentbots: the sweep cannot read the bot", "bot", a.Username, "error", err)
 		return false
 	}
-	if cur == nil || !b.itsUsername(cur.Username, name) || !marked(cur.Description, name) || cur.DeleteAt != 0 {
+	if cur == nil || !b.itsUsername(ctx, cur.Username, name) || !marked(cur.Description, name) || cur.DeleteAt != 0 {
 		return false // changed since the listing: not the bridge's enabled bot for name any more
 	}
 	if err := b.Admin.RevokeAll(ctx, a); err != nil {

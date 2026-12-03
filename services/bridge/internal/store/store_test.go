@@ -2,9 +2,12 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -358,5 +361,92 @@ func TestAJoinRecordWithoutTheBucketIsAnError(t *testing.T) {
 	cancel() // every further call on this store fails
 	if _, err := kv.Joined(ctx, "agentname", "guest"); err == nil {
 		t.Fatal("a cancelled context read as a join")
+	}
+}
+
+// #525, RT-6.44 steps 3 and 8: `u.<name>` keeps the readable usernames the
+// bridge made for an agent's bot, newest last, de-duplicated, at most
+// MaxMadeUsernames (the oldest dropped), across a new store on the same bucket.
+func TestRT644TheMadeUsernamesPerAgent(t *testing.T) {
+	kv, nc := open(t)
+	ctx := context.Background()
+	if made, err := kv.MadeUsernames(ctx, "agent-a"); err != nil || made != nil {
+		t.Fatalf("before the first: %v %v", made, err)
+	}
+	for _, u := range []string{"bb-alice-shop-a1b2", "bb-alice-old-zz99", "bb-alice-shop-a1b2"} {
+		if err := kv.RememberUsername(ctx, "agent-a", u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// a restart: another store on the same bucket reads the same list
+	again, err := Open(ctx, nc, "BUS_BRIDGE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	made, err := again.MadeUsernames(ctx, "agent-a")
+	if err != nil || !slices.Equal(made, []string{"bb-alice-old-zz99", "bb-alice-shop-a1b2"}) {
+		t.Fatalf("made %v %v, want de-duplicated and newest last", made, err)
+	}
+	if made, _ := kv.MadeUsernames(ctx, "agent-b"); made != nil {
+		t.Fatalf("another agent's list: %v", made)
+	}
+	// the bound: a ninth name drops the oldest
+	for i := range MaxMadeUsernames {
+		if err := kv.RememberUsername(ctx, "agent-c", fmt.Sprintf("bb-name-%d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := kv.RememberUsername(ctx, "agent-c", "bb-name-new"); err != nil {
+		t.Fatal(err)
+	}
+	made, err = kv.MadeUsernames(ctx, "agent-c")
+	if err != nil || len(made) != MaxMadeUsernames || made[0] != "bb-name-1" || made[len(made)-1] != "bb-name-new" {
+		t.Fatalf("made %v %v, want the oldest dropped", made, err)
+	}
+	// no key token, or a username off the form: nothing written, nothing read
+	if err := kv.RememberUsername(ctx, "a.b", "bb-x-y"); err == nil {
+		t.Fatal("a dotted name was written as a key")
+	}
+	if err := kv.RememberUsername(ctx, "agent-d", "BB-Upper"); err == nil {
+		t.Fatal("a username off the form was kept")
+	}
+	if made, err := kv.MadeUsernames(ctx, "a.b"); err != nil || made != nil {
+		t.Fatalf("a dotted name: %v %v", made, err)
+	}
+}
+
+// #525: a `u.<name>` value that is no JSON list, holds more than
+// MaxMadeUsernames names or one off the username form reads as
+// ErrBadUsernames, naming the key and never the value; a write replaces it.
+func TestRT644ABadMadeUsernamesValue(t *testing.T) {
+	kv, nc := open(t)
+	ctx := context.Background()
+	js, err := jetstream.New(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := js.KeyValue(ctx, "BUS_BRIDGE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	many := `["bb-a1","bb-a2","bb-a3","bb-a4","bb-a5","bb-a6","bb-a7","bb-a8","bb-a9"]`
+	for _, bad := range []string{`secret{`, many, `["Secret-Name"]`, `{"x":1}`} {
+		if _, err := raw.Put(ctx, "u.agent-a", []byte(bad)); err != nil {
+			t.Fatal(err)
+		}
+		made, err := kv.MadeUsernames(ctx, "agent-a")
+		if !errors.Is(err, ErrBadUsernames) || made != nil {
+			t.Fatalf("%s: %v %v, want ErrBadUsernames", bad, made, err)
+		}
+		if !strings.Contains(err.Error(), "u.agent-a") || strings.Contains(err.Error(), "ecret") ||
+			strings.Contains(err.Error(), "bb-a9") {
+			t.Fatalf("the error must name the key, never the value: %v", err)
+		}
+	}
+	if err := kv.RememberUsername(ctx, "agent-a", "bb-alice-shop-a1b2"); err != nil {
+		t.Fatal(err)
+	}
+	if made, err := kv.MadeUsernames(ctx, "agent-a"); err != nil || !slices.Equal(made, []string{"bb-alice-shop-a1b2"}) {
+		t.Fatalf("after the write: %v %v", made, err)
 	}
 }

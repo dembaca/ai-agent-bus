@@ -203,6 +203,17 @@ before 0.5.0 are described in the git history.
   commit. Needs uv 0.13.0 or later. The `bin/` scripts are not in the packages. The site and
   README still describe the checkout install: no package is published until the publishing
   workflow (plan row 11).
+- **The bridge knows its own readable bots after a restart (#525, #527 row 19, RT-6.44 steps 3
+  and 8).** This ends the limit 0.109.0 named: a readable bot whose agent's records left the
+  presence stream (it keeps 24 h) before a restart stayed unswept, since the sweep knew a readable
+  bot only by the alias in the bridge's memory. The bridge now keeps the readable usernames it
+  makes bots under, and those it finds under the fresh alias (so the bots made before are learnt
+  at their next use), in its bucket `BUS_BRIDGE` as `u.<NATS name>`: a JSON list of at most 8,
+  newest last, the oldest dropped. The sweep takes a bot as its own by the mark and one of the
+  hash name, the alias in memory or a username in that list; a readable bot with the same mark
+  that is in neither, another bridge's for one, is never swept by this bridge. A list that cannot
+  be read or holds a bad value is logged by its key, never its value, and that bot waits for the
+  next pass. No new NATS right.
 
 ## 0.109.0
 
