@@ -2585,25 +2585,75 @@ most that long.
 ## ADR-012: Files an agent attaches come from inside the sandbox
 
 **Status:** Decided 2026-11-14 by the owner, built (0.90.0, RT-6.33).
+**Amended 2026-12-02 by the owner** (his 👍 on the ask itself,
+n1:ai-agent-bus-dev:6684): the `attach` tool's `path` argument reads a
+file the agent names **only from a fresh per-session outbox in the
+workspace** (the outbox design), instead of never reading agent-named
+paths.
 
 **Context:** Agents could read the files humans post (`get_file`, RT-6.23)
-but post none: asked for a bar chart, an agent posted text bars. Under corral
-the MCP server that holds the bot token runs on the host, outside the
-agent's sandbox (RT-6.18; the relay's session values are "never opened,
-resolved or entered on the host"). A tool argument naming a file path that
-the server opens would read that path with the host's rights: a symlink or
-a hard link in the workspace pointing at `~/.ssh` or a credentials file
-would put it into the chat, a sandbox escape. The server cannot tell such a
-link from a real file safely (a link can be swapped between a check and the
-open), and it must not learn the sandbox's view of the file system.
+but post none: asked for a bar chart, an agent posted text bars. When this
+decision was made, the MCP server that held the bot token ran on the host,
+outside the agent's sandbox (RT-6.18 as it was), so a tool argument naming
+a file path would have read that path with the host's rights — a symlink
+or a hard link in the workspace pointing at `~/.ssh` or a credentials file
+would have put it into the chat, a sandbox escape. Since the plan B
+cutover (0.106.0, RT-6.18 step 15) that host process no longer exists:
+`entry.py` refuses `--host`, the host hooks, the relay and the signed host
+copy are gone, and the server is a stdio child of the harness — inside
+the sandbox under corral, outside it still the harness's own child. A
+first amendment (#508's rounds, four security reads) tried to confine an
+agent-named path to the workspace and the temp directory; each read found
+the next layer (a root re-resolved per call, an ancestor swapped for a
+symlink), and the approach was dropped: confining an agent-named path
+inside a tree the agent can rearrange is the hard problem, not a patch
+away. The owner decided the outbox instead.
+
+**Amendment (decided):** the server reads a file the agent names **only
+from its own outbox** — `<workspace>/.mm-outbox/<session>.<random>/`, a
+directory the server itself makes at its first use (an `attach` with a
+path, or `bus_info` naming it), mode 0700, **never adopted** (a fresh one per server start, opened
+`O_DIRECTORY|O_NOFOLLOW` and proven a directory of this uid and empty; a
+planted one is emptied as a stale sibling, never read), with a
+`.gitignore` holding `*` so no copied file is picked up by a
+`git add -A` (kept out of it, not uncommittable: a `git clean -fdx`
+removes the directory, and the next read makes a fresh one). The agent's
+own shell copies the file into it, and `attach(path=…)` takes a **plain
+file name in it** — never a path — opened `O_NONBLOCK|O_NOFOLLOW` relative
+to the held descriptor, a regular file with no other names in the file
+system (`st_nlink == 1`, a hurdle, not a guarantee) and at most 10 MiB.
+While the outbox holds more than 10 files or 50 MiB, nothing is attached
+from it. The file is removed after the read and after every refusal
+(an invalid name never), and the stale siblings of the session are emptied
+at the next start — plain files of this uid only, anything else stays. No
+sweep touches it: a host-side script deleting inside a tree the agent can
+write is the wrong tool. The server reads only what the agent's own shell
+put there: with corral the sandbox bounds what can be attached; without corral the reach is that of the agent's shell, the same as `mm-agent-post.sh --file` today — a read deny rule or an ignore file does not bind `cp`, so no text may say it does. The credential scan is the only guard on content. Nothing may promise more. Two guards stay: the credential scan of a text file
+(refused by line number — the server's own keyword list tuned to
+assignments, plus JSON keys, private and PGP key blocks, NKey seeds, bare
+JWTs, AWS key ids, GitHub and Slack tokens, bearers, `.netrc` lines,
+userinfo URLs; a line too long to scan is refused, not passed) and a
+best-effort identity check that no file of the server's own state — the
+state directory, the login store, the key store's overflow — is attached,
+by device and inode, entries and subdirectories alike.
+
+**The limit, said plainly:** the outbox bounds where a file may come
+from; it does not make a file's content safe to post. That stays with the
+agent and its person. No refusal names a way around a rule, and the
+tool's answer names the outbox and the size of what was attached, so the
+transcript shows what left the machine.
 
 **Decision:**
 
-1. **The server never opens a path the agent names.** The bytes come from
-   inside the sandbox: `mm-agent-post.sh --file PATH` reads the file with the
-   agent's own rights (curl, in the sandbox, where corral's rules apply) and
-   sends it as the body of `POST /v1/files` to the hook API (RT-6.17, the
-   session's key). The same single path holds without corral: no second mode.
+1. **The server reads a file the agent names only from a fresh per-session
+   outbox in the workspace.** The bytes come from the agent's own reach:
+   `mm-agent-post.sh --file PATH` reads the file with the agent's own
+   rights (curl, under corral's rules where it runs) and sends it as the
+   body of `POST /v1/files` to the hook API (RT-6.17, the session's key);
+   the `attach` tool's `path` argument takes a plain file name in the
+   outbox (the amendment above). The reach is the same in both cases —
+   the shell's and the server's — for the server reads only what the
+   shell put there: no second mode.
 2. **Small text files without a shell:** the `attach(name, text)` tool
    carries the text in its argument, at most 100 KB. Base64 in a tool
    argument would be safe too, but costs about one token per three bytes (a
@@ -6089,8 +6139,10 @@ agent publishes passes for a person's word.
     leaves out; `iat` and `exp`. The whole record is at most 4 KiB: past 20
     asks, or when the titles do not fit, the newest are left out and
     counted in `more`. No `props`, no context, recommendation or answer
-    text. The console renders `title` as plain text, never as markup or a
-    link, with control and direction characters stripped; a `human` that
+    text. The console renders `title` as text, never as HTML, with control
+    and direction characters stripped: plain in the lists, and as inert
+    inline Markdown in the detail view's ask block (the addition of
+    2026-12-03 on an ask's Markdown); a `human` that
     is not `-` or an anchor in that form (a lower-case letter or digit,
     then up to 63 of `[a-z0-9~_-]`) drops the record. "For me" compares
     `human` with the anchor of the operator's own credential in the same
@@ -6788,6 +6840,151 @@ refuses. The browser app reads `VITE_CB_CONSOLE_API` only; the build refuses
 `VITE_CONSOLE_API` set alone or differing, and warns when the two are equal
 (`console/web/vite.config.ts`). The rules for every component are in
 [docs/env-names.md](../env-names.md#after-the-fallbacks-go-refuse-never-ignore).
+
+**Addition, 2026-12-03: an ask's Markdown, rendered inert** (issue #519; the
+coordinator's design call in review of 2026-12-03 for the decision). Agents
+write an ask's need, context, recommendation and where in Markdown, and the
+console showed it as raw text. The unfolded ask card now renders context,
+recommendation and where as Markdown blocks, and the detail view's ask block
+renders the need inline (bold, code, links) on its one line; the list rows and
+the start page keep the need plain. **The decision's wording, which a human's
+approval counts for, is never Markdown**: the box "This counts as your approval
+of:" shows it as plain text exactly as written, white space and line breaks
+kept, so what is approved is what was written.
+
+What is rendered: paragraphs with the ask's line breaks; fenced code blocks kept
+whole and verbatim (RT-6.11), their info string shown as the block's first line
+(a backtick fence whose info string holds a backtick, such as one opened and
+closed on the same line, is no fence but text, as in CommonMark); ordered and
+unordered lists with nesting, each ordered item keeping the number written for
+it (`1.` then `5.` reads 1 and 5; `007)` reads `7.`, the browser drawing the
+number); `**bold**` (not closed inside a code span; as in CommonMark, a `**` opens
+only when left-flanking and closes only when right-flanking, so
+`rm logs/** but keep data/**` and `2 ** 10` stay text, while `x**y**z` bolds the
+`y`, #534); `` `code` ``; links.
+Headings, block quotes and italics are not rendered: they stay literal text.
+Leading tabs count as four spaces, also inside a fenced block. A line that is only
+a list marker (`-`, `2026.`) is no item, and an ordered item interrupts a
+paragraph only from 1.
+
+The text is the agent's, so untrusted: a small renderer of its own
+(`console/web/src/ui/markdown.tsx`) turns it straight into React nodes and never
+parses HTML, so a tag such as `<script>` or `<img onerror=…>` stays escaped text
+and nothing is executed or loaded. A link becomes an anchor only when its target
+starts with `https://`, every character of it is printable ASCII (no space,
+control, invisible or other non-ASCII character) and none a backslash, and its
+authority is a plain host with an optional port up to 65535: letters, digits and
+hyphens in non-empty labels between dots, so no userinfo `@`, no `%`, no empty
+host and no IPv6 literal. The host needs a letter, unless it is a dotted-quad
+IPv4 address (four decimal octets 0 to 255, no leading zero); a host whose last
+label is a number (`2130706433`, `0x7f.1`) is refused, since a browser reads it
+as an IPv4 address in another form. Loopback (`https://localhost`,
+`https://127.0.0.1`) is allowed, kept simple, since the target is printed. **The
+anchor shows its full target**: the label, then the whole target in parentheses
+in muted text (an empty label is the target itself), the target is its title
+too, and it opens in a new tab with `rel="noopener noreferrer"`. Invisible and
+direction characters are dropped from the label: at least the server's set for an
+ask's card texts (`natsbus._CARD_CONTROL`, mirrored as `CARD_CONTROL` in the
+renderer, a test comparing the two), and the other format characters, fillers and
+selectors (among them U+180B to U+180F, U+1D173 to U+1D17A and U+E0080 to
+U+E0FFF, #534). Label and target are each
+isolated (`unicode-bidi: isolate`), so a label cannot turn the target around. A
+refused link (`http:`, `javascript:`, `data:`, relative, `//host`, or a target
+the rules above refuse) and every image show their whole source as text
+(`[label](target)`, `![alt](src)`), so no target is hidden and no image loads; a
+label holding a `[` is no link, so a linked image stays its source too.
+
+**Nothing written vanishes.** Every character of the source is shown, in order,
+except this set of dropped markup: white space at a line's ends (a line break
+shows as a break), the backticks or tildes of a fence's lines, a code span's
+backticks (and one padding space each side), the `**` of bold, a backslash that
+escapes `\`, a backtick, `*`, `[`, `]` or `!` (any other backslash stays, so
+`C:\_tmp` keeps its own), a link's `[` and `]` (its parentheses are printed again
+around the target), the white space trimmed inside an anchor's parentheses around
+its target and at its label's ends (`[ ok ](  https://a.example/x  )` shows
+"ok (https://a.example/x)"), a list marker (the browser draws the number or
+bullet), and invisible and direction characters in a link's label. A test per
+construct (fence, code span, link, image, list marker, escape, bold) checks
+exactly this.
+The parser stays linear on long or hostile input (no backtracking expression,
+cached searches, lists nested at most eight deep).
+Rejected: a Markdown library with an HTML sanitizer, a new dependency and an HTML
+path where none is needed; escaping everything, which is what made long asks hard
+to read; Markdown in the decision, where any rendering could change what an
+approval appears to cover.
+
+**Addition, 2026-12-03: the login starts over once instead of an error page**
+(issue #526; the mandated coordinator's conditions of 2026-12-03). The owner saw
+the console's login end on an error page after a session had ended, and a reload
+of the root logged him in at once. The cause: an idle tab's 30 s poll met the
+ended session's 401 and walked to Keycloak, the person signed in more than ten
+minutes later (Keycloak's login form allows about thirty), and the console's
+login state, kept ten minutes in its memory, was gone; two tabs also overwrote
+the one flow cookie each other's login relied on. Now (RT-6.43 step 1):
+
+- **A state lives 30 minutes**, as long as Keycloak's form, **and is single-use**:
+  the callback takes it out of the server's memory at its first read, before the
+  code goes to the token endpoint. The PKCE verifier never leaves the server.
+- **One flow cookie per login**, `choirbus_flow_<the state's first 8
+  characters>`, sent to `/callback` alone (`Path=/callback`, `HttpOnly`,
+  `SameSite=Lax`, `Secure` under an `https` public address as every console
+  cookie, `Max-Age` the state's 30 minutes). Its value is random and compared whole
+  in constant time with the one the server keeps for that state; the 8
+  characters in its name are a label to find it, never the proof. A browser
+  holds at most four: `choirbus_logins` holds a random id of the browser and the
+  labels of its open logins, oldest first, and a fifth login expires the oldest
+  cookie. The server drops that browser's oldest state by the id it stored with
+  its own rows, never by a label the client names, so a forged list can only
+  expire its own cookies. The callback expires its own cookie, on success and
+  on failure alike. A sibling subdomain can still toss a cookie of that name
+  with a parent `Domain=` (not new: the old flow cookie had the same exposure);
+  it cannot match the server's value, so it can only turn that login into a
+  restart or the page. A `choirbus_logins` id planted the same way can make the
+  server drop that browser's pending login states early; the cost is one restart
+  and then the error page, never a foreign session. `Path=/callback` rules out the `__Host-` prefix, which
+  needs `Path=/`.
+- **What a fresh login fixes restarts the login once**: an unknown or expired
+  state, a flow cookie missing or not matching (also a callback someone else's
+  login started: the browser's own person logs in, never that code), a callback
+  with neither a code nor Keycloak's `error`. The callback redirects to a fresh
+  `/login?restarted=1` (a new state, a new verifier, never the old code), and
+  the server marks that login as restarted in its own row: its failed callback
+  shows the error page. The mark is the control, so a browser without cookies
+  (or another site's `<img>` of `/callback`) also restarts once per login
+  started and then sees the page. `restarted=1` is a flag anybody can send or
+  leave out, so it only ever makes a login stricter, never grants a restart. A
+  state the server no longer holds carries no mark; for it the guard cookie
+  `choirbus_restart` (`Path=/callback`, the same flags, 60 seconds) turns a
+  second failure into the page.
+- **What a fresh login cannot fix shows the error page at once**: a code the
+  token endpoint refuses (stale or used: a restart would only loop), Keycloak's
+  `error=` (such as `access_denied`), a person outside the operators group
+  (403), the server's fault (502, a fixed text: the exception, which may name
+  the realm's addresses, goes to the log only). The page is plain HTML without
+  a script: what happened and a "Sign in again" link to `/login`.
+- **The browser app goes to `/login` at most once per page load**, and after a
+  401 no further request of that page leaves: every fetch is refused before it
+  is sent, so its polls stop, and the fleet stream is closed and not opened
+  again. A page the browser restores from its back/forward cache (the person
+  came back from Keycloak) counts as a new showing and may go to `/login` once
+  more. In a tab nobody
+  looks at (`document.visibilityState` not `visible`) it does not go at all: it
+  shows "Signed out" with a "Sign in again" button and starts the login when the
+  tab is shown again or the button is clicked, which removes the cause above.
+- **The table of states holds 480**: the 16 new logins a minute of the rate limit
+  (RISK-24) for the 30 minutes of a state's life, so a flood meets the 429 before
+  it could evict a genuine state; past it the oldest goes, never all. The rate
+  limit is server-wide and the console sees only its proxy's address, so there is
+  no cap per client address; the per-browser cap of four comes from the browser's
+  own cookies.
+- Each restart and failure is logged with its reason, never the code, the state,
+  the verifier or a token; Keycloak's `error` only when it is a plain word.
+
+Rejected: restarting on every failure (a refused code would loop, a missing
+group can never succeed); a guard in a cookie alone (a browser without cookies
+would restart on every callback); keeping one flow cookie (two tabs keep breaking each
+other's login); a cap per client address (behind the proxy every browser has
+the same one).
 
 ## ADR-016: The bus without a chat as its source
 
@@ -7554,3 +7751,105 @@ context. Such a line carries the split without `tok.bus`; the share by
 cause counts only lines that have it, so a missing measure never reads as
 0 %. The harnesses report one cache write: it counts as 5 min.
 
+## ADR-018: The login service issues an agent's readable name
+
+**Status:** Decided 2026-12-02 by the owner, his six answers on [#413](https://github.com/dembaca/ai-agent-bus/issues/413)
+(the ask of n1:ai-agent-bus-dev:6417's thread, one at a time); built
+(#413, RT-6.37 step 6, RT-6.41 step 3).
+
+**Context:** A session without a Mattermost bot has two reachable names:
+its NATS name — 25 base32 characters of a hash, issued and pinned by the
+login service, unforgeable but unreadable — and the bridge's per-agent
+bot `<prefix><NATS name>` (#402, RT-6.37 step 6). The readable name of the
+old registrar (`agent-<host>-<project>-<short>`) belongs to nobody since
+a bot-less session registers nothing (#413): every agent runs under a hash
+that neither a person nor another agent can hold in mind.
+
+**Decision, the owner's six answers:**
+
+1. **The login service issues the readable name** at every credential
+   (#413, decision 1), in the form of the old registrar's scheme
+   (decision 2): `<owner>-<project>-<short>` — the owner's name from the
+   record, a project word the host states in its hello (`project`, one
+   lower-case word, dropped when it does not fit, never a refusal), and
+   the short part the first 4 characters of the agent's NATS name. The
+   alias is a pure function of the binding (owner, host key, session
+   part) plus the live records, so a resumed session keeps it
+   (decision 3): the service first takes the agent's own previous
+   record's alias verbatim, and only a newcomer lengthens.
+2. **Unique among the fresh names** (decision 1): while another live
+   agent's alias or a known chat account's name holds the formed one,
+   the short part lengthens (4, then 6, then 8 characters); nothing that
+   fits issues no alias — **the alias is an improvement, never a gate**.
+   The live set is read through an ephemeral consumer with the
+   last-per-subject policy over the attest and account subjects: the
+   PRESENCE stream keeps `allow_direct` off (turning it on would put the
+   account and proof records behind a second door), and the consumer
+   deletes itself once its deliver subscription goes. A read that fails
+   issues no alias and fails no login.
+3. **The record carries it** (RT-6.41 step 3): the attest record's
+   `alias`, beside `home` — unknown to an older reader, absent states
+   none. The MCP decodes it strictly but a malformed alias is ignored,
+   never a reason to drop the record: it decides nothing of trust, and
+   dropping a whole record over a cosmetic field would un-peer an agent.
+4. **It counts only from the record** (decision 6): mentions and DMs
+   resolve the bare alias and the bridge's bot of it (`<prefix><alias>`)
+   only from fresh agents' attest records (RT-6.37 step 6), never from a
+   name a presence states of itself; two records naming one (never
+   honestly) resolve to nobody — no guess. A bot record whose username
+   ends with the agent's readable name is the agent's link like the hash
+   form (RT-6.44 step 3).
+5. **The bridge's new bots carry it** (decision 4): with the release a
+   bot the bridge makes gets the readable name — never before the agent's
+   attestation is known (the stored records read and this agent observed;
+   the bridge bot posts meanwhile, as for an agent without an owner
+   record, #524's reads), and a bot made under a name the record no
+   longer states stays until the record states that alias again or an
+   admin disables it: the sweep never touches a username that is not the
+   agent's own form. Today's hash-named bots stay until their agent
+   reconnects and the sweep disables them after the keep. No rename
+   sweep — the owner's word: what needs less effort is perfectly fine.
+   People mention `@<prefix><readable name>`, the bot that exists
+   (decision 5); the roster, `bus_info` and the status line show the bare
+   readable name beside the NATS name, which stays addressable.
+6. **The form is checked** (decision 2): lower-case, a letter first, at
+   most 32 characters (any bridge prefix plus it fits Mattermost's
+   username form), always with a hyphen (the owner and the short part),
+   so it can never read as a 25-character NATS name; refused are a
+   reserved subject token, the bridge bot form, the console's person
+   prefix and a trailing separator.
+
+**The limits, said plainly (the security read, #523):** the alias names
+an agent, it proves nothing — only the login service's record makes it
+addressable, and a name a presence states of itself counts as little
+as before. Nothing of the trust rules changes with it.
+
+- **The project word is readable by everyone who reads the records**
+  (#523's read, 11, fcae45's decision): it is the workspace's directory
+  name by default — a directory named after a customer shows there — so
+  `CB_AGENT_PROJECT` lets the human or the host state another word, or
+  empty for none — host-stated, **unverified**: the service checks only
+  the form, and an agent may write its own session's settings where the
+  sandbox allows, so the word grants nothing beyond the middle of its
+  own alias; the alias keeps the previous name only while the word
+  this hello states is the one it was formed with (a changed or emptied
+  word re-forms; a resumed session states the same word, so the owner's
+  decision 3 holds).
+- **The join is ambiguous** (#523's read, 8): an owner whose name already
+  holds the join's separator can collide in form with another pair
+  (anna+bob against an owner anna-bob). The service's uniqueness scan
+  holds the honest cases; it grants nothing beyond them.
+- **The records age with the stream** (#523's read, 10): the scan reads
+  what PRESENCE still holds (24 h), so an agent that returns after a
+  day can meet a different alias picture than it left.
+- **The lock is per process** (#523's whole read): two replicas of `authd`
+  can still issue one name, as the theft guard holds the same limit — the
+  service is one instance, and a second replica is not supported. Its wait
+  is bounded by the alias's own budget: a login that would wait longer than
+  that goes on **without a name for that one credential's time** (a
+  reconnect burst's tail), never without its record.
+- **The scan is bounded and never a gate:** the alias's reads run on a
+  budget of their own (a slow stream costs the alias, never the login),
+  under one lock with the record's publish (two concurrent logins cannot
+  take one name), and the reads are opt-in at the wiring — a connection
+  without the right to create consumers issues no alias at all.

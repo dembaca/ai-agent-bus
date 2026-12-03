@@ -147,7 +147,7 @@ async def test_requests_are_counted_by_bucketed_route(console: Console) -> None:
     thread tail is its one bucket, the page's own requests count too."""
     await get(console, "/healthz")
     await get(console, "/healthz")
-    await get(console, "/v1/threads/agent-mac-ai-agent-x/whatever")
+    await get(console, "/v1/threads/agent-demo-x/whatever")
     await get(console, "/logout", method="POST")
     _status, _headers, body = await get(console, "/metrics")
     _families, series = page(body.decode())

@@ -1,10 +1,13 @@
-"""RT-6.33: an agent attaches a file (ADR-012). The bytes come from inside the
-sandbox (the hook API's POST /v1/files, or the attach tool's text), never
-from a path the server opens; the server checks the type by its bytes, the
-name, the channel, and lets a post carry only its own fresh uploads."""
+"""RT-6.33: an agent attaches a file (ADR-012). The bytes come from inside
+the sandbox — the hook API's POST /v1/files, the attach tool's text, or,
+since #474, a path the server reads with its own sandbox rights, never its
+own state; the server checks the type by its bytes, the name, the channel,
+and lets a post carry only its own fresh uploads."""
 
 import asyncio
 import json
+from pathlib import Path
+import os
 
 import httpx
 import pytest
@@ -383,3 +386,617 @@ async def test_a_bot_less_session_refuses_attach_to_a_dm(monkeypatch):
     finally:
         nobot.reset()
     assert out["refused"] == f"to: {hookapi.NEEDS_BOT}"
+
+
+# --- the path (RT-6.33, #474: the server reads a path inside its own sandbox) -------------
+
+async def _held(session: str, tmp_path: Path, monkeypatch) -> "object":
+    """The outbox held for `session` below `tmp_path` as the workspace, fresh
+    for each test (the module holds one per server start)."""
+    from mattermost_ai_agent_bus import outbox
+
+    monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
+    outbox._held = None
+    return outbox, outbox.hold(session)
+
+
+
+def _sibling_of(session: str, suffix: str) -> str:
+    """The exact outbox directory name of `session` (M4): <12 hex of the
+    key's hash>.<8 hex>."""
+    import hashlib
+
+    key = hashlib.sha256(session.lower().encode()).hexdigest()[:12]
+    return f"{key}.{suffix}"
+
+async def test_the_outbox_is_made_fresh_and_never_adopted(tmp_path, monkeypatch):
+    """#508's plan read, 1: a fresh `<session>.<random>` per server start,
+    0700, empty, with the marker ignore file that keeps every copied file
+    out of a git add -A; a planted directory of the same name — marker
+    forged, files inside — is never adopted: it is emptied as a stale
+    sibling, never read."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    assert box.path.parent == tmp_path / ".mm-outbox"
+    name = box.path.name
+    assert name == _sibling_of("kohry2", name.split(".")[1])  # <hash12>.<8 hex>
+    st = os.stat(box.path)
+    assert st.st_mode & 0o777 == 0o700
+    assert os.listdir(box.path) == [".gitignore"]
+    ign = (box.path / ".gitignore").read_bytes()
+    assert ign.startswith(outbox._MARKER) and b"\n*\n" in ign
+    # what the shell copies there is kept out of git: the ignore file holds *
+    import subprocess
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, timeout=60)
+    (box.path / "chart.png").write_bytes(PNG)
+    r = subprocess.run(["git", "-C", str(tmp_path), "check-ignore", "-q",
+                        str(box.path / "chart.png")], timeout=60)
+    assert r.returncode == 0, "the outbox's file is not ignored by git"
+    os.unlink(box.path / "chart.png")
+    # a planted sibling of the same session with a forged marker: not adopted
+    planted = tmp_path / ".mm-outbox" / _sibling_of("kohry2", "aaaa1111")
+    planted.mkdir()
+    (planted / ".gitignore").write_bytes(outbox._MARKER + outbox._IGNORE)
+    (planted / "key.txt").write_text("secret = hunter2\n")
+    os.utime(planted, (0, 0))  # older than FRESH_SEC: the sweep may take it
+    outbox._held = None  # a new server start
+    box2 = outbox.hold("kohry2")
+    assert box2.path != planted and box2.path != box.path
+    assert not planted.exists()  # emptied as a stale sibling, never read
+    # a prefix of another session's name never sweeps it (M4)
+    other = tmp_path / ".mm-outbox" / _sibling_of("kohry2x", "aaaa1111")
+    other.mkdir()
+    os.utime(other, (0, 0))
+    (other / "x.txt").write_text("x")
+    outbox._held = None
+    outbox.hold("kohry2")
+    assert (other / "x.txt").exists()  # kohry2x is not kohry2
+
+
+async def test_a_planted_mm_outbox_link_is_refused(tmp_path, monkeypatch):
+    """#508's plan read, 1: a `.mm-outbox` that is a symlink is refused, never
+    followed — `path` is off, the session goes on."""
+    from mattermost_ai_agent_bus import outbox
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "id_ed25519").write_text("a key\n")
+    monkeypatch.setenv("CB_WORKSPACE", str(tmp_path / "work"))
+    (tmp_path / "work").mkdir()
+    (tmp_path / "work" / ".mm-outbox").symlink_to(outside)
+    outbox._held = None
+    with pytest.raises(outbox.NotAllowed, match="no plain directory"):
+        outbox.hold("kohry2")
+    with pytest.raises(attach.NotAllowed):
+        await attach.read_file("kohry2", "id_ed25519")
+
+
+async def test_the_outbox_takes_a_plain_name_only(tmp_path, monkeypatch):
+    """#508's plan read, 5: `path` is a plain file name in the outbox — a
+    directory part, a parent or a dot-name (the marker is the server's) is
+    refused, the outbox named so the shell knows where to copy."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    for bad in ("/etc/passwd", "../x.png", "..", ".", ".gitignore", "sub/x.png"):
+        with pytest.raises(attach.NotAllowed):
+            await attach.read_file("kohry2", bad)
+    assert os.listdir(box.path) == [".gitignore"]  # nothing was unlinked
+
+
+async def test_read_file_takes_a_regular_file_and_refuses_the_rest(tmp_path, monkeypatch):
+    """A regular file reads; a fifo, a symlink, a directory and a subdirectory
+    are refused, and nothing lingers after the refusal."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    import shutil
+
+    (box.path / "note.txt").write_text("hello")
+    name, data, where = await attach.read_file("kohry2", "note.txt")
+    assert (name, data) == ("note.txt", b"hello") and Path(where) == box.path
+    assert os.listdir(box.path) == [".gitignore"]  # removed after the read
+    os.mkfifo(box.path / "pipe")
+    with pytest.raises(attach.NotAllowed, match="no regular file"):
+        await attach.read_file("kohry2", "pipe")
+    assert os.listdir(box.path) == [".gitignore"]  # M3: removed after the refusal
+    (box.path / "elsewhere").mkdir()
+    (box.path / "elsewhere" / "x.txt").write_text("hi")
+    with pytest.raises(attach.NotAllowed):
+        await attach.read_file("kohry2", "elsewhere")
+    target = tmp_path / "target.txt"
+    target.write_text("outside")
+    (box.path / "link.txt").symlink_to(target)
+    with pytest.raises(attach.NotAllowed):
+        await attach.read_file("kohry2", "link.txt")
+    assert "link.txt" not in os.listdir(box.path)  # M3: removed after the refusal
+    shutil.rmtree(box.path / "elsewhere")
+
+
+async def test_a_file_with_other_names_is_refused(tmp_path, monkeypatch):
+    """#508's plan read, 3: `st_nlink == 1` on the opened file — a hardlink of
+    the workspace into the outbox is a hurdle the agent can clear, but not
+    one the server reads past."""
+    await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    from mattermost_ai_agent_bus import outbox
+
+    box = outbox.hold("kohry2")
+    src = tmp_path / "src.txt"
+    src.write_text("two names")
+    os.link(src, box.path / "linked.txt")
+    with pytest.raises(attach.NotAllowed, match="other names"):
+        await attach.read_file("kohry2", "linked.txt")
+
+
+async def test_the_bus_own_state_never_leaves_through_the_outbox(tmp_path, monkeypatch):
+    """The identity deny list as the backstop (#508's rounds, best effort):
+    a hardlink of a state file copied into the outbox is refused by its
+    device and inode, never by its path alone."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    from mattermost_ai_agent_bus import outbox
+
+    state = tmp_path / "state" / "mm-agent-bus" / "login" / "overflow"
+    state.mkdir(parents=True)
+    seed = state / "overflow-key"
+    seed.write_text("k")
+    box = outbox.hold("kohry2")
+    hard = box.path / "key.txt"
+    os.link(seed, hard)
+    with pytest.raises(attach.NotAllowed, match="bus's own state"):
+        await attach.read_file("kohry2", "key.txt")
+
+
+async def test_the_identity_check_covers_subdirs_of_the_denied(tmp_path, monkeypatch):
+    """#508's second read, 7, kept: a hardlink of a file inside a
+    subdirectory of a denied dir is refused, not only a top-level entry."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    state = tmp_path / "state" / "mm-agent-bus" / "login" / "overflow"
+    state.mkdir(parents=True)
+    seed = state / "overflow-key"
+    seed.write_text("k")
+    await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    from mattermost_ai_agent_bus import outbox
+
+    box = outbox.hold("kohry2")
+    hard = box.path / "key.txt"
+    os.link(seed, hard)
+    with pytest.raises(attach.NotAllowed, match="bus's own state"):
+        await attach.read_file("kohry2", "key.txt")
+
+
+async def test_a_too_broad_workspace_refuses_path(tmp_path, monkeypatch):
+    """#508's second read, 1, kept: a workspace of / or the home directory is
+    no workspace — the outbox would sit where everything is."""
+    from mattermost_ai_agent_bus import outbox
+
+    outbox._held = None
+    monkeypatch.setenv("CB_WORKSPACE", "/")
+    with pytest.raises(attach.NotAllowed, match="no workspace"):
+        await attach.read_file("kohry2", "x.png")
+    outbox._held = None
+    monkeypatch.setenv("CB_WORKSPACE", str(Path.home()))
+    with pytest.raises(attach.NotAllowed, match="no workspace"):
+        await attach.read_file("kohry2", "x.png")
+
+
+async def test_the_outbox_bounds_stop_the_read(tmp_path, monkeypatch):
+    """#508's plan read, 6: while the outbox holds more than 10 files or
+    50 MiB, nothing is attached from it."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    for i in range(11):
+        (box.path / f"f{i}.txt").write_text("x")
+    with pytest.raises(attach.NotAllowed, match="11 files"):
+        await attach.read_file("kohry2", "f0.txt")
+    for i in range(11):
+        (box.path / f"f{i}.txt").unlink(missing_ok=True)
+    (box.path / "big.txt").write_bytes(b"x" * (attach.FILE_MAX + 1))
+    with pytest.raises(attach.NotAllowed, match="MB"):
+        await attach.read_file("kohry2", "big.txt")
+
+
+async def test_git_clean_costs_a_fresh_outbox(tmp_path, monkeypatch):
+    """#508's plan read, 7: `git clean -fdx` removes the directory; the held
+    descriptor sees it (st_nlink 0) and the next read makes a fresh one."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    import shutil
+
+    (box.path / "note.txt").write_text("hello")
+    shutil.rmtree(box.path)
+
+    box2 = outbox.hold("kohry2")  # the fresh one the next read uses
+    assert box2.path != box.path
+    (box2.path / "note.txt").write_text("hello")  # the shell copies again
+    name, data, where = await attach.read_file("kohry2", "note.txt")
+    assert Path(where) == box2.path and data == b"hello"
+
+
+async def test_stale_siblings_of_the_session_are_emptied(tmp_path, monkeypatch):
+    """#508's plan read, 1: the previous run's directory of the same session
+    loses its plain files and is removed at the next start; two sessions in
+    one workspace never touch each other's."""
+    from mattermost_ai_agent_bus import outbox
+
+    monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
+    stale = tmp_path / ".mm-outbox" / _sibling_of("kohry2", "deadbeef")
+    stale.mkdir(parents=True)
+    (stale / "old.txt").write_text("old")
+    os.utime(stale, (0, 0))
+    other = tmp_path / ".mm-outbox" / _sibling_of("another", "ffffaaaa")
+    other.mkdir()
+    (other / "keep.txt").write_text("keep")
+    outbox._held = None
+    box = outbox.hold("kohry2")
+    assert not stale.exists()
+    assert (other / "keep.txt").exists()  # another session's stays
+    assert box.path.name == _sibling_of("kohry2", box.path.name.split(".")[1])
+
+
+async def test_read_file_refuses_a_text_file_that_holds_a_credential(tmp_path, monkeypatch):
+    """The scan stays (#508's rounds, 3): a text file with a credential is
+    refused by line number; nothing lingers."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    f = box.path / "c.txt"
+    f.write_text("hello\ntoken = ghp_" + "x" * 36 + "\n")
+    with pytest.raises(attach.NotAllowed, match="line 2"):
+        await attach.read_file("kohry2", "c.txt")
+    assert os.listdir(box.path) == [".gitignore"]
+
+
+async def test_the_scan_takes_bare_credentials_and_passes_prose(tmp_path, monkeypatch):
+    """#508's second read, 3, kept: a bare JWT, an AWS key id, a GitHub token
+    are refused; prose that only names a concept passes."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    for i, content in enumerate((
+        "hello\neyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJ\n",
+        "key = AKIAIOSFODNN7EXAMPLE\n",
+        "token ghp_" + "x" * 36 + "\n",
+    )):
+        (box.path / f"a{i}.txt").write_text(content)
+        with pytest.raises(attach.NotAllowed):
+            await attach.read_file("kohry2", f"a{i}.txt")
+    (box.path / "p.txt").write_text("the design of the page uses a token bucket\n")
+    assert (await attach.read_file("kohry2", "p.txt"))[1].startswith(b"the design")
+
+
+async def test_the_scan_is_bounded_in_time_on_a_huge_line(tmp_path, monkeypatch):
+    """#508's third read, 2, kept: a line over SCAN_LINE_MAX bytes is refused
+    as unscannable, never passed, and the scan stays linear."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    import time as _time
+
+    (box.path / "big.txt").write_text("ok\n" + "x" * (attach._SCAN_LINE_MAX + 100) + "\n")
+    t0 = _time.monotonic()
+    with pytest.raises(attach.NotAllowed, match="line 2"):
+        await attach.read_file("kohry2", "big.txt")
+    assert _time.monotonic() - t0 < 5
+
+
+async def test_the_scan_takes_json_keys_and_more_and_passes_prose(tmp_path, monkeypatch):
+    """#508's third read, 3, kept: JSON keys, a PGP block, an NKey seed,
+    github_pat_, sk-, a bearer, a .netrc line — and no false positives."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    cases = [
+        ('{"password": "hunter2"}\n', 1),
+        ('"client_secret": "shh"\n', 1),
+        ("-----BEGIN PGP PRIVATE KEY BLOCK-----\n", 1),
+        ("SU" + "A" * 54 + "\n", 1),
+        ("github_pat_" + "x" * 30 + "\n", 1),
+        ("sk-" + "x" * 24 + "\n", 1),
+        ("Authorization: Bearer abc123def456ghi789\n", 1),
+        ("machine example.com\npassword hunter2\n", 2),
+    ]
+    for i, (content, line) in enumerate(cases):
+        (box.path / f"c{i}.txt").write_text(content)
+        with pytest.raises(attach.NotAllowed, match=f"line {line}"):
+            await attach.read_file("kohry2", f"c{i}.txt")
+    for i, content in enumerate(("auth: none\n", "cookie: chocolate chip\n")):
+        (box.path / f"p{i}.txt").write_text(content)
+        assert (await attach.read_file("kohry2", f"p{i}.txt"))[1].startswith(
+            content[:4].encode())
+
+
+async def test_attach_takes_a_path_and_only_one_of_text_and_path(monkeypatch, tmp_path):
+    """#474: the tool uploads a binary by a plain name in the outbox, its name
+    the file's unless the agent names one; text or path, one of them; the
+    answer names the outbox."""
+    from mattermost_ai_agent_bus import outbox
+
+    c = Chat()
+    monkeypatch.setattr(server, "_get_client", lambda: c)
+    monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
+    outbox._held = None
+    box = outbox.hold("kohry2")
+    (box.path / "chart.png").write_bytes(PNG)
+    out = json.loads(await server.attach_text("", path="chart.png"))
+    assert out["name"] == "chart.png" and out["type"] == "png" and out["channel"] == WORK
+    assert out["file_id"] in attach._pending
+    assert out["outbox"] == str(box.path) and out["size"] == len(PNG)
+    assert c.uploads[-1] == {"channel_id": WORK, "name": "chart.png",
+                             "size": len(PNG), "id": out["file_id"]}
+    (box.path / "again.png").write_bytes(PNG)
+    out = json.loads(await server.attach_text("renamed.png", path="again.png"))
+    assert out["name"] == "renamed.png"
+    for kw, why in (({"text": "x", "path": "again.png"}, "one of them"),
+                    ({"text": "", "path": ""}, "one of them"),
+                    ({"path": "missing.png"}, "is not in the outbox")):
+        out = json.loads(await server.attach_text("t.md", **kw))
+        assert out["posted"] is False and why in out["refused"], out
+    assert len(c.uploads) == 2
+
+
+async def test_the_scans_known_misses_are_caught(tmp_path, monkeypatch):
+    """fcae45's point 1 of the outbox read: SECRET_KEY=, sk-ant-…, a JSON
+    "refresh_token", an upper-case HTTPS://user:pw@ and an inline .netrc are
+    each refused — the scan is the only guard on content, no known miss stays."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    cases = [
+        ("SECRET_KEY=hunter2\n", 1),
+        ("sk-ant-api03-" + "a" * 30 + "-x\n", 1),
+        ('{"refresh_token": "abc"}\n', 1),
+        ("go to HTTPS://bob:hunter2@example.com/x\n", 1),
+        ("machine example.com login bob password hunter2\n", 1),
+    ]
+    for i, (content, line) in enumerate(cases):
+        (box.path / f"m{i}.txt").write_text(content)
+        with pytest.raises(attach.NotAllowed, match=f"line {line}"):
+            await attach.read_file("kohry2", f"m{i}.txt")
+
+
+async def test_bus_info_names_and_makes_the_outbox(monkeypatch, tmp_path):
+    """fcae45's point 3, as the crown chose it: `bus_info` names the outbox
+    and makes it on demand, so the agent learns where to copy before the
+    first attach — a first use from nothing."""
+    from mattermost_ai_agent_bus import outbox
+
+    c = Chat()
+    monkeypatch.setattr(server, "_get_client", lambda: c)
+    monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
+    outbox._held = None
+    out = json.loads(await server.bus_info())
+    named = out["outbox"]
+    assert named.startswith(str(tmp_path / ".mm-outbox")) and os.path.isdir(named)
+    assert os.stat(named).st_mode & 0o777 == 0o700  # made, not merely named
+
+
+async def test_a_live_sibling_of_the_same_session_is_left_alone(tmp_path, monkeypatch):
+    """fcae45's point 4: two servers of one session name — a stale sibling
+    whose ignore file is flocked (a live server holds it) is never emptied;
+    one without the lock goes as before."""
+    import fcntl as _fcntl
+
+    monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
+    from mattermost_ai_agent_bus import outbox
+
+    live = tmp_path / ".mm-outbox" / _sibling_of("kohry2", "11ee00aa")
+    live.mkdir(parents=True)
+    ign = os.open(str(live / ".gitignore"), os.O_WRONLY | os.O_CREAT, 0o600)
+    os.write(ign, outbox._MARKER + outbox._IGNORE)
+    _fcntl.flock(ign, _fcntl.LOCK_EX | _fcntl.LOCK_NB)  # the other server holds it
+    os.utime(live, (0, 0))  # idle far beyond FRESH_SEC: the lock alone protects it
+    dead = tmp_path / ".mm-outbox" / _sibling_of("kohry2", "dead00bb")
+    dead.mkdir()
+    os.write(os.open(str(dead / ".gitignore"), os.O_WRONLY | os.O_CREAT, 0o600),
+             outbox._MARKER + outbox._IGNORE)
+    (dead / "old.txt").write_text("old")
+    os.utime(dead, (0, 0))
+    outbox._held = None
+    outbox.hold("kohry2")
+    assert (live / ".gitignore").exists()  # a live server's stays, however idle
+    assert not dead.exists()  # a dead one's goes
+    _fcntl.flock(ign, _fcntl.LOCK_UN)
+    os.close(ign)
+
+
+async def test_a_short_read_still_attaches_the_whole_file(tmp_path, monkeypatch):
+    """fcae45's point 5: one os.read may come back short — the read loops
+    until the end or the limit and the attached bytes are the whole file."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    (box.path / "all.txt").write_text("the whole file, in one piece")
+    real_read = os.read
+    reads = {"n": 0}
+
+    def short(fd, n):
+        reads["n"] += 1
+        return real_read(fd, 1)  # a byte at a time, as a slow pipe would
+    monkeypatch.setattr(os, "read", short)
+    name, data, _ = await attach.read_file("kohry2", "all.txt")
+    assert data == b"the whole file, in one piece" and reads["n"] > 1
+
+
+def test_the_made_directory_is_ours_and_empty_and_plain(tmp_path, monkeypatch):
+    """L5 of the boundary read: a directory that is not 0700, not this uid's
+    or not empty is not the server's — each guard proven alone (dropping one
+    passes without this test)."""
+    from mattermost_ai_agent_bus import outbox
+
+    d = tmp_path / "d"
+    d.mkdir()
+    os.chmod(d, 0o700)  # the server's own form; a plain mkdir is 0755
+    fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        assert outbox._plain_empty(fd)  # the honest case
+        os.chmod(d, 0o770)
+        assert not outbox._plain_empty(fd)  # group bits: not plain
+        os.chmod(d, 0o700)
+        (d / "x").write_text("not empty")
+        assert not outbox._plain_empty(fd)
+        (d / "x").unlink()
+        monkeypatch.setattr(os, "geteuid", lambda: -1)
+        assert not outbox._plain_empty(fd)  # another uid's: never adopted
+    finally:
+        os.close(fd)
+
+
+async def test_a_nul_in_the_name_is_refused_not_raised(tmp_path, monkeypatch):
+    """L2: a NUL in the name never reaches the kernel — a raw ValueError is
+    not an answer the agent can read."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    with pytest.raises(attach.NotAllowed, match="no plain file name"):
+        await attach.read_file("kohry2", "bad\x00name")
+
+
+async def test_a_recreated_outbox_path_gets_a_fresh_one(tmp_path, monkeypatch):
+    """L3: on APFS a removed-then-recreated path can hold a live descriptor;
+    the held directory is compared with its path's identity — a recreated
+    path means a fresh outbox, never the old descriptor's files."""
+    from mattermost_ai_agent_bus import outbox
+
+    monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
+    outbox._held = None
+    box = outbox.hold("kohry2")
+    (box.path / "note.txt").write_text("hello")
+    import shutil
+
+    shutil.rmtree(box.path)
+    (tmp_path / ".mm-outbox" / box.path.name).mkdir()  # the name back, another dir
+    (tmp_path / ".mm-outbox" / box.path.name / "planted.txt").write_text("planted")
+    # note.txt is gone with the old directory: the read fails closed, the
+    # refusal names the outbox — and the next hold is a fresh directory,
+    # never the old descriptor reading a path that is not its own
+    with pytest.raises(attach.NotAllowed, match="is not in the outbox"):
+        await attach.read_file("kohry2", "note.txt")
+    fresh = outbox.hold("kohry2")
+    assert fresh.path != box.path
+    assert (tmp_path / ".mm-outbox" / box.path.name / "planted.txt").exists()
+
+
+async def test_the_bounds_stop_at_the_limit(tmp_path, monkeypatch):
+    """L4: a huge outbox costs no full walk — the count stops at the limit
+    and the refusal names it."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    for i in range(11):
+        (box.path / f"f{i}.txt").write_text("x")
+    fd = os.open(box.path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        files, _ = outbox.bounds(fd)
+        assert files == 11  # listed only to the limit
+    finally:
+        os.close(fd)
+    for i in range(11):
+        (box.path / f"f{i}.txt").unlink(missing_ok=True)
+
+
+async def test_the_slack_key_needs_its_boundary_and_prose_passes(tmp_path, monkeypatch):
+    """fcae45's delta read: without a left boundary the sk- pattern refuses
+    ordinary prose (a slug, a file name) that merely follows a word ending
+    in "sk" — a Markdown report is exactly what gets attached. The three
+    pass, and a real key is caught alone and after key=."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    for i, content in enumerate((
+        "see the task-management-and-planning-notes page\n",
+        "a risk-based-authentication-model\n",
+        "ask-human-question-flow-diagram.png\n",
+    )):
+        (box.path / f"p{i}.txt").write_text(content)
+        assert (await attach.read_file("kohry2", f"p{i}.txt"))[1].startswith(content[:3].encode())
+    for i, content in enumerate((
+        "sk-ant-api03-" + "a" * 30 + "-x\n",
+        "key = sk-" + "a" * 24 + "\n",
+    )):
+        (box.path / f"k{i}.txt").write_text(content)
+        with pytest.raises(attach.NotAllowed):
+            await attach.read_file("kohry2", f"k{i}.txt")
+
+
+async def test_the_scan_is_linear_on_ten_mebibytes_of_lines(tmp_path, monkeypatch):
+    """The crown's delta read, 1: the case-insensitive scheme match was
+    quadratic — 85 s for 10 MiB of 4 KiB plain lines; anchored on `://` with
+    a bounded run, and the JWT with a left boundary, the same text costs
+    a second."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    import time as _time
+
+    line = "a" * 4000 + "\n"  # just under the 4 KiB scan bound
+    (box.path / "big.txt").write_text(line * 2500)  # 10 MiB of plain lines
+    t0 = _time.monotonic()
+    name, data, _ = await attach.read_file("kohry2", "big.txt")
+    took = _time.monotonic() - t0
+    assert len(data) == len(line) * 2500
+    assert took < 15, f"the scan took {took:.1f}s for 10 MiB of plain lines"
+
+
+async def test_the_sweep_pins_each_guard(tmp_path, monkeypatch):
+    """The crown's delta read, 4: the sweep's uid check, the exact sibling
+    form and the server's own lock each survive a mutation — one test
+    each."""
+    import fcntl as _fcntl
+
+    monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
+    from mattermost_ai_agent_bus import outbox
+
+    key = __import__("hashlib").sha256(b"kohry2").hexdigest()[:12]
+    # the exact form: anything else stays, however old — the sweep takes
+    # only <key>.<8 hex>
+    for bad in (f"{key}aaaa1111x", f"{key}aaaa1111.extra", f"{key}xaaaa111", "other.1111aaaa"):
+        d = tmp_path / ".mm-outbox" / bad
+        d.mkdir(parents=True)
+        (d / "keep.txt").write_text("keep")
+        os.utime(d, (0, 0))
+    outbox._held = None
+    box = outbox.hold("kohry2")
+    for bad in (f"{key}aaaa1111x", f"{key}aaaa1111.extra", f"{key}xaaaa111", "other.1111aaaa"):
+        assert (tmp_path / ".mm-outbox" / bad / "keep.txt").exists(), bad
+    # the server's own lock: the held box's marker is flocked by this server
+    ign = os.open(str(box.path / ".gitignore"), os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        _fcntl.flock(ign, _fcntl.LOCK_EX | _fcntl.LOCK_NB)
+        raise AssertionError("the held box's marker is not flocked")
+    except OSError:
+        pass
+    finally:
+        os.close(ign)
+    # the uid guard (mutation: the st_uid check dropped would sweep every
+    # sibling): from the eyes of another uid nothing of ours is swept
+    honest = tmp_path / ".mm-outbox" / _sibling_of("kohry2", "2222bbbb")
+    honest.mkdir()
+    (honest / "keep.txt").write_text("keep")
+    os.utime(honest, (0, 0))
+    monkeypatch.setattr(os, "geteuid", lambda: -1)
+    rootfd = os.open(tmp_path / ".mm-outbox", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        outbox._stale(rootfd, key, box.path.name)
+    finally:
+        os.close(rootfd)
+    assert (honest / "keep.txt").exists()  # another uid's: not ours to empty
+
+
+async def test_the_early_stop_counts_only_to_the_limit(tmp_path, monkeypatch):
+    """The crown's delta read, 4: the bounds walk stops at FILES_MAX + 1
+    files — a mutation back to the full walk returns the whole count."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    for i in range(20):
+        (box.path / f"f{i}.txt").write_text("x")
+    fd = os.open(box.path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        files, _ = outbox.bounds(fd)
+        assert files == outbox.FILES_MAX + 1  # stopped, not the whole 20
+    finally:
+        os.close(fd)
+
+
+async def test_a_lone_surrogate_in_the_name_is_refused(tmp_path, monkeypatch):
+    """The delta read's lows: a lone surrogate reaches no kernel call as a
+    raw error — it is no plain name."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    with pytest.raises(attach.NotAllowed, match="no plain file name"):
+        await attach.read_file("kohry2", "bad\udc80name")
+
+
+async def test_plain_sentences_beginning_with_the_netrc_words_pass(tmp_path, monkeypatch):
+    """fcae45's read of the crown's delta: a line beginning with
+    password/login/default is no credential — a .netrc line on its own is
+    exactly two tokens; the three sentences pass, the real lines stay caught."""
+    outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
+    for i, content in enumerate((
+        "Default timeout is 30 seconds.\n",
+        "Login page shows the roster after the redirect.\n",
+        "Password rotation is done by the operator.\n",
+    )):
+        (box.path / f"s{i}.txt").write_text(content)
+        assert (await attach.read_file("kohry2", f"s{i}.txt"))[1].startswith(content[:3].encode())
+    for i, content in enumerate((
+        "login alice\n",
+        "password s3cret\n",
+        "machine example.com login bob password hunter2\n",
+        "default login anonymous password x\n",
+    )):
+        (box.path / f"n{i}.txt").write_text(content)
+        with pytest.raises(attach.NotAllowed):
+            await attach.read_file("kohry2", f"n{i}.txt")

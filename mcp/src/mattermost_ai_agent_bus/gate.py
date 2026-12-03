@@ -75,14 +75,30 @@ async def active(client: ChatPort) -> bool:
     return bool(await client.trusted_humans())
 
 
-async def author_classes(client: ChatPort, posts: Sequence[Post]) -> list[str]:
+async def author_classes(client: ChatPort, posts: Sequence[Post], *,
+                         at: Mapping[str, float] | None = None) -> list[str]:
     """The class of each post's author; raises when the accounts cannot be
     read. Whether an agent is foreign never raises: in doubt, it is foreign
-    (ADR-016, after owners.OWNER_GRACE_SEC)."""
+    (ADR-016, after owners.OWNER_GRACE_SEC). `at` maps a post's id to its time for
+    posts read from history (#438): each such post is judged on its own, by the record
+    that covered its time, so one post's time never judges another post of the same
+    author; a post without a time (a live post) by the live rule."""
     trusted = await client.trusted_humans()
     agents = await client.agents({p.user_id for p in posts} - {""})
-    foreign = await owners.foreign(client, agents)
-    return [author_class(p, trusted, agents, foreign) for p in posts]
+    live = await owners.foreign(client, agents)
+    if not at:
+        return [author_class(p, trusted, agents, live) for p in posts]
+    judged: dict[tuple[str, float], Mapping[str, str]] = {}
+    out = []
+    for p in posts:
+        t = at.get(p.id)
+        if t is None or p.user_id not in agents:
+            out.append(author_class(p, trusted, agents, live))
+            continue
+        if (p.user_id, t) not in judged:
+            judged[(p.user_id, t)] = await owners.foreign(client, {p.user_id}, at={p.user_id: t})
+        out.append(author_class(p, trusted, agents, judged[(p.user_id, t)]))
+    return out
 
 
 @dataclass

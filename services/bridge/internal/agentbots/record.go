@@ -133,7 +133,9 @@ func (b *Bots) announceFound(ctx context.Context, name string) {
 	if owner == "" {
 		return
 	}
-	a, err := b.Admin.FindAgent(ctx, b.Prefix+name)
+	// #413 (the crown's read of #524, 4): the bot may be under the readable
+	// name as under the hash one — both are looked up, the mark decides.
+	a, err := b.ours(ctx, name)
 	if err != nil || a == nil {
 		return
 	}

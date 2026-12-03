@@ -20,6 +20,11 @@ var (
 	attestAnchorRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 	// attestNameRE is a human's name as the login service reads it.
 	attestNameRE = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
+	// attestAliasRE is an agent's readable name as the login service issues it
+	// (#413, ADR-018, the crown's read of #524: a hyphen held, no trailing
+	// punctuation, never a 25-character NATS name — agent-a is nobody's alias).
+	attestAliasRE = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,30}[a-z0-9]$`)
+	attestNATSRE  = regexp.MustCompile(`^[a-z2-7]{25}$`)
 )
 
 // Attestation is what the bridge keeps of the login service's attestation of
@@ -31,6 +36,7 @@ type Attestation struct {
 	Trusted []string // the trusted humans' anchors
 	Home    string   // the home the login service stated
 	HasHome bool     // false: an older login service stated none
+	Alias   string   // the agent's readable name the login service issued (#413): "" without one
 	Exp     time.Time
 }
 
@@ -76,6 +82,7 @@ func DecodeAttestation(agent string, body []byte) (Attestation, error) {
 		V       *int            `json:"v"`
 		Agent   *string         `json:"agent"`
 		Home    *string         `json:"home"`
+		Alias   any             `json:"alias"` // #413: a non-string is ignored, never the record
 		Owner   *attestPerson   `json:"owner"`
 		Trusted *[]attestPerson `json:"trusted"`
 		Cut     *bool           `json:"cut"`
@@ -114,7 +121,21 @@ func DecodeAttestation(agent string, body []byte) (Attestation, error) {
 	if raw.Home != nil {
 		a.Home, a.HasHome = *raw.Home, true
 	}
+	a.Alias = attestAlias(raw.Alias) // #413: malformed or non-string is "", the record stands
 	return a, nil
+}
+
+// attestAlias is the record's readable name (#413): in the login service's
+// form, "" for none, absent or malformed — a malformed one is ignored (the
+// MCP's rule), never a reason to drop the record, which decides nothing of
+// trust.
+func attestAlias(v any) string {
+	s, ok := v.(string)
+	if !ok || !attestAliasRE.MatchString(s) || !strings.Contains(s, "-") ||
+		attestNATSRE.MatchString(s) {
+		return ""
+	}
+	return s
 }
 
 // Attestations keeps, per agent, the newest attestation by stream sequence.
@@ -132,6 +153,45 @@ type Attestations struct {
 type attestEntry struct {
 	a   Attestation
 	seq uint64
+}
+
+// Alias is the agent's readable name as its newest unexpired attestation
+// states it (#413): "" without one, for the bot that carries it is named at
+// its making (agentbots.setUp), never renamed.
+func (s *Attestations) Alias(agent string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	e, ok := s.m[agent]
+	if !ok || s.Now().After(e.a.Exp) {
+		return ""
+	}
+	return e.a.Alias
+}
+
+// Known says whether the stored attestations were read to their end AND this
+// agent's record was observed (#413, fcae45's read 3): until both, the
+// bridge makes no new bot — the bridge bot posts, as for an agent without an
+// owner record — so no bot is born under a name the record never stated.
+func (s *Attestations) Known(agent string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.read && s.m != nil && s.m[agent].a.Exp.After(s.Now())
+}
+
+// NewestAlias is the agent's readable name as its newest KEPT record states
+// it, the record's expiry aside (#524's delta read, 1: the record lives as
+// long as the credential — 15 minutes — while the sweep acts only after the
+// keep, at least an hour, so at every sweep of a quiet agent the fresh alias
+// is gone). For the sweep's username check alone: the mark still names the
+// agent, a stranger's username still fails.
+func (s *Attestations) NewestAlias(agent string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	e, ok := s.m[agent]
+	if !ok {
+		return ""
+	}
+	return e.a.Alias
 }
 
 // Observed keeps a for agent unless one of a later stream sequence is held.

@@ -460,6 +460,15 @@ func TestRT644SweepAndBotAtOnce(t *testing.T) {
 	}
 }
 
+// expiredAliases is the sweep's real picture (#524's delta read, 1): the
+// agent's fresh record is long expired, so Alias (the fresh one) is "" —
+// only the newest KEPT record still names the readable form.
+type expiredAliases map[string]string
+
+func (f expiredAliases) Alias(agent string) string       { return "" }
+func (f expiredAliases) NewestAlias(agent string) string { return f[agent] }
+func (f expiredAliases) Known(agent string) bool         { _, ok := f[agent]; return ok }
+
 // RT-6.44 step 8: an enabled bot that still has the swept mark (a sweep cut
 // off between the mark and the disable) is swept at the next pass, its mark
 // kept, not set again.
@@ -511,5 +520,59 @@ func TestTheSweepKeepsTheJoinRecord(t *testing.T) {
 	}
 	if joined, err := joins.Joined(ctx, "agent-a", "guest"); err != nil || !joined {
 		t.Fatalf("the sweep dropped the join record: %v %v", joined, err)
+	}
+}
+
+// #413 (fcae45's read of #524, 1): a bot under the readable name is swept as
+// the hash one is — the mark names the agent (the NATS name), the username is
+// either form — its tokens revoked, and an agent that comes back gets its bot
+// enabled again, whatever form it is under.
+func TestAReadableBotIsSweptAndEnabledAgain(t *testing.T) {
+	f := newFake(t)
+	f.addBot("b1", "bb-alice-shop-a1b2", Marker+"agent-1")
+	f.set("b1", "owner_id", "alice") // the record's owner, or the re-enable is refused
+	b, snap, c := emptyWorld(t, f, 2*time.Hour)
+	// #524's delta read, 1: by the sweep's keep the fresh record is expired —
+	// the kept newest record still names the form, the fresh one is "".
+	b.Aliases = expiredAliases{"agent-1": "alice-shop-a1b2"}
+	s := &Sweeper{Bots: b, Keep: time.Hour, Start: t0}
+	saw := func(at time.Duration) { snap.Observed("agent-1", "alice~x", "", presence.Online, c.now().Add(-at)) }
+	saw(25 * time.Hour) // idle past the keep
+	if n := pass(s, snap, c); n != 1 || !f.disabled("b1") || f.activeTokens("b1") != 0 {
+		t.Fatalf("swept %d, disabled %v, tokens %d — the readable bot was not swept",
+			n, f.disabled("b1"), f.activeTokens("b1"))
+	}
+	if f.description("b1") != Marker+"agent-1"+SweptSuffix {
+		t.Fatalf("description %v", f.description("b1"))
+	}
+	// the agent comes back: the bot is enabled again, whatever form it is under
+	saw(0)
+	snap.Observed("agent-1", "alice~x", "", presence.Online, c.now())
+	// the agent is back: its record is fresh again, so botName names the form
+	b.Aliases = fakeAliases{"agent-1": "alice-shop-a1b2"}
+	if b.Bot(context.Background(), "agent-1", "home") == nil {
+		t.Fatal("the readable bot was not enabled again on the agent's return")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.bots["b1"]["delete_at"] != nil || f.bots["b1"]["description"] != Marker+"agent-1" {
+		t.Fatalf("the bot was not re-enabled with the plain mark: %v", f.bots["b1"])
+	}
+}
+
+// #524's crown read, 1 (the stranger case): a bot whose username is a readable
+// form of ANOTHER agent (the mark names agent-x, the username reads as one)
+// is never swept — the username must be one of THIS agent's forms.
+func TestAStrangersReadableUsernameIsNeverSwept(t *testing.T) {
+	f := newFake(t)
+	f.addBot("other", "bb-agent-o", Marker+"agent-x")
+	b, snap, c := emptyWorld(t, f, 1000*time.Hour)
+	b.Aliases = fakeAliases{"agent-x": "alice-shop-a1b2"} // agent-x's record names another form
+	s := &Sweeper{Bots: b, Keep: time.Hour, Start: t0}
+	if n := pass(s, snap, c); n != 0 {
+		t.Fatalf("swept %d — a username of another agent's namespace was swept", n)
+	}
+	if f.disabled("other") || f.activeTokens("other") != 1 {
+		t.Fatal("the stranger's bot was touched")
 	}
 }

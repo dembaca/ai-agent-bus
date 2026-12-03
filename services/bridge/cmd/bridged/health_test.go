@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -56,5 +57,23 @@ func TestTheProbeCountsEveryHomeApart(t *testing.T) {
 	}
 	if want := "a home fails or retries; see the log\n"; body != want {
 		t.Fatalf("a home stopped: %q, want %q", body, want)
+	}
+}
+
+// #505: the team's near-limit note is on /healthz, named like the requests' failure and never a 503.
+func TestHealthzNamesTheTeamNearItsLimitButStaysOk(t *testing.T) {
+	h := &health{}
+	h.teamNote("team 42 of 50 active members (84 %)")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "ok") ||
+		!strings.Contains(rec.Body.String(), "team 42 of 50 active members (84 %)") {
+		t.Fatalf("%d %q", rec.Code, rec.Body.String())
+	}
+	h.teamNote("")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if strings.Contains(rec.Body.String(), "team") {
+		t.Fatalf("the note stays after the team is below 80 %%: %q", rec.Body.String())
 	}
 }

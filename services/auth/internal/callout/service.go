@@ -24,7 +24,6 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/theft"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
 )
@@ -107,6 +106,11 @@ type Hello struct {
 	// valid; a present one that does not fit refuses the login, since ignoring
 	// it would put two sessions back on one name.
 	Session string `json:"session,omitempty"`
+	// Project is the host's project word of its readable name (#413): one
+	// lower-case word, at most 24 characters, dropped when it does not fit —
+	// it names a repository and proves nothing (the alias counts only from
+	// the service's record, the owner's decision 6).
+	Project string `json:"project,omitempty"`
 	// Trusted are the host's MM_TRUSTED_HUMANS names; the attestation
 	// vouches for them (attest.go).
 	Trusted []string `json:"trusted,omitempty"`
@@ -154,7 +158,7 @@ var (
 
 // Service answers auth callout requests.
 type Service struct {
-	bg       sync.WaitGroup // what runs after an answer (plan B's records)
+	bg       background // the requests in work and what runs after an answer (plan B's records)
 	cfg      Config
 	issuer   nkeys.KeyPair // signs responses and user JWTs: the account's key
 	xkey     nkeys.KeyPair // decrypts requests, encrypts responses; nil: plain
@@ -168,7 +172,11 @@ type Service struct {
 	subMu    sync.Mutex          // guards subLocks
 	subLocks map[string]*subLock // one lock per identity while its account record is written
 
-	cmu        sync.RWMutex
+	cmu sync.RWMutex
+	// aliasMu makes the readable name's scan-and-publish one critical section
+	// (#413, #523's read 2): two concurrent logins cannot take one name; a
+	// channel so the wait hears the context and never gates a login.
+	aliasMu    chan struct{}
 	consumers  Consumers            // nil: none are made
 	anchors    Anchors              // nil: the anchor is the owner's name, as before ADR-016
 	attester   Attester             // nil: no attestation is published
@@ -234,7 +242,8 @@ func New(cfg Config, issuer, xkey nkeys.KeyPair, v Verifier, ch Channels, brake 
 		return nil, errors.New("callout: verifier, channels and logger must be set")
 	}
 	return &Service{cfg: cfg, issuer: issuer, xkey: xkey, verifier: v, channels: ch, brake: brake,
-		log: log, now: time.Now, pending: make(chan struct{}, MaxPending)}, nil
+		log: log, now: time.Now, pending: make(chan struct{}, MaxPending),
+		aliasMu: make(chan struct{}, 1)}, nil
 }
 
 // Subject is where the NATS server sends auth callout requests.
@@ -246,7 +255,11 @@ const Subject = "$SYS.REQ.USER.AUTH"
 // server times it out.
 func (s *Service) Serve(ctx context.Context, nc *nats.Conn) error {
 	sub, err := nc.QueueSubscribe(Subject, "authd", func(m *nats.Msg) {
+		// Counted before the answer can be sent, so whoever waits after a
+		// login finds its request and what that leaves for later.
+		s.bg.add()
 		go func() {
+			defer s.bg.done()
 			select {
 			case s.pending <- struct{}{}:
 			case <-time.After(s.cfg.Timeout):
@@ -267,10 +280,8 @@ func (s *Service) Serve(ctx context.Context, nc *nats.Conn) error {
 	// A plan B record still being written goes on for a moment (its own
 	// context ends in planBWriteTimeout); one that does not finish heals at
 	// the next credential.
-	done := make(chan struct{})
-	go func() { s.bg.Wait(); close(done) }()
 	select {
-	case <-done:
+	case <-s.bg.idle():
 	case <-time.After(planBWriteTimeout + time.Second):
 	}
 	return err
@@ -339,16 +350,55 @@ func (a *afterAnswer) add(f func(context.Context)) { a.fns = append(a.fns, f) }
 
 // run starts each in the background with a context of its own, so the
 // credential waits for none of them.
-func (a *afterAnswer) run(parent context.Context, bg *sync.WaitGroup) {
+func (a *afterAnswer) run(parent context.Context, bg *background) {
 	for _, f := range a.fns {
-		bg.Add(1)
+		bg.add()
 		go func() {
-			defer bg.Done()
+			defer bg.done()
 			c, cancel := context.WithTimeout(context.WithoutCancel(parent), planBWriteTimeout)
 			defer cancel()
 			f(c)
 		}()
 	}
+}
+
+// background counts the requests in work and what they start after their
+// answer. Unlike a sync.WaitGroup it may be waited on while work is still
+// being added: a WaitGroup's Add from zero must not run beside a Wait, and
+// Serve's end does just that, as does whoever waits after a login.
+type background struct {
+	mu   sync.Mutex
+	n    int
+	zero chan struct{} // closed when n falls back to 0
+}
+
+func (b *background) add() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.n == 0 {
+		b.zero = make(chan struct{})
+	}
+	b.n++
+}
+
+func (b *background) done() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.n--; b.n == 0 {
+		close(b.zero)
+	}
+}
+
+// idle is closed once nothing is in work: at once when nothing is.
+func (b *background) idle() <-chan struct{} {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.n == 0 {
+		c := make(chan struct{})
+		close(c)
+		return c
+	}
+	return b.zero
 }
 
 // deadline is the end of one request's work: the timeout, but never past the
@@ -408,6 +458,7 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 	if hello.Session != "" && !sessionRE.MatchString(hello.Session) {
 		return "", nil, ErrRequest
 	}
+	hello.Project = projectWord(hello.Project)
 	host, err := hostKey(opts.Nkey, opts.SignedNonce, req.ClientInformation.Nonce)
 	if err != nil {
 		return "", nil, err
@@ -498,8 +549,8 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 		return "", who, err
 	}
 	if at, tr := s.attestHooks(); at != nil {
-		att, err := s.attest(ctx, at, tr, agent, home, directory.Trusted{Anchor: anchor, Name: id.Owner},
-			hello.Trusted, hello.TrustedCut, now.Unix(), uc.Expires)
+		att, err := s.issueAliasAndAttest(ctx, at, tr, agent, home,
+			id.Owner, hello, anchor, now, uc.Expires)
 		if err != nil {
 			return "", who, fmt.Errorf("attestation: %w", err)
 		}

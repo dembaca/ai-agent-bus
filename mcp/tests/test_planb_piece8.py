@@ -853,3 +853,102 @@ async def test_copy_reads_the_bridge_s_answer(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(natsfiles, "request", Script(RequestError("not your post")))
     with pytest.raises(RequestError, match="not your post"):
         await natsfiles.copy(DummyBus(), "home", 7, [FILE_ID])  # type: ignore[arg-type]
+
+
+# --- #528: the files a history post names (RT-6.42 step 2, RT-6.23 step 1) ------------------------
+
+HISTORY_POST = "h" * 26
+
+
+def _history_raw(file_ids: Any, *, count: int = 1, channel_id: str = CID, bot: bool = False) -> dict[str, Any]:
+    """One post of the bridge's history answer (piece 5) whose files the bridge names by id."""
+    return {"id": HISTORY_POST, "user_id": "a" * 26, "channel_id": channel_id, "root_id": "",
+            "type": "", "message": "see", "props": {}, "create_at": 1_800_000_000_000,
+            "update_at": 1_800_000_000_000, "edit_at": 0, "anchor": "" if bot else "dembaca",
+            "bot": bot, "file_count": count, "file_ids": file_ids}
+
+
+async def test_a_history_post_names_its_files_and_their_channel(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.42 step 2, RT-6.23 step 1, #528: a person's post read back by the history keeps
+    the ids the bridge names, as a live one does, with its channel, so get_file takes the
+    bridge's file request for that channel."""
+    monkeypatch.setenv("CB_PLANB_TEST", "8")
+    port, _ = _port()
+    post = port._history_post("home", _history_raw([FILE_ID]), {})  # noqa: SLF001 - the history builder
+    assert post is not None and post.user_id == "hu:dembaca"
+    assert [f.id for f in post.files] == [FILE_ID]
+    assert post.raw["file_ids"] == [FILE_ID] and post.raw["file_count"] == 1
+    assert files.channel_of(FILE_ID) == CID
+    asked: list[tuple[str, str]] = []
+    got = files.Fetched({"author": "dembaca"})
+
+    async def fake_fetch(bus: Any, file_id: str, channel: str,
+                         author_of: Any = None) -> files.Fetched:
+        asked.append((file_id, channel))
+        return got
+
+    monkeypatch.setattr(natsfiles, "fetch", fake_fetch)
+    assert await files.fetch(port, FILE_ID) is got
+    assert asked == [(FILE_ID, "home")]
+
+
+@pytest.mark.parametrize("listed", [
+    ["short"],  # no file id
+    [FILE_ID, FILE_ID],  # a file twice
+    [f"{i:026}" for i in range(11)],  # over MAX_FILES
+    [7],  # no string
+    FILE_ID,  # no list
+])
+@pytest.mark.parametrize("bot", [False, True])
+def test_a_malformed_history_file_list_keeps_the_count(listed: Any, bot: bool) -> None:
+    """RT-6.42 step 2, #528: a list the live body's check (natsbus.file_ids) refuses is
+    dropped, never an error: the post keeps its count, names no id, and no file is noted."""
+    port, _ = _port()
+    post = port._history_post("home", _history_raw(listed, count=3, bot=bot), {})  # noqa: SLF001
+    assert post is not None and post.files == ()
+    assert "file_ids" not in post.raw and post.raw["file_count"] == 3
+    assert files._seen == {}  # noqa: SLF001
+
+
+async def test_history_file_ids_reach_only_the_channel_they_were_read_in(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.23 step 2, #528: an id a history read named goes to the bridge with the channel it
+    was read in, never one the caller picks; a later post of another channel naming it does
+    not move it. The bridge refuses a channel the agent cannot read (files.go's membership
+    check, TestTheGetRefusals), and a session without a bot then has no Mattermost fallback;
+    an id whose channel serves no files over NATS is refused, as a live one is."""
+    from mattermost_ai_agent_bus import nobot
+
+    monkeypatch.setenv("CB_PLANB_TEST", "8")
+    inner = FakeBus()
+    inner.token = None
+    port, _ = _port(inner)
+    port._ids = {"home": CID, "work": WORK}  # noqa: SLF001 - both resolved
+    port._history_post("home", _history_raw([FILE_ID]), {})  # noqa: SLF001
+    port._history_post("work", _history_raw([FILE_ID], channel_id=WORK), {})  # noqa: SLF001
+    assert files.channel_of(FILE_ID) == CID  # the first read keeps it
+    asked: list[tuple[str, str]] = []
+
+    async def refused(bus: Any, file_id: str, channel: str, author_of: Any = None) -> Any:
+        asked.append((file_id, channel))
+        raise RequestError("not a channel of that agent", code="not_this_channel")
+
+    async def no_mattermost(file_id: str) -> FileInfo:
+        raise AssertionError("a session without a bot reads no Mattermost file")
+
+    monkeypatch.setattr(natsfiles, "fetch", refused)
+    monkeypatch.setattr(inner, "file_info", no_mattermost)
+    nobot.reset()
+    nobot.hold(port)
+    try:
+        with pytest.raises(RequestError, match="not a channel of that agent"):
+            await files.fetch(port, FILE_ID)
+        assert asked == [(FILE_ID, "home")]
+        port._ids = {"work": WORK}  # noqa: SLF001 - its channel no longer resolved: no NATS path
+        assert await port.fetch_file(FILE_ID) is None
+        with pytest.raises(Exception, match="does not serve files over NATS"):
+            await files.fetch(port, FILE_ID)
+        assert asked == [(FILE_ID, "home")]
+    finally:
+        nobot.reset()

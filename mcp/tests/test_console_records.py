@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from collections import deque
 from typing import Any
 
 import pytest
@@ -164,9 +165,9 @@ def _bus_with_capture() -> tuple[Any, list[tuple[str, bytes]]]:
         sent.append((subject, body))
     bus._publish = publish  # type: ignore[method-assign]
     bus._server_now, bus._server_now_mono = 1764061800.0, natsbus.time.monotonic()
-    bus._attest[bus.name] = (1, 1.0, Attestation(
+    bus._attest[bus.name] = deque([(1, 1.0, Attestation(
         owner_anchor="dembaca", owner_name="dembaca",
-        trusted=(("dembaca", "dembaca"), ("carol.x", "carol")), cut=False, exp=2e9))
+        trusted=(("dembaca", "dembaca"), ("carol.x", "carol")), cut=False, exp=2e9))])
     return bus, sent
 
 

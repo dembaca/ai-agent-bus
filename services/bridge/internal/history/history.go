@@ -211,6 +211,10 @@ type Handler struct {
 	Switches Switches
 	People   People
 	Now      func() time.Time // nil: time.Now
+	// FileCopies is set while the bridge answers file requests (plan B piece
+	// 8's handler wired): with piece 15 on in a channel as well, its posts name
+	// their files' ids, as the live event does (carriesFileIDs, RT-6.42 step 2).
+	FileCopies bool
 
 	mu      sync.Mutex
 	isBots  map[string]bool // Mattermost user id -> is_bot, for accounts without a record
@@ -311,7 +315,7 @@ func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request)
 			if drop(posts[i]) {
 				continue
 			}
-			shaped = append(shaped, h.shape(ctx, bot, posts[i]))
+			shaped = append(shaped, h.shape(ctx, bot, posts[i], h.carriesFileIDs(p.Channel)))
 		}
 	} else if p.Thread != "" {
 		root, posts, more, err := h.threadRead(ctx, bot, cid, p.Channel, p.Thread, limit)
@@ -342,7 +346,7 @@ func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request)
 			if drop(post) {
 				continue
 			}
-			shaped = append(shaped, h.shape(ctx, bot, post))
+			shaped = append(shaped, h.shape(ctx, bot, post, h.carriesFileIDs(p.Channel)))
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
@@ -417,7 +421,7 @@ func (h *Handler) threadRead(ctx context.Context, bot *mm.Client, cid, channel, 
 				return "", nil, false, err
 			}
 			if len(shaped) < limit {
-				shaped = append(shaped, h.shape(ctx, bot, post))
+				shaped = append(shaped, h.shape(ctx, bot, post, h.carriesFileIDs(channel)))
 			} else {
 				more = true
 			}
@@ -496,6 +500,7 @@ type answerPost struct {
 	Message   string         `json:"message"`
 	Props     map[string]any `json:"props,omitempty"`
 	FileCount int            `json:"file_count,omitempty"`
+	FileIDs   []string       `json:"file_ids,omitempty"` // only while carriesFileIDs holds
 	CreateAt  int64          `json:"create_at"`
 	UpdateAt  int64          `json:"update_at"`
 	EditAt    int64          `json:"edit_at"`
@@ -546,13 +551,35 @@ type result struct {
 	More      bool         `json:"more,omitempty"`
 }
 
+// carriesFileIDs says whether the channel's posts name their files' ids, by the
+// live event's rule (inbound's carriesFileIDs, RT-6.42 step 2): the file
+// handler wired and plan B piece 15 on there, so a session reads ids from the
+// history exactly where it reads them live; elsewhere the count goes alone.
+func (h *Handler) carriesFileIDs(channel string) bool {
+	return h.FileCopies && h.Switches != nil && h.Switches.On(15, channel)
+}
+
+// fileIDs are the ids a post's answer names (RT-6.42 step 2, #528): none
+// unless the channel carries them, and none when no id is well formed, so the
+// count stays alone.
+func fileIDs(ids []string, carried bool) []string {
+	if !carried {
+		return nil
+	}
+	if out := inbound.CarriedFiles(ids); len(out) > 0 {
+		return out
+	}
+	return nil
+}
+
 // shape turns one post into the answer's post: the author's anchor and record,
 // and each reaction's, with a bot's reaction left out.
-func (h *Handler) shape(ctx context.Context, bot *mm.Client, post mm.Post) answerPost {
+func (h *Handler) shape(ctx context.Context, bot *mm.Client, post mm.Post, ids bool) answerPost {
 	anchor, rec, isBot := h.person(ctx, bot, post.UserID)
 	out := answerPost{
 		ID: post.ID, UserID: post.UserID, ChannelID: post.ChannelID, RootID: post.RootID,
 		Type: post.Type, Message: post.Message, Props: post.Props, FileCount: post.FileCount,
+		FileIDs:  fileIDs(post.FileIDs, ids),
 		CreateAt: post.CreateAt, UpdateAt: post.UpdateAt, EditAt: post.EditAt, DeleteAt: post.DeleteAt,
 		Anchor: anchor, Account: rec, Bot: isBot,
 	}

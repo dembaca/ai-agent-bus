@@ -68,10 +68,15 @@ def test_the_bot_record_decodes_strictly() -> None:
         AGENT_A, BOT_A, "bb-" + AGENT_A, ALICE, T0 + 180)
     gone = decode_bot_record(_bot_body(bot=None, username=None, owner_account=None), AGENT_A)
     assert gone.bot is None and gone.username is None and gone.owner_account is None
+    # #523's read, 4: the username is kept raw (the record may arrive before the
+    # attest record), a dash-joined form accepted, which agent it names decided
+    # at use — a tail of another agent's name links nothing there
+    raw = decode_bot_record(_bot_body(username="bb-" + AGENT_B), AGENT_A)
+    assert raw.username == "bb-" + AGENT_B
     with pytest.raises(MessageError):
         decode_bot_record(_bot_body(), AGENT_B)  # another agent's
     for over in ({"v": 2}, {"bot": "short"}, {"bot": "A" * 26}, {"bot": None}, {"owner_account": None},
-                 {"owner_account": "x"}, {"username": AGENT_A}, {"username": "bb-" + AGENT_B},
+                 {"owner_account": "x"}, {"username": AGENT_A},
                  {"username": "BB-agent-a"}, {"username": None}, {"iat": "x"}, {"exp": 1.5}, {"exp": True},
                  {"extra": 1}):
         with pytest.raises(MessageError):

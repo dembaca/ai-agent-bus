@@ -58,6 +58,9 @@ services:
       MM_SERVICESETTINGS_ENABLEBOTACCOUNTCREATION: "true"
       MM_SERVICESETTINGS_ENABLEUSERACCESSTOKENS: "true"
       MM_TEAMSETTINGS_ENABLEOPENSERVER: "true"
+      # Every agent session of a smoke run gets a bot of its own in the team, and Mattermost stops
+      # at 50 users per team: after a few runs the bridge could add no bot, and the history reads failed.
+      MM_TEAMSETTINGS_MAXUSERSPERTEAM: "5000"
       MM_FILESETTINGS_DIRECTORY: /mattermost/data
     ports:
       - "127.0.0.1:8065:8065"
@@ -209,7 +212,7 @@ services:
       CB_BRIDGE_MM_BOT_PREFIX: agent-
       # Every channel people post in, so their posts in the guest channel and the
       # lobby reach the agents too (seed.sh grants the bridge each one's subjects).
-      CB_BRIDGE_HOMES: web-app,core-infra,agents
+      CB_BRIDGE_HOMES: web-app,core-infra,agents,ops-private
       CB_BRIDGE_LISTEN_ADDR: ":8095"
       # The slash commands (/agent-*) need Mattermost's command tokens
       # (CB_BRIDGE_*_COMMAND_TOKEN_FILE); no smoke row uses them, so their

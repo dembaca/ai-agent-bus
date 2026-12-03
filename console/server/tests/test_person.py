@@ -447,7 +447,7 @@ async def logged_in(c: Console, dialer: Dialer, cookie: str | None = None,
     from urllib.parse import parse_qs, urlsplit
     state = parse_qs(urlsplit(headers["location"]).query)["state"][0]
     flow = next(v for v in headers["__set-cookie__"]
-                if v.startswith("choirbus_flow=")).split(";")[0]
+                if v.startswith("choirbus_flow_")).split(";")[0]
     with mock.patch.object(auth, "exchange", fake_exchange), \
             mock.patch.object(auth, "verify", fake_verify), \
             mock.patch.object(PersonReader, "dial",
@@ -621,7 +621,7 @@ async def test_the_services_refusal_shows_after_the_credential(console: Console)
     from urllib.parse import parse_qs, urlsplit
     state = parse_qs(urlsplit(headers["location"]).query)["state"][0]
     flow = next(v for v in headers["__set-cookie__"]
-                if v.startswith("choirbus_flow=")).split(";")[0]
+                if v.startswith("choirbus_flow_")).split(";")[0]
     with mock.patch.object(auth, "exchange", fake_exchange), \
             mock.patch.object(auth, "verify", fake_verify), \
             mock.patch.object(PersonReader, "dial", lambda self, *a: dialer(self, *a)), \
@@ -646,11 +646,13 @@ async def test_a_stale_code_says_the_login_expired(console: Console) -> None:
     from urllib.parse import parse_qs, urlsplit
     state = parse_qs(urlsplit(headers["location"]).query)["state"][0]
     flow = next(v for v in headers["__set-cookie__"]
-                if v.startswith("choirbus_flow=")).split(";")[0]
+                if v.startswith("choirbus_flow_")).split(";")[0]
     with mock.patch.object(auth, "exchange", stale):
         status, _h, body = await get(console, f"/callback?code=x&state={state}",
                                      cookie=flow)
-    assert status == 400 and body == b"login expired, please try again"
+    # RT-6.43 step 1: a refused code is the error page, never a restart
+    assert status == 400 and b"The login expired or was already used." in body
+    assert b'<a href="/login">Sign in again</a>' in body and b"<script" not in body
     assert b"operators" not in body
 
 

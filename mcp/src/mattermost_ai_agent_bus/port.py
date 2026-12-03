@@ -184,7 +184,7 @@ class ChatPort(Protocol):
         it cannot be read."""
         ...
 
-    async def agent_owner(self, user_id: str) -> str | None:
+    async def agent_owner(self, user_id: str, *, at: float | None = None) -> str | None:
         """Whose agent the bot is (ADR-003, WP3): the username of its native
         owner where the chat system keeps one and lets the bot read it, else
         `for @<owner>` from its description, lower case; '' when it has none
@@ -192,7 +192,7 @@ class ChatPort(Protocol):
         when neither can be read. owners.decide has the rule."""
         ...
 
-    async def attested_circle(self, user_id: str) -> AttestedCircle | None:
+    async def attested_circle(self, user_id: str, *, at: float | None = None) -> AttestedCircle | None:
         """The login service's attestation of a NATS sender's circle, by anchors, when it
         holds a fresh one that fits the sender's presence; None for every other agent
         (the Mattermost adapter always)."""

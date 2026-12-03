@@ -271,7 +271,7 @@ async def test_the_adapter_raises_crown_not_known_on_the_bridges_503(monkeypatch
 def _by_anchor(monkeypatch, anchor: str, client=None):
     """Every agent, this session included, owned by `anchor` alone (compared by anchor), and
     this session's own anchors that one: a peer by the home's rule and by owners.peer."""
-    async def known(_client, _name):
+    async def known(_client, _name, *, at=None):
         return owners.Owner(owner=anchor, trusts=frozenset(), cut=False, by_anchor=True)
 
     async def peer(_client, _name):
@@ -398,7 +398,7 @@ async def test_two_trust_lists_agree_with_the_homes_rule(hub, monkeypatch, order
                names["p"]: owners.Owner(owner="x", trusts=frozenset({"x"}), cut=False, by_anchor=True)}
     me_owner = owners.Owner(owner="x", trusts=frozenset({"x"}), cut=False, by_anchor=True)
 
-    async def known(_client, name):
+    async def known(_client, name, *, at=None):
         return circles.get(name, me_owner)
 
     async def own_anchors(_self):
@@ -522,7 +522,7 @@ async def test_the_reader_agrees_with_the_homes_rule(hub, monkeypatch, case, can
                                                     cut, want, why, agree):
     reads = {_n(k): o for k, o, _ in cands} | {_ME: mine}
 
-    async def known(_client, name):
+    async def known(_client, name, *, at=None):
         return reads[name]
 
     async def in_doubt(_client):

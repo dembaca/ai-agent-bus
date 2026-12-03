@@ -315,11 +315,30 @@ func (l *lab) connectAt(url, owner, tok string, hello Hello, signer nkeys.KeyPai
 		return nil, err
 	}
 	l.t.Cleanup(nc.Close)
+	// What the service still writes for this login ends before the test's
+	// connections and its server go: this runs before every cleanup
+	// registered so far.
+	l.t.Cleanup(l.settleWithin)
 	a.nc = nc
 	if !l.noSettle {
-		l.svc.bg.Wait() // plan B's records are written after the answer
+		l.settle() // plan B's records are written after the answer
 	}
 	return a, nil
+}
+
+// settle waits until the service has no request in work and nothing left
+// that it runs after an answer. A login that has returned was counted from
+// before its answer, so none of its work is missed.
+func (l *lab) settle() { <-l.svc.bg.idle() }
+
+// settleWithin is settle for a cleanup: a write a test left hanging ends
+// with its own context (planBWriteTimeout).
+func (l *lab) settleWithin() {
+	select {
+	case <-l.svc.bg.idle():
+	case <-time.After(planBWriteTimeout + time.Second):
+		l.t.Error("the service's work after an answer did not end")
+	}
 }
 
 // denied says whether the server refused the last operation.

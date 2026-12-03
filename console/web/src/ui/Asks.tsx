@@ -7,6 +7,7 @@ import { answerDisabled, overNats } from "./ThreadDrawer"
 import { since } from "../clock"
 import { repliesByOthers, unread, type Reads } from "../reads"
 import { SpeechBubbleIcon } from "./icons"
+import { Markdown } from "./markdown"
 import "./Asks.css"
 
 const MAX_COUNTED = 50
@@ -188,9 +189,11 @@ const CARD_PARTS = [["Context", "context"], ["Recommendation", "recommendation"]
  * the answer box with the decision's wording and the ask's own answers. The API
  * hands the card only to the asked human and to those the asking agent trusts
  * ("may answer"), who also get the answer box; everybody else reads the title and
- * the answers an approval always has (go / no-go) as plain text. The texts are
- * plain text, never markup; long ones wrap, never cut. The box's buttons are
- * disabled. */
+ * the answers an approval always has (go / no-go) as plain text. Context,
+ * recommendation and where are the ask's Markdown, rendered inert (#519,
+ * markdown.tsx); the decision's wording, which an approval counts for, is plain
+ * text exactly as written, white space and line breaks kept. Long texts wrap,
+ * never cut. The box's buttons are disabled. */
 export function Unfolded({ ask, fresh, onThread }: {
   ask: Ask
   fresh: number
@@ -209,16 +212,17 @@ export function Unfolded({ ask, fresh, onThread }: {
           return text ? (
             <div key={key} className="asks__part">
               <p className="small muted asks__caption">{caption}</p>
-              <p className="asks__text">{text}</p>
+              <Markdown className="asks__text" text={text} />
             </div>
           ) : null
         })}
         {mine && !answered && (
           <div className="asks__box" aria-label="Answer">
             {ask.kind === "approval" && (decision
-              ? <p className="asks__counts">
-                  This counts as your approval of: <strong className="asks__text">{decision}</strong>
-                </p>
+              ? <div className="asks__counts">
+                  <p>This counts as your approval of:</p>
+                  <p className="asks__text asks__decision">{ask.decision}</p>
+                </div>
               : <p className="asks__counts muted">The ask states no decision of its own; read its thread before you answer.</p>
             )}
             {!ask.forMe && ask.human &&

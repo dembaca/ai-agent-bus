@@ -6,6 +6,8 @@ from __future__ import annotations
 import os
 import subprocess
 
+import pytest
+
 from conftest import ROOT
 
 SWEEP = "bin/mm-agent-sweep.sh"
@@ -112,6 +114,55 @@ def test_old_state_of_a_bot_without_session_is_removed(mm, run):
     assert not any((run.state_dir / f).exists() for f in old)
     assert (run.state_dir / fresh).exists() and (run.state_dir / live).exists()
 
+
+# #327: the per-bot kinds the sweep missed (threads, unanswered, remind, read, and the rest of
+# session_file.STATE_KINDS), and the locks one sender per bot takes.
+NEW_KINDS = [f"{k}-{{uid}}.env" for k in ("askmode", "channel", "notice", "read", "remind", "stall",
+                                          "theft", "threads", "unanswered")] + [
+    f"{k}-{{uid}}.lock" for k in ("asks", "remind", "stats")]
+
+
+@pytest.mark.parametrize("pattern", NEW_KINDS)
+def test_every_per_bot_kind_goes_with_its_bot_and_stays_with_a_live_one(mm, run, pattern):
+    """RT-6.1 step 7 (#327): each per-bot state kind of a gone bot is removed, the same kind of a
+    live session's bot stays, as for the kinds the sweep knew before."""
+    session(run, "mac-proj-fff666", pid=str(os.getpid()))  # live, uid below
+    (run.state_dir / "mac-proj-fff666.env").write_text(
+        (run.state_dir / "mac-proj-fff666.env").read_text() + f"MM_BOT_USER_ID={LIVE}\n")
+    gone = state_file(run, pattern.format(uid=GONE), days_old=3)
+    live = state_file(run, pattern.format(uid=LIVE), days_old=3)
+    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None, CB_MM_BOT_USER_ID=None)
+    assert "removed 1 state file(s) of bots without a session" in r.stderr
+    assert not (run.state_dir / gone).exists() and (run.state_dir / live).exists()
+    assert "skip" not in r.stderr and deletes(mm) == []
+
+
+def test_a_per_bot_lock_a_server_still_holds_stays(mm, run):
+    """#327: a gone bot's lock file is removed, unless a process holds it (lock_held)."""
+    import fcntl
+    held = state_file(run, f"remind-{GONE}.lock", days_old=3)
+    with open(run.state_dir / held) as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None, CB_MM_BOT_USER_ID=None)
+        assert (run.state_dir / held).exists() and "of bots without a session" not in r.stderr
+    r = run(SWEEP, "--apply", CB_MM_BOT_TOKEN=None, CB_MM_BOT_USER_ID=None)
+    assert not (run.state_dir / held).exists()
+
+
+def test_the_sweep_knows_every_state_kind_the_server_keeps():
+    """#327: every kind in session_file.STATE_KINDS, keyed by a bot id, matches the sweep's
+    STATE_RE, so a kind the server adds cannot be left behind unnoticed."""
+    import re
+
+    from mattermost_ai_agent_bus import session_file
+
+    text = (ROOT / SWEEP).read_text(encoding="utf-8")
+    state_re = re.search(r"^STATE_RE='([^']+)'", text, re.M)
+    assert state_re
+    for kind in session_file.STATE_KINDS:
+        base, _, ext = kind.partition(".")
+        name = f"{base}-{GONE}.{ext or 'env'}"
+        assert re.search(state_re[1], name), name
 
 def mcp_session(run, name: str, *, hours_ago: float) -> str:
     """A bot an agent registered itself, its Claude process gone."""
@@ -452,6 +503,20 @@ def test_a_running_server_keeps_the_name_it_keys_by(mm, run):
     assert all((run.state_dir / f).exists() for f in files)
     assert f"removed {len(others)} state file(s) keyed by a NATS name" in r.stderr
 
+
+@pytest.mark.parametrize("force", [False, True])
+def test_a_live_bot_less_session_idle_for_days_keeps_its_state(mm, run, force):
+    """#516 (fcae45's question): a session without a bot keys its state by its NATS name
+    (25 characters, so the bot-id pattern STATE_RE never matches it); its running MCP server
+    names that key in its endpoint file (CB_STATE_KEY). Idle for two days, with no marker and no
+    bot id anywhere, every file it keeps - the read marks, the unanswered list, the reminders,
+    the threads, the asks and their locks - stays, also with --force."""
+    files = name_state(run, NAME, uid=None, days_old=2)
+    endpoint_file(run, pid=str(os.getpid()), key=NAME)
+    args = ("--apply", "--force") if force else ("--apply",)
+    r = run(SWEEP, *args, CB_MM_BOT_TOKEN=None, CB_MM_BOT_USER_ID=None)
+    assert all((run.state_dir / f).exists() for f in files), r.stderr
+    assert "keyed by a NATS name" not in r.stderr and "of bots without a session" not in r.stderr
 
 def test_a_gone_servers_state_key_keeps_nothing(mm, run):
     """RT-6.1 step 7: an endpoint file whose CB_BUS_PID is dead ties neither its key nor

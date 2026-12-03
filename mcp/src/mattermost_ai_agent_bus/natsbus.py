@@ -33,13 +33,16 @@ import ipaddress
 import json
 import logging
 import math
+import os
 import random
 import re
 import ssl
 import time
 from urllib.parse import urlsplit
+from collections import deque
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import AbstractSet, Any, Protocol
 
 from nats.aio.client import Client as NatsClient
@@ -758,6 +761,29 @@ def decode_relay(data: bytes, bot: str, where: str, stream_seq: int, time: float
                       obj.get("cut") is True, stream_seq, time, owner, anchor)
 
 
+def project_word() -> str:
+    """The host's project word of its readable name (#413): `CB_AGENT_PROJECT`
+    when the human or the host set it — another word, or empty for none
+    (fcae45's decision, n1:ai-agent-bus-dev:6773: a directory named after a
+    customer must not show, and the word is readable by every reader of the
+    records) — else the workspace's directory name, lower-cased, one word of
+    at most 24 characters, "" when nothing usable is left. Names a
+    repository, proves nothing."""
+    from . import config
+
+    if config.env("CB_AGENT_PROJECT").strip() or "CB_AGENT_PROJECT" in os.environ:
+        base = config.env("CB_AGENT_PROJECT").strip().lower()
+        if not base:
+            return ""
+    else:
+        from . import session_file
+
+        base = Path(session_file.workspace()[0]).name.lower()
+    word = "".join(ch if ch.isalnum() or ch == "-" else "-" for ch in base).strip("-")
+    word = re.sub(r"-{2,}", "-", word)[:24].strip("-")
+    return word if re.fullmatch(r"[a-z][a-z0-9-]*", word or "?") and word else ""
+
+
 def link_tag(name: str) -> str:
     """The 16 characters of the hash part of an agent name that the roster status shows
     (RT-6.37); '' for a name shorter than the hash part (NAME_HASH_LEN characters)."""
@@ -779,6 +805,11 @@ class Attestation:
     # when the hello named none or the human is no member of it. None when the record states
     # none at all (an older login service): no word, which a reader must not read as ''.
     home: str | None = None
+    # The agent's readable name as the service issued it (#413): counts only from this
+    # record, never as a presence states it about itself. None when the record states none
+    # (an older service, or nothing fit); a malformed one is ignored, the record stands —
+    # it decides nothing of trust, and dropping a whole record over it would un-peer an agent.
+    alias: str | None = None
 
 
 def _person(obj: Any, what: str) -> tuple[str, str]:
@@ -811,6 +842,16 @@ def decode_attestation(data: bytes, agent: str) -> Attestation:
     cut = obj.get("cut")
     if not isinstance(cut, bool):
         raise MessageError("cut is not a boolean")
+    # #413: the alias counts only in the service's form, and a malformed one is
+    # ignored — never a reason to drop the record (it decides nothing of trust).
+    raw_alias = obj.get("alias")
+    if raw_alias is None:
+        alias: str | None = None
+    elif (isinstance(raw_alias, str) and _ALIAS_RE.fullmatch(raw_alias)
+          and "-" in raw_alias):  # #523's read, 6: no bare reserved or name form
+        alias = raw_alias
+    else:
+        alias = None
     home: str | None = None
     if "home" in obj:  # absent: an older login service states none, which is not "no home"
         home = obj["home"]
@@ -819,7 +860,13 @@ def decode_attestation(data: bytes, agent: str) -> Attestation:
     _int(obj, "iat")
     return Attestation(owner_anchor=owner[0], owner_name=owner[1],
                        trusted=tuple(_person(t, "a trusted entry") for t in trusted),
-                       cut=cut, exp=float(_int(obj, "exp")), home=home)
+                       cut=cut, exp=float(_int(obj, "exp")), home=home, alias=alias)
+
+
+# An agent's readable name as the service issues it (#413): lower-case, a
+# letter first, at most 32 characters — always with a hyphen (the owner and
+# the short part), so it can never read as a 25-character NATS name.
+_ALIAS_RE = re.compile(r"[a-z][a-z0-9._-]{1,31}")
 
 
 def decode_notice(data: bytes) -> Notice:
@@ -1183,6 +1230,19 @@ def _mm_id(v: object, what: str) -> str:
     return v
 
 
+def file_ids(raw: list[Any]) -> tuple[str, ...]:
+    """A post's files as the bridge names them by their Mattermost ids (plan B piece 15,
+    RT-6.42 step 2), in a person's body and in a history answer (#528) alike: at most
+    MAX_FILES, each one a file id, none twice; anything else raises MessageError."""
+    if len(raw) > MAX_FILES:
+        raise MessageError(f"a post carries at most {MAX_FILES} files")
+    if not all(_mm_post(i) for i in raw):
+        raise MessageError("files holds Mattermost file ids")
+    if len(set(raw)) != len(raw):
+        raise MessageError("files names a file twice")
+    return tuple(raw)
+
+
 def decode_person(data: bytes) -> PersonMessage:
     """Strict (RT-6.42 step 9): a `<bus>.hu` body of format v1 with exactly the fields of its
     kind, no `props`, well-formed ids; anything else raises MessageError. A post's `files` is
@@ -1215,13 +1275,7 @@ def decode_person(data: bytes) -> PersonMessage:
                 raise MessageError("files is not a count")
             file_count = raw_files
         elif isinstance(raw_files, list):
-            if len(raw_files) > MAX_FILES:
-                raise MessageError(f"a post carries at most {MAX_FILES} files")
-            if not all(_mm_post(i) for i in raw_files):
-                raise MessageError("files holds Mattermost file ids")
-            if len(set(raw_files)) != len(raw_files):
-                raise MessageError("files names a file twice")
-            files = tuple(raw_files)
+            files = file_ids(raw_files)
             file_count = len(files)
         elif raw_files is not None or "files" in obj:
             raise MessageError("files is not a count or a list of file ids")
@@ -1306,6 +1360,12 @@ def decode_channel_record_full(data: bytes, agent: str) -> tuple[dict[str, str],
 
 _BOT_RECORD_KEYS = {"v", "agent", "bot", "username", "owner_account", "iat", "exp"}
 BOT_RECORD_MAX_SEC = 180.0  # a bot record counts at most this long after it was published
+# How many attestations of one agent the session keeps, and how far back, so a post read from
+# history can be judged by the record that covered its time (#438): a credential lives 15
+# minutes, and 8 records cover every renewal of a two-hour conversation.
+ATTEST_KEEP = 8
+ATTEST_KEEP_SEC = 2 * 60 * 60
+ATTEST_LEEWAY_SEC = 60.0  # clock skew allowed at a record's edges
 
 
 @dataclass(frozen=True)
@@ -1323,9 +1383,10 @@ class BotRecord:
 
 def decode_bot_record(data: bytes, agent: str) -> BotRecord:
     """Strict: exactly the keys of a v1 record of `agent`; `bot` and `owner_account` a
-    Mattermost id, `username` a username that ends with the agent's name (the bridge's prefix
-    plus the name; the prefix itself is compared where the record is used), or all three
-    null; anything else raises."""
+    Mattermost id, `username` a username the bridge could form (its shape only —
+    which agent it names is decided at use, against the prefix and the agent's name or
+    readable name, #523's read 4: the record may arrive before the attest record), or
+    all three null; anything else raises."""
     obj = _obj(data)
     _exact(obj, _BOT_RECORD_KEYS)
     if obj["v"] != 1 or obj["agent"] != agent:
@@ -1337,9 +1398,13 @@ def decode_bot_record(data: bytes, agent: str) -> BotRecord:
         return BotRecord(agent, None, None, None, exp)
     bot = _mm_id(bot, "bot")
     owner = _mm_id(owner, "owner_account")
-    if not isinstance(user, str) or not USERNAME_RE.fullmatch(user) or not user.endswith(agent) \
-            or not BOT_PREFIX_RE.fullmatch(user[:len(user) - len(agent)]):
-        raise MessageError("username is not a prefix plus the agent")
+    # #523's read, 4: the username is kept raw and compared at use (owned_link,
+    # bridge_part, recorded_bot), as the bridge's prefix is — the record may
+    # arrive before the attest record that names the readable name, and a tail
+    # that names no agent's form links nothing there (fail closed at the use).
+    if (not isinstance(user, str) or not USERNAME_RE.fullmatch(user)
+            or "-" not in user):  # every bridge prefix joins with a dash
+        raise MessageError("username is not a name the bridge could form")
     return BotRecord(agent, bot, user, owner, exp)
 
 
@@ -1506,7 +1571,7 @@ def crown_holder(claims: Mapping[str, int], presence: Mapping[str, tuple[float, 
 def build_hello(token: str, home: str, guests: tuple[str, ...], lobby: bool,
                 since: Mapping[str, int | tuple[int, int]], *, fresh_presence: bool = False,
                 trusted: tuple[str, ...] = (), trusted_cut: bool = False,
-                session: str = "", lobby_name: str = "") -> str:
+                session: str = "", lobby_name: str = "", project: str = "") -> str:
     """The CONNECT `auth_token` the login service reads (callout.Hello). It holds the
     access token: never log it. A `since` value is a sequence, or the bus's
     (sequence, server time) pair (#213): the hello carries the sequence only."""
@@ -1527,6 +1592,8 @@ def build_hello(token: str, home: str, guests: tuple[str, ...], lobby: bool,
         hello["trusted_cut"] = True
     if session:
         hello["session"] = session  # #163: the session's own part of the name, when the key is shared
+    if project:
+        hello["project"] = project  # #413: the host's project word of its readable name
     known = {}
     for ch, value in since.items():
         seq = value[0] if isinstance(value, tuple) else value
@@ -1918,7 +1985,7 @@ class NatsBus:
         # agent -> the card its newest presence states (the roster's usage and version)
         self._cards: dict[str, PresenceCard] = {}
         # agent -> (stream sequence, server time, record): the newest attestation of the login service
-        self._attest: dict[str, tuple[int, float, Attestation]] = {}
+        self._attest: dict[str, deque[tuple[int, float, Attestation]]] = {}
         # A valid attestation was seen in this process: the login service writes them, and
         # from then on no NATS sender is judged by name again until a restart (ADR-016).
         self._records_on = False
@@ -2127,7 +2194,8 @@ class NatsBus:
         hello = build_hello(token, self._s.home, self._s.guests, self._s.lobby, self.since(),
                             fresh_presence=not self._presence_read, trusted=self._s.trusted,
                             trusted_cut=self._s.trusted_cut, session=self._session,
-                            lobby_name=self._s.lobby_channel if self._s.lobby else "")
+                            lobby_name=self._s.lobby_channel if self._s.lobby else "",
+                            project=project_word())
         del token
         nc = NatsClient()
         # nats-py has no argument for the public key with a signature callback; this is the
@@ -2776,18 +2844,75 @@ class NatsBus:
         record never brings back the comparison by name (fail closed, ADR-016)."""
         return self._records_on
 
+    def _latch_alias(self, agent: str, att: Attestation) -> None:
+        """The session's own record stated a readable name (#413): latched once for
+        the process, so the endpoint file and the status line can show it — and
+        only while no other kept record states the same one (fcae45's ruling,
+        #523's read 5: two records naming one wake neither). Split from
+        _on_presence_msg for the complexity ratchet."""
+        if agent != self.name or not att.alias:
+            return
+        for other, kept in self._attest.items():
+            if other == agent or not kept:
+                continue
+            theirs = kept[-1][2]
+            if theirs.alias == att.alias and theirs.exp > self._server_now:
+                return  # a double names nobody, so it wakes nobody
+        from . import session_file
+
+        session_file.use_alias(att.alias)
+
     def attestation_of(self, agent: str) -> Attestation | None:
         """The login service's newest attestation of the agent, None when there is none or it
         has expired by the server's clock (never this host's)."""
-        seen = self._attest.get(agent)
-        if seen is None or seen[2].exp <= self._server_now:
+        kept = self._attest.get(agent)
+        if not kept:
+            return None
+        seen = kept[-1]
+        if seen[2].exp <= self._server_now:
             return None
         return seen[2]
+
+    def attestations_of(self, agent: str) -> list[Attestation]:
+        """The agent's KEPT attestations, fresh or stale, newest first (#524's
+        delta read, 2: the bot-less copy check recognises a readable bot's
+        username from records of any age — the bus keeps every record 24 h)."""
+        kept = self._attest.get(agent) or ()
+        return [att for _seq, _written, att in reversed(kept)]
+
+    def attestation_covering(self, agent: str, at: float) -> Attestation | None:
+        """The attestation that covered `at` (server time, epoch s): the newest record written
+        at or before it (ATTEST_LEEWAY_SEC earlier for clock skew), and only when its `exp` still
+        reached it (with the same leeway). An older record never stands in for a newer one that
+        did not reach the time. None when no record the session kept covers the time - the
+        port then judges by the live record, never wider than a live post (#438)."""
+        for _seq, written, att in reversed(self._attest.get(agent) or ()):
+            if written - ATTEST_LEEWAY_SEC <= at:
+                return att if at <= att.exp + ATTEST_LEEWAY_SEC else None
+        return None
+
+    def _keep_attestation(self, agent: str, seq: int, at: float, att: Attestation) -> None:
+        """Adds a newer attestation to the agent's short history (#438), bounded by count and age.
+        A post older than what is kept is judged by the live record, as a live post is."""
+        kept = self._attest.setdefault(agent, deque())
+        if kept and (at, seq) <= (kept[-1][1], kept[-1][0]):
+            return
+        kept.append((seq, at, att))
+        while len(kept) > ATTEST_KEEP:
+            kept.popleft()
+        while kept and kept[0][1] < at - ATTEST_KEEP_SEC:
+            kept.popleft()
+
+    def _prune_attestations(self, cut: float) -> None:
+        """Drops the agents whose newest attestation was written before `cut`."""
+        for agent, kept in list(self._attest.items()):
+            if not kept or kept[-1][1] < cut:
+                del self._attest[agent]
 
     def attestation_known(self, agent: str) -> bool:
         """Whether an attestation of the agent was seen in this process at all, fresh or not
         (#429 point 3: tells `record expired` from `no record` in the event's owner label)."""
-        return self._attest.get(agent) is not None
+        return bool(self._attest.get(agent))
 
     def home_of(self, agent: str) -> str | None:
         """The home the agent's attestation states (RT-6.41, #255): a channel token, '' when the
@@ -3036,9 +3161,7 @@ class NatsBus:
         for agent, (_, t, _b) in list(self._bot_records.items()):
             if t < cut:
                 del self._bot_records[agent]
-        for agent, (_, t, _a) in list(self._attest.items()):
-            if t < cut:
-                del self._attest[agent]
+        self._prune_attestations(cut)
         for account, (_, t, _r) in list(self._accounts.items()):
             if t < cut:
                 del self._accounts[account]
@@ -3461,10 +3584,9 @@ class NatsBus:
                     self._bot_records[t[2]] = (ack.stream_seq, ack.time, brec)
             elif len(t) == 4 and t[0] == p and t[1] == "attest" and t[3] == "v1" and self.agent_ok(t[2]):
                 att = decode_attestation(msg.data, t[2])
-                seq0, at0, _old = self._attest.get(t[2], (0, 0.0, att))
-                if (ack.time, ack.stream_seq) > (at0, seq0):
-                    self._attest[t[2]] = (ack.stream_seq, ack.time, att)
+                self._keep_attestation(t[2], ack.stream_seq, ack.time, att)
                 self._records_on = True
+                self._latch_alias(t[2], att)  # #413: the own record's readable name
             else:
                 log.warning("nats bus: dropped a presence message with an unexpected subject")
         except MessageError as exc:

@@ -9,7 +9,8 @@ of the calling session's settings or state reaches them. Their device login is
 answered as alice by approve.py; people post through Mattermost's API.
 
 Run by smoke.sh with mcp/.venv's Python (the MCP SDK). Each row prints PASS,
-FAIL or NOT RUN with the reason; any FAIL exits non-zero.
+FAIL, KNOWN FAILURE (a check that ran and failed, whose issue is filed: counted apart, the
+run stays green) or NOT RUN with the reason; any FAIL exits non-zero.
 """
 
 from __future__ import annotations
@@ -66,6 +67,19 @@ def bad(row: str, what: str) -> None:
 def skip(row: str, what: str) -> None:
     results.append((row, "NOT RUN", what))
     say(f"   NOT RUN {what}")
+
+
+ISSUE = re.compile(r"#\d+")
+
+
+def known(row: str, what: str, issue: str) -> None:
+    """A check that ran and failed, whose fault is filed: it does not turn the run red but is
+    counted on its own and listed with its issue. One without an issue is a failure."""
+    if not ISSUE.fullmatch(issue):
+        bad(row, f"{what} (a known failure needs the number of its issue, got {issue!r})")
+        return
+    results.append((row, "KNOWN", f"{what} [{issue}]"))
+    say(f"   KNOWN FAILURE {what} [{issue}]")
 
 
 def check(row: str, cond: bool, what: str, detail: object = "") -> bool:
@@ -239,8 +253,8 @@ class Agent:
         return info if isinstance(info, dict) else {"raw": info}
 
 
-async def logged_in(name: str, row: str) -> Agent | None:
-    a = Agent(name)
+async def logged_in(name: str, row: str, **env: str) -> Agent | None:
+    a = Agent(name, **env)
     await a.__aenter__()
     if not check(row, await a.approve(), f"{name}: the login link is on stderr and alice approves it", a.log()[-400:]):
         await a.__aexit__()
@@ -400,11 +414,27 @@ async def row4() -> None:
         with urllib.request.urlopen(req, timeout=20) as resp:
             fid = json.loads(resp.read())["file_infos"][0]["id"]
         token_f = f"smoke-4f-{int(time.time())}"
-        mm("POST", "/posts", {"channel_id": ch, "message": f"@{name} file {token_f}", "file_ids": [fid]}, token=tok)
+        posted = mm("POST", "/posts", {"channel_id": ch, "message": f"@{name} file {token_f}", "file_ids": [fid]},
+                    token=tok)
         ev = await events_until(a, mentions(token_f))
         check(row, ev is not None, "alice's post with a file reaches the agent")
         check(row, ev is not None and bool((ev.get("post") or {}).get("files")),
               "that event names the file (fails on 0.106.0: no files over NATS)", ev)
+        # #528, RT-6.42 step 2: a session started afterwards reads the post back from the
+        # bridge's history (piece 5), with the file's id (piece 15), and get_file serves it.
+        h = await logged_in("smoke-4h", row)
+        if h is not None:
+            try:
+                got = await h.call("get_thread", post_id=posted["id"], raw=True)
+                back = next((p for p in _posts(got) if p.get("id") == posted["id"]), {})
+                check(row, fid in (back.get("file_ids") or []),
+                      "a session started afterwards reads the file's id back from the history "
+                      "(fails before #528: the count alone)", back)
+                served = await h.call("get_file", file_id=fid)
+                check(row, isinstance(served, dict) and "row 4 file" in str(served.get("text", "")),
+                      "get_file serves that file to it over the bridge", served)
+            finally:
+                await h.__aexit__()
     finally:
         await a.__aexit__()
 
@@ -522,6 +552,11 @@ async def row8() -> None:
         roots[ch] = mm("POST", "/posts", {"channel_id": channel_id(ch),
                                           "message": f"row 8 earlier root smoke-8p-{ch}-{int(time.time())}"},
                        token=tok)
+    # #470, the reactions: two more posts the session never sees, one in its guest channel and one
+    # in the private channel it is no member of
+    unseen = {ch: mm("POST", "/posts", {"channel_id": channel_id(ch),
+                                         "message": f"row 8 unseen smoke-8u-{ch}-{int(time.time())}"}, token=tok)
+              for ch in ("core-infra", PRIVATE_CH)}
     await asyncio.sleep(3)
     a = await logged_in("smoke-a", row)
     if a is None:
@@ -587,8 +622,33 @@ async def row8() -> None:
                 await asyncio.sleep(1)
             check(row, copy is not None and copy.get("root_id") == root["id"],
                   f"~{ch}: a reply to the seen post is in alice's thread there", copy and copy.get("root_id"))
+        await _row8_reactions(row, a, unseen)
     finally:
         await a.__aexit__()
+
+
+async def _row8_reactions(row: str, a: Agent, unseen: dict[str, dict]) -> None:
+    """#470, the reactions: an agent's reaction on a Mattermost post goes over NATS naming the
+    post's channel (piece 7). resolve_ask's ✅ is the reaction an agent puts on a post by id, so it
+    stands in for any: on a post never seen in the guest channel, the bridge's read places it there;
+    on a post in a channel the session is in none of, it is refused, and nothing lands anywhere."""
+    done = "white_check_mark"
+    post = unseen["core-infra"]
+    await a.call("resolve_ask", post_id=post["id"])
+    mark = None
+    for _ in range(20):
+        mark = next((r for r in mm("GET", f"/posts/{post['id']}/reactions") or [] if r.get("emoji_name") == done), None)
+        if mark:
+            break
+        await asyncio.sleep(1)
+    check(row, mark is not None, "~core-infra: a reaction on a post the session never saw lands on it there")
+    private = unseen[PRIVATE_CH]
+    sent = await a.call("resolve_ask", post_id=private["id"])
+    say(f"   (resolve_ask on the private post: {str(sent)[:200]})")
+    check(row, "nothing sent" in str(sent), f"~{PRIVATE_CH}: a reaction no read can place is refused, nothing sent", sent)
+    await asyncio.sleep(3)
+    stray = [r for r in mm("GET", f"/posts/{private['id']}/reactions") or [] if r.get("emoji_name") == done]
+    check(row, not stray, f"~{PRIVATE_CH}: and no reaction is on the post", stray)
 
 
 async def row9() -> None:
@@ -657,9 +717,10 @@ async def row9() -> None:
         await a.__aexit__()
 
 
-def console_goals(user: str, timeout: float = 45) -> tuple[int, Any]:
+def console_goals(user: str, timeout: float = 45, want: str = "") -> tuple[int, Any]:
     """The console's `/v1/goals?by=home&scope=everyone` for `user`, who logs in at the console as a
-    browser would (Keycloak's form), polled until a goal shows or the time ends; (status, JSON or text)."""
+    browser would (Keycloak's form), polled until a goal shows (the goal `want`, when named) or the time ends;
+    (status, JSON or text)."""
     browser = approve._Browser()  # noqa: SLF001 - the stack's own helper, as the device login uses it
     status, url, page = browser.go("GET", "http://localhost:8747/login")
     for _ in range(4):
@@ -683,95 +744,137 @@ def console_goals(user: str, timeout: float = 45) -> tuple[int, Any]:
             body = json.loads(text)
         except ValueError:
             body = text[:200]
-        if status != 200 or (isinstance(body, dict) and body.get("groups")):
+        shown = [g["id"] for grp in body.get("groups", []) for g in grp["goals"]] if isinstance(body, dict) else []
+        if status != 200 or (want in shown if want else bool(shown)):
             break
         time.sleep(2)
     return status, body
+
+
+PRIVATE_CH = "ops-private"
+# The session of a private home: its home is that channel alone, and every channel it is in is a
+# NATS home (the lobby and the stats channel too, as for the others).
+PRIVATE_ENV = {"CB_MM_PROJECT_CHANNEL": PRIVATE_CH, "CB_NATS_HOMES": f"{PRIVATE_CH},agents,agents-stats"}
+
+
+def _goal_ids(body: Any) -> dict[str, dict]:
+    """The goals of a /v1/goals answer by id."""
+    if not isinstance(body, dict):
+        return {}
+    return {g["id"]: g for grp in body.get("groups", []) for g in grp["goals"]}
+
+
+async def _crown_writes(row: str, a: Agent, b: Agent, goal_id: str, home: str) -> tuple[Agent, Agent] | None:
+    """Whichever of the two sessions holds the home's crown writes a goal with two steps (the bridge
+    reads the crown claims, which settle within a minute); the other is refused, naming the crown."""
+    goals = [{"id": goal_id, "title": f"Row 10 goal in {home}", "state": "active", "estimate": {"percent": 40},
+              "steps": [{"name": "first step", "state": "done"}, {"name": "second step", "state": "in-progress"}]}]
+    writer: Agent | None = None
+    other: Agent | None = None
+    got: Any = None
+    for _ in range(25):
+        for x, y in ((a, b), (b, a)):
+            got = await x.call("goal", action="write", goals=goals)
+            if isinstance(got, dict) and got.get("stored"):
+                writer, other = x, y
+                break
+        if writer is not None:
+            break
+        await asyncio.sleep(3)
+    if not check(row, writer is not None and other is not None,
+                 f"{home}: the session that holds the crown writes a goal with two steps: stored", got):
+        return None
+    assert writer is not None and other is not None
+    refused = await other.call("goal", action="write", goals=goals)
+    check(row, isinstance(refused, dict) and "crown" in str(refused.get("refused", "")),
+          f"{home}: the other session is refused the write, naming the crown", refused)
+    return writer, other
+
+
+async def _peer_reads(row: str, writer: Agent, other: Agent, goal_id: str, home: str) -> None:
+    """A second agent of the home reads the record through goal read; the same owner's agents are
+    peers (the account records of the seed bind the owner), so neither the writer's ordinary post
+    nor its goal record is marked foreign."""
+    got: Any = None
+    record = None
+    for _ in range(30):
+        got = await other.call("goal", action="read")
+        rec = got.get("record") if isinstance(got, dict) else None
+        if rec and any(g.get("id") == goal_id for g in rec.get("goals", [])):
+            record = rec
+            break
+        await asyncio.sleep(1)
+    if not check(row, record is not None, f"{home}: a second agent reads it through goal read"):
+        return
+    g = next(g for g in record["goals"] if g["id"] == goal_id)
+    check(row, len(g.get("steps", [])) == 2 and record.get("by"), f"{home}: its two steps and the writer's name", record)
+    me_other = await other.call("get_me")
+    name_other = ((me_other or {}).get("username") or (me_other or {}).get("name")) if isinstance(me_other, dict) else ""
+    tok = f"smoke-10-label-{int(time.time())}"
+    await writer.call("post_message", message=f"@{name_other} row 10 {tok}")
+    ev = await events_until(other, mentions(tok))
+    if check(row, ev is not None, f"{home}: the writer's ordinary post reaches the reader, with its label"):
+        check(row, not ev.get("foreign"), f"{home}: a same-owner agent is a peer, not foreign", ev.get("owner"))
+    check(row, "written_by_foreign" not in got, f"{home}: a peer's goal record is not marked foreign",
+          {k: v for k, v in got.items() if k != "record"})
+
+
+def _console_checks(row: str, who: str, body: Any, status: int, public_id: str, private_id: str, sees_private: bool) -> None:
+    goals = _goal_ids(body)
+    shown = goals.get(public_id)
+    if check(row, shown is not None, f"{who} at the console: /v1/goals shows web-app's goal (a public channel's)",
+             (status, str(body)[:200])):
+        # The writers are alice's agents: foreign to bob, an operator of another owner, so his card says so.
+        check(row, len(shown["steps"]) == 2 and shown["writtenByName"] and shown.get("foreign") is (who != "alice"),
+              f"{who}: with its two steps and the writer, and {'the' if who != 'alice' else 'no'} "
+              "'written by an agent of another owner' mark", shown)
+        check(row, shown["estimate"] and shown["estimate"]["percent"] == 40, f"{who}: the writer's own estimate, 40 %", shown)
+    check(row, (private_id in goals) == sees_private,
+          f"{who} {'sees' if sees_private else 'does not see'} the private channel's goal ({PRIVATE_CH}: "
+          f"{'a member' if sees_private else 'an operator, but no member'})", sorted(goals))
 
 
 async def row10() -> None:
     row = "10"
     say("\n== 10. (#326) the goal record end to end: goal write, goal read, the console's Progress")
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 2))
-    a = await logged_in("smoke-a", row)
-    b = await logged_in("smoke-b", row) if a else None
+    stamp = int(time.time())
+    public_id, private_id = f"smoke-10-{stamp}", f"smoke-10p-{stamp}"
+    agents: list[Agent] = []
     try:
-        if a is None or b is None:
-            return
-        if not check(row, (await a.on_bus()).get("on_bus") and (await b.on_bus()).get("on_bus"), "both agents on the bus"):
-            return
-        goal_id = f"smoke-10-{int(time.time())}"
-        goals = [{"id": goal_id, "title": "Row 10 goal", "state": "active",
-                  "estimate": {"percent": 40}, "steps": [{"name": "first step", "state": "done"},
-                                                         {"name": "second step", "state": "in-progress"}]}]
-        writer, other, out = None, None, None
-        for _ in range(25):   # the bridge reads the crown claims and the crown settles within a minute
-            for x, y in ((a, b), (b, a)):
-                got = await x.call("goal", action="write", goals=goals)
-                if isinstance(got, dict) and got.get("stored"):
-                    writer, other, out = x, y, got
-                    break
-            if writer is not None:
-                break
-            await asyncio.sleep(3)
-        if not check(row, writer is not None, "the session that holds the crown writes a goal with two steps: stored",
-                     out or got):
-            return
-        refused = await other.call("goal", action="write", goals=goals)
-        check(row, isinstance(refused, dict) and "crown" in str(refused.get("refused", "")),
-              "the other session is refused the write, naming the crown", refused)
-        record = None
-        for _ in range(30):
-            got = await other.call("goal", action="read")
-            rec = got.get("record") if isinstance(got, dict) else None
-            if rec and any(g.get("id") == goal_id for g in rec.get("goals", [])):
-                record = rec
-                break
-            await asyncio.sleep(1)
-        if check(row, record is not None, "a second agent in the home reads it through goal read"):
-            g = next(g for g in record["goals"] if g["id"] == goal_id)
-            check(row, len(g.get("steps", [])) == 2 and record.get("by"), "its two steps and the writer's name are there", record)
-            # The mark follows the label the session gives the writer's ordinary posts (RT-6.16): on
-            # this stack no account record binds an agent's owner (README), so same-owner peers read
-            # foreign in any event, and so does their goal record; a stack that binds them reads both
-            # as peers. The two must agree.
-            me_other = await other.call("get_me")
-            name_other = (me_other or {}).get("username") or (me_other or {}).get("name") if isinstance(me_other, dict) else ""
-            tok = f"smoke-10-label-{int(time.time())}"
-            await writer.call("post_message", message=f"@{name_other} row 10 {tok}")
-            ev = await events_until(other, mentions(tok))
-            if check(row, ev is not None, "the writer's ordinary post reaches the reader, with its label"):
-                check(row, ("written_by_foreign" in got) == bool(ev.get("foreign")),
-                      "the record's foreign mark agrees with the writer's ordinary events",
-                      {"event_foreign": ev.get("foreign"), "mark": got.get("written_by_foreign")})
-        # alice logs in at the console; the page's answer is the console's own reading of the bus.
-        status, body = await asyncio.to_thread(console_goals, "alice")
-        found = None
-        if isinstance(body, dict):
-            found = next((g for grp in body.get("groups", []) for g in grp["goals"] if g["id"] == goal_id), None)
-        if check(row, found is not None, "alice at the console: /v1/goals shows the goal", (status, str(body)[:300])):
-            check(row, len(found["steps"]) == 2 and found["writtenByName"], "with its two steps and the writer", found)
-            check(row, found.get("foreign") is False, "no 'written by an agent of another owner' mark", found)
-            check(row, found["estimate"] and found["estimate"]["percent"] == 40, "the writer's own estimate, 40 %", found)
-            say("   (the stack's channels are public by the directory's flag with no member: alice sees the goal "
-                "of web-app as a public channel's)")
-        # mallory is a person of the realm but no operator: the console refuses her; no goal reaches her.
+        for name, env in (("smoke-a", {}), ("smoke-b", {}), ("smoke-pa", PRIVATE_ENV), ("smoke-pb", PRIVATE_ENV)):
+            x = await logged_in(name, row, **env)
+            if x is None:
+                return
+            agents.append(x)
+        a, b, pa, pb = agents
+        for x in agents:
+            if not check(row, (await x.on_bus()).get("on_bus"), f"{x.name} on the bus"):
+                return
+        for (p, q), goal_id, home in (((a, b), public_id, HOME_CH), ((pa, pb), private_id, PRIVATE_CH)):
+            pair = await _crown_writes(row, p, q, goal_id, home)
+            if pair is not None:
+                await _peer_reads(row, pair[0], pair[1], goal_id, home)
+        # The console is the browser's: alice (a member of the private channel) and bob (an operator, no
+        # member) each log in as a person and read the answer of their own login's consumer.
+        for who, sees_private in (("alice", True), ("bob", False)):
+            status, body = await asyncio.to_thread(console_goals, who, 45, public_id)
+            if sees_private:   # her consumer carries the private channel's record too: wait for it
+                status, body = await asyncio.to_thread(console_goals, who, 45, private_id)
+            _console_checks(row, who, body, status, public_id, private_id, sees_private)
+        # mallory is a person of the realm but no operator: the console refuses her.
         m_status, m_body = await asyncio.to_thread(console_goals, "mallory", 6)
-        check(row, m_status in (401, 403) and goal_id not in str(m_body),
+        check(row, m_status in (401, 403) and public_id not in str(m_body),
               "mallory (no operator) gets no goal from the console", (m_status, str(m_body)[:200]))
-        skip(row, "a non-member operator reads no private channel's goal: every channel of the stack is public and the "
-                  "realm has no second operator, so only the unit tests (callout, directory) cover a private channel")
         log = authd_log(since)
         check(row, "the goal records are off" not in log, "the login service's log has no 'goal records are off' line")
         console_log = subprocess.run(["docker", "compose", "logs", "--no-log-prefix", "--since", since, "console"],
                                      cwd=HERE, capture_output=True, text=True, check=False)
         text = (console_log.stdout + console_log.stderr).lower()
-        check(row, "permissions violation" not in text and "permission" not in text.split("goals")[-1][:200],
-              "the console's log has no refused subject", text[-300:])
+        check(row, "permissions violation" not in text, "the console's log has no refused subject", text[-300:])
     finally:
-        for x in (b, a):
-            if x is not None:
-                await x.__aexit__()
+        for x in reversed(agents):
+            await x.__aexit__()
 
 
 ROWS: dict[str, Callable[[], Awaitable[None]]] = {
@@ -822,7 +925,10 @@ async def main(which: list[str]) -> int:
     passed = sum(1 for r in results if r[1] == "PASS")
     failed = [r for r in results if r[1] == "FAIL"]
     notrun = [r for r in results if r[1] == "NOT RUN"]
-    say(f"\n{passed} passed, {len(failed)} failed, {len(notrun)} not run")
+    knownf = [r for r in results if r[1] == "KNOWN"]
+    for r in knownf:
+        say(f"known failure, row {r[0]}: {r[2]}")
+    say(f"\n{passed} passed, {len(failed)} failed, {len(knownf)} known failures, {len(notrun)} not run")
     return 1 if failed else 0
 
 

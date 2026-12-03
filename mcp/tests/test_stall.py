@@ -77,10 +77,10 @@ class Client:
     async def bot_description(self, user_id):
         return ""
 
-    async def agent_owner(self, user_id):
+    async def agent_owner(self, user_id, *, at: float | None = None):
         return ""
 
-    async def attested_circle(self, user_id):
+    async def attested_circle(self, user_id, *, at: float | None = None):
         return None
 
     async def agent_anchor(self, user_id):
@@ -1005,7 +1005,7 @@ async def test_an_unresolved_trusted_list_keeps_the_trust_check(bus, monkeypatch
         built.append(set(kw.get("untrusted", ())))
         return real_build(posts, names, **kw)
 
-    async def foreign(client, ids):
+    async def foreign(client, ids, *, at=None):
         checked.append(set(ids))
         return {}
 

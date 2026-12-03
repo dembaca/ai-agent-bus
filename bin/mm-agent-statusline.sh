@@ -58,6 +58,10 @@ if [[ -z "$name" && -n "$sid" ]]; then
   if [[ "$key" =~ ^[a-z2-7]{25}$ ]]; then
     name="$key"
     nats_key="$key"
+    # The readable name of the own record (#413): shown beside the hash, which
+    # stays addressable; without one the hash is the whole name, as before.
+    alias="$(CLAUDE_CODE_SESSION_ID="$sid" mm_agent_alias 2>/dev/null)" || alias=""
+    [[ "$alias" =~ ^[a-z][a-z0-9._-]{1,31}$ ]] && name="$alias ($key)"
   fi
 fi
 [[ -n "$name" ]] || exit 0

@@ -265,6 +265,8 @@ class BusLike(Protocol):
     def anchor_of(self, agent: str) -> str: ...
 
     def attestation_of(self, agent: str) -> Attestation | None: ...
+    def attestations_of(self, agent: str) -> list[Attestation]: ...
+    def attestation_covering(self, agent: str, at: float) -> Attestation | None: ...
     def attestation_known(self, agent: str) -> bool: ...
     def records_on(self) -> bool: ...
 
@@ -1455,9 +1457,43 @@ class NatsPort:
         rec = bus.bot_record(name)
         prefix = bus.bridge_prefix(home)
         anchor = bus.anchor_of(name)
-        if rec is None or not prefix or rec.username != prefix + name or not anchor:
+        if rec is None or not prefix or not anchor:
             return None
+        # #413: the bridge's new bots carry the readable name, so the link is
+        # either form — both only the service's record and the bot record say.
+        if rec.username != prefix + name:
+            alias = self.alias_of(name)
+            if not alias or rec.username != prefix + alias:
+                return None
         return rec if bus.accounts_of(anchor) == [rec.owner_account] else None
+
+    def own_alias(self) -> str:
+        """This session's readable name as its own fresh record states it (#523's
+        whole read, 3: read at use, never latched — a re-formed name stops waking
+        the moment the record changes), '' when no record states one or another
+        fresh record states the same (two holders wake neither)."""
+        bus = self._live()
+        name = self.own_name()
+        if bus is None or not name:
+            return ""
+        rec = bus.attestation_of(name)
+        alias = str(rec.alias) if rec is not None and rec.alias else ""
+        if not alias:
+            return ""
+        for other, att in ((n, bus.attestation_of(n)) for n in bus.presence_snapshot()):
+            if other != name and att is not None and att.alias == alias:
+                return ""
+        return alias
+
+    def alias_of(self, name: str) -> str:
+        """The agent's readable name as its fresh attest record states it (#413),
+        '' without one — never a name a presence states of itself. The record is
+        the login service's alone, so an addressable name stays unforgeable."""
+        bus = self._live()
+        if bus is None:
+            return ""
+        rec = bus.attestation_of(name)
+        return str(rec.alias) if rec is not None and rec.alias else ""
 
     def bridge_name(self, name: str) -> str:
         """The username of the bridge's bot of the NATS name `name` while its record is the
@@ -1477,8 +1513,17 @@ class NatsPort:
             return ""
         for home in self._homes:
             prefix = bus.bridge_prefix(home).lower()
-            if prefix and low.startswith(prefix) and is_nats_user(low[len(prefix):]):
-                return low[len(prefix):]
+            if not prefix or not low.startswith(prefix):
+                continue
+            part = low[len(prefix):]
+            if is_nats_user(part):
+                return part
+            # #413: a bot of the readable name is the agent whose fresh record
+            # states it — the same only-the-record rule as the hash form.
+            match = [n for n in bus.presence_snapshot()
+                     if bus.presence_of(n) != "offline" and self.alias_of(n).lower() == part]
+            if len(match) == 1:
+                return match[0]
         return ""
 
     def named(self, to: str) -> str:
@@ -1492,15 +1537,19 @@ class NatsPort:
             return ""
         fresh = [n for n in bus.presence_snapshot() if bus.presence_of(n) != "offline"]
         found = {n for n in fresh if n.lower() == want and is_nats_user(n)}
+        # #413: the bare readable name, only from the fresh records — two agents'
+        # records naming one (never honestly) leave it unnamed, no guess.
+        found |= {n for n in fresh if self.alias_of(n).lower() == want}
         part = self.bridge_part(want)
         found |= {n for n in fresh if part and n.lower() == part and self.bridge_name(n).lower() == want}
         return next(iter(found)) if len(found) == 1 else ""
 
     def names_of(self, name: str) -> list[str]:
-        """The names a NATS name is reached by that only its session owns (#402): the name and
-        the bridge's bot of it (bridge_name). Its own Mattermost bot needs the one test of a link
-        on Mattermost (bot_rows, lease.own_bots)."""
-        return list(dict.fromkeys(n for n in (name, self.bridge_name(name)) if n))
+        """The names a NATS name is reached by that only its session owns (#402, #413): the
+        name, the bridge's bot of it (bridge_name, the hash or the readable form) and the
+        bare readable name (alias_of, the login service's record alone). Its own Mattermost
+        bot needs the one test of a link on Mattermost (bot_rows, lease.own_bots)."""
+        return list(dict.fromkeys(n for n in (name, self.bridge_name(name), self.alias_of(name)) if n))
 
     async def bot_rows(self, names: Iterable[str]) -> list[dict[str, Any]]:
         """For the fresh NATS names among `names` whose presence names a bot: that bot as
@@ -1802,15 +1851,46 @@ class NatsPort:
         if identity.bot_less(self):
             bus = self._live()
             rec = bus.recorded_agent(user_id) if bus is not None else None
-            return (rec is not None and rec.agent in senders
-                    and (rec.username or "").lower() == f"{prefix}{rec.agent}".lower())
-        names = {f"{prefix}{s}".lower() for s in senders}
+            if rec is None or rec.agent not in senders:
+                return False
+            return self._records_username(prefix, rec)
+        # #413 (the crown's read of #524, 4): a bot may carry the readable
+        # name the sender's record states, so both usernames of each sender
+        # are looked up — the hash form and the record's alias.
+        names = self._bot_usernames(prefix, senders)
         try:
             found = await self.inner.bots_named(names)
         except Exception as exc:  # noqa: BLE001 — nothing dropped meanwhile
             log.debug("nats: the agents' bots could not be read (%s): their copies are kept", type(exc).__name__)
             return False
         return any(u.id and u.id == user_id for n, u in found.items() if n in names)
+
+    def _records_username(self, prefix: str, rec: Any) -> bool:
+        """Whether the stale bot record's username is one of the agent's own
+        forms (#524's delta read, 2): the hash name, or the readable one of
+        its kept records' aliases (fresh or stale: a left agent's records
+        stay 24 h)."""
+        user = (rec.username or "").lower()
+        return (user == f"{prefix}{rec.agent}".lower()
+                or user in self._record_usernames(prefix, rec.agent))
+
+    def _record_usernames(self, prefix: str, agent: str) -> set[str]:
+        """The usernames the agent's OWN kept records state (#524's delta, 2):
+        the aliases of its attestations, fresh or stale, prefixed — the
+        bot-less branch of _agent_bot takes a stale bot record as it is, so
+        the readable form must be recognised from records of any age."""
+        bus = self._live()
+        if bus is None:
+            return set()
+        return {f"{prefix}{alias}".lower()
+                for rec in bus.attestations_of(agent) if (alias := rec.alias)}
+
+    def _bot_usernames(self, prefix: str, senders: AbstractSet[str]) -> set[str]:
+        """Every username a bot of these senders may be under (#413): the hash
+        form, and the readable form the sender's record states."""
+        names = {f"{prefix}{s}".lower() for s in senders}
+        names |= {f"{prefix}{a}".lower() for s in senders if (a := self.alias_of(s))}
+        return names
 
     async def _copy_of(self, post: Post) -> int | None:
         """The stream sequence a bridge's copy in this session's NATS home mirrors: a post with
@@ -2449,7 +2529,7 @@ class NatsPort:
             if parse_dm_id(post_id) is not None:
                 raise NatsPortError("a reaction to a direct message is not carried over NATS yet: "
                                     "answer the agent with a DM (post_message to=); nothing sent")
-            ch = self._mm_channel(post_id)
+            ch = await self._mm_react_channel(post_id)
             if self._piece7(ch):
                 # Plan B piece 7 (RT-6.42 step 13): over NATS naming the Mattermost post; the
                 # bridge puts it on there. Over NATS or not at all.
@@ -2462,16 +2542,27 @@ class NatsPort:
         self._home(channel)
         await self._require().react(channel, seq, emoji)
 
-    def _mm_channel(self, post_id: str) -> str:
-        """The NATS channel a Mattermost post is in, as far as the session saw it (a person's post
-        over NATS, a post from Mattermost); "" for a channel not over NATS; the home when the
-        session never saw it (its own ask from before the switch is there). The bridge checks the
-        post is in the channel the reaction names, and refuses it otherwise (RT-6.42 step 13)."""
-        return self._mm_where.get(post_id, self._s.home)
+    async def _mm_react_channel(self, post_id: str) -> str:
+        """The NATS channel a reaction on the Mattermost post `post_id` names (#470): the reply's
+        lookup (`_mm_root_channel`): the channel the session saw the post in, its own ask in the
+        home, else the one whose bridge read finds it; the home when only one channel takes
+        reactions over NATS, or on the Mattermost path. The bridge checks the post is in the
+        channel the reaction names and drops it otherwise (RT-6.42 step 13), so a post found in
+        none is refused here, never sent to the home silently. A post seen in a channel not over
+        NATS ("") keeps its Mattermost path, as before."""
+        if self._mm_where.get(post_id) == "":
+            return ""
+        ch = await self._mm_root_channel(post_id, self._s.home)
+        if ch is None:
+            raise NatsPortError(
+                "the channel of that post is not known here (it was seen in none of your channels "
+                "that take reactions, and the bridge's read found it in none of them): react to a "
+                "post you have read in its channel; nothing sent")
+        return ch
 
     async def _mm_root_channel(self, post_id: str, name: str) -> str | None:
-        """The NATS channel a reply without channel_id to the Mattermost post `post_id` goes to
-        (#470): with piece 7 on in more than one of the session's channels, the one the session
+        """The NATS channel a reply without channel_id to the Mattermost post `post_id` goes to,
+        and a reaction on it (#470): with piece 7 on in more than one of the session's channels, the one the session
         saw the post in, else the one whose bridge read finds its thread; `name` (the home) when
         only one channel can take it, or a session with a bot whose home runs no piece 7 (its
         Mattermost path: Mattermost puts the reply into the root's thread).
@@ -2548,7 +2639,7 @@ class NatsPort:
             if parse_dm_id(post_id) is not None:
                 raise NatsPortError("a reaction to a direct message is not carried over NATS yet: "
                                     "there is none to take off; nothing sent")
-            ch = self._mm_channel(post_id)
+            ch = await self._mm_react_channel(post_id)
             if self._piece7(ch):
                 await self._react_mm(ch, post_id, emoji, remove=True)
                 return
@@ -3581,6 +3672,7 @@ class NatsPort:
                 body["edit_at"] = raw["edit_at"]
             if isinstance(raw.get("file_count"), int) and not isinstance(raw.get("file_count"), bool):
                 body["file_count"] = raw["file_count"]
+        self._history_files(raw, body, channel_id)
         base = Post(id=pid, channel_id=channel_id, root_id=str(body.get("root_id") or ""),
                     user_id=str(body.get("user_id") or ""), create_at=create_at,
                     message=str(body.get("message") or ""), raw=MappingProxyType(dict(body)))
@@ -3598,6 +3690,25 @@ class NatsPort:
             while len(self._person_replies) > self._memory:
                 self._person_replies.popitem(last=False)
         return post
+
+    @staticmethod
+    def _history_files(raw: Mapping[str, Any], body: dict[str, Any], channel_id: str) -> None:
+        """The files' ids a history post names (RT-6.42 step 2, RT-6.23 step 1, #528), by the
+        live path's rule (`_person_post`): the bridge names them only while plan B piece 15
+        is on for the channel; checked as a live body's (natsbus.file_ids) and kept with their
+        channel, so get_file takes the bridge, which checks the file is in that channel. A
+        malformed or oversized list is dropped: the post keeps its count, never an error."""
+        body.pop("file_ids", None)  # a bot's post copies the answer: only checked ids stay
+        listed = raw.get("file_ids")
+        try:
+            ids = natsbus.file_ids(listed) if isinstance(listed, list) else ()
+        except natsbus.MessageError as exc:
+            log.info("nats: a history post's file ids dropped, its count kept (%s)", exc)
+            ids = ()
+        if ids:
+            body["file_ids"] = list(ids)  # with_links reads them (client.files_of)
+            body["file_count"] = len(ids)
+            files.saw([FileInfo(id=i) for i in ids], channel_id)
 
     def _add_history_reactions(self, target: str, reactions: Sequence[Reaction]) -> None:
         """The reactions of a checked copy are the NATS post's, as a live person's reaction on
@@ -4157,7 +4268,9 @@ class NatsPort:
         asked = await self.inner.agents(rest) if rest and not identity.bot_less(self) else set()
         return (known & set(bots)) | relayed | asked | nats
 
-    async def agent_owner(self, user_id: str) -> str | None:
+    async def agent_owner(self, user_id: str, *, at: float | None = None) -> str | None:
+        # `at` (server time) judges a post read back by the record that covered its time
+        # (#438); no approval path passes it, and without it the live rule holds.
         # A bot whose DM the bridge relayed (RT-6.47): its owner is the one the bridge checked
         # against the owner Mattermost keeps (dmrelay.CheckedOwner, as owners.decide does on
         # the Mattermost path), never the description alone; '' (foreign) when the bridge names
@@ -4174,9 +4287,9 @@ class NatsPort:
             if known:
                 # plan B piece 2: no Mattermost read; the bridge's bot of a NATS name is judged
                 # as the name is, a person's account has no owner (RT-6.37 step 6)
-                return await self.agent_owner(bots[user_id][0]) if user_id in bots else ""
+                return (await self.agent_owner(bots[user_id][0], at=at)) if user_id in bots else ""
         if self._piece4():
-            return await self._owner4(user_id)
+            return await self._owner4(user_id, at=at)
         if not is_nats_user(user_id):
             return await self.inner.agent_owner(user_id)
         if self._bus is None or self._fatal is not None:
@@ -4229,13 +4342,17 @@ class NatsPort:
             return ""  # a fresh record: foreign for another reason, never 'unknown'
         return "record expired" if bus.attestation_known(name) else "no record"
 
-    def _circle(self, agent: str) -> AttestedCircle | None:
-        """The agent's circle by anchors: its fresh attestation, when the owner anchor in it is
-        the one its presence subject pins; None otherwise (no usable attestation)."""
+    def _circle(self, agent: str, *, at: float | None = None) -> AttestedCircle | None:
+        """The agent's circle by anchors: its attestation, when the owner anchor in it is the
+        one its presence subject pins; None otherwise (no usable attestation). With `at` (a post
+        read from history, #438), the record that covered that time when the session kept one -
+        it alone then, also against today's; when it kept none (the time is older than the
+        short history, or before the session's start), the fresh one, as for a live post
+        (decision 11 as corrected on 2026-12-02): never wider than the live judgement."""
         bus = self._bus if self._fatal is None else None
         if bus is None:
             return None
-        att = bus.attestation_of(agent)
+        att = (bus.attestation_covering(agent, at) if at is not None else None) or bus.attestation_of(agent)
         anchor = bus.anchor_of(agent)
         if att is None or not anchor or att.owner_anchor != anchor:
             return None
@@ -4253,10 +4370,10 @@ class NatsPort:
         att = bus.attestation_of(bus.name) if bus is not None else None
         return frozenset(a for a, _ in att.trusted) if att is not None else None
 
-    async def attested_circle(self, user_id: str) -> AttestedCircle | None:
+    async def attested_circle(self, user_id: str, *, at: float | None = None) -> AttestedCircle | None:
         if self._piece4():
-            return await self._circle4(user_id)
-        return self._circle(user_id) if is_nats_user(user_id) else None
+            return await self._circle4(user_id, at=at)
+        return self._circle(user_id, at=at) if is_nats_user(user_id) else None
 
     async def own_anchors(self) -> frozenset[str] | None:
         return self._own_anchors()
@@ -4422,28 +4539,28 @@ class NatsPort:
         if anchor:
             self._judge(key, anchor, self._account_approves(uid))
 
-    async def _owner4(self, user_id: str) -> str | None:
+    async def _owner4(self, user_id: str, *, at: float | None = None) -> str | None:
         """Piece 4: an agent's owner from the login service alone, never a bot's description
         (RT-6.24) nor a bare presence subject: the owner's name in the circle _circle4 finds.
         '' (no owner: foreign) without one; None (not readable: in doubt the owner split stays
         on, owners.mine) only for this session's own bot, so that a missing own attestation
-        never turns the split off."""
-        circle = await self._circle4(user_id)
+        never turns the split off. With `at`, the record that covered the post's time (#438)."""
+        circle = await self._circle4(user_id, at=at)
         if circle is not None:
             return circle.owner_name or circle.owner_anchor
         me = identity.key_now(self)
         return None if me and user_id == me else ""  # an unknown own key ('') is nobody's own
 
-    async def _circle4(self, user_id: str) -> AttestedCircle | None:
+    async def _circle4(self, user_id: str, *, at: float | None = None) -> AttestedCircle | None:
         """Piece 4: the circle of the agent behind `user_id` from the login service's
         attestation (RT-6.41): a NATS sender's own; a Mattermost bot's that of the NATS name
         linked to it (_linked_name); a person's none."""
         if is_person(user_id):
             return None
         if is_nats_user(user_id):
-            return self._circle(user_id)
+            return self._circle(user_id, at=at)
         name = await self._linked_name(user_id)
-        return self._circle(name) if name else None
+        return self._circle(name, at=at) if name else None
 
     async def _linked_name(self, user_id: str) -> str:
         """Piece 4: the fresh NATS name linked to the Mattermost bot `user_id`, '' for none.

@@ -103,10 +103,13 @@ is_live() {
   kill -0 "$pid" 2>/dev/null
 }
 
-# Per-bot state, not a session: the uid in its name, never a token.
-# A counter move a kill interrupted leaves its claim on the source side,
-# stats-<uid>.jsonl.moving-<pid> (RT-6.2 step 9): the bot's file too.
-STATE_RE='^(asks|coord|gate|last|listen|nonce|presence|turn|update)-[a-z0-9]{26}\.env$|^stats-[a-z0-9]{26}\.jsonl(\.moving-[0-9]+)?$|^(permission|crown)-[a-z0-9]{26}\.log$'
+# Per-bot state, not a session: the uid in its name, never a token. The .env kinds
+# are the MCP server's session_file.STATE_KINDS (#327) plus the channel record,
+# the nonce and the older hooks' listen, turn and update files; the locks one
+# sender per bot takes (session_file.lock_key: the reminders, the ask queue, the
+# stats part). A counter move a kill interrupted leaves its claim on the source
+# side, stats-<uid>.jsonl.moving-<pid> (RT-6.2 step 9): the bot's file too.
+STATE_RE='^(askmode|asks|channel|coord|gate|last|listen|nonce|notice|presence|read|remind|stall|theft|threads|turn|unanswered|update)-[a-z0-9]{26}\.env$|^(asks|remind|stats)-[a-z0-9]{26}\.lock$|^stats-[a-z0-9]{26}\.jsonl(\.moving-[0-9]+)?$|^(permission|crown)-[a-z0-9]{26}\.log$'
 # The MCP server's hook API endpoint (RT-6.17, endpoint-[sid-]<key>.env): no
 # session and no token. A server removes its own at exit; one left by a crash
 # names a port nobody listens on, and the hooks stay quiet. Section 4 removes
@@ -308,8 +311,9 @@ for f in "$STATE_DIR"/endpoint-*.env; do
   KEEP_NAMES+="$(field "$f" CB_STATE_KEY) "
 done
 stale=0
-for f in "$STATE_DIR"/*-*.env "$STATE_DIR"/stats-*.jsonl "$STATE_DIR"/stats-*.jsonl.moving-* "$STATE_DIR"/permission-*.log "$STATE_DIR"/crown-*.log; do
+for f in "$STATE_DIR"/*-*.env "$STATE_DIR"/*-*.lock "$STATE_DIR"/stats-*.jsonl "$STATE_DIR"/stats-*.jsonl.moving-* "$STATE_DIR"/permission-*.log "$STATE_DIR"/crown-*.log; do
   is_state_file "$f" || continue
+  [[ "$f" == *.lock ]] && lock_held "$f" && continue   # a server still takes it
   uid="$(basename "$f")"; uid="${uid#*-}"; uid="${uid%%.*}"
   [[ "$KEEP_UIDS" == *" $uid "* ]] && continue
   [[ -n "$(find "$f" -mtime +0 2>/dev/null)" ]] || continue   # touched within a day

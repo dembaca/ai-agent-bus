@@ -438,7 +438,7 @@ def test_an_imported_line_stays_out_of_the_reports(caplog) -> None:
     old_format = json.dumps({"v": "0.85.0", "min": 60, "turns": 3}).encode()
     with caplog.at_level(logging.WARNING):
         for seq, body in ((2, stats.nats_body(LINE) or b""), (3, old_format)):
-            assert not book.on_delivery("stats.import.agent-mac-ai-agent-1", body,
+            assert not book.on_delivery("stats.import.agent-demo-1", body,
                                         ack("STATS", STATS_CONSUMER, seq, NOW), "STATS", STATS_CONSUMER)
     assert json.dumps(book.reports()) == before and fields(book.reports()[1])["lines"] == 1
     assert caplog.text == ""

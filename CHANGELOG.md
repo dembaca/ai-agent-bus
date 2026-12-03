@@ -3,6 +3,218 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.109.0
+
+Needs: bridge on this release before the login service.
+
+**The release of readable agent names:** the login service issues an agent's readable name in the old registrar's scheme `<owner>-<project>-<short>`, shown beside the NATS name (which stays addressable) in the roster, `bus_info` and the status line, and the bridge's new agent bots carry it (#413, #523, #524); the bridge of this release goes in before the login service of this release, since an older bridge refuses every attestation record the new one writes. `attach` sends a binary file by its plain name from the session's own outbox, credential-scanned and removed after the read (#474, #521). The console renders an ask's Markdown inert, the decision's wording plain text as written (#519, #533, #534, #535, #537), starts its login over once instead of showing an error page (#526, #536), and shows agent names whole unless `CB_CONSOLE_NAME_PREFIXES` names the prefixes to strip (#467), so the lab's console shows whole names until that is set there. A person's file reaches a session without a bot also by the history and the catch-up (#528, #529); in the lab, plan B piece 15 and the bridge's file copies switch on once every host on a home runs 0.108.0 or later. A post read back is judged by the attestation that covered its time (#438), a reaction on a post the session never saw goes into that post's channel or is refused (#470), `list_recent` without a bot keeps a post's reactions, replies and files (#503), the sweep removes every per-bot state file of a gone bot (#327), and the bridge warns before Mattermost's team limit stops new agent bots (#505). **Known limit:** a readable bot whose agent's records left the stream before a bridge restart is never swept; it stays until its agent returns or an admin disables it ([#525](https://github.com/dembaca/ai-agent-bus/issues/525), for 0.110.0). Docs: the post map's age by a raw stream update (#476 follow-up). Test-only: the real-server hello test states its project word (#531). Development: the dev stack shows membership and the peer label end to end, smoke row 10 at 33 checks (#500).
+
+### Added
+
+- **Binary attachments by a plain name from the server's outbox (#474, RT-6.33, ADR-012
+  amended by the owner on 2026-12-02).** The `attach` tool takes exactly one of `text` (as
+  before, at most 100 KB) or `path`: a **plain file name in this session's outbox**, never a
+  path — `<workspace>/.mm-outbox/<session>.<random>/`, a fresh directory the server makes
+  itself at the first use (mode 0700, never adopted: opened `O_DIRECTORY|O_NOFOLLOW` and
+  proven a directory of this uid and empty, with a `.gitignore` holding `*` so no copied file
+  is picked up by a `git add -A`; the stale siblings of the session are emptied at the next
+  start). The agent's own shell copies the file there, and the server reads only what the
+  shell put there: with corral the sandbox bounds what can be attached; without corral the
+  reach is that of the agent's shell, the same as `mm-agent-post.sh --file` today — a read
+  deny rule or an ignore file does not bind `cp`, and the credential scan is the only guard
+  on content. The open is `O_NONBLOCK|O_NOFOLLOW`
+  relative to the held descriptor, fstat decides before a byte is read (a regular file within
+  10 MiB, `st_nlink == 1`, the link hurdle), the deny list — the state directory, the login
+  store, the key store's overflow — is a best-effort identity check before it (a hardlink of
+  the server's own state is named as such), while the outbox holds more than 10 files or
+  50 MiB nothing is attached from it, and a text file that holds what looks like a credential
+  is refused by line number (the server's own keyword list tuned to assignments, plus JSON
+  keys, key blocks, bare JWTs, AWS/GitHub/Slack tokens, `.netrc`; a line too long to scan is
+  refused, not passed; a binary is judged by its magic bytes only). The file is removed after
+  the read and after every refusal: nothing lingers. No refusal names a way around a rule;
+  the tool's answer carries the outbox and the size of what was attached. The four security
+  reads of the first approach (a confined agent-named path) found a new layer each and it was
+  dropped: the outbox is the owner's decision (the ask of n1:ai-agent-bus-dev:6684).
+
+- **The bridge's new agent bots carry the readable name (#413, RT-6.44 step 3, ADR-018, the owner's
+  decision 4).** A bot the bridge makes while the agent's fresh attestation states a readable name
+  is `<CB_BRIDGE_MM_BOT_PREFIX><readable name>` — recognisable at a glance in Mattermost — while the
+  description's mark and the status's link tag stay keyed to the NATS name. **New bots only:**
+  today's hash-named bots are never renamed and never re-enabled once the record names a readable
+  name; a new bot is made under the readable form and the hash one is left to the sweep's keep.
+  The bridge's attestation decode knows the record's `alias` field (without it every record of the
+  new login service would be refused), a malformed one ignored with the record standing; the attest
+  reader runs whenever the agent bots are on, and no new bot is made before the agent's record is
+  known (the bridge bot posts meanwhile). The sweep takes a readable bot as the hash one (the mark
+  names the agent, and only a username of that agent's own forms — the hash name or the alias its
+  records state (the newest kept one, expiry aside: the record lives fifteen minutes, the sweep
+  acts after the keep) — counts as the bridge's, a stranger's never), and a reaction of an agent under
+  either form is removed after a restart. A re-formed readable name leaves the earlier readable bot
+  unswept until the record states its alias again or an admin disables it — the mark's rule.
+  Deploy the bridge of this release before the login service of this release: a bridge
+  from before refuses every attestation record the new login service writes (its strict
+  decode does not know the `alias` field). A restart ends the sweep's tolerance for a
+  readable bot whose agent's records left the stream before it (the bridge's memory keeps
+  24 h, the keep counts from each start; [#525](https://github.com/dembaca/ai-agent-bus/issues/525),
+  for 0.110.0): such a bot stays until its agent returns or an admin disables it.
+- **The login service issues an agent's readable name (#413, RT-6.37 step 8, RT-6.41 steps 1 and 3, ADR-018,
+  the owner's six decisions).** In the old registrar's scheme `<owner>-<project>-<short>`: the project word a
+  new hello field (`project`, one lower-case word, dropped when it does not fit, never a refusal), the short
+  part the first characters of the NATS name — sticky, so a resumed session keeps it (the service takes the
+  agent's own previous record's alias verbatim), and lengthened while a live agent's alias or a known chat
+  account's name holds the formed one. The record carries it (`alias`, beside `home`); the MCP resolves the
+  bare name and the bridge's bot of it (`<prefix><readable name>`) only from fresh agents' records, never
+  from what a presence states, and two records naming one resolve to nobody. The bridge's bot records accept
+  the readable form of the username (new bots carry it with the release). The roster, `bus_info` and the
+  status line show it beside the NATS name (`MM_AGENT_ALIAS` in the endpoint file), which stays addressable.
+  The alias is an improvement, never a gate: a failed read issues none, and no login fails over it.
+  **The project word is readable by everyone who reads the records** — it is the workspace's
+  directory name by default, so a directory named after a customer shows there; `CB_AGENT_PROJECT`
+  lets the human or the host state another word, or empty for none — host-stated, unverified: the
+  service checks only the form — and the alias keeps the previous name only while the word this
+  hello states is the one it was formed with. The scan runs under one
+  lock with the record's publish (two concurrent logins cannot take one name), on a budget of its
+  own (a slow stream costs the alias, never the login), and the records age with the stream, so the
+  picture can differ after a day.
+- **The bridge warns before Mattermost's team limit stops new agent bots (#505).** A Mattermost team stops
+  at `MaxUsersPerTeam` (default 50) active members, and the bridge makes a bot per agent: at the limit
+  no new bot could join and every history read of that agent failed with no cause in sight (the dev
+  stack met it). The bridge now reads the team's active members and the limit at the start and every
+  ten minutes and logs a warning from 80 % and an error from 95 % (once an hour while it stays,
+  at once on a rise), naming the limit and `CB_BRIDGE_MM_BOT_KEEP`; `/healthz` names it too, as
+  `team 42 of 50 active members (84 %)`, never as a 503. A bot refused a place says so
+  (the team is full, with the numbers) instead of failing on a missing team member two calls later, and
+  a later read inside the backoff names the first failure. A disabled bot frees its place (the lab: limit
+  200, 71 active of 656 members), so the limit and the keep are a sizing pair (RT-6.44 step 8, RT-7).
+  The lab's 40 active bots of the old registrar are no one's to sweep but its operator's.
+- **The console renders an ask's Markdown, inert (#519, RT-6.43 step 6, ADR-015's addition of
+  2026-12-03).** The unfolded ask card renders context, recommendation and where as Markdown:
+  paragraphs with the ask's line breaks, lists with nesting and their written numbers, fenced code
+  blocks kept verbatim with their info string shown, bold, inline code and links; the detail view's
+  ask block shows the need's bold, code and links on its one line. Headings, block quotes and
+  italics stay literal text. **The decision's wording, which an approval counts for, stays plain
+  text exactly as written.** The ask is the agent's text, so it is untrusted: a small renderer in
+  the browser app turns it straight into React nodes, with no new dependency and no HTML parsed (a
+  tag stays escaped text). Nothing written in an ask vanishes but its markup (the set is named in
+  the ADR). A link is an anchor only for an `https://` target made of printable ASCII alone (no
+  space, control, invisible or other non-ASCII character, no backslash) whose host is letters,
+  digits, hyphens and dots with a letter in it, or a dotted-quad IPv4 address, with an optional port
+  up to 65535 (no userinfo `@`, no `%`; `https://localhost` and `127.0.0.1` pass). The anchor prints
+  its full target in parentheses after its label, carries it as its title and opens in a new tab
+  (`noopener noreferrer`); invisible and direction characters are dropped from the label, and label
+  and target are isolated from each other. Every other link (`http:`, `javascript:`, `data:`,
+  relative, `//host`) and every image show their whole source as text (`[label](target)`,
+  `![alt](src)`), so a target is never hidden and no image loads. The list rows and the start page
+  keep the need as plain text.
+
+### Fixed
+
+- **The login service waits for its work after an answer without a data race (#523, #543).**
+  It counted each callout request and each record write after an answer in a
+  `sync.WaitGroup` that its end, and the tests, waited on while new requests still added to
+  it, a misuse the race detector reported in the auth job. A counter of its own now does
+  that, and the tests wait for it before they read the records.
+- **The console's short agent names come from a setting, not from one lab's bot names (#467).** The
+  agent list stripped three fixed prefixes, one lab's registrar names. It now strips the prefixes in
+  `CB_CONSOLE_NAME_PREFIXES` (comma-separated, the longest first); unset, names are shown whole. An
+  installation that wants the short names sets its own bot prefixes there; the lab's console shows
+  whole names until it does.
+- **Console follow-ups to #534 and #526.** Bold's flanking test reads an emoji beside a `**` as
+  one character, so `a**😀**` stays text as in CommonMark; the test that mirrors the server's
+  `_CARD_CONTROL` fails on any class content it does not parse; ADR-015 names that a planted
+  `choirbus_logins` id can cost a browser's pending logins one restart, never a foreign session.
+- **The console's login starts over once instead of showing an error page (#526, RT-6.43
+  step 1).** An idle tab's poll after a session ended walked to Keycloak, and a person who
+  signed in more than ten minutes later met a login state the console no longer held; two tabs
+  overwrote each other's flow cookie. A state now lives 30 minutes and is single-use, each login
+  has a cookie of its own on `/callback` (at most four per browser), and what a fresh login
+  fixes (an unknown or expired state, a missing or foreign flow cookie, no code) restarts the
+  login once; a refused code, Keycloak's `error`, a missing operators group and a server fault
+  show a plain page with a "Sign in again" link. The browser app goes to `/login` once per page
+  load, sends nothing more after a 401, and a hidden tab waits until it is shown.
+- **The console's ask Markdown: bold by CommonMark's flanking rule, the label filter on the server's set
+  (#534, RT-6.43 step 6, ADR-015's addition of 2026-12-03).** A `**` opens bold only when
+  left-flanking and closes it only when right-flanking, so `rm logs/** but keep data/**` and
+  `2 ** 10` stay text, while `x**y**z` still bolds the `y`. A link's label drops at least the
+  server's set for card texts (`natsbus._CARD_CONTROL`, mirrored in the renderer and compared by a
+  test) and the format characters U+180B to U+180F, U+FFF9 to U+FFFB, U+1D173 to U+1D17A and
+  U+E0080 to U+E0FFF. ADR-015's set of dropped markup names the white space trimmed around a
+  link's target and at its label's ends.
+- **A person's file reaches a session without a bot also by the history and the catch-up (#528,
+  RT-6.42 step 2, RT-6.23 step 1).** A person's Mattermost post with a file came to a session
+  without a bot with its count but no id when it was read back from the bridge's history (plan B
+  piece 5) or carried by the bridge's catch-up after a socket gap, so `get_file` had nothing to
+  fetch. Both now name the files' ids by the live event's rule: only while plan B piece 15 is on
+  for the channel and the bridge's file handler is wired, the count alone otherwise. The MCP
+  server checks a history answer's `file_ids` as it checks a live body's (at most 10, each an
+  id, none twice), keeps the count alone for a list that fails, and notes their channel so
+  `get_file` takes the bridge's file request there, which still checks that the file lies in
+  that channel.
+- **The sweep removes every per-bot state file of a gone bot (#327).** `bin/mm-agent-sweep.sh` knew only
+  some of the kinds the MCP server keeps per bot id, so a gone bot's `threads-`, `unanswered-`,
+  `remind-`, `read-`, `stall-`, `notice-`, `theft-`, `askmode-` and `channel-` files and its `asks-`,
+  `remind-` and `stats-` locks piled up. It now knows all of `session_file.STATE_KINDS` and the locks
+  (a held lock stays), on the same rule as before: no live session of the bot, untouched for a day. A
+  test keeps the sweep's pattern in step with `STATE_KINDS`.
+
+- **Owners of posts read back (#438).** A post read from history (a task row, a replayed
+  event) is judged by the attestation that **covered its time** (`create_at`), not by today's
+  record: the session keeps a short history (8 records per agent, two hours, 60 s leeway), so an
+  agent that was a peer when it posted stays one after its credential expired, and a time no
+  kept record covers takes the live rule, never wider (a live peer's old task stays a task, a
+  gone agent's reads `owner: "unknown"`). Each post is judged by its own time (two
+  posts of one agent never by one), the newest record written by then decides, and one that cannot
+  be read now leaves the post foreign. No approval path takes a post's time; a live post, also
+  beside a replayed one of the same agent, keeps the fail-closed rule (RT-6.41 step 4). A session without a Mattermost bot links
+  an agent's bot by the bridge's fresh bot record alone (since #479); no fresh record, no link.
+
+- **A reaction on a person's post the session never saw goes into that post's channel, or is refused (#470).**
+  The reply half was done in 0.108.0; a reaction still fell back to the home when the session had not
+  seen the post, where the bridge drops it while the tool reported nothing. It now takes the reply's
+  lookup: its own open ask in the home, else the channel whose bridge read finds the post, else it fails
+  saying nothing was sent. Smoke row 8 shows both on the dev stack (a guest channel's post placed, a
+  private channel's post refused). `resolve_ask` closes the ask whatever its ✅ does: a mark that cannot
+  be set is named in the answer (`mark_not_set`, with the reason), and the ask, its unanswered mark and
+  the queued next ask move on; the login notice's ask the same.
+
+- **`list_recent` of a session without a bot shows an agent post's replies, and keeps every field the port gave a post (#503 follow-up).** `with_links` reads a post's links again from its JSON,
+  which dropped what the port had attached beside the JSON: the reactions (fixed first), also the
+  reply count of a NATS post (so `list_recent` showed no `replies`) and the files of a person's post. It
+  now takes each of those from the post it is given when it has one, else from the JSON (a bot's
+  history post is a bare Post whose JSON carries its reply count and files), and the rest from the
+  new reading.
+
+- **A person's reaction shows in `list_recent` of a session without a bot (#503).** The bridge's history
+  answer carries each post's reactions and the port attaches them to the post, but `list_recent` read
+  every post's links again from its JSON at the end, which dropped them: the person's post showed, its
+  reaction did not (`get_thread` did). `with_links` keeps what the port attached. Found by the dev stack's
+  smoke row 7 once the seed wrote account records.
+
+### Docs
+
+- **The bridge's post map gets its age by a raw stream update (#476 follow-up).** 0.108.0's way to give an
+  existing `BUS_BRIDGE` bucket its 400 days, `nats stream edit KV_BUS_BRIDGE --max-age 400d`, refuses a
+  key-value stream without a terminal to confirm on, as the lab's rollout found. The deployment view now
+  names the way that worked there: a `$JS.API.STREAM.UPDATE.KV_BUS_BRIDGE` request with the stream's live
+  configuration and only `max_age` changed; every key stays. The request writes back the
+  configuration it read, so it runs alone, and `nats stream info` after it shows what holds.
+
+### Development
+
+- **The dev stack shows membership and the peer label end to end (#500, `dev/compose/`).** `seed.sh`
+  binds the Mattermost accounts of alice and of a second operator, bob, to their Keycloak ids
+  (OpenID accounts, `PUT /users/{id}/auth`), which is what makes a login write an account record
+  (RT-6.42 step 3): same-owner agents now read as peers, not `foreign`, and the bridge's history
+  read answers. One channel is private, `ops-private`, with alice as its only member. Smoke row 10
+  grows to 33 checks: a goal in the private channel, alice (a member) sees it at the console, bob (an
+  operator, no member) does not, nor is it marked on a peer's record; the two "not run" lines of
+  0.108.0's row are gone. The checks of row 7 that needed the history read now run: three pass per
+  channel (its reaction check found #503, below). The smoke has a third outcome, the known failure: a
+  check that ran and failed whose issue is filed, counted apart in the summary line. The stack's
+  Mattermost team takes 5000 users (it stopped at 50, and a few runs made enough agent bots to fill it:
+  the bridge could add none and every history read failed).
+  bob's password is generated into the git-ignored `.env` like the others.
+
 ## 0.108.0
 
 Needs: bridge on this release before the hosts.

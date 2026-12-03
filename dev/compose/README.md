@@ -43,12 +43,21 @@ Ports, all on `127.0.0.1`: Mattermost `8065`, Keycloak `8081` (realm `bus`), NAT
 `4222` and its monitor `8222`, the login service `8090` (`DEV_AUTHD_PORT`) and its
 directory admin API `8443`, the bridge `8095`, the console `8747`.
 
-People: Mattermost's `admin` (system admin) and `alice`; Keycloak's `alice` and
+People: Mattermost's `admin` (system admin), `alice` and `bob`; Keycloak's `alice` and
 `mallory`, from the test realm (`mcp/tests/keycloak/realm.json`) with this stack's
-own passwords: `seed.sh` generates every password into `.env` (`DEV_KC_ALICE_PASSWORD`,
-`DEV_KC_MALLORY_PASSWORD` among them) and renders the realm with them into
-`secrets/realm.json`, which Keycloak imports. alice is in `approvers` (approves
-devices, administers the directory) and `/ops` (operates the console).
+own passwords, and `bob`, made by `seed.sh` in the realm: it generates every password into
+`.env` (`DEV_KC_ALICE_PASSWORD`, `DEV_KC_MALLORY_PASSWORD`, `DEV_KC_BOB_PASSWORD` among them,
+git-ignored) and renders the realm with them into `secrets/realm.json`, which Keycloak
+imports. alice is in `approvers` (approves devices, administers the directory) and `/ops`
+(operates the console); bob is in `/ops` only: a second operator. mallory has no Mattermost
+account and is no operator (row 5 needs her so).
+
+The Mattermost accounts of alice and bob are OpenID accounts bound to their Keycloak ids
+(`seed_accounts`: `PUT /users/{id}/auth`, which Team Edition accepts): a login writes an
+account record (RT-6.42 step 3) only for such an account, and with the records an agent of
+alice's is a peer of her other agents, not `foreign`, and the bridge's history read answers.
+One channel is private, `ops-private` (Mattermost's type, copied by the import): alice is its
+only member in the directory, bob is no member, and a pair of agents is homed there (row 10).
 
 ## What the stack runs
 
@@ -60,7 +69,7 @@ devices, administers the directory) and `/ops` (operates the console).
 | `nats` | `nats:2.15.3-alpine` | `nats/nats.conf` renders `services/auth/nats-server.example.conf`, plus a local operator user; JetStream in the `nats-js` volume; TLS first from the local CA |
 | `loopback` | `caddy:2.11.4-alpine` | the network namespace `authd` and `console` share: Mattermost on `localhost:8065`, Keycloak on `localhost:8081` there (`loopback.Caddyfile`), since both take plain http only on a loopback host; publishes their ports |
 | `authd` | `services/auth/Dockerfile` | the auth callout, the directory and its admin API (`8443`, TLS from the local CA) |
-| `bridge` | `services/bridge/Dockerfile` | the central bridge for `web-app`, `core-infra` and the lobby `agents` (`CB_BRIDGE_HOMES`; `seed.sh` grants it each one's subjects in `nats.conf`), its own bot `agent-bus-bridge`, the admin's token for the agents' bots |
+| `bridge` | `services/bridge/Dockerfile` | the central bridge for `web-app`, `core-infra`, the lobby `agents` and the private `ops-private` (`CB_BRIDGE_HOMES`; `seed.sh` grants it each one's subjects in `nats.conf`), its own bot `agent-bus-bridge`, the admin's token for the agents' bots |
 | `console` | `console/server/Dockerfile` | the operator console, client `agent-bus-console` |
 
 Every pulled image is pinned by tag and digest. The agents themselves are not
@@ -72,7 +81,7 @@ containers: the smoke test starts real MCP servers on the host, as a session doe
   person of the test realm, without a browser (standard library only).
 - `dir.sh <authd dir command>` runs `authd dir` from this checkout against the
   admin API, its login answered as alice: `./dir.sh ls`, `./dir.sh show agents`,
-  `./dir.sh planb <channel> 1,…,13`.
+  `./dir.sh planb <channel> 1,…,13,15` (the list `seed.sh` sets).
 - `seed.sh --stack` is the second phase alone, on a running stack.
 
 ## The smoke test
@@ -88,17 +97,18 @@ settings or state), its device login answered as alice, every channel in
 | 1 | the device login: the link on stderr, no device code there, on the bus, the home, no warning, no bot, the login service's `issued` | pass |
 | 2 | `handshake_first` in the server's TLS block; an agent's post in the home and the bridge's copy of it in Mattermost | pass |
 | 3 | two agents: a post from one reaches the other, marked `from_agent`; `coordinator who` answers | pass (see below) |
-| 4 | alice from Mattermost: a mention (also before the agent's first wait), a reply in its thread, a post with a file reach the agent, the file named | pass |
+| 4 | alice from Mattermost: a mention (also before the agent's first wait), a reply in its thread, a post with a file reach the agent, the file named; a session started afterwards reads the file's id back from the history and `get_file` serves it (#528) | pass (the history part first on `82aeb63c`) |
 | 5 | alice presses "No", mallory (no Mattermost account) approves: neither agent gets on the bus | pass |
 | 6 | a session with a bot (the registrar) | cannot run locally (below) |
 | 7 | a session without a bot reads the guest channel and the lobby as its home: another agent's posts there (lab row 6, 2a); a person's post, reaction and thread need the history read | agent b's posts pass in the home, the guest channel and the lobby; alice's: not run (below) |
-| 8 | a reply to a root the session does not hold is refused naming `channel_id`, or stays in that thread; a reply to a seen post in the guest channel and the lobby goes there (lab row 6, 2b, #470) | pass |
+| 8 | a reply to a root the session does not hold is refused naming `channel_id`, or stays in that thread; a reply to a seen post in the guest channel and the lobby goes there (lab row 6, 2b, #470); a reaction (`resolve_ask`'s ✅) on a post the session never saw lands on it in the guest channel, and one in the private channel the session is in none of is refused, nothing sent | pass |
 | 9 | the post ids in an agent's post become readable permalinks in its Mattermost copy: alice's post and the agent's own NATS id; a code span and a 26-character id that is no post stay as written; in another channel the link says where and when and quotes nothing of the post (#476) | pass |
-| 10 | the goal record end to end (#326, RT-6.46): the crown's `goal write` with two steps is stored and a non-crown session is refused naming the crown; a second agent reads it through `goal read`, its `written_by_foreign` mark agrees with the writer's ordinary events (on this stack same-owner peers read foreign: no account record binds the owner); alice logs in at the console (Keycloak's form) and `/v1/goals` shows the goal with its steps, the writer and her estimate, no foreign mark; mallory (no operator) gets none; the login service's log has no "goal records are off" line, the console's no refused subject | pass; a non-member operator on a private channel not run (below) |
+| 10 | the goal record end to end (#326, RT-6.46), in `web-app` (public) and `ops-private` (private): the crown's `goal write` with two steps is stored and a non-crown session is refused naming the crown; a second agent reads it through `goal read`, and neither its ordinary post nor the goal record is marked foreign (the owner is bound by the account records); alice (a member) logs in at the console (Keycloak's form) and `/v1/goals` shows both goals with their steps, the writer and her estimate; bob (an operator, no member of `ops-private`) sees web-app's goal, as a public channel's and marked as written by an agent of another owner, and not the private one; mallory (no operator) gets none; the login service's log has no "goal records are off" line, the console's no refused subject | pass (33 checks) |
 
-Run on 2026-12-02, against `release/0.108.0` with #476 and the plan B switches 1 to 13 and 15
-on in the four channels: 64 checks passed in the full run, none failed, 5 not run (row 6, the
-negative checks of open item 1, and the history-read checks of row 7 in three channels). Row 4's
+Run on 2026-12-02, against `release/0.109.0` (the 0.108.0 release) with the plan B switches 1
+to 13 and 15 on in the five channels: 104 checks passed in the full run, none failed, 2 not
+run (row 6 and the negative checks of open item 1) and no known failure (row 7's reaction
+check was one, #503, fixed). Row 4's
 mention before the first wait used to fail when the rows started within a minute of the bridge's
 start: the bridge waits up to 35 s for the consumers of its earlier start to go before it carries
 a person's post onto NATS. `smoke.py` now waits for that (45 s after the bridge container started)
@@ -106,23 +116,17 @@ before the first row.
 
 ### Rows that cannot pass locally
 
-- **Row 10, a non-member operator and a private channel.** Every channel of the stack is public
-  (the directory's flag, no member), and the realm has one operator (alice), so the check that a
-  non-member reads no private channel's goal cannot run here; the unit tests of the login service
-  (`callout`, `directory`) cover it. mallory is a person of the realm but no operator: the console
-  refuses her login.
-
 - **Row 6, a session with a Mattermost bot.** The stack has no registrar: the
   repository publishes no image of it, and plan B's sessions run without a bot.
-- **People as trusted humans and the history read.** alice's Mattermost account is a
-  password account, and the seed writes no account records, so no record binds an
-  agent's owner (RT-6.42 step 3): her posts arrive with `from_trusted_human: false`,
-  and the bridge's history read (plan B piece 5) is refused ("no account record binds
-  the agent's owner"). `list_recent`, `get_thread` and a reaction on her post in a
-  read then show nothing (row 7 reports them as not run), and row 8 takes its refusal
-  path. Team Edition has
-  no OpenID login; it would need an `auth_service` of `openid` with her Keycloak
-  `sub`.
+- **Known failures.** A check that ran and failed whose issue is filed is counted apart in
+  the summary line (`known(row, what, "#<number>")` in `smoke.py`), with its issue; it does
+  not turn the run red, and a failure without an issue stays a failure. None stands today:
+  row 7's reaction check was one (#503: `list_recent` lost the reactions of a history post),
+  fixed in 0.109.0.
+- **The team's user cap.** Every agent session of a run gets a bot of its own in the team, and
+  Mattermost's default stops at 50 users per team: after a few runs the bridge could add no
+  bot and every history read failed (the stack's `MM_TEAMSETTINGS_MAXUSERSPERTEAM` is 5000
+  now).
 
 ### Found on the first run
 

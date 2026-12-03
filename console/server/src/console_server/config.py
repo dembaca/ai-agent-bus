@@ -91,6 +91,9 @@ class Settings:
     # login's own stats consumer delivers; each line lies on <stats>.<agent>
     stats_subject: str = "stats"
     stats_stream: str = "STATS"
+    # the bot username prefixes the agent list strips for its short names (#467);
+    # none by default: names are shown whole
+    name_prefixes: tuple[str, ...] = ()
 
     # the built browser app (console/web/dist)
     web_dir: str = ""
@@ -166,6 +169,7 @@ def find() -> Settings:
         presence_stream=given("CB_CONSOLE_PRESENCE_STREAM") or "PRESENCE",
         stats_subject=given("CB_CONSOLE_STATS_SUBJECT") or "stats",
         stats_stream=given("CB_CONSOLE_STATS_STREAM") or "STATS",
+        name_prefixes=_listed(given("CB_CONSOLE_NAME_PREFIXES")),
         web_dir=given("CB_CONSOLE_WEB_DIR"),
         metrics_nkey_file=given("CB_CONSOLE_METRICS_NKEY_SEED_FILE"),
         metrics_token_file=given("CB_CONSOLE_METRICS_TOKEN_FILE"),
@@ -186,6 +190,11 @@ def find() -> Settings:
                           " secret and the account's user")
     _check(settings)
     return _https(settings)
+
+
+def _listed(value: str) -> tuple[str, ...]:
+    """A comma-separated setting's entries, stripped, the blank ones dropped."""
+    return tuple(p.strip() for p in value.split(",") if p.strip())
 
 
 def _required(given: Callable[[str], str], name: str) -> str:
