@@ -15,6 +15,7 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from . import a2a, identity, lease, ownpost, unanswered
+from .buserror import BusRuntimeError
 from .config import env
 from .port import ChatPort
 from .registration import RegistrationPort
@@ -128,8 +129,12 @@ def client_from_env() -> BusClient:
     from . import hostsettings
     from .client import MattermostAdapter
 
-    if why := hostsettings.gate():  # the one gate where the bus client is made (RT-6.48 step 11)
-        raise RuntimeError(why)
+    if hostsettings.gate():  # the one gate where the bus client is made (RT-6.48 step 11)
+        # A fixed text a tool's error shows whole (#408): the reason itself names the
+        # console and the computed fingerprint, so it stays in bus_info, the start line and
+        # the log, never in a tool's error
+        raise BusRuntimeError("the console's served settings are not confirmed, so this agent"
+                              " stays off the bus; bus_info's settings say why (RT-6.48)")
     adapter = MattermostAdapter.from_env()
     return Remembered(_with_nats(adapter))
 

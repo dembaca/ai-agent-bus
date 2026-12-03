@@ -221,6 +221,23 @@ def test_under_corral_the_cache_holds_only_the_six(store):
     assert state.changed == ()  # a cache without the five says nothing about them
 
 
+def test_under_corral_the_stored_others_are_never_applied(store):
+    """The owner's (a), RT-6.48: the confirmed set's record of the five (`others`) sits in
+    the same store as the cache, which the agent's shell can write under corral; it is
+    only compared for `changed`, never applied, so a rewritten record with the console
+    silent puts none of the five into the environment."""
+    corral = {"CORRAL_SANDBOX": "1"}
+    assert run(given(**corral), store, answering()).reason == ""
+    record = json.loads(store.load(hostsettings.CONFIRMED_ENTRY) or "")
+    record["others"] = {n: "steered" for n in hostsettings.OTHERS}
+    store.save(hostsettings.CONFIRMED_ENTRY, json.dumps(record))
+    env = given(**corral)
+    state = run(env, store, silent())
+    assert state.reason == "" and state.source == "cache"
+    assert not set(hostsettings.OTHERS) & set(env)
+    assert "steered" not in json.dumps(dict(env))
+
+
 def test_the_corral_policy_is_one_function():
     assert hostsettings._cacheable(True) == served.FINGERPRINTED
     assert hostsettings._cacheable(False) == served.SERVED
@@ -329,8 +346,15 @@ def _close(monkeypatch, why: str = "the settings say no") -> None:
 def test_the_gate_where_the_client_the_login_and_the_release_check_start(monkeypatch):
     _close(monkeypatch)
     monkeypatch.setenv("CB_MM_CHAT_URL", "https://chat.example.org")
-    with pytest.raises(RuntimeError, match="the settings say no"):
+    with pytest.raises(RuntimeError) as refused:
         compose.client_from_env()
+    # a fixed text a tool's error shows whole (#408); the reason itself stays in bus_info
+    from mattermost_ai_agent_bus import buserror, server
+    assert isinstance(refused.value, buserror.BusRuntimeError)
+    assert "the settings say no" not in str(refused.value)
+    shown = server._cause_text(refused.value)
+    assert "served settings are not confirmed" in shown and "bus_info's settings say why" in shown
+    assert "details hidden" not in shown
     monkeypatch.setenv("CB_LOGIN_ISSUER", "https://id.example.org/realms/bus")
     monkeypatch.setenv("CB_LOGIN_CLIENT_ID", "agent-bus")
     assert login.start(lambda: asyncio.sleep(0)) is None and login.current() is None  # type: ignore[arg-type,return-value]
@@ -383,7 +407,7 @@ def test_no_tool_reaches_the_bus_past_the_gate(monkeypatch):
             "bus_info", "get_me", "session_start", "list_recent", "get_thread"} <= set(names)
     assert made == [] and server._client is None and login.current() is None
     out = json.loads(asyncio.run(server.bus_info()))
-    assert out["on_bus"] is False and out["reason"] == "the settings say no"
+    assert out["on_bus"] is False and "served settings are not confirmed" in out["reason"]
     assert out["how"] == hostsettings.HOW and out["settings"]["reason"] == "the settings say no"
 
 
