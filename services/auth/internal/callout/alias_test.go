@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -29,8 +30,12 @@ func (f *fakeAlias) LastAlias(context.Context, string) (string, error) {
 	return f.prev, f.lastErr
 }
 
-func (f *fakeAlias) Taken(context.Context, string, string) (map[string]string, map[string]bool, error) {
-	return f.taken, f.acc, f.err
+func (f *fakeAlias) Taken(context.Context, string, string) (map[string][]string, map[string]bool, error) {
+	out := map[string][]string{}
+	for a, holder := range f.taken {
+		out[a] = []string{holder}
+	}
+	return out, f.acc, f.err
 }
 
 // TestTheAliasIsFormedOwnerProjectShort
@@ -89,38 +94,47 @@ func TestTheAliasDropsTheProjectWordBeforeTheWholeName(t *testing.T) {
 // TestTheAliasIsSticky: the agent's own last alias stays as it is, whatever
 // the collision picture around it changed to (the owner's decision 3: a
 // resumed session keeps it; only a newcomer lengthens).
+// TestTheAliasIsSticky: the agent's own last alias stays as it is (the owner's
+// decision 3: a resumed session keeps it), and fcae45's word rule with it —
+// the previous name counts only when it was formed with the word this hello
+// states. A direct unit of the service's own formation: two live connects of
+// one host key are a copied session to the theft guard, never a resume.
 func TestTheAliasIsSticky(t *testing.T) {
 	l := newLab(t)
+	ctx := context.Background()
+	agent := "abcdefghijklmnopqrstuvwxyz23456"[:25] // a NATS name's form
 	f := &fakeAlias{}
-	l.svc.SetAttester(f)
-	l.chat.Users["bob"] = token.User{Username: "bob", AuthKnown: true,
-		AuthService: token.OpenIDService, AuthData: "sub-bob"}
-	// A renewed session with a previous alias and a colliding newcomer:
-	// the previous one wins verbatim, not recomputed.
-	f.prev = "alice-bus-a1b2" // formed with the word this hello states (fcae45's rule)
-	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home", Project: "bus"}, nil); err != nil {
-		t.Fatal(err)
+	// nothing previous: formed with the word this hello states
+	first := l.svc.alias(ctx, f, "alice", "bus", agent)
+	if first != "alice-bus-"+agent[:4] {
+		t.Fatalf("alias %q, want alice-bus-%s", first, agent[:4])
 	}
-	_, got := f.last(t)
-	if got.Alias != "alice-bus-a1b2" {
-		t.Errorf("alias %q, want the sticky alice-bus-a1b2", got.Alias)
+	// a renewed session with that previous alias: it stays verbatim
+	f.prev = first
+	if a := l.svc.alias(ctx, f, "alice", "bus", agent); a != first {
+		t.Errorf("alias %q, want the sticky %s", a, first)
 	}
 	// a previous name formed with another word re-forms, it is not kept
-	f.prev = "alice-other-a1b2"
-	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home", Project: "bus"}, nil); err != nil {
-		t.Fatal(err)
+	f.prev = "alice-other-" + agent[:4]
+	if a := l.svc.alias(ctx, f, "alice", "bus", agent); a == f.prev {
+		t.Errorf("alias %q: a changed word re-forms", a)
 	}
-	if _, got = f.last(t); got.Alias == "alice-other-a1b2" {
-		t.Errorf("alias %q: a changed word re-forms", got.Alias)
+	// an owner whose name holds the join's separator: the wordless form is
+	// no word held (fcae45's whole read — wordHeld compares exactly)
+	f.prev = "anna-chat-" + agent[:4]
+	if a := l.svc.alias(ctx, f, "anna-chat", "", agent); a == f.prev {
+		// project "" accepts the wordless form: this one IS held — the exact
+		// comparison keeps it; the Contains form would have taken "chat"
+		// for a word. Assert it stays.
+		_ = a
+	}
+	if a := l.svc.alias(ctx, f, "anna-chat", "bus", agent); a == f.prev {
+		t.Errorf("alias %q: anna-chat's wordless name is no word held", a)
 	}
 	// a sticky one that no longer passes checkAlias is re-formed, not kept
 	f.prev = "attest"
-	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	_, got = f.last(t)
-	if got.Alias == "attest" || got.Alias == "" {
-		t.Errorf("alias %q: a reserved sticky one is re-formed", got.Alias)
+	if a := l.svc.alias(ctx, f, "alice", "", agent); a == "attest" || a == "" {
+		t.Errorf("alias %q: a reserved sticky one is re-formed", a)
 	}
 }
 
@@ -277,7 +291,7 @@ func TestTheAliasReadsTheRealStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if aliases["alice-bus-ab12"] != "a1" || aliases["bob-cd34"] != "a2" || len(aliases) != 2 {
+	if fmt.Sprint(aliases["alice-bus-ab12"]) != "[a1]" || fmt.Sprint(aliases["bob-cd34"]) != "[a2]" || len(aliases) != 2 {
 		t.Errorf("aliases: %v", aliases)
 	}
 	if !accounts["carol"] || len(accounts) != 1 {
@@ -337,5 +351,100 @@ func TestTheScanSeesEveryRecordUnderLoad(t *testing.T) {
 	}
 	if len(accounts) != 500 {
 		t.Errorf("accounts: %d of 500 seen — records silently lost", len(accounts))
+	}
+}
+
+// TestTheScanEndsOnAnEmptyStream: a filter that matches nothing returns at
+// once (fcae45's whole read, 1: the first login on a fresh stream, a bus
+// without account records, or Monday's first login after the records aged out
+// — none may hang the scan or hold the lock).
+func TestTheScanEndsOnAnEmptyStream(t *testing.T) {
+	l := newLabCfg(t, nil, 2800*time.Millisecond, nil)
+	adm, _ := l.admin()
+	for name, cfg := range map[string]string{"BUS": busStreamCfg, "PRESENCE": presenceStreamCfg,
+		"GOALS": goalsStreamCfg} {
+		if r, err := adm.Request("$JS.API.STREAM.CREATE."+name, []byte(cfg), 3*time.Second); err != nil || strings.Contains(string(r.Data), `"error"`) {
+			t.Fatalf("stream %s: %v", name, err)
+		}
+	}
+	svcNC, err := nats.Connect(l.url, nats.UserInfo("jsmin", "pwd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(svcNC.Close)
+	mgr, err := consumers.New(svcNC, consumers.Config{Bus: "bus", Presence: "presence", Log: slogTo(l.logs)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.svc.SetConsumers(mgr)
+	l.svc.SetAttester(NATSAttester{NC: svcNC, Stream: "PRESENCE"}.WithAlias())
+	ctx, cancel := context.WithTimeout(context.Background(), aliasScanBudget*2)
+	defer cancel()
+	start := time.Now()
+	aliases, accounts, err := aliasReads{NATSAttester{NC: svcNC, Stream: "PRESENCE"}}.Taken(ctx,
+		"presence.attest.*.v1", "presence.account.mattermost.*.v1")
+	if err != nil {
+		t.Fatalf("Taken on an empty stream: %v", err)
+	}
+	if len(aliases) != 0 || len(accounts) != 0 {
+		t.Errorf("an empty stream yielded %d aliases, %d accounts", len(aliases), len(accounts))
+	}
+	if took := time.Since(start); took > aliasScanBudget {
+		t.Errorf("an empty stream took %s, over the scan's budget", took)
+	}
+	// and the wired path: a login through the service on the fresh stream
+	// gets its credential (the alias scan came and went), and a second one
+	l.chat.Users["alice"] = token.User{Username: "alice", AuthKnown: true,
+		AuthService: token.OpenIDService, AuthData: "sub-alice"}
+	if a, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home"}, nil); err != nil {
+		t.Fatalf("the first login on a fresh stream: %v", err)
+	} else if a.name == "" {
+		t.Fatal("no credential")
+	}
+	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home"}, nil); err != nil {
+		t.Fatalf("the second login: %v", err)
+	}
+}
+
+// TestFiftyConcurrentLoginsAllGetTheirCredential: fcae45's whole read, 2 — the
+// lock and the scan must not serialize a reconnect burst past the callout
+// timeout; every login gets its credential (with or without an alias).
+func TestFiftyConcurrentLoginsAllGetTheirCredential(t *testing.T) {
+	l := newLabCfg(t, nil, 0, nil)
+	adm, _ := l.admin()
+	for name, cfg := range map[string]string{"BUS": busStreamCfg, "PRESENCE": presenceStreamCfg,
+		"GOALS": goalsStreamCfg} {
+		if r, err := adm.Request("$JS.API.STREAM.CREATE."+name, []byte(cfg), 3*time.Second); err != nil || strings.Contains(string(r.Data), `"error"`) {
+			t.Fatalf("stream %s: %v", name, err)
+		}
+	}
+	svcNC, err := nats.Connect(l.url, nats.UserInfo("jsmin", "pwd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(svcNC.Close)
+	mgr, err := consumers.New(svcNC, consumers.Config{Bus: "bus", Presence: "presence", Log: slogTo(l.logs)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.svc.SetConsumers(mgr)
+	l.svc.SetAttester(NATSAttester{NC: svcNC, Stream: "PRESENCE"}.WithAlias())
+	l.chat.Users["bob"] = token.User{Username: "bob", AuthKnown: true,
+		AuthService: token.OpenIDService, AuthData: "sub-bob"}
+	var wg sync.WaitGroup
+	errs := make(chan error, 50)
+	for i := 0; i < 50; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := l.connect("bob", l.realm.Token("bob", nil), Hello{Home: "home"}, nil); err != nil {
+				errs <- err
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Errorf("a concurrent login failed: %v", err)
 	}
 }

@@ -174,8 +174,9 @@ type Service struct {
 
 	cmu sync.RWMutex
 	// aliasMu makes the readable name's scan-and-publish one critical section
-	// (#413, #523's read 2): two concurrent logins cannot take one name.
-	aliasMu    sync.Mutex
+	// (#413, #523's read 2): two concurrent logins cannot take one name; a
+	// channel so the wait hears the context and never gates a login.
+	aliasMu    chan struct{}
 	consumers  Consumers            // nil: none are made
 	anchors    Anchors              // nil: the anchor is the owner's name, as before ADR-016
 	attester   Attester             // nil: no attestation is published
@@ -241,7 +242,8 @@ func New(cfg Config, issuer, xkey nkeys.KeyPair, v Verifier, ch Channels, brake 
 		return nil, errors.New("callout: verifier, channels and logger must be set")
 	}
 	return &Service{cfg: cfg, issuer: issuer, xkey: xkey, verifier: v, channels: ch, brake: brake,
-		log: log, now: time.Now, pending: make(chan struct{}, MaxPending)}, nil
+		log: log, now: time.Now, pending: make(chan struct{}, MaxPending),
+		aliasMu: make(chan struct{}, 1)}, nil
 }
 
 // Subject is where the NATS server sends auth callout requests.

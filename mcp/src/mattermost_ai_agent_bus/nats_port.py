@@ -1466,6 +1466,24 @@ class NatsPort:
                 return None
         return rec if bus.accounts_of(anchor) == [rec.owner_account] else None
 
+    def own_alias(self) -> str:
+        """This session's readable name as its own fresh record states it (#523's
+        whole read, 3: read at use, never latched — a re-formed name stops waking
+        the moment the record changes), '' when no record states one or another
+        fresh record states the same (two holders wake neither)."""
+        bus = self._live()
+        name = self.own_name()
+        if bus is None or not name:
+            return ""
+        rec = bus.attestation_of(name)
+        alias = str(rec.alias) if rec is not None and rec.alias else ""
+        if not alias:
+            return ""
+        for other, att in ((n, bus.attestation_of(n)) for n in bus.presence_snapshot()):
+            if other != name and att is not None and att.alias == alias:
+                return ""
+        return alias
+
     def alias_of(self, name: str) -> str:
         """The agent's readable name as its fresh attest record states it (#413),
         '' without one — never a name a presence states of itself. The record is

@@ -1374,7 +1374,7 @@ class BotRecord:
     exp: float
 
 
-def decode_bot_record(data: bytes, agent: str, alias: str = "") -> BotRecord:
+def decode_bot_record(data: bytes, agent: str) -> BotRecord:
     """Strict: exactly the keys of a v1 record of `agent`; `bot` and `owner_account` a
     Mattermost id, `username` a username the bridge could form (its shape only —
     which agent it names is decided at use, against the prefix and the agent's name or
@@ -2855,12 +2855,6 @@ class NatsBus:
 
         session_file.use_alias(att.alias)
 
-    def _recorded_alias(self, agent: str) -> str:
-        """The agent's readable name as its kept newest record states it (#413), '' without
-        one — the bot record's username may end with it instead of the name."""
-        att = self.attestation_of(agent)
-        return str(att.alias) if att is not None and att.alias else ""
-
     def attestation_of(self, agent: str) -> Attestation | None:
         """The login service's newest attestation of the agent, None when there is none or it
         has expired by the server's clock (never this host's)."""
@@ -3569,7 +3563,7 @@ class NatsBus:
             elif len(t) == 4 and t[0] == p and t[1] == "bot" and t[3] == "v1" and self.agent_ok(t[2]):
                 # RT-6.44 step 3: the newest valid record counts; one that does not decode is
                 # dropped (a warning below) and erases nothing, as an attestation.
-                brec = decode_bot_record(msg.data, t[2], self._recorded_alias(t[2]))
+                brec = decode_bot_record(msg.data, t[2])
                 seq0, at0, _oldb = self._bot_records.get(t[2], (0, 0.0, brec))
                 if (ack.time, ack.stream_seq) > (at0, seq0):
                     brec = dataclasses.replace(brec, exp=min(brec.exp, ack.time + BOT_RECORD_MAX_SEC))

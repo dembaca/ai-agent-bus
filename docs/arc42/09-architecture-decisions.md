@@ -7687,6 +7687,9 @@ as before. Nothing of the trust rules changes with it.
 - **The records age with the stream** (#523's read, 10): the scan reads
   what PRESENCE still holds (24 h), so an agent that returns after a
   day can meet a different alias picture than it left.
+- **The lock is per process** (#523's whole read): two replicas of `authd`
+  can still issue one name, as the theft guard holds the same limit — the
+  service is one instance, and a second replica is not supported.
 - **The scan is bounded and never a gate:** the alias's reads run on a
   budget of their own (a slow stream costs the alias, never the login),
   under one lock with the record's publish (two concurrent logins cannot

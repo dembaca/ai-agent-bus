@@ -60,9 +60,9 @@ type AliasReads interface {
 	// subject states it, "" for none.
 	LastAlias(ctx context.Context, subject string) (string, error)
 	// Taken returns the names the live records hold: every fresh agent's
-	// alias by agent (attestFilter), and every known chat account's name
-	// (accountFilter).
-	Taken(ctx context.Context, attestFilter, accountFilter string) (map[string]string, map[string]bool, error)
+	// alias with every holder of it (attestFilter), and every known chat
+	// account's name (accountFilter).
+	Taken(ctx context.Context, attestFilter, accountFilter string) (map[string][]string, map[string]bool, error)
 }
 
 // projectRE is the hello's project word (#413): one lower-case word, at most
@@ -126,12 +126,15 @@ func joinAlias(owner, project, short string) string {
 // states the same word, so the owner's decision 3 holds); and a name that
 // had dropped its word for length counts as none, so the owner-short forms
 // are the wordless ones.
-func (s *Service) wordHeld(prev, project, owner, agent string) bool {
-	if project != "" {
-		return strings.Contains(prev, "-"+project+"-")
-	}
+func (s *Service) wordHeld(prev, project, owner, hash string) bool {
 	for _, n := range shortLens {
-		if prev == joinAlias(owner, "", agent[:n]) {
+		if project != "" {
+			if prev == joinAlias(owner, project, hash[:n]) { // exact, not Contains:
+				return true // an owner anna-chat's wordless name is no word
+			}
+			continue
+		}
+		if prev == joinAlias(owner, "", hash[:n]) {
 			return true
 		}
 	}
@@ -165,16 +168,25 @@ func (s *Service) alias(ctx context.Context, r AliasReads, owner, project, agent
 		return ""
 	}
 	taken := func(a string) bool {
-		if other, ok := aliases[a]; ok && other != agent {
-			return true
+		for _, holder := range aliases[a] { // every holder, never one of them (#523)
+			if holder != agent {
+				return true
+			}
 		}
 		return accounts[a]
 	}
-	if prev != "" && s.cfg.checkAlias(prev) == nil && !taken(prev) && s.wordHeld(prev, project, owner, agent) {
+	// the short part comes from the name's 25-character hash, never from a
+	// configured prefix (#523's whole read): a prefix would be every agent's
+	// short part.
+	hash := strings.TrimPrefix(agent, s.cfg.NamePrefix)
+	if len(hash) > NameHashLen {
+		hash = hash[len(hash)-NameHashLen:]
+	}
+	if prev != "" && s.cfg.checkAlias(prev) == nil && !taken(prev) && s.wordHeld(prev, project, owner, hash) {
 		return prev
 	}
 	for _, n := range shortLens {
-		short := agent[:n]
+		short := hash[:n]
 		for _, a := range []string{joinAlias(owner, project, short), joinAlias(owner, "", short)} {
 			if a == "" || len(a) > AliasMax || s.cfg.checkAlias(a) != nil || taken(a) {
 				continue
@@ -257,15 +269,15 @@ func (n aliasReads) LastAlias(ctx context.Context, subject string) (string, erro
 // second door), so the read is a consumer that deletes itself once its
 // deliver subscription goes. A record that does not decode is skipped: one
 // bad record costs its alias, never the newcomer's.
-func (n aliasReads) Taken(ctx context.Context, attestFilter, accountFilter string) (map[string]string, map[string]bool, error) {
-	aliases := map[string]string{}
+func (n aliasReads) Taken(ctx context.Context, attestFilter, accountFilter string) (map[string][]string, map[string]bool, error) {
+	aliases := map[string][]string{}
 	if err := n.lastPerSubject(ctx, attestFilter, func(m *nats.Msg) {
 		var rec struct {
 			Agent string `json:"agent"`
 			Alias string `json:"alias"`
 		}
 		if json.Unmarshal(m.Data, &rec) == nil && rec.Alias != "" && rec.Agent != "" {
-			aliases[rec.Alias] = rec.Agent
+			aliases[rec.Alias] = append(aliases[rec.Alias], rec.Agent)
 		}
 	}); err != nil {
 		return nil, nil, err
@@ -302,13 +314,12 @@ func (s *Service) readableName(ctx context.Context, at Attester, owner, project,
 // lastPerSubject hands the last message of every subject that matches filter
 // to `each`, through an ephemeral push consumer (deliver-last-per-subject, no
 // ack, a second of inactivity) whose deliver subscription this call holds: it
-// deletes itself when the subscription goes. The read is synchronous
-// (#523's read, 1): a channel subscription with a bounded buffer silently
-// drops when the consumer pushes its whole backlog at once, so this takes
-// every message in turn with pending limits high enough for the stream's
-// whole record set, ends when the queue runs dry — the backlog arrives as one
-// burst — and a slow consumer (the pending limit hit) is an error, never a
-// silent loss.
+// deletes itself when the subscription goes. The read is synchronous and
+// ends by count (#523's reads, 1 and 2): the consumer's answer names how many
+// records it will deliver (NumPending) — 0 returns at once (a fresh stream
+// hangs nobody), the count reached ends the read (no fixed quiet window, so
+// a gap inside a burst ends nothing early either), and the context's end is
+// a failed read, never a wait: a slow stream costs the alias, not the login.
 func (n aliasReads) lastPerSubject(ctx context.Context, filter string, each func(*nats.Msg)) error {
 	js, err := n.NC.JetStream(nats.Context(ctx))
 	if err != nil {
@@ -325,7 +336,7 @@ func (n aliasReads) lastPerSubject(ctx context.Context, filter string, each func
 	if err := sub.SetPendingLimits(65536, 128*1024*1024); err != nil {
 		return err
 	}
-	_, err = js.AddConsumer(n.Stream, &nats.ConsumerConfig{
+	ci, err := js.AddConsumer(n.Stream, &nats.ConsumerConfig{
 		DeliverSubject: deliver, FilterSubject: filter,
 		DeliverPolicy: nats.DeliverLastPerSubjectPolicy, AckPolicy: nats.AckNonePolicy,
 		InactiveThreshold: time.Second,
@@ -333,35 +344,44 @@ func (n aliasReads) lastPerSubject(ctx context.Context, filter string, each func
 	if err != nil {
 		return err
 	}
-	seen := 0
-	for {
+	want := int(ci.NumPending)
+	for seen := 0; seen < want; {
+		if err := ctx.Err(); err != nil {
+			return err // the budget's end: a failed read, never a wait
+		}
 		msg, err := sub.NextMsg(50 * time.Millisecond)
 		if err != nil {
 			if err == nats.ErrTimeout {
-				if seen == 0 {
-					continue // the backlog may take a moment to start
-				}
-				return nil
+				continue // the count governs the end, not a quiet window
 			}
 			if err == nats.ErrSlowConsumer {
-				return fmt.Errorf("alias scan: slow consumer at %d records", seen)
+				return fmt.Errorf("alias scan: slow consumer at %d of %d records", seen, want)
 			}
 			return err
 		}
 		each(msg)
 		seen++
 	}
+	return nil
 }
 
 // issueAliasAndAttest is #413's scan-and-publish under one lock (#523's read,
 // 2): two concurrent logins cannot both take a free name, for the record that
 // carries it is written inside the same critical section that scanned for it.
+// The lock hears the context (#523's whole read): a login that would wait
+// past its deadline skips the alias and still writes its record — the alias
+// is never a gate, and a reconnect burst cannot make the tail fail.
 func (s *Service) issueAliasAndAttest(ctx context.Context, at Attester, tr Trust,
 	agent, home, owner string, hello Hello, anchor string, now time.Time, exp int64,
 ) (Attestation, error) {
-	s.aliasMu.Lock()
-	defer s.aliasMu.Unlock()
-	readable := s.readableName(ctx, at, owner, hello.Project, agent)
+	readable := ""
+	select {
+	case s.aliasMu <- struct{}{}: // one scan-and-publish at a time
+		defer func() { <-s.aliasMu }()
+		readable = s.readableName(ctx, at, owner, hello.Project, agent)
+	case <-ctx.Done():
+		// the lock would have waited past the deadline: no alias, the record still written
+	}
 	return s.attest(ctx, at, tr, agent, home, readable,
 		directory.Trusted{Anchor: anchor, Name: owner},
 		hello.Trusted, hello.TrustedCut, now.Unix(), exp)

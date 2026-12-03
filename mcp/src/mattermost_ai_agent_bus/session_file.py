@@ -321,8 +321,14 @@ def use_alias(alias: str) -> None:
     """The session's own record states the readable name `alias` (#413): shown beside the
     NATS name, never a key of anything. A form check first: a malformed record fields
     nothing."""
-    if _alias or not isinstance(alias, str) or not _ALIAS_RE.fullmatch(alias) or "-" not in alias:
+    if not isinstance(alias, str) or not _ALIAS_RE.fullmatch(alias) or "-" not in alias:
         return  # #523's read, 6: no bare reserved or NATS-name form
+    if _alias and _alias[0] == alias:
+        return
+    if _alias:
+        _alias[0] = alias  # a re-formed name follows (#523's whole read, 3)
+    else:
+        _alias.append(alias)
     _alias.append(alias)
     if _alias_listener is not None:
         try:
