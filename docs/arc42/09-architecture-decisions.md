@@ -1458,13 +1458,15 @@ no server start in between):
   `gained nats` every six minutes or so with no loss between (04:10Z, 04:16Z, 04:22Z …).
 
 `gained nats` is written only when the crown's mirror had already run out
-(`lease.py`, `arm`), and `lapsed` only when the heartbeat sees the mirror end without a rule
-of its own taking it (`crownlog.lapsed`). So the beat that should renew the mirror every
-`CB_CROWN_BEAT_SEC` did not, while the session was idle and confirmed. The beat renews it
-only when the holder counts as reachable and the NATS view says it holds the crown
-(`lease._set_status`); in a home over NATS the holder also yields when its own roster row is
-not reachable (`presence == "online"`) or `_judged` says it is not (`_nats_holder_checks`).
-Which of these failed is not yet known; the cause is the first open question below.
+(`lease.py`, `arm`), and `lapsed` when the heartbeat no longer sees the crown held
+(`crownlog.lapsed`). The beat renews the mirror only when the holder counts as reachable and
+the NATS view says it holds the crown (`lease._set_status`), and `crown_held` is false while
+that view is unknown, mirror or not. So either the beat did not renew a listening holder,
+or the view went unknown for a while and the mirror flapped without the crown moving (the
+lines of 2026-12-02 fit that), while `lost nats` on 2026-12-03 is a real change of holder.
+In a home over NATS the holder also yields when its own roster row is not reachable
+(`presence == "online"`) or `_judged` says it is not (`_nats_holder_checks`). Which of these
+happened is not yet known; the cause is the first open question below.
 
 **Decision (amendment 2, proposed):**
 
@@ -1478,12 +1480,16 @@ Which of these failed is not yet known; the cause is the first open question bel
    post that needs it keeps losing the crown as today, by the missing receipt (RT-6.6
    step 10, the self-yield of RT-6.38 step 5) and by `silent` (step 1 of the amendment of
    2026-11-04); a channel session whose model hangs, or whose terminal is gone while its
-   server lives, is confirmed and connected too, and must not keep the crown by that.
+   server lives, is confirmed and connected too, and must not keep the crown by that. The
+   confirmation counts only while the channel's push works: a push that fails ends it at
+   once (today a failed push leaves it standing and marks no sign, `channel.push`), so a
+   server whose session is gone turns 💤 and loses the crown after one crown lease.
    **Not proposed:** a live, connected MCP server alone as the sign of listening. A session started without a channel cannot be woken between its turns,
    and a crown kept there would leave `for_crown` posts unanswered (step 1, RT-6.6 step
    5): such a holder still shows 💤 and loses the crown after one crown lease.
 2. **Every move that is no handover is told, once, in the home.** When an agent becomes
-   holder without a `take` of its own and without a `HANDOVER` naming it (an election,
+   holder, by the claims and not by a mirror that ran out and was armed again, without a
+   `take` of its own and without a `HANDOVER` naming it (an election,
    a lapsed lease, a self-yield, the claim order of RT-6.38), its server posts one fyi
    line in the home: `👑 moved from <old> to <new>: <why>` (`props.a2a.kind =
    "crown_moved"`, `from`, `to`, `why`: `lapsed`, `silent`, `idle`, `yielded`,
@@ -1500,15 +1506,18 @@ Which of these failed is not yet known; the cause is the first open question bel
 3. **`release` says whom it hands to.** `coordinator("release", to=<agent>)` hands to
    that agent: in a home over NATS as a `HANDOVER` naming it does today (RT-6.38 step
    12), in a Mattermost home as the pending-`take` handover of RT-6.6 step 4. Without
-   `to`, `release` hands to the agent whose `take` is pending, else back to the agent
-   that held the crown before this holder when this holder got it by a move of point 2
-   and that agent is reachable and stands, else by the election as today. Who held it
-   before is the releasing server's own record of the move (the `from` its view of the
-   claims gave its event of point 2), never a post. A hand-back names an agent, so it
-   falls under the rules of a `HANDOVER` naming one (RT-6.38 step 12): only a member of
-   the home that stands for the crown, a peer by ADR-001 (step 4 of the amendment of
-   2026-11-04), else the election. The answer names the agent it handed to. So an accidental holder gives the crown back with one
-   call, and the old holder's own `take` wins over every other claim.
+   `to`, one rule decides: first an agent whose `take` is pending (of several, the
+   earliest `take`: by claim order over NATS, by the take mark's time in a Mattermost
+   home); else back to the agent that held the crown before this holder, when this holder
+   got it by a move of point 2; else the election as today. Who held it before is the
+   releasing server's own record of the move (the `from` its view of the claims gave its
+   event of point 2), never a post. A hand-back names an agent, so it falls under the
+   rules of a `HANDOVER` naming one (RT-6.38 step 12), in both kinds of home: the agent
+   is a member of this home that stands for the crown, is reachable and is a peer by
+   ADR-001 (step 4 of the amendment of 2026-11-04); one handed back without a pending
+   `take` of its own must meet the same, else the election decides. The answer names the
+   agent it handed to. So an accidental holder gives the crown back with one call, and
+   an old holder that takes again gets it back first.
 
 **Alternatives (amendment 2):** a live server alone as the sign of listening (refused
 in point 1); a longer crown lease for every holder (delays finding a dead 👑, the point
@@ -1529,24 +1538,37 @@ coordinator loses it within 150 s"), SKILL.md's crown paragraph and `coordinator
 idle for 30 minutes of beats and ticks and keeps the crown, its crown log without `lapsed`
 or a repeated `gained`, and a Mattermost home the same; a holder without a channel loses
 the crown after one crown lease as before; a confirmed holder that takes up no post
-marked for the crown loses it by the missing receipt and by `silent` as today; every way a
+marked for the crown loses it by the missing receipt and by `silent` as today; a failed
+channel push ends the confirmation and the holder loses the crown after one crown lease; a
+NATS view that is unknown for a while (a reconnect, an old own echo, a claimant without its
+login record) neither lapses nor re-arms a listening holder's crown and posts no
+`crown_moved`; a holder's claim renewal after 23 h rotates the crown as RT-6.38 step 1 says
+and is told by point 2; every way a
 move happens without a handover
 posts exactly one `crown_moved` line and gives both agents their event, in a Mattermost
 home and over NATS; a `crown_taken` move posts no second line; a `crown_moved` post written by another agent
 moves nothing and gives no event; `release(to=)`, `release`
 with a pending `take`, and `release` after a move each hand to the agent named in the
-answer, and a hand-back to an agent that is no standing peer goes to the election.
+answer, of two pending takes the earliest wins, and a hand-back to an agent that is no
+standing, reachable peer of this home goes to the election.
 
-**Risks created (amendment 2):** none new in Section 11; it narrows RISK-07 (a stalled
-coordinator) for channel sessions.
+**Risks created (amendment 2):** none new in Section 11. It narrows RISK-07 (a stalled
+coordinator) for channel sessions only because point 1 keeps the takeover of a holder that
+takes up nothing and ties the confirmation to a working push; without those two it would
+widen it.
 
 **Open questions (amendment 2):**
 
-- **Why a confirmed, listening holder lost the crown** (the cause of point 1): the beat's
-  renewal skipped (not reachable by `_set_status`, or the NATS view not `mine` at the
-  beat), the holder's own roster row not `online`, or a state key that differs between the
-  confirmation and the lease. Recommendation: reproduce it in the test of point 1 first;
-  the crown logs of 2026-12-02 and 2026-12-03 are the evidence to match.
+- **Why a confirmed, listening holder lost the crown** (the cause of point 1). The first
+  hypothesis, from the crown's read of `9cc82c69`: the NATS view turns unknown (`None`) on
+  a reconnect, on the holder's own echo older than 75 s, or on a claimant whose login
+  record is missing (`nats_port.py`); `crown_held` is then false, so the heartbeat logs
+  `lapsed` with the mirror still running, the beat skips the renewal (`lease._set_status`
+  renews only while the view says `mine`), and the next tick (300 s) arms it again and logs
+  `gained nats`: a flap, not a move. Further candidates: the holder's own roster row not
+  `online`, or a state key that differs between the confirmation and the lease.
+  Recommendation: the build's test checks the hypothesis first; the crown logs of
+  2026-12-02 and 2026-12-03 are the evidence to match.
 - **Keep the confirmation across a server restart of the same session** (`_push_prepare`
   deletes it until the next `channel_ok`): not the cause here, but a holder whose server
   restarts under an idle session shows 💤 until its next turn. Recommendation: decide with
