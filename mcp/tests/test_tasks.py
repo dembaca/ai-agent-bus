@@ -534,7 +534,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # start, and code comments; none reaches the model. The read of #557 and the owner's
 # decision of 2026-12-03 (bus ask n1:ai-agent-bus-dev:8036, an own environment with hashes):
 # the same kind of lines and comments, reworded.
-_MODEL_TEXT_SHA256 = "8cc50cb781ce8431014dd479c0d21fe3c90abf06cffec18b9680ff11db935bfb"
+# The read of #557 (n1:ai-agent-bus-dev:8098): the same lines, the interpreter found by uv.
+_MODEL_TEXT_SHA256 = "d4743fc40c2b1c6c3c9c0c93ffb3316e2898bb779aa6909de44e5605262c30e4"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

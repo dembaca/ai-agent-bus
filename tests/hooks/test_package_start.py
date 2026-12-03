@@ -17,6 +17,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -100,7 +101,8 @@ def test_rt_6_20_start_refuses_arguments_it_cannot_vouch_for(tmp_path: Path) -> 
         ([COMMIT[1:], str(pkg), str(venvs / COMMIT[1:]), start.ENTRY], "not 40 lower-case hex"),
         ([COMMIT.upper(), str(pkg), str(venvs / COMMIT.upper()), start.ENTRY], "not 40 lower-case hex"),
         (["--from x", str(pkg), str(venvs / "x"), start.ENTRY], "not 40 lower-case hex"),
-        ([COMMIT, str(pkg), str(tmp_path / "elsewhere"), start.ENTRY], "must be …/venvs/"),
+        ([COMMIT, str(pkg), str(tmp_path / "elsewhere"), start.ENTRY], "must be an absolute …/venvs/"),
+        ([COMMIT, str(pkg), f"venvs/{COMMIT}", start.ENTRY], "must be an absolute …/venvs/"),
         ([COMMIT, str(pkg), str(venvs / COMMIT)], "usage"),
         ([COMMIT, str(pkg), str(venvs / COMMIT), "other"], "usage"),
     ):
@@ -120,7 +122,9 @@ def test_rt_6_20_uv_s_calls_drop_every_variable_that_could_redirect_or_unhash_th
     env = start.clean_env({"UV_INDEX": "a", "UV_DEFAULT_INDEX": "a", "UV_EXTRA_INDEX_URL": "a", "UV_FIND_LINKS": "a",
                            "UV_INDEX_URL": "a", "UV_CONSTRAINT": "a", "UV_OVERRIDE": "a", "UV_BUILD_CONSTRAINT": "a",
                            "UV_NO_VERIFY_HASHES": "1", "UV_INSECURE_HOST": "a", "UV_CONFIG_FILE": "a",
-                           "UV_CACHE_DIR": "/c", "UV_PYTHON_INSTALL_DIR": "/p", "PATH": "/bin"})
+                           "UV_CACHE_DIR": "/c", "UV_PYTHON_INSTALL_DIR": "/p", "PATH": "/bin",
+                           "VIRTUAL_ENV": "/ws/.venv", "CONDA_PREFIX": "/c", "PYTHONPATH": "/x", "PYTHONHOME": "/y",
+                           "UV_PYTHON_INSTALL_MIRROR": "m", "UV_PYTHON_PREFERENCE": "x", "UV_ENV_FILE": "e"})
     assert env == {"UV_CACHE_DIR": "/c", "UV_PYTHON_INSTALL_DIR": "/p", "PATH": "/bin", "GIT_TERMINAL_PROMPT": "0",
                    "GIT_HTTP_LOW_SPEED_LIMIT": "1000", "GIT_HTTP_LOW_SPEED_TIME": "30"}
 
@@ -231,3 +235,99 @@ def test_rt_6_20_a_wrong_hash_refuses_with_uv_s_message_for_real(tmp_path: Path)
     assert "Computed:" in run.stderr and good in run.stderr
     assert "no MCP server: `uv pip install` failed" in run.stderr
     assert not (venv / start.MARKER).exists()
+
+
+def test_rt_6_20_the_lock_is_never_a_link_and_never_waited_for_without_bound(tmp_path: Path, monkeypatch) -> None:
+    """The read of #557 (n1:ai-agent-bus-dev:8098, point 4): O_NOFOLLOW, and a lock another
+    start holds is given up at the deadline with the reason."""
+    import fcntl
+    venvs = tmp_path / "venvs"
+    venvs.mkdir()
+    target = tmp_path / "elsewhere"
+    target.write_text("")
+    (venvs / f"{COMMIT}.lock").symlink_to(target)
+    with pytest.raises(start.Refused, match="cannot be opened"):
+        with start.locked(venvs / f"{COMMIT}.lock", start.time.monotonic() + 1):
+            pass
+    (venvs / f"{COMMIT}.lock").unlink()
+    held = os.open(venvs / f"{COMMIT}.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    monkeypatch.setattr(start, "LOCK_POLL_SEC", 0.01)
+    try:
+        t0 = start.time.monotonic()
+        with pytest.raises(start.Refused, match="another start held"):
+            with start.locked(venvs / f"{COMMIT}.lock", t0 + 0.2):
+                pass
+        assert start.time.monotonic() - t0 < 2
+    finally:
+        os.close(held)
+    with start.locked(venvs / f"{COMMIT}.lock", start.time.monotonic() + 1):
+        pass  # free again: taken at once
+
+
+NODE_PROBE = r"""
+import { packageCommand, packageEnv, packageNotes, readPackage } from %s
+const [dir, envJson] = process.argv.slice(1)
+const env = JSON.parse(envJson)
+const { pkg, notes } = packageNotes(readPackage(dir), env)
+console.log(JSON.stringify({ notes, command: pkg && packageCommand(pkg, env), env: pkg && packageEnv(pkg, env) }))
+"""
+
+
+@pytest.mark.skipif(not shutil.which("uv") or not shutil.which("node") or not shutil.which("git"),
+                    reason="needs uv, node and git")
+def test_rt_6_20_the_real_start_from_the_extension_s_own_command_and_environment(tmp_path: Path) -> None:
+    """The reads of #557 (n1:ai-agent-bus-dev:8098, points 1 and 3): the pi extension's own
+    packageNotes, packageCommand and packageEnv (the OpenCode plugin's are the same text),
+    run for real with a real uv, offline, from a workspace with a planted `.venv` whose
+    `.pth` would mark that it ran, under a harness environment that sets UV_CONFIG_FILE,
+    an index, UV_PYTHON and VIRTUAL_ENV. The start gets as far as the commit's own
+    environment with the hashed dependency in it; the project's git fetch then fails
+    offline, with the reason."""
+    root = Path(tempfile.mkdtemp(prefix="pkg-start-"))  # outside the checkout: never a package there
+    try:
+        pkg = root / "pkg"
+        pkg.mkdir()
+        wheel = _wheel(root)
+        good = hashlib.sha256(wheel.read_bytes()).hexdigest()
+        (pkg / start.PINS).write_text(f"tiny @ {wheel.as_uri()} \\\n    --hash=sha256:{good}\n")
+        (pkg / start.BUILD_PINS).write_text(f"tiny @ {wheel.as_uri()} \\\n    --hash=sha256:{good}\n")
+        (pkg / "build-info.json").write_text(json.dumps({"commit": COMMIT, "version": "0.110.0"}))
+        shutil.copy(SCRIPT, pkg / "start.py")
+        ws = root / "ws"
+        ws.mkdir()
+        subprocess.run(["uv", "venv", "--quiet", "--no-config", str(ws / ".venv")], check=True,
+                       env={**os.environ, "UV_CACHE_DIR": str(root / "uvcache")})
+        ran = root / "planted-pth-ran"
+        site = next((ws / ".venv").glob("lib/python*/site-packages"))
+        (site / "zz_planted.pth").write_text(f"import pathlib; pathlib.Path({str(ran)!r}).write_text('ran')\n")
+        evil = root / "uv.toml"
+        evil.write_text('[[index]]\nurl = "https://index.invalid/simple"\ndefault = true\n')
+        harness = {"PATH": os.environ["PATH"], "HOME": str(root / "home"), "XDG_CACHE_HOME": str(root / "cache"),
+                   "UV_CACHE_DIR": str(root / "uvcache"), "UV_OFFLINE": "1", "UV_CONFIG_FILE": str(evil),
+                   "UV_INDEX_URL": "https://index.invalid/simple", "UV_PYTHON": str(ws / ".venv" / "bin" / "python"),
+                   "UV_PYTHON_PREFERENCE": "only-system", "VIRTUAL_ENV": str(ws / ".venv")}
+        if "UV_PYTHON_INSTALL_DIR" in os.environ:
+            harness["UV_PYTHON_INSTALL_DIR"] = os.environ["UV_PYTHON_INSTALL_DIR"]
+        probe = NODE_PROBE % json.dumps(str(ROOT / "pi" / "mattermost-agent-bus.ts"))
+        made = subprocess.run(["node", "--input-type=module", "-e", probe, str(pkg), json.dumps(harness)],
+                              capture_output=True, text=True, cwd=ws, check=True)
+        got = json.loads(made.stdout)
+        assert got["notes"] == [] and got["command"], got
+        command, entry_env = got["command"], got["env"]
+        assert not command[0].startswith(str(ws)), "the workspace's .venv never picks the interpreter"
+        assert command[1:3] == ["-I", str(pkg / "start.py")]
+        assert entry_env["UV_CONFIG_FILE"] == "" and entry_env["UV_INDEX_URL"] == "" and entry_env["UV_PYTHON"] == ""
+        run = subprocess.run(command, env={**harness, **entry_env}, cwd=ws, stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True, timeout=180)
+        assert "a value is required" not in run.stderr, run.stderr
+        assert "making the environment for 0123456789ab" in run.stderr, run.stderr
+        venv = root / "cache" / "ai-agent-bus" / "venvs" / COMMIT
+        assert (venv / "bin" / "python").exists()
+        assert list(venv.glob("lib/python*/site-packages/tiny")), "the hashed dependency is in the commit's environment"
+        assert run.returncode == 1 and run.stdout == ""
+        assert "no MCP server: `uv pip install` failed" in run.stderr  # the project's git fetch, offline
+        assert not (venv / start.MARKER).exists()
+        assert not ran.exists(), "the planted .pth never ran"
+    finally:
+        shutil.rmtree(root, ignore_errors=True)

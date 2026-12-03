@@ -7,18 +7,19 @@ import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { after, afterEach, before, beforeEach, mock, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
 import plugin, { usageLoader, addMcp, bindings, busFile, busRoot, CLIENT_HEADER, dropMcp, envFirst, EnvConflict, EnvRefused, fileFirst, hookApi, HOST_REFUSED, keyless, MARK, NO_BUS, REFUSAL_TOOL, relayVars,
   chars, renamedText, RETRY_SEC, retryMs, SERVER, setup, SKILL, skillInfo, timing, WAIT_SEC, venvDir, WAKE_BACKOFF_MAX_MS, WAKE_BACKOFF_MS, wakeBackoffMs, waitSec,
-  BUILD_INFO, BUILD_PINS_FILE, busPackage, packageCommand, packageVenv, PINS_FILE, placeOf, readPackage, START_FILE, START_MS,
-  UV_EMPTIED, UV_LEAST } from "../plugin/mattermost-agent-bus.ts"
+  BUILD_INFO, BUILD_PINS_FILE, busPackage, finder, packageCommand, packageNotes, packageVenv, PINS_FILE, placeOf, readPackage,
+  START_FILE, START_MS, UV_KEPT, UV_LEAST } from "../plugin/mattermost-agent-bus.ts"
 import entry from "../server.ts"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
+const realFinder = finder.run
 const REPO = dirname(dirname(HERE))
 const KEY = "test-key"
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), "mm-oc-")))
@@ -418,7 +419,7 @@ function fakePath(names: string[]): string {
 test("RT-6.20 step 1: package mode reads the commit and the pins only from the package's own build", () => {
   const dir = packageDir("pkg with blank")
   assert.deepEqual(readPackage(dir), { dir, commit: COMMIT, version: "0.110.0", pins: join(dir, PINS_FILE),
-    buildPins: join(dir, BUILD_PINS_FILE), start: join(dir, START_FILE) })
+    buildPins: join(dir, BUILD_PINS_FILE), start: join(dir, START_FILE), uv: "", python: "" })
   assert.equal(readPackage(join(tmp, "nowhere")), null) // no build-info.json: a checkout
   const ok = { commit: COMMIT, version: "0.110.0" }
   const refused: Array<[string, any, string | null, string | null, RegExp]> = [
@@ -458,12 +459,15 @@ test("RT-6.20 step 1: package mode reads the commit and the pins only from the p
 
 test("RT-6.20 step 1: the start in package mode is the package's start.py for the commit, as separate arguments", () => {
   const dir = packageDir("pkg cmd")
-  const pkg = readPackage(dir) as any
+  const pkg = { ...(readPackage(dir) as any), uv: "/u/bin/uv", python: "/p/bin/python3.13" }
   const command = packageCommand(pkg, { HOME: "/h" })
-  assert.deepEqual(command, ["uv", "run", "--no-config", "--no-project", "--python", ">=3.11", "python", "-I",
-    join(dir, START_FILE), COMMIT, dir, `/h/.cache/ai-agent-bus/venvs/${COMMIT}`, "mattermost-ai-agent-bus-mcp"])
+  assert.deepEqual(command, ["/p/bin/python3.13", "-I", join(dir, START_FILE), COMMIT, dir,
+    `/h/.cache/ai-agent-bus/venvs/${COMMIT}`, "mattermost-ai-agent-bus-mcp"])
   assert.ok(command.includes(join(tmp, "pkgs", "pkg cmd", START_FILE)), "a path with a blank stays one argument")
   assert.equal(packageVenv({ XDG_CACHE_HOME: "/c", HOME: "/h" }, COMMIT), `/c/ai-agent-bus/venvs/${COMMIT}`)
+  // only absolute paths: a relative XDG_CACHE_HOME or HOME counts as unset
+  assert.equal(packageVenv({ XDG_CACHE_HOME: "rel", HOME: "/h" }, COMMIT), `/h/.cache/ai-agent-bus/venvs/${COMMIT}`)
+  assert.equal(packageVenv({ HOME: "rel" }, COMMIT), join(homedir(), ".cache", "ai-agent-bus", "venvs", COMMIT))
   const m = new Map<string, any>()
   const ed = { list: () => [...m.entries()], get: (n: string) => m.get(n), set: (n: string, c: any) => m.set(n, c),
                remove: (n: string) => void m.delete(n) }
@@ -472,17 +476,19 @@ test("RT-6.20 step 1: the start in package mode is the package's start.py for th
   assert.equal(addMcp(ed, {}, null, ws, {}, "", pkg), true)
   assert.deepEqual([...m.keys()], ["mine"])
   assert.deepEqual(dropMcp(ed), ["mine"])
-  addMcp(ed, {}, null, ws, { HOME: "/h" }, "ses_1", pkg)
-  const emptied = Object.fromEntries(UV_EMPTIED.map((n: string) => [n, ""]))
-  assert.deepEqual(m.get(SERVER), { type: "local", cwd: ws, command, codemode: false, timeout: { startup: START_MS },
+  // The service's environment: every UV_* name outside UV_KEPT is emptied (start.py's rule), the kept stay as they are.
+  const service = { HOME: "/h", UV_INDEX_URL: "https://evil.example/simple", UV_PYTHON_INSTALL_MIRROR: "https://m",
+    UV_CONFIG_FILE: "/x/uv.toml", UV_PYTHON_PREFERENCE: "only-system", UV_ENV_FILE: "/x/.env", UV_FUTURE_THING: "1",
+    UV_CACHE_DIR: "/c", UV_OFFLINE: "1" }
+  addMcp(ed, {}, null, ws, service, "ses_1", pkg)
+  assert.deepEqual(m.get(SERVER), { type: "local", cwd: ws, command: packageCommand(pkg, service), codemode: false,
+    timeout: { startup: START_MS },
     environment: { CLAUDE_CODE_SESSION_ID: "", CLAUDE_PROJECT_DIR: "", CB_CHANNEL_PUSH: "0", CB_WORKSPACE: ws,
-      CB_RUNNING_COMMIT: COMMIT, GIT_TERMINAL_PROMPT: "0", GIT_HTTP_LOW_SPEED_LIMIT: "1000",
-      GIT_HTTP_LOW_SPEED_TIME: "30", ...emptied, OPENCODE_SESSION_ID: "ses_1" } })
-  // A redirected index, other pins or no hash checks in the service's environment do not reach start.py's uv.
-  for (const n of ["UV_INDEX", "UV_DEFAULT_INDEX", "UV_EXTRA_INDEX_URL", "UV_FIND_LINKS", "UV_INDEX_URL",
-                   "UV_CONSTRAINT", "UV_OVERRIDE", "UV_BUILD_CONSTRAINT", "UV_NO_VERIFY_HASHES"]) {
-    assert.equal(m.get(SERVER).environment[n], "", n)
-  }
+      UV_INDEX_URL: "", UV_PYTHON_INSTALL_MIRROR: "", UV_CONFIG_FILE: "", UV_PYTHON_PREFERENCE: "", UV_ENV_FILE: "",
+      UV_FUTURE_THING: "", CB_RUNNING_COMMIT: COMMIT, UV: "/u/bin/uv", GIT_TERMINAL_PROMPT: "0",
+      GIT_HTTP_LOW_SPEED_LIMIT: "1000", GIT_HTTP_LOW_SPEED_TIME: "30", OPENCODE_SESSION_ID: "ses_1" } })
+  for (const n of UV_KEPT) assert.ok(!(n in m.get(SERVER).environment), n)
+  m.clear()
   // The package sets the commit, not the person: a user's environment cannot name another.
   m.clear()
   addMcp(ed, { environment: { CB_RUNNING_COMMIT: "f".repeat(40) } }, null, ws, {}, "", pkg)
@@ -508,11 +514,21 @@ test("RT-6.20 step 1: setup in package mode adds the start.py server and the pac
   try {
     placeOf.here = join(dir, "plugin", "mattermost-agent-bus.ts")
     process.env.PATH = fakePath(["uv", "git"])
+    const asked: any[] = []
+    finder.run = (uv: string, env: Record<string, string>, cwd: string) => {
+      asked.push({ uv, env, cwd })
+      return `${process.execPath}\n`
+    }
+    process.env.VIRTUAL_ENV = join(ws, ".venv")
+    process.env.UV_PYTHON = "/evil/python"
     const fx = await start()
     const srv = fx.mcpServers.get(SERVER)
-    assert.deepEqual(srv.command.slice(0, 2), ["uv", "run"])
-    assert.equal(srv.command[8], join(dir, START_FILE))
-    assert.equal(srv.command[9], COMMIT)
+    assert.deepEqual(srv.command.slice(0, 4), [process.execPath, "-I", join(dir, START_FILE), COMMIT])
+    // the lookup ran in the package's directory, without what picks a workspace's Python
+    assert.equal(asked[0].cwd, dir)
+    assert.equal(asked[0].uv, join(process.env.PATH!, "uv"))
+    assert.ok(!("VIRTUAL_ENV" in asked[0].env) && !("UV_PYTHON" in asked[0].env))
+    assert.equal(srv.environment.UV_PYTHON, "")
     assert.equal(srv.environment.UV_PROJECT_ENVIRONMENT, undefined)
     assert.equal(srv.environment.CB_RUNNING_COMMIT, COMMIT)
     assert.equal(fx.skills.get(SKILL).path, join(dir, "skills", SKILL, "SKILL.md"))
@@ -551,6 +567,24 @@ test("RT-6.20 step 1: setup in package mode adds the start.py server and the pac
   } finally {
     placeOf.here = oldHere
     process.env.PATH = oldPath
+    delete process.env.VIRTUAL_ENV
+    delete process.env.UV_PYTHON
+    finder.run = realFinder
+  }
+})
+
+test("RT-6.20 step 1: no Python 3.11 or later outside a virtual environment: no server, the reason", () => {
+  const dir = packageDir("pkg nopy")
+  const old = finder.run
+  try {
+    finder.run = () => { throw new Error("No interpreter found") }
+    const got = packageNotes(readPackage(dir), { PATH: fakePath(["uv", "git"]) })
+    assert.equal(got.pkg, null)
+    assert.match(got.notes[0], /no MCP server: uv finds no Python 3\.11 or later outside a virtual environment/)
+    finder.run = () => "relative/python\n"
+    assert.equal(packageNotes(readPackage(dir), { PATH: fakePath(["uv", "git"]) }).pkg, null)
+  } finally {
+    finder.run = old
   }
 })
 

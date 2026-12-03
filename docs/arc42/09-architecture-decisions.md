@@ -7594,8 +7594,10 @@ the next row; the npm names and scope are not set here.
   hatchling with its own, and setuptools for the one dependency the lock has only as
   an sdist). Not hash-checked: the MCP server, which a git URL fetches by its commit
   (`--require-hashes` refuses a git requirement without a hash, and none can be given),
-  and the Python interpreter. Every uv call gets `--no-config` and no `UV_*` variable
-  that names an index, pins or no hash checks. The least uv is 0.13.0, the first with
+  and the Python interpreter, which the plugin takes from `uv python find --no-config
+  --no-project --system '>=3.11'` (never a virtual environment of the workspace). Every
+  uv call gets `--no-config` and no `UV_*` variable but the cache, the Python directory
+  and network settings; the package empties the others for the server, the same set. The least uv is 0.13.0, the first with
   `uv pip install --require-build-hashes`.
 - **A second line behind the hashes:** the server carries its commit's `uv.lock`
   and checks at its start, before any third-party import, that nothing is missing that

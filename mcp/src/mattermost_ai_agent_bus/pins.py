@@ -5,9 +5,10 @@ The standard library only: `entry.main` imports and runs this before any other m
 the package, so before httpx, mcp, nats-py and the rest are imported; a dependency at a
 version the commit's lock does not name never runs a line of its own first.
 
-`uvx` takes the package's constraints (exact versions) but checks no hashes, and binds
-nothing it was not asked for, so the server checks what it got against the `uv.lock` its
-own wheel carries (mcp/pyproject.toml, force-include): every installed distribution at a
+It stands behind the package's `start.py` (scripts/package-start.py), which installs the
+dependencies with their hashes into the commit's own environment: a second line, should
+that install have been changed or bypassed. The server checks what it got against the
+`uv.lock` its own wheel carries (mcp/pyproject.toml, force-include): every installed distribution at a
 version the lock names, none the lock does not name, none missing that a no-dev install
 on this platform needs. A checkout (the project installed editable by `uv run --locked`)
 is held to its lock by uv and is not checked.
@@ -31,7 +32,7 @@ log = logging.getLogger(__name__)
 
 DIST = "mattermost-ai-agent-bus"
 # This package's own directory: src/mattermost_ai_agent_bus/ in a checkout, the installed
-# package when a harness's package starts the server with uvx from the release's commit.
+# package in the commit's own environment that a harness's package's start.py made.
 PACKAGE_DIR = Path(__file__).resolve().parent
 PACKAGED_LOCK = PACKAGE_DIR / "uv.lock"
 # The commit a harness's package started this server from: set by the package, never by a
@@ -87,9 +88,14 @@ def _version(text: str) -> tuple[int, ...]:
     return tuple(parts)
 
 
+_OPS = frozenset({"==", "!=", "<", "<=", ">", ">="})
+
+
 def _compare(var: str, op: str, value: str, env: Mapping[str, str]) -> bool:
     if var not in env:
         raise Undecided(var)
+    if op not in _OPS:  # `in`, `not in`, `~=`, `===`: not decided here
+        raise Undecided(op)
     have = env[var]
     if var in _VERSIONED:
         if value.endswith(".*") and op in ("==", "!="):
@@ -274,6 +280,18 @@ def _installed() -> dict[str, str]:
 _ASK = object()
 
 
+def _commit_differs(named: str, url: dict[str, Any] | None) -> str:
+    """The package's commit against the installed one (direct_url.json's vcs_info)."""
+    vcs = (url or {}).get("vcs_info")
+    installed = str(vcs.get("commit_id", "")) if isinstance(vcs, dict) else ""
+    if named and not installed:
+        return (f"the package names commit {named[:12]}, but the installed server's commit is not "
+                "known (no git install record): reinstall the package")
+    if named and named != installed:
+        return f"the package names commit {named[:12]}, the installed server is {installed[:12]}: reinstall the package"
+    return ""
+
+
 def check(env: Mapping[str, str] | None = None, lock: Path | None = None, info: Any = _ASK) -> str:
     """The reason to refuse the start, '' when the server runs from a checkout or its
     installed distributions are those of its commit's lock. `info` is the project's
@@ -289,12 +307,8 @@ def check(env: Mapping[str, str] | None = None, lock: Path | None = None, info: 
         return f"this server was installed as a package without its uv.lock: {HOW}"
     except (OSError, UnicodeDecodeError) as exc:
         return f"the package's uv.lock is not readable ({exc}): reinstall the package"
-    named = running_commit(env)
-    vcs = (url or {}).get("vcs_info")
-    installed_commit = vcs.get("commit_id", "") if isinstance(vcs, dict) else ""
-    if named and installed_commit and named != installed_commit:
-        return (f"the package names commit {named[:12]}, the installed server is "
-                f"{str(installed_commit)[:12]}: reinstall the package")
+    if why := _commit_differs(running_commit(env), url):
+        return why
     try:
         got = differ(tomllib.loads(text), _installed())
     except (tomllib.TOMLDecodeError, KeyError, TypeError, AttributeError) as exc:

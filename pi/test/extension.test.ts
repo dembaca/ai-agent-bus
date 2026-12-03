@@ -15,7 +15,7 @@ import { busFile as ocBusFile } from "../../opencode/plugin/mattermost-agent-bus
 import mattermostAgentBus, { busFile, busRoot, create, envFirst, EnvConflict, EnvRefused, fileFirst, hookApi, keyless, MCP_TIMEOUT_SEC, mcpConfig, secretCommand, SERVER, SKILL,
   chars, timing, venvDir, waitSec, wakeBackoffMs, contextSegments, COORDINATION, Meter, OVERHEAD, requestSplit, Segments,
   TASK, toolCategory, waitResult, busTool, pyJson, BUILD_INFO, BUILD_PINS_FILE, busPackage, packageCommand, PINS_FILE,
-  readPackage, START_FILE, UV_EMPTIED, UV_LEAST } from "../mattermost-agent-bus.ts"
+  finder, readPackage, START_FILE, UV_KEPT, UV_LEAST } from "../mattermost-agent-bus.ts"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = dirname(dirname(HERE))
@@ -558,21 +558,40 @@ function binWith(names: string[]): string {
 
 test("RT-6.27 step 1: package mode registers the package's start.py for its commit, and the package's skill", async () => {
   const dir = piPackage("pi pkg")
-  const env = { CB_BUS_ENDPOINT: endpoint, CB_BUS_KEY: KEY, PATH: binWith(["uv", "git"]), HOME: "/h" }
-  const f = fakePi(env, join(dir, "mattermost-agent-bus.ts"))
-  await f.emit("session_start", { reason: "startup" })
+  const bin = binWith(["uv", "git"])
+  const env = { CB_BUS_ENDPOINT: endpoint, CB_BUS_KEY: KEY, PATH: bin, HOME: "/h", VIRTUAL_ENV: join(ws, ".venv"),
+    UV_PYTHON: "/evil/python", UV_INDEX_URL: "https://evil.example/simple", UV_CONFIG_FILE: "/x/uv.toml",
+    UV_PYTHON_INSTALL_MIRROR: "https://m", UV_CACHE_DIR: "/c" }
+  const asked: any[] = []
+  const old = finder.run
+  finder.run = (uv: string, e: Record<string, string>, cwd: string) => {
+    asked.push({ uv, e, cwd })
+    return `${process.execPath}\n`
+  }
+  let f
+  try {
+    f = fakePi(env, join(dir, "mattermost-agent-bus.ts"))
+    await f.emit("session_start", { reason: "startup" })
+  } finally {
+    finder.run = old
+  }
   assert.equal(f.registered.length, 1)
   const cfg = f.registered[0].config
-  assert.equal(cfg.command, "uv")
-  assert.deepEqual(cfg.args, ["run", "--no-config", "--no-project", "--python", ">=3.11", "python", "-I",
-    join(dir, START_FILE), COMMIT, dir, `/h/.cache/ai-agent-bus/venvs/${COMMIT}`, "mattermost-ai-agent-bus-mcp"])
-  assert.deepEqual(packageCommand(readPackage(dir) as any, env), ["uv", ...cfg.args])
+  assert.equal(cfg.command, process.execPath)
+  assert.deepEqual(cfg.args, ["-I", join(dir, START_FILE), COMMIT, dir, `/h/.cache/ai-agent-bus/venvs/${COMMIT}`,
+    "mattermost-ai-agent-bus-mcp"])
+  assert.deepEqual(packageCommand({ ...(readPackage(dir) as any), python: process.execPath }, env),
+                   [process.execPath, ...cfg.args])
+  // the interpreter: found in the package's directory, without what picks a workspace's Python
+  assert.deepEqual([asked[0].uv, asked[0].cwd], [join(bin, "uv"), dir])
+  assert.ok(!("VIRTUAL_ENV" in asked[0].e) && !("UV_PYTHON" in asked[0].e) && !("UV_CONFIG_FILE" in asked[0].e))
+  assert.equal(asked[0].e.UV_CACHE_DIR, "/c")
+  // every UV_* outside UV_KEPT emptied for the server, the kept ones left as they are
   assert.deepEqual(cfg.env, { CLAUDE_CODE_SESSION_ID: "", CLAUDE_PROJECT_DIR: "", PI_SESSION_ID: "", CB_CHANNEL_PUSH: "0",
-    CB_WORKSPACE: ws, CB_RUNNING_COMMIT: COMMIT, GIT_TERMINAL_PROMPT: "0", GIT_HTTP_LOW_SPEED_LIMIT: "1000",
-    GIT_HTTP_LOW_SPEED_TIME: "30", ...Object.fromEntries(UV_EMPTIED.map((n: string) => [n, ""])) })
-  for (const n of ["UV_DEFAULT_INDEX", "UV_INDEX_URL", "UV_CONSTRAINT", "UV_OVERRIDE", "UV_NO_VERIFY_HASHES"]) {
-    assert.equal(cfg.env[n], "", n)
-  }
+    CB_WORKSPACE: ws, UV_PYTHON: "", UV_INDEX_URL: "", UV_CONFIG_FILE: "", UV_PYTHON_INSTALL_MIRROR: "",
+    CB_RUNNING_COMMIT: COMMIT, UV: join(bin, "uv"), GIT_TERMINAL_PROMPT: "0", GIT_HTTP_LOW_SPEED_LIMIT: "1000",
+    GIT_HTTP_LOW_SPEED_TIME: "30" })
+  for (const n of UV_KEPT) assert.ok(!(n in cfg.env), n)
   assert.equal(cfg.timeout, MCP_TIMEOUT_SEC)  // pi's bound of the start too
   assert.deepEqual(await f.emit("resources_discover", { cwd: ws, reason: "startup" }),
                    { skillPaths: [join(dir, "skills", SKILL)] })
@@ -624,6 +643,15 @@ test("RT-6.27 step 1: a refused package build, no uv or no git: the reason in pi
   assert.ok(nogit.f.box.notes.some((n) => n.includes("no MCP server: git not on PATH")))
   const neither = await run(dir, binWith([]))
   assert.ok(neither.f.box.notes.some((n) => n.includes(`uv (${UV_LEAST} or later) and git not on PATH`)))
+  const old = finder.run
+  try {
+    finder.run = () => { throw new Error("No interpreter found") }
+    const nopy = await run(dir, both)
+    assert.deepEqual(nopy.f.registered, [])
+    assert.ok(nopy.f.box.notes.some((n) => n.includes("uv finds no Python 3.11 or later outside a virtual environment")))
+  } finally {
+    finder.run = old
+  }
 })
 
 test("RT-6.27 step 1: the server's environment in the user's cache, one per checkout, never in it", () => {

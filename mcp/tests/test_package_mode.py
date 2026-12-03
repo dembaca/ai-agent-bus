@@ -201,7 +201,9 @@ def test_rt_6_20_the_markers_of_this_lock_are_decided():
                        ("implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'", True),
                        ("'darwin' == sys_platform", True), ("python_version < '3.13'", False)):
         assert pins.marker(text, MAC) is want, text
-    for odd in ("extra == 'x'", "weird_var == 'x'", "sys_platform ~= 'x'", "sys_platform ==", "(sys_platform == 'x'"):
+    for odd in ("extra == 'x'", "weird_var == 'x'", "sys_platform ~= 'x'", "sys_platform ==", "(sys_platform == 'x'",
+                "python_version in '3.11 3.12'", "'3.13' in python_full_version", "python_version not in '3.11'",
+                "python_version === '3.13'"):
         with pytest.raises(pins.Undecided):
             pins.marker(odd, MAC)
     # every marker of the shipped lock is decided on this interpreter
@@ -283,6 +285,22 @@ def test_rt_6_20_the_package_s_commit_must_be_the_installed_one(tmp_path, monkey
                         lambda: iter([Dist(n, v) for n, v in FULL.items()]))
     why = pins.check({pins.COMMIT_ENV: "f" * 40}, lock, VCS)
     assert why == f"the package names commit {'f' * 12}, the installed server is {COMMIT[:12]}: reinstall the package"
+    # the coordinator's read (n1:ai-agent-bus-dev:8098, point 5): a commit named, none known
+    for info in ({}, {"url": "file:///x.whl", "archive_info": {}}, None):
+        why = pins.check({pins.COMMIT_ENV: COMMIT}, lock, info)
+        assert why.startswith(f"the package names commit {COMMIT[:12]}, but the installed server's commit is not known"), info
+
+
+def test_rt_6_20_a_versioned_in_marker_is_undecided_not_an_unreadable_lock(tmp_path, monkeypatch):
+    """`python_version in '…'` is not decided here: its edge is not required, and the
+    check never calls the lock unreadable for it (read of #557, point 6)."""
+    lock = tmp_path / "uv.lock"
+    lock.write_text(LOCK.replace("marker = \"python_full_version < '3.99'\"", "marker = \"python_version in '3.11 3.12'\""))
+    monkeypatch.setattr(pins, "marker_env", lambda: MAC)
+    monkeypatch.setattr(pins.importlib.metadata, "distributions",
+                        lambda: iter([Dist(n, v) for n, v in FULL.items() if n != "typing-extensions"]))
+    assert "python_version in '3.11 3.12'" in lock.read_text()
+    assert pins.check({}, lock, VCS) == ""
 
 
 def test_rt_6_20_the_check_runs_before_any_third_party_import():

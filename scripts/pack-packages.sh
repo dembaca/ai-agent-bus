@@ -59,7 +59,7 @@ git -C "$repo" archive --format=tar "$commit" opencode pi skills/ai-agent-bus LI
 
 # The pins: the commit's uv.lock exported with its hashes (no dev group, not the
 # project), installed with --require-hashes.
-uv export --quiet --no-config --frozen --no-dev --no-emit-project --no-header \
+uv export --quiet --no-config --locked --no-dev --no-emit-project --no-header \
   --directory "$work/mcp" --output-file "$work/pins.txt"
 grep -q -- '--hash=sha256:' "$work/pins.txt" || die "the export of $commit's uv.lock holds no hashed pin"
 

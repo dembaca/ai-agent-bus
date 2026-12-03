@@ -5,8 +5,10 @@ n1:ai-agent-bus-dev:8036: an own environment with hashes).
 scripts/pack-packages.sh copies this file into each package as `start.py`. The OpenCode
 plugin and the pi extension run it, with no shell, as
 
-    uv run --no-config --no-project --python >=3.11 python -I <package>/start.py \
-        <commit> <package dir> <environment dir> mattermost-ai-agent-bus-mcp
+    <python> -I <package>/start.py <commit> <package dir> <environment dir> mattermost-ai-agent-bus-mcp
+
+where <python> is what `uv python find --no-config --no-project --system '>=3.11'` names
+(never a virtual environment of the workspace) and <environment dir> an absolute path.
 
 It makes, once per commit, an environment of its own in <environment dir> (the user's
 cache, `ai-agent-bus/venvs/<commit>`): `uv venv`, then the dependencies from the
@@ -63,8 +65,15 @@ def say(text: str) -> None:
     print(f"ai-agent-bus: {text}", file=sys.stderr, flush=True)
 
 
+# Variables that pick a Python environment: never passed to a uv call.
+PY_SELECT = frozenset({"VIRTUAL_ENV", "CONDA_PREFIX", "PYTHONHOME", "PYTHONPATH"})
+# How often a start waiting for another start's lock looks again (s).
+LOCK_POLL_SEC = 0.2
+
+
 def clean_env(env: Mapping[str, str]) -> dict[str, str]:
-    out = {k: v for k, v in env.items() if not k.startswith("UV_") or k in UV_KEPT}
+    out = {k: v for k, v in env.items()
+           if (not k.startswith("UV_") or k in UV_KEPT) and k not in PY_SELECT}
     out.update(GIT_TERMINAL_PROMPT="0", GIT_HTTP_LOW_SPEED_LIMIT="1000", GIT_HTTP_LOW_SPEED_TIME="30")
     return out
 
@@ -79,8 +88,8 @@ def digest(package: Path) -> str:
 def check_args(commit: str, package: Path, venv: Path) -> None:
     if not COMMIT.fullmatch(commit):
         raise Refused("the commit is not 40 lower-case hex digits")
-    if venv.name != commit or venv.parent.name != "venvs":
-        raise Refused(f"the environment directory must be …/venvs/{commit}")
+    if not venv.is_absolute() or venv.name != commit or venv.parent.name != "venvs":
+        raise Refused(f"the environment directory must be an absolute …/venvs/{commit}")
     for name in (PINS, BUILD_PINS):
         try:
             text = (package / name).read_text(encoding="utf-8")
@@ -101,16 +110,30 @@ def ready(venv: Path, commit: str, want: str) -> bool:
 
 
 @contextlib.contextmanager
-def locked(path: Path) -> Iterator[None]:
-    """One start at a time makes a commit's environment."""
+def locked(path: Path, until: float) -> Iterator[None]:
+    """One start at a time makes a commit's environment: the lock file never through a
+    symbolic link, and no longer than the start's deadline for another start's lock."""
     import fcntl  # POSIX only, as the harnesses' package mode
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except OSError as exc:
+        raise Refused(f"the lock {path} cannot be opened ({exc.strerror}): remove it") from None
+    try:
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= until:
+                    raise Refused(f"another start held {path} for longer than {DEADLINE_SEC:.0f} s") from None
+                time.sleep(LOCK_POLL_SEC)
         try:
             yield
         finally:
-            fcntl.flock(f, fcntl.LOCK_UN)
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
 
 
 def run(cmd: list[str], env: Mapping[str, str], until: float) -> None:
@@ -170,12 +193,13 @@ def prepare(argv: list[str], env: Mapping[str, str]) -> Path:
         raise Refused(f"usage: start.py <commit> <package dir> <environment dir> {ENTRY}")
     commit, package, venv = argv[0], Path(argv[1]), Path(argv[2])
     check_args(commit, package, venv)
-    uv = env.get("UV") or shutil.which("uv")
+    named = env.get("UV", "")
+    uv = named if os.path.isabs(named) and os.path.isfile(named) else shutil.which("uv")
     if not uv:
         raise Refused("uv is not on PATH")
     want = digest(package)
     until = time.monotonic() + DEADLINE_SEC
-    with locked(venv.parent / f"{commit}.lock"):
+    with locked(venv.parent / f"{commit}.lock", until):
         if not ready(venv, commit, want):
             say(f"making the environment for {commit[:12]} in {venv} (once per release)")
             build(uv, commit, package, venv, want, clean_env(env), until)

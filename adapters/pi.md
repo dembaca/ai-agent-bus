@@ -54,15 +54,15 @@ dependencies at that commit's `uv.lock`, with hashes) and `build-pins.txt` (what
 builds need, with hashes). The publishing workflow will publish it from the signed tag
 (not yet: until then link or name `<out dir>/pi/mattermost-agent-bus.ts` as above). An
 extension whose directory carries `build-info.json` and no `CB_AGENT_BUS_ROOT` naming a
-checkout registers the MCP server as `uv run --no-config --no-project --python >=3.11
-python -I <package>/start.py <commit> <package> <environment>
-mattermost-ai-agent-bus-mcp`, the start OpenCode's plugin uses
+checkout registers the MCP server as `<python> -I <package>/start.py <commit> <package>
+<environment> mattermost-ai-agent-bus-mcp`, with the interpreter found as for OpenCode, the start OpenCode's plugin uses
 ([adapters/opencode.md](opencode.md#as-a-package-package-mode)), hands it
 `CB_RUNNING_COMMIT` and adds the package's skill directory.
 
 The package's start needs **uv 0.13.0 or later** (older ones lack `uv pip install
 --require-build-hashes`; `start.py` says so), **git** on `PATH` (uv fetches the commit
-with it), a Python 3.11 or later (uv downloads one when none is there), network to
+with it), a Python 3.11 or later that `uv python find --system` finds outside a virtual
+environment (`uv python install 3.13` installs one), network to
 github.com and PyPI at the first start of each commit, and a writable cache: the
 environment lies in `${XDG_CACHE_HOME:-~/.cache}/ai-agent-bus/venvs/<commit>`, safe to
 delete (the next start makes it again). Without `uv` or `git` on `PATH`, or with a
@@ -80,8 +80,8 @@ the commit (a git URL takes no hash), and the Python interpreter. As a second li
 server refuses to start when an installed distribution is missing, not in its commit's
 `uv.lock` or at another version. The pins are the owner's decision of 2026-12-03 (bus
 ask n1:ai-agent-bus-dev:8036): an environment of its own with hashes; `uvx` checked
-none. Every uv call gets `--no-config`, and the `UV_*` variables that could name another
-index, other pins or no hash checks are emptied. The shell scripts in `bin/` are not in
+none. Every uv call gets `--no-config`, and every `UV_*` variable but the cache, the Python
+directory and network settings is emptied for the server and dropped for its uv calls. The shell scripts in `bin/` are not in
 the package: they need a checkout; the bus tools do the same work.
 
 Before every run the extension puts the server's instructions into the system

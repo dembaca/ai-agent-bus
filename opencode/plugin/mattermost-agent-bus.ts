@@ -44,10 +44,11 @@
 // nothing. Without them every top-level session of the location has its server.
 
 import type { Mcp, Plugin } from "@opencode/plugin"
+import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
-import { basename, delimiter, dirname, join } from "node:path"
+import { basename, delimiter, dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import type { Tracker } from "./usage.ts"
 
@@ -314,7 +315,9 @@ export const UV_LEAST = "0.13.0"
 export const START_MS = 180_000
 const PKG_COMMIT = /^[0-9a-f]{40}$/
 const PKG_VERSION = /^[0-9]+\.[0-9]+\.[0-9]+$/
-export type Pkg = { dir: string; commit: string; version: string; pins: string; buildPins: string; start: string }
+// uv and python: the programs found for this start (packageNotes), "" in readPackage.
+export type Pkg = { dir: string; commit: string; version: string; pins: string; buildPins: string; start: string;
+  uv: string; python: string }
 
 // A pins file that holds hashed pins; the reason when it does not.
 function hashedPins(path: string): string {
@@ -349,51 +352,95 @@ export function readPackage(dir: string): Pkg | string | null {
   const why = hashedPins(pins) || hashedPins(buildPins)
   if (why) return why
   if (!existsSync(start)) return `${start} is missing`
-  return { dir, commit, version, pins, buildPins, start }
+  return { dir, commit, version, pins, buildPins, start, uv: "", python: "" }
 }
 
-// The commit's own environment in the user's cache, made by start.py once.
+// The commit's own environment in the user's cache, made by start.py once; an absolute
+// path only (a relative XDG_CACHE_HOME or HOME counts as unset).
 export function packageVenv(env: Env, commit: string): string {
-  const cache = env.XDG_CACHE_HOME || join(env.HOME || homedir(), ".cache")
+  const abs = (p: string | undefined) => (p && isAbsolute(p) ? p : "")
+  const cache = abs(env.XDG_CACHE_HOME) || join(abs(env.HOME) || homedir(), ".cache")
   return join(cache, "ai-agent-bus", "venvs", commit)
 }
 
-// The start in package mode: start.py under uv's Python, with separate arguments,
-// never through a shell; -I keeps the workspace (the cwd) off Python's path. The last
-// argument names what start.py runs, so the entry reads as the bus's server (runsBus).
+// The UV_* variables a uv call of the package keeps, the same set as start.py's
+// UV_KEPT: where uv keeps its cache and its Pythons, how it talks to the network.
+// Every other one (an index, pins, overrides, no hash checks, a config file, a Python
+// preference, an env file, …) is emptied for the server and left out of the lookup.
+export const UV_KEPT = ["UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR", "UV_HTTP_TIMEOUT", "UV_HTTP_RETRIES",
+  "UV_NATIVE_TLS", "UV_OFFLINE", "UV_NO_PROGRESS"]
+const dropsUv = (name: string) => name.startsWith("UV_") && !UV_KEPT.includes(name)
+// Variables that pick a Python environment, never inherited by the lookup.
+const PY_SELECT = ["VIRTUAL_ENV", "CONDA_PREFIX", "PYTHONHOME", "PYTHONPATH"]
+
+// The program on PATH (an absolute path), "" when none.
+export function onPath(env: Env, name: string): string {
+  for (const d of (env.PATH ?? "").split(delimiter).filter((x) => isAbsolute(x))) {
+    if (existsSync(join(d, name))) return join(d, name)
+  }
+  return ""
+}
+
+// The interpreter start.py runs under: `uv python find --system`, never a virtual
+// environment of the workspace or one VIRTUAL_ENV names; with no config, run in the
+// package's directory, without the UV_* variables outside UV_KEPT (UV_PYTHON,
+// UV_PYTHON_PREFERENCE, UV_ENV_FILE, …) and the Python-selecting ones. `finder` is the
+// tests' to replace.
+export const finder = {
+  run: (uv: string, env: Record<string, string>, cwd: string): string =>
+    execFileSync(uv, ["python", "find", "--no-config", "--no-project", "--system", ">=3.11"],
+                 { env, cwd, encoding: "utf8", timeout: 20_000, stdio: ["ignore", "pipe", "pipe"] }),
+}
+export function findPython(uv: string, env: Env, cwd: string): string {
+  const clean: Record<string, string> = {}
+  for (const [k, v] of Object.entries(env)) {
+    if (v !== undefined && !dropsUv(k) && !PY_SELECT.includes(k)) clean[k] = v
+  }
+  try {
+    const found = finder.run(uv, clean, cwd).trim().split(/\r?\n/).pop() ?? ""
+    return isAbsolute(found) && existsSync(found) ? found : ""
+  } catch {
+    return ""
+  }
+}
+
+// The start in package mode: start.py under that interpreter with -I (the workspace,
+// the cwd, off its path, no PYTHON* variable), separate arguments, never through a
+// shell. The last argument names what start.py runs, so the entry reads as the bus's
+// server (runsBus).
 export function packageCommand(pkg: Pkg, env: Env): string[] {
-  return ["uv", "run", "--no-config", "--no-project", "--python", ">=3.11", "python", "-I", pkg.start,
-          pkg.commit, pkg.dir, packageVenv(env, pkg.commit), "mattermost-ai-agent-bus-mcp"]
+  return [pkg.python, "-I", pkg.start, pkg.commit, pkg.dir, packageVenv(env, pkg.commit), "mattermost-ai-agent-bus-mcp"]
 }
 
 // What the package hands its server: the commit (bus_info's pin compares it, the
-// server's start check holds it to the installed one); git bounded, so a start without
-// network ends with a reason, never a hang (no credential prompt, an abort below 1 kB/s
-// for 30 s); and the uv variables that could point the start at another index, other
-// pins or no hash checks, emptied (start.py drops them again for its uv calls).
-export const UV_EMPTIED = ["UV_INDEX", "UV_DEFAULT_INDEX", "UV_EXTRA_INDEX_URL", "UV_FIND_LINKS", "UV_INDEX_URL",
-  "UV_CONSTRAINT", "UV_OVERRIDE", "UV_BUILD_CONSTRAINT", "UV_NO_VERIFY_HASHES", "UV_INSECURE_HOST", "UV_CONFIG_FILE"]
-export function packageEnv(pkg: Pkg): Record<string, string> {
-  return { CB_RUNNING_COMMIT: pkg.commit, GIT_TERMINAL_PROMPT: "0", GIT_HTTP_LOW_SPEED_LIMIT: "1000",
-           GIT_HTTP_LOW_SPEED_TIME: "30", ...Object.fromEntries(UV_EMPTIED.map((n) => [n, ""])) }
+// server's start check holds it to the installed one); the uv it found (start.py's);
+// git bounded, so a start without network ends with a reason, never a hang (no
+// credential prompt, an abort below 1 kB/s for 30 s); and every UV_* variable of the
+// session's environment outside UV_KEPT emptied, the rule start.py applies to its uv
+// calls, which drop them.
+export function packageEnv(pkg: Pkg, env: Env = {}): Record<string, string> {
+  const emptied = Object.fromEntries(Object.keys(env).filter(dropsUv).map((n) => [n, ""]))
+  return { ...emptied, CB_RUNNING_COMMIT: pkg.commit, UV: pkg.uv, GIT_TERMINAL_PROMPT: "0",
+           GIT_HTTP_LOW_SPEED_LIMIT: "1000", GIT_HTTP_LOW_SPEED_TIME: "30" }
 }
 
-// What package mode needs on PATH and lacks: uv, and git, with which uv fetches the
-// commit (measured, #464).
-export function missingTools(env: Env): string[] {
-  const dirs = (env.PATH ?? "").split(delimiter).filter(Boolean)
-  return ["uv", "git"].filter((name) => !dirs.some((d) => existsSync(join(d, name))))
-}
-
-// The package's line for the person when it adds no server: a refused build, or a
-// program missing that every start needs. Checkout mode (null) has none.
+// The package's line for the person when it adds no server: a refused build, a
+// program missing that every start needs, or no Python 3.11 or later. Checkout mode
+// (null) has none.
 export function packageNotes(found: Pkg | string | null, env: Env): { pkg: Pkg | null; notes: string[] } {
   if (found === null) return { pkg: null, notes: [] }
   if (typeof found === "string") return { pkg: null, notes: [`${SERVER}: no MCP server: ${found}`] }
-  const missing = missingTools(env)
-  if (!missing.length) return { pkg: found, notes: [] }
-  const need = missing.map((n) => (n === "uv" ? `uv (${UV_LEAST} or later)` : n)).join(" and ")
-  return { pkg: null, notes: [`${SERVER}: no MCP server: ${need} not on PATH, which the package's start needs`] }
+  const uv = onPath(env, "uv")
+  const missing = [...(uv ? [] : [`uv (${UV_LEAST} or later)`]), ...(onPath(env, "git") ? [] : ["git"])]
+  if (missing.length) {
+    return { pkg: null, notes: [`${SERVER}: no MCP server: ${missing.join(" and ")} not on PATH, which the package's start needs`] }
+  }
+  const python = findPython(uv, env, found.dir)
+  if (!python) {
+    return { pkg: null, notes: [`${SERVER}: no MCP server: uv finds no Python 3.11 or later outside a virtual ` +
+      "environment (`uv python install 3.13` installs one)"] }
+  }
+  return { pkg: { ...found, uv, python }, notes: [] }
 }
 // keep-in-step: end
 
@@ -606,7 +653,7 @@ const STARTUP: NonNullable<LocalServer["timeout"]>["startup"] = START_MS
 type Start = { command: string[] | null; before: Record<string, string>; after: Record<string, string>; entry: Json }
 function serverStart(options: Options, root: string | null, pkg: Pkg | null, env: Env): Start {
   if (options.command) return { command: options.command, before: {}, after: {}, entry: {} }
-  if (pkg) return { command: packageCommand(pkg, env), before: {}, after: packageEnv(pkg), entry: { timeout: { startup: STARTUP } } }
+  if (pkg) return { command: packageCommand(pkg, env), before: {}, after: packageEnv(pkg, env), entry: { timeout: { startup: STARTUP } } }
   if (!root) return { command: null, before: {}, after: {}, entry: {} }
   return { command: ["uv", "run", "--locked", "--project", join(root, "mcp"), "mattermost-ai-agent-bus-mcp"],
            before: { UV_PROJECT_ENVIRONMENT: venvDir(env, root) }, after: { CB_RUNNING_COMMIT: "" }, entry: {} }
