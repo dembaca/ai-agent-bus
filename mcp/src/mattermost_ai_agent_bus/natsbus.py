@@ -2866,6 +2866,13 @@ class NatsBus:
             return None
         return seen[2]
 
+    def attestations_of(self, agent: str) -> list[Attestation]:
+        """The agent's KEPT attestations, fresh or stale, newest first (#524's
+        delta read, 2: the bot-less copy check recognises a readable bot's
+        username from records of any age — the bus keeps every record 24 h)."""
+        kept = self._attest.get(agent) or ()
+        return [att for _seq, _written, att in reversed(kept)]
+
     def attestation_covering(self, agent: str, at: float) -> Attestation | None:
         """The attestation that covered `at` (server time, epoch s): the newest record written
         at or before it (ATTEST_LEEWAY_SEC earlier for clock skew), and only when its `exp` still

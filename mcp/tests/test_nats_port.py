@@ -73,6 +73,7 @@ class FakeNats:
         self.synced = True
         self.members: set[tuple[str, str]] = set()  # (channel, agent)
         self.linked_bot = ""
+        self.records_by_bot_id: dict[str, natsbus.BotRecord] = {}  # bot id -> the record
         self.announced: list[str] = []
         self.claimed_homes: list[str] = []
         self.claim_marks: list[tuple[bool, str]] = []  # (take, to) of each own claim (RT-6.38 step 12)
@@ -156,6 +157,9 @@ class FakeNats:
         att = self.attestations.get(agent)
         return att if att is not None and att.exp > self.server_now else None
 
+    def attestations_of(self, agent: str) -> list[Attestation]:
+        return ([self.attestations[agent]] if agent in self.attestations else [])
+
     def attestation_covering(self, agent: str, at: float) -> Attestation | None:
         """As NatsBus.attestation_covering (#438): the newest record written by `at` (60 s of
         leeway), and only when it still reached `at`; never an older one behind it. The tests
@@ -187,7 +191,9 @@ class FakeNats:
         return ""  # no bridge bot records here (natsbus.NatsBus.recorded_bot)
 
     def recorded_agent(self, bot_id: str) -> Any:
-        return None  # no bridge bot records here (natsbus.NatsBus.recorded_agent)
+        # the bridge's bot record, as NatsBus.recorded_agent: stale records count
+        # (the bus keeps every record 24 h), the fake's tests fill them by bot id
+        return self.records_by_bot_id.get(bot_id)
 
     def anchor_of_account(self, account: str) -> str:
         return self.accounts.get(account, "-")
@@ -3023,3 +3029,47 @@ def test_with_links_keeps_what_the_port_attached_beside_the_json() -> None:
     assert [r.user_id for r in shown.reactions] == [mm_user]  # Mattermost's id, not `hu:`
     rows = slim._reactions(shown, {}, {"hu:alice-anchor": "alice"})["reactions"]
     assert [(r["emoji"], r["trusted_human"]) for r in rows] == [("+1", False)]
+
+
+async def test_a_readable_bots_copy_is_dropped_and_the_bot_less_sees_it_too(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """#524's reads, 4 and the delta's 2: a copy under the bot `<prefix><alias>` — the
+    readable form — is a copy on the branch with the Mattermost read, and the bot-less
+    branch recognises a left agent's stale bot record with the readable username too (a
+    username of neither form is never one)."""
+    port, inner, fake = agent_bots()
+    assert fake is not None
+    # the agent's attest record states the readable name, and the bridge made the
+    # bot under it: the branch with the Mattermost read finds it
+    fake.attestations[ALICE] = natsbus.Attestation(
+        "a", "alice", (), False, fake.server_now + 600, alias="alice-shop-a1b2")
+    # the bridge's bot under the readable form: found by both usernames
+    del inner.bots["mm-" + ALICE]
+    inner.bots["mm-alice-shop-a1b2"] = ChannelUser(id=ALICE_BOT,
+                                                   username="mm-alice-shop-a1b2")
+    await arrive(port, "home", ALICE, 10, Message("post", "hello"))
+    inner.clock = _ms()
+    readable = _by(inner, "r" * 26, ALICE_BOT, 10, "readable copy")
+    assert await port.mirrored(readable) and await port.skip(_ev(readable))
+    assert [p.message for p in await port.list_recent(channel_id=WORK)] == ["hello"]
+
+    # the bot-less branch: a stale bot record with the readable username, taken as it is
+    port2, inner2, fake2 = agent_bots()
+    assert fake2 is not None
+    fake2.attestations[ALICE] = natsbus.Attestation(
+        "a", "alice", (), False, fake2.server_now - 60, alias="alice-shop-a1b2")  # stale
+    monkeypatch.setattr(identity, "bot_less", lambda client: True)
+    fake2.records_by_bot_id[ALICE_BOT] = natsbus.BotRecord(
+        agent=ALICE, bot=ALICE_BOT, username="mm-alice-shop-a1b2",
+        owner_account="a", exp=0.0)
+    await arrive(port2, "home", ALICE, 10, Message("post", "hello"))
+    inner2.clock = _ms()
+    stale = _by(inner2, "s" * 26, ALICE_BOT, 10, "stale copy")
+    assert await port2.mirrored(stale) and await port2.skip(_ev(stale))
+    assert [p.message for p in await port2.list_recent(channel_id=WORK)] == ["hello"]
+    # a username of neither form is never a copy: kept
+    fake2.records_by_bot_id[ALICE_BOT] = natsbus.BotRecord(
+        agent=ALICE, bot=ALICE_BOT, username="mm-someone-else",
+        owner_account="a", exp=0.0)
+    other = _by(inner2, "o" * 26, ALICE_BOT, 10, "not the form")
+    assert not await port2.mirrored(other)

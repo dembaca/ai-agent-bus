@@ -7,6 +7,7 @@ import (
 
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/config"
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/registrar/core"
+	mm "github.com/dembaca/ai-agent-bus/services/bridge/internal/registrar/mattermost"
 )
 
 // The sweep's settings (RT-6.44 step 8, issue #151 step 2); the keep time's
@@ -115,8 +116,9 @@ func (s *Sweeper) Pass(ctx context.Context) int {
 	}
 	swept := 0
 	for _, bot := range bots {
-		name, ok := strings.CutPrefix(bot.Username, b.Prefix)
-		if !ok || name == "" || !marked(bot.Description, name) || bot.DeleteAt != 0 {
+		// #413: the mark names the agent; the username may be either form.
+		name, ok := b.markedAgent(bot)
+		if !ok || bot.DeleteAt != 0 {
 			continue // not the bridge's bot for an agent, or disabled already
 		}
 		if b.now().Sub(s.lastSeen(name)) <= keep {
@@ -131,6 +133,22 @@ func (s *Sweeper) Pass(ctx context.Context) int {
 		}
 	}
 	return swept
+}
+
+// markedAgent is the agent a listed bot's mark names (#413): the NATS name
+// from the description (the swept suffix aside), valid only when the mark is
+// the bridge's for that very name and the username is one of the agent's
+// own forms — the hash name or the alias its record states.
+func (b *Bots) markedAgent(bot mm.Bot) (string, bool) {
+	name, ok := strings.CutPrefix(bot.Description, Marker)
+	if !ok {
+		return "", false
+	}
+	name = strings.TrimSuffix(name, SweptSuffix)
+	if name == "" || !marked(bot.Description, name) || !b.itsUsername(bot.Username, name) {
+		return "", false
+	}
+	return name, true
 }
 
 // sweep revokes the bot's tokens, marks it swept and disables it, under the
@@ -151,7 +169,7 @@ func (s *Sweeper) sweep(ctx context.Context, name string, a core.Agent, keep tim
 		b.Log.Warn("agentbots: the sweep cannot read the bot", "bot", a.Username, "error", err)
 		return false
 	}
-	if cur == nil || cur.Username != b.Prefix+name || !marked(cur.Description, name) || cur.DeleteAt != 0 {
+	if cur == nil || !b.itsUsername(cur.Username, name) || !marked(cur.Description, name) || cur.DeleteAt != 0 {
 		return false // changed since the listing: not the bridge's enabled bot for name any more
 	}
 	if err := b.Admin.RevokeAll(ctx, a); err != nil {
