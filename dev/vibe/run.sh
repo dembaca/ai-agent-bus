@@ -25,7 +25,24 @@ case "${1:-}" in
   build) build ;;
   login)
     docker image inspect "$IMAGE" >/dev/null 2>&1 || build
-    docker run "${common[@]}" "$IMAGE" vibe --setup ;;
+    # The container has no browser: Vibe hands its sign-in link to open-url.sh, which drops it
+    # in a shared directory; this watcher opens it in the host's browser (https only).
+    drop="$(mktemp -d "${TMPDIR:-/tmp}/vibe-login.XXXXXX")"
+    ( for _ in $(seq 600); do
+        if [[ -s "$drop/url" ]]; then
+          url="$(head -n1 "$drop/url")"
+          if [[ "$url" == https://* ]]; then
+            open "$url" 2>/dev/null || xdg-open "$url" 2>/dev/null || echo "open this: $url" >&2
+          fi
+          break
+        fi
+        sleep 1
+      done ) &
+    watcher=$!
+    docker run "${common[@]}" -v "$drop:/login-url" -e BROWSER="/usr/local/bin/vibe-open-url %s" \
+      "$IMAGE" vibe --setup || true
+    kill "$watcher" 2>/dev/null || true
+    rm -rf "$drop" ;;
   key)
     # The browser sign-in cannot open a browser from the container: the owner types a
     # Mistral API key instead (hidden input), stored as $VIBE_HOME/.env (0600), which Vibe reads.

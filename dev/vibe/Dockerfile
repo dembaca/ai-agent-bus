@@ -24,8 +24,9 @@ RUN uv sync --locked --directory /opt/bus-mcp --no-install-project \
  && chown -R vibe:vibe /opt/bus-venv /opt/uv-cache
 
 COPY dev/vibe/entrypoint.sh /usr/local/bin/vibe-entrypoint
+COPY dev/vibe/open-url.sh /usr/local/bin/vibe-open-url
 COPY dev/vibe/mcp-server.toml /usr/local/share/vibe-bus-mcp.toml
-RUN chmod 0755 /usr/local/bin/vibe-entrypoint
+RUN chmod 0755 /usr/local/bin/vibe-entrypoint /usr/local/bin/vibe-open-url
 USER vibe
 WORKDIR /repo
 ENTRYPOINT ["vibe-entrypoint"]
