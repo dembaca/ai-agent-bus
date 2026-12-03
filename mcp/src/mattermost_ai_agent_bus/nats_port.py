@@ -338,6 +338,8 @@ class BusLike(Protocol):
 
     def own_echo_age(self) -> float: ...
 
+    def own_echo_proof_age(self) -> float: ...
+
     @property
     def server_now(self) -> float: ...
 
@@ -4672,10 +4674,11 @@ class NatsPort:
         self._names, _ = await owners.names_in_doubt(self if self._piece4() else self.inner)
 
     def own_echo_age(self) -> float:
-        """Seconds since this agent's own presence last came back over NATS (monotonic): the last
-        proof the connection carried (lease._note_view, #539); infinite without a bus."""
+        """Seconds since this agent's own presence last came back over NATS, the larger of the
+        monotonic and the wall-clock age (a sleep counts): the last proof the connection carried
+        (lease._note_view, #539); infinite without a bus or with a wall clock set back."""
         bus = self._bus
-        return bus.own_echo_age() if bus is not None else float("inf")
+        return bus.own_echo_proof_age() if bus is not None else float("inf")
 
     def crown_view(self, home: str) -> lease.CrownView | None:
         """The crown of the NATS home `home` as the bus says it (RT-6.38 step 2): the claimants

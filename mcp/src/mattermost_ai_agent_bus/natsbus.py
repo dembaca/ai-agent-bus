@@ -2027,6 +2027,7 @@ class NatsBus:
         self._handovers: dict[str, tuple[str, str, float]] = {}
         self._presence_cseq = 0  # the presence consumer's last delivery number: a lower one is a consumer made anew
         self._own_echo = time.monotonic()  # when this agent's own presence last came back (monotonic, never server time)
+        self._own_echo_wall = time.time()  # the same moment by the wall clock, which runs on through a sleep (#539)
         # RT-6.42: account -> (stream sequence, server time, record); None: a message there that
         # does not decode (a stray answer erased it): unbound and no approver, fail closed.
         self._accounts: dict[str, tuple[int, float, AccountRecord | None]] = {}
@@ -2189,6 +2190,7 @@ class NatsBus:
         """One connection with a fresh access token, `since` and the literal subscriptions."""
         self._synced = False  # the stored presences are read again from this connection
         self._own_echo = time.monotonic()  # a new connection gets the window to see its own presence
+        self._own_echo_wall = time.time()
         token = await self._login.access_token()
         key = self._login.nkey()
         hello = build_hello(token, self._s.home, self._s.guests, self._s.lobby, self.since(),
@@ -2995,6 +2997,13 @@ class NatsBus:
         nothing: nats-py notices only after minutes (RT-6.38 step 2)."""
         return time.monotonic() - self._own_echo
 
+    def own_echo_proof_age(self) -> float:
+        """The own echo's age as the crown's bound counts it (#539, ADR-007 amendment 2): the larger
+        of its monotonic and its wall-clock age, so a machine's sleep, which stops the monotonic
+        clock, counts too; a wall clock set back (a negative wall age) gives infinity: expired."""
+        wall = time.time() - self._own_echo_wall
+        return float("inf") if wall < 0 else max(self.own_echo_age(), wall)
+
     def claim_times(self, channel: str) -> dict[str, float]:
         return {a: self._claim_at.get((channel, a), 0.0) for a in self._claims.get(channel, {})}
 
@@ -3482,6 +3491,7 @@ class NatsBus:
                 self._presence[agent] = (ack.time, status)
                 if agent == self.name:
                     self._own_echo = time.monotonic()
+                    self._own_echo_wall = time.time()
                     self._echo_backoff = 0.0  # a real echo: the next outage starts afresh
                 self._cards[agent] = decode_presence_card(msg.data)
                 bot = decode_presence_bot(msg.data)

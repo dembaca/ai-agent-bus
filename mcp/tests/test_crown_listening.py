@@ -359,6 +359,35 @@ async def test_a_half_open_connection_believes_at_most_one_lease_after_its_own_l
     assert not lease.crown_held(BOT)
 
 
+async def test_an_echo_age_that_cannot_be_read_keeps_nothing(
+        clock: list[float], monkeypatch: pytest.MonkeyPatch) -> None:
+    """fcae45's read of d7343f03: the control fails closed; an error reading the own echo's age
+    counts as an age past the lease, so an unknown view right after keeps no crown."""
+    w = await _holder(monkeypatch)
+
+    def broken() -> float:
+        raise RuntimeError("no bus")
+    monkeypatch.setattr(w.fake, "own_echo_proof_age", broken)
+    assert lease.crown_held(BOT)  # the view, known, still says mine
+    _unknown(w, monkeypatch, "unsynced")(True)
+    assert not lease.crown_held(BOT)
+
+
+@pytest.mark.parametrize(("wall", "why"), [(3600.0, "an hour asleep"), (-5.0, "the wall clock set back")])
+async def test_a_sleep_or_a_clock_set_back_at_the_echo_keeps_nothing(
+        clock: list[float], monkeypatch: pytest.MonkeyPatch, wall: float, why: str) -> None:
+    """The crown's call on fcae45's (2): the monotonic clock stands still in a sleep, so the echo's
+    age is the larger of its monotonic and its wall-clock age (stamped when it came); after an
+    hour asleep the echo reads 10 s old by the monotonic clock and 3600 s by the wall clock: the
+    holder is not kept. A negative wall age (the clock set back) counts as expired."""
+    w = await _holder(monkeypatch)
+    w.fake.echo_age = 10.0  # monotonic: the view is known and mine
+    w.fake.echo_wall_age = wall
+    assert lease.crown_held(BOT), why
+    _unknown(w, monkeypatch, "unsynced")(True)
+    assert not lease.crown_held(BOT), why
+
+
 async def test_a_peer_holding_the_crown_between_two_wakes_is_logged_as_a_loss_and_a_gain(
         clock: list[float], monkeypatch: pytest.MonkeyPatch) -> None:
     """The crown's read of 6bf1cb90: a quiet re-arm is only for a crown nobody else held between;

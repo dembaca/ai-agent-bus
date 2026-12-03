@@ -82,6 +82,7 @@ class FakeNats:
         self.server_now = 0.0  # the newest server time seen (RT-6.38)
         self.claims: dict[str, dict[str, tuple[int, float]]] = {}  # channel -> agent -> (sequence, server time)
         self.echo_age = 0.0  # monotonic seconds since the own presence came back (RT-6.38 step 2)
+        self.echo_wall_age: float | None = None  # its wall-clock age when a test sets one (#539)
         # People over NATS (RT-6.42): the bridge's signals, the login service's account records.
         self.switched: set[str] = set()
         self.prefixes: dict[str, str] = {}  # channel -> the bot prefix its signal named (RT-6.36 step 4)
@@ -119,6 +120,11 @@ class FakeNats:
 
     def own_echo_age(self) -> float:
         return self.echo_age
+
+    def own_echo_proof_age(self) -> float:
+        """The monotonic age, or the wall age when a test sets one (a sleep, a clock set back)."""
+        wall = self.echo_wall_age if self.echo_wall_age is not None else self.echo_age
+        return float("inf") if wall < 0 else max(self.echo_age, wall)
 
     def claim_flags(self, channel: str) -> dict[str, tuple[bool, str]]:
         return {a: self.flags.get(channel, {}).get(a, (False, "")) for a in self.claims.get(channel, {})}

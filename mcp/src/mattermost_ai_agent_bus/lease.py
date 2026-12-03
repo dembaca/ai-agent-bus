@@ -572,8 +572,8 @@ def _echo_age() -> float:
     """The own presence echo's age (s, not negative); a lease and more when it is not known."""
     try:
         age = float(_nats_source.own_echo_age()) if _nats_source is not None else 0.0
-    except Exception:  # noqa: BLE001 — a source without it: the read's own time
-        age = 0.0
+    except Exception:  # noqa: BLE001 — unreadable: unknown age, which keeps nothing (fcae45)
+        return crown_lease_sec() + 1.0
     return age if 0.0 <= age < float("inf") else crown_lease_sec() + 1.0
 
 
