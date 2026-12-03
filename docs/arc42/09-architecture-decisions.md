@@ -7164,7 +7164,8 @@ below with their recommendations (bus ask n1:ai-agent-bus-dev:7356, 👍 "all te
 as written"). The crown of a listening coordinator stays with its own issue
 (#539).
 **Not built,** but for points 1, 2 and 4 on the console's and on the host's
-side (the two *Built (0.110.0)* notes below; the login command of point 5 not). It touches hook trust and release and signing, so every part
+side, and for two parts of point 5, the login command and adding a person by
+username (the *Built (0.110.0)* notes below). It touches hook trust and release and signing, so every part
 takes the full way, the security read included. The two reads of this addition's draft (PR #540) went in on the
 same day: one fingerprint over six values instead of the keys alone, the
 refetch at every start, the release's commit instead of the tag's name, and
@@ -7536,6 +7537,33 @@ build decided where the text above left it open:
 - **The reasons of plan row 9.** `bus_info` names the MCP handshake it waits for, a home
   outside `CB_NATS_HOMES` and a home not granted, by the session's own channel alone,
   instead of `bot token required`.
+
+**Built (0.110.0): adding a person by username** (plan row 14 of #527, decision 7;
+RT-6.40 step 5). `authd dir members add|rm <channel> <name>…` sends usernames in
+`add_names` and `remove_names`; the login service resolves them and stores the `sub`.
+What the build decided where the text above left it open:
+
+- **The reader.** The strict one the trust lists use: the account entry and the
+  identity's record must name each other. A password account's claim no admin
+  confirmed resolves to nobody, even when the index holds the name; a claim an admin
+  dropped leaves no trace, so its name reads as one no account holds.
+- **The order.** Owner and revision first, then the form of each name (ASCII only),
+  then the lookup, so only a channel's owner learns whether a name resolves. At most
+  100 names a call, checked before any lookup.
+- **All or nothing.** One 422 names every refused name with its reason (no account,
+  moving, pending, not a member, not a username) and nothing changes.
+- **The answer names the `sub`.** Each name comes back with the `sub` it resolved
+  to, the one `show` lists, so the owner sees whom a name brought in; the log keeps
+  the name and the `sub` of every change.
+- **`--sub`.** A word is always a name; `--sub` makes the words after it Keycloak
+  ids, and the two mix in one call. A name given twice, or beside its own `sub`,
+  counts once; one identity both added and removed in one call is refused (400).
+- **Whom a name means.** Whoever last proved it on the bus: the index follows
+  Mattermost only at a proven login, so a name given to someone else resolves to its
+  earlier holder until one of them logs in. Asking Mattermost at the time of adding
+  is a later option.
+- **A membership is the identity's.** A name that moves on leaves the membership
+  with the old `sub`; removing by that name is refused with "use --sub".
 
 ## ADR-016: The bus without a chat as its source
 

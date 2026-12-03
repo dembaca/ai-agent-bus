@@ -367,65 +367,6 @@ func (h *handler) putChannel(w http.ResponseWriter, r *http.Request, id token.Id
 	reply(w, code, c)
 }
 
-type membersBody struct {
-	Add    []string `json:"add"`
-	Remove []string `json:"remove"`
-}
-
-func (h *handler) patchMembers(w http.ResponseWriter, r *http.Request, id token.Identity) {
-	name := r.PathValue("name")
-	ctx := r.Context()
-	cur, have, ok, err := h.store.Channel(ctx, name)
-	switch {
-	case err != nil:
-		h.storeError(w, err)
-		return
-	case !ok || !h.sees(id, cur): // a private channel one is not in looks missing, as on GET
-		fail(w, http.StatusNotFound, "no such channel")
-		return
-	case cur.Owner == "" || cur.Owner != id.Subject:
-		h.refuse(w, r, http.StatusForbidden, "only the channel's owner keeps its members", "not the channel's owner", &id)
-		return
-	}
-	ifMatch := r.Header.Get("If-Match")
-	if ifMatch == "" {
-		fail(w, http.StatusPreconditionRequired, "If-Match required")
-		return
-	}
-	want, valid := parseRev(ifMatch)
-	if !valid {
-		fail(w, http.StatusBadRequest, "If-Match must be a revision")
-		return
-	}
-	var b membersBody
-	if !h.decode(w, r, &b) {
-		return
-	}
-	if want != have {
-		fail(w, http.StatusConflict, "stale revision; read again")
-		return
-	}
-	set := slices.Clone(cur.Members)
-	set = slices.DeleteFunc(set, func(m string) bool { return slices.Contains(b.Remove, m) })
-	set = append(set, b.Add...)
-	slices.Sort(set)
-	set = slices.Compact(set)
-	if len(set) > directory.MaxMembers {
-		fail(w, http.StatusBadRequest, "too many members")
-		return
-	}
-	next := cur
-	next.Members = set
-	n, err := h.store.PutChannel(ctx, next, have)
-	if err != nil {
-		h.storeError(w, err)
-		return
-	}
-	h.logWrite(id, "members changed", name, map[string]any{"add": b.Add, "remove": b.Remove})
-	w.Header().Set("ETag", etag(n))
-	reply(w, http.StatusOK, next)
-}
-
 func (h *handler) runImport(w http.ResponseWriter, r *http.Request, id token.Identity) {
 	rep, err := importAt(r.Context(), h.store, h.source, h.cfg.NameBinding, id, h.cfg.Now())
 	switch {
