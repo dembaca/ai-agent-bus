@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { AgentCard, AgentState, Ask } from "../api/types"
-import { agentName, askerName, openAsksFirst, tokenCount } from "./agents"
+import { agentName, aliasText, askerName, openAsksFirst, readableName, tokenCount } from "./agents"
 
 describe("tokenCount (#201)", () => {
   it("shortens for a dense cell and says n/a for null, never 0", () => {
@@ -48,6 +48,43 @@ describe("an agent's name (#199)", () => {
     const fleet = [card(nats, "working", { displayName: nats, statedName: "agent-same", nameShared: true })]
     expect(askerName({ by: nats, displayName: nats }, fleet).text).toBe("agent-same")
     expect(askerName({ by: "agent-gone", displayName: "gone" }, fleet)).toEqual({ text: "gone", shared: false, id: "agent-gone" })
+  })
+})
+
+describe("an agent's readable name (#522, RT-6.43 step 11)", () => {
+  const nats = "lt4o2y33mef6cbqsc5gf6qgcc"
+
+  it("shows the attest record's alias first, the server's name beside it, the bus id in the title", () => {
+    const c = card(nats, "working", { displayName: nats, alias: "dion-agent-bus-lt4o" })
+    expect(agentName(c)).toEqual({ text: "dion-agent-bus-lt4o", shared: false, id: nats, sub: nats })
+    // beside it the server's name, never a stated name another card states too
+    const shared = card(nats, "working", { displayName: nats, statedName: "agent-same", nameShared: true,
+      alias: "dion-agent-bus-lt4o" })
+    expect(agentName(shared)).toEqual({ text: "dion-agent-bus-lt4o", shared: false, id: nats, sub: nats })
+  })
+
+  it("keeps the hash as the whole display without one, or with one not in the service's form", () => {
+    const plain = { text: nats, shared: false, id: nats }
+    for (const alias of [undefined, "", "nodash", "Dion-agent", `dion-${"x".repeat(40)}`, "dion-agent\u0007",
+      "dion-agent\u202e", "<b>dion-x</b>", "dion agent-x"]) {
+      expect(agentName(card(nats, "working", { displayName: nats, alias }))).toEqual(plain)
+    }
+    expect(readableName(42)).toBe("")
+    expect(readableName(null)).toBe("")
+    expect(readableName("dion-agent-bus-lt4o")).toBe("dion-agent-bus-lt4o")
+  })
+
+  it("names an ask's agent by the ask row's alias when the console holds no card", () => {
+    expect(askerName({ by: nats, displayName: nats, alias: "dion-agent-bus-lt4o" }, []))
+      .toEqual({ text: "dion-agent-bus-lt4o", shared: false, id: nats, sub: nats })
+    expect(askerName({ by: nats, displayName: nats, alias: "<i>x-y</i>" }, []))
+      .toEqual({ text: nats, shared: false, id: nats })
+  })
+
+  it("puts it in a sentence with the name in brackets, else the name alone", () => {
+    expect(aliasText("dion-agent-bus-lt4o", "lt4o2y33")).toBe("dion-agent-bus-lt4o (lt4o2y33)")
+    expect(aliasText("", "lt4o2y33")).toBe("lt4o2y33")
+    expect(aliasText("bad\u0000-alias", "lt4o2y33")).toBe("lt4o2y33")
   })
 })
 

@@ -72,6 +72,10 @@ export interface AgentCard {
   /** The username the agent's presence states, even when another card
    * states it too (#199); "" when it states none. */
   statedName: string
+  /** The readable name the login service issued, from the agent's attest record
+   * (#522, ADR-018): shown beside the name above, never as the key; "" or
+   * absent (an older server) for none. */
+  alias?: string
   /** Another card states the same username: the name is not confirmed and
    * shows with a mark. */
   nameShared: boolean
@@ -176,9 +180,10 @@ export interface Ask {
   /** The ask's post id: its Mattermost id, or for an ask over NATS (plan B
    * piece 6, #380) its NATS post id `n1:<home>:<n>`. An opaque key either way. */
   id: string
-  /** The agent that asked, long and short. */
+  /** The agent that asked, long and short, and its readable name (#522; "" or absent for none). */
   by: string
   displayName: string
+  alias?: string
   /** The asking agent's home channel. */
   home: string
   kind: "approval" | "question"
@@ -452,6 +457,8 @@ export interface GoalEstimate {
   end: string | null
   by: string
   byName: string
+  /** Its readable name (#522): "" or absent for none. */
+  byAlias?: string
   at: number
 }
 
@@ -476,6 +483,8 @@ export interface Goal {
   estimate: GoalEstimate | null
   writtenBy: string
   writtenByName: string
+  /** The writer's readable name (#522): "" or absent for none. */
+  writtenByAlias?: string
   writtenAt: number
   /** The estimate (else the record) is older than two hours. */
   stale: boolean

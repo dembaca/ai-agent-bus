@@ -51,6 +51,28 @@ describe("the agents list (#283)", () => {
     expect(html).toContain('title="lt4o2y33mef6cbqsc5gf6qgcc · another agent states this name too: not confirmed"')
   })
 
+  it("shows the readable name with the server's name beside it, none without one (#522, RT-6.43 step 11)", async () => {
+    const { cards } = await fleet()
+    const named = cards.find((c) => c.alias)!
+    const plain = cards.find((c) => !c.alias)!
+    const prefs = { folded: { [`home:${named.home}`]: false, [`home:${plain.home}`]: false } }
+    const html = await list({ cards: [named, plain], asks: [], prefs })
+    expect(html).toContain(`>${named.alias}</button><span class="mono muted small" title="${named.name}">${named.displayName}</span>`)
+    expect(html).toContain(`>${plain.statedName}</button>`)
+    expect(html).not.toContain(`>${plain.statedName}</button><span class="mono muted small"`)
+    expect(matches(named, named.alias!)).toBe(true)
+    // a malformed one never shows, as markup or as text
+    const bad = await list({ cards: [{ ...named, alias: "<b>x-y</b>" }], asks: [], prefs })
+    expect(bad).not.toContain("x-y")
+    expect(bad).toContain(`>${named.statedName}</button>`)
+    // the ask detail names the agent the same way
+    const asks = (await fleet()).asks
+    const ask = asks.find((a) => a.alias)!
+    const detail = renderToStaticMarkup(
+      <Detail api={mockApi()} card={null} ask={ask} asks={asks} onClose={noop} onFail={noop} />)
+    expect(detail).toContain(`>${ask.alias}</h1><span class="mono muted small" title="${ask.by}">${ask.displayName}</span>`)
+  })
+
   it("searches the home, the agent and the person", async () => {
     const { cards } = await fleet()
     const home = cards.find((c) => c.guests.length > 0)!

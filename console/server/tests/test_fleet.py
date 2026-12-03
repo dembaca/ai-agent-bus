@@ -662,3 +662,72 @@ def test_the_prefixes_come_from_the_setting(monkeypatch):
     assert config.find().name_prefixes == ()
     monkeypatch.setenv("CB_CONSOLE_NAME_PREFIXES", " bot-x-, ,bot-y- ")
     assert config.find().name_prefixes == ("bot-x-", "bot-y-")
+
+
+# --- the readable name (#522, ADR-018; RT-6.43 step 11) --------------------------------------
+
+def aliased(agent: str, alias: object, exp: float = 2000.0, owner: str = "dion") -> tuple[str, bytes]:
+    """An attest record that states `alias` (left out when it is ...)."""
+    body: dict = {"v": 1, "agent": agent, "owner": {"anchor": owner, "name": owner},
+                  "trusted": [], "cut": False, "iat": 1, "exp": int(exp)}
+    if alias is not ...:
+        body["alias"] = alias
+    return f"presence.attest.{agent}.v1", json.dumps(body).encode()
+
+
+def alias_card(alias: object, exp: float = 2000.0) -> dict:
+    f = Fleet()
+    s, d = presence("b", "dion", "online")
+    s_att, d_att = aliased("b", alias, exp)
+    feed(f, (s, d, ack("PRESENCE", "console", 1, 1, 1000.0)),
+         (s_att, d_att, ack("PRESENCE", "console", 2, 2, 1001.0)))
+    (card,) = f.cards()
+    return card
+
+
+def test_the_card_carries_the_readable_name_of_its_attest_record() -> None:
+    """RT-6.43 step 11: the alias beside the NATS name, which stays the key and the shown name."""
+    card = alias_card("dion-agent-bus-b7cc")
+    assert card["alias"] == "dion-agent-bus-b7cc"
+    assert card["name"] == "b" and card["displayName"] == "b"
+    assert card["for"] == "dion"
+
+
+@pytest.mark.parametrize("alias", [
+    ...,                              # absent: an older login service, or nothing fit
+    None,
+    "",
+    "nodash",                         # no hyphen: never the service's form
+    "Dion-agent",                     # upper case
+    "dion-" + "x" * 40,               # longer than 32 characters
+    "dion-agent\x07",                 # a control character
+    "dion-agent‮",               # a direction character
+    "<b>dion-x</b>",                  # markup
+    42,
+    ["dion-agent"],
+])
+def test_a_missing_or_malformed_alias_leaves_the_hash_alone(alias: object) -> None:
+    """RT-6.43 step 11: no alias, or one not in the service's form, shows the hash as today;
+    the record stands (its owner still names the agent)."""
+    card = alias_card(alias)
+    assert card["alias"] == ""
+    assert card["displayName"] == "b"
+    assert card["for"] == "dion"
+
+
+def test_an_expired_record_states_no_alias() -> None:
+    assert alias_card("dion-agent-bus-b7cc", exp=999.0)["alias"] == ""
+
+
+def test_an_alias_two_fresh_records_name_is_shown_for_neither() -> None:
+    """Never honestly: the login service issues one alias per binding (ADR-018 point 4)."""
+    f = Fleet()
+    rows = []
+    for seq, agent in enumerate(("b", "c"), 1):
+        s, d = presence(agent, "dion", "online")
+        s_att, d_att = aliased(agent, "dion-agent-bus-same")
+        rows += [(s, d, ack("PRESENCE", "console", 2 * seq - 1, 2 * seq - 1, 1000.0)),
+                 (s_att, d_att, ack("PRESENCE", "console", 2 * seq, 2 * seq, 1001.0))]
+    feed(f, *rows)
+    assert [c["alias"] for c in f.cards()] == ["", ""]
+    assert f.alias_of("b") == ""

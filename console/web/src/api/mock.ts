@@ -43,7 +43,8 @@ const cards = (): CardWire[] => [
     tasks: [],
   },
   {
-    name: "agent-mac-ai-agent-d2f798", home: "~web-app", guests: [], state: "bus",
+    // two agents with the readable name of their attest record (#522); the others have none
+    name: "agent-mac-ai-agent-d2f798", alias: "dion-shop-api-d2f7", home: "~web-app", guests: [], state: "bus",
     crown: false, harness: "opencode", model: "DeepSeek V4.1 Flash",
     task: "the interim bridge: mirror NATS posts into Mattermost (ADR-014 point 14)",
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
@@ -53,7 +54,7 @@ const cards = (): CardWire[] => [
     tasks: [],
   },
   {
-    name: "agent-mac-ai-agent-6d2afc", home: "~web-app", guests: [], state: "working",
+    name: "agent-mac-ai-agent-6d2afc", alias: "dion-web-app-6d2a", home: "~web-app", guests: [], state: "working",
     crown: false, harness: "opencode", model: "GLM 5.3",
     task: "an end-to-end run of a NATS home against a local nats-server",
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
@@ -604,7 +605,9 @@ export function mockApi(): ConsoleApi {
       // `may_answer` (http.ts maps); the mock speaks the app's shapes, with
       // the short display name derived where the server sends it.
       const all = askEnd ? [liveAsk(askEnd), ...asks()] : asks()
-      return all.map((a): Ask => ({ ...a, displayName: short(a.by) }))
+      // and the asking agent's readable name, "" for none (#522)
+      const aliases = new Map(cards().map((c) => [c.name, c.alias ?? ""]))
+      return all.map((a): Ask => ({ ...a, displayName: short(a.by), alias: aliases.get(a.by) ?? "" }))
     },
     async notices(): Promise<TheftNotice[]> {
       // One copied session key of the operator's, an hour old (RT-6.34): it stays until "Seen"

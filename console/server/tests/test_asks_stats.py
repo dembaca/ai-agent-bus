@@ -66,7 +66,8 @@ def test_the_asks_list_marks_nothing_without_the_operators_own_anchor() -> None:
     f = fleet_with((A, "dev", rec_a, NOW), (B, "ops", rec_b, NOW))
     rows = f.asks()
     assert [r["id"] for r in rows] == [mm(1), mm(2), mm(3)]  # oldest first
-    assert rows[0] == {"id": mm(1), "by": A, "display_name": "agent-a", "home": "dev", "kind": "approval",
+    assert rows[0] == {"id": mm(1), "by": A, "display_name": "agent-a", "alias": "", "home": "dev",
+                       "kind": "approval",
                        "human": "carol", "need": "Merge PR 118?", "at": (int(NOW) - 60) * 1000,
                        "end": "open", "for_me": None, "may_answer": None, "agent_gone": False,
                        "thread_id": mm(1)}

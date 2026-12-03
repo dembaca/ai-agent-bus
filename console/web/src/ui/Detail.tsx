@@ -5,7 +5,7 @@ import { clock, since } from "../clock"
 import {
   NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, agentName, askerName, harnessLabel, isOpen, stateClass, tokenCount,
 } from "./agents"
-import { AgentLabel, Context, SharedMark, nameTitle } from "./AgentList"
+import { AgentLabel, Context, NameSub, SharedMark, nameTitle } from "./AgentList"
 import { CrownIcon } from "./icons"
 import { MarkdownInline } from "./markdown"
 import "./Detail.css"
@@ -41,6 +41,7 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail }: 
       <div className="detail__head">
         <div className="detail__title">
           <h1 className="mono" title={card ? nameTitle(card) : named?.id}>{title}</h1>
+          <NameSub name={named} />
           {named?.shared && <SharedMark />}
           {card && <span className={`pill pill--${stateClass(card.state)}`}>{card.state}</span>}
           {card?.crown && (

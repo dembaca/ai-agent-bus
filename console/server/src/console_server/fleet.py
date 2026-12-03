@@ -386,6 +386,23 @@ class Fleet:
         the web shows it with the mark, never as a confirmed name."""
         return self._names.get(agent, "")
 
+    def alias_of(self, agent: str) -> str:
+        """The agent's readable name as the login service issued it (#522, ADR-018,
+        RT-6.43 step 11): the `alias` of its fresh attest record, '' for none. The record's
+        reader (`natsbus.decode_attestation`) keeps only the service's form (lower-case, a
+        letter first, at most 32 characters, a hyphen in it: no control character, no
+        markup, nothing longer) and drops a malformed one while the record stands. Shown
+        beside the NATS name, never in its place as a key; one that another fresh record
+        names too (never honestly) is shown for neither, as the MCP server resolves it."""
+        record = self._fresh_attestation(agent)
+        alias = record.alias if record else None
+        if not alias:
+            return ""
+        if any(other != agent and (att := self._fresh_attestation(other)) is not None
+               and att.alias == alias for other in self._attests):
+            return ""
+        return alias
+
     def name_shared(self, agent: str) -> bool:
         """True when another known card states the same username, or the
         username is another card's bus name: the name is not confirmed
@@ -433,6 +450,8 @@ class Fleet:
             # server, a session without a Mattermost bot)
             "statedName": self.stated_name(agent),
             "nameShared": self.name_shared(agent),
+            # the readable name of its attest record (#522, RT-6.43 step 11); "" for none
+            "alias": self.alias_of(agent),
             "home": self.home_of(agent),
             # the channels beside the home (RT-6.16): the graph draws them apart
             "guests": self.guests_of(agent),
@@ -691,6 +710,7 @@ class Fleet:
                     "id": ask.mm,
                     "by": agent,
                     "display_name": self.shown_name(agent),
+                    "alias": self.alias_of(agent),  # #522: "" for none
                     "home": home,
                     "kind": ask.kind,
                     "human": names.get(human, human) if human else None,

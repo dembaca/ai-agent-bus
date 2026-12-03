@@ -27,6 +27,8 @@ export interface WireAsk {
   id: string
   by: string
   display_name: string
+  /** The asking agent's readable name (#522): "" for none, absent from an older server. */
+  alias?: string
   home: string
   kind: "approval" | "question"
   human: string | null
@@ -166,6 +168,7 @@ function askOf(row: WireAsk): Ask {
     id: row.id,
     by: row.by,
     displayName: row.display_name,
+    alias: row.alias ?? "",
     home: row.home,
     kind: row.kind,
     human: row.human,

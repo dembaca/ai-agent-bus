@@ -8482,7 +8482,10 @@ that neither a person nor another agent can hold in mind.
    sweep — the owner's word: what needs less effort is perfectly fine.
    People mention `@<prefix><readable name>`, the bot that exists
    (decision 5); the roster, `bus_info` and the status line show the bare
-   readable name beside the NATS name, which stays addressable.
+   readable name beside the NATS name, which stays addressable. So does the
+   operator console (#522): its agents list, asks and detail show the readable
+   name first with the server's name beside it, the Progress page as
+   `<alias> (<name>)`, the NATS name always in reach (RT-6.43 step 11).
 6. **The form is checked** (decision 2): lower-case, a letter first, at
    most 32 characters (any bridge prefix plus it fits Mattermost's
    username form), always with a hyphen (the owner and the short part),
