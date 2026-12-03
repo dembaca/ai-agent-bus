@@ -52,7 +52,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
-import { basename, dirname, join } from "node:path"
+import { basename, delimiter, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 export const SERVER = "ai-agent-bus"
@@ -290,6 +290,90 @@ export function presenceQueue(send: (state: string) => Promise<unknown>): (state
 export function venvDir(env: Env, root: string): string {
   const cache = env.XDG_CACHE_HOME || join(env.HOME || homedir(), ".cache")
   return join(cache, "mm-agent-bus", `venv-${sha16(real(root) || root)}`)
+}
+
+// Package mode (ADR-015 point 3; RT-6.20 step 1, RT-6.27 step 1): the package's
+// directory carries build-info.json ({"commit", "version"}), which only
+// scripts/pack-packages.sh writes and nothing commits, and the pins file beside it.
+// The MCP server then comes from the repository at that commit by uvx, never from a
+// checkout: a tag's name can be pointed elsewhere, a commit cannot.
+export const BUILD_INFO = "build-info.json"
+export const PINS_FILE = "pins.txt"
+export const REPO_GIT = "git+https://github.com/dembaca/ai-agent-bus"
+// The least uv whose uvx takes constraints (measured for #464).
+export const UV_LEAST = "0.6.5"
+// The bound of a start in package mode (ms): a first one clones, builds and downloads.
+export const START_MS = 180_000
+const PKG_COMMIT = /^[0-9a-f]{40}$/
+const PKG_VERSION = /^[0-9]+\.[0-9]+\.[0-9]+$/
+export type Pkg = { dir: string; commit: string; version: string; pins: string }
+
+// The package's build in `dir`: null without build-info.json (no package: a
+// checkout), the reason when it is refused (no server then: never a start without
+// its commit or without its pins).
+export function readPackage(dir: string): Pkg | string | null {
+  const info = join(dir, BUILD_INFO)
+  if (!existsSync(info)) return null
+  let data: any
+  try {
+    data = JSON.parse(readFileSync(info, "utf8"))
+  } catch {
+    return `${info} is not readable JSON`
+  }
+  const commit = data?.commit
+  const version = data?.version
+  if (typeof commit !== "string" || !PKG_COMMIT.test(commit)) return `${info}: the commit is not 40 lower-case hex digits`
+  if (typeof version !== "string" || !PKG_VERSION.test(version)) return `${info}: the version is not x.y.z`
+  const pins = join(dir, PINS_FILE)
+  let text: string
+  try {
+    text = readFileSync(pins, "utf8")
+  } catch {
+    return `${pins} is missing: the package starts no server without its pins`
+  }
+  if (!text.split(/\r?\n/).some((l) => /^[A-Za-z0-9]/.test(l))) {
+    return `${pins} holds no pin: the package starts no server without its pins`
+  }
+  return { dir, commit, version, pins }
+}
+
+// How the pins reach uvx: a constraints file of exact versions (uv export
+// --no-hashes), since uvx checks no hashes (#464). The one place to change.
+export function pinsArgs(pins: string): string[] {
+  return ["--constraints", pins]
+}
+
+// The start in package mode: uvx with separate arguments, never through a shell;
+// --isolated, so a tool installed by hand never runs in its place.
+export function packageCommand(pkg: Pkg): string[] {
+  return ["uvx", "--isolated", "--from", `${REPO_GIT}@${pkg.commit}#subdirectory=mcp`, ...pinsArgs(pkg.pins),
+          "mattermost-ai-agent-bus-mcp"]
+}
+
+// What the package hands its server: the commit (it informs only: bus_info's pin),
+// and git bounded, so a start without network ends with a reason, never a hang: no
+// credential prompt, an abort below 1 kB/s for 30 s.
+export function packageEnv(pkg: Pkg): Record<string, string> {
+  return { CB_RUNNING_COMMIT: pkg.commit, GIT_TERMINAL_PROMPT: "0", GIT_HTTP_LOW_SPEED_LIMIT: "1000",
+           GIT_HTTP_LOW_SPEED_TIME: "30" }
+}
+
+// What package mode needs on PATH and lacks: uvx, and git, with which uv fetches the
+// commit and looks at it again at every start, from a warm cache too (measured, #464).
+export function missingTools(env: Env): string[] {
+  const dirs = (env.PATH ?? "").split(delimiter).filter(Boolean)
+  return ["uvx", "git"].filter((name) => !dirs.some((d) => existsSync(join(d, name))))
+}
+
+// The package's line for the person when it adds no server: a refused build, or a
+// program missing that every start needs. Checkout mode (null) has none.
+export function packageNotes(found: Pkg | string | null, env: Env): { pkg: Pkg | null; notes: string[] } {
+  if (found === null) return { pkg: null, notes: [] }
+  if (typeof found === "string") return { pkg: null, notes: [`${SERVER}: no MCP server: ${found}`] }
+  const missing = missingTools(env)
+  if (!missing.length) return { pkg: found, notes: [] }
+  const need = missing.map((n) => (n === "uvx" ? `uvx (uv ${UV_LEAST} or later)` : n)).join(" and ")
+  return { pkg: null, notes: [`${SERVER}: no MCP server: ${need} not on PATH, which the package's start needs`] }
 }
 // keep-in-step: end
 
@@ -673,6 +757,22 @@ export function busRoot(env: Env, here: string): string | null {
   return null
 }
 
+// Package mode (RT-6.27 step 1): CB_AGENT_BUS_ROOT names no checkout and the
+// package's directory (the extension file's own) carries build-info.json. null:
+// checkout mode, as before.
+export function busPackage(env: Env, here: string): Pkg | string | null {
+  let configured = ""
+  try {
+    configured = envFirst(env, ["CB_AGENT_BUS_ROOT", "MM_AGENT_BUS_ROOT"])
+  } catch (e) {
+    if (!(e instanceof EnvConflict)) throw e
+    reportConflict(e)
+    if (e instanceof EnvRefused) return null
+  }
+  if (configured && existsSync(join(configured, "mcp", "pyproject.toml"))) return null
+  return readPackage(dirname(real(here) || here))
+}
+
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 
 // The registration secret for the server alone: pi runs an env value that
@@ -707,15 +807,22 @@ export function secretCommand(env: Env): string | null {
 // session: the pi session's id (ctx.sessionManager.getSessionId()), as PI_SESSION_ID: the
 // server ties its kept state to it across a restart (RT-6.2 step 9); blank without one, so
 // an inherited value never names another session. It keys no file (RT-6.27 step 1).
-export function mcpConfig(root: string, workspace: string, env: Env = {}, session = "") {
+// Package mode (root a Pkg): uvx from the repository at the package's commit with its
+// pins, the commit handed on, no project environment; pi's timeout bounds the first
+// start too, and a failed one shows uv's reason in /mcp.
+export function mcpConfig(root: string | Pkg, workspace: string, env: Env = {}, session = "") {
   const secret = secretCommand(env)
+  const start = typeof root === "string"
+    ? { args: ["run", "--locked", "--project", join(root, "mcp"), "mattermost-ai-agent-bus-mcp"],
+        env: { UV_PROJECT_ENVIRONMENT: venvDir(env, root) } }
+    : { args: packageCommand(root).slice(1), env: packageEnv(root) }
   return {
-    command: "uv",
-    args: ["run", "--locked", "--project", join(root, "mcp"), "mattermost-ai-agent-bus-mcp"],
+    command: typeof root === "string" ? "uv" : "uvx",
+    args: start.args,
     // The two settings under their new names only (#169).
     env: { CLAUDE_CODE_SESSION_ID: "", CLAUDE_PROJECT_DIR: "", PI_SESSION_ID: session,
            CB_CHANNEL_PUSH: "0", CB_WORKSPACE: workspace,
-           UV_PROJECT_ENVIRONMENT: venvDir(env, root), ...(secret ? { MM_REG_SECRET: secret } : {}) },
+           ...start.env, ...(secret ? { MM_REG_SECRET: secret } : {}) },
     cwd: workspace,
     exposure: "direct" as const,
     timeout: MCP_TIMEOUT_SEC,
@@ -754,7 +861,10 @@ type Turn = {
 
 export function create(pi: ExtensionAPI, deps: Deps = {}) {
   const env = deps.env ?? (process.env as Env)
-  const root = busRoot(env, deps.here ?? fileURLToPath(import.meta.url))
+  const here = deps.here ?? fileURLToPath(import.meta.url)
+  // Package mode (build-info.json beside the extension) or a checkout (RT-6.27 step 1).
+  const { pkg, notes: pkgNotes } = packageNotes(busPackage(env, here), env)
+  const root = pkg || pkgNotes.length ? null : busRoot(env, here)
   const WAIT = waitSec(deps.waitSec)
   const RETRY = retryMs(deps.retrySec)
   const t: Turn = { running: false, working: false, drains: 0, signoffAsked: false, byBus: false, aborted: false,
@@ -1014,9 +1124,11 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
     // A new session reads the served text again: a reload may meet another mode (RT-6.12),
     // and before_agent_start asks lazily, so a server that is not up yet still counts.
     instructions = ""
-    if (root) {
+    for (const note of pkgNotes) notify(`${note} (adapters/pi.md)`)
+    const source = pkg ?? root
+    if (source) {
       try {
-        pi.registerMcpServer(SERVER, mcpConfig(root, dir, env, sessionId(c)))
+        pi.registerMcpServer(SERVER, mcpConfig(source, dir, env, sessionId(c)))
       } catch (e) {
         notify(`${SERVER}: MCP server not registered: ${e instanceof Error ? e.message : String(e)}`)
       }
@@ -1028,7 +1140,9 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
     void listen(ac.signal)
   })
 
-  pi.on("resources_discover", () => (root ? { skillPaths: [join(root, "skills", SKILL)] } : undefined))
+  // The package carries the skill in its own directory (scripts/pack-packages.sh).
+  const skillRoot = root ?? pkg?.dir
+  pi.on("resources_discover", () => (skillRoot ? { skillPaths: [join(skillRoot, "skills", SKILL)] } : undefined))
 
   // The instructions as a system prompt section, tagged with the server's name (RT-6.27,
   // #153): every run of the session carries them, as an MCP client that passes an MCP

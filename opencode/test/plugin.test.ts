@@ -13,7 +13,8 @@ import { after, afterEach, before, beforeEach, mock, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
 import plugin, { usageLoader, addMcp, bindings, busFile, busRoot, CLIENT_HEADER, dropMcp, envFirst, EnvConflict, EnvRefused, fileFirst, hookApi, HOST_REFUSED, keyless, MARK, NO_BUS, REFUSAL_TOOL, relayVars,
-  chars, renamedText, RETRY_SEC, retryMs, SERVER, setup, SKILL, skillInfo, timing, WAIT_SEC, venvDir, WAKE_BACKOFF_MAX_MS, WAKE_BACKOFF_MS, wakeBackoffMs, waitSec } from "../plugin/mattermost-agent-bus.ts"
+  chars, renamedText, RETRY_SEC, retryMs, SERVER, setup, SKILL, skillInfo, timing, WAIT_SEC, venvDir, WAKE_BACKOFF_MAX_MS, WAKE_BACKOFF_MS, wakeBackoffMs, waitSec,
+  BUILD_INFO, busPackage, packageCommand, pinsArgs, PINS_FILE, placeOf, readPackage, START_MS, UV_LEAST } from "../plugin/mattermost-agent-bus.ts"
 import entry from "../server.ts"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -387,6 +388,137 @@ test("RT-6.20 step 1: from the host copy the default server builds nothing in it
   assert.equal(venv, `/h/.cache/mm-agent-bus/venv-${createHash("sha1").update(realpathSync(rel)).digest("hex").slice(0, 16)}`)
   assert.ok(!venv.startsWith(host))
   assert.equal(venvDir({ XDG_CACHE_HOME: "/c" }, root!), venv.replace("/h/.cache", "/c"))
+})
+
+// A package as scripts/pack-packages.sh lays it out (RT-6.20 step 1): the plugin, its
+// build-info.json and pins, and the skill; `dir` may hold a blank.
+const COMMIT = "0123456789abcdef0123456789abcdef01234567"
+function packageDir(name: string, info: any = { commit: COMMIT, version: "0.110.0" },
+                    pins: string | null = "httpx==0.28.1\nmcp==2.3.0\n"): string {
+  const dir = join(tmp, name)
+  mkdirSync(join(dir, "plugin"), { recursive: true })
+  mkdirSync(join(dir, "skills", SKILL), { recursive: true })
+  writeFileSync(join(dir, "plugin", "mattermost-agent-bus.ts"), "")
+  writeFileSync(join(dir, "skills", SKILL, "SKILL.md"), "---\nname: ai-agent-bus\ndescription: from the package\n---\nbody\n")
+  if (info !== null) writeFileSync(join(dir, BUILD_INFO), typeof info === "string" ? info : JSON.stringify(info))
+  if (pins !== null) writeFileSync(join(dir, PINS_FILE), pins)
+  return dir
+}
+// PATH with fakes of the programs package mode looks for (only their presence counts).
+function fakePath(names: string[]): string {
+  const bin = mkdtempSync(join(tmp, "bin-"))
+  for (const n of names) writeFileSync(join(bin, n), "")
+  return bin
+}
+
+test("RT-6.20 step 1: package mode reads the commit and the pins only from the package's own build", () => {
+  const dir = packageDir("pkg with blank")
+  assert.deepEqual(readPackage(dir), { dir, commit: COMMIT, version: "0.110.0", pins: join(dir, PINS_FILE) })
+  assert.equal(readPackage(join(tmp, "nowhere")), null) // no build-info.json: a checkout
+  const refused: Array<[string, any, string | null, RegExp]> = [
+    ["c39", { commit: COMMIT.slice(1), version: "0.110.0" }, "x==1\n", /commit is not 40 lower-case hex/],
+    ["cupper", { commit: COMMIT.toUpperCase(), version: "0.110.0" }, "x==1\n", /commit is not 40/],
+    ["cblank", { commit: COMMIT.slice(0, 20) + " " + COMMIT.slice(21), version: "0.110.0" }, "x==1\n", /commit is not 40/],
+    ["coption", { commit: "--from x", version: "0.110.0" }, "x==1\n", /commit is not 40/],
+    ["cnewline", { commit: COMMIT + "\n", version: "0.110.0" }, "x==1\n", /commit is not 40/],
+    ["cnone", { version: "0.110.0" }, "x==1\n", /commit is not 40/],
+    ["vbad", { commit: COMMIT, version: "0.110" }, "x==1\n", /version is not x\.y\.z/],
+    ["json", "{commit", "x==1\n", /not readable JSON/],
+    ["nopins", { commit: COMMIT, version: "0.110.0" }, null, /pins\.txt is missing: the package starts no server/],
+    ["emptypins", { commit: COMMIT, version: "0.110.0" }, "", /holds no pin/],
+    ["commentpins", { commit: COMMIT, version: "0.110.0" }, "# only a comment\n   # via x\n", /holds no pin/],
+  ]
+  for (const [name, info, pins, why] of refused) {
+    const got = readPackage(packageDir(name, info, pins))
+    assert.equal(typeof got, "string", name)
+    assert.match(got as string, why, name)
+  }
+})
+
+test("RT-6.20 step 1: the start in package mode is uvx at the commit with the pins, as separate arguments", () => {
+  const dir = packageDir("pkg cmd")
+  const pkg = readPackage(dir) as any
+  const command = packageCommand(pkg)
+  assert.deepEqual(command, ["uvx", "--isolated", "--from",
+    `git+https://github.com/dembaca/ai-agent-bus@${COMMIT}#subdirectory=mcp`, "--constraints", join(dir, PINS_FILE),
+    "mattermost-ai-agent-bus-mcp"])
+  assert.ok(command.includes(join(tmp, "pkg cmd", PINS_FILE)), "a path with a blank stays one argument")
+  assert.deepEqual(pinsArgs("/p/pins.txt"), ["--constraints", "/p/pins.txt"])
+  const m = new Map<string, any>()
+  const ed = { list: () => [...m.entries()], get: (n: string) => m.get(n), set: (n: string, c: any) => m.set(n, c),
+               remove: (n: string) => void m.delete(n) }
+  // Its server is the bus's under any name (runsBus): a hand-made entry with it is kept.
+  m.set("mine", { type: "local", command })
+  assert.equal(addMcp(ed, {}, null, ws, {}, "", pkg), true)
+  assert.deepEqual([...m.keys()], ["mine"])
+  assert.deepEqual(dropMcp(ed), ["mine"])
+  addMcp(ed, {}, null, ws, { HOME: "/h" }, "ses_1", pkg)
+  assert.deepEqual(m.get(SERVER), { type: "local", cwd: ws, command, codemode: false, timeout: { startup: START_MS },
+    environment: { CLAUDE_CODE_SESSION_ID: "", CLAUDE_PROJECT_DIR: "", CB_CHANNEL_PUSH: "0", CB_WORKSPACE: ws,
+      CB_RUNNING_COMMIT: COMMIT, GIT_TERMINAL_PROMPT: "0", GIT_HTTP_LOW_SPEED_LIMIT: "1000",
+      GIT_HTTP_LOW_SPEED_TIME: "30", OPENCODE_SESSION_ID: "ses_1" } })
+  // The package sets the commit, not the person: a user's environment cannot name another.
+  m.clear()
+  addMcp(ed, { environment: { CB_RUNNING_COMMIT: "f".repeat(40) } }, null, ws, {}, "", pkg)
+  assert.equal(m.get(SERVER).environment.CB_RUNNING_COMMIT, COMMIT)
+  // The user's own command stays theirs: no package settings on it.
+  m.clear()
+  addMcp(ed, { command: ["my-bus"] }, null, ws, {}, "", pkg)
+  assert.deepEqual(m.get(SERVER).command, ["my-bus"])
+  assert.equal(m.get(SERVER).environment.CB_RUNNING_COMMIT, undefined)
+  assert.equal(m.get(SERVER).timeout, undefined)
+})
+
+test("RT-6.20 step 1: setup in package mode adds the uvx server and the package's skill; a checkout still wins", async () => {
+  const dir = packageDir("pkg setup")
+  const oldHere = placeOf.here
+  const oldPath = process.env.PATH
+  try {
+    placeOf.here = join(dir, "plugin", "mattermost-agent-bus.ts")
+    process.env.PATH = fakePath(["uvx", "git"])
+    const fx = await start()
+    const srv = fx.mcpServers.get(SERVER)
+    assert.equal(srv.command[0], "uvx")
+    assert.ok(srv.command.includes(`git+https://github.com/dembaca/ai-agent-bus@${COMMIT}#subdirectory=mcp`))
+    assert.equal(srv.environment.UV_PROJECT_ENVIRONMENT, undefined)
+    assert.equal(srv.environment.CB_RUNNING_COMMIT, COMMIT)
+    assert.equal(fx.skills.get(SKILL).path, join(dir, "skills", SKILL, "SKILL.md"))
+    assert.equal(fx.skills.get(SKILL).description, "from the package")
+    await fx.cleanup()
+    // The option `root` (or CB_AGENT_BUS_ROOT) names a checkout: checkout mode, as before.
+    const co = await start({ root: REPO })
+    assert.deepEqual(co.mcpServers.get(SERVER).command.slice(0, 3), ["uv", "run", "--locked"])
+    assert.equal(busPackage({}, { CB_AGENT_BUS_ROOT: REPO }, placeOf.here), null)
+    await co.cleanup()
+    // No uvx or no git: no server, the reason in the log.
+    process.env.PATH = fakePath(["git"])
+    const warned: string[] = []
+    const orig = console.warn
+    console.warn = (...a: unknown[]) => { warned.push(a.map(String).join(" ")) }
+    try {
+      const none = await start()
+      assert.equal(none.mcpServers.get(SERVER), undefined)
+      assert.equal(none.skills.get(SKILL), undefined) // no server, no skill: as without a checkout
+      await none.cleanup()
+      process.env.PATH = fakePath(["uvx"])
+      const nogit = await start()
+      assert.equal(nogit.mcpServers.get(SERVER), undefined)  // uv needs git at every start
+      await nogit.cleanup()
+      // A refused build: no server, and no fall back to a checkout.
+      writeFileSync(join(dir, BUILD_INFO), JSON.stringify({ commit: "--from x", version: "0.110.0" }))
+      const bad = await start()
+      assert.equal(bad.mcpServers.get(SERVER), undefined)
+      await bad.cleanup()
+    } finally {
+      console.warn = orig
+    }
+    assert.ok(warned.some((w) => w.includes(`no MCP server: uvx (uv ${UV_LEAST} or later) not on PATH`)), warned.join("\n"))
+    assert.ok(warned.some((w) => w.includes("no MCP server: git not on PATH")), warned.join("\n"))
+    assert.ok(warned.some((w) => w.includes("the commit is not 40 lower-case hex digits")), warned.join("\n"))
+  } finally {
+    placeOf.here = oldHere
+    process.env.PATH = oldPath
+  }
 })
 
 test("RT-6.20: a turn: working, drain at the end as synthetic input, then listening", async () => {

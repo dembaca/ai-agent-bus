@@ -175,6 +175,25 @@ before 0.5.0 are described in the git history.
   that status is the holder's they saw last). A presence label holding the words `handed to` is dropped, as
   one holding `take pending` already was.
 
+- **The OpenCode plugin and the pi extension as packages, without a checkout (#464, plan row 10;
+  not published yet).** `scripts/pack-packages.sh <commit> <version> <out dir>` lays out both
+  from a commit's own files, with the bus skill, `build-info.json` (the commit and the version)
+  and `pins.txt`; nothing commits either file. A plugin or extension whose directory carries them
+  starts the MCP server with `uvx --isolated --from git+https://github.com/dembaca/ai-agent-bus@<commit>#subdirectory=mcp
+  --constraints pins.txt mattermost-ai-agent-bus-mcp` and hands it `CB_RUNNING_COMMIT`; with the
+  option `root` or `CB_AGENT_BUS_ROOT` naming a checkout, or without `build-info.json`, everything
+  is as before. The commit counts only as exactly 40 lower-case hex digits from the package's own
+  file; a refused build-info, missing or empty pins, or `uvx` or `git` not on `PATH` add no server
+  and say why. Measured before the build: `uvx` from git does not install what `uv.lock` pins (19 of
+  42 packages floated) and checks no hashes, so the pins are a constraints file of exact versions
+  for now, the form pending the owner's answer (bus ask n1:ai-agent-bus-dev:7933), and the MCP
+  server refuses to start when an installed dependency's version is not the one its commit's
+  `uv.lock` names. The server's wheel carries the skill and that lock; it reads the skill only
+  from its own package, takes its version from the installed package without a checkout, and
+  `bus_info`'s pin compares tag and commit when the package names the commit. Needs uv 0.6.5 or
+  later. The `bin/` scripts are not in the packages. The site and README still describe the
+  checkout install: no package is published until the publishing workflow (plan row 11).
+
 ## 0.109.0
 
 Needs: bridge on this release before the login service.

@@ -160,7 +160,7 @@
   "mcp/src/mattermost_ai_agent_bus/websocket_inbox.py::_gate": [26],
   "mcp/src/mattermost_ai_agent_bus/websocket_inbox.py::_on_post": [18],
   "opencode/plugin/mattermost-agent-bus.ts::(anonymous)": [21],
-  "opencode/plugin/mattermost-agent-bus.ts::addMcp": [21],
+  "opencode/plugin/mattermost-agent-bus.ts::addMcp": [18],
   "opencode/plugin/mattermost-agent-bus.ts::listen": [23],
   "opencode/plugin/mattermost-agent-bus.ts::onEvent": [30],
   "opencode/plugin/mattermost-agent-bus.ts::turnEnded": [32],

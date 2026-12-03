@@ -47,7 +47,7 @@ import type { Plugin } from "@opencode/plugin"
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
-import { basename, dirname, join } from "node:path"
+import { basename, delimiter, dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import type { Tracker } from "./usage.ts"
 
@@ -295,6 +295,90 @@ export function venvDir(env: Env, root: string): string {
   const cache = env.XDG_CACHE_HOME || join(env.HOME || homedir(), ".cache")
   return join(cache, "mm-agent-bus", `venv-${sha16(real(root) || root)}`)
 }
+
+// Package mode (ADR-015 point 3; RT-6.20 step 1, RT-6.27 step 1): the package's
+// directory carries build-info.json ({"commit", "version"}), which only
+// scripts/pack-packages.sh writes and nothing commits, and the pins file beside it.
+// The MCP server then comes from the repository at that commit by uvx, never from a
+// checkout: a tag's name can be pointed elsewhere, a commit cannot.
+export const BUILD_INFO = "build-info.json"
+export const PINS_FILE = "pins.txt"
+export const REPO_GIT = "git+https://github.com/dembaca/ai-agent-bus"
+// The least uv whose uvx takes constraints (measured for #464).
+export const UV_LEAST = "0.6.5"
+// The bound of a start in package mode (ms): a first one clones, builds and downloads.
+export const START_MS = 180_000
+const PKG_COMMIT = /^[0-9a-f]{40}$/
+const PKG_VERSION = /^[0-9]+\.[0-9]+\.[0-9]+$/
+export type Pkg = { dir: string; commit: string; version: string; pins: string }
+
+// The package's build in `dir`: null without build-info.json (no package: a
+// checkout), the reason when it is refused (no server then: never a start without
+// its commit or without its pins).
+export function readPackage(dir: string): Pkg | string | null {
+  const info = join(dir, BUILD_INFO)
+  if (!existsSync(info)) return null
+  let data: any
+  try {
+    data = JSON.parse(readFileSync(info, "utf8"))
+  } catch {
+    return `${info} is not readable JSON`
+  }
+  const commit = data?.commit
+  const version = data?.version
+  if (typeof commit !== "string" || !PKG_COMMIT.test(commit)) return `${info}: the commit is not 40 lower-case hex digits`
+  if (typeof version !== "string" || !PKG_VERSION.test(version)) return `${info}: the version is not x.y.z`
+  const pins = join(dir, PINS_FILE)
+  let text: string
+  try {
+    text = readFileSync(pins, "utf8")
+  } catch {
+    return `${pins} is missing: the package starts no server without its pins`
+  }
+  if (!text.split(/\r?\n/).some((l) => /^[A-Za-z0-9]/.test(l))) {
+    return `${pins} holds no pin: the package starts no server without its pins`
+  }
+  return { dir, commit, version, pins }
+}
+
+// How the pins reach uvx: a constraints file of exact versions (uv export
+// --no-hashes), since uvx checks no hashes (#464). The one place to change.
+export function pinsArgs(pins: string): string[] {
+  return ["--constraints", pins]
+}
+
+// The start in package mode: uvx with separate arguments, never through a shell;
+// --isolated, so a tool installed by hand never runs in its place.
+export function packageCommand(pkg: Pkg): string[] {
+  return ["uvx", "--isolated", "--from", `${REPO_GIT}@${pkg.commit}#subdirectory=mcp`, ...pinsArgs(pkg.pins),
+          "mattermost-ai-agent-bus-mcp"]
+}
+
+// What the package hands its server: the commit (it informs only: bus_info's pin),
+// and git bounded, so a start without network ends with a reason, never a hang: no
+// credential prompt, an abort below 1 kB/s for 30 s.
+export function packageEnv(pkg: Pkg): Record<string, string> {
+  return { CB_RUNNING_COMMIT: pkg.commit, GIT_TERMINAL_PROMPT: "0", GIT_HTTP_LOW_SPEED_LIMIT: "1000",
+           GIT_HTTP_LOW_SPEED_TIME: "30" }
+}
+
+// What package mode needs on PATH and lacks: uvx, and git, with which uv fetches the
+// commit and looks at it again at every start, from a warm cache too (measured, #464).
+export function missingTools(env: Env): string[] {
+  const dirs = (env.PATH ?? "").split(delimiter).filter(Boolean)
+  return ["uvx", "git"].filter((name) => !dirs.some((d) => existsSync(join(d, name))))
+}
+
+// The package's line for the person when it adds no server: a refused build, or a
+// program missing that every start needs. Checkout mode (null) has none.
+export function packageNotes(found: Pkg | string | null, env: Env): { pkg: Pkg | null; notes: string[] } {
+  if (found === null) return { pkg: null, notes: [] }
+  if (typeof found === "string") return { pkg: null, notes: [`${SERVER}: no MCP server: ${found}`] }
+  const missing = missingTools(env)
+  if (!missing.length) return { pkg: found, notes: [] }
+  const need = missing.map((n) => (n === "uvx" ? `uvx (uv ${UV_LEAST} or later)` : n)).join(" and ")
+  return { pkg: null, notes: [`${SERVER}: no MCP server: ${need} not on PATH, which the package's start needs`] }
+}
 // keep-in-step: end
 
 // The long poll's wait in seconds: the option, else WAIT_SEC; 10 to 55 (a
@@ -375,6 +459,30 @@ export function busRoot(options: Options, env: Env, here: string): string | null
     if (dir && existsSync(join(dir, "mcp", "pyproject.toml"))) return dir
   }
   return null
+}
+
+// Package mode (RT-6.20 step 1): neither the option `root` nor CB_AGENT_BUS_ROOT
+// names a checkout, and the package's directory (opencode/, two up from this file)
+// carries build-info.json. null: checkout mode, as before.
+export function busPackage(options: Options, env: Env, here: string): Pkg | string | null {
+  const configured = rootOf(env)
+  if (configured === null) return null
+  for (const dir of [options.root, configured]) {
+    if (dir && existsSync(join(dir, "mcp", "pyproject.toml"))) return null
+  }
+  return readPackage(dirname(dirname(real(here) || here)))
+}
+// Where this file lies (a test points it at a package).
+export const placeOf = { here: fileURLToPath(import.meta.url) }
+
+// Package mode (build-info.json beside the plugin) or a checkout (RT-6.20 step 1); a
+// refused package says why once in the log and has neither. The package carries the
+// skill in its own directory (scripts/pack-packages.sh).
+export function busSource(options: Options, env: Env, here: string) {
+  const { pkg, notes } = packageNotes(busPackage(options, env, here), env)
+  for (const note of notes) console.warn(`[${SERVER}] ${note} (adapters/opencode.md)`)
+  const root = pkg || notes.length ? null : busRoot(options, env, here)
+  return { root, pkg, skillRoot: root ?? pkg?.dir ?? null }
 }
 
 // A corral session's relay variables (RT-6.18): the bus of this process is
@@ -466,8 +574,23 @@ export function serverEnvRefused(environment: Record<string, string>): boolean {
   }
 }
 
+// The server's start (RT-6.20 step 1): the user's `command` as given; in package mode
+// uvx from the repository at the package's commit with its pins, the package's
+// variables over the user's (`after`) and a bound for a first start that fetches;
+// else the checkout's locked environment, its Python environment in the user's cache
+// (`before`, venvDir): the tree may be read-only, a checkout under a corral read grant
+// or the host copy, whose own mcp/.venv is the host's. No command without either.
+type Start = { command: string[] | null; before: Record<string, string>; after: Record<string, string>; entry: Json }
+function serverStart(options: Options, root: string | null, pkg: Pkg | null, env: Env): Start {
+  if (options.command) return { command: options.command, before: {}, after: {}, entry: {} }
+  if (pkg) return { command: packageCommand(pkg), before: {}, after: packageEnv(pkg), entry: { timeout: { startup: START_MS } } }
+  if (!root) return { command: null, before: {}, after: {}, entry: {} }
+  return { command: ["uv", "run", "--locked", "--project", join(root, "mcp"), "mattermost-ai-agent-bus-mcp"],
+           before: { UV_PROJECT_ENVIRONMENT: venvDir(env, root) }, after: {}, entry: {} }
+}
+
 export function addMcp(editor: any, options: Options, root: string | null, directory: string,
-                       env: Env = {}, session = ""): boolean {
+                       env: Env = {}, session = "", pkg: Pkg | null = null): boolean {
   const ownName: string | undefined = editor.get(SERVER) ? SERVER
     : editor.list().find(([, cfg]: [string, any]) => runsBus(cfg))?.[0]
   const own = ownName ? editor.get(ownName) : undefined
@@ -478,9 +601,7 @@ export function addMcp(editor: any, options: Options, root: string | null, direc
   }
   if (options.mcp !== false && !own) {
     if (serverEnvRefused(options.environment ?? {})) return false
-    const command =
-      options.command ??
-      (root ? ["uv", "run", "--locked", "--project", join(root, "mcp"), "mattermost-ai-agent-bus-mcp"] : null)
+    const start = serverStart(options, root, pkg, env)
     // The secret is never written here: the server inherits the OpenCode
     // service's environment, or the user's command fetches it
     // (adapters/opencode.md). A Claude Code session's id and project,
@@ -488,14 +609,10 @@ export function addMcp(editor: any, options: Options, root: string | null, direc
     // server's files on that session: blanked, and the workspace named, where
     // busFile looks (RT-6.20 step 2). No channel push: that is Claude Code's.
     const dir = real(directory) || directory
-    // The default command's Python environment in the user's cache (venvDir):
-    // the tree may be read-only, a checkout under a corral read grant or the
-    // host copy, whose own mcp/.venv is the host's.
-    const venv = !options.command && root ? { UV_PROJECT_ENVIRONMENT: venvDir(env, root) } : {}
     // The two settings under their new names only (#169).
     const environment = { CLAUDE_CODE_SESSION_ID: "", CLAUDE_PROJECT_DIR: "",
                           CB_CHANNEL_PUSH: "0", CB_WORKSPACE: dir,
-                          ...venv, ...(options.environment ?? {}),
+                          ...start.before, ...(options.environment ?? {}), ...start.after,
                           ...(session ? { OPENCODE_SESSION_ID: session } : {}) }
     // Direct tools, not Code Mode (issue #152): the model sees the bus tools and
     // their docs as written, as in Claude Code and pi, and the token split counts
@@ -503,7 +620,9 @@ export function addMcp(editor: any, options: Options, root: string | null, direc
     // request (≈3,240 with the instructions, mostly cache reads); Code Mode is
     // cheaper on the window but hides the tools behind `execute` — measured in
     // #152. `false` is the server's whole setting, no per-tool one.
-    if (command) editor.set(SERVER, { type: "local", command, environment, cwd: dir, codemode: false })
+    if (start.command) {
+      editor.set(SERVER, { type: "local", command: start.command, environment, cwd: dir, codemode: false, ...start.entry })
+    }
   }
   return Boolean(own && !own.environment?.CB_WORKSPACE)
 }
@@ -1112,7 +1231,7 @@ export async function setup(ctx: Plugin.Context) {
     }
   }
 
-  const root = busRoot(options, env, fileURLToPath(import.meta.url))
+  const { root, pkg, skillRoot } = busSource(options, env, placeOf.here)
   // MM_AGENT_BUS_ROOT without CB_AGENT_BUS_ROOT: refused and reported once, no
   // server is added (docs/env-names.md, "refuse, never ignore").
   const refused = rootRefused(env)
@@ -1124,14 +1243,14 @@ export async function setup(ctx: Plugin.Context) {
       // Every location runs its server from the start; once a session is bound
       // the server gets its id (a reload restarts it), so the endpoint file names
       // that session and no other session's shell uses it (#469, RT-6.17 step 2).
-      unkeyed = addMcp(editor, options, root, directory, env, bound()?.id || "")
+      unkeyed = addMcp(editor, options, root, directory, env, bound()?.id || "", pkg)
       return
     }
     // Under relay variables only the location of the bound session runs the
     // server, with its id; before a session is bound, or for another
     // location's, none (RT-6.20 step 1, RT-6.18 step 6).
     const b = bound()
-    if (b && b.dir === realDir) unkeyed = addMcp(editor, options, root, directory, env, b.id)
+    if (b && b.dir === realDir) unkeyed = addMcp(editor, options, root, directory, env, b.id, pkg)
     else dropMcp(editor)
   }))
   {
@@ -1163,7 +1282,7 @@ export async function setup(ctx: Plugin.Context) {
       }))
     }
   }
-  const skill = skillInfo(root)
+  const skill = skillInfo(skillRoot)
   if (skill) {
     await keep(ctx.skill.transform((editor: any) => {
       if (!editor.get(SKILL)) editor.add(skill)

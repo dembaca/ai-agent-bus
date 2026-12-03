@@ -373,7 +373,7 @@ directory in the first two tables are in `mcp/src/mattermost_ai_agent_bus/`.
 A name read by several components appears in each component's table, since
 each component's pull request renames its own reads.
 
-### The MCP server and the plugin (56)
+### The MCP server and the plugin (57)
 
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
@@ -433,6 +433,7 @@ each component's pull request renames its own reads.
 | `CB_PLANB_TEST` | `CB_PLANB_TEST` | no | `planb.py` | new with #244: no old spelling; plan B pieces switched on for tests, read only while pytest runs a test |
 | `CB_SETTINGS_URL` | `CB_SETTINGS_URL` | no | `hostsettings.py`, `server.py` | new with release 0.110.0 (RT-6.48 step 8): no old spelling; the operator console's address, `https://` only; the MCP server fetches `<address>/settings/v1` once at its start and fills the names not set by hand when the fingerprint matches. Unset: nothing is fetched, everything as before |
 | `CB_SETTINGS_FINGERPRINT` | `CB_SETTINGS_FINGERPRINT` | no | `hostsettings.py`, `server.py` | new with release 0.110.0 (RT-6.48 step 9): no old spelling; the fingerprint the operator handed out by another way than the console, 64 hex characters, or two comma-separated (the current and the next) during a rotation; anything else refuses. Never the computed value `bus_info` shows |
+| `CB_RUNNING_COMMIT` | `CB_RUNNING_COMMIT` | no | `release.py`, `hostsettings.py` | new with release 0.110.0 (RT-6.20 and RT-6.27 step 1): no old spelling; set by an OpenCode or pi package, never by a person: the commit it started the MCP server from, from the package's own `build-info.json`. Only exactly 40 lower-case hex digits count, another form is ignored with a log line. It informs only: `bus_info.settings.pin` then compares tag and commit (RT-6.48 step 13) |
 
 #### Why the channel names get `CB_MM_` and `BRIDGE_HOMES` does not
 
@@ -691,7 +692,7 @@ have no `MM` in their names; the rename gives them one, as the rule says:
 | `CB_CONSOLE_RELEASE_SIGNERS_FILE` | `CB_CONSOLE_RELEASE_SIGNERS_FILE` | no | same | new with 0.110.0: the release keys in authorized_keys form, no options; unset: the pin is `unknown signer` |
 | `CONSOLE_WEB_DIR` | `CB_CONSOLE_WEB_DIR` | no | same, `app.py`; `console/server/Dockerfile` | |
 | `VITE_CONSOLE_API` | `VITE_CB_CONSOLE_API` | no | `console/web/src/main.tsx`, `console/web/src/api/http.ts`, `console/web/vite.config.ts`; `console/server/Dockerfile` | build time only; Vite passes only `VITE_` names to the page, so `VITE_` stays in front; since 0.106.0 the app reads the new name only, and `vite.config.ts` refuses the build when the old name is set alone or to a different value, and warns when both are equal (0.103.0 to 0.105.0: the new name first, else the old one) |
-### The OpenCode plugin (6)
+### The OpenCode plugin (7)
 
 Read in `opencode/plugin/mattermost-agent-bus.ts`, or handed by it to the MCP
 server it starts.
@@ -704,8 +705,9 @@ server it starts.
 | `MM_BUS_MCP_ENDPOINT` | `CB_BUS_MCP_ENDPOINT` | no | same | internal: the old name alone still read |
 | `MM_CHANNEL_PUSH` | `CB_CHANNEL_PUSH` | no | same | handed to the server, under the new name only since 0.106.0; in a user's `environment` the old name alone or differing: reported, no server |
 | `MM_WORKSPACE` | `CB_WORKSPACE` | no | same | handed to the server, under the new name only since 0.106.0; in a user's `environment` the old name alone or differing: reported, no server |
+| `CB_RUNNING_COMMIT` | `CB_RUNNING_COMMIT` | no | same | new with release 0.110.0: no old spelling; handed to the server in package mode only, the commit of the package's `build-info.json`; it wins over one in the user's `environment` (RT-6.20 step 1) |
 
-### The pi extension (6)
+### The pi extension (7)
 
 Read in `pi/mattermost-agent-bus.ts`, or handed by it to the MCP server it
 starts.
@@ -718,6 +720,7 @@ starts.
 | `MM_BUS_MCP_ENDPOINT` | `CB_BUS_MCP_ENDPOINT` | no | same | internal: the old name alone still read |
 | `MM_CHANNEL_PUSH` | `CB_CHANNEL_PUSH` | no | same | handed to the server, under the new name only since 0.106.0 |
 | `MM_WORKSPACE` | `CB_WORKSPACE` | no | same | handed to the server, under the new name only since 0.106.0 |
+| `CB_RUNNING_COMMIT` | `CB_RUNNING_COMMIT` | no | same | new with release 0.110.0: no old spelling; handed to the server in package mode only, the commit of the package's `build-info.json` (RT-6.27 step 1) |
 
 ### Tests and CI (6)
 

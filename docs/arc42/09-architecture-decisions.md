@@ -7509,7 +7509,8 @@ steps 8 to 14). What the build decided where the text above left it open:
 - **`bus_info`'s `settings`** in every branch: the source, the console, the
   computed and given fingerprints, which of the six differ from the confirmed
   set, which of the five others changed since the last start, the pin beside
-  the running version (the tag only: a host does not know its own commit) and
+  the running version (the tag only, unless a package names the commit it
+  started the server from: see *the packages* below) and
   the reason. The pin informs only.
 
 **Built (0.110.0): the login command** (plan row 9, #511; RT-6.34 steps 9 to 11).
@@ -7564,6 +7565,37 @@ What the build decided where the text above left it open:
   is a later option.
 - **A membership is the identity's.** A name that moves on leaves the membership
   with the old `sub`; removing by that name is refused with "use --sub".
+
+**Built (0.110.0): the packages, without publishing** (plan row 10, #464; RT-6.20
+and RT-6.27 step 1). The OpenCode plugin and the pi extension run in two modes:
+from a checkout as before, or as a package whose directory carries
+`build-info.json` and `pins.txt`, which `scripts/pack-packages.sh` writes from a
+commit's own files and nothing commits. Publishing them (decided point 3) is the
+next row; the npm names and scope are not set here.
+
+- **Point 3's check failed as measured.** `uvx` from git does not install what
+  `uv.lock` pins: it has no `--locked`, and without pins it resolved 19 of the 42
+  packages of the export to other versions. It does not check hashes either: a
+  requirements file or a constraints file with a wrong hash installed all the same
+  (uv 0.13.4, also with `UV_REQUIRE_HASHES` and `UV_VERIFY_HASHES`); only
+  `uv pip install --require-hashes` into an environment of its own checks them, which
+  is no `uvx` start.
+- **How the pins are done: pending the owner's answer** (bus ask
+  n1:ai-agent-bus-dev:7933: hashes, exact versions or vendored wheels). Built for now:
+  a constraints file of exact versions, `uv export --frozen --no-dev
+  --no-emit-project --no-hashes` at the commit, passed as `--constraints`; the form
+  is one function on each side (`pins_export` in the script, `pinsArgs` in the
+  plugin and the extension). Because the versions alone are not checked by uv
+  against anything, the MCP server checks them at its start: it carries its commit's
+  `uv.lock` and refuses to start when an installed dependency has another version.
+  The least uv that takes `--constraints` for a tool run is 0.6.5.
+- **The commit comes from the package's build-info only,** exactly 40 lower-case hex
+  digits, and reaches the server as `CB_RUNNING_COMMIT`, which only informs:
+  `bus_info`'s pin then compares tag and commit. The skill comes from the server's own
+  package, never from a path an environment variable names. Point 3's "a commit
+  cannot be pointed elsewhere" holds for the tree; that the commit is one of this
+  repository's releases is the signed tag's and the registry's provenance to prove
+  (RISK-42), not the commit's.
 
 ## ADR-016: The bus without a chat as its source
 

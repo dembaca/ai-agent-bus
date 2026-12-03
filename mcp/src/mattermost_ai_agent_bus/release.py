@@ -15,6 +15,7 @@ harness's marketplace, never the agent.
 from __future__ import annotations
 
 import asyncio
+import importlib.metadata
 import ipaddress
 import json
 import logging
@@ -22,6 +23,7 @@ import os
 import re
 import ssl
 import time
+import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,9 +39,31 @@ log = logging.getLogger(__name__)
 # The tree this server runs from: a checkout, the plugin, or releases/<name>/
 # of an older host copy.
 ROOT = Path(__file__).resolve().parents[3]
-# The bus skill beside the server (optional in a host copy): the handoff after
-# a compaction (RT-6.7) and the overhead counts (RT-6.9) read it.
-SKILL_FILE = ROOT / "skills" / "ai-agent-bus" / "SKILL.md"
+# This package's own directory: src/mattermost_ai_agent_bus/ in a checkout, the
+# installed package when a harness's package starts the server with uvx from the
+# release's commit (ADR-015 point 3, RT-6.20 and RT-6.27 step 1). The wheel carries the
+# skill and the commit's uv.lock (mcp/pyproject.toml, force-include); a checkout's
+# package directory carries neither.
+PACKAGE_DIR = Path(__file__).resolve().parent
+DIST = "mattermost-ai-agent-bus"
+PACKAGED_SKILL = PACKAGE_DIR / "skills" / "ai-agent-bus" / "SKILL.md"
+PACKAGED_LOCK = PACKAGE_DIR / "uv.lock"
+
+
+def _skill_file() -> Path:
+    """The bus skill: the copy in this server's own installed package, else the tree's
+    beside it (a checkout, the plugin). Never a path from the environment: a path an
+    agent can name would hand it its own instructions."""
+    return PACKAGED_SKILL if PACKAGED_SKILL.is_file() else ROOT / "skills" / "ai-agent-bus" / "SKILL.md"
+
+
+# The bus skill (optional in a host copy): the handoff after a compaction (RT-6.7)
+# and the overhead counts (RT-6.9) read it.
+SKILL_FILE = _skill_file()
+# The commit a harness's package started this server from (RT-6.20 and RT-6.27 step 1):
+# set by the package, never by a person; it informs only (bus_info's pin, RT-6.48 step 13).
+COMMIT_ENV = "CB_RUNNING_COMMIT"
+_COMMIT = re.compile(r"^[0-9a-f]{40}$")
 # Plan B piece 14b (ADR-014): the bridge's address for the signed records. Unset
 # is no release notice. Later the setting serves the other signed records too;
 # only the release record is read here yet.
@@ -79,11 +103,85 @@ def _plugin_version() -> str:
     try:
         v = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
     except (OSError, ValueError, KeyError, TypeError):
-        return ""
+        return dist_version()
     return v if isinstance(v, str) and _VER.match(v) else ""
 
 
+def dist_version() -> str:
+    """The installed package's version, for a server without a checkout's
+    `.claude-plugin/plugin.json` (a harness's package, ADR-015 point 3); '' when none."""
+    try:
+        v = importlib.metadata.version(DIST)
+    except importlib.metadata.PackageNotFoundError:
+        return ""
+    return v if _VER.match(v) else ""
+
+
 VERSION = _plugin_version()
+
+
+def running_commit(env: Mapping[str, str] | None = None) -> str:
+    """The commit a harness's package started this server from (`CB_RUNNING_COMMIT`),
+    exactly 40 lower-case hex digits; anything else is ignored with a log line. It
+    informs only: bus_info's pin compares it (RT-6.48 step 13)."""
+    value = (os.environ if env is None else env).get(COMMIT_ENV, "")
+    if value and not _COMMIT.fullmatch(value):
+        log.warning("%s ignored: not 40 lower-case hex digits", COMMIT_ENV)
+        return ""
+    return value
+
+
+def _lock_versions(text: str) -> dict[str, set[str]]:
+    """The versions uv.lock names per package (normalised name), the project's own left out."""
+    data = tomllib.loads(text)
+    out: dict[str, set[str]] = {}
+    for pkg in data.get("package", []):
+        source = pkg.get("source", {})
+        if not isinstance(source, dict) or "editable" in source or "virtual" in source:
+            continue
+        name, version = pkg.get("name"), pkg.get("version")
+        if isinstance(name, str) and isinstance(version, str):
+            out.setdefault(_norm(name), set()).add(version)
+    return out
+
+
+def _norm(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def pins_differ(lock_text: str, installed: Mapping[str, str]) -> list[str]:
+    """`name have (lock: want)` for each installed distribution whose version the lock
+    does not name; names the lock does not hold are not judged."""
+    want = _lock_versions(lock_text)
+    return [f"{name} {have} (lock: {', '.join(sorted(want[_norm(name)]))})"
+            for name, have in sorted(installed.items())
+            if _norm(name) in want and have not in want[_norm(name)]]
+
+
+def check_pins(lock: Path | None = None) -> str:
+    """The start's check of a server installed from a harness's package (RT-6.20 and
+    RT-6.27 step 1): every installed dependency at a version this commit's uv.lock names,
+    since `uvx` takes the package's constraints (exact versions) but no hashes. The
+    reason to refuse the start, '' when they match or the server runs from a checkout
+    (no lock in its package: `uv run --locked` holds it to the lock)."""
+    lock = PACKAGED_LOCK if lock is None else lock
+    try:
+        text = lock.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return ""
+    except (OSError, UnicodeDecodeError) as exc:
+        return f"the package's uv.lock is not readable ({exc}): reinstall the package"
+    try:
+        installed = {str(d.metadata["Name"]): d.version for d in importlib.metadata.distributions()
+                     if d.metadata["Name"]}
+        differ = pins_differ(text, installed)
+    except (tomllib.TOMLDecodeError, KeyError, TypeError) as exc:
+        return f"the package's uv.lock is not readable ({exc}): reinstall the package"
+    if not differ:
+        return ""
+    return ("installed dependencies differ from this release's uv.lock: " + "; ".join(differ[:5])
+            + (f" and {len(differ) - 5} more" if len(differ) > 5 else "")
+            + ": the package's pins were not applied (adapters/opencode.md, adapters/pi.md)")
 
 
 def running(root: Path | None = None) -> str:

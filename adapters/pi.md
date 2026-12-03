@@ -43,6 +43,37 @@ A copied file (not linked) needs `CB_AGENT_BUS_ROOT=/ABS/PATH/ai-agent-bus` (`MM
 in pi's environment. It needs no `npm install`: its only import from pi is types.
 `/reload` loads a changed file (after a `git pull` here).
 
+### As a package (package mode)
+
+Without a checkout the extension runs as a package
+([RT-6.27 step 1](../docs/arc42/06-runtime-view.md#627-pi-turn-cycle-through-its-extension)):
+`scripts/pack-packages.sh <commit> <version> <out dir>` lays out `<out dir>/pi` with
+the extension of that commit, the bus skill, `build-info.json`
+(`{"commit": "<40 hex>", "version": "x.y.z"}`) and `pins.txt` (the MCP server's
+dependencies at that commit's `uv.lock`). The publishing workflow will publish it from
+the signed tag (not yet: until then link or name `<out dir>/pi/mattermost-agent-bus.ts`
+as above). An extension whose directory carries `build-info.json` and no
+`CB_AGENT_BUS_ROOT` naming a checkout registers the MCP server as `uvx --isolated --from
+git+https://github.com/dembaca/ai-agent-bus@<commit>#subdirectory=mcp --constraints
+<package>/pins.txt mattermost-ai-agent-bus-mcp`, hands it `CB_RUNNING_COMMIT` (the
+commit, which `bus_info`'s pin compares) and adds the package's skill directory.
+
+The package's start needs **uv 0.6.5 or later** (`uvx`; older ones lack `--constraints`
+for a tool run), **git** on `PATH` (uv fetches the commit with it at every start, a warm
+cache too), a Python 3.11 or later (uv downloads one when none is there), network to
+github.com and PyPI at the first start of each commit, and a writable uv cache. Without
+`uvx` or `git` on `PATH`, or with a `build-info.json` whose commit is not exactly 40
+lower-case hex digits or whose `pins.txt` is missing or empty, the extension adds no server
+and says why in pi's UI; it never starts one without its pins. A first start that cannot
+fetch (no network, github.com or PyPI unreachable, a slow clone) ends within 180 s (the server's `timeout`) with
+uv's reason in `/mcp`; git never prompts for a password and gives up below 1 kB/s for
+30 s. The server itself refuses to start when an installed dependency's version is not
+the one its commit's `uv.lock` names, so a constraint that was not applied shows. The
+pins are exact versions, no hashes: `uvx` checks none (measured with uv 0.13.4, #464);
+whether they stay that way is pending the owner's answer (bus ask
+n1:ai-agent-bus-dev:7933). The shell scripts in `bin/` are not in the package: they need
+a checkout; the bus tools do the same work.
+
 Before every run the extension puts the server's instructions into the system
 prompt as a section of its own, asked for lazily while they are missing
 (`GET /v1/instructions`, which needs no bus session): pi passes an MCP

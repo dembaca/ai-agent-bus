@@ -34,6 +34,13 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel.sources]
 "src" = ""
 
+# The package without a checkout (ADR-015 point 3, RT-6.20 and RT-6.27 step 1): the
+# server reads the bus skill only from its own package (release.SKILL_FILE) and
+# checks its installed dependencies against this commit's lock (release.check_pins).
+[tool.hatch.build.targets.wheel.force-include]
+"../skills/ai-agent-bus/SKILL.md" = "mattermost_ai_agent_bus/skills/ai-agent-bus/SKILL.md"
+"uv.lock" = "mattermost_ai_agent_bus/uv.lock"
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"

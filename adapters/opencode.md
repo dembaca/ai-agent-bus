@@ -59,6 +59,38 @@ ln -s /ABS/PATH/ai-agent-bus/opencode/plugin/mattermost-agent-bus.ts \
 directory of the checkout, so add the entry by hand. It needs no `npm install`: its only
 import from `@opencode/plugin` is types.
 
+### As a package (package mode)
+
+Without a checkout the plugin runs as a package
+([RT-6.20 step 1](../docs/arc42/06-runtime-view.md#620-opencode-turn-cycle-through-its-plugin)):
+`scripts/pack-packages.sh <commit> <version> <out dir>` lays out `<out dir>/opencode`
+with the plugin's files of that commit, the bus skill, `build-info.json`
+(`{"commit": "<40 hex>", "version": "x.y.z"}`) and `pins.txt` (the MCP server's
+dependencies at that commit's `uv.lock`). The publishing workflow will publish it from
+the signed tag (not yet: until then name that directory in a `plugins` entry,
+`file:///…/out/opencode`). A plugin whose directory carries `build-info.json` and no
+option `root` or `CB_AGENT_BUS_ROOT` naming a checkout starts the MCP server with
+`uvx --isolated --from git+https://github.com/dembaca/ai-agent-bus@<commit>#subdirectory=mcp
+--constraints <package>/pins.txt mattermost-ai-agent-bus-mcp`, hands it
+`CB_RUNNING_COMMIT` (the commit, which `bus_info`'s pin compares) and takes the skill
+from the package.
+
+The package's start needs **uv 0.6.5 or later** (`uvx`; older ones lack `--constraints`
+for a tool run), **git** on `PATH` (uv fetches the commit with it at every start, a warm
+cache too), a Python 3.11 or later (uv downloads one when none is there), network to
+github.com and PyPI at the first start of each commit, and a writable uv cache. Without
+`uvx` or `git` on `PATH`, or with a `build-info.json` whose commit is not exactly 40
+lower-case hex digits or whose `pins.txt` is missing or empty, the plugin adds no server
+and says why once in OpenCode's log; it never starts one without its pins. A first start that cannot
+fetch (no network, github.com or PyPI unreachable, a slow clone) ends within 180 s (the server's `timeout.startup`) with
+uv's reason in OpenCode's MCP status; git never prompts for a password and gives up below 1 kB/s for
+30 s. The server itself refuses to start when an installed dependency's version is not
+the one its commit's `uv.lock` names, so a constraint that was not applied shows. The
+pins are exact versions, no hashes: `uvx` checks none (measured with uv 0.13.4, #464);
+whether they stay that way is pending the owner's answer (bus ask
+n1:ai-agent-bus-dev:7933). The shell scripts in `bin/` are not in the package: they need
+a checkout; the bus tools do the same work.
+
 Options: `root` (the checkout, when the file is copied, not linked; or
 `CB_AGENT_BUS_ROOT`; the old `MM_AGENT_BUS_ROOT` set alone is refused since 0.106.0: no server, no bus, also
 when `root` is set, since a refused name is never ignored), `mcp: false` (add no MCP server), `command` and `environment`
