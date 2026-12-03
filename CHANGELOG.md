@@ -21,6 +21,14 @@ before 0.5.0 are described in the git history.
   (`secret_lines`, refused by line number), with #521's patterns and tests; a `git` remote's
   userinfo passes there.
 
+- **Docs: the crown's amendment (ADR-007 amendment 2, #539), decided by the owner, not built yet.**
+  A coordinator started as a channel keeps the crown while idle as long as its channel is
+  confirmed and its push works; one that takes up no post meant for it loses it as today. Every
+  move of the crown that is no handover will post one line in the home, which no server acts on;
+  `coordinator("release", to=<agent>)` names the next holder, and without a name a pending `take`
+  comes first, then the previous holder if it is reachable, otherwise the election. The build
+  starts with a test of why confirmed, listening holders lost the crown on 2026-12-02 and 03.
+
 ## 0.109.0
 
 Needs: bridge on this release before the login service.
