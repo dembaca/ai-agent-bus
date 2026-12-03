@@ -594,6 +594,15 @@ def _unknown_kept(user_id: str) -> bool:
             and _judged(user_id)[1] and not _silent(user_id))
 
 
+def _renewed_until(now: int, nats: NatsState | None) -> int:
+    """How far the beat renews the mirror: one crown lease; kept through an unknown view (#539),
+    no further than the bound, so the status and the hooks' coordinator flag end with it."""
+    until = now + crown_lease_sec()
+    if nats is not None and not _view_known(nats):
+        until = min(until, int(_nats_mine_at + crown_lease_sec()))
+    return until
+
+
 def _kept_age() -> float:
     """The age of the last proof (#539): the larger of its wall-clock age, which runs on through a
     sleep, and its monotonic age, which a wall clock set back does not shorten; negative (the
@@ -948,11 +957,7 @@ async def _set_status(client: ChatPort, state: str, label: str = "") -> None:
         # In a home over NATS (RT-6.38) the beat extends the mirror only while the NATS view
         # says this agent holds the crown; unknown or down, it runs out on its own.
         if reachable and (nats is None or _nats_mine(uid, nats)):
-            crown = now + crown_lease_sec()  # ADR-007 step 1: the beat renews it
-            if nats is not None and not _view_known(nats):
-                # kept through an unknown view (#539): the mirror, and with it the status and the
-                # hooks' coordinator flag, ends with the bound, not a lease after it
-                crown = min(crown, int(_nats_mine_at + crown_lease_sec()))
+            crown = _renewed_until(now, nats)  # ADR-007 step 1: the beat renews it
         # The marker (ADR-007 amendment, decided 2026-11-12): this holder's server sets
         # the receipts, so the others may claim over a post without one (receipt.py). The
         # mirror of a crown over NATS has none: nobody claims over a missing receipt there.
