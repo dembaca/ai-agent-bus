@@ -26,7 +26,7 @@ code does today and point here where a decision will change them.
 | ADR-014 | Agent-to-agent traffic over NATS JetStream; Mattermost stays the humans' chat behind one central adapter per tenant; agents log in through Keycloak (device flow) and a login service issues 15-minute NATS credentials bound to the host's own key; a clean-room build from Cotal's protocol description with a message format of the bus's own (no wire compatibility with Cotal); tools, hook API and bus logic unchanged behind the ports; parallel operation switched per home channel, the registrar shut down last; the sender NATS-native (last subject token, agents read only through push consumers the login service makes, no signed envelope) | Accepted (2026-11-22) by the owner, with the review's recommendations; three later points open (below), none of them blocks the first NATS code. Phase 2 built; phase 3 built in part in 0.97.0: the login service with the host's Keycloak login, consumers, a home over NATS, owner, presence and crown over NATS (RT-6.34 to RT-6.38), the attestation after 0.97.0 (RT-6.41); phase 1 built in part: the fault-run rig `testrig/` runs against the bus over NATS (first finding: a hard-stopped coordinator's crown passes after 89 to 120 s, target 30 s); not built: the central adapter, the pod path, role addressing, files over NATS, signed human-origin events, shutting the registrar down; agent DMs over NATS built 2026-11-27 behind plan B's switch (#244 piece 3), and every check of a trusted human and of an agent's owner from the login service's records (#244 piece 4), and asks to humans and their answers over NATS (#244 piece 6). Amendment 2026-11-26: phase 5 as plan B (no Mattermost token in any agent), pieces in order, proposed; its switch per channel, a flag in the channel directory, decided by the owner | — |
 | ADR-015 | Operator web console: a web application for the people who look after the agents, with the agents by state, who trusts and who coordinates whom, the bus's statistics as charts, and the open asks answered beside their thread; no chat. It stands alone on the bus on NATS, with Keycloak as its only login and no dependency on Mattermost (decided by the owner on 2026-11-23). Recommended: on NATS as the logged-in operator, with a credential of that person's own from the login service, so NATS says who answered and the asking agent's server still decides whether it approves | Proposed (2026-11-23), not accepted; eight points open for the owner, three decided on 2026-11-23 (ADR-016). Stage 1's read-only pilot is built (2026-11-24): the browser app (#89) and its server (#94) — the login of point 4 and the API of point 10 with its SSE — one read-only NATS account, the pilot's documented deviation, since replaced: the console reads as each logged-in operator with a credential of that person's own from the login service (the addition of 2026-11-25, points 1 to 7, RT-6.43), and the static account is gone. The fleet's "now" carries a monotonic floor: a delivery-silent console ages presence out and drops the crown, a jump of the host's wall clock changes nothing, and only a genuinely newer server stamp re-anchors it (#108). Of the addition of 2026-11-25, the asks and `STATS` on NATS are built too (points 8 to 15, the MCP server's and the console's part, and the login service's stream and rights for them): each MCP server publishes its ask record and its `STATS` parts, the console receives them through each login's own consumers, decodes them strictly and shows the asks read-only and the two reports. #158 adds the metrics page: `GET /metrics` in the Prometheus text format behind the operator's login — the console's own observations aggregated, counted process-wide at the event (requests by bounded route buckets, streams, the readers' connection states, connects, renewals, decoder refusals) and the agent numbers of that session's own reading, served only while it is live, in bounded labels (no agent, owner or home; only the newest versions keep their own label), so a scrape starts nothing and needs no new right; the session cookie is never a scrape credential; the unattended variant the owner approved: a Bearer scrape token gates a listener of the page's own (CB_CONSOLE_METRICS_LISTEN_ADDR, loopback by default), served from a service reading of one fleet and stats book — consumers the login service makes, an account subscribe-only on the two deliver subjects, aggregates only. #201's first piece adds the per-agent numbers the design canvas shows: `GET /v1/agent-stats`, one row per own or trusted agent (its attestation names the logged-in operator as owner or trusted; the owner's decision of 2026-11-27 amending point 15) whose parts the 7-day window holds — the token sums of the last 24 hours and of the window (`all`, the split by token type, the input's bus overhead and coordination over the same parts; n/a without `tok` or for an empty object, never 0, the reports' rule) and the posts, wakes and tool calls of 24 hours, from the same session's own reading as the reports; the aggregate reports (`/v1/stats`, the metrics page) stay visible to every operator for all agents. An agent's version and context on its card come from the presence's `release` and `usage` fields — the 5-hour window and the cost among them, shown as the card's `limits` line, so a session without a Mattermost bot carries the numbers as a bot-backed one does — its repository from the card's optional `project` (added in 0.108.0, #473: `owner/repo`, one line, shown as text and never a link, with the reach `task` and `branch` already have, and an empty one grouped as `no repo`; the list says under itself that a group is the
 exact string an agent states, so two agents saying `bus` share one and a group proves no
-common repository (#473)), and a resumed session's model, task, branch and project from the record its MCP server keeps (#352, RT-6.37 step 6). Permission prompts in the console (the addition of 2026-11-28): decided, not built, read only and for the session's responsible human alone (the agent's owner), on a record of their own in a stream of its own in memory; built after plan B (#244). The theft notice in the console (the additions of 2026-11-28 and 2026-11-29, #373): built; a copied notice stays until its owner says "Seen", which the login service checks and keeps in a bucket of its own and every browser of that owner reads, the console's one write (`notice.confirm.<anchor>.<login>`) before the human review of the risk of a captured console server. The install (the addition of 2026-12-03, #527, #192): decided by the owner, not built — the console serves the settings that hold no secret on a public, read-only endpoint, the bridge's pinned keys are confirmed by hand once, OpenCode and pi install as packages published only from a signed tag, a signature check where the administrator pins the version and none on a host; six points open for the owner | — |
+common repository (#473)), and a resumed session's model, task, branch and project from the record its MCP server keeps (#352, RT-6.37 step 6). Permission prompts in the console (the addition of 2026-11-28): decided, not built, read only and for the session's responsible human alone (the agent's owner), on a record of their own in a stream of its own in memory; built after plan B (#244). The theft notice in the console (the additions of 2026-11-28 and 2026-11-29, #373): built; a copied notice stays until its owner says "Seen", which the login service checks and keeps in a bucket of its own and every browser of that owner reads, the console's one write (`notice.confirm.<anchor>.<login>`) before the human review of the risk of a captured console server. The install (the addition of 2026-12-03, #527, #192): decided by the owner, not built — the console serves the settings that hold no secret on a public, read-only endpoint, the bridge's pinned keys are confirmed by hand once, OpenCode and pi install as packages published only from a signed tag, a signature check where the administrator pins the version and none on a host; its six points and the reads' four proposals decided by the owner the same day | — |
 | ADR-016 | The bus without a chat as its source: Keycloak is the root of identity, keyed by `sub`, with chat accounts bound to it per product; a channel directory on NATS that only the login service writes (name, public or not, members, a binding per chat) replaces Mattermost membership behind `callout.Channels`; one bridge per chat product vouches for its humans, and later a Keycloak login on NATS itself; the login service attests trust lists; agents need no chat. Decided by the owner on 2026-11-23: the directory, Mattermost membership behind a replaceable interface until then, and for the console reading only, a Python server and what an operator sees | Accepted (2026-11-23) by the owner, its nine open points decided by the owner the same day; it changes ADR-014 points 6, 10, 11 and 16. Built in part: the channel directory (RT-6.39) and "in doubt, foreign" (RT-6.16) in 0.97.0; after 0.97.0 the admin API with the import from Mattermost (RT-6.40) and the attested trust lists (RT-6.41). Not built: the bridges, `checkChat` as a binding, agents without a chat, the host's agent name from an anchor that is not the username. Addition 2026-11-24: all Mattermost functions in one service, the bridge in `services/bridge`, the registrar's move as an open step; built step by step, the pilot with one bridge bot | — |
 | ADR-017 | The token split attributes tokens by content, not by cause: a request's tokens go to task work, bus overhead or multi-agent coordination by what its context and output hold, never all to the bus because the bus started the turn | Decided 2026-11-26 with the issue on the token split (#139, its proposed defaults); built for Claude Code (the overhead measurement, RT-6.9 step 2, method 1) | #139 |
 
@@ -7151,15 +7151,17 @@ the same one).
 
 **Addition, 2026-12-03: the install, with settings served by the console**
 (the scope note and plan for release 0.110.0, "the install experience", #527;
-setup through the console, #192). **Status:** the nine answers are decided by
-the owner on 2026-12-03 (bus ask n1:ai-agent-bus-dev:6910, 👍 "take all nine":
-the nine recommendations of the scope note stand as written, with his
-operator-console vision as the frame); the fingerprint's scope over six
-values, the refetch at every start, the release's commit and the pin's failure
-rule are **proposed, pending his go**.
+setup through the console, #192). **Status: decided by the owner on
+2026-12-03, all of it.** The nine answers (bus ask n1:ai-agent-bus-dev:6910,
+👍 "take all nine": the nine recommendations of the scope note stand as
+written, with his operator-console vision as the frame), and then the four
+proposals of the reads (the fingerprint's scope over six values, the refetch at
+every start, the release's commit, the pin's failure rule) and the six points
+below with their recommendations (bus ask n1:ai-agent-bus-dev:7356, 👍 "all ten
+as written"). The crown of a listening coordinator stays with its own issue
+(#539).
 **Not built.** It touches hook trust and release and signing, so every part
-takes the full way, the security read included. Six points are open for the
-owner (below). The two reads of this addition's draft (PR #540) went in on the
+takes the full way, the security read included. The two reads of this addition's draft (PR #540) went in on the
 same day: one fingerprint over six values instead of the keys alone, the
 refetch at every start, the release's commit instead of the tag's name, and
 the rule for a pin that cannot be verified. The base is the amendment proposed for setup through the
@@ -7212,8 +7214,7 @@ serve and change.
      The trust list is set on the host by the agent's owner, never by an
      administrator (the bus without a chat as its source, ADR-016 point 4); a
      list from a public endpoint would be set by whoever runs the console.
-     Whether that changes is the owner's answer (the trust list's question,
-     open point 6).
+     The owner kept it so: the trust list is not served (decided point 6).
    - **The fetch, and when it is repeated.** At every start of the MCP server,
      never during a session. Over `https` only, no redirect to another origin
      followed, a bounded size, values checked as the same settings are today.
@@ -7277,8 +7278,8 @@ serve and change.
      chat message). Otherwise a console taken over before the first hand-out
      would be vouched for by its own operator. A fingerprint copied
      from the console's page would match whatever that console serves, a wrong
-     address included, so the console never serves or shows it. The form in
-     which the person gives it is the owner's answer (open point 1).
+     address included, so the console never serves or shows it. The person
+     gives it as a second value beside the console's address (decided point 1).
    - **A change, a key rotation included.** A start that finds one of the six
      changed refuses with that reason until the person gives the new
      fingerprint; it never goes on with the old set from the cache. A running
@@ -7288,9 +7289,10 @@ serve and change.
      accepted fingerprint there is no moment without a mismatch: a host that
      holds the new value before the change and one that holds the old value
      after it both stay off the bus from their next start until both sides
-     agree. Either that is the stated cost of a rotation, or a host holds two
-     accepted fingerprints, the current and the next, for the time of a
-     change; which of the two is the owner's answer (open point 1).
+     agree. So a host holds two accepted fingerprints for the time of a
+     change, the current and the next (decided point 1): the operator gives
+     the next one with the announcement of the change and drops it once the
+     change is done, and a planned rotation costs no outage.
    - **Where it is kept.** The confirmed set and the cache lie beside the
      login, under corral in the sandbox's home, which the agent can write. A
      steered agent can rewrite both and so send the next start of its own and
@@ -7315,13 +7317,13 @@ serve and change.
      workflow verifies against come from the repository's settings, never from
      the tagged tree, which could bring keys of its own. It publishes through
      npm's trusted publishing (OIDC), so no stored token exists to steal; a
-     token only if the scope cannot use it. Who holds the scope is the owner's
-     answer (open point 3).
+     token only if the scope cannot use it. The owner creates the npm scope once
+     (decided point 3).
 4. **A signature check where the administrator pins the version, none on a
    host.** The pin names tag and commit. The service that holds the pin
    verifies the tag's signature against the release keys, which the operator
-   gives it as configuration; where the pin lives in 0.110.0 is the owner's
-   answer (open point 2).
+   gives it as configuration. In 0.110.0 the pin lives in the console's served
+   settings (decided point 2).
    - **What the pin does on a host.** It informs, it installs and blocks
      nothing: the MCP server compares its own version and commit with the pin,
      and `bus_info` and the login command say when they differ. No host checks
@@ -7368,42 +7370,40 @@ serve and change.
      `bus_info` carries the same state for OpenCode and pi. It reads only what
      the MCP server knows and opens no new way to a credential.
 
-**Open points,** each closed by the owner's answer alone (they touch login,
-keys, signing or trust), each with the plan's recommendation:
+**Decided points,** the owner's answers of 2026-12-03 (bus ask
+n1:ai-agent-bus-dev:7356, each recommendation taken as written; they touch
+login, keys, signing or trust, so they were his alone):
 
-1. **How the person gives the fingerprint:** as a second value beside the
-   console's address, or through a link at the first start to a confirmation
-   page. Recommended: the second value. It works alike on every harness and
-   as a grant under corral and passes no model; a page can come with the
-   writing console, and would have to show a value the console did not make.
-   And at a rotation (see *A change* above): one accepted fingerprint, with
-   every host off the bus from its next start until both sides agree, or two
-   for the time of a change, the current and the next. Recommended: two, the
-   next one given by the operator with the announcement of the change and
-   dropped once the change is done, so a planned rotation costs no outage.
-2. **Where the version is pinned in 0.110.0.** Recommended: in the console's
-   served settings, verified by the console at its start and at a change of
-   the pin; the console as marketplace later, since it has unchecked points
-   of its own.
-3. **Who publishes the packages.** Recommended: the workflow on the signed tag
-   through trusted publishing, under an npm scope the owner creates once; not
-   the owner by hand, and no stored token.
-4. **A withdrawn release in the bridge's signed release record** (the host-side
-   leftovers, #426 point 5): add the claim, or drop the `Withdrawn:` rule.
-   Recommended: add it together with the signature check of the pin (point
-   4), since both change what is signed and take one security read; the same
-   read can weigh moving the pin into that record, under the bridge's keys.
+1. **The fingerprint is a second value beside the console's address,** not a
+   link to a confirmation page: it works alike on every harness and as a grant
+   under corral and passes no model; a page would have to show a value the
+   console did not make. **At a rotation a host holds two accepted
+   fingerprints,** the current and the next, the next given by the operator
+   with the announcement of the change and dropped once it is done, so a
+   planned rotation costs no outage.
+2. **The version is pinned in the console's served settings in 0.110.0,**
+   verified by the console at its start and at a change of the pin; the
+   console as marketplace comes later, since it has unchecked points of its
+   own.
+3. **The packages are published by the workflow on the signed tag** through
+   trusted publishing, under an npm scope the owner creates once; not by hand,
+   and no stored token.
+4. **A withdrawn release becomes a claim of the bridge's signed release
+   record** (the host-side leftovers, #426 point 5), added together with the
+   signature check of the pin (point 4 above), since both change what is
+   signed and take one security read; the same read weighs moving the pin into
+   that record, under the bridge's keys.
 5. **The emergency brake keyed by the Keycloak identity instead of the
-   username** (#336, an open point of ADR-016). Recommended: in 0.111.0, with
-   the limit and the rename procedure stated in the operator guide; not later,
-   since the install release invites the first installations outside the lab.
-6. **Is the trust list served in 0.110.0?** Recommended: no. It stays set by
-   hand on the host, as the decision on the bus without a chat as its source
-   has it (ADR-016 point 4), which this addition does not amend. A served
-   list would be the administrator's and the same for everyone, so its first
-   entry would become every agent's responsible human unless
-   `CB_RESPONSIBLE_HUMAN` is set by hand. A yes is an amendment of that
-   decision with a security read of its own, not a part of this one.
+   username** (#336, an open point of ADR-016) comes in 0.111.0, with the limit
+   and the rename procedure stated in the operator guide; not later, since the
+   install release invites the first installations outside the lab.
+6. **The trust list is not served in 0.110.0.** It stays set by hand on the
+   host, as the decision on the bus without a chat as its source has it
+   (ADR-016 point 4), which this addition does not amend. A served list would
+   be the administrator's and the same for everyone, so its first entry would
+   become every agent's responsible human unless `CB_RESPONSIBLE_HUMAN` is set
+   by hand; serving it later needs an amendment of that decision with a
+   security read of its own.
 
 **Consequences.** A new person installs the plugin or the package, gives it
 the console's address and a fingerprint, approves the login in the browser,
