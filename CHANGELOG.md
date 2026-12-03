@@ -58,22 +58,25 @@ before 0.5.0 are described in the git history.
   a later read inside the backoff names the first failure. A disabled bot frees its place (the lab: limit
   200, 71 active of 656 members), so the limit and the keep are a sizing pair (RT-6.44 step 8, RT-7).
   The lab's 40 active bots of the old registrar are no one's to sweep but its operator's.
-- **The console renders an ask's Markdown, inert (#519, ADR-015's addition of 2026-12-03).** The
-  unfolded ask card (context, recommendation, where and the decision's wording) shows paragraphs
-  with the ask's line breaks, lists with nesting, fenced code blocks kept verbatim, bold, inline code
-  and links; the detail view's ask block shows the need's bold, code and links on its one line.
-  Headings, block quotes and italics stay literal text. The ask is the agent's text, so it is
-  untrusted: a small renderer in the browser app turns it straight into React nodes, with no new
-  dependency and no HTML parsed (a tag stays escaped text). Nothing written in an ask vanishes: a
-  link is an anchor only for an `https://` target made of printable ASCII alone (no space, control,
-  invisible or other non-ASCII character, no backslash) whose authority is a plain ASCII host
-  (letters, digits, hyphens, dots between non-empty labels) with an optional port, so no userinfo
-  `@`, no `%` and no empty host; `https://localhost` and IPv4 literals such as `127.0.0.1` pass. The
-  anchor shows the target's host beside its label, or the bare target when the label reads as an
-  address, carries the target as its title and opens in a new tab (`noopener noreferrer`). Every
-  other link (`http:`, `javascript:`, `data:`, relative, `//host`) and every image show their whole
-  source as text (`[label](target)`, `![alt](src)`), so a target is never hidden and no image loads.
-  The list rows and the start page keep the need as plain text.
+- **The console renders an ask's Markdown, inert (#519, RT-6.43 step 6, ADR-015's addition of
+  2026-12-03).** The unfolded ask card renders context, recommendation and where as Markdown:
+  paragraphs with the ask's line breaks, lists with nesting and their written numbers, fenced code
+  blocks kept verbatim with their info string shown, bold, inline code and links; the detail view's
+  ask block shows the need's bold, code and links on its one line. Headings, block quotes and
+  italics stay literal text. **The decision's wording, which an approval counts for, stays plain
+  text exactly as written.** The ask is the agent's text, so it is untrusted: a small renderer in
+  the browser app turns it straight into React nodes, with no new dependency and no HTML parsed (a
+  tag stays escaped text). Nothing written in an ask vanishes but its markup (the set is named in
+  the ADR). A link is an anchor only for an `https://` target made of printable ASCII alone (no
+  space, control, invisible or other non-ASCII character, no backslash) whose host is letters,
+  digits, hyphens and dots with a letter in it, or a dotted-quad IPv4 address, with an optional port
+  up to 65535 (no userinfo `@`, no `%`; `https://localhost` and `127.0.0.1` pass). The anchor prints
+  its full target in parentheses after its label, carries it as its title and opens in a new tab
+  (`noopener noreferrer`); invisible and direction characters are dropped from the label, and label
+  and target are isolated from each other. Every other link (`http:`, `javascript:`, `data:`,
+  relative, `//host`) and every image show their whole source as text (`[label](target)`,
+  `![alt](src)`), so a target is never hidden and no image loads. The list rows and the start page
+  keep the need as plain text.
 
 ### Fixed
 

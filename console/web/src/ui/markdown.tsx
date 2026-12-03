@@ -1,25 +1,33 @@
 import { Fragment, type ReactNode } from "react"
 import "./markdown.css"
 
-/* An ask's Markdown, rendered inert (#519, ADR-015's addition of 2026-12-03).
+/* An ask's Markdown, rendered inert (#519, RT-6.43 step 6, ADR-015's addition of
+ * 2026-12-03). The console shows an ask's need, context, recommendation and where
+ * with it; the decision a human approves is never Markdown, it stays plain text.
  *
  * An ask is written by an agent, so its text is untrusted. This renderer turns it
  * straight into React nodes and never parses HTML: `<script>`, `<img onerror=…>` and
  * every other tag stay escaped text, and nothing here uses dangerouslySetInnerHTML.
  * It knows paragraphs (the ask's line breaks kept), fenced code blocks (kept whole,
- * verbatim), ordered and unordered lists with nesting, `**bold**`, `` `code` `` and
- * links; headings, block quotes and italics stay literal text. Nothing written
- * may vanish: a link becomes an anchor only for a plain `https://` target with an
- * ASCII host (safeHref), shown with that host beside its label (or as the bare
- * target when the label looks like an address); every other link and every image
- * shows its whole source as text, so nothing loads and no target is hidden. The
- * parser is linear: no regular expression that can backtrack, every search
- * either consumes the text it read or is cached. */
+ * verbatim, the info string shown above), ordered and unordered lists with nesting
+ * (the written numbers kept), `**bold**`, `` `code` `` and links; headings, block
+ * quotes and italics stay literal text.
+ *
+ * Nothing written may vanish. A link becomes an anchor only for a plain `https://`
+ * target (safeHref), and its full target is printed beside its label; every other
+ * link and every image shows its whole source as text, so nothing loads and no
+ * target is hidden. What is dropped is markup alone (DROPPED in the ADR): white
+ * space at a line's ends, the fence lines' backticks or tildes, a code span's
+ * backticks, the `**` of bold, an escaping backslash, a link's `[`, `]` and its
+ * target's parentheses (printed again around it), a list marker (the browser draws
+ * the number), and invisible or direction characters in a link's label. The
+ * parser is linear: no regular expression that can backtrack, every search either
+ * consumes the text it read or is cached. */
 
 type Block =
   | { t: "p"; lines: string[] }
-  | { t: "code"; text: string }
-  | { t: "list"; ordered: boolean; start: number; items: Block[][] }
+  | { t: "code"; info: string; text: string }
+  | { t: "list"; ordered: boolean; nums: number[]; items: Block[][] }
 
 /** Lists nested deeper than this are shown as their text. */
 const MAX_DEPTH = 8
@@ -38,27 +46,42 @@ export function MarkdownInline({ text }: { text: string }) {
   return <>{inline(text, false)}</>
 }
 
-/** The host part of an anchor's authority: ASCII letters, digits, hyphens and
- * dots between non-empty labels, with an optional port. */
-const HOST = /^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*(:[0-9]{1,5})?$/
+/** An anchor's authority: ASCII letters, digits, hyphens and dots between
+ * non-empty labels, with an optional port. */
+const AUTHORITY = /^([A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*)(:([0-9]{1,5}))?$/
 
 /** The target as an anchor's href, or null when it may not be one: only
  * `https://`, every character printable ASCII (no space, control, invisible or
- * non-ASCII character) and no backslash, and an authority that is a plain ASCII
- * host with an optional port (no userinfo `@`, no `%`, no empty host). Loopback
- * and IPv4 literals (`https://localhost`, `https://127.0.0.1`) pass; the host
- * shown beside the label says where the link goes. */
+ * non-ASCII character) and no backslash, and an authority that is a plain host
+ * (validHost) with an optional port up to 65535: no userinfo `@`, no `%`. */
 export function safeHref(target: string): string | null {
   if (!target.startsWith("https://")) return null
   for (let i = 0; i < target.length; i++) {
     const c = target.charCodeAt(i)
     if (c < 0x21 || c > 0x7e || c === 0x5c) return null
   }
-  return HOST.test(hostOf(target)) ? target : null
+  const m = AUTHORITY.exec(authorityOf(target))
+  if (!m || (m[4] !== undefined && Number(m[4]) > 65535)) return null
+  return validHost(m[1]) ? target : null
+}
+
+/** A name with a letter, or a dotted-quad IPv4 (four decimal octets 0 to 255, no
+ * leading zero). A host whose last label is a number (`2130706433`, `0x7f.1`) is
+ * one a browser reads as an IPv4 address in another form: refused. Loopback
+ * (`localhost`, `127.0.0.1`) passes; the target printed beside the label shows it. */
+function validHost(host: string): boolean {
+  const last = host.slice(host.lastIndexOf(".") + 1)
+  if (/^[0-9]+$/.test(last) || /^0x[0-9a-f]*$/i.test(last)) return isDottedQuad(host)
+  return /[A-Za-z]/.test(host)
+}
+
+function isDottedQuad(host: string): boolean {
+  const parts = host.split(".")
+  return parts.length === 4 && parts.every((p) => /^(0|[1-9][0-9]{0,2})$/.test(p) && Number(p) <= 255)
 }
 
 /** The authority of an `https://` target: up to its first `/`, `?` or `#`. */
-function hostOf(href: string): string {
+function authorityOf(href: string): string {
   const rest = href.slice("https://".length)
   for (let i = 0; i < rest.length; i++) {
     const ch = rest[i]
@@ -106,28 +129,35 @@ function parseOne(lines: string[], i: number, depth: number, out: Block[]): numb
   return parsePara(lines, i, depth, out)
 }
 
-/** The opening fence (three or more backticks or tildes, at most three spaces in). */
-function fenceOf(line: string): string | null {
+type Fence = { marker: string; info: string }
+
+/** The opening fence (three or more backticks or tildes, at most three spaces in)
+ * and its info string. A backtick fence whose info string holds a backtick is no
+ * fence (```` ```x``` rest ```` is a line of text, as in CommonMark). */
+function fenceOf(line: string): Fence | null {
   const ind = indentOf(line)
   if (ind > 3) return null
   const ch = line[ind]
   if (ch !== "`" && ch !== "~") return null
   let n = ind
   while (n < line.length && line[n] === ch) n++
-  return n - ind >= 3 ? line.slice(ind, n) : null
+  const info = line.slice(n).trim()
+  if (n - ind < 3 || (ch === "`" && info.includes("`"))) return null
+  return { marker: line.slice(ind, n), info }
 }
 
-function closesFence(line: string, fence: string): boolean {
+function closesFence(line: string, fence: Fence): boolean {
   const own = fenceOf(line)
-  return own !== null && own[0] === fence[0] && own.length >= fence.length &&
-    line.slice(indentOf(line) + own.length).trim() === ""
+  return own !== null && own.marker[0] === fence.marker[0] && own.marker.length >= fence.marker.length &&
+    own.info === ""
 }
 
-/** A fenced code block, kept whole and verbatim up to its closing fence or the end. */
-function parseFence(lines: string[], i: number, fence: string, out: Block[]): number {
+/** A fenced code block, kept whole and verbatim up to its closing fence or the
+ * end, with its info string. */
+function parseFence(lines: string[], i: number, fence: Fence, out: Block[]): number {
   let j = i + 1
   while (j < lines.length && !closesFence(lines[j], fence)) j++
-  out.push({ t: "code", text: lines.slice(i + 1, j).join("\n") })
+  out.push({ t: "code", info: fence.info, text: lines.slice(i + 1, j).join("\n") })
   return j + 1
 }
 
@@ -185,12 +215,14 @@ function markEnd(line: string, indent: number): number {
 function parseList(lines: string[], i: number, depth: number, out: Block[]): number {
   const head = markerOf(lines[i])!
   const items: string[][] = []
+  const nums: number[] = []
   let col = head.col
   let j = i
   while (j < lines.length) {
     const m = markerOf(lines[j])
     if (m && isSibling(m, head)) {
       items.push([m.text])
+      nums.push(m.start)
       col = m.col
       j++
       continue
@@ -199,7 +231,7 @@ function parseList(lines: string[], i: number, depth: number, out: Block[]): num
     if (next === j) break
     j = next
   }
-  out.push({ t: "list", ordered: head.ordered, start: head.start, items: items.map((it) => parseBlocks(it, depth + 1)) })
+  out.push({ t: "list", ordered: head.ordered, nums, items: items.map((it) => parseBlocks(it, depth + 1)) })
   return j
 }
 
@@ -245,12 +277,21 @@ function renderBlocks(blocks: Block[]): ReactNode[] {
 }
 
 function renderBlock(b: Block, key: number): ReactNode {
-  if (b.t === "code") return <pre key={key}><code>{b.text}</code></pre>
+  if (b.t === "code") return renderCode(b.info, b.text, key)
   if (b.t === "p") return <p key={key}>{withBreaks(b.lines)}</p>
-  const items = b.items.map((it, i) => <li key={i}>{renderBlocks(it)}</li>)
-  return b.ordered
-    ? <ol key={key} start={b.start === 1 ? undefined : b.start}>{items}</ol>
-    : <ul key={key}>{items}</ul>
+  if (!b.ordered) return <ul key={key}>{b.items.map((it, i) => <li key={i}>{renderBlocks(it)}</li>)}</ul>
+  // each item keeps the number written for it (`1.` then `5.` reads 1 and 5)
+  return <ol key={key}>{b.items.map((it, i) => <li key={i} value={b.nums[i]}>{renderBlocks(it)}</li>)}</ol>
+}
+
+/** A code block with its info string (```` ```sh ````) shown as its first line. */
+function renderCode(info: string, text: string, key: number): ReactNode {
+  return (
+    <pre key={key}>
+      {info && <span className="md__info">{info}{"\n"}</span>}
+      <code>{text}</code>
+    </pre>
+  )
 }
 
 /** The paragraph's lines, the ask's own line breaks kept as `<br>`. */
@@ -422,26 +463,27 @@ function link(sc: Scan, open: number): boolean {
   const paren = targetEnd(sc, close)
   if (paren < 0) return false
   const href = open === sc.i ? safeHref(sc.s.slice(close + 2, paren).trim()) : null
-  if (href) emit(sc, anchor(label.trim(), href, sc.out.length))
+  if (href) emit(sc, anchor(label, href, sc.out.length))
   else sc.text += sc.s.slice(sc.i, paren + 1)
   sc.i = paren + 1
   return true
 }
 
-/** A label that reads as an address: a scheme, `www.`, an `@`, or a dotted name. */
-function looksLikeAddress(label: string): boolean {
-  return /:\/\/|^www\.|@/i.test(label) || /^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+([/:?#]|$)/.test(label)
-}
+/** Invisible and direction characters (controls, zero-width and bidi marks,
+ * fillers, variation selectors, tags): dropped from a label, so it cannot turn
+ * the target printed beside it around. */
+const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\u{e0000}-\u{e007f}]/gu
 
-/** The anchor always shows where it goes: the label with the target's host
- * beside it, or the bare target when the label is empty or reads as an
- * address (it could name another site); the full target is its title too. */
+/** The anchor always shows where it goes: the label, then the full target in
+ * parentheses; an empty label is the target itself. Label and target are each
+ * isolated from the text around them (markdown.css), and the target is the
+ * anchor's title too. */
 function anchor(label: string, href: string, key: number): ReactNode {
-  const bare = label === "" || looksLikeAddress(label)
+  const shown = label.replace(INVISIBLE, "").trim()
   return (
     <Fragment key={key}>
-      <a href={href} title={href} rel="noopener noreferrer" target="_blank">{bare ? href : label}</a>
-      {!bare && <span className="md__host"> ({hostOf(href)})</span>}
+      <a href={href} title={href} rel="noopener noreferrer" target="_blank" className="md__label">{shown || href}</a>
+      {shown && <span className="md__target"> (<span className="md__url">{href}</span>)</span>}
     </Fragment>
   )
 }

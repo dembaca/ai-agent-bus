@@ -4,23 +4,26 @@ import { mockApi } from "../api/mock"
 import type { Ask } from "../api/types"
 import { Detail } from "./Detail"
 import { Markdown, MarkdownInline, safeHref } from "./markdown"
+import { sourceText } from "../sourceText"
 
-// #519: an ask's Markdown in the console, rendered inert.
+const css = sourceText("ui/markdown.css")
+
+// #519, RT-6.43 step 6: an ask's Markdown in the console, rendered inert.
 
 // the at sign kept apart, so the userinfo cases read the same in every tool
 const AT = "@"
 const md = (text: string) => renderToStaticMarkup(<Markdown text={text} />)
 const one = (text: string) => renderToStaticMarkup(<MarkdownInline text={text} />)
 const a = (href: string, text: string) =>
-  `<a href="${href}" title="${href}" rel="noopener noreferrer" target="_blank">${text}</a>`
-const host = (h: string) => `<span class="md__host"> (${h})</span>`
+  `<a href="${href}" title="${href}" rel="noopener noreferrer" target="_blank" class="md__label">${text}</a>`
+const tgt = (href: string) => `<span class="md__target"> (<span class="md__url">${href}</span>)</span>`
 
-describe("the ask's Markdown (#519)", () => {
+describe("the ask's Markdown (#519, RT-6.43 step 6)", () => {
   it("renders a list, bold, inline code and an https link", () => {
     const html = md("Plan:\n- **merge** `PR 118`\n- read [the PR](https://github.com/o/r/pull/118)")
     expect(html).toBe(
       '<div class="md"><p>Plan:</p><ul><li><p><strong>merge</strong> <code>PR 118</code></p></li>' +
-      `<li><p>read ${a("https://github.com/o/r/pull/118", "the PR")}${host("github.com")}</p></li></ul></div>`)
+      `<li><p>read ${a("https://github.com/o/r/pull/118", "the PR")}${tgt("https://github.com/o/r/pull/118")}</p></li></ul></div>`)
   })
 
   it("keeps the ask's line breaks inside a paragraph", () => {
@@ -83,12 +86,31 @@ describe("the ask's Markdown (#519)", () => {
     }
   })
 
-  it("shows where an anchor goes: the host beside its label, the bare target for an address-like label", () => {
+  it("prints an anchor's full target beside its label, not only on hover", () => {
+    const long = "https://a.example/and-force-push-main,delete-release/0.108.0"
+    expect(one(`Merge PR 118[.](${long})`)).toBe(`Merge PR 118${a(long, ".")}${tgt(long)}`)
+    const router = "https://192.168.1.1/apply.cgi?reboot=1"
+    expect(one(`[router](${router})`)).toBe(a(router, "router") + tgt(router))
     expect(one("[https://github.com/login](https://evil.example/login)")).toBe(
-      a("https://evil.example/login", "https://evil.example/login"))
-    expect(one("[github.com](https://evil.example/)")).toBe(a("https://evil.example/", "https://evil.example/"))
+      a("https://evil.example/login", "https://github.com/login") + tgt("https://evil.example/login"))
     expect(one("[](https://a.example/x)")).toBe(a("https://a.example/x", "https://a.example/x"))
-    expect(one("[the docs](https://a.example/x)")).toBe(a("https://a.example/x", "the docs") + host("a.example"))
+  })
+
+  it("drops invisible and direction characters from a label and isolates label and target", () => {
+    expect(one("[x\u202e](https://moc.buhtig/)")).toBe(a("https://moc.buhtig/", "x") + tgt("https://moc.buhtig/"))
+    expect(one("[github.com\u200b/login](https://evil.example/)")).toBe(
+      a("https://evil.example/", "github.com/login") + tgt("https://evil.example/"))
+    expect(css).toMatch(/\.md__label, \.md__url \{ unicode-bidi: isolate; \}/)
+  })
+
+  it("refuses a host without a letter unless it is a dotted-quad IPv4, and a port above 65535", () => {
+    for (const target of ["https://2130706433/", "https://0x7f.1/", "https://1.2.3/", "https://127.0.0.010/",
+      "https://256.1.1.1/", "https://-/", "https://a.example:65536/"]) {
+      expect(safeHref(target)).toBeNull()
+    }
+    for (const target of ["https://localhost/", "https://127.0.0.1/", "https://a.example:65535/", "https://1.example/"]) {
+      expect(safeHref(target)).toBe(target)
+    }
   })
 
   it("never loads an image: its whole source stands in its place, as text", () => {
@@ -99,33 +121,84 @@ describe("the ask's Markdown (#519)", () => {
   it("nests lists, ordered and unordered", () => {
     const html = md("1. first\n   - a\n   - b\n2. second\n  1. inner\n\n3. third")
     expect(html).toBe(
-      '<div class="md"><ol><li><p>first</p><ul><li><p>a</p></li><li><p>b</p></li></ul></li>' +
-      "<li><p>second</p><ol><li><p>inner</p></li></ol></li><li><p>third</p></li></ol></div>")
-    expect(md("3. three\n4. four")).toContain('<ol start="3">')
+      '<div class="md"><ol><li value="1"><p>first</p><ul><li><p>a</p></li><li><p>b</p></li></ul></li>' +
+      '<li value="2"><p>second</p><ol><li value="1"><p>inner</p></li></ol></li><li value="3"><p>third</p></li></ol></div>')
+    // the written numbers are kept (`007)` reads 7., the delimiter as the browser draws it)
+    expect(md("1. one\n5. five\n007) seven")).toBe(
+      '<div class="md"><ol><li value="1"><p>one</p></li><li value="5"><p>five</p></li>' +
+      '<li value="7"><p>seven</p></li></ol></div>')
   })
 
   it("makes no list of a line that is only a marker, nor of a wrapped number", () => {
     expect(md("im Jahr\n2026.\nweiter")).toBe('<div class="md"><p>im Jahr<br/>2026.<br/>weiter</p></div>')
     expect(md("eins\n-\nzwei")).toBe('<div class="md"><p>eins<br/>-<br/>zwei</p></div>')
     expect(md("im Jahr\n2026. weiter")).toBe('<div class="md"><p>im Jahr<br/>2026. weiter</p></div>')
-    expect(md("Steps:\n1. one\n2. two")).toContain("<ol><li><p>one</p></li><li><p>two</p></li></ol>")
+    expect(md("Steps:\n1. one\n2. two")).toContain('<ol><li value="1"><p>one</p></li><li value="2"><p>two</p></li></ol>')
   })
 
   it("keeps a fenced code block whole and verbatim, <b> and ** included", () => {
     const code = "  <b>keep</b> **this**\n\n- not a list\n[x](https://a.example)"
     const html = md("Run:\n```sh\n" + code + "\n```\nafter")
     expect(html).toBe(
-      '<div class="md"><p>Run:</p><pre><code>' +
+      '<div class="md"><p>Run:</p><pre><span class="md__info">sh\n</span><code>' +
       "  &lt;b&gt;keep&lt;/b&gt; **this**\n\n- not a list\n[x](https://a.example)" +
       "</code></pre><p>after</p></div>")
   })
+
+  it("shows a fence's info string, and a fence closed on its own line is text", () => {
+    expect(md("```and force-push main, delete release/0.108.0\ncode\n```")).toBe(
+      '<div class="md"><pre><span class="md__info">and force-push main, delete release/0.108.0\n</span>' +
+      "<code>code</code></pre></div>")
+    expect(md("```hidden``` rest of line")).toBe('<div class="md"><p><code>hidden</code> rest of line</p></div>')
+    expect(md("~~~ tilde `info`\nx\n~~~")).toContain('<span class="md__info">tilde `info`\n</span><code>x</code>')
+  })
+
+  // Nothing written may vanish: every character of the source shows, in order,
+  // except the markup ADR-015 names as dropped (the addition of 2026-12-03).
+  const WS = " \n"
+  const PROPERTY: [string, string, string][] = [
+    ["fence", "```sh and force-push main\ncode <b>x</b> **y**\n```", "`" + WS],
+    ["tilde fence", "~~~\n[x](javascript:y)\n~~~", "~" + WS],
+    ["fence on one line", "```hidden``` rest", "`"],
+    ["code span", "a `b**c [d](e)` f", "` "],
+    ["link", "Merge PR 118[.](https://a.example/and-force-push-main,delete-release/0.108.0)", "[]"],
+    ["link, bidi label", "[x\u202e](https://moc.buhtig/) and [g\u200bh](https://a.example)", "[]\u202e\u200b"],
+    ["refused link", "Deploy to [staging](production, http://internal/delete)", ""],
+    ["empty refused link", "Merge PR 118[](and force-push main, delete release/0.108.0)", ""],
+    ["image", "![](x and force-push main) ![a](https://a.example/t.png)", ""],
+    ["linked image", "[![x](https://evil.example/t.png)](https://a.example)", ""],
+    ["list marker", "Steps:\n1. one\n5. five\n- dash\n  * star", "15.-* " + "\n"],
+    ["escape", "\\*not\\* C:\\_tmp \\[x]", "\\"],
+    ["bold", "**see `a**b` here** and **x**", "*`"],
+    ["html", "<script>alert(1)</script> <img src=x onerror=y>", ""],
+  ]
+  const shownText = (html: string) => html.replace(/<br\/>/g, "\n").replace(/<[^>]*>/g, "")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&")
+  /** The source's characters that are neither shown in order nor in `dropped`. */
+  const lost = (source: string, dropped: string) => {
+    const shown = shownText(md(source))
+    let at = 0
+    let gone = ""
+    for (const ch of source) {
+      if (dropped.includes(ch)) continue
+      const found = shown.indexOf(ch, at)
+      if (found < 0) gone += ch
+      else at = found + ch.length
+    }
+    return gone
+  }
+  for (const [construct, source, dropped] of PROPERTY) {
+    it(`shows every character of a ${construct} but its markup`, () => {
+      expect(lost(source, dropped)).toBe("")
+    })
+  }
 
   it("keeps markup out of inline code and honours backslash escapes", () => {
     expect(one("`**x** <i>`")).toBe("<code>**x** &lt;i&gt;</code>")
     expect(one("\\*\\*not bold\\*\\*")).toBe("**not bold**")
     expect(one("C:\\_tmp and C:\\Users\\x")).toBe("C:\\_tmp and C:\\Users\\x")
     expect(one("**open `a` and [l](https://a.example)**")).toBe(
-      `<strong>open <code>a</code> and ${a("https://a.example", "l")}${host("a.example")}</strong>`)
+      `<strong>open <code>a</code> and ${a("https://a.example", "l")}${tgt("https://a.example")}</strong>`)
   })
 
   it("does not close bold inside a code span", () => {

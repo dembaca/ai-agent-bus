@@ -21,4 +21,8 @@
 }
 .md pre code { padding: 0; background: none; }
 .md a { color: var(--task); text-decoration: underline; }
-.md__host { color: var(--muted); }
+/* a link's label and its printed target, each isolated: no direction character
+   in one can turn the other around (#519) */
+.md__label, .md__url { unicode-bidi: isolate; }
+.md__target { color: var(--muted); overflow-wrap: anywhere; }
+.md__info { color: var(--muted); }

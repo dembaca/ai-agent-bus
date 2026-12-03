@@ -92,8 +92,8 @@ describe("Asks (#285)", () => {
 
   it("the answer box counts as approval of the decision's wording, never of the title", () => {
     const html = unfolded({ ...base, ...card })
-    expect(html).toMatch(/This counts as your approval of:<\/p><div class="md asks__text asks__decision"><p>Merge PR 118 into main<\/p><\/div>/)
-    expect(html).not.toMatch(/asks__decision"><p>Ship it\?/)
+    expect(html).toMatch(/This counts as your approval of:<\/p><p class="asks__text asks__decision">Merge PR 118 into main<\/p>/)
+    expect(html).not.toMatch(/asks__decision">Ship it\?/)
     const none = unfolded(base)
     expect(none).not.toContain("This counts as your approval of:")
     expect(none).toContain("states no decision of its own")
@@ -114,11 +114,20 @@ describe("Asks (#285)", () => {
     })
     expect(html).toContain("<ul><li><p><strong>merge</strong> <code>PR 118</code> first</p></li>")
     expect(html).toContain('<a href="https://github.com/o/r/pull/118" title="https://github.com/o/r/pull/118" ' +
-      'rel="noopener noreferrer" target="_blank">the PR</a><span class="md__host"> (github.com)</span>')
+      'rel="noopener noreferrer" target="_blank" class="md__label">the PR</a>' +
+      '<span class="md__target"> (<span class="md__url">https://github.com/o/r/pull/118</span>)</span>')
     expect(html).not.toContain("<script")
     expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt; and [click](javascript:alert(1))")
     expect(html).not.toContain('href="javascript:')
     expect(html).toContain("Merge &lt;b&gt;PR 118&lt;/b&gt;")
+  })
+
+  it("shows the decision an approval counts for as plain text, exactly as written (#519)", () => {
+    const decision = "Merge **PR 118** [into](https://a.example) main\n  - then `tag`\n```x\ny\n```"
+    const html = unfolded({ ...base, decision })
+    const box = html.slice(html.indexOf("This counts as your approval of:"))
+    expect(box).toContain(`<p class="asks__text asks__decision">${decision.replace(/\n/g, "\n")}</p>`)
+    expect(box).not.toMatch(/<strong>PR|<a |<code>|<pre>|<li>/)
   })
 
   it("answer 5: the answered state replaces the state in its column", () => {
