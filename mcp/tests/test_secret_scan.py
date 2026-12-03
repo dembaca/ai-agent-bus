@@ -317,6 +317,12 @@ STEM_TABLE = [
     ("signal 9", None, "sig whole only, signat anywhere"),
     ("assess", None, "sess only at a start"),
     ("compass", None, "pass whole only"),
+    ("SMTP_PASS=hunter2", R, "pass as a longer name's part"),
+    ("pass=hunter2", R, "pass before `=`"),
+    ("no agent name; pass name or call session_start first", None, "pass the verb: the bus's own error"),
+    ("no human to ask: pass human, or set CB_RESPONSIBLE_HUMAN / CB_TRUSTED_HUMANS", None, "pass the verb"),
+    ("the channel of the root post is not known here: pass channel_id, the ~name of the post's channel; "
+     "nothing sent", None, "pass the verb (#470's refusal, piece 7)"),
     ("bypass mode is off", None, "pass whole only"),
     ("missing key: channel_id", None, "key: channel_id is no value-like token"),
     ("exit code 1", None, "code: 1 is no value-like token"),

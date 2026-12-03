@@ -22,7 +22,8 @@ design call on #530): a line holding one is redacted from the stem's word to the
 a quoted string or a credential-like token before it goes too. The stems, matched in any case:
 `passw`, `passphrase`, `pwd`, `secret`, `token`, `cred`, `bearer`, `jwt`, `cookie`, `apikey`,
 `signat`, `mmauth` anywhere in a word; `auth` (not `author`), `sess`, `private`, `enroll` at a
-word's or a name part's start; `pass`, `sig`, `pw`, `basic` as a whole part; `key`, `code`, `seed`
+word's or a name part's start; `sig`, `pw`, `basic` as a whole part, `pass` as a longer name's part
+or before `=`/`:` (the verb in `pass channel_id` is none); `key`, `code`, `seed`
 as a whole part when a value-like token follows (quoted, or a digit and four characters, or 16
 characters), so `missing key: channel_id` and `exit code 1` read. One exemption, an allow-list and
 no judgement: a stem's word stays when everything after it on the line is a word of the closed
@@ -117,7 +118,10 @@ def _name_shaped(run: str) -> bool:
 _STEM_ANY = re.compile(r"(?i)passw|passphrase|pwd|secret|token|cred|bearer|jwt|cookie"
                        r"|api[_-]?key|signat|mmauth")
 _STEM_START = ("sess", "private", "enroll")      # at a word's or a name part's start
-_STEM_WHOLE = frozenset({"pass", "sig", "pw", "basic"})
+_STEM_WHOLE = frozenset({"sig", "pw", "basic"})
+# `pass` only as a longer name's part (`SMTP_PASS`) or before `=`/`:` (`pass=`): the verb in the
+# bus's own errors (`pass channel_id`, `pass human`) is no secret.
+_ASSIGN_NEXT = re.compile(r"[ \t]{0,3}[:=]")
 _STEM_IF_VALUE = frozenset({"key", "keys", "code", "codes", "seed", "seeds"})
 # The closed list a stem's word may be followed by and still read (each word a test row).
 _CLOSED_WORDS = _STATE_WORDS | frozenset({
@@ -152,8 +156,11 @@ def _a_stem(word: str, rest: str) -> bool:
         return False
     if _STEM_ANY.search(word):
         return True
-    for part in _parts(word):
+    parts = _parts(word)
+    for part in parts:
         if part in _STEM_WHOLE or part.startswith(_STEM_START):
+            return True
+        if part == "pass" and (len(parts) > 1 or _ASSIGN_NEXT.match(rest)):
             return True
         if part.startswith("auth") and (part.startswith("authoriz") or not part.startswith("author")):
             return True
