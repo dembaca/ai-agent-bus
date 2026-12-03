@@ -6139,8 +6139,10 @@ agent publishes passes for a person's word.
     leaves out; `iat` and `exp`. The whole record is at most 4 KiB: past 20
     asks, or when the titles do not fit, the newest are left out and
     counted in `more`. No `props`, no context, recommendation or answer
-    text. The console renders `title` as plain text, never as markup or a
-    link, with control and direction characters stripped; a `human` that
+    text. The console renders `title` as text, never as HTML, with control
+    and direction characters stripped: plain in the lists, and as inert
+    inline Markdown in the detail view's ask block (the addition of
+    2026-12-03 on an ask's Markdown); a `human` that
     is not `-` or an anchor in that form (a lower-case letter or digit,
     then up to 63 of `[a-z0-9~_-]`) drops the record. "For me" compares
     `human` with the anchor of the operator's own credential in the same
@@ -6838,6 +6840,68 @@ refuses. The browser app reads `VITE_CB_CONSOLE_API` only; the build refuses
 `VITE_CONSOLE_API` set alone or differing, and warns when the two are equal
 (`console/web/vite.config.ts`). The rules for every component are in
 [docs/env-names.md](../env-names.md#after-the-fallbacks-go-refuse-never-ignore).
+
+**Addition, 2026-12-03: an ask's Markdown, rendered inert** (issue #519; the
+coordinator's design call in review of 2026-12-03 for the decision). Agents
+write an ask's need, context, recommendation and where in Markdown, and the
+console showed it as raw text. The unfolded ask card now renders context,
+recommendation and where as Markdown blocks, and the detail view's ask block
+renders the need inline (bold, code, links) on its one line; the list rows and
+the start page keep the need plain. **The decision's wording, which a human's
+approval counts for, is never Markdown**: the box "This counts as your approval
+of:" shows it as plain text exactly as written, white space and line breaks
+kept, so what is approved is what was written.
+
+What is rendered: paragraphs with the ask's line breaks; fenced code blocks kept
+whole and verbatim (RT-6.11), their info string shown as the block's first line
+(a backtick fence whose info string holds a backtick, such as one opened and
+closed on the same line, is no fence but text, as in CommonMark); ordered and
+unordered lists with nesting, each ordered item keeping the number written for
+it (`1.` then `5.` reads 1 and 5; `007)` reads `7.`, the browser drawing the
+number); `**bold**` (not closed inside a code span); `` `code` ``; links.
+Headings, block quotes and italics are not rendered: they stay literal text.
+Leading tabs count as four spaces, also inside a fenced block. A line that is only
+a list marker (`-`, `2026.`) is no item, and an ordered item interrupts a
+paragraph only from 1.
+
+The text is the agent's, so untrusted: a small renderer of its own
+(`console/web/src/ui/markdown.tsx`) turns it straight into React nodes and never
+parses HTML, so a tag such as `<script>` or `<img onerror=…>` stays escaped text
+and nothing is executed or loaded. A link becomes an anchor only when its target
+starts with `https://`, every character of it is printable ASCII (no space,
+control, invisible or other non-ASCII character) and none a backslash, and its
+authority is a plain host with an optional port up to 65535: letters, digits and
+hyphens in non-empty labels between dots, so no userinfo `@`, no `%`, no empty
+host and no IPv6 literal. The host needs a letter, unless it is a dotted-quad
+IPv4 address (four decimal octets 0 to 255, no leading zero); a host whose last
+label is a number (`2130706433`, `0x7f.1`) is refused, since a browser reads it
+as an IPv4 address in another form. Loopback (`https://localhost`,
+`https://127.0.0.1`) is allowed, kept simple, since the target is printed. **The
+anchor shows its full target**: the label, then the whole target in parentheses
+in muted text (an empty label is the target itself), the target is its title
+too, and it opens in a new tab with `rel="noopener noreferrer"`. Invisible and
+direction characters are dropped from the label, and label and target are each
+isolated (`unicode-bidi: isolate`), so a label cannot turn the target around. A
+refused link (`http:`, `javascript:`, `data:`, relative, `//host`, or a target
+the rules above refuse) and every image show their whole source as text
+(`[label](target)`, `![alt](src)`), so no target is hidden and no image loads; a
+label holding a `[` is no link, so a linked image stays its source too.
+
+**Nothing written vanishes.** Every character of the source is shown, in order,
+except this set of dropped markup: white space at a line's ends (a line break
+shows as a break), the backticks or tildes of a fence's lines, a code span's
+backticks (and one padding space each side), the `**` of bold, a backslash that
+escapes `\`, a backtick, `*`, `[`, `]` or `!` (any other backslash stays, so
+`C:\_tmp` keeps its own), a link's `[` and `]` (its parentheses are printed again
+around the target), a list marker (the browser draws the number or bullet), and
+invisible and direction characters in a link's label. A test per construct
+(fence, code span, link, image, list marker, escape, bold) checks exactly this.
+The parser stays linear on long or hostile input (no backtracking expression,
+cached searches, lists nested at most eight deep).
+Rejected: a Markdown library with an HTML sanitizer, a new dependency and an HTML
+path where none is needed; escaping everything, which is what made long asks hard
+to read; Markdown in the decision, where any rendering could change what an
+approval appears to cover.
 
 ## ADR-016: The bus without a chat as its source
 
