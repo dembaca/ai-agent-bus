@@ -76,7 +76,7 @@ names with their old spellings: [env-names](../../docs/env-names.md#the-bridge-3
 | Setting | What it is |
 |---|---|
 | `CB_BRIDGE_SIGNING_KEY_FILE` | the bridge's Ed25519 seed (base64 or base64url, 0600), from `bridge-keygen`; needed by the commands and the release record |
-| `CB_BRIDGE_COMMANDS_LISTEN_ADDR` | the slash commands' listener; empty: the commands are off |
+| `CB_BRIDGE_COMMANDS_LISTEN_ADDR` | the slash commands' listener; empty: the commands and the ask mode, mandate and debug records are off. Needs the signing key and the admin account's token |
 | `CB_BRIDGE_COMMANDS_TLS_CERT_FILE`, `CB_BRIDGE_COMMANDS_TLS_KEY_FILE` | its certificate and key, both or neither |
 | `CB_BRIDGE_COMMANDS_ALLOW_HTTP` | `true`: plain http to a listener that is not loopback; default false |
 | `CB_BRIDGE_MODE_COMMAND_TOKEN_FILE`, `CB_BRIDGE_MANDATE_COMMAND_TOKEN_FILE`, `CB_BRIDGE_DEBUG_COMMAND_TOKEN_FILE` | the Mattermost slash commands' tokens (0600); at least one with the listener |
@@ -108,8 +108,9 @@ comments say what each is for. In short:
 
 ## How it starts
 
-1. Reads and checks its settings; refuses the start on any error, and when the bridge
-   bot holds more than its roles or is the admin account.
+1. Reads and checks its settings; refuses the start on any error and, with the admin
+   account set, when the bridge bot holds more than its roles or is the admin account.
+   Without the admin account nothing checks the bot's roles: check them yourself.
 2. Connects to NATS as its user, opens its buckets and makes its own consumers. After a
    quick restart it waits up to about 30 s for the old ones to go.
 3. Reads the login service's account records and plan B's switches per channel before it

@@ -50,7 +50,8 @@ public keys and file paths only. A test starts a server from it, so it does not 
    shows: the login service's four (its callout user, the account key that signs the
    agents' credentials, the curve key of the callout and its JetStream user), the
    bridge's user, and the console's metrics user if you want the console's unattended
-   metrics page. **The seed goes straight into your secret store and is never
+   metrics page (otherwise remove its user block and its `auth_users` entry from the
+   example: a placeholder left in stops the server's start). **The seed goes straight into your secret store and is never
    printed;** only the public key goes into the configuration. A seed that reached a
    terminal, a chat line or a log is burned: make a new one.
 2. **TLS with the handshake first.** The server's certificate in the `tls` block, with
@@ -75,7 +76,15 @@ public keys and file paths only. A test starts a server from it, so it does not 
    `authorization.timeout` (3 s in the example) above the login service's
    `CB_AUTH_REQUEST_TIMEOUT` (1.5 s by default).
 7. **Your own administration user** for the `nats` command line (buckets and
-   consumers in chapter 6) is yours to add; the example names none.
+   consumers in chapter 6) is yours to add; the example names none. Make it an nkey
+   user in the tenant account and list it in `auth_users` too, or the callout sends it
+   to the login service, which refuses it. Since the handshake is TLS first, the
+   command line needs `--tlsfirst`, your CA and its key:
+
+   ```bash
+   export NATS_URL=tls://nats.example.test:4222
+   alias nats='nats --tlsfirst --tlsca /path/to/ca.pem --nkey /path/to/ops-user.seed'
+   ```
 
 The hosts reach NATS directly: open its port to the networks your people work from.
 
@@ -166,7 +175,8 @@ the names with their old spellings in
 
 Leave the subject prefixes at their defaults unless you change them on every side.
 
-Start it after NATS: it makes the streams, the channel directory's bucket and every
+Start it after NATS, Keycloak and Mattermost's steps 1 to 3 (chapter 5): it needs the
+Mattermost token at its start. It makes the streams, the channel directory's bucket and every
 agent's consumers itself, and does not start without its JetStream rights. An invalid
 setting stops it at the start with a message naming the variable.
 
@@ -184,12 +194,15 @@ setting stops it at the start with a message naming the variable.
 4. **The bridge's bot:** a bot account, for example `bus-bridge` (every person's
    `CB_MM_BRIDGE_BOT`), with no role beyond `system_user`, `system_post_all` and
    `system_post_all_public`, a member of the team and of every channel the bridge
-   carries. Its token is a file for `CB_BRIDGE_MM_TOKEN_FILE`. The bridge refuses to
-   start when the bot holds more, or when it is the admin account below.
+   carries. Its token is a file for `CB_BRIDGE_MM_TOKEN_FILE`. With the admin account
+   below set, the bridge refuses to start when the bot holds more, or when it is that
+   account; without it nothing checks the bot's roles, so check them yourself.
 5. **Optional, a dedicated admin account for the agents' own bots:** a regular user
    (not a bot: Mattermost lets no bot create bots) with the `system_admin` role, used
    by nobody interactively, with MFA, its personal access token a file for
-   `CB_BRIDGE_MM_ADMIN_TOKEN_FILE`. With it, every agent posts as a bot of its own
+   `CB_BRIDGE_MM_ADMIN_TOKEN_FILE`, beside it the prefix of the bots it makes,
+   `CB_BRIDGE_MM_BOT_PREFIX` (required with it; the development stack uses `agent-`).
+   The bridge's slash commands need it too (chapter 6). With it, every agent posts as a bot of its own
    instead of the bridge's bot, and people's posts in a home that checks the account
    binding can be bound. What it may do and why:
    [the deployment view, the bridge's admin account](arc42/07-deployment-view.md#software-to-infrastructure-mapping)
@@ -201,8 +214,9 @@ What it does, every setting and its NATS rights:
 [`services/bridge/README.md`](../services/bridge/README.md). The steps:
 
 1. **Its homes.** `CB_BRIDGE_HOMES` names every channel whose traffic people should see
-   in Mattermost: the homes, the guest channels, the lobby and the stats channel. The
-   permission lines of chapter 2, step 5 are repeated for each.
+   in Mattermost: the homes, the guest channels and the lobby. The permission lines of
+   chapter 2, step 5 are repeated for each. The stats channel needs no place there:
+   the statistics go over NATS.
 2. **Its buckets and consumers**, made once by you with the `nats` command line (the
    login service must have made `BUS` and `PRESENCE` first):
 
@@ -214,9 +228,9 @@ What it does, every setting and its NATS rights:
    nats consumer add BUS bridge_payments-dev \
        --filter 'bus.ch.payments-dev.*' --filter 'bus.hu.payments-dev.*' \
        --target 'deliver.bridge.payments-dev' --deliver new --ack explicit --wait 5m \
-       --heartbeat=-1
+       --heartbeat=-1 --defaults
    nats consumer add PRESENCE bridge_presence --filter 'presence.*.*' \
-       --target 'deliver.bridge.presence' --deliver last_per_subject --ack none
+       --target 'deliver.bridge.presence' --deliver last_per_subject --ack none --defaults
    ```
 
    Its other consumers it makes itself at every start.
@@ -232,13 +246,18 @@ What it does, every setting and its NATS rights:
    To rotate, hand out the old and the new entry together until no record signed with
    the old key is still valid
    ([the deployment view on the pinned keys](arc42/07-deployment-view.md#71-production-deployment-corral-host-managed)).
-4. **Its address for the records.** The bridge serves the signed records (the ask
-   mode, mandate, debug and release records) on its main listener
-   (`CB_BRIDGE_LISTEN_ADDR`, loopback by default). Put it behind your TLS proxy as
+4. **Its address for the records.** The bridge serves the signed records on its main
+   listener (`CB_BRIDGE_LISTEN_ADDR`, loopback by default): the ask mode, mandate and
+   debug records only while the slash commands' listener (step 5) is on, the release
+   record only with `CB_BRIDGE_RELEASE_SIGNERS_FILE` (its signers in `authorized_keys`
+   form) and `CB_BRIDGE_RELEASE_VERSION` (`v<x.y.z>` or `latest`); without them those
+   routes answer nothing. Put it behind your TLS proxy as
    `https://bridge.example.test`: that is every person's `CB_RECORDS_URL`. Name the
    proxy in `CB_BRIDGE_TRUSTED_PROXIES`.
 5. **Its slash commands** (optional: without them nobody sets the ask mode, a mandate or
-   the debug setting by a signed record). They have a listener of their own,
+   the debug setting by a signed record). They need the signing key (step 3) and the
+   admin account's token (chapter 5, step 5): without either the bridge does not
+   start. They have a listener of their own,
    `CB_BRIDGE_COMMANDS_LISTEN_ADDR`, with TLS off loopback
    (`CB_BRIDGE_COMMANDS_TLS_CERT_FILE` and `…_KEY_FILE`), at an address Mattermost
    reaches, say `https://bridge-commands.example.test`. In Mattermost, under
@@ -282,8 +301,10 @@ group. Point it at the admin listener with `CB_AUTHD_DIR_API`
    Mattermost.
 2. **Every channel to NATS.** A channel's functions move from Mattermost to NATS one
    switch at a time, the plan B pieces. Switch on pieces 1 to 13 in every channel
-   the agents use, the lobby and the stats channel included; only then does a session
-   run without a Mattermost bot:
+   the agents use, the lobby included, so that a session runs without a Mattermost
+   bot; the stats channel may get them too, as the development stack does. Each call
+   sets the whole list, the pieces it does not name go off, so always give all of
+   them:
 
    ```bash
    authd dir planb payments-dev 1,2,3,4,5,6,7,8,9,10,11,12,13
@@ -328,14 +349,19 @@ and `CB_CONSOLE_METRICS_LISTEN_ADDR`, `CB_CONSOLE_METRICS_NKEY_SEED_FILE`,
    guest. Best, the account logs in to Mattermost through the same Keycloak (OpenID
    Connect), which proves it is theirs; a password account needs the confirmation of
    chapter 7, step 3.
-3. **Membership** of their home and of the lobby in the channel directory. Before the
-   import it came from Mattermost; after it, the channel's owner adds them by their
-   Keycloak id (`sub`, the user's *ID* in Keycloak's admin console, or `authd dir
-   account show <name>` once they have logged in):
+3. **Membership** of their home and of the lobby in the channel directory, for a
+   private channel: a public one admits every identity of the realm (`authd dir
+   public <channel> on|off`; the import makes an open Mattermost channel public).
+   Before the import membership came from Mattermost; after it, only the channel's
+   owner adds members, by their Keycloak id (`sub`, the user's *ID* in Keycloak's
+   admin console, or `authd dir account show <name>` once they have logged in). Where
+   `authd dir show <channel>` names no owner (the import sets one only when the
+   channel's creator is still a member with an OpenID login), a directory
+   administrator sets one first:
 
    ```bash
-   authd dir members add payments-dev <sub>
-   authd dir members add agents <sub>
+   authd dir owner payments-dev <owner's sub>   # an administrator, once
+   authd dir members add payments-dev <sub>     # the owner
    ```
 
    A person who is no member gets refused at the login service only; on their side it
