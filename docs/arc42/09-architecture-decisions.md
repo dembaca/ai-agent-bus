@@ -1437,7 +1437,8 @@ move is told.** **Proposed, pending the owner's answer** (the crown's ask n1:ai-
 nothing of it is built before that answer. The owner answered that ask "OK, but amendment to
 3: … if reachable, otherwise the election process for a channel without elected crown is
 used" (2026-12-03). The ask's card put point 1 more widely than this text, so "decided" waits
-for his word on three differences: the card let a live, connected server alone keep the crown
+for his answer to the crown's second ask (n1:ai-agent-bus-dev:7467, this text with his amendment
+to point 3) on three differences: the card let a live, connected server alone keep the crown
 while idle, where point 1 needs a confirmed channel; the card lost the crown "only when its
 server is gone or stale", where point 1 keeps the takeover of a holder that takes up no post
 (the missing receipt, `silent`); and point 1 ends the confirmation when the channel's push
