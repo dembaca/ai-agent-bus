@@ -31,7 +31,7 @@ doc_check = _doc_check()
 
 def test_the_page_parses_into_its_lists() -> None:
     page = doc_check.env_page()
-    assert len(page["old"]) == 191          # the mapping tables' left column (incl. CB_SESSION_NONCE, CB_COPIED_FROM, CB_STATE_KEY, CB_TIE, CB_TAKEN_BY, CB_TAKING, CB_MOVING, CB_APPENDING, CB_APPENDED, CB_PLANB_TEST, CB_RECORDS_URL, CB_BRIDGE_MM_BOT_KEEP, CB_AUTH_LDAP_ID_CLAIM, the bridge commands' 10, the release record's 2 and the two request prefixes of plan B's wave 0 and the two goal-record prefixes (RT-6.46); + 2 with #413: MM_AGENT_ALIAS / CB_AGENT_ALIAS, the endpoint file's readable name)
+    assert len(page["old"]) == 192          # the mapping tables' left column (incl. CB_SESSION_NONCE, CB_COPIED_FROM, CB_STATE_KEY, CB_TIE, CB_TAKEN_BY, CB_TAKING, CB_MOVING, CB_APPENDING, CB_APPENDED, CB_PLANB_TEST, CB_RECORDS_URL, CB_BRIDGE_MM_BOT_KEEP, CB_AUTH_LDAP_ID_CLAIM, the bridge commands' 10, the release record's 2 and the two request prefixes of plan B's wave 0 and the two goal-record prefixes (RT-6.46); + 2 with #413: MM_AGENT_ALIAS / CB_AGENT_ALIAS, the endpoint file's readable name; + 1 with #523: CB_AGENT_PROJECT)
     assert len(page["registrar"]) == 10     # kept names, their own table
     assert not page["old"] & page["registrar"]
     # the two exclusion lists the guard accepts
