@@ -85,8 +85,10 @@ def test_the_tool_error_line_keeps_its_words_and_loses_the_value() -> None:
     for text in WHOLE[:2]:
         assert srv._cause_text(RuntimeError(text)) == f"RuntimeError: {text}"
     assert srv._cause_text(RuntimeError("MM_REG_SECRET=s3cr3t-Value")) == f"RuntimeError: MM_REG_SECRET={R}"
-    # fail closed: a secret's redacted value running on into words hides the line
-    assert "details hidden" in srv._cause_text(RuntimeError("MM_REG_SECRET=s3cr3t-Value was refused"))
+    # a state after the redacted value reads; anything else after it hides the line (fail closed)
+    assert srv._cause_text(RuntimeError("MM_REG_SECRET=s3cr3t-Value was refused")) == (
+        f"RuntimeError: MM_REG_SECRET={R} was refused")
+    assert "details hidden" in srv._cause_text(RuntimeError("MM_REG_SECRET=s3cr3t-Value for host x"))
 
 
 def test_a_text_that_cannot_be_judged_is_hidden_whole() -> None:
@@ -242,3 +244,29 @@ def test_a_long_cause_is_judged_whole_not_cut_first() -> None:
     got = srv._cause_text(RuntimeError(text))
     assert "hunter2" not in got
     assert "details hidden" in srv._cause_text(RuntimeError("z" * (secret_scan.MAX_LINE + 5)))
+
+
+# fcae45's read of 5043f923: the three ways a value still showed; no part may survive.
+STILL_SHOWN = [
+    ("Authorization: Token abcdef123", "abcdef123"), ("Authorization: Digest username=bob, response=abc123", "abc123"),
+    ("Cookie: theme=dark; sid=abc123", "abc123"), ("Set-Cookie: a=b; sid=abc123; Path=/", "abc123"),
+    ("token: part1 part2", "part1 part2"), ("verification code 482913", "482913"),
+    ("the enrollment code was 99x", "99x"), ("your code is 482913", "482913"),
+    ("session_id is abc123", "abc123"), ("password_hash was abc123", "abc123"), ("token_value is abc123", "abc123"),
+]
+
+
+@pytest.mark.parametrize(("text", "value"), STILL_SHOWN, ids=[f"s{i}" for i in range(len(STILL_SHOWN))])
+def test_a_value_after_a_header_a_code_or_a_name_goes(text: str, value: str) -> None:
+    assert _no_part(secret_scan.redact(text), value), text
+
+
+@pytest.mark.parametrize("text", [
+    "exit code 1", "status code: 500", "HTTP status code 500", "session_start failed: no home channel",
+    "MM_REG_SECRET is required for session_start", "CB_BRIDGE_MM_ADMIN_TOKEN_FILE is unset",
+    "bot token required (session_start or CB_MM_BOT_TOKEN)",
+])
+def test_a_short_code_a_bus_name_and_an_environment_name_read_whole(text: str) -> None:
+    """A code of at most three digits; the bus's own session_start/session_end; an environment
+    name whose last part is no secret's word (or whose state follows)."""
+    assert secret_scan.redact(text) == text

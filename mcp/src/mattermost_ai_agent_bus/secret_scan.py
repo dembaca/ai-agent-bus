@@ -154,49 +154,77 @@ def _a_value(text: str, m: re.Match[str]) -> bool:
     return assignment or _credential_like(value)
 
 
+_HEADER_KEYS = frozenset({"authorization", "auth", "cookie", "cookies"})
+
+
 def _assigned(text: str) -> Iterator[tuple[int, int]]:
     """An error line's assignments that hold a value to redact: the value's span, a quoted one's
-    inside its quotes."""
+    inside its quotes; under `authorization`, `auth` or `cookie` a bare value runs to the line's
+    end (`Token <v>`, `Digest …, response=<v>`, `theme=dark; sid=<v>`)."""
     for m in _ASSIGNED.finditer(text):
         if _a_value(text, m):
             v = "dq" if m.group("dq") is not None else "sq" if m.group("sq") is not None else "bare"
-            yield m.span(v)
+            start, end = m.span(v)
+            if v == "bare" and m.group("key").lower() in _HEADER_KEYS:
+                end = _line_end(text, start)
+            yield start, end
 
 
-# A secret's word as a word or a name's last part (`MM_REG_SECRET`), not inside a longer name
-# (`session_start`, `keyword`, `CB_MM_BOT_TOKEN_FILE`) or a word (`monkey`, `author`).
-_RESIDUE = re.compile(
-    r"(?:(?<![A-Za-z0-9])|(?<=[a-z])(?=[A-Z]))"
-    r"(?i:passwords?|passwd|pwd|passphrase|secrets?|tokens?|authorization|auth|cookies?|keys?"
-    r"|credentials?|session|sig|seed)(?![A-Za-z0-9_])")
-_LEAD = re.compile(r"[\s\"'\\:=,()\]{}<>]*")  # never `[`: that starts [redacted]
-_PROSE_WORD = re.compile(r"[a-z]{2,}(?![A-Za-z0-9_])")
+# The words the residue check looks for: at least the old gate's (`_SECRETISH`), so no line the old
+# gate hid shows a value this pass did not judge (fcae45's read of #530, point 2).
+_SECRET_PARTS = frozenset({
+    "password", "passwords", "passwd", "pwd", "passphrase", "secret", "secrets", "token", "tokens",
+    "authorization", "auth", "cookie", "cookies", "key", "keys", "credential", "credentials",
+    "session", "sig", "seed", "code", "enrollment", "jwt", "bearer", "basic", "mmauth"})
+_BUS_NAMES = frozenset({"session_start", "session_end"})  # the bus's own tools: names, not keys
+_NAME_TOKEN = re.compile(r"[A-Za-z0-9_-]{1,128}")
+_NAME_PART = re.compile(r"[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])")
+_SHORT_NUMBER = re.compile(r"[0-9]{1,3}")  # `exit code 1`, `status code: 500`
+_LEAD = re.compile(r"[\s\"'\\:=,()\]{}<>;]*")  # never `[`: that starts [redacted]
 _LINKS = frozenset({"is", "was", "are", "were", "be", "been", "not", "has", "had", "now"})
 
 
-def _settled(rest: str, password: bool) -> bool:
-    """Whether what follows a secret's word is settled: nothing, [redacted], or a state word
-    (also after `is`, `was`, `not` …: `MM_REG_SECRET is required`, `the token was refused`).
-    After a password's or a secret's redacted value, a lower-case word right after it may be
-    the rest of a passphrase (`correct horse battery staple`): not settled."""
+def _secret_name(token: str) -> str | None:
+    """The secret's word a name token holds, or None. A lower-case or camelCase name counts by
+    any of its parts (`password_hash`, `session_id`, `apiKey`), the bus's own `session_start`
+    and `session_end` aside; an environment name only by its last part (`MM_REG_SECRET` counts,
+    `CB_MM_BOT_TOKEN_FILE` is a name). A word glued to more letters (`keyword`, `monkey`) is none."""
+    if token.lower() in _BUS_NAMES:
+        return None
+    parts = [w.lower() for piece in re.split(r"[_-]", token) for w in _NAME_PART.findall(piece)]
+    if not parts:
+        return None
+    if _ENV_NAME.fullmatch(token):
+        return parts[-1] if parts[-1] in _SECRET_PARTS else None
+    return next((w for w in parts if w in _SECRET_PARTS), None)
+
+
+def _settled(rest: str, word: str) -> bool:
+    """Whether what follows a secret's word is settled: the end, [redacted] (a quoted one ended
+    at its quote) with nothing after it but a state word or the end, or a state word (also after
+    `is`, `was`, `not` …: `MM_REG_SECRET is required`, `the token was refused`); a `code` also by
+    a number of at most three digits. Anything else may be a value: not settled."""
     rest = rest[_LEAD.match(rest).end():]  # type: ignore[union-attr]
     if rest.startswith(REDACTED):
         after = rest[len(REDACTED):]
         if after[:1] in ("\"", "'", "\\"):
             return True  # a quoted value ended at its quote
-        return not (password and _PROSE_WORD.match(after.lstrip(" \t")))
+        rest = after[_LEAD.match(after).end():]  # type: ignore[union-attr]
     if not rest:
         return True
     words = [w.strip(_PUNCT).lower() for w in rest.split(None, 2)[:2]]
-    if words[0] in _STATE_WORDS:
+    if words[0] in _STATE_WORDS or (word == "code" and _SHORT_NUMBER.fullmatch(words[0])):
         return True
     return words[0] in _LINKS and len(words) > 1 and words[1] in _STATE_WORDS
 
 
 def _residue(text: str) -> bool:
     """A secret's word in the redacted text still followed by something unjudged: hide the line."""
-    return any(not _settled(text[m.end():m.end() + 160], m.group(0).lower().rstrip("s") in _PASSWORDS)
-               for m in _RESIDUE.finditer(text))
+    for m in _NAME_TOKEN.finditer(text):
+        word = _secret_name(m.group(0))
+        if word is not None and not _settled(text[m.end():m.end() + 160], word):
+            return True
+    return False
 
 
 def _runs(text: str, named_ids: bool) -> Iterator[tuple[int, int]]:
