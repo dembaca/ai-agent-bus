@@ -6858,7 +6858,10 @@ whole and verbatim (RT-6.11), their info string shown as the block's first line
 closed on the same line, is no fence but text, as in CommonMark); ordered and
 unordered lists with nesting, each ordered item keeping the number written for
 it (`1.` then `5.` reads 1 and 5; `007)` reads `7.`, the browser drawing the
-number); `**bold**` (not closed inside a code span); `` `code` ``; links.
+number); `**bold**` (not closed inside a code span; as in CommonMark, a `**` opens
+only when left-flanking and closes only when right-flanking, so
+`rm logs/** but keep data/**` and `2 ** 10` stay text, while `x**y**z` bolds the
+`y`, #534); `` `code` ``; links.
 Headings, block quotes and italics are not rendered: they stay literal text.
 Leading tabs count as four spaces, also inside a fenced block. A line that is only
 a list marker (`-`, `2026.`) is no item, and an ordered item interrupts a
@@ -6880,7 +6883,11 @@ as an IPv4 address in another form. Loopback (`https://localhost`,
 anchor shows its full target**: the label, then the whole target in parentheses
 in muted text (an empty label is the target itself), the target is its title
 too, and it opens in a new tab with `rel="noopener noreferrer"`. Invisible and
-direction characters are dropped from the label, and label and target are each
+direction characters are dropped from the label: at least the server's set for an
+ask's card texts (`natsbus._CARD_CONTROL`, mirrored as `CARD_CONTROL` in the
+renderer, a test comparing the two), and the other format characters, fillers and
+selectors (among them U+180B to U+180F, U+1D173 to U+1D17A and U+E0080 to
+U+E0FFF, #534). Label and target are each
 isolated (`unicode-bidi: isolate`), so a label cannot turn the target around. A
 refused link (`http:`, `javascript:`, `data:`, relative, `//host`, or a target
 the rules above refuse) and every image show their whole source as text
@@ -6893,9 +6900,12 @@ shows as a break), the backticks or tildes of a fence's lines, a code span's
 backticks (and one padding space each side), the `**` of bold, a backslash that
 escapes `\`, a backtick, `*`, `[`, `]` or `!` (any other backslash stays, so
 `C:\_tmp` keeps its own), a link's `[` and `]` (its parentheses are printed again
-around the target), a list marker (the browser draws the number or bullet), and
-invisible and direction characters in a link's label. A test per construct
-(fence, code span, link, image, list marker, escape, bold) checks exactly this.
+around the target), the white space trimmed inside an anchor's parentheses around
+its target and at its label's ends (`[ ok ](  https://a.example/x  )` shows
+"ok (https://a.example/x)"), a list marker (the browser draws the number or
+bullet), and invisible and direction characters in a link's label. A test per
+construct (fence, code span, link, image, list marker, escape, bold) checks
+exactly this.
 The parser stays linear on long or hostile input (no backtracking expression,
 cached searches, lists nested at most eight deep).
 Rejected: a Markdown library with an HTML sanitizer, a new dependency and an HTML

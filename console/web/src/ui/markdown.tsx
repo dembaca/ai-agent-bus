@@ -402,20 +402,39 @@ function codeSpan(sc: Scan): boolean {
   return true
 }
 
-/** The closing `**` at or after `from`, skipping code spans and escapes, or -1. */
+const SPACE = /\s/u
+const PUNCT = /[\p{P}\p{S}]/u
+
+/** CommonMark's left-flanking delimiter run, by the characters just before and
+ * after it (undefined: the line's start or end, which counts as white space):
+ * not followed by white space, and not followed by punctuation unless preceded
+ * by white space or punctuation. Right-flanking is its mirror image. */
+function leftFlanking(before: string | undefined, after: string | undefined): boolean {
+  if (after === undefined || SPACE.test(after)) return false
+  return !PUNCT.test(after) || before === undefined || SPACE.test(before) || PUNCT.test(before)
+}
+
+/** Whether the `**` at `j` may open bold (left-flanking) or close it (right-flanking). */
+const opens = (s: string, j: number) => leftFlanking(s[j - 1], s[j + 2])
+const closes = (s: string, j: number) => leftFlanking(s[j + 2], s[j - 1])
+
+/** The closing `**` at or after `from`, skipping code spans and escapes, or -1.
+ * Only a right-flanking `**` closes, as in CommonMark. */
 function boldEnd(sc: Scan, from: number): number {
   let j = from
   while (j < sc.s.length - 1) {
     const c = sc.s[j]
-    if (c === "*" && sc.s[j + 1] === "*") return j
+    if (c === "*" && sc.s[j + 1] === "*" && closes(sc.s, j)) return j
     j = c === "\\" ? j + 2 : c === "`" ? pastCode(sc, j) : j + 1
   }
   return -1
 }
 
 /** **bold**: its content parsed again for code and links, not for bold. A `**`
- * inside a code span does not close it. */
+ * inside a code span does not close it. Only a left-flanking `**` opens, so
+ * `rm logs/** but keep data/**` and `2 ** 10` stay text. */
 function bold(sc: Scan): boolean {
+  if (!opens(sc.s, sc.i)) return false
   const close = sc.noBold ? -1 : boldEnd(sc, sc.i + 2)
   if (close < 0) sc.noBold = true
   if (close <= sc.i + 2) return false
@@ -469,10 +488,19 @@ function link(sc: Scan, open: number): boolean {
   return true
 }
 
-/** Invisible and direction characters (controls, zero-width and bidi marks,
- * fillers, variation selectors, tags): dropped from a label, so it cannot turn
- * the target printed beside it around. */
-const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\u{e0000}-\u{e007f}]/gu
+/** The server's set of control, invisible and direction characters, range for
+ * range: `natsbus._CARD_CONTROL` in mcp/src/mattermost_ai_agent_bus/natsbus.py.
+ * A change to one is a change to both (markdown.test.tsx compares them). */
+export const CARD_CONTROL = String.raw`\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\ufff9-\ufffb\ud800-\udfff\u{e0000}-\u{e007f}`
+
+/** Invisible and direction characters dropped from a label, so it cannot turn
+ * the target printed beside it around: the server's set (CARD_CONTROL) and the
+ * other format characters, fillers and selectors (combining grapheme joiner,
+ * Hangul fillers, Khmer inherent vowels, Mongolian variation selectors, the rest
+ * of U+2060-206F, variation selectors, musical format characters, and the
+ * variation selectors supplement with the rest of the tag plane to U+E0FFF). */
+const INVISIBLE = new RegExp(`[${CARD_CONTROL}` +
+  String.raw`\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2060-\u206f\u3164\ufe00-\ufe0f\uffa0\u{1d173}-\u{1d17a}\u{e0080}-\u{e0fff}]`, "gu")
 
 /** The anchor always shows where it goes: the label, then the full target in
  * parentheses; an empty label is the target itself. Label and target are each
