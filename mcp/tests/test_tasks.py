@@ -788,9 +788,8 @@ def test_a_cause_that_may_hold_a_credential_names_the_type_only():
                         ("X-Enrollment-Secret abc123", "abc123"), ("a" * 20, "a" * 20)):
         got = srv._cause_text(RuntimeError(text))
         assert value not in got and "[redacted]" in got, (text, got)
-    # a long text is cut to twice CAUSE_MAX before it is judged: one 5000-character run is a
-    # value and goes, so nothing of it reaches the line
-    assert srv._cause_text(RuntimeError("x" * 5000)) == "RuntimeError: [redacted]"
+    # a text is judged whole (the crown's read of #530); one over secret_scan.MAX_LINE hides
+    assert "details hidden" in srv._cause_text(RuntimeError("x" * 5000))
     assert srv._cause_text(RuntimeError("boom")) == "RuntimeError: boom"
     # what must stay readable: a path without a secret word or a long run
     for text in ("post failed with 403", "the thread is gone"):

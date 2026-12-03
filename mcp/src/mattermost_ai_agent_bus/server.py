@@ -564,8 +564,9 @@ def _cause_text(cause: BaseException) -> str:
     http = _http_cause(cause)
     if http is not None:
         return http
-    # Judged on twice what is shown: a value the cut would split lies past what is shown.
-    text = " ".join(str(cause).split())[:2 * CAUSE_MAX]
+    # Judged whole, cut only for showing (a value past the cut is judged in its context, the
+    # crown's read of #530); a text over secret_scan.MAX_LINE is not judged and hides.
+    text = " ".join(str(cause).split())
     shown = secret_scan.redact(text, named_ids=name == "NotFound")
     if shown is None:
         return f"{name} (details hidden: the message may carry a credential)"

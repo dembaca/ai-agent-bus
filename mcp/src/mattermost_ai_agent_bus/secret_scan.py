@@ -12,16 +12,23 @@ A value counts, never a name: `CB_MM_BOT_TOKEN` or "the session" in a text stay 
   alone as the user passes, a remote's), and a `.netrc` line (two tokens on their own, or after
   its `machine`/`account`/`macdef`/`default` word);
 - on an error line, the value of an assignment whose key names a secret (`k=v`, `k: v`,
-  `"k": "v"`, `password 'x'`, `X-Enrollment-Secret abc123`; the key word not inside a word, so
-  `monkey:` and `author:` pass): a quoted value always, to its closing quote; else unless a
-  state word (`auth: none`, `token: expired`) or, for a key other than a password's or a
-  secret's, prose (`cookie: chocolate chip`); after only blanks, a credential-looking value; and
-  under `code` or `key` only after `=`/`:` and a strong value (`exit code: 1`, `missing key:
-  channel_id` stay whole). A file's line takes #521's rule instead: its key list, any value;
+  `"k": "v"`, `k => v`, `k := v`, `('k', 'v')`, `password 'x'`, `X-Enrollment-Secret abc123`;
+  the key word not inside a word, so `monkey:` and `author:` pass): a quoted value to its closing
+  (escape-aware) quote, a bare one to the next blank, unless a state word (`auth: none`,
+  `token: expired`); after only blanks, a credential-looking value; under `code` or `key` only
+  after `=`/`:` and a strong value (`exit code: 1` stays whole). A file's line takes #521's
+  rule instead: its key list, any value;
 - any other run of 20 or more key characters that is no id: a NATS name (`nats-…`) never is
   one, a 26-character Mattermost id only where a word naming an id stands before it
   (`post 9qftu…`, #429, #441), and a name-shaped run (`CB_BRIDGE_MM_ADMIN_TOKEN_FILE`, words
   joined by `_`, `-`, `.` or `/`) is no value either.
+
+An error line then fails closed (the crown's read of #530): when a secret's word (`password`,
+`token`, `auth`, `key`, `session` …, as a word or a name's last part, not inside a longer name
+like `session_start` or `CB_MM_BOT_TOKEN_FILE`) is still followed by anything but [redacted], a
+state word (also after `is`, `was`, `not` …) or the end, or a password's redacted value runs on
+into more words, `redact` gives None and the caller hides the whole text. A pattern's miss then
+costs readability, never the value.
 
 Every pattern is anchored at a fixed token or has bounded repeats, so a scan runs in time
 linear in the text (#508's third read: an unbounded `[a-z]*://` was quadratic). A line longer
@@ -36,18 +43,18 @@ from collections.abc import Iterator
 MAX_LINE = 4096
 REDACTED = "[redacted]"
 
-_KEY_BLOCK = re.compile(
-    r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----"  # PEM, OPENSSH, PGP
-    r"(?:[A-Za-z0-9+/=\s:,.-]{0,16384}?-----END [A-Z0-9 ]{0,40}-----)?")
+_KEY_BLOCK = re.compile(  # PEM, OPENSSH, PGP: to its END, whatever lies between, or to the end
+    r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----"
+    r"(?s:.{0,16384}?)(?:-----END [A-Z0-9 ]{0,40}-----|\Z)")
 _TOKENS = re.compile(
-    r"\bS[UAONCPX][A-Z2-7]{54,56}\b"                                 # NKey seed
+    r"(?<![A-Za-z0-9])S[UAONCPX][A-Z2-7]{54,56}(?![A-Za-z0-9])"       # NKey seed
     r"|(?<![A-Za-z0-9_-])ey[A-Za-z0-9_-]{8,2048}\.[A-Za-z0-9_-]{8,2048}\.[A-Za-z0-9_-]{8,2048}"  # JWT
-    r"|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"                                # AWS access key id
-    r"|\bgh[pousr]_[A-Za-z0-9]{30,255}|\bgithub_pat_[A-Za-z0-9_]{20,255}"  # GitHub
-    r"|\bxox[abprs]-[A-Za-z0-9-]{10,255}"                            # Slack
+    r"|(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9])"     # AWS access key id
+    r"|(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{30,255}|github_pat_[A-Za-z0-9_]{20,255})"  # GitHub
+    r"|(?<![A-Za-z0-9])xox[abprs]-[A-Za-z0-9-]{10,255}"              # Slack
     # sk- keys (also sk-ant-…): never inside a word, so `task-…` or `risk-…` slugs pass (#521)
     r"|(?<![A-Za-z0-9])sk-[A-Za-z0-9][A-Za-z0-9_-]{19,255}")
-_AUTH_HEADER = re.compile(r"(?i)\b(?:bearer|basic)[ \t]{1,8}([A-Za-z0-9._~+/=-]{1,4096})")
+_AUTH_HEADER = re.compile(r"(?i)\b(?:bearer|basic)[ \t]{1,8}(\S{1,4096})")  # to the next blank
 _FILE_BEARER_MIN = 16  # a file's "bearer of bad news" is prose; an error line's `Bearer abcdef` is not
 # The old word gate, kept for the HTTP parts alone (`http_gate`, #263): a path, a method or a
 # reason that names a credential hides the pretty line, as before #408.
@@ -62,23 +69,25 @@ _NETRC = re.compile(r"(?im)^[ \t]*(?:password|login)[ \t]+\S{1,512}[ \t]*$"
 _NETRC_WORD = re.compile(r"(?i)\b(?:password|login)\b")
 # A URL's userinfo, anchored on `://` alone (a case-insensitive scheme match restarted at every
 # character: #521's 85 s for 10 MiB); `git` alone as the user is a remote's, not a credential.
-_USERINFO = re.compile(r"://([^\s/@]{1,256})@")
+_USERINFO = re.compile(r"://([^\s/]{1,256})@")  # to the last `@` before a `/` or a blank
 _GIT_USER = "git"
 # The assignment on an error line (#408, fcae45's read of #530): the key word with a left boundary
 # (no letter before it, except a camelCase capital: `apiKey`), so `monkey`, `assigned`, `keyword`
 # pass, and a separator, a capital or the end right after it, so `author` passes; then `=`/`:` or
 # blanks, then the value, a quoted one to its closing quote.
 _STRONG_KEYS = (r"api[_-]?key|access[_-]?key|private[_-]?key|secret[_-]?key|client[_-]?secret"
-                r"|refresh[_-]?token|mm[_-]?auth|authorization|passphrase|password|passwd|pwd"
-                r"|secret|token|credentials?|enrollment|auth|cookie|session|seed|signature|sig|jwt")
+                r"|refresh[_-]?token|mm[_-]?auth|authorization|passphrase|passwords?|passwd|pwd"
+                r"|secrets?|tokens?|credentials?|enrollment|auth|cookies?|session|seed|signature|sig|jwt")
 # A weak key needs `=`/`:` and a strong value: `exit code: 1`, `missing key: channel_id` (fcae45)
 _WEAK_KEYS = r"code|key"
 _PASSWORDS = frozenset({"password", "passwd", "pwd", "passphrase", "secret"})  # no prose exemption
+_PUNCT = ".,;:)]}'\"\\"
 _ASSIGNED = re.compile(
     r"(?:(?<![A-Za-z])|(?<=[a-z])(?=[A-Z]))"
     r"(?P<key>(?i:" + _STRONG_KEYS + "|" + _WEAK_KEYS + r"))(?![a-z])[A-Za-z0-9_.-]{0,40}"
-    r"[\"']?(?P<sep>[ \t]{0,3}[:=]|[ \t]{1,3})[ \t]{0,3}"
-    r"(?:\"(?P<dq>[^\"\n]{1,512})\"|'(?P<sq>[^'\n]{1,512})'|(?P<bare>[^\s\"',;)\]}]{1,512}))")
+    r"\\?[\"']?(?P<sep>[ \t]{0,3}(?::=|==|=>|[:=,])|[ \t]{1,3})[ \t]{0,3}"
+    r"(?:\\?\"(?P<dq>(?:\\.|[^\"\\\n]){1,512}?)\\?\"|\\?'(?P<sq>(?:\\.|[^'\\\n]){1,512}?)\\?'"
+    r"|(?P<bare>\S{1,512}))")
 _WEAK = re.compile(r"(?i:" + _WEAK_KEYS + ")")
 # A file's assignment (#521's rule, kept whole for the file scan): its own key list, any value after
 # `=`/`:`, and a JSON key; `auth: none` and `cookie: chocolate chip` pass, `code`/`key` are no key.
@@ -90,8 +99,6 @@ _FILE_ASSIGNED = re.compile(
 _STATE_WORDS = frozenset({"none", "null", "nil", "true", "false", "yes", "no", "on", "off", "empty",
                           "unset", "missing", "required", "invalid", "expired", "ok", "set",
                           "given", "refused", "denied", "unknown", "absent", "present"})
-_WORD = re.compile(r"[a-z]{1,40}")
-_PROSE_NEXT = re.compile(r"[ \t]{1,3}[a-z]{2,}")
 _LETTER, _DIGIT = re.compile(r"[A-Za-z]"), re.compile(r"[0-9]")
 _RUN = re.compile(r"[A-Za-z0-9+/_.-]{20,}={0,2}")  # `=` only as base64's padding: `K=v` is two
 _NATS_NAME = re.compile(r"nats-[a-z0-9]{24,26}")
@@ -137,14 +144,13 @@ def _a_value(text: str, m: re.Match[str]) -> bool:
     """Whether an error line's assignment match holds a value to redact (see the module's list)."""
     if m.group("dq") is not None or m.group("sq") is not None:
         return True  # a quoted value always counts, to its closing quote
-    key, value = m.group("key").lower(), m.group("bare")
-    assignment = m.group("sep").strip() in (":", "=")
-    if value.lower() in _STATE_WORDS:
+    key, value = m.group("key").lower().rstrip("s"), m.group("bare")
+    assignment = m.group("sep").strip() != ""
+    if value.strip(_PUNCT).lower() in _STATE_WORDS:
         return False
+    value = value.rstrip(_PUNCT) or value  # `session_start failed:` - the colon is no part of it
     if _WEAK.fullmatch(key):
         return assignment and _strong_value(value)
-    if key not in _PASSWORDS and _WORD.fullmatch(value) and _PROSE_NEXT.match(text, m.end()):
-        return False  # prose: `cookie: chocolate chip`
     return assignment or _credential_like(value)
 
 
@@ -155,6 +161,42 @@ def _assigned(text: str) -> Iterator[tuple[int, int]]:
         if _a_value(text, m):
             v = "dq" if m.group("dq") is not None else "sq" if m.group("sq") is not None else "bare"
             yield m.span(v)
+
+
+# A secret's word as a word or a name's last part (`MM_REG_SECRET`), not inside a longer name
+# (`session_start`, `keyword`, `CB_MM_BOT_TOKEN_FILE`) or a word (`monkey`, `author`).
+_RESIDUE = re.compile(
+    r"(?:(?<![A-Za-z0-9])|(?<=[a-z])(?=[A-Z]))"
+    r"(?i:passwords?|passwd|pwd|passphrase|secrets?|tokens?|authorization|auth|cookies?|keys?"
+    r"|credentials?|session|sig|seed)(?![A-Za-z0-9_])")
+_LEAD = re.compile(r"[\s\"'\\:=,()\]{}<>]*")  # never `[`: that starts [redacted]
+_PROSE_WORD = re.compile(r"[a-z]{2,}(?![A-Za-z0-9_])")
+_LINKS = frozenset({"is", "was", "are", "were", "be", "been", "not", "has", "had", "now"})
+
+
+def _settled(rest: str, password: bool) -> bool:
+    """Whether what follows a secret's word is settled: nothing, [redacted], or a state word
+    (also after `is`, `was`, `not` …: `MM_REG_SECRET is required`, `the token was refused`).
+    After a password's or a secret's redacted value, a lower-case word right after it may be
+    the rest of a passphrase (`correct horse battery staple`): not settled."""
+    rest = rest[_LEAD.match(rest).end():]  # type: ignore[union-attr]
+    if rest.startswith(REDACTED):
+        after = rest[len(REDACTED):]
+        if after[:1] in ("\"", "'", "\\"):
+            return True  # a quoted value ended at its quote
+        return not (password and _PROSE_WORD.match(after.lstrip(" \t")))
+    if not rest:
+        return True
+    words = [w.strip(_PUNCT).lower() for w in rest.split(None, 2)[:2]]
+    if words[0] in _STATE_WORDS:
+        return True
+    return words[0] in _LINKS and len(words) > 1 and words[1] in _STATE_WORDS
+
+
+def _residue(text: str) -> bool:
+    """A secret's word in the redacted text still followed by something unjudged: hide the line."""
+    return any(not _settled(text[m.end():m.end() + 160], m.group(0).lower().rstrip("s") in _PASSWORDS)
+               for m in _RESIDUE.finditer(text))
 
 
 def _runs(text: str, named_ids: bool) -> Iterator[tuple[int, int]]:
@@ -216,7 +258,10 @@ def findings(text: str, *, named_ids: bool = False, file: bool = False) -> list[
 
 def redact(text: str, *, named_ids: bool = False) -> str | None:
     """`text` with every credential-shaped value replaced by REDACTED, the rest unchanged;
-    None when it cannot be judged (a line over MAX_LINE): the caller hides it whole."""
+    None when it cannot be judged: a line over MAX_LINE, or a secret's word that, after the
+    redaction, is still followed by something other than [redacted], a state word or the end
+    (fail closed: a pattern's miss then costs readability, never the value). The caller hides
+    the whole text then."""
     spans = findings(text, named_ids=named_ids)
     if spans is None:
         return None
@@ -225,7 +270,8 @@ def redact(text: str, *, named_ids: bool = False) -> str | None:
         out += [text[at:start], REDACTED]
         at = end
     out.append(text[at:])
-    return "".join(out)
+    shown = "".join(out)
+    return None if _residue(shown) else shown
 
 
 def http_gate(text: str) -> bool:

@@ -5,6 +5,7 @@ credential-shaped string."""
 
 from __future__ import annotations
 
+import re
 import time
 
 import pytest
@@ -55,18 +56,23 @@ WHOLE = [
     "bot token required (session_start or CB_MM_BOT_TOKEN)",   # the issue's two messages
     "MM_REG_SECRET is required for session_start",
     "CB_BRIDGE_MM_ADMIN_TOKEN_FILE is unset",
-    "auth: none", "token: expired", "cookie: chocolate chip", "the design of the page",
-    "the key was rotated", "session started for the agent", "post failed with 403",
+    "auth: none", "token: expired", "the design of the page", "post failed with 403",
     "see /usr/local/share/mm-agent-bus/state/file.env",
     "the agent nats-zaw46q5xueykrszja7mp3tu47 is gone",
 ]
 
 
+def _no_part(got: str | None, value: str) -> bool:
+    """No part of `value` survives: the text is hidden (None), or every word of the value is gone
+    and the line says where it was."""
+    return got is None or (R in got and not any(
+        re.search(rf"(?<![A-Za-z0-9]){re.escape(w)}(?![A-Za-z0-9])", got) for w in value.split() if len(w) > 2))
+
+
 @pytest.mark.parametrize(("text", "value"), VALUES, ids=[f"v{i}" for i in range(len(VALUES))])
 def test_a_credential_value_is_redacted_in_place(text: str, value: str) -> None:
     got = secret_scan.redact(text)
-    assert got is not None and value not in got and R in got, (text, got)
-    assert got.replace(R, "").strip() != "", got
+    assert _no_part(got, value), (text, got)
 
 
 @pytest.mark.parametrize("text", WHOLE)
@@ -78,8 +84,9 @@ def test_the_tool_error_line_keeps_its_words_and_loses_the_value() -> None:
     """#408: the issue's two messages reach the agent whole; a value is redacted in place."""
     for text in WHOLE[:2]:
         assert srv._cause_text(RuntimeError(text)) == f"RuntimeError: {text}"
-    assert srv._cause_text(RuntimeError("MM_REG_SECRET=s3cr3t-Value was refused")) == (
-        f"RuntimeError: MM_REG_SECRET={R} was refused")
+    assert srv._cause_text(RuntimeError("MM_REG_SECRET=s3cr3t-Value")) == f"RuntimeError: MM_REG_SECRET={R}"
+    # fail closed: a secret's redacted value running on into words hides the line
+    assert "details hidden" in srv._cause_text(RuntimeError("MM_REG_SECRET=s3cr3t-Value was refused"))
 
 
 def test_a_text_that_cannot_be_judged_is_hidden_whole() -> None:
@@ -154,17 +161,18 @@ ERROR_LEAKS = [  # (text, the value that must go)
     ("auth=abcdef", "abcdef"), ("x-auth: abcdef", "abcdef"), ("Cookie: sid=abcdef", "abcdef"),
     ("SECRET_KEY=abc", "=abc"), ('{"refresh_token": "abc"}', '"abc"'), ("apiKey=abcdefgh", "abcdefgh"),
 ]
-ERROR_WHOLE = ["exit code 1", "exit code: 1", "HTTP status code 500", "missing key: channel_id", "assigned: 3",
+ERROR_WHOLE = ["exit code 1", "exit code: 1", "HTTP status code 500", "assigned: 3",
                "author: alice", "keyword: value", "monkey: banana"]
 FILE_PASSES = ["keyword: value", "monkey: banana", "exit code: 1", '"code": 200', "status_code: 404", "key: name",
                "design: v2", "auth: none", "cookie: chocolate chip"]
-FILE_CAUGHT = ["authorization: abcdef", "mm_auth=abcdef", "password: two words", '"password": "two words"']
+FILE_CAUGHT = ["authorization: abcdef", "mm_auth=abcdef", "password: two words", '"password": "two words"',
+               "password:    hunter2", "password:\u00a0hunter2", "token\t=\thunter2"]  # H6: aligned blanks
 
 
 @pytest.mark.parametrize(("text", "value"), ERROR_LEAKS, ids=[f"e{i}" for i in range(len(ERROR_LEAKS))])
 def test_an_error_lines_lower_case_or_quoted_secret_goes(text: str, value: str) -> None:
     got = secret_scan.redact(text)
-    assert got is not None and value not in got and R in got, (text, got)
+    assert _no_part(got, value), (text, got)
 
 
 @pytest.mark.parametrize("text", ERROR_WHOLE)
@@ -188,3 +196,49 @@ def test_an_http_part_too_long_to_judge_is_gated() -> None:
     assert secret_scan.http_gate("/hooks/" + "q" * 26)
     assert secret_scan.http_gate("/x/" + "a" * (secret_scan.MAX_LINE + 10))
     assert not secret_scan.http_gate("/api/v4/posts")
+
+
+# The crown's read of #530: each made-up value that leaked at a79d9fdb; no part may survive, the
+# line redacted or hidden whole (fail closed).
+LEAKED = [
+    ("password=swordfish for user bob", "swordfish"), ("passphrase: correct horse battery staple",
+                                                       "correct horse battery staple"),
+    ('password="my secret phrase 9"', "my secret phrase 9"), ("invalid password 'swordfish'", "swordfish"),
+    ("password is hunter2", "hunter2"), ("auth=abcdef", "abcdef"), ("Authorization: hunter2", "hunter2"),
+    ("Cookie: sid=abcdef", "abcdef"), ("mm_auth=abcdef", "abcdef"), ("password=abc,def123", "abc,def123"),
+    ("https://bob:p@ss12@host/x", "p@ss12"), ('{\\"token\\": \\"hunter2\\"}', "hunter2"),
+    ("('password', 'hunter2')", "hunter2"), ("password => 'xsecret'", "xsecret"), ("password := hunter2", "hunter2"),
+    ("password == hunter2", "hunter2"), ("key_AKIA" + "Z" * 16, "Z" * 16), ("x_xoxb-1234567890-abc", "1234567890"),
+    ("cookie: chocolate chip", "chocolate"), ("missing key: channel_id", "channel_id"),
+]
+
+
+@pytest.mark.parametrize(("text", "value"), LEAKED, ids=[f"l{i}" for i in range(len(LEAKED))])
+def test_no_part_of_a_value_survives(text: str, value: str) -> None:
+    assert _no_part(secret_scan.redact(text), value), text
+
+
+def test_a_key_blocks_body_goes_whatever_lies_between() -> None:
+    """M3: a `Comment:` line or quotes inside the block end nothing; the block goes to its END."""
+    block = ("-----" + "BEGIN OPENSSH " + "PRIVATE" + " KEY-----\nComment: \"me\"\n" + "b3Bl" * 4
+             + "\n-----" + "END OPENSSH " + "PRIVATE" + " KEY----- after")
+    got = secret_scan.redact(block)
+    assert got is None or ("b3Bl" not in got and "Comment" not in got and got.endswith("after"))
+
+
+@pytest.mark.parametrize(("text", "shown"), [
+    ("session_start failed: no home channel", "session_start failed: no home channel"),
+    ("MM_REG_SECRET is required for session_start", "MM_REG_SECRET is required for session_start"),
+    ("session_id=abcdef", f"session_id={R}"), ("MM_REG_SECRET=abcdef", f"MM_REG_SECRET={R}"),
+])
+def test_the_bus_names_with_a_key_word_are_names(text: str, shown: str) -> None:
+    """fcae45's four rows: a name that holds a key word reads whole; a value after it goes."""
+    assert secret_scan.redact(text) == shown
+
+
+def test_a_long_cause_is_judged_whole_not_cut_first() -> None:
+    """M1: a value past what is shown is judged in the whole text; a text too long to judge hides."""
+    text = "x " * 140 + "https://bob:hunter2@host/" + "y" * 20
+    got = srv._cause_text(RuntimeError(text))
+    assert "hunter2" not in got
+    assert "details hidden" in srv._cause_text(RuntimeError("z" * (secret_scan.MAX_LINE + 5)))
