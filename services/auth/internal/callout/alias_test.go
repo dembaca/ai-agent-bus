@@ -3,6 +3,7 @@ package callout
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -96,13 +97,21 @@ func TestTheAliasIsSticky(t *testing.T) {
 		AuthService: token.OpenIDService, AuthData: "sub-bob"}
 	// A renewed session with a previous alias and a colliding newcomer:
 	// the previous one wins verbatim, not recomputed.
-	f.prev = "alice-a1b2"
+	f.prev = "alice-bus-a1b2" // formed with the word this hello states (fcae45's rule)
 	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home", Project: "bus"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	_, got := f.last(t)
-	if got.Alias != "alice-a1b2" {
-		t.Errorf("alias %q, want the sticky alice-a1b2", got.Alias)
+	if got.Alias != "alice-bus-a1b2" {
+		t.Errorf("alias %q, want the sticky alice-bus-a1b2", got.Alias)
+	}
+	// a previous name formed with another word re-forms, it is not kept
+	f.prev = "alice-other-a1b2"
+	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home", Project: "bus"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, got = f.last(t); got.Alias == "alice-other-a1b2" {
+		t.Errorf("alias %q: a changed word re-forms", got.Alias)
 	}
 	// a sticky one that no longer passes checkAlias is re-formed, not kept
 	f.prev = "attest"
@@ -148,6 +157,28 @@ func TestTheAliasLengthensOnCollision(t *testing.T) {
 	f.err = errors.New("the stream is away")
 	if a := l.svc.alias(ctx, f, "bob", "", agent); a != "" {
 		t.Errorf("alias %q on a failed read, want none", a)
+	}
+	// the own alias among the taken does not stop the stickiness (the guard
+	// `other != agent`): the previous name is kept when only this agent holds it
+	f.err = nil
+	f.prev = "bob-bus-" + agent[:6]
+	f.taken["bob-bus-"+agent[:6]] = agent
+	if a := l.svc.alias(ctx, f, "bob", "bus", agent); a != "bob-bus-"+agent[:6] {
+		t.Errorf("alias %q: the own previous name is kept", a)
+	}
+	// fcae45's word rule: a previous name formed with another word re-forms
+	if a := l.svc.alias(ctx, f, "bob", "other", agent); a != "bob-other-"+agent[:4] {
+		t.Errorf("alias %q: a changed word re-forms", a)
+	}
+	// and one formed with a word re-forms when the hello states none
+	f.taken = map[string]string{}
+	if a := l.svc.alias(ctx, f, "bob", "", agent); a != "bob-"+agent[:4] {
+		t.Errorf("alias %q: an emptied word re-forms", a)
+	}
+	// while the same word keeps it
+	f.prev = "bob-bus-" + agent[:6]
+	if a := l.svc.alias(ctx, f, "bob", "bus", agent); a != "bob-bus-"+agent[:6] {
+		t.Errorf("alias %q: the same word keeps the previous name", a)
 	}
 }
 
@@ -223,7 +254,7 @@ func TestTheAliasReadsTheRealStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.svc.SetConsumers(mgr)
-	n := NATSAttester{NC: svcNC, Stream: "PRESENCE"}
+	n := aliasReads{NATSAttester{NC: svcNC, Stream: "PRESENCE"}}
 	// a previous record with an alias, another agent's, and an account's name
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -258,4 +289,53 @@ func TestTheAliasReadsTheRealStream(t *testing.T) {
 		t.Errorf("LastAlias of none: %q, %v", got, err)
 	}
 	_ = js
+}
+
+// TestTheScanSeesEveryRecordUnderLoad: the security read's own numbers (#523,
+// 1) — 200 attest records and 500 account records, and the ephemeral consumer
+// must hand the last of every subject to the scan, none silently dropped.
+func TestTheScanSeesEveryRecordUnderLoad(t *testing.T) {
+	l := newLabCfg(t, nil, 2800*time.Millisecond, nil)
+	adm, _ := l.admin()
+	for name, cfg := range map[string]string{"BUS": busStreamCfg, "PRESENCE": presenceStreamCfg,
+		"GOALS": goalsStreamCfg} {
+		if r, err := adm.Request("$JS.API.STREAM.CREATE."+name, []byte(cfg), 3*time.Second); err != nil || strings.Contains(string(r.Data), `"error"`) {
+			t.Fatalf("stream %s: %v", name, err)
+		}
+	}
+	svcNC, err := nats.Connect(l.url, nats.UserInfo("jsmin", "pwd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(svcNC.Close)
+	n := aliasReads{NATSAttester{NC: svcNC, Stream: "PRESENCE"}}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for i := 0; i < 200; i++ {
+		agent := fmt.Sprintf("a%03d%s", i, strings.Repeat("m", 21))
+		body := fmt.Sprintf(`{"v":1,"agent":%q,"home":"home","alias":%q,"owner":{"anchor":"alice","name":"alice"},"trusted":[],"cut":false,"iat":0,"exp":9}`, agent, fmt.Sprintf("alice-p%03d", i))
+		if err := n.NC.Publish(fmt.Sprintf("presence.attest.%s.v1", agent), []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 500; i++ {
+		body := fmt.Sprintf(`{"v":1,"account":%q,"anchor":"u%03d","name":"user%03d","approver":false,"token_iat":0,"iat":0,"exp":9}`, fmt.Sprintf("u%03d", i), i, i)
+		if err := n.NC.Publish(fmt.Sprintf("presence.account.mattermost.u%03d.v1", i), []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := n.NC.FlushWithContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	aliases, accounts, err := n.Taken(ctx,
+		"presence.attest.*.v1", "presence.account.mattermost.*.v1")
+	if err != nil {
+		t.Fatalf("Taken under load: %v", err)
+	}
+	if len(aliases) != 200 {
+		t.Errorf("aliases: %d of 200 seen — records silently lost", len(aliases))
+	}
+	if len(accounts) != 500 {
+		t.Errorf("accounts: %d of 500 seen — records silently lost", len(accounts))
+	}
 }

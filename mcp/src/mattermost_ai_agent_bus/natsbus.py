@@ -33,6 +33,7 @@ import ipaddress
 import json
 import logging
 import math
+import os
 import random
 import re
 import ssl
@@ -761,12 +762,23 @@ def decode_relay(data: bytes, bot: str, where: str, stream_seq: int, time: float
 
 
 def project_word() -> str:
-    """The host's project word of its readable name (#413): the workspace's
-    directory name, lower-cased, one word of at most 24 characters, "" when
-    nothing usable is left. Names a repository, proves nothing."""
-    from . import session_file
+    """The host's project word of its readable name (#413): `CB_AGENT_PROJECT`
+    when the human or the host set it — another word, or empty for none
+    (fcae45's decision, n1:ai-agent-bus-dev:6773: a directory named after a
+    customer must not show, and the word is readable by every reader of the
+    records) — else the workspace's directory name, lower-cased, one word of
+    at most 24 characters, "" when nothing usable is left. Names a
+    repository, proves nothing."""
+    from . import config
 
-    base = Path(session_file.workspace()[0]).name.lower()
+    if config.env("CB_AGENT_PROJECT").strip() or "CB_AGENT_PROJECT" in os.environ:
+        base = config.env("CB_AGENT_PROJECT").strip().lower()
+        if not base:
+            return ""
+    else:
+        from . import session_file
+
+        base = Path(session_file.workspace()[0]).name.lower()
     word = "".join(ch if ch.isalnum() or ch == "-" else "-" for ch in base).strip("-")
     word = re.sub(r"-{2,}", "-", word)[:24].strip("-")
     return word if re.fullmatch(r"[a-z][a-z0-9-]*", word or "?") and word else ""
@@ -835,7 +847,8 @@ def decode_attestation(data: bytes, agent: str) -> Attestation:
     raw_alias = obj.get("alias")
     if raw_alias is None:
         alias: str | None = None
-    elif isinstance(raw_alias, str) and _ALIAS_RE.fullmatch(raw_alias):
+    elif (isinstance(raw_alias, str) and _ALIAS_RE.fullmatch(raw_alias)
+          and "-" in raw_alias):  # #523's read, 6: no bare reserved or name form
         alias = raw_alias
     else:
         alias = None
@@ -1363,10 +1376,10 @@ class BotRecord:
 
 def decode_bot_record(data: bytes, agent: str, alias: str = "") -> BotRecord:
     """Strict: exactly the keys of a v1 record of `agent`; `bot` and `owner_account` a
-    Mattermost id, `username` a username that ends with the agent's name (the bridge's prefix
-    plus the name; the prefix itself is compared where the record is used) or, since #413,
-    with the agent's readable name as the service's record states it (`alias`), or all
-    three null; anything else raises."""
+    Mattermost id, `username` a username the bridge could form (its shape only —
+    which agent it names is decided at use, against the prefix and the agent's name or
+    readable name, #523's read 4: the record may arrive before the attest record), or
+    all three null; anything else raises."""
     obj = _obj(data)
     _exact(obj, _BOT_RECORD_KEYS)
     if obj["v"] != 1 or obj["agent"] != agent:
@@ -1378,10 +1391,13 @@ def decode_bot_record(data: bytes, agent: str, alias: str = "") -> BotRecord:
         return BotRecord(agent, None, None, None, exp)
     bot = _mm_id(bot, "bot")
     owner = _mm_id(owner, "owner_account")
-    forms = (agent,) + ((alias,) if alias else ())
-    if not isinstance(user, str) or not USERNAME_RE.fullmatch(user) or not any(
-            user.endswith(f) and BOT_PREFIX_RE.fullmatch(user[:len(user) - len(f)]) for f in forms):
-        raise MessageError("username is not a prefix plus the agent or its readable name")
+    # #523's read, 4: the username is kept raw and compared at use (owned_link,
+    # bridge_part, recorded_bot), as the bridge's prefix is — the record may
+    # arrive before the attest record that names the readable name, and a tail
+    # that names no agent's form links nothing there (fail closed at the use).
+    if (not isinstance(user, str) or not USERNAME_RE.fullmatch(user)
+            or "-" not in user):  # every bridge prefix joins with a dash
+        raise MessageError("username is not a name the bridge could form")
     return BotRecord(agent, bot, user, owner, exp)
 
 
@@ -2823,12 +2839,21 @@ class NatsBus:
 
     def _latch_alias(self, agent: str, att: Attestation) -> None:
         """The session's own record stated a readable name (#413): latched once for
-        the process, so the endpoint file and the status line can show it. Split from
+        the process, so the endpoint file and the status line can show it — and
+        only while no other kept record states the same one (fcae45's ruling,
+        #523's read 5: two records naming one wake neither). Split from
         _on_presence_msg for the complexity ratchet."""
-        if agent == self.name and att.alias:
-            from . import session_file
+        if agent != self.name or not att.alias:
+            return
+        for other, kept in self._attest.items():
+            if other == agent or not kept:
+                continue
+            theirs = kept[-1][2]
+            if theirs.alias == att.alias and theirs.exp > self._server_now:
+                return  # a double names nobody, so it wakes nobody
+        from . import session_file
 
-            session_file.use_alias(att.alias)
+        session_file.use_alias(att.alias)
 
     def _recorded_alias(self, agent: str) -> str:
         """The agent's readable name as its kept newest record states it (#413), '' without

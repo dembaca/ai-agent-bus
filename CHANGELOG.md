@@ -18,6 +18,13 @@ before 0.5.0 are described in the git history.
   the readable form of the username (new bots carry it with the release). The roster, `bus_info` and the
   status line show it beside the NATS name (`MM_AGENT_ALIAS` in the endpoint file), which stays addressable.
   The alias is an improvement, never a gate: a failed read issues none, and no login fails over it.
+  **The project word is readable by everyone who reads the records** — it is the workspace's
+  directory name by default, so a directory named after a customer shows there; `CB_AGENT_PROJECT`
+  lets the human or the host state another word, or empty for none, and the alias keeps the previous
+  name only while the word this hello states is the one it was formed with. The scan runs under one
+  lock with the record's publish (two concurrent logins cannot take one name), on a budget of its
+  own (a slow stream costs the alias, never the login), and the records age with the stream, so the
+  picture can differ after a day.
 - **The bridge warns before Mattermost's team limit stops new agent bots (#505).** A Mattermost team stops
   at `MaxUsersPerTeam` (default 50) active members, and the bridge makes a bot per agent: at the limit
   no new bot could join and every history read of that agent failed with no cause in sight (the dev

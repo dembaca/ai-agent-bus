@@ -7667,7 +7667,28 @@ that neither a person nor another agent can hold in mind.
    reserved subject token, the bridge bot form, the console's person
    prefix and a trailing separator.
 
-**The limit, said plainly:** the alias names an agent, it proves nothing
-— only the login service's record makes it addressable, and a name a
-presence states of itself counts as little as before. Nothing of the
-trust rules changes with it.
+**The limits, said plainly (the security read, #523):** the alias names
+an agent, it proves nothing — only the login service's record makes it
+addressable, and a name a presence states of itself counts as little
+as before. Nothing of the trust rules changes with it.
+
+- **The project word is readable by everyone who reads the records**
+  (#523's read, 11, fcae45's decision): it is the workspace's directory
+  name by default — a directory named after a customer shows there — so
+  `CB_AGENT_PROJECT` lets the human or the host state another word, or
+  empty for none; the alias keeps the previous name only while the word
+  this hello states is the one it was formed with (a changed or emptied
+  word re-forms; a resumed session states the same word, so the owner's
+  decision 3 holds).
+- **The join is ambiguous** (#523's read, 8): an owner whose name already
+  holds the join's separator can collide in form with another pair
+  (anna+bob against an owner anna-bob). The service's uniqueness scan
+  holds the honest cases; it grants nothing beyond them.
+- **The records age with the stream** (#523's read, 10): the scan reads
+  what PRESENCE still holds (24 h), so an agent that returns after a
+  day can meet a different alias picture than it left.
+- **The scan is bounded and never a gate:** the alias's reads run on a
+  budget of their own (a slow stream costs the alias, never the login),
+  under one lock with the record's publish (two concurrent logins cannot
+  take one name), and the reads are opt-in at the wiring — a connection
+  without the right to create consumers issues no alias at all.

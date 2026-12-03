@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
+
+	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
 )
 
 // AliasMax is the longest an agent's readable name may be (#413): 32, the old
@@ -23,14 +25,31 @@ const AliasMax = 32
 // `nats-<NATS name>`).
 var (
 	aliasRE = regexp.MustCompile(`^[a-z][a-z0-9._-]{1,31}$`)
-	botRE   = regexp.MustCompile(`^nats-[a-z2-7]{25}$`)
+	// A readable name's last hyphen-separated part is never a 25-character
+	// NATS name (#523's read, 7): whatever prefix a bridge configures, its bot
+	// `<prefix><NATS name>` must not read as an agent's alias.
+	botTailRE = regexp.MustCompile(`-[a-z2-7]{25}$`)
 )
+
+// aliasScanBudget bounds the alias's reads (#523's read, 3): a slow stream
+// costs the alias, never the login that follows.
+const aliasScanBudget = 300 * time.Millisecond
 
 // shortLens are the short part's lengths, tried in order (#413): the first
 // characters of the agent's NATS name, lengthened while another agent or a
 // known chat account holds the formed name. Four first: a readable name is
 // readable above all.
 var shortLens = []int{4, 6, 8}
+
+// aliasReads is the capability marker (#523's read, 1): only a connection
+// with the right to create consumers may run the alias scan, so the reads are
+// opt-in at the wiring (WithAlias on the JetStream attester) and every other
+// attester — the minimal one of the negative tests included — issues no alias.
+type aliasReads struct{ NATSAttester }
+
+// WithAlias marks this attester as allowed to read the live records for the
+// alias scan (#413): the app's wiring calls it for its own JetStream user.
+func (n NATSAttester) WithAlias() Attester { return aliasReads{n} }
 
 // AliasReads is what forming a readable name needs of the attester (#413):
 // the agent's own last one (stickiness) and the names the live records hold.
@@ -74,8 +93,14 @@ func (c Config) checkAlias(a string) error {
 			return fmt.Errorf("callout: readable name %q is a reserved subject token", a)
 		}
 	}
-	if botRE.MatchString(a) {
+	if botTailRE.MatchString(a) {
 		return fmt.Errorf("callout: readable name %q reads as a bridge bot's username", a)
+	}
+	// #523's read, 6: an alias always holds the hyphen of its join, so a bare
+	// reserved or NATS-name form (`all`, `here`, `channel`, a 25-character
+	// name) can never pass for one.
+	if !strings.Contains(a, "-") {
+		return fmt.Errorf("callout: readable name %q holds no hyphen", a)
 	}
 	if p := c.Console.PersonPrefix; c.Console.ClientID != "" && p != "" && strings.HasPrefix(a, p) {
 		return fmt.Errorf("callout: readable name %q starts with the person prefix %q", a, p)
@@ -95,6 +120,24 @@ func joinAlias(owner, project, short string) string {
 	return owner + "-" + project + "-" + short
 }
 
+// wordHeld is fcae45's stickiness rule (#523's read, 11): the previous alias
+// counts only when it was formed with the project word this hello states — a
+// changed or emptied word re-forms at the next credential (a resumed session
+// states the same word, so the owner's decision 3 holds); and a name that
+// had dropped its word for length counts as none, so the owner-short forms
+// are the wordless ones.
+func (s *Service) wordHeld(prev, project, owner, agent string) bool {
+	if project != "" {
+		return strings.Contains(prev, "-"+project+"-")
+	}
+	for _, n := range shortLens {
+		if prev == joinAlias(owner, "", agent[:n]) {
+			return true
+		}
+	}
+	return false
+}
+
 // alias is the agent's readable name (#413, dembaca's six answers): sticky
 // first — the agent's own last alias, as its previous record states it, stays
 // as it is (decision 3: a resumed session keeps it; only a newcomer
@@ -107,12 +150,13 @@ func joinAlias(owner, project, short string) string {
 // the name's decoration, not its owner. "" when nothing fits or the records
 // cannot be read: a login never fails over its readable name.
 func (s *Service) alias(ctx context.Context, r AliasReads, owner, project, agent string) string {
+	// #523's read, 2: the scan and the publish are one critical section under
+	// s.aliasMu (issueAliasAndAttest locks), so two logins at once cannot both
+	// take a free name; and stickiness gives way when another live record holds
+	// the previous alias — the later record re-forms, the earlier keeps it.
 	prev, err := r.LastAlias(ctx, s.attestSubject(agent))
 	if err != nil {
 		return ""
-	}
-	if prev != "" && s.cfg.checkAlias(prev) == nil {
-		return prev
 	}
 	aliases, accounts, err := r.Taken(ctx,
 		s.cfg.Subjects.Presence+".attest.*.v1",
@@ -125,6 +169,9 @@ func (s *Service) alias(ctx context.Context, r AliasReads, owner, project, agent
 			return true
 		}
 		return accounts[a]
+	}
+	if prev != "" && s.cfg.checkAlias(prev) == nil && !taken(prev) && s.wordHeld(prev, project, owner, agent) {
+		return prev
 	}
 	for _, n := range shortLens {
 		short := agent[:n]
@@ -186,7 +233,7 @@ type directMsg struct {
 
 // LastAlias implements AliasReads: the agent's own previous record's alias,
 // "" for none and for a record that does not decode.
-func (n NATSAttester) LastAlias(ctx context.Context, subject string) (string, error) {
+func (n aliasReads) LastAlias(ctx context.Context, subject string) (string, error) {
 	msgs, err := n.directGet(ctx, map[string]any{"last_by_subj": subject})
 	if err != nil {
 		return "", err
@@ -210,7 +257,7 @@ func (n NATSAttester) LastAlias(ctx context.Context, subject string) (string, er
 // second door), so the read is a consumer that deletes itself once its
 // deliver subscription goes. A record that does not decode is skipped: one
 // bad record costs its alias, never the newcomer's.
-func (n NATSAttester) Taken(ctx context.Context, attestFilter, accountFilter string) (map[string]string, map[string]bool, error) {
+func (n aliasReads) Taken(ctx context.Context, attestFilter, accountFilter string) (map[string]string, map[string]bool, error) {
 	aliases := map[string]string{}
 	if err := n.lastPerSubject(ctx, attestFilter, func(m *nats.Msg) {
 		var rec struct {
@@ -237,23 +284,47 @@ func (n NATSAttester) Taken(ctx context.Context, attestFilter, accountFilter str
 	return aliases, accounts, nil
 }
 
-// lastPerSubject hands the last message of every subject that matches
-// filter to `each`, through an ephemeral push consumer (deliver-last-per-
-// subject, no ack, a second of inactivity) whose deliver subscription this
-// call holds: it deletes itself when the subscription goes. A quiet window
-// ends the read — the consumer pushes its whole backlog at once.
-func (n NATSAttester) lastPerSubject(ctx context.Context, filter string, each func(*nats.Msg)) error {
+// readableName is the agent's readable name (#413), "" when the attester has
+// no alias reads or the name cannot be formed: the alias is an improvement
+// and never a gate, so a login proceeds without one. Split from authorize for
+// the complexity ratchet; the scan runs on a budget of its own (#523's read,
+// 3), so a slow stream costs the alias, never the publish that follows.
+func (s *Service) readableName(ctx context.Context, at Attester, owner, project, agent string) string {
+	r, ok := at.(AliasReads)
+	if !ok {
+		return ""
+	}
+	scanCtx, cancel := context.WithTimeout(ctx, aliasScanBudget)
+	defer cancel()
+	return s.alias(scanCtx, r, owner, project, agent)
+}
+
+// lastPerSubject hands the last message of every subject that matches filter
+// to `each`, through an ephemeral push consumer (deliver-last-per-subject, no
+// ack, a second of inactivity) whose deliver subscription this call holds: it
+// deletes itself when the subscription goes. The read is synchronous
+// (#523's read, 1): a channel subscription with a bounded buffer silently
+// drops when the consumer pushes its whole backlog at once, so this takes
+// every message in turn with pending limits high enough for the stream's
+// whole record set, ends when the queue runs dry — the backlog arrives as one
+// burst — and a slow consumer (the pending limit hit) is an error, never a
+// silent loss.
+func (n aliasReads) lastPerSubject(ctx context.Context, filter string, each func(*nats.Msg)) error {
 	js, err := n.NC.JetStream(nats.Context(ctx))
 	if err != nil {
 		return err
 	}
 	deliver := nats.NewInbox()
-	ch := make(chan *nats.Msg, 256)
-	sub, err := n.NC.ChanSubscribe(deliver, ch)
+	sub, err := n.NC.SubscribeSync(deliver)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = sub.Unsubscribe() }()
+	// high enough for the stream's whole record set: a message dropped here
+	// would be a record the newcomer's alias silently collides with
+	if err := sub.SetPendingLimits(65536, 128*1024*1024); err != nil {
+		return err
+	}
 	_, err = js.AddConsumer(n.Stream, &nats.ConsumerConfig{
 		DeliverSubject: deliver, FilterSubject: filter,
 		DeliverPolicy: nats.DeliverLastPerSubjectPolicy, AckPolicy: nats.AckNonePolicy,
@@ -262,30 +333,36 @@ func (n NATSAttester) lastPerSubject(ctx context.Context, filter string, each fu
 	if err != nil {
 		return err
 	}
-	const quiet = 250 * time.Millisecond
-	timer := time.NewTimer(quiet)
-	defer timer.Stop()
+	seen := 0
 	for {
-		select {
-		case msg := <-ch:
-			each(msg)
-			timer.Reset(quiet)
-		case <-timer.C:
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
+		msg, err := sub.NextMsg(50 * time.Millisecond)
+		if err != nil {
+			if err == nats.ErrTimeout {
+				if seen == 0 {
+					continue // the backlog may take a moment to start
+				}
+				return nil
+			}
+			if err == nats.ErrSlowConsumer {
+				return fmt.Errorf("alias scan: slow consumer at %d records", seen)
+			}
+			return err
 		}
+		each(msg)
+		seen++
 	}
 }
 
-// readableName is the agent's readable name (#413), "" when the attester has
-// no alias reads or the name cannot be formed: the alias is an improvement
-// and never a gate, so a login proceeds without one. Split from authorize for
-// the complexity ratchet.
-func (s *Service) readableName(ctx context.Context, at Attester, owner, project, agent string) string {
-	r, ok := at.(AliasReads)
-	if !ok {
-		return ""
-	}
-	return s.alias(ctx, r, owner, project, agent)
+// issueAliasAndAttest is #413's scan-and-publish under one lock (#523's read,
+// 2): two concurrent logins cannot both take a free name, for the record that
+// carries it is written inside the same critical section that scanned for it.
+func (s *Service) issueAliasAndAttest(ctx context.Context, at Attester, tr Trust,
+	agent, home, owner string, hello Hello, anchor string, now time.Time, exp int64,
+) (Attestation, error) {
+	s.aliasMu.Lock()
+	defer s.aliasMu.Unlock()
+	readable := s.readableName(ctx, at, owner, hello.Project, agent)
+	return s.attest(ctx, at, tr, agent, home, readable,
+		directory.Trusted{Anchor: anchor, Name: owner},
+		hello.Trusted, hello.TrustedCut, now.Unix(), exp)
 }

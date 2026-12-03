@@ -59,10 +59,19 @@ def _shown(client: Any, name: str) -> str:
 def own_names(client: Any) -> frozenset[str]:
     """The names besides self_name that are this session's own (#402, RT-6.36 step 8): its NATS
     name, which its credential pins, and the bridge's bot of it while the bridge's record bound
-    to the name's owner is its link (_shown). A mention of either is a mention of this session
-    (unread.names_me). Never a name a presence states of itself. No Mattermost call."""
+    to the name's owner is its link (_shown) — and, since #413, the readable name its own
+    record stated (session_file.nats_alias, latched once per process: as unforgeable as the
+    record). A mention of any is a mention of this session (unread.names_me). Never a name a
+    presence states of itself. No Mattermost call."""
     name = nats_name(client)
-    return frozenset({name, _shown(client, name)}) if name else frozenset()
+    if not name:
+        return frozenset()
+    own = {name, _shown(client, name)}
+    from . import session_file
+
+    if alias := session_file.nats_alias():
+        own.add(alias)
+    return frozenset(own)
 
 
 def key_now(client: Any) -> str:

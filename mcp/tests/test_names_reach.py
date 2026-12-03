@@ -420,3 +420,65 @@ async def test_bus_info_shows_the_own_readable_name(monkeypatch: pytest.MonkeyPa
     # a port without the NATS side states none
     assert await server._alias_line(inner) == {}
     _ = AGENT_B
+
+
+async def test_a_bare_word_or_a_nats_name_is_no_readable_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#523's read, 6: the alias always holds its hyphen — `all`, `here`, `channel`
+    and a 25-character NATS name in the record's alias field are ignored, the
+    record stands."""
+    port, bus, inner = await _world(monkeypatch)
+    for bad in ("all", "here", "channel", AGENT_B):
+        await _msg(bus, f"presence.attest.{AGENT_A}.v1", _attest_body(AGENT_A, bad))
+        assert port.alias_of(AGENT_A) == "" and bus.attestation_of(AGENT_A) is not None
+
+
+async def test_two_records_naming_one_alias_wake_neither(monkeypatch: pytest.MonkeyPatch) -> None:
+    """fcae45's ruling (#523's read, 5): the bare name wakes only from the own fresh
+    record, and two records naming one wake neither — the latch holds the line."""
+    port, bus, inner = await _world(monkeypatch)
+    from mattermost_ai_agent_bus import identity, session_file
+
+    session_file._alias.clear()  # a latch of an earlier test must not leak
+    bus._name = AGENT_A  # this session is agent-a
+    await _msg(bus, f"presence.attest.{AGENT_A}.v1", _attest_body(AGENT_A, "alice-shop-a1b2"))
+    assert "alice-shop-a1b2" in identity.own_names(port)  # alone: it wakes
+    session_file._alias.clear()
+    # another agent's record names the same one: neither latches, neither wakes
+    await _msg(bus, f"presence.attest.{AGENT_B}.v1", _attest_body(AGENT_B, "alice-shop-a1b2"))
+    await _msg(bus, f"presence.attest.{AGENT_A}.v1", _attest_body(AGENT_A, "alice-shop-a1b2"))
+    assert "alice-shop-a1b2" not in identity.own_names(port)
+    assert port.named("alice-shop-a1b2") == ""  # and it names nobody, as before
+
+
+async def test_the_project_word_the_host_states_wins(monkeypatch: pytest.MonkeyPatch) -> None:
+    """fcae45's decision (#523's read, 11): `CB_AGENT_PROJECT` states another word,
+    or empty for none — a directory named after a customer must not show."""
+    from mattermost_ai_agent_bus import natsbus
+
+    monkeypatch.setenv("CB_WORKSPACE", "/work/acme-customer-project")
+    assert natsbus.project_word() == "acme-customer-project"  # the default
+    monkeypatch.setenv("CB_AGENT_PROJECT", "internal")
+    assert natsbus.project_word() == "internal"
+    monkeypatch.setenv("CB_AGENT_PROJECT", "")
+    assert natsbus.project_word() == ""  # empty: none, whatever the directory says
+
+
+async def test_a_bot_record_before_the_attest_still_links(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#523's read, 4: the bot record may arrive before the attest record that names
+    the readable name — the username is kept raw, and the link holds once the
+    alias is known."""
+    port, bus, inner = await _world(monkeypatch)
+    await _msg(bus, f"presence.bot.{AGENT_A}.v1", _bot_body(username="bb-alice-shop-a1b2"))
+    await _msg(bus, f"presence.attest.{AGENT_A}.v1", _attest_body(AGENT_A, "alice-shop-a1b2"))
+    assert port.bridge_name(AGENT_A) == "bb-alice-shop-a1b2"
+    # a tail that names no agent's form links nothing (fail closed at the use)
+    await _msg(bus, f"presence.bot.{AGENT_B}.v1", _bot_body(AGENT_B, username="bb-someone-else"))
+    assert port.owned_link(AGENT_B, "home") is None
+
+
+async def test_two_aliases_after_one_prefix_name_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#523's read, 12: bridge_part takes an agent only on a single match."""
+    port, bus, inner = await _world(monkeypatch)
+    await _msg(bus, f"presence.attest.{AGENT_A}.v1", _attest_body(AGENT_A, "alice-shop-a1b2"))
+    await _msg(bus, f"presence.attest.{AGENT_B}.v1", _attest_body(AGENT_B, "alice-shop-a1b2"))
+    assert port.bridge_part("bb-alice-shop-a1b2") == ""

@@ -24,7 +24,6 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/theft"
 	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
 )
@@ -173,7 +172,10 @@ type Service struct {
 	subMu    sync.Mutex          // guards subLocks
 	subLocks map[string]*subLock // one lock per identity while its account record is written
 
-	cmu        sync.RWMutex
+	cmu sync.RWMutex
+	// aliasMu makes the readable name's scan-and-publish one critical section
+	// (#413, #523's read 2): two concurrent logins cannot take one name.
+	aliasMu    sync.Mutex
 	consumers  Consumers            // nil: none are made
 	anchors    Anchors              // nil: the anchor is the owner's name, as before ADR-016
 	attester   Attester             // nil: no attestation is published
@@ -504,10 +506,8 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 		return "", who, err
 	}
 	if at, tr := s.attestHooks(); at != nil {
-		att, err := s.attest(ctx, at, tr, agent, home,
-			s.readableName(ctx, at, id.Owner, hello.Project, agent),
-			directory.Trusted{Anchor: anchor, Name: id.Owner},
-			hello.Trusted, hello.TrustedCut, now.Unix(), uc.Expires)
+		att, err := s.issueAliasAndAttest(ctx, at, tr, agent, home,
+			id.Owner, hello, anchor, now, uc.Expires)
 		if err != nil {
 			return "", who, fmt.Errorf("attestation: %w", err)
 		}
