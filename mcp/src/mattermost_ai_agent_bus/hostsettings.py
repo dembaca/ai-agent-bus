@@ -182,14 +182,21 @@ def _differs(values: Mapping[str, str], confirmed: Mapping[str, Any]) -> tuple[s
                  if _canon(n, values.get(n, "")) != _canon(n, str(kept.get(n, ""))))
 
 
-def _pin(answer: served.Answer) -> dict[str, Any]:
+def _pin(answer: served.Answer, env: Mapping[str, str]) -> dict[str, Any]:
     """The pin beside the running version: it informs, nothing runs, installs or blocks by
-    it. The tag is compared; the commit is not, since this host does not know its own."""
+    it. The tag is compared, and the commit too when a harness's package names the one it
+    started this server from (`CB_RUNNING_COMMIT`); a checkout does not know its own."""
     running = f"v{release.VERSION}"
+    commit = release.running_commit(env)
+    if answer.pin_tag and commit:
+        return {"tag": answer.pin_tag, "commit": answer.pin_commit, "running": running,
+                "running_commit": commit, "compared": "tag and commit",
+                "differs": answer.pin_tag != running or answer.pin_commit != commit}
     if answer.pin_tag:
         return {"tag": answer.pin_tag, "commit": answer.pin_commit, "running": running,
                 "differs": answer.pin_tag != running, "compared": "tag"}
-    return {"status": answer.pin_status, "running": running}
+    return {"status": answer.pin_status, "running": running,
+            **({"running_commit": commit} if commit else {})}
 
 
 def _mismatch(state: State) -> str:
@@ -261,7 +268,7 @@ def _compare(state: State, got: _Got, store: keystore.HostFile, env: MutableMapp
     on a match the values go into the environment, else Refused with the reason."""
     values = got.answer.settings
     state.computed = served.fingerprint(values)
-    state.pin = _pin(got.answer)
+    state.pin = _pin(got.answer, env)
     confirmed = _load_json(store, CONFIRMED_ENTRY) or {}
     state.differs = _differs(values, confirmed)
     if state.computed not in state.given:

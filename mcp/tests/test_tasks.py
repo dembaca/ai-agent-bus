@@ -529,7 +529,13 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # CB_SETTINGS_FINGERPRINT and tell the human; bus_info's docstring names `settings`.
 # #511 (RT-6.34 steps 9 to 11): bus_info's doc names `login`; SKILL.md's line on the login's link
 # and code and the login command.
-_MODEL_TEXT_SHA256 = "6a861fd5bdd3c2a93e3b26a3f66023e070df28edeb88225b76661c0457f26597"
+# #464 (RT-6.20 and RT-6.27 step 1, package mode): the plugin's and the extension's new
+# sentences are lines for the person (OpenCode's log, pi's UI notice) on a refused package
+# start, and code comments; none reaches the model. The read of #557 and the owner's
+# decision of 2026-12-03 (bus ask n1:ai-agent-bus-dev:8036, an own environment with hashes):
+# the same kind of lines and comments, reworded.
+# The read of #557 (n1:ai-agent-bus-dev:8098): the same lines, the interpreter found by uv.
+_MODEL_TEXT_SHA256 = "d4743fc40c2b1c6c3c9c0c93ffb3316e2898bb779aa6909de44e5605262c30e4"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

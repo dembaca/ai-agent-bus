@@ -15,6 +15,7 @@ harness's marketplace, never the agent.
 from __future__ import annotations
 
 import asyncio
+import importlib.metadata
 import ipaddress
 import json
 import logging
@@ -31,15 +32,36 @@ from urllib.parse import urlsplit
 import httpx
 
 from . import attest, config
+# The package's own directory, the commit a package names and the start's check of the
+# dependencies live in pins.py, which needs the standard library only (entry.main runs
+# it before any third-party import).
+from .pins import COMMIT_ENV as COMMIT_ENV
+from .pins import DIST as DIST
+from .pins import PACKAGE_DIR as PACKAGE_DIR
+from .pins import PACKAGED_LOCK as PACKAGED_LOCK
+from .pins import running_commit as running_commit
 
 log = logging.getLogger(__name__)
 
 # The tree this server runs from: a checkout, the plugin, or releases/<name>/
 # of an older host copy.
 ROOT = Path(__file__).resolve().parents[3]
-# The bus skill beside the server (optional in a host copy): the handoff after
-# a compaction (RT-6.7) and the overhead counts (RT-6.9) read it.
-SKILL_FILE = ROOT / "skills" / "ai-agent-bus" / "SKILL.md"
+# The wheel carries the skill and the commit's uv.lock (mcp/pyproject.toml,
+# force-include), installed into a harness's package's own environment (ADR-015 point 3,
+# RT-6.20 and RT-6.27 step 1); a checkout's package directory carries neither.
+PACKAGED_SKILL = PACKAGE_DIR / "skills" / "ai-agent-bus" / "SKILL.md"
+
+
+def _skill_file() -> Path:
+    """The bus skill: the copy in this server's own installed package, else the tree's
+    beside it (a checkout, the plugin). Never a path from the environment: a path an
+    agent can name would hand it its own instructions."""
+    return PACKAGED_SKILL if PACKAGED_SKILL.is_file() else ROOT / "skills" / "ai-agent-bus" / "SKILL.md"
+
+
+# The bus skill (optional in a host copy): the handoff after a compaction (RT-6.7)
+# and the overhead counts (RT-6.9) read it.
+SKILL_FILE = _skill_file()
 # Plan B piece 14b (ADR-014): the bridge's address for the signed records. Unset
 # is no release notice. Later the setting serves the other signed records too;
 # only the release record is read here yet.
@@ -79,8 +101,18 @@ def _plugin_version() -> str:
     try:
         v = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
     except (OSError, ValueError, KeyError, TypeError):
-        return ""
+        return dist_version()
     return v if isinstance(v, str) and _VER.match(v) else ""
+
+
+def dist_version() -> str:
+    """The installed package's version, for a server without a checkout's
+    `.claude-plugin/plugin.json` (a harness's package, ADR-015 point 3); '' when none."""
+    try:
+        v = importlib.metadata.version(DIST)
+    except importlib.metadata.PackageNotFoundError:
+        return ""
+    return v if _VER.match(v) else ""
 
 
 VERSION = _plugin_version()

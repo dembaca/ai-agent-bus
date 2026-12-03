@@ -175,6 +175,35 @@ before 0.5.0 are described in the git history.
   that status is the holder's they saw last). A presence label holding the words `handed to` is dropped, as
   one holding `take pending` already was.
 
+- **The OpenCode plugin and the pi extension as packages, without a checkout (#464, plan row 10;
+  not published yet).** `scripts/pack-packages.sh <commit> <version> <out dir>` lays out both
+  from a commit's own files, with the bus skill, `start.py`, `build-info.json` (the commit and the
+  version), `pins.txt` (the commit's `uv.lock`, no dev group, with hashes) and `build-pins.txt`
+  (what the builds need, with hashes); nothing commits them, and a directory inside a checkout is
+  never a package. A plugin or extension whose directory carries them starts the MCP server as
+  `<python> -I <package>/start.py <commit> …`, the interpreter from `uv python find --system`
+  (never a virtual environment of the workspace):
+  by the owner's decision of 2026-12-03 (bus ask n1:ai-agent-bus-dev:8036) `start.py` makes an
+  environment of its own per commit in `~/.cache/ai-agent-bus/venvs/<commit>`, the dependencies
+  with `uv pip install --require-hashes`, every build with `--require-build-hashes`, the server
+  itself with `--no-deps` from `git+https://github.com/dembaca/ai-agent-bus@<commit>`, and a
+  marker written last; a later start reuses it only on that marker. Every uv call gets
+  `--no-config`, and every `UV_*` variable but the cache, the Python directory and network settings
+  is emptied for the server and dropped for its uv calls.
+  `uvx`, first planned, checks no hashes and binds no build backend (measured), and without pins
+  19 of 42 packages floated. With the option `root` or `CB_AGENT_BUS_ROOT` naming a checkout, or
+  without `build-info.json`, everything is as before; a checkout's server gets `CB_RUNNING_COMMIT`
+  empty. The commit counts only as exactly 40 lower-case hex digits from the package's own file; a
+  refused build-info, missing or unhashed pins, or `uv` or `git` not on `PATH` add no server and
+  say why. The server's wheel carries the skill and its commit's `uv.lock`: it reads the skill only
+  from its own package, takes its version from the installed package without a checkout, and,
+  before any third-party import, refuses to start when an installed distribution is missing, not
+  in the lock or at another version, when its wheel has no lock, or when the package's commit is
+  not the installed one or none is known; `bus_info`'s pin compares tag and commit when the package names the
+  commit. Needs uv 0.13.0 or later. The `bin/` scripts are not in the packages. The site and
+  README still describe the checkout install: no package is published until the publishing
+  workflow (plan row 11).
+
 ## 0.109.0
 
 Needs: bridge on this release before the login service.

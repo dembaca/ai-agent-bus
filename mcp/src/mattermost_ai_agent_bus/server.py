@@ -52,13 +52,14 @@ CROWN = a2a.symbol(Mark.CROWN)
 
 
 def _plugin_version() -> str:
-    """The plugin's version: the MCP server ships inside the plugin, so they match."""
+    """The plugin's version: the MCP server ships inside the plugin, so they match;
+    without a checkout (a harness's package, ADR-015 point 3) the installed package's."""
     root = Path(__file__).resolve().parents[3]
     try:
         version: str = json.loads((root / ".claude-plugin" / "plugin.json").read_text())["version"]
         return version
     except (OSError, ValueError, KeyError):
-        return "unknown"
+        return release.dist_version() or "unknown"
 
 
 VERSION = _plugin_version()

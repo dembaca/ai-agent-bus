@@ -59,6 +59,53 @@ ln -s /ABS/PATH/ai-agent-bus/opencode/plugin/mattermost-agent-bus.ts \
 directory of the checkout, so add the entry by hand. It needs no `npm install`: its only
 import from `@opencode/plugin` is types.
 
+### As a package (package mode)
+
+Without a checkout the plugin runs as a package
+([RT-6.20 step 1](../docs/arc42/06-runtime-view.md#620-opencode-turn-cycle-through-its-plugin)):
+`scripts/pack-packages.sh <commit> <version> <out dir>` lays out `<out dir>/opencode`
+with the plugin's files of that commit, the bus skill, `start.py`, `build-info.json`
+(`{"commit": "<40 hex>", "version": "x.y.z"}`), `pins.txt` (the MCP server's
+dependencies at that commit's `uv.lock`, with hashes) and `build-pins.txt` (what their
+builds need, with hashes). The publishing workflow will publish it from the signed tag
+(not yet: until then name that directory in a `plugins` entry, `file:///…/out/opencode`).
+A plugin whose directory carries `build-info.json` and no option `root` or
+`CB_AGENT_BUS_ROOT` naming a checkout starts the MCP server as `<python> -I <package>/start.py <commit>
+<package> <environment> mattermost-ai-agent-bus-mcp`, where `<python>` is what
+`uv python find --no-config --no-project --system '>=3.11'` names (never a virtual
+environment of the workspace): `start.py` makes the commit's own
+environment once (`uv venv`; the dependencies with `uv pip install --require-hashes`;
+the MCP server itself with `--no-deps` from
+`git+https://github.com/dembaca/ai-agent-bus@<commit>#subdirectory=mcp`; a marker
+written last) and then runs the server from it. The plugin hands the server
+`CB_RUNNING_COMMIT` (the commit, which `bus_info`'s pin compares and the server's start
+check holds to the installed one) and takes the skill from the package.
+
+The package's start needs **uv 0.13.0 or later** (older ones lack `uv pip install
+--require-build-hashes`; `start.py` says so), **git** on `PATH` (uv fetches the commit
+with it), a Python 3.11 or later that `uv python find --system` finds outside a virtual
+environment (`uv python install 3.13` installs one), network to
+github.com and PyPI at the first start of each commit, and a writable cache: the
+environment lies in `${XDG_CACHE_HOME:-~/.cache}/ai-agent-bus/venvs/<commit>`, safe to
+delete (the next start makes it again). Without `uv` or `git` on `PATH`, or with a
+`build-info.json` whose commit is not exactly 40 lower-case hex digits, or a `pins.txt`
+or `build-pins.txt` that is missing or holds no hashed pin, the plugin adds no server and
+says why once in OpenCode's log; it never starts one without its pins. A directory inside a checkout
+(`mcp/pyproject.toml` beside it) is never a package: a `build-info.json` there is
+ignored. A first start that cannot fetch (no network, github.com or PyPI unreachable, a
+slow clone) or a hash that does not match ends within 180 s (the server's `timeout.startup` in OpenCode's MCP schema; that OpenCode applies it to a server a plugin adds is not tested yet) with uv's reason in OpenCode's MCP status;
+git never prompts for a password and gives up below 1 kB/s for 30 s. What is
+hash-checked: every dependency (`--require-hashes`) and every build dependency
+(`--require-build-hashes`: the project's build backend and those of the dependencies
+that come only as source); not hash-checked: the MCP server itself, fetched by git at
+the commit (a git URL takes no hash), and the Python interpreter. As a second line the
+server refuses to start when an installed distribution is missing, not in its commit's
+`uv.lock` or at another version. The pins are the owner's decision of 2026-12-03 (bus
+ask n1:ai-agent-bus-dev:8036): an environment of its own with hashes; `uvx` checked
+none. Every uv call gets `--no-config`, and every `UV_*` variable but the cache, the Python
+directory and network settings is emptied for the server and dropped for its uv calls. The shell scripts in `bin/` are not in
+the package: they need a checkout; the bus tools do the same work.
+
 Options: `root` (the checkout, when the file is copied, not linked; or
 `CB_AGENT_BUS_ROOT`; the old `MM_AGENT_BUS_ROOT` set alone is refused since 0.106.0: no server, no bus, also
 when `root` is set, since a refused name is never ignored), `mcp: false` (add no MCP server), `command` and `environment`

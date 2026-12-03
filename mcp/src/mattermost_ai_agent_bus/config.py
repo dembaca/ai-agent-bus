@@ -92,6 +92,9 @@ RENAMED: dict[str, tuple[str, ...]] = {
     # 2026-12-03; RT-6.48 steps 8 onward): new, no old spelling. Unset: as before.
     "CB_SETTINGS_URL": (),
     "CB_SETTINGS_FINGERPRINT": (),
+    # Release 0.110.0, set by an OpenCode or pi package (RT-6.20 and RT-6.27 step 1):
+    # the commit it started this server from; informs only. New, no old spelling.
+    "CB_RUNNING_COMMIT": (),
     # Hooks and scripts (the ones this package reads or passes on).
     "CB_AGENT_SESSION_FILE": ("MM_AGENT_SESSION_FILE",),
     "CB_MM_BOT_TOKEN_FD": ("MM_BOT_TOKEN_FD",),
