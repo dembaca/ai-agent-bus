@@ -6939,7 +6939,9 @@ the one flow cookie each other's login relied on. Now (RT-6.43 step 1):
   on failure alike. A sibling subdomain can still toss a cookie of that name
   with a parent `Domain=` (not new: the old flow cookie had the same exposure);
   it cannot match the server's value, so it can only turn that login into a
-  restart or the page. `Path=/callback` rules out the `__Host-` prefix, which
+  restart or the page. A `choirbus_logins` id planted the same way can make the
+  server drop that browser's pending login states early; the cost is one restart
+  and then the error page, never a foreign session. `Path=/callback` rules out the `__Host-` prefix, which
   needs `Path=/`.
 - **What a fresh login fixes restarts the login once**: an unknown or expired
   state, a flow cookie missing or not matching (also a callback someone else's

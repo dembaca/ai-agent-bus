@@ -414,9 +414,22 @@ function leftFlanking(before: string | undefined, after: string | undefined): bo
   return !PUNCT.test(after) || before === undefined || SPACE.test(before) || PUNCT.test(before)
 }
 
+/** The whole character (code point) starting at `at`, or undefined past the end. */
+function charAt(s: string, at: number): string | undefined {
+  const cp = s.codePointAt(at)
+  return cp === undefined ? undefined : String.fromCodePoint(cp)
+}
+
+/** The whole character (code point) ending just before `at`, or undefined at the
+ * start: a surrogate pair (an emoji) is read as one character, not its low half. */
+function charBefore(s: string, at: number): string | undefined {
+  const pair = at >= 2 ? s.codePointAt(at - 2) : undefined
+  return pair !== undefined && pair > 0xffff ? String.fromCodePoint(pair) : s[at - 1]
+}
+
 /** Whether the `**` at `j` may open bold (left-flanking) or close it (right-flanking). */
-const opens = (s: string, j: number) => leftFlanking(s[j - 1], s[j + 2])
-const closes = (s: string, j: number) => leftFlanking(s[j + 2], s[j - 1])
+const opens = (s: string, j: number) => leftFlanking(charBefore(s, j), charAt(s, j + 2))
+const closes = (s: string, j: number) => leftFlanking(charAt(s, j + 2), charBefore(s, j))
 
 /** The closing `**` at or after `from`, skipping code spans and escapes, or -1.
  * Only a right-flanking `**` closes, as in CommonMark. */

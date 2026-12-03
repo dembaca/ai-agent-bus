@@ -124,7 +124,10 @@ describe("the ask's Markdown (#519, RT-6.43 step 6)", () => {
     expect(literal.startsWith("[") && literal.endsWith("]")).toBe(true)
     /** The ranges of a character class written with \x, \u, \U or \u{} escapes. */
     const ranges = (cls: string) => {
-      const points = [...cls.matchAll(/\\(?:x([0-9a-fA-F]{2})|u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8}))|(-)/g)]
+      const token = /\\(?:x([0-9a-fA-F]{2})|u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8}))|(-)/g
+      // nothing but these tokens: a literal `a` or a `\s` added to the class fails here
+      expect(cls.replace(token, "")).toBe("")
+      const points = [...cls.matchAll(token)]
         .map((m) => (m[5] ? "-" : parseInt(m[1] ?? m[2] ?? m[3] ?? m[4], 16)))
       expect(points.length).toBeGreaterThan(0)
       const out: [number, number][] = []
@@ -249,6 +252,17 @@ describe("the ask's Markdown (#519, RT-6.43 step 6)", () => {
     expect(one("a **b** c")).toBe("a <strong>b</strong> c")
     expect(one("x**y**z")).toBe("x<strong>y</strong>z")
     expect(one("**a ** b**")).toBe("<strong>a ** b</strong>")
+  })
+
+  // #534 follow-up: a neighbour outside the BMP (an emoji, a surrogate pair) is one
+  // character, and 😀 is a symbol, so it counts as punctuation as in CommonMark.
+  it("reads an emoji beside a `**` as one punctuation character", () => {
+    // the opening `**` follows a letter and precedes punctuation: not left-flanking
+    expect(one("a**😀**")).toBe("a**😀**")
+    expect(one("**😀**")).toBe("<strong>😀</strong>")
+    expect(one("😀**b**")).toBe("😀<strong>b</strong>")
+    // the closing `**` follows punctuation and precedes a letter: not right-flanking
+    expect(one("**😀**a")).toBe("**😀**a")
   })
 
   it("does not close bold inside a code span", () => {
