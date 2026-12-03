@@ -158,7 +158,7 @@ var (
 
 // Service answers auth callout requests.
 type Service struct {
-	bg       sync.WaitGroup // what runs after an answer (plan B's records)
+	bg       background // the requests in work and what runs after an answer (plan B's records)
 	cfg      Config
 	issuer   nkeys.KeyPair // signs responses and user JWTs: the account's key
 	xkey     nkeys.KeyPair // decrypts requests, encrypts responses; nil: plain
@@ -255,7 +255,11 @@ const Subject = "$SYS.REQ.USER.AUTH"
 // server times it out.
 func (s *Service) Serve(ctx context.Context, nc *nats.Conn) error {
 	sub, err := nc.QueueSubscribe(Subject, "authd", func(m *nats.Msg) {
+		// Counted before the answer can be sent, so whoever waits after a
+		// login finds its request and what that leaves for later.
+		s.bg.add()
 		go func() {
+			defer s.bg.done()
 			select {
 			case s.pending <- struct{}{}:
 			case <-time.After(s.cfg.Timeout):
@@ -276,10 +280,8 @@ func (s *Service) Serve(ctx context.Context, nc *nats.Conn) error {
 	// A plan B record still being written goes on for a moment (its own
 	// context ends in planBWriteTimeout); one that does not finish heals at
 	// the next credential.
-	done := make(chan struct{})
-	go func() { s.bg.Wait(); close(done) }()
 	select {
-	case <-done:
+	case <-s.bg.idle():
 	case <-time.After(planBWriteTimeout + time.Second):
 	}
 	return err
@@ -348,16 +350,55 @@ func (a *afterAnswer) add(f func(context.Context)) { a.fns = append(a.fns, f) }
 
 // run starts each in the background with a context of its own, so the
 // credential waits for none of them.
-func (a *afterAnswer) run(parent context.Context, bg *sync.WaitGroup) {
+func (a *afterAnswer) run(parent context.Context, bg *background) {
 	for _, f := range a.fns {
-		bg.Add(1)
+		bg.add()
 		go func() {
-			defer bg.Done()
+			defer bg.done()
 			c, cancel := context.WithTimeout(context.WithoutCancel(parent), planBWriteTimeout)
 			defer cancel()
 			f(c)
 		}()
 	}
+}
+
+// background counts the requests in work and what they start after their
+// answer. Unlike a sync.WaitGroup it may be waited on while work is still
+// being added: a WaitGroup's Add from zero must not run beside a Wait, and
+// Serve's end does just that, as does whoever waits after a login.
+type background struct {
+	mu   sync.Mutex
+	n    int
+	zero chan struct{} // closed when n falls back to 0
+}
+
+func (b *background) add() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.n == 0 {
+		b.zero = make(chan struct{})
+	}
+	b.n++
+}
+
+func (b *background) done() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.n--; b.n == 0 {
+		close(b.zero)
+	}
+}
+
+// idle is closed once nothing is in work: at once when nothing is.
+func (b *background) idle() <-chan struct{} {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.n == 0 {
+		c := make(chan struct{})
+		close(c)
+		return c
+	}
+	return b.zero
 }
 
 // deadline is the end of one request's work: the timeout, but never past the
