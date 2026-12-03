@@ -1434,7 +1434,14 @@ handover by step 4; record it as a RISK when built if it shows up in use.
 
 **Amendment (proposed 2026-12-03, #539): a listening holder keeps the crown, and every
 move is told.** **Proposed, pending the owner's answer** (the crown's ask n1:ai-agent-bus-dev:7410);
-nothing of it is built before that answer. It changes step 4 above and step 1 of the
+nothing of it is built before that answer. The owner answered that ask "OK, but amendment to
+3: … if reachable, otherwise the election process for a channel without elected crown is
+used" (2026-12-03). The ask's card put point 1 more widely than this text, so "decided" waits
+for his word on three differences: the card let a live, connected server alone keep the crown
+while idle, where point 1 needs a confirmed channel; the card lost the crown "only when its
+server is gone or stale", where point 1 keeps the takeover of a holder that takes up no post
+(the missing receipt, `silent`); and point 1 ends the confirmation when the channel's push
+fails. Points 2 and 3 match the card, point 3 with his amendment. It changes step 4 above and step 1 of the
 amendment of 2026-11-04 where it says so, and RT-6.6 steps 1, 4, 6 and 11 and RT-6.38
 steps 4, 5 and 12 once built. Builds on the rule of 2026-11-25 (#108, RT-6.6 step 6): a
 coordinator started as a channel stays reachable between its turns and keeps the crown
