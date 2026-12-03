@@ -72,10 +72,12 @@ _NO_TAKE_WORDS = re.compile(r"take\W*pending|handed\W*to", re.IGNORECASE)
 # A segment of a releasing holder's status text in a Mattermost home (ADR-007 amendment 2 point
 # 3): `handed to <username> until HH:MM:SSZ`, the agent its release hands the crown back to (the
 # one it held before the move). Only the server writes it, for one heartbeat and a crown beat
-# (_hand_mark_sec: the named agent's tick falls in it, and one that does not take costs no more);
-# its peers leave a free crown to that agent meanwhile, only when the mark's writer is the holder
-# their own view saw last (fcae45's read of 8fef8d30), and that agent's server takes it only from
-# the agent its own record says the crown moved to.
+# (_hand_mark_sec), and that agent's server takes it on it only from the agent its own record says
+# the crown moved to; that server ticks every crown beat while it waits for a hand-back
+# (_hand_back_watch), so it takes within one. Its peers leave a free crown to that agent only for
+# the mark's first crown beat (from its start, until − _hand_mark_sec, _handed_fresh), and only
+# when the mark's writer is the holder their own view saw last (fcae45's read of 8fef8d30): a
+# named agent that does not take holds a free crown back no longer than that.
 _HANDED = re.compile(r"(?:^| · )handed to ([\w.-]+) until (\d\d):(\d\d):(\d\d)Z(?: · |$)")
 
 
@@ -114,6 +116,14 @@ def _handed_shown(text: str, now: float) -> str:
     m = _HANDED.search(text)
     at = _mark_at(m, now, first=2)
     return m[1].lower() if m and 0 < at - now <= _hand_mark_sec() + _TAKE_SKEW_SEC else ""
+
+
+def _handed_fresh(text: str, now: float) -> str:
+    """_handed_shown, but only within the mark's first crown beat (and the clocks' skew): what a
+    peer leaves a free crown to (the crown's review of 8fef8d30, finding 5)."""
+    name = _handed_shown(text, now)
+    start = _mark_at(_HANDED.search(text), now, first=2) - _hand_mark_sec()
+    return name if name and now <= start + crown_beat_sec() + _TAKE_SKEW_SEC else ""
 
 
 def _hand_mark_sec() -> float:
@@ -1981,6 +1991,8 @@ _hand: tuple[str, int] | None = None
 _TAIL_HANDOVER = "it holds the crown once its take is marked, otherwise the claim order decides"
 _TAIL_TAKE = "its take is pending, so the crown passes to it"
 _TAIL_BACK = "it held the crown before it moved to you and takes it back"
+# A Mattermost release that cannot name the agent that gets the crown (point 3): several takes.
+_SEVERAL = "; more than one take is pending: the crown goes to the election, the first take that claims it"
 
 
 def _waiting_marks(text: str, reachable: bool, uid: str, now: int) -> str:
@@ -2005,7 +2017,7 @@ def _handed_ids(rows: list[dict[str, Any]], uid: str, home: str, now: float) -> 
     last = crownmove.seen()
     named = [n for r in rows if r["reachable"] and not is_me(r, uid) and r["home"] == home
              and last is not None and str(r["id"]) == last.key
-             and (n := _handed_shown(str(r["text"]), now))]
+             and (n := _handed_fresh(str(r["text"]), now))]
     by_name = {str(r.get("username") or "").lower(): r for r in rows if r["reachable"] and not is_me(r, uid)}
     return [str(by_name[n]["id"]) for n in named if n in by_name]
 
@@ -2101,15 +2113,17 @@ async def _nats_moves(client: ChatPort, uid: str, view: CrownView,
     take of its own, is a move to it (a line and its event); another one named after this agent
     held it, by no release or step aside of its own, is a move from it (its event only). A view
     with no holder changes nothing; an unknown one is never read here."""
-    if not view.holder:
-        return
+    if not view.holder or (view.handover is not None and view.handover[1] != view.me):
+        return  # none, or a handover to another one pending: the claims have not settled (#539)
     me = crownmove.Agent(view.me, view.me)
     if not view.mine:
         holder = crownmove.Agent(view.holder, view.holder)
         if crownmove.lost(view.me, holder):
             _to_tell.append((False, False, me, holder, _why_mine(uid, view)))
         return
-    old = crownmove.gained(me, own=view.take_pending)
+    # A take of its own, a handover naming it, a hand-back (handed_by: the holder's release named
+    # it): no move, and the agent that gave it up is no previous holder to hand back to.
+    old = crownmove.gained(me, own=view.take_pending or view.handover is not None or bool(view.handed_by))
     if old is None:
         return
     row = None
@@ -2148,8 +2162,8 @@ async def _release_mm(client: ChatPort, uid: str, rows: list[dict[str, Any]], cr
                       to: str) -> str:
     """`release` in a Mattermost home (RT-6.6 step 4, ADR-007 amendment 2 point 3): the crown
     ends here and this agent does not claim for two status leases; the agent it hands to is
-    `to`, else the earliest pending take, else the one that held it before this agent got it by
-    a move. A pending take takes it by its own mark; the agent it held before takes it back by
+    `to`, else the one pending take (several: none named, the election), else the one that held it
+    before this agent got it by a move. A pending take takes it by its own mark; the agent it held before takes it back by
     the hand-back in this status. No agent that fits: the election decides."""
     global _hand
     _hand = None
@@ -2176,21 +2190,28 @@ async def _mm_target(client: ChatPort, uid: str, rows: list[dict[str, Any]],
     fits = [r for r in rows if r["reachable"] and r["home"] == client.work_channel_name
             and not is_me(r, uid) and r["id"] in ids]
     back = crownmove.came_from()
+    # A take mark's time is when its server last wrote it, not when the take came: of several,
+    # none can be named (the crown's review of 8fef8d30, finding 4).
+    takers = [r for r in fits if _take_shown(str(r["text"]), now)]
     if to:
-        return _mm_named(fits, to, back, now)
-    takers = sorted((_take_at(str(r["text"]), now), i) for i, r in enumerate(fits) if _take_shown(str(r["text"]), now))
+        return _mm_named(fits, to, back, now, takers)
+    if len(takers) > 1:
+        return None, "", _SEVERAL
     if takers:
-        return fits[takers[0][1]], _TAIL_TAKE, ""
+        return takers[0], _TAIL_TAKE, ""
     got = next((r for r in fits if back is not None and str(r["id"]) == back.key), None)
     return (got, _TAIL_BACK, "") if got is not None else (None, "", "")
 
 
-def _mm_named(fits: list[dict[str, Any]], to: str, back: crownmove.Agent | None,
-              now: float) -> tuple[dict[str, Any] | None, str, str]:
-    """_mm_target for `to`: the agent of that username among those that fit, and how it takes it."""
+def _mm_named(fits: list[dict[str, Any]], to: str, back: crownmove.Agent | None, now: float,
+              takers: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, str, str]:
+    """_mm_target for `to`: the agent of that username among those that fit, and how it takes it;
+    none named when another agent's take is pending, which may take it first."""
     got = next((r for r in fits if str(r["username"]).lower() == to.lstrip("@").lower()), None)
     if got is None:
         return None, "", f"; {to} is no reachable member of this home that stands: the election decides"
+    if any(r["id"] != got["id"] for r in takers):
+        return None, "", _SEVERAL
     tail = (_TAIL_TAKE if _take_shown(str(got["text"]), now)
             else _TAIL_BACK if back is not None and back.key == str(got["id"])
             else "it holds the crown once it takes it, otherwise the election decides")
@@ -2831,7 +2852,7 @@ async def heartbeat(get_client: Callable[[], Awaitable[ChatPort | None]],
                         # /reload-plugins) keeps it: the Stop hook ends it.
                         life.turn(True)
                 if (time.time() >= next_tick or (_ousted is not None and crown_held(uid))
-                        or _nats_arm_due(uid)
+                        or _tick_due(uid)
                         # A take that came after this tick was planned: its mark (#64) lasts
                         # TAKE_MARK_SEC, so the checks must come every PENDING_POLL_SEC now.
                         or (take_pending(uid) and next_tick > time.time() + PENDING_POLL_SEC)):
@@ -2873,6 +2894,28 @@ async def heartbeat(get_client: Callable[[], Awaitable[ChatPort | None]],
         except Exception as exc:  # noqa: BLE001
             log.debug("lease heartbeat skipped: %s", exc)
         await _pause(max(0.0, min(delay, crown_beat_sec())))
+
+
+# When the heartbeat last ticked to look for a hand-back (_hand_back_watch; time.monotonic).
+_hand_watched = 0.0
+
+
+def _tick_due(uid: str) -> bool:
+    """The heartbeat ticks now, not at the next tick: _nats_arm_due, or _hand_back_watch."""
+    return _nats_arm_due(uid) or _hand_back_watch()
+
+
+def _hand_back_watch() -> bool:
+    """In a Mattermost home, for HANDOVER_KEEP_SEC after the crown moved from this agent (its own
+    record, crownmove.went_to), a tick at every crown beat: a `handed to` mark naming this agent
+    is taken within the crown beat its peers wait for it (ADR-007 amendment 2 point 3)."""
+    global _hand_watched
+    if _nats_home or crownmove.went_age() > HANDOVER_KEEP_SEC:
+        return False
+    if time.monotonic() - _hand_watched < crown_beat_sec():
+        return False
+    _hand_watched = time.monotonic()
+    return True
 
 
 def _nats_arm_due(uid: str) -> bool:

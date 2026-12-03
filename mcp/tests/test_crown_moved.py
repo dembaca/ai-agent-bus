@@ -23,7 +23,7 @@ from test_stall import Client as StallClient
 from test_stall import post as stall_post
 
 from fakes import FakeEvents
-from mattermost_ai_agent_bus import a2a, crownmove, lease, receipt, server
+from mattermost_ai_agent_bus import a2a, crownmove, lease, natsbus, receipt, server
 from mattermost_ai_agent_bus.model import Mark, Me
 from mattermost_ai_agent_bus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
@@ -421,8 +421,10 @@ def _mark(at: float) -> str:
 
 
 async def test_release_to_and_release_with_pending_takes_in_a_mattermost_home(mm: Any, client: Any) -> None:
-    """RT-6.6 step 4, point 3: release(to=) names the agent; without it the earliest take mark
-    wins (two takes pending); a `to` that is no reachable member of the home goes to the election."""
+    """RT-6.6 step 4, point 3: release(to=) names the agent; a `to` that is no reachable member of
+    the home goes to the election; one pending take is named, two are not (a take mark's time is
+    when its server wrote it last, so the later mark may take first: the crown's review of
+    8fef8d30, finding 4), and neither is a `to` beside another pending take."""
     me(mm)
     _status_text(mm, UID, "working · ~agents")
     _row(mm, YOUNGER, "agent-young", 3000, "hammer_and_wrench", "working · ~agents")
@@ -432,10 +434,15 @@ async def test_release_to_and_release_with_pending_takes_in_a_mattermost_home(mm
     assert out == "released, handed to @agent-young: it holds the crown once it takes it, otherwise the election decides"
     lease._save_coord(UID, int(time.time()) + 600, 0, 0, lease._home[0])
     now = time.time()
-    _status_text(mm, YOUNGER, _mark(now + 50))
     _status_text(mm, "t" * 26, _mark(now + 30))
     assert await lease.command(client, "release") == ("released, handed to @agent-t: its take is pending, "
                                                        "so the crown passes to it")
+    lease._save_coord(UID, int(time.time()) + 600, 0, 0, lease._home[0])
+    _status_text(mm, YOUNGER, _mark(now + 50))
+    several = "released" + lease._SEVERAL
+    assert await lease.command(client, "release") == several
+    lease._save_coord(UID, int(time.time()) + 600, 0, 0, lease._home[0])
+    assert await lease.command(client, "release", "agent-t") == several
     lease._save_coord(UID, int(time.time()) + 600, 0, 0, lease._home[0])
     assert await lease.command(client, "release", "agent-nobody") == (
         "released; agent-nobody is no reachable member of this home that stands: the election decides")
@@ -526,3 +533,86 @@ def test_a_hand_mark_the_named_agent_does_not_take_ends_after_a_heartbeat_and_a_
     text = f"working · handed to agent-named until {time.strftime('%H:%M:%SZ', time.gmtime(now + span))}"
     assert lease._handed_shown(text, now) == "agent-named"
     assert lease._handed_shown(text, now + span + 1) == ""
+
+
+def test_a_hand_mark_counts_for_peers_only_in_its_first_crown_beat() -> None:
+    """The crown's review of 8fef8d30, finding 5 (point 3, RT-6.6 step 4): a peer leaves a free
+    crown to the agent a mark names only within the mark's first crown beat (from its start,
+    until − _hand_mark_sec); the named agent's server, which ticks every crown beat while it waits
+    for a hand-back, still takes it later in the mark's run."""
+    crownmove.reset()
+    crownmove.saw(crownmove.Agent("w" * 26, "agent-writer"))
+    now = time.time()
+    span = lease._hand_mark_sec()
+    rows = _hand_rows("w" * 26, "agent-writer", "agent-named")
+    old = time.strftime("%H:%M:%SZ", time.gmtime(now + span - lease.crown_beat_sec() - lease._TAKE_SKEW_SEC - 5))
+    rows[0]["text"] = f"working · handed to agent-named until {old}"
+    assert lease._handed_ids(rows, "u" * 26, "agents", now) == []
+    assert lease._handed_shown(rows[0]["text"], now) == "agent-named"  # its own server still takes it
+
+
+async def test_a_server_the_crown_moved_from_ticks_every_beat_for_a_while(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Point 3 (RT-6.6 step 4): after the crown moved from this agent, its heartbeat ticks at each
+    crown beat for HANDOVER_KEEP_SEC, so it takes a hand-back within the beat its peers wait."""
+    assert not lease._hand_back_watch()
+    crownmove.saw(crownmove.Agent(UID, "agent-me"))
+    assert crownmove.lost(UID, crownmove.Agent(OLDER, "agent-old"))
+    assert lease._hand_back_watch() and not lease._hand_back_watch()  # once per crown beat
+    monkeypatch.setattr(lease, "_hand_watched", 0.0)
+    monkeypatch.setattr(crownmove, "_went_at", time.monotonic() - lease.HANDOVER_KEEP_SEC - 1)
+    assert not lease._hand_back_watch()
+
+
+async def _claim_as(w: World, name: str, **kw: Any) -> None:
+    """Another agent's claim on the fake bus, as its server publishes it (the bus records a
+    handover when it was first)."""
+    me_name, marks = w.fake.name, list(w.fake.claim_marks)
+    w.fake.name = name
+    await w.fake.claim(HOME, **kw)
+    w.fake.name, w.fake.claim_marks = me_name, marks
+
+
+async def test_a_handover_past_a_third_claim_tells_no_move(
+        w: World, told: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
+    """The crown's review of 8fef8d30, finding 2 (RT-6.38 step 12, point 2): agent-a holds, this
+    agent's claim is next, agent-b's take is pending behind it; agent-a's release names agent-b.
+    For a moment this agent is first: no line and no event while the handover is pending; it
+    steps aside, agent-b holds, and that handover is never told as a move, also later."""
+    posts = _posts(monkeypatch, w.port)
+    await _three(w, {NAME_A: 5, NAME_ME: 6, NAME_B: 7})
+    await w.tick()
+    assert w.view().holder == NAME_A  # type: ignore[union-attr]
+    _take(w, NAME_B, 20)
+    await _claim_as(w, NAME_A, to=NAME_B)
+    assert w.view().holder == NAME_ME and w.view().handover is not None  # type: ignore[union-attr]
+    await lease.nats_beat(w.port)  # type: ignore[arg-type]
+    await w.tick()  # it steps aside
+    assert w.view().holder == NAME_B  # type: ignore[union-attr]
+    await w.tick()
+    w.fake.server_now += natsbus.HANDOVER_SEC + 1  # the handover no longer counts
+    await w.tick()
+    assert posts == [] and told == []
+
+
+async def test_a_hand_back_is_no_move_and_does_not_bounce(
+        w: World, told: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
+    """The crown's review of 8fef8d30, finding 3 (point 3, RT-6.38 step 12): the crown moved from
+    this agent to agent-a (its 23 h renewal); agent-a's release hands it back through the claims
+    (a claim with `to`, recorded from the holder): this agent is first at once. No line, no event,
+    and agent-a is no previous holder: this agent's later plain release does not hand it back."""
+    posts = _posts(monkeypatch, w.port)
+    await _two(w, me_first=True)
+    await w.tick()
+    w.fake.server_now += lease.CLAIM_RENEW_SEC + 1
+    w.fake.presence[NAME_A] = "online"
+    await w.tick()
+    await w.tick()
+    assert w.view().holder == NAME_A and len(told) == 1  # type: ignore[union-attr] — to_me false
+    await _claim_as(w, NAME_A, to=NAME_ME)  # agent-a's release names this agent
+    assert w.view().holder == NAME_ME and w.view().handed_by == NAME_A  # type: ignore[union-attr]
+    await w.tick()
+    await lease.nats_beat(w.port)  # type: ignore[arg-type]
+    assert lease.crown_held(BOT)
+    assert _moved(posts) == [] and len(told) == 1 and crownmove.came_from() is None
+    out = await lease.command(w.port, "release")  # type: ignore[arg-type]
+    assert out == "released" and w.fake.claim_marks[-1] == (False, "")

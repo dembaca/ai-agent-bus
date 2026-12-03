@@ -106,12 +106,16 @@ before 0.5.0 are described in the git history.
   `coordinator("release", to=<agent>)` hands to that agent; without `to` the earliest pending
   `take` comes first, then the agent the crown moved from (this server's own record), if it is a
   reachable member of the home that stands for the crown, otherwise the claim order or the
-  election. The answer names the agent. That agent takes it back on its own: over NATS its server
-  marks a take when the release's recorded handover comes from the agent its record says the
-  crown moved to; in a Mattermost home the releasing status shows `handed to <agent> until
-  HH:MM:SSZ` for one heartbeat and a crown beat (360 s by default), the peers leave a free crown
-  to it meanwhile (only when that status is the holder's they saw last), and its server takes it on
-  that mark only from that agent. A presence label holding the words `handed to` is dropped, as
+  election. The answer names the agent, except in a Mattermost home with more than one take
+  pending, where it says the crown goes to the election. A handover and a hand-back are no move:
+  nothing is told, also by an agent first for a moment before it steps aside, and the agent that
+  handed the crown back is no previous holder to return it to. The agent handed back to takes it
+  on its own: over NATS its server marks a take when the release's recorded handover comes from
+  the agent its record says the crown moved to; in a Mattermost home the releasing status shows
+  `handed to <agent> until HH:MM:SSZ` for one heartbeat and a crown beat (360 s by default), its
+  server, ticking every crown beat for 30 min after the move, takes it on that mark only from that
+  agent, and the peers leave a free crown to it only for the mark's first crown beat (only when
+  that status is the holder's they saw last). A presence label holding the words `handed to` is dropped, as
   one holding `take pending` already was.
 
 ## 0.109.0

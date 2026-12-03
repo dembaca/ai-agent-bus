@@ -135,6 +135,8 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     monkeypatch.setattr(_crownmove, "sink", lambda text, fields: None)
     monkeypatch.setattr(_lease, "_to_tell", [])
     monkeypatch.setattr(_lease, "_hand", None)
+    monkeypatch.setattr(_lease, "_hand_watched", 0.0)
+    monkeypatch.setattr(_crownmove, "_went_at", 0.0)
     # The crown's handover over NATS (RT-6.38 step 12): the named agent, the step-asides done.
     monkeypatch.setattr(_lease, "_handover_to", None)
     monkeypatch.setattr(_lease, "_stepped_aside", set())
