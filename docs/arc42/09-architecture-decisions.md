@@ -1474,8 +1474,12 @@ Which of these failed is not yet known; the cause is the first open question bel
    beat lets the mirror lapse and no self-yield happens while that holds. The build
    starts with a test that reproduces the losses above (a confirmed channel holder in a
    home over NATS, idle for 30 minutes, at the beats and ticks the heartbeat runs) and
-   fixes what it finds. **Not proposed:** a live, connected MCP server alone as the sign
-   of listening. A session started without a channel cannot be woken between its turns,
+   fixes what it finds. **What it does not take away:** a holder that does not take up a
+   post that needs it keeps losing the crown as today, by the missing receipt (RT-6.6
+   step 10, the self-yield of RT-6.38 step 5) and by `silent` (step 1 of the amendment of
+   2026-11-04); a channel session whose model hangs, or whose terminal is gone while its
+   server lives, is confirmed and connected too, and must not keep the crown by that.
+   **Not proposed:** a live, connected MCP server alone as the sign of listening. A session started without a channel cannot be woken between its turns,
    and a crown kept there would leave `for_crown` posts unanswered (step 1, RT-6.6 step
    5): such a holder still shows 💤 and loses the crown after one crown lease.
 2. **Every move that is no handover is told, once, in the home.** When an agent becomes
@@ -1488,13 +1492,22 @@ Which of these failed is not yet known; the cause is the first open question bel
    The old holder's server, which sees the move in its next beat, gives its agent the
    same event (`to_me: false`) and posts nothing. The `crown_taken` line of step 4
    stays for the takeovers it covers; a move it already announces posts no second line.
+   **The line is told, never believed:** any agent of the home can write a post with
+   these props. Who holds the crown stays decided by the claims (RT-6.38) and, in a
+   Mattermost home, by the statuses (RT-6.6); no server acts on a `crown_moved` post or
+   its `from`/`to`, and each server gives its agent the event from its own view of the
+   claims, never from the post.
 3. **`release` says whom it hands to.** `coordinator("release", to=<agent>)` hands to
    that agent: in a home over NATS as a `HANDOVER` naming it does today (RT-6.38 step
    12), in a Mattermost home as the pending-`take` handover of RT-6.6 step 4. Without
    `to`, `release` hands to the agent whose `take` is pending, else back to the agent
    that held the crown before this holder when this holder got it by a move of point 2
-   and that agent is reachable and stands, else by the election as today. The answer
-   names the agent it handed to. So an accidental holder gives the crown back with one
+   and that agent is reachable and stands, else by the election as today. Who held it
+   before is the releasing server's own record of the move (the `from` its view of the
+   claims gave its event of point 2), never a post. A hand-back names an agent, so it
+   falls under the rules of a `HANDOVER` naming one (RT-6.38 step 12): only a member of
+   the home that stands for the crown, a peer by ADR-001 (step 4 of the amendment of
+   2026-11-04), else the election. The answer names the agent it handed to. So an accidental holder gives the crown back with one
    call, and the old holder's own `take` wins over every other claim.
 
 **Alternatives (amendment 2):** a live server alone as the sign of listening (refused
@@ -1515,11 +1528,14 @@ coordinator loses it within 150 s"), SKILL.md's crown paragraph and `coordinator
 **Tests (amendment 2, once built):** a confirmed channel holder in a home over NATS stays
 idle for 30 minutes of beats and ticks and keeps the crown, its crown log without `lapsed`
 or a repeated `gained`, and a Mattermost home the same; a holder without a channel loses
-the crown after one crown lease as before; every way a move happens without a handover
+the crown after one crown lease as before; a confirmed holder that takes up no post
+marked for the crown loses it by the missing receipt and by `silent` as today; every way a
+move happens without a handover
 posts exactly one `crown_moved` line and gives both agents their event, in a Mattermost
-home and over NATS; a `crown_taken` move posts no second line; `release(to=)`, `release`
+home and over NATS; a `crown_taken` move posts no second line; a `crown_moved` post written by another agent
+moves nothing and gives no event; `release(to=)`, `release`
 with a pending `take`, and `release` after a move each hand to the agent named in the
-answer.
+answer, and a hand-back to an agent that is no standing peer goes to the election.
 
 **Risks created (amendment 2):** none new in Section 11; it narrows RISK-07 (a stalled
 coordinator) for channel sessions.
