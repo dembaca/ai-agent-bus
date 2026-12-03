@@ -7,6 +7,7 @@ f-string over a variable, `%` or `.format` over one, or another exception's text
 from __future__ import annotations
 
 import ast
+import functools
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,63 @@ from mattermost_ai_agent_bus.nats_port import NatsPortError, NatsPortRefusal
 from mattermost_ai_agent_bus.sandbox import SANDBOX_MARKERS
 
 PACKAGE = Path(buserror.__file__).resolve().parent
+_LITERAL = (str, int, float)
+
+
+class _Package:
+    """The package's sources, walked whole (`rglob`, so a subpackage added later is read too)."""
+
+    def __init__(self) -> None:
+        self.trees = {p: ast.parse(p.read_text(), str(p)) for p in sorted(PACKAGE.rglob("*.py"))}
+        self.classes = _bus_error_classes(self.trees)
+        self.constants = {p.stem: _module_constants(tree) for p, tree in self.trees.items()}
+
+    def module(self, path: Path) -> _Module:
+        return _Module(self, self.trees[path])
+
+
+class _Module:
+    """One file's view: its own constants and what it imports from the package."""
+
+    def __init__(self, package: _Package, tree: ast.Module) -> None:
+        self.constants = _module_constants(tree)
+        self.modules: dict[str, str] = {}             # alias -> module (`bridge_requests` -> requests)
+        self.names: dict[str, tuple[str, str]] = {}   # imported name -> (module, name)
+        for node in tree.body:
+            if isinstance(node, ast.ImportFrom) and node.level >= 1:
+                for alias in node.names:
+                    if node.module is None:
+                        self.modules[alias.asname or alias.name] = alias.name
+                    else:
+                        self.names[alias.asname or alias.name] = (node.module.rsplit(".", 1)[-1], alias.name)
+        self.package = package
+
+    def constant(self, node: ast.expr) -> bool:
+        """A name bound at a package module's top level to a string or number literal."""
+        if isinstance(node, ast.Name):
+            if node.id in self.constants:
+                return True
+            module, name = self.names.get(node.id, ("", ""))
+            return name in self.package.constants.get(module, set())
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            module = self.modules.get(node.value.id, "")
+            return node.attr in self.package.constants.get(module, set())
+        return False
+
+
+def _module_constants(tree: ast.Module) -> set[str]:
+    """Upper-case names a module binds once, at its top level, to a string or number literal."""
+    out: set[str] = set()
+    for node in tree.body:
+        target, value = None, None
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target, value = node.targets[0], node.value
+        elif isinstance(node, ast.AnnAssign):
+            target, value = node.target, node.value
+        if (isinstance(target, ast.Name) and target.id.isupper() and isinstance(value, ast.Constant)
+                and isinstance(value.value, _LITERAL) and not isinstance(value.value, bool)):
+            out.add(target.id)
+    return out
 
 
 def _bus_error_classes(trees: dict[Path, ast.Module]) -> set[str]:
@@ -40,64 +98,135 @@ def _name(node: ast.expr) -> str | None:
     return None
 
 
-def _constant_ref(node: ast.expr) -> bool:
-    """A named module constant (`HISTORY_SEC`, `bridge_requests.HISTORY_SEC`): upper case."""
-    name = _name(node)
-    return name is not None and name.isupper() and (
-        isinstance(node, ast.Name) or isinstance(node.value, (ast.Name, ast.Attribute)))  # type: ignore[attr-defined]
-
-
-def _static(node: ast.expr) -> bool:
-    """A literal, or a template of literals and named constants; nothing else."""
+def _static(node: ast.expr, module: _Module) -> bool:
+    """A literal, or a template of literals and constants the package binds to a literal."""
     if isinstance(node, ast.Constant):
         return isinstance(node.value, str)
     if isinstance(node, ast.JoinedStr):
         return all(isinstance(v, ast.Constant) or (
-            isinstance(v, ast.FormattedValue) and _constant_ref(v.value)
-            and (v.format_spec is None or _static(v.format_spec))) for v in node.values)
+            isinstance(v, ast.FormattedValue) and module.constant(v.value)
+            and (v.format_spec is None or _static(v.format_spec, module))) for v in node.values)
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        return _static(node.left) and _static(node.right)
+        return _static(node.left, module) and _static(node.right, module)
     return False
 
 
-def _sites() -> list[tuple[str, ast.Call]]:
-    trees = {p: ast.parse(p.read_text(), str(p)) for p in sorted(PACKAGE.glob("*.py"))}
-    classes = _bus_error_classes(trees)
-    return [(f"{p.name}:{node.lineno}", node) for p, tree in trees.items() for node in ast.walk(tree)
-            if isinstance(node, ast.Call) and _name(node.func) in classes]
+def _allowed(call: ast.Call, module: _Module) -> bool:
+    return len(call.args) == 1 and not call.keywords and _static(call.args[0], module)
 
 
-def _allowed(call: ast.Call) -> bool:
-    return len(call.args) == 1 and not call.keywords and _static(call.args[0])
+def _parents(tree: ast.AST) -> dict[ast.AST, ast.AST]:
+    return {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+
+
+def _a_class_check(node: ast.AST, parent: ast.AST | None, parents: dict[ast.AST, ast.AST]) -> bool:
+    """`isinstance(x, C)`, `issubclass(x, C)` or `except C`, also inside a tuple or `A | C`."""
+    while isinstance(parent, (ast.Tuple, ast.BinOp)):
+        node, parent = parent, parents.get(parent)
+    if isinstance(parent, ast.ExceptHandler):
+        return parent.type is node
+    return (isinstance(parent, ast.Call) and isinstance(parent.func, ast.Name)
+            and parent.func.id in ("isinstance", "issubclass") and parent.args[1:2] == [node])
+
+
+def _misuses(path: Path, tree: ast.Module, classes: set[str]) -> list[str]:
+    """Every way a BusError's text could come from elsewhere than its one call: a class with a
+    body (`__init__`, `__str__`), the class under another name (an aliased import, an assignment,
+    passed on), a call of a computed class (`type(e)(…)`), a text set after the raise (`.args =`)."""
+    out, parents = [], _parents(tree)
+    for node in ast.walk(tree):
+        where = f"{path.name}:{getattr(node, 'lineno', 0)}"
+        if isinstance(node, ast.ClassDef) and node.name in classes and any(
+                not (isinstance(s, ast.Pass) or (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant)))
+                for s in node.body):
+            out.append(f"{where} class {node.name} has a body")
+        elif isinstance(node, ast.alias) and node.name in classes and node.asname not in (None, node.name):
+            out.append(f"{where} {node.name} imported as {node.asname}")
+        elif isinstance(node, (ast.Name, ast.Attribute)) and _name(node) in classes:
+            parent = parents.get(node)
+            if not ((isinstance(parent, ast.Call) and parent.func is node)
+                    or (isinstance(parent, ast.ClassDef) and node in parent.bases)
+                    or _a_class_check(node, parent, parents)):
+                out.append(f"{where} {_name(node)} used other than raised, derived or checked")
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Call) and _name(node.func.func) == "type":
+            out.append(f"{where} a call of type(…)(…)")
+        elif isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if any(isinstance(x, ast.Attribute) and x.attr == "args" for x in targets):
+                out.append(f"{where} an assignment to .args")
+    return out
 
 
 def test_every_bus_error_says_only_what_the_bus_wrote() -> None:
-    sites = _sites()
+    package = _Package()
+    sites = [(f"{p.name}:{node.lineno}", node, package.module(p)) for p, tree in package.trees.items()
+             for node in ast.walk(tree) if isinstance(node, ast.Call) and _name(node.func) in package.classes]
     assert len(sites) >= 10, sites  # the issue's refusals are there: the walk is not empty
-    bad = [where for where, call in sites if not _allowed(call)]
+    bad = [where for where, call, module in sites if not _allowed(call, module)]
     assert bad == [], f"a BusError with an argument that is no literal or constant template: {bad}"
+
+
+def test_no_bus_error_text_comes_in_another_way() -> None:
+    """fcae45's read of af2c5c43: what the call-site walk does not see."""
+    package = _Package()
+    bad = [m for p, tree in package.trees.items() for m in _misuses(p, tree, package.classes)]
+    assert bad == [], bad
+    assert {"BusError", "BusRuntimeError", "NatsPortRefusal"} <= package.classes
+
+
+@functools.cache
+def _nats_port() -> _Module:
+    """nats_port.py's view (it imports `requests as bridge_requests`), for the rows below."""
+    return _Package().module(PACKAGE / "nats_port.py")
 
 
 @pytest.mark.parametrize("source", [
     'BusError(f"refused: {exc}")', "BusError(str(exc))", "BusError(exc.args[0])",
     'BusError("refused: %s" % reason)', 'BusError("refused: {}".format(reason))', "BusError(text)",
-    'BusError("refused: " + body)', 'BusError(f"{HISTORY_SEC} s", extra)', 'BusError(msg="x")',
-    'BusRuntimeError(f"{self.no_bot}")',
+    'BusError("refused: " + body)', 'BusError(f"{bridge_requests.HISTORY_SEC} s", extra)', 'BusError(msg="x")',
+    'BusRuntimeError(f"{self.no_bot}")', 'BusError(f"{settings.MM_REG_SECRET}")', 'BusError(f"{self.TOKEN}")',
+    'BusError(f"{bridge_requests.NOT_THERE}")', 'BusError(f"{UNKNOWN_NAME}")',
 ])
 def test_the_walk_refuses_a_value_from_outside(source: str) -> None:
-    """The check itself: another exception's text (no laundering), a variable, `%`, `.format`."""
+    """The check itself: another exception's text (no laundering), a variable, `%`, `.format`,
+    an upper-case name the package does not bind to a literal."""
     call = ast.parse(source, mode="eval").body
-    assert isinstance(call, ast.Call) and not _allowed(call)
+    assert isinstance(call, ast.Call) and not _allowed(call, _nats_port())
 
 
 @pytest.mark.parametrize("source", [
     'BusError("MM_REG_SECRET is required for session_start")',
     'BusError("a " "b")', 'BusError(f"within {bridge_requests.HISTORY_SEC:.0f} s")',
-    'BusError("a" + f"{HISTORY_SEC} s")',
+    'BusError("a" + f"{bridge_requests.HISTORY_SEC} s")',
 ])
 def test_the_walk_takes_a_literal_or_a_constant_template(source: str) -> None:
     call = ast.parse(source, mode="eval").body
-    assert isinstance(call, ast.Call) and _allowed(call)
+    assert isinstance(call, ast.Call) and _allowed(call, _nats_port())
+
+
+@pytest.mark.parametrize("source", [
+    "class Loud(BusError):\n    def __str__(self):\n        return secret",
+    "class Loud(NatsPortRefusal):\n    def __init__(self, text):\n        super().__init__(text)",
+    "from .buserror import BusError as Quiet",
+    "raiser = BusRuntimeError",
+    "make(BusError, text)",
+    "raise type(err)(text)",
+    "err.args = (text,)",
+])
+def test_the_walk_refuses_a_text_from_around_the_call(source: str) -> None:
+    tree = ast.parse(source)
+    assert _misuses(Path("x.py"), tree, {"BusError", "BusRuntimeError", "NatsPortRefusal", "Loud"})
+
+
+@pytest.mark.parametrize("source", [
+    "class Refusal(BusError):\n    \"\"\"A docstring only.\"\"\"",
+    "from .buserror import BusError",
+    "isinstance(cause, BusError)", "issubclass(Kind, NatsPortRefusal)",
+    "try:\n    pass\nexcept (ValueError, BusError):\n    pass",
+    "isinstance(cause, NatsPortError | BusError)",
+])
+def test_the_walk_takes_a_check_a_base_and_a_plain_import(source: str) -> None:
+    assert _misuses(Path("x.py"), ast.parse(source), {"BusError", "NatsPortRefusal"}) == []
 
 
 @pytest.mark.parametrize("text", [
