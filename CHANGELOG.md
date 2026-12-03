@@ -159,8 +159,9 @@ Needs: bridge on this release before the login service.
   the registrar's other settings, the `pass channel_id` refusals and the NATS port's not-found
   answers (`get_thread`'s `the post is not in this session's NATS memory`, hidden before for the
   word `session`). Any other text keeps the old
-  word gate, grown by `pass`, `cred`, `enroll`, `priv`, `pw`, `pin` and matched inside a word
-  (`--password`, `oauth`, `unauthorized`); a text without such a word loses every
+  word gate, grown by `passw`, `passcode`, `cred`, `enroll`, `priv`, `kennwort`, `geheim`,
+  `schlüssel`, `pass`, `pw`, `pin`, `otp`, `psk` (the last five as words of their own) and matched
+  inside a word (`--password`, `oauth`, `unauthorized`); a text without such a word loses every
   credential-shaped value in place (`secret_scan`: key blocks, JWTs, NKey seeds, cloud and API
   tokens, Bearer or Basic credentials, a URL's userinfo, `curl -u`, `-p`, long key-like runs that
   are no id). `attach`'s file scan (the outbox, #521) moved onto the same module

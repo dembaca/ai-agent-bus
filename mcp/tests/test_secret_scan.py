@@ -82,6 +82,8 @@ CORPUS = [
     ("otp 123456", "123456"), ("psk=hunter2", "hunter2"), ("Kennwort: hunter2", "hunter2"),
     ("mysql -u root -phunter2", "hunter2"), ("connect admin:hunter2@db:5432 failed", "admin:hunter2"),
     ("https://user:pa/ss9@host/x", "pa/ss9"),
+    # fcae45's pre-read of dc602158
+    ("Geheimnis: hunter2", "hunter2"), ("Schlüssel: hunter2", "hunter2"), ("smtpPass=hunter2", "hunter2"),
 ]
 
 
@@ -112,10 +114,11 @@ READABLE = [
     "post failed with 403", "the thread is gone", "connection refused", "timeout after 30 s",
     "the agent nats-zaw46q5xueykrszja7mp3tu47 is gone", "see /usr/local/share/mm-agent-bus/state/file.env",
     "3 tests failed", "no such channel: ~web-app", "see https://www.npmjs.com/package/@scope/x",
+    "3 tests passed", "bypass mode is off", "the compass points north", "passing 2 of 3",  # read in 0.108.0
 ]
 # What it hides now, by the gate's words inside a word: the cost, as in 0.108.0 (the crown's cut).
 HIDDEN_COST = [
-    ("exit code 1", "code"), ("missing key: channel_id", "key"), ("3 tests passed", "pass"), ("author: alice", "auth"),
+    ("exit code 1", "code"), ("missing key: channel_id", "key"), ("author: alice", "auth"),
     ("the design of the page", "sig"), ("session_start failed: no home channel", "sess"),
     ("MM_REG_SECRET is required for session_start", "secret: only a BusError reads whole"),
     ("origin ssh://" + "git" + "@github.com/org/repo.git", "userinfo, as the old gate"),

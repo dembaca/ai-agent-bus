@@ -107,14 +107,17 @@ def _name_shaped(run: str) -> bool:
 
 
 # The word gate of an error line not written by the bus (`error_text`): the old gate's words
-# (`_SECRETISH`) and the finds of the crown's last read of #530 (`pass` covers `--password`,
-# `passcode`; `auth` covers `oauth`, `unauthorized`; `key` covers `nkey`), matched anywhere in a
-# word and in any case (`kennwort` too); `pw`, `pin`, `otp` and `psk` only as words of their own
-# (the crown's read of af2c5c43). Hiding whole is cheap here: it is what 0.108.0 did with every
-# such line.
+# (`_SECRETISH`) and the finds of the reads of #530 (`passw`, `passphrase`, `passcode`; `auth`
+# covers `oauth`, `unauthorized`; `key` covers `nkey`; `kennwort`, `geheim`, `schlüssel`), matched
+# anywhere in a word and in any case. `pass` counts only as a word or a name's part of its own
+# (`pass <v>`, `pass=`, `SMTP_PASS`, `smtpPass`), so `3 tests passed`, `bypass` and `compass` read
+# as in 0.108.0 (fcae45's pre-read of dc602158); `pw`, `pin`, `otp` and `psk` only as words of
+# their own. Hiding whole is cheap here: it is what 0.108.0 did with every such line.
 _GATE = re.compile(
-    r"(?i)pass|pwd|secret|token|cred|auth|cookie|bearer|basic|jwt|sess|sig|code|key|seed|enroll"
-    r"|priv|kennwort|(?<![A-Za-z0-9])(?:pw|pin|otp|psk)(?![A-Za-z0-9])"
+    r"(?i)passw|passphrase|passcode|pwd|secret|token|cred|auth|cookie|bearer|basic|jwt|sess|sig"
+    r"|code|key|seed|enroll|priv|kennwort|geheim|schl(?:ue|\u00fc)ssel"
+    r"|(?:(?<![A-Za-z0-9])|(?-i:(?<=[a-z])(?=P)))pass(?![a-z])"
+    r"|(?<![A-Za-z0-9])(?:pw|pin|otp|psk)(?![A-Za-z0-9])"
     r"|://[^\s/@]+@")
 # A client's `-p <password>` or `-p<password>` (mysql's), and a userinfo on an error line that a
 # file's URL never has: one with a `/` in the password, or one without a scheme
