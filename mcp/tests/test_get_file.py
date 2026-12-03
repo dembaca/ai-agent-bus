@@ -195,9 +195,8 @@ async def test_a_bot_less_session_refuses_a_file_no_seen_post_named(monkeypatch)
         nobot.reset()
     assert json.loads(out[0])["refused"] == (
         f"file {TXT} was not named by a post this session saw (a post that carries only a "
-        "file count names no ids: plan B piece 15 is off in its home, the bridge is older, or "
-        "the post came back over REST after a bridge reconnect); a session without a bot reads "
-        "no Mattermost file")
+        "file count names no ids: plan B piece 15 is off in its home, or the bridge is older); "
+        "a session without a bot reads no Mattermost file")
 
 
 def _bot_less_chat(cls: type) -> FakeChat:

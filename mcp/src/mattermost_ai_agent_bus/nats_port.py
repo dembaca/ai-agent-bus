@@ -3672,6 +3672,7 @@ class NatsPort:
                 body["edit_at"] = raw["edit_at"]
             if isinstance(raw.get("file_count"), int) and not isinstance(raw.get("file_count"), bool):
                 body["file_count"] = raw["file_count"]
+        self._history_files(raw, body, channel_id)
         base = Post(id=pid, channel_id=channel_id, root_id=str(body.get("root_id") or ""),
                     user_id=str(body.get("user_id") or ""), create_at=create_at,
                     message=str(body.get("message") or ""), raw=MappingProxyType(dict(body)))
@@ -3689,6 +3690,25 @@ class NatsPort:
             while len(self._person_replies) > self._memory:
                 self._person_replies.popitem(last=False)
         return post
+
+    @staticmethod
+    def _history_files(raw: Mapping[str, Any], body: dict[str, Any], channel_id: str) -> None:
+        """The files' ids a history post names (RT-6.42 step 2, RT-6.23 step 1, #528), by the
+        live path's rule (`_person_post`): the bridge names them only while plan B piece 15
+        is on for the channel; checked as a live body's (natsbus.file_ids) and kept with their
+        channel, so get_file takes the bridge, which checks the file is in that channel. A
+        malformed or oversized list is dropped: the post keeps its count, never an error."""
+        body.pop("file_ids", None)  # a bot's post copies the answer: only checked ids stay
+        listed = raw.get("file_ids")
+        try:
+            ids = natsbus.file_ids(listed) if isinstance(listed, list) else ()
+        except natsbus.MessageError as exc:
+            log.info("nats: a history post's file ids dropped, its count kept (%s)", exc)
+            ids = ()
+        if ids:
+            body["file_ids"] = list(ids)  # with_links reads them (client.files_of)
+            body["file_count"] = len(ids)
+            files.saw([FileInfo(id=i) for i in ids], channel_id)
 
     def _add_history_reactions(self, target: str, reactions: Sequence[Reaction]) -> None:
         """The reactions of a checked copy are the NATS post's, as a live person's reaction on

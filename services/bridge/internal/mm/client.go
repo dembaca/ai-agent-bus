@@ -358,6 +358,7 @@ type Post struct {
 	Type      string         // Mattermost's post type (a join, a custom one)
 	Props     map[string]any // the post's props: fromusername, attachments
 	FileCount int            // its `file_ids` length (model/post.go's field)
+	FileIDs   []string       // its `file_ids` as Mattermost sent them (RT-6.42 step 2)
 	CreateAt  int64          // ms
 	UpdateAt  int64          // ms
 	EditAt    int64          // ms, 0 when never edited
@@ -430,6 +431,7 @@ func (raw postJSON) post() Post {
 		Type:        raw.Type,
 		Props:       raw.Props,
 		FileCount:   len(raw.FileIDs),
+		FileIDs:     raw.FileIDs,
 		CreateAt:    raw.CreateAt,
 		UpdateAt:    raw.UpdateAt,
 		EditAt:      raw.EditAt,

@@ -714,7 +714,7 @@ func TestTheShapingAndTheDropRules(t *testing.T) {
 		CreateAt: 10, UpdateAt: 11, EditAt: 12, DeleteAt: 0, HasMetadata: true,
 		Reactions: []mm.Reaction{{UserID: "u-bot", EmojiName: "tada", CreateAt: 1},
 			{UserID: "u-carol", EmojiName: "thumbsup", CreateAt: 2}}}
-	got := r.h.shape(ctx, r.mm.client(), p)
+	got := r.h.shape(ctx, r.mm.client(), p, false)
 	if got.ID != "p1" || got.UserID != "u-alice" || got.ChannelID != cid || got.RootID != "root" ||
 		got.Message != "hello" || got.FileCount != 2 || got.CreateAt != 10 || got.UpdateAt != 11 ||
 		got.EditAt != 12 || got.Props["branch"] != "x" || got.Anchor != "alice" || got.Account == nil || got.Bot {
@@ -725,7 +725,7 @@ func TestTheShapingAndTheDropRules(t *testing.T) {
 		t.Fatalf("the shaped reactions: %+v", got.Metadata)
 	}
 	// no metadata in the read: none in the answer, so nothing reads as removed
-	if p := r.h.shape(ctx, r.mm.client(), mm.Post{ID: "p2", UserID: "u-carol", ChannelID: cid}); p.Metadata != nil {
+	if p := r.h.shape(ctx, r.mm.client(), mm.Post{ID: "p2", UserID: "u-carol", ChannelID: cid}, false); p.Metadata != nil {
 		t.Fatalf("metadata without a read: %+v", p.Metadata)
 	}
 	for name, p := range map[string]mm.Post{
@@ -1295,5 +1295,53 @@ func TestANewestReadCutByBytesGoesOnBelowTheOldestKept(t *testing.T) {
 	}
 	if len(seen) != 60 {
 		t.Fatalf("read %d of 60 posts", len(seen))
+	}
+}
+
+// RT-6.42 step 2, RT-6.23 step 1, #528: a post of the history names its files'
+// ids by the live event's rule, only while plan B piece 15 is on in the channel
+// and the file handler is wired; otherwise, and when no id is well formed, the
+// count goes alone. A channel read and a thread read alike.
+func TestAPostsFileIDsGoOutOnlyWithPiece15AndTheFileHandler(t *testing.T) {
+	for _, tc := range []struct {
+		piece15, copies bool
+		raw             []any
+		want            []string
+	}{
+		{true, true, []any{pid(8), pid(8), "short", pid(9)}, []string{pid(8), pid(9)}},
+		{true, false, []any{pid(8)}, nil},
+		{false, true, []any{pid(8)}, nil},
+		{true, true, []any{"short", strings.Repeat("A", 26)}, nil},
+	} {
+		pieces := []int{5}
+		if tc.piece15 {
+			pieces = append(pieces, 15)
+		}
+		r := newRig(t, pieces...)
+		r.h.FileCopies = tc.copies
+		at := r.now.Add(-time.Hour).UnixMilli()
+		root := post("root", "u-alice", at+1)
+		root["file_ids"] = tc.raw
+		r.mm.posts[cid] = []map[string]any{root}
+		r.mm.threads["root"] = []map[string]any{root}
+		for _, payload := range []string{fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, at),
+			fmt.Sprintf(`{"channel":%q,"thread":"root"}`, channel)} {
+			replies, err := r.ask(t, payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			parts := results(t, replies)
+			if len(parts) != 1 || len(parts[0].Posts) != 1 {
+				t.Fatalf("%s: %+v", payload, parts)
+			}
+			got := parts[0].Posts[0]
+			if fmt.Sprint(got.FileIDs) != fmt.Sprint(tc.want) || got.FileCount != len(tc.raw) {
+				t.Fatalf("piece 15 %v, copies %v, %s: ids %v count %d, want %v", tc.piece15, tc.copies,
+					payload, got.FileIDs, got.FileCount, tc.want)
+			}
+			if tc.want == nil && strings.Contains(string(replies[0].Result), "file_ids") {
+				t.Fatalf("an answer without ids names the key: %s", replies[0].Result)
+			}
+		}
 	}
 }

@@ -64,10 +64,10 @@ func marshal(v any) ([]byte, error) {
 	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
-// carriedFiles keeps the file ids a host may read: ids that are Mattermost
+// CarriedFiles keeps the file ids a host may read: ids that are Mattermost
 // ids, at most MaxFiles of them, none twice, in Mattermost's order (RT-6.33
 // step 5). A post whose ids all fail this keeps its count (inbound.post).
-func carriedFiles(ids []string) []string {
+func CarriedFiles(ids []string) []string {
 	out := make([]string, 0, min(len(ids), MaxFiles))
 	seen := make(map[string]bool, len(out))
 	for _, id := range ids {
@@ -88,7 +88,7 @@ func carriedFiles(ids []string) []string {
 func EncodePost(b PostBody) ([]byte, error) {
 	b.V, b.Kind = 1, "post"
 	if ids, ok := b.Files.([]string); ok {
-		b.Files = carriedFiles(ids)
+		b.Files = CarriedFiles(ids)
 	}
 	if !utf8.ValidString(b.Text) {
 		b.Text = strings.ToValidUTF8(b.Text, "�")

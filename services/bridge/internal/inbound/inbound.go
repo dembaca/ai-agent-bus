@@ -506,8 +506,9 @@ type post struct {
 	id, user, root, kind, text string
 	props                      map[string]any
 	files                      int
-	// fileIDs are the files' Mattermost ids, from a live frame only (the
-	// catch-up's read keeps their count, RT-6.42 step 2).
+	// fileIDs are the files' Mattermost ids, from a live frame and the
+	// catch-up's read alike; carriesFileIDs decides whether the body names
+	// them (RT-6.42 step 2, RT-6.23 step 1).
 	fileIDs                    []string
 	createAt, editAt, deleteAt int64
 }
@@ -520,7 +521,8 @@ func fromLive(p *mmws.Posted) post {
 
 func fromREST(p mm.Post) post {
 	return post{id: p.ID, user: p.UserID, root: p.RootID, kind: p.Type, text: p.Message,
-		props: p.Props, files: p.FileCount, createAt: p.CreateAt, editAt: p.EditAt, deleteAt: p.DeleteAt}
+		props: p.Props, files: p.FileCount, fileIDs: p.FileIDs,
+		createAt: p.CreateAt, editAt: p.EditAt, deleteAt: p.DeleteAt}
 }
 
 // dropReason is why a post is no person's own (RT-6.42 step 2), "" when it is
@@ -582,7 +584,7 @@ func (b *Bridge) post(ctx context.Context, h *home, p post, caught bool, lower i
 	if b.carriesFileIDs(h.name) {
 		// the files themselves, only with an id a host can use: all malformed
 		// keeps the count, never an empty list
-		if ids := carriedFiles(p.fileIDs); len(ids) > 0 {
+		if ids := CarriedFiles(p.fileIDs); len(ids) > 0 {
 			body.Files = ids
 		}
 	}

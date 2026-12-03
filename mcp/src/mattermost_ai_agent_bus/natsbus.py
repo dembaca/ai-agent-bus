@@ -1230,6 +1230,19 @@ def _mm_id(v: object, what: str) -> str:
     return v
 
 
+def file_ids(raw: list[Any]) -> tuple[str, ...]:
+    """A post's files as the bridge names them by their Mattermost ids (plan B piece 15,
+    RT-6.42 step 2), in a person's body and in a history answer (#528) alike: at most
+    MAX_FILES, each one a file id, none twice; anything else raises MessageError."""
+    if len(raw) > MAX_FILES:
+        raise MessageError(f"a post carries at most {MAX_FILES} files")
+    if not all(_mm_post(i) for i in raw):
+        raise MessageError("files holds Mattermost file ids")
+    if len(set(raw)) != len(raw):
+        raise MessageError("files names a file twice")
+    return tuple(raw)
+
+
 def decode_person(data: bytes) -> PersonMessage:
     """Strict (RT-6.42 step 9): a `<bus>.hu` body of format v1 with exactly the fields of its
     kind, no `props`, well-formed ids; anything else raises MessageError. A post's `files` is
@@ -1262,13 +1275,7 @@ def decode_person(data: bytes) -> PersonMessage:
                 raise MessageError("files is not a count")
             file_count = raw_files
         elif isinstance(raw_files, list):
-            if len(raw_files) > MAX_FILES:
-                raise MessageError(f"a post carries at most {MAX_FILES} files")
-            if not all(_mm_post(i) for i in raw_files):
-                raise MessageError("files holds Mattermost file ids")
-            if len(set(raw_files)) != len(raw_files):
-                raise MessageError("files names a file twice")
-            files = tuple(raw_files)
+            files = file_ids(raw_files)
             file_count = len(files)
         elif raw_files is not None or "files" in obj:
             raise MessageError("files is not a count or a list of file ids")

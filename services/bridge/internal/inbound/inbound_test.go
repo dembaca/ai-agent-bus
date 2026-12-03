@@ -1593,3 +1593,33 @@ func TestABrokenAdminTokenStopsOnlyAHomeWithPiece4On(t *testing.T) {
 		r.none(t)
 	}
 }
+
+// RT-6.23 step 1, RT-6.42 step 2, #528: a person's post the catch-up reads after
+// a socket gap names its files' ids by the live event's rule, the count alone
+// otherwise.
+func TestTheCatchUpCarriesFileIDsOnlyWhilePiece15IsOn(t *testing.T) {
+	for _, tc := range []struct {
+		on, handler bool
+		want        any
+	}{
+		{true, true, []any{pid(8), pid(9)}},
+		{true, false, 2.0},
+		{false, true, 2.0},
+	} {
+		r := newRigWith(t, nil, func(b *Bridge) {
+			b.Switches, b.FileCopies = allOn{15: tc.on}, tc.handler
+		})
+		r.connect(1) // first start: the watermark
+		r.none(t)
+		wm, _, _ := r.kv.Watermark(context.Background(), "home")
+		r.up.Store(0) // the socket drops
+		r.mm.setPosts(map[string]any{"id": pid(5), "user_id": aliceID, "channel_id": cid,
+			"message": "during the gap", "file_ids": []any{pid(8), pid(9)},
+			"create_at": wm + 400, "update_at": wm + 400, "metadata": map[string]any{}})
+		r.connect(2)
+		_, body := r.next(t)
+		if got := fmt.Sprint(body["files"]); body["mm"] != pid(5) || got != fmt.Sprint(tc.want) {
+			t.Fatalf("piece 15 %v, handler %v: %v, want files %v", tc.on, tc.handler, body, tc.want)
+		}
+	}
+}
