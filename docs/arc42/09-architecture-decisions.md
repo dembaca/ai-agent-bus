@@ -850,7 +850,7 @@ RT-6.10, RT-6.17 and RT-6.18. Amended on 2026-11-24 (#64): a silent holder
 keeps its crown, unrenewed and without the receipt marker, for one crown
 lease before it drops it (step 1 of the amendment). A second amendment is
 **proposed, pending the owner's answer** (2026-12-03, #539, the crown's ask
-`q-aa5ad6d1`): a listening holder keeps the crown while its session lives, also
+n1:ai-agent-bus-dev:7410): a listening holder keeps the crown while its session lives, also
 over NATS, every move that is no handover is told in the home, and `release` names whom
 it hands to (at the end); nothing of it is built before that answer.
 
@@ -1433,7 +1433,7 @@ handover by step 4; record it as a RISK when built if it shows up in use.
   and read the counts for a month (RT-6.9), as for the numbers above.
 
 **Amendment (proposed 2026-12-03, #539): a listening holder keeps the crown, and every
-move is told.** **Proposed, pending the owner's answer** (the crown's ask `q-aa5ad6d1`);
+move is told.** **Proposed, pending the owner's answer** (the crown's ask n1:ai-agent-bus-dev:7410);
 nothing of it is built before that answer. It changes step 4 above and step 1 of the
 amendment of 2026-11-04 where it says so, and RT-6.6 steps 1, 4, 6 and 11 and RT-6.38
 steps 4, 5 and 12 once built. Builds on the rule of 2026-11-25 (#108, RT-6.6 step 6): a
