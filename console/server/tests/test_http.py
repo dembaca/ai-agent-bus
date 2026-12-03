@@ -315,12 +315,13 @@ async def test_the_login_flow_sets_the_cookie(tmp_path) -> None:
         assert "code_challenge_method=S256" in where
         set_cookies = [v for v in headers["__set-cookie__"]  # type: ignore[union-attr]
                        if isinstance(v, str)]
-        flow = next((v for v in set_cookies if v.startswith("choirbus_flow=")), "")
-        assert flow.startswith("choirbus_flow=") and "HttpOnly" in flow
+        flow = next((v for v in set_cookies if v.startswith("choirbus_flow_")), "")
+        assert "HttpOnly" in flow and "Path=/callback" in flow and "SameSite=Lax" in flow
 
-        # the forged callback: no state this console issued
-        status, _h, _b = await get(c, "/callback?code=x&state=forged")
-        assert status == 400
+        # the forged callback: no state this console issued, so a fresh login
+        # (RT-6.43 step 1, #526), never a session
+        status, headers_f, _b = await get(c, "/callback?code=x&state=forged")
+        assert status == 303 and headers_f["location"] == "/login?restarted=1"
 
         # the real one, driven: the state is in the redirect
         from urllib.parse import parse_qs, urlsplit
@@ -338,9 +339,13 @@ async def test_the_login_flow_sets_the_cookie(tmp_path) -> None:
 
         with mock.patch.object(auth, "exchange", fake_exchange), \
                 mock.patch.object(auth, "verify", fake_verify):
-            # without the flow cookie the state is not ours: refused
-            status, _h, _b = await get(c, f"/callback?code=x&state={state}")
-            assert status == 400
+            # without the flow cookie a state is not ours: a fresh login, and
+            # the state is spent (the restart's own check, below)
+            status, h2, _b = await get(c, "/login")
+            other = parse_qs(urlsplit(str(h2["location"])).query)["state"][0]
+            status, _h, _b = await get(c, f"/callback?code=x&state={other}")
+            assert status == 303 and _h["location"] == "/login?restarted=1"
+            assert other not in c._pending
             status, headers, _b = await get(c, f"/callback?code=x&state={state}",
                                             cookie=flow.split(";")[0])
         assert status == 303
@@ -382,6 +387,355 @@ async def test_the_login_flow_sets_the_cookie(tmp_path) -> None:
         assert "id_token_hint" not in where
     finally:
         await c.stop()
+
+
+# --- RT-6.43 step 1: the login's restart (#526) -----------------------------------
+
+
+class Browser:
+    """A cookie jar as a browser keeps it: by name and path, a Max-Age=0
+    expiring, each request sending the cookies its path matches."""
+
+    def __init__(self) -> None:
+        self.jar: dict[tuple[str, str], str] = {}
+
+    def take(self, headers: dict[str, object]) -> None:
+        for line in headers["__set-cookie__"]:  # type: ignore[union-attr]
+            first, *attrs = [part.strip() for part in str(line).split(";")]
+            name, _, value = first.partition("=")
+            bits = dict(a.partition("=")[0::2] for a in attrs)
+            key = (name, bits.get("Path", "/"))
+            if bits.get("Max-Age") == "0":
+                self.jar.pop(key, None)
+            else:
+                self.jar[key] = value
+
+    def sends(self, path: str) -> str | None:
+        hits = [f"{n}={v}" for (n, p), v in self.jar.items()
+                if p == "/" or path == p or path.startswith(p + "/")]
+        return "; ".join(hits) or None
+
+    def names(self, prefix: str) -> list[str]:
+        return sorted(n for (n, _p) in self.jar if n.startswith(prefix))
+
+    async def go(self, c: Console, url: str) -> tuple[int, dict[str, object], bytes]:
+        from urllib.parse import urlsplit
+        status, headers, body = await get(c, url, cookie=self.sends(urlsplit(url).path))
+        self.take(headers)
+        return status, headers, body
+
+    async def login(self, c: Console, url: str = "/login") -> str:
+        """/login, as the web app sends the person there (or a restart's
+        redirect): the state Keycloak will hand back."""
+        from urllib.parse import parse_qs, urlsplit
+        status, headers, _b = await self.go(c, url)
+        assert status == 303
+        return parse_qs(urlsplit(str(headers["location"])).query)["state"][0]
+
+
+CODE = "the-code-0123456789"
+
+
+@pytest.fixture
+async def kc() -> Console:
+    """A console with a login (no Keycloak: the callback's seams are patched)."""
+    settings = config.Settings(public_url="http://127.0.0.1:8747",
+                               issuer="http://127.0.0.1:8747/kc",
+                               client_id="console", operator_group="operators",
+                               nats_url="")
+    c = Console(settings)
+    c.endpoints = auth.Endpoints(issuer=settings.issuer,
+                                 authorization="http://127.0.0.1:8747/kc/auth",
+                                 token="http://127.0.0.1:8747/kc/token",
+                                 jwks="http://127.0.0.1:8747/kc/certs")
+
+    async def fake_discover(issuer: str) -> auth.Endpoints:
+        return c.endpoints  # type: ignore[return-value]
+    await c.start(discover=fake_discover)
+    try:
+        yield c
+    finally:
+        await c.stop()
+
+
+class Realm:
+    """auth.exchange and auth.verify patched: counts the exchanges, refuses
+    the code or the operator when told."""
+
+    def __init__(self, code: Exception | None = None, person: Exception | None = None):
+        self.exchanged: list[str] = []
+        self.code, self.person = code, person
+
+    def __enter__(self) -> "Realm":
+        import unittest.mock as mock
+
+        async def exchange(_e, _c, _r, code, _v, *a, **k):
+            self.exchanged.append(code)
+            if self.code:
+                raise self.code
+            return auth.Tokens(access="a-token", refresh="r-token", id_token=ID_TOKEN)
+
+        async def verify(*a, **k):
+            if self.person:
+                raise self.person
+            return auth.Operator(username="dion", display="D", groups=("operators",))
+        self._patches = [mock.patch.object(auth, "exchange", exchange),
+                         mock.patch.object(auth, "verify", verify)]
+        for p in self._patches:
+            p.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        for p in self._patches:
+            p.stop()
+
+
+def _expire(c: Console, state: str) -> None:
+    c._pending[state] = c._pending[state]._replace(until=time.time() - 1)
+
+
+def _error_page(status: int, headers: dict[str, object], body: bytes) -> None:
+    assert "location" not in headers  # no redirect, so no loop
+    assert str(headers["content-type"]).startswith("text/html")
+    assert b'<a href="/login">Sign in again</a>' in body
+    assert b"<script" not in body
+    assert "script-src" not in str(headers["content-security-policy"])
+
+
+async def test_an_expired_state_restarts_the_login_once(kc: Console, caplog) -> None:
+    """RT-6.43 step 1: the idle tab's login, finished after its state's
+    window, starts a fresh login (new state) with the guard set."""
+    caplog.set_level("INFO")
+    b = Browser()
+    state = await b.login(kc)
+    _expire(kc, state)
+    with Realm() as realm:
+        status, headers, _b = await b.go(kc, f"/callback?code={CODE}&state={state}")
+    assert status == 303 and headers["location"] == "/login?restarted=1"
+    assert realm.exchanged == []  # never the old flow's code
+    assert ("choirbus_restart", "/callback") in b.jar
+    guard = next(v for v in headers["__set-cookie__"]  # type: ignore[union-attr]
+                 if v.startswith("choirbus_restart="))
+    for bit in ("HttpOnly", "SameSite=Lax", "Path=/callback", "Max-Age=60"):
+        assert bit in guard
+    assert b.names("choirbus_flow_") == []  # its own cookie gone
+    assert state not in kc._pending
+    assert "unknown or expired login state" in caplog.text
+    assert state not in caplog.text and state[:8] not in caplog.text
+    assert CODE not in caplog.text
+
+
+async def test_a_restart_then_the_login_succeeds(kc: Console) -> None:
+    b = Browser()
+    state = await b.login(kc)
+    _expire(kc, state)
+    with Realm() as realm:
+        status, headers, _b = await b.go(kc, f"/callback?code={CODE}&state={state}")
+        assert headers["location"] == "/login?restarted=1"
+        fresh = await b.login(kc, str(headers["location"]))
+        assert fresh != state
+        status, headers, _b = await b.go(kc, f"/callback?code={CODE}&state={fresh}")
+    assert status == 303 and headers["location"] == "/"
+    assert realm.exchanged == [CODE]
+    assert (COOKIE, "/") in b.jar
+    assert ("choirbus_restart", "/callback") not in b.jar  # the guard cleared
+    assert b.names("choirbus_flow_") == [] and ("choirbus_logins", "/") not in b.jar
+
+
+async def test_two_tabs_both_reach_a_session(kc: Console) -> None:
+    """Two concurrent logins of one browser: each has its own cookie, neither
+    overwrites the other's."""
+    b = Browser()
+    first, second = await b.login(kc), await b.login(kc)
+    assert len(b.names("choirbus_flow_")) == 2
+    with Realm() as realm:
+        status, headers, _b = await b.go(kc, f"/callback?code=one&state={first}")
+        assert status == 303 and headers["location"] == "/"
+        status, headers, _b = await b.go(kc, f"/callback?code=two&state={second}")
+        assert status == 303 and headers["location"] == "/"
+    assert realm.exchanged == ["one", "two"]
+    status, _h, _b = await b.go(kc, "/v1/me")
+    assert status == 200
+
+
+async def test_a_refused_code_shows_the_error_page_without_restart(kc: Console) -> None:
+    b = Browser()
+    state = await b.login(kc)
+    with Realm(code=auth.Refused("token endpoint refused the code")):
+        status, headers, body = await b.go(kc, f"/callback?code={CODE}&state={state}")
+    assert status == 400
+    _error_page(status, headers, body)
+    assert b"The login expired or was already used." in body
+    # the callback deletes its own cookie on a failure too
+    assert b.names("choirbus_flow_") == [] and ("choirbus_restart", "/callback") not in b.jar
+    expired = [v for v in headers["__set-cookie__"]  # type: ignore[union-attr]
+               if v.startswith(f"choirbus_flow_{state[:8]}=")]
+    assert expired and "Max-Age=0" in expired[0] and "Path=/callback" in expired[0]
+
+
+async def test_no_operators_group_is_a_403_without_restart(kc: Console) -> None:
+    b = Browser()
+    state = await b.login(kc)
+    with Realm(person=auth.Refused("not in the operators group")):
+        status, headers, body = await b.go(kc, f"/callback?code={CODE}&state={state}")
+    assert status == 403
+    _error_page(status, headers, body)
+    assert b"operators group" in body
+    assert b.names("choirbus_flow_") == []
+
+
+async def test_keycloaks_error_shows_the_page_without_restart(kc: Console, caplog) -> None:
+    caplog.set_level("INFO")
+    b = Browser()
+    state = await b.login(kc)
+    with Realm() as realm:
+        status, headers, body = await b.go(
+            kc, f"/callback?error=access_denied&error_description=x&state={state}")
+    _error_page(status, headers, body)
+    assert b"access_denied" in body and realm.exchanged == []
+    assert state not in kc._pending and b.names("choirbus_flow_") == []
+    assert "access_denied" in caplog.text and state not in caplog.text
+
+
+async def test_a_second_failure_after_a_restart_shows_the_page(kc: Console) -> None:
+    b = Browser()
+    state = await b.login(kc)
+    _expire(kc, state)
+    status, headers, _b = await b.go(kc, f"/callback?code={CODE}&state={state}")
+    assert headers["location"] == "/login?restarted=1"
+    again = await b.login(kc, str(headers["location"]))
+    _expire(kc, again)
+    status, headers, body = await b.go(kc, f"/callback?code={CODE}&state={again}")
+    assert status == 400
+    _error_page(status, headers, body)
+    # the link starts afresh: the guard is cleared with the page
+    assert ("choirbus_restart", "/callback") not in b.jar
+
+
+async def test_the_flow_cookies_and_states_are_capped(kc: Console, monkeypatch) -> None:
+    from console_server import app
+    # the cap holds every state the rate lets in within a state's life
+    assert app.STATE_TTL == 1800.0 and app.STATE_MAX == 16 * 30 == 480
+    b = Browser()
+    states = [await b.login(kc) for _ in range(5)]
+    # a browser holds at most four; the oldest is gone, here and on the server
+    assert b.names("choirbus_flow_") == sorted(f"choirbus_flow_{s[:8]}" for s in states[1:])
+    assert states[0] not in kc._pending
+    assert all(s in kc._pending for s in states[1:])
+    browser, listed = b.jar[("choirbus_logins", "/")].split(".", 1)
+    assert len(browser) == 22 and listed == ".".join(s[:8] for s in states[1:])
+    assert {kc._pending[s].browser for s in states[1:]} == {browser}
+    flow = next(v for v in (await get(kc, "/login"))[1]["__set-cookie__"]  # type: ignore[union-attr]
+                if v.startswith("choirbus_flow_"))
+    for bit in ("HttpOnly", "SameSite=Lax", "Path=/callback", "Max-Age=1800"):
+        assert bit in flow
+    # the overall cap: the oldest dropped, never all
+    monkeypatch.setattr(app, "STATE_MAX", 3)
+    kc._pending.clear()
+    kc._state_rate.clear()
+    states = [await Browser().login(kc) for _ in range(5)]
+    assert len(kc._pending) == 3
+    assert list(kc._pending) == states[2:]
+
+
+def test_the_flow_cookie_is_secure_as_the_session_is() -> None:
+    https = Console(config.Settings(public_url="https://console.example", nats_url=""))
+    plain = Console(config.Settings(public_url="http://127.0.0.1:8747", nats_url=""))
+    assert "Secure" in https._cookie("choirbus_flow_abcdefgh", "v", 1800, "/callback")
+    assert "Secure" not in plain._cookie("choirbus_flow_abcdefgh", "v", 1800, "/callback")
+
+
+async def test_the_state_is_single_use(kc: Console) -> None:
+    """Replaying the callback URL never reaches the old code again."""
+    b = Browser()
+    state = await b.login(kc)
+    url = f"/callback?code={CODE}&state={state}"
+    with Realm() as realm:
+        status, headers, _b = await b.go(kc, url)
+        assert headers["location"] == "/"
+        status, headers, _b = await b.go(kc, url)
+    assert status == 303 and headers["location"] == "/login?restarted=1"  # a fresh login
+    assert realm.exchanged == [CODE]
+
+
+async def test_a_foreign_state_restarts_into_the_browsers_own_login(kc: Console) -> None:
+    """Someone else's state and code, followed by this browser (no cookie of
+    that login, or one of its name with another value): a fresh login of this
+    browser's own person, never a session from that code."""
+    other = Browser()
+    state = await other.login(kc)
+    victim = Browser()
+    label = f"choirbus_flow_{state[:8]}"
+    real = other.jar[(label, "/callback")]
+    victim.jar[(label, "/callback")] = real[:-1] + ("A" if real[-1] != "A" else "B")
+    with Realm() as realm:
+        status, headers, _b = await victim.go(kc, f"/callback?code={CODE}&state={state}")
+    assert status == 303 and headers["location"] == "/login?restarted=1"
+    assert realm.exchanged == [] and (COOKIE, "/") not in victim.jar
+    assert state not in kc._pending  # that code's login is spent too
+    status, headers, _b = await victim.go(kc, "/login")
+    assert str(headers["location"]).startswith("http://127.0.0.1:8747/kc/auth")
+
+
+async def test_a_browser_without_cookies_restarts_once(kc: Console) -> None:
+    """RT-6.43 step 1: the server's own mark, not a cookie, holds the restart
+    to one per login started: a browser that keeps no cookie (or an <img> of
+    another site) following every redirect restarts once, then sees the page."""
+    from urllib.parse import parse_qs, urlsplit
+    for first in ("/login", "/callback?code=x&state=nobody-knows-this-state"):
+        url, restarts, page = first, 0, None
+        with Realm() as realm:
+            for _ in range(10):
+                status, headers, body = await get(kc, url)  # never a cookie
+                where = str(headers.get("location", ""))
+                if url.startswith("/callback") and status == 303:
+                    restarts += 1
+                    url = where
+                elif url.startswith("/login"):
+                    state = parse_qs(urlsplit(where).query)["state"][0]
+                    url = f"/callback?code={CODE}&state={state}"  # Keycloak's SSO
+                else:
+                    page = (status, headers, body)
+                    break
+        assert restarts == 1 and page is not None, first
+        _error_page(*page)
+        assert realm.exchanged == []
+
+
+async def test_restarted_sent_by_the_client_only_makes_it_stricter(kc: Console) -> None:
+    """``restarted=1`` is a flag anyone can send: it never grants a restart,
+    it only turns the first failure into the page; a good callback still logs in."""
+    b = Browser()
+    state = await b.login(kc, "/login?restarted=1")
+    assert kc._pending[state].restarted
+    b.jar.clear()  # the flow cookie lost: a plain login would restart
+    status, headers, body = await b.go(kc, f"/callback?code={CODE}&state={state}")
+    _error_page(status, headers, body)
+    state = await b.login(kc, "/login?restarted=1")
+    with Realm():
+        status, headers, _b = await b.go(kc, f"/callback?code={CODE}&state={state}")
+    assert status == 303 and headers["location"] == "/"
+
+
+async def test_a_listed_label_never_drops_another_browsers_login(kc: Console) -> None:
+    """The labels in the list cookie only expire the client's own cookies; the
+    server drops a browser's oldest login by that browser's own random id."""
+    victim = Browser()
+    state = await victim.login(kc)
+    other = Browser()
+    other.jar[("choirbus_logins", "/")] = "A" * 22 + "." + ".".join([state[:8]] * 4)
+    for _ in range(5):
+        await other.login(kc)
+    assert state in kc._pending
+    assert sum(1 for row in kc._pending.values() if row.browser == "A" * 22) == 4
+
+
+async def test_a_callback_without_a_code_restarts(kc: Console) -> None:
+    b = Browser()
+    state = await b.login(kc)
+    status, headers, _b = await b.go(kc, f"/callback?state={state}")
+    assert status == 303 and headers["location"] == "/login?restarted=1"
+    assert b.names("choirbus_flow_") == []
 
 
 async def test_a_busy_stream_ends_with_its_session() -> None:
@@ -578,7 +932,7 @@ async def test_transport_trouble_answers_502_and_retries() -> None:
         where = headers.get("location", "")
         state = parse_qs(urlsplit(where).query)["state"][0]
         flow = next(v for v in headers["__set-cookie__"]  # type: ignore[union-attr]
-                    if isinstance(v, str) and v.startswith("choirbus_flow="))
+                    if isinstance(v, str) and v.startswith("choirbus_flow_"))
         import unittest.mock as mock
 
         async def dead_exchange(*args, **kwargs):
@@ -588,6 +942,8 @@ async def test_transport_trouble_answers_502_and_retries() -> None:
             status, _h, body = await get(c, f"/callback?code=x&state={state}",
                                          cookie=flow.split(";")[0])
         assert status == 502
+        # a fixed text: the exception (it may name the realm's URLs) is logged only
+        assert b"token endpoint down" not in body and b"Try again in a moment." in body
     finally:
         await c.stop()
 

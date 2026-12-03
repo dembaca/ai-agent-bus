@@ -6913,6 +6913,77 @@ path where none is needed; escaping everything, which is what made long asks har
 to read; Markdown in the decision, where any rendering could change what an
 approval appears to cover.
 
+**Addition, 2026-12-03: the login starts over once instead of an error page**
+(issue #526; the mandated coordinator's conditions of 2026-12-03). The owner saw
+the console's login end on an error page after a session had ended, and a reload
+of the root logged him in at once. The cause: an idle tab's 30 s poll met the
+ended session's 401 and walked to Keycloak, the person signed in more than ten
+minutes later (Keycloak's login form allows about thirty), and the console's
+login state, kept ten minutes in its memory, was gone; two tabs also overwrote
+the one flow cookie each other's login relied on. Now (RT-6.43 step 1):
+
+- **A state lives 30 minutes**, as long as Keycloak's form, **and is single-use**:
+  the callback takes it out of the server's memory at its first read, before the
+  code goes to the token endpoint. The PKCE verifier never leaves the server.
+- **One flow cookie per login**, `choirbus_flow_<the state's first 8
+  characters>`, sent to `/callback` alone (`Path=/callback`, `HttpOnly`,
+  `SameSite=Lax`, `Secure` under an `https` public address as every console
+  cookie, `Max-Age` the state's 30 minutes). Its value is random and compared whole
+  in constant time with the one the server keeps for that state; the 8
+  characters in its name are a label to find it, never the proof. A browser
+  holds at most four: `choirbus_logins` holds a random id of the browser and the
+  labels of its open logins, oldest first, and a fifth login expires the oldest
+  cookie. The server drops that browser's oldest state by the id it stored with
+  its own rows, never by a label the client names, so a forged list can only
+  expire its own cookies. The callback expires its own cookie, on success and
+  on failure alike. A sibling subdomain can still toss a cookie of that name
+  with a parent `Domain=` (not new: the old flow cookie had the same exposure);
+  it cannot match the server's value, so it can only turn that login into a
+  restart or the page. `Path=/callback` rules out the `__Host-` prefix, which
+  needs `Path=/`.
+- **What a fresh login fixes restarts the login once**: an unknown or expired
+  state, a flow cookie missing or not matching (also a callback someone else's
+  login started: the browser's own person logs in, never that code), a callback
+  with neither a code nor Keycloak's `error`. The callback redirects to a fresh
+  `/login?restarted=1` (a new state, a new verifier, never the old code), and
+  the server marks that login as restarted in its own row: its failed callback
+  shows the error page. The mark is the control, so a browser without cookies
+  (or another site's `<img>` of `/callback`) also restarts once per login
+  started and then sees the page. `restarted=1` is a flag anybody can send or
+  leave out, so it only ever makes a login stricter, never grants a restart. A
+  state the server no longer holds carries no mark; for it the guard cookie
+  `choirbus_restart` (`Path=/callback`, the same flags, 60 seconds) turns a
+  second failure into the page.
+- **What a fresh login cannot fix shows the error page at once**: a code the
+  token endpoint refuses (stale or used: a restart would only loop), Keycloak's
+  `error=` (such as `access_denied`), a person outside the operators group
+  (403), the server's fault (502, a fixed text: the exception, which may name
+  the realm's addresses, goes to the log only). The page is plain HTML without
+  a script: what happened and a "Sign in again" link to `/login`.
+- **The browser app goes to `/login` at most once per page load**, and after a
+  401 no further request of that page leaves: every fetch is refused before it
+  is sent, so its polls stop, and the fleet stream is closed and not opened
+  again. A page the browser restores from its back/forward cache (the person
+  came back from Keycloak) counts as a new showing and may go to `/login` once
+  more. In a tab nobody
+  looks at (`document.visibilityState` not `visible`) it does not go at all: it
+  shows "Signed out" with a "Sign in again" button and starts the login when the
+  tab is shown again or the button is clicked, which removes the cause above.
+- **The table of states holds 480**: the 16 new logins a minute of the rate limit
+  (RISK-24) for the 30 minutes of a state's life, so a flood meets the 429 before
+  it could evict a genuine state; past it the oldest goes, never all. The rate
+  limit is server-wide and the console sees only its proxy's address, so there is
+  no cap per client address; the per-browser cap of four comes from the browser's
+  own cookies.
+- Each restart and failure is logged with its reason, never the code, the state,
+  the verifier or a token; Keycloak's `error` only when it is a plain word.
+
+Rejected: restarting on every failure (a refused code would loop, a missing
+group can never succeed); a guard in a cookie alone (a browser without cookies
+would restart on every callback); keeping one flow cookie (two tabs keep breaking each
+other's login); a cap per client address (behind the proxy every browser has
+the same one).
+
 ## ADR-016: The bus without a chat as its source
 
 **Status:** Accepted (2026-11-23) by the owner (ask

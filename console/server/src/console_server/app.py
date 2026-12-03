@@ -11,14 +11,18 @@ deliver, and there is no reader before a login.
 
 The reviews' edges, held here as invariants: the login refuses when the
 operators group is unset (fail closed), a stream ends with its session
-(logout and expiry), one login state per browser with an expiry, and the
+(logout and expiry), at most four login states per browser, each single-use
+with an expiry (#526), and the
 events are the app's own three: ``snapshot``, one ``card`` per change,
 one ``drop`` per gone agent.
 """
 from __future__ import annotations
 
 import asyncio
+import hmac
+import html
 import logging
+import re
 import secrets
 import time
 from collections import deque
@@ -26,7 +30,7 @@ from collections import deque
 import httpx
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
 from . import auth, build, config, fleet, httpd, notices, stats_view, telemetry
@@ -40,11 +44,24 @@ log = logging.getLogger("console")
 LOGGED_OUT_LOCALLY = ("Logged out of the console. The Keycloak session is still"
                       " open: close the browser to end it.")
 COOKIE = "choirbus_session"        # the session (8 h default)
-FLOW_COOKIE = "choirbus_flow"      # binds a login to the browser (10 min)
-STATE_TTL = 600.0                  # a login state lives ten minutes
-STATE_MAX = 64                     # then the oldest goes, never all
+# One login's binding to the browser (#526): a cookie per login, named by the
+# first 8 characters of its state (a label only, never the proof: its value is
+# compared whole), sent to /callback alone, so two tabs never overwrite each
+# other's. The labels of the browser's open logins, oldest first, are listed in
+# FLOW_LIST, which /login reads to keep at most FLOWS_PER_BROWSER of them.
+FLOW_PREFIX = "choirbus_flow_"
+FLOW_LIST = "choirbus_logins"
+FLOWS_PER_BROWSER = 4              # a fifth login drops the browser's oldest
+GUARD_COOKIE = "choirbus_restart"  # a callback restarted the login: no second
+GUARD_SEC = 60                     # restart within this, the error page instead
+STATE_TTL = 1800.0                 # a login state lives 30 minutes, as long as
+                                   # Keycloak's login form (#526)
 STATE_RATE_MAX = 16                # new states per minute; past that /login
 STATE_RATE_SEC = 60.0              # answers 429 without creating one
+# every state the rate allows within one state's life fits (16 a minute for 30
+# minutes): a flood meets the 429 before it could evict a genuine state; the
+# cap drops the oldest, never all (RISK-24)
+STATE_MAX = STATE_RATE_MAX * int(STATE_TTL / STATE_RATE_SEC)
 STREAMS_PER_OPERATOR = 4            # every further stream answers 429
 SESSIONS_PER_OPERATOR = 4           # a fifth login closes the oldest (the
                                     # login service allows 8 per person)
@@ -103,7 +120,7 @@ class Console:
         self.sessions = auth.Sessions()
         self.keyring = auth.Keyring()
         self.endpoints: auth.Endpoints | None = None
-        self._pending: dict[str, tuple[str, float, str]] = {}  # state→(verifier, until, flow)
+        self._pending: dict[str, _Login] = {}  # state → its login (#526)
         self._state_rate: deque[float] = deque()  # when states were made
         self._confirm_rate: dict[str, deque[float]] = {}  # session → its "Seen" times (RT-6.34)
         self._http: httpd.Httpd | None = None
@@ -246,8 +263,8 @@ class Console:
     def base(self) -> str:
         return self.settings.public_url.rstrip("/")
 
-    def _cookie(self, name: str, token: str, max_age: int) -> str:
-        bits = [f"{name}={token}", "Path=/", "HttpOnly", "SameSite=Lax"]
+    def _cookie(self, name: str, token: str, max_age: int, path: str = "/") -> str:
+        bits = [f"{name}={token}", f"Path={path}", "HttpOnly", "SameSite=Lax"]
         if config.secure_cookie(self.settings):
             bits.append("Secure")
         bits.append(f"Max-Age={max_age}")
@@ -581,61 +598,166 @@ class Console:
     async def _login(self, path: str, query: dict[str, str],
                      headers: dict[str, str]) -> httpd.Response:
         assert self.endpoints is not None
-        s = self.settings
-        redirect = f"{self.base()}/callback"
         if path == "/login":
-            url, state, verifier = auth.login_url(self.endpoints, s.client_id, redirect)
-            flow = _b64u_cookie()
-            now = time.time()
-            while self._state_rate and now - self._state_rate[0] > STATE_RATE_SEC:
-                self._state_rate.popleft()
-            if len(self._state_rate) >= STATE_RATE_MAX:
-                # a flood gets a 429, never the power to evict a genuine
-                # login state by filling the table
-                return httpd.Response.text("too many logins; wait a minute", 429)
-            self._state_rate.append(now)
-            self._pending = {k: row for k, row in self._pending.items()
-                             if row[1] > now}
-            while len(self._pending) >= STATE_MAX:
-                oldest = min(self._pending, key=lambda k: self._pending[k][1])
-                del self._pending[oldest]
-            self._pending[state] = (verifier, now + STATE_TTL, flow)
-            response = httpd.Response.see(url)
-            response.headers = response.headers + (
-                ("Set-Cookie", self._cookie(FLOW_COOKIE, flow, int(STATE_TTL))),)
-            return response
-        # /callback
-        state, code = query.get("state", ""), query.get("code", "")
-        got_flow = self._cookie_value(headers, FLOW_COOKIE)
-        row = self._pending.get(state)
-        if not code or row is None or row[1] < time.time():
-            self._pending.pop(state, None)
-            return httpd.Response.text("login: no code for this state", 400)
-        verifier, _until, flow = row
-        if not got_flow or not secrets.compare_digest(got_flow, flow):
-            # a login of ours has its flow cookie; without it this is not ours
-            return httpd.Response.text("login: the flow cookie does not match", 400)
-        self._pending.pop(state, None)
+            return self._start_login(query, headers)
+        return await self._callback(query, headers)
+
+    def _start_login(self, query: dict[str, str],
+                     headers: dict[str, str]) -> httpd.Response:
+        """A fresh state and PKCE verifier, kept here (the verifier never
+        leaves the server), and the browser's cookie for this login alone.
+        ``restarted=1`` (a callback's restart) only makes the login stricter:
+        its failed callback shows the page, never a second restart."""
+        assert self.endpoints is not None
+        now = time.time()
+        while self._state_rate and now - self._state_rate[0] > STATE_RATE_SEC:
+            self._state_rate.popleft()
+        if len(self._state_rate) >= STATE_RATE_MAX:
+            # a flood gets a 429, never the power to evict a genuine
+            # login state by filling the table (RISK-24)
+            return httpd.Response.text("too many logins; wait a minute", 429)
+        self._state_rate.append(now)
+        url, state, verifier = auth.login_url(self.endpoints, self.settings.client_id,
+                                              f"{self.base()}/callback")
+        browser, labels = self._flow_list(headers)
+        browser = browser or secrets.token_urlsafe(16)
+        held = [x for x in labels if x != state[:8]] + [state[:8]]
+        dropped, held = held[:-FLOWS_PER_BROWSER], held[-FLOWS_PER_BROWSER:]
+        self._make_room(now, browser)
+        login = _Login(verifier, now + STATE_TTL, _b64u_cookie(), browser,
+                       query.get("restarted") == "1")
+        self._pending[state] = login
+        response = httpd.Response.see(url)
+        response.headers = response.headers + (
+            ("Set-Cookie", self._cookie(FLOW_PREFIX + state[:8], login.flow,
+                                        int(STATE_TTL), "/callback")),
+            *(("Set-Cookie", self._cookie(FLOW_PREFIX + label, "", 0, "/callback"))
+              for label in dropped),
+            ("Set-Cookie", self._cookie(FLOW_LIST, ".".join([browser, *held]),
+                                        int(STATE_TTL))),)
+        return response
+
+    def _make_room(self, now: float, browser: str) -> None:
+        """Expired states go; this browser keeps at most FLOWS_PER_BROWSER - 1
+        beside the new one, found by its own random id in the server's rows
+        (never by a label the client names); the whole table at most
+        STATE_MAX - 1, the oldest first."""
+        self._pending = {k: row for k, row in self._pending.items() if row.until > now}
+        mine = sorted((k for k, row in self._pending.items() if row.browser == browser),
+                      key=lambda k: self._pending[k].until)
+        for key in mine[:max(0, len(mine) + 1 - FLOWS_PER_BROWSER)]:
+            del self._pending[key]
+        while len(self._pending) >= STATE_MAX:
+            oldest = min(self._pending, key=lambda k: self._pending[k].until)
+            del self._pending[oldest]
+
+    def _flow_list(self, headers: dict[str, str]) -> tuple[str | None, list[str]]:
+        """FLOW_LIST: the browser's random id, then the labels of its open
+        logins, oldest first; anything else in it is dropped."""
+        browser, *rest = (self._cookie_value(headers, FLOW_LIST) or "").split(".")
+        labels: list[str] = []
+        for label in rest[-2 * FLOWS_PER_BROWSER:]:
+            if _LABEL.fullmatch(label) and label not in labels:
+                labels.append(label)
+        return (browser if _BROWSER.fullmatch(browser) else None), labels
+
+    def _flow_done(self, headers: dict[str, str], label: str | None
+                   ) -> tuple[tuple[str, str], ...]:
+        """The callback ends its own login in the browser, on success and on
+        failure alike: its cookie expires and its label leaves the list."""
+        if label is None:
+            return ()
+        browser, labels = self._flow_list(headers)
+        held = [x for x in labels if x != label]
+        listed = (self._cookie(FLOW_LIST, ".".join([browser, *held]), int(STATE_TTL))
+                  if browser and held else self._cookie(FLOW_LIST, "", 0))
+        return (("Set-Cookie", self._cookie(FLOW_PREFIX + label, "", 0, "/callback")),
+                ("Set-Cookie", listed))
+
+    def _guard(self, on: bool) -> tuple[str, str]:
+        return ("Set-Cookie", self._cookie(GUARD_COOKIE, "1" if on else "",
+                                           GUARD_SEC if on else 0, "/callback"))
+
+    async def _callback(self, query: dict[str, str],
+                        headers: dict[str, str]) -> httpd.Response:
+        """Keycloak's answer (RT-6.43 step 1). The state is single-use, gone at
+        this first read. What a fresh login fixes (an unknown or expired state,
+        a missing or foreign flow cookie, no code) restarts the login once;
+        what it cannot fix shows the error page. Never logs the code, the
+        state, the verifier or a token."""
+        state = query.get("state", "")
+        label = state[:8] if _LABEL.fullmatch(state[:8]) else None
+        row = self._pending.pop(state, None)
+        done = self._flow_done(headers, label)
+        if "error" in query:
+            word = query["error"] if _ERROR_WORD.fullmatch(query["error"]) else "an unknown error"
+            log.warning("console login: Keycloak answered %s", word)
+            return self._error_page(400, f"Keycloak did not complete the login ({word}).", done)
+        got = self._cookie_value(headers, FLOW_PREFIX + label) if label else None
+        if row is None or row.until < time.time():
+            reason = "an unknown or expired login state"
+        elif not query.get("code"):
+            reason = "a callback without a code"
+        elif not got or not hmac.compare_digest(got.encode(), row.flow.encode()):
+            # a login of ours has its flow cookie; without it, it is not this
+            # browser's: a fresh login of its own person, never this code
+            reason = "no matching flow cookie"
+        else:
+            return await self._finish(query["code"], row.verifier, headers, done)
+        return self._restart(reason, row, headers, done)
+
+    def _restart(self, reason: str, row: _Login | None, headers: dict[str, str],
+                 done: tuple[tuple[str, str], ...]) -> httpd.Response:
+        """Once per login started: a fresh /login (new state, new verifier),
+        never the old code. The control is the server's own mark: the restart
+        starts a login marked restarted, whose failed callback shows the page,
+        so even a browser without cookies restarts once. The guard cookie
+        covers what the server cannot see, a state it no longer holds."""
+        if (row is not None and row.restarted) or self._cookie_value(headers, GUARD_COOKIE):
+            log.warning("console login: %s, again after a restart: the error page", reason)
+            return self._error_page(400, "The login could not be completed.", done)
+        log.warning("console login: %s: starting the login once more", reason)
+        response = httpd.Response.see("/login?restarted=1")
+        response.headers = response.headers + (*done, self._guard(True))
+        return response
+
+    def _error_page(self, status: int, what: str,
+                    done: tuple[tuple[str, str], ...]) -> httpd.Response:
+        """Plain HTML, no script: what happened and a link to a fresh login."""
+        body = ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+                "<title>Console login</title></head><body>"
+                "<h1>The login did not complete</h1>"
+                f"<p>{html.escape(what)}</p>"
+                "<p><a href=\"/login\">Sign in again</a></p></body></html>")
+        return httpd.Response(status=status, body=body.encode(),
+                              content_type="text/html; charset=utf-8",
+                              headers=API_HEADERS + (*done, self._guard(False)))
+
+    async def _finish(self, code: str, verifier: str, headers: dict[str, str],
+                      done: tuple[tuple[str, str], ...]) -> httpd.Response:
+        """The code for tokens, the tokens for an operator, the operator for a
+        session. None of these failures restarts: a fresh login would not fix
+        them, or (a refused code) would only loop."""
+        assert self.endpoints is not None
+        s = self.settings
         try:
-            tokens = await auth.exchange(self.endpoints, s.client_id, redirect, code, verifier)
+            tokens = await auth.exchange(self.endpoints, s.client_id,
+                                         f"{self.base()}/callback", code, verifier)
         except auth.Refused as exc:
             # a stale or used code: nothing about the person
             log.warning("console login: the code was refused: %s", exc)
-            return httpd.Response.text("login expired, please try again", 400)
+            return self._error_page(400, "The login expired or was already used.", done)
         except (auth.AuthError, httpx.HTTPError, OSError, TimeoutError) as exc:
-            log.warning("console login failed: %s", exc)
-            return httpd.Response.text(f"login failed: {exc}", 502)
+            return self._fault(exc, done)
         try:
             operator = await auth.verify(s, self.endpoints, self.keyring, tokens.access)
         except auth.Refused as exc:
             log.warning("console login refused: %s", exc)
-            return httpd.Response.text("login refused: not a member of the"
-                                       " operators group", 403)
+            return self._error_page(403, "Your account is not a member of the console's"
+                                    " operators group: ask the console's operator to add"
+                                    " you, then sign in again.", done)
         except (auth.AuthError, httpx.HTTPError, OSError, TimeoutError) as exc:
-            # discovery, token endpoint, jwks, transport: the server's
-            # fault, not the person's
-            log.warning("console login failed: %s", exc)
-            return httpd.Response.text(f"login failed: {exc}", 502)
+            return self._fault(exc, done)
         presented = self._session_token(headers)
         if presented:
             # a login from a browser that still holds a session ends that one
@@ -644,9 +766,17 @@ class Console:
         response = httpd.Response.see("/")
         response.headers = response.headers + (
             ("Set-Cookie", self._cookie(COOKIE, token, int(s.session_sec))),
-            ("Set-Cookie", f"{FLOW_COOKIE}=; Path=/; Max-Age=0"),)
+            *done, self._guard(False))
         log.info("console login: %s", operator.username)
         return response
+
+    def _fault(self, exc: Exception, done: tuple[tuple[str, str], ...]
+               ) -> httpd.Response:
+        # discovery, token endpoint, jwks, transport: the server's fault,
+        # not the person's
+        log.warning("console login failed: %s: %s", type(exc).__name__, exc)
+        return self._error_page(502, "The console could not reach the login server."
+                                " Try again in a moment.", done)
 
 
     # --- the operator's own connection (RT-6.43) ---------------------------------------
@@ -691,6 +821,20 @@ class Console:
         if self._reach is None or now - self._reach[0] > REACH_CACHE_SEC:
             self._reach = (now, await reachable(self.settings))
         return self._reach[1]
+
+
+_LABEL = re.compile(r"[A-Za-z0-9_-]{8}")      # a state's first 8 characters
+_BROWSER = re.compile(r"[A-Za-z0-9_-]{22}")   # FLOW_LIST's random browser id
+
+
+class _Login(NamedTuple):
+    """A login started at /login and not yet called back (#526)."""
+    verifier: str      # PKCE: never leaves the server
+    until: float
+    flow: str          # the flow cookie's value, compared whole
+    browser: str       # FLOW_LIST's random id: the browser's own logins
+    restarted: bool    # started by a restart: its failure shows the page
+_ERROR_WORD = re.compile(r"[a-z_]{1,40}")     # Keycloak's error=, else not logged
 
 
 def _b64u_cookie() -> str:
