@@ -109,7 +109,8 @@ before 0.5.0 are described in the git history.
   election. The answer names the agent. That agent takes it back on its own: over NATS its server
   marks a take when the release's recorded handover comes from the agent its record says the
   crown moved to; in a Mattermost home the releasing status shows `handed to <agent> until
-  HH:MM:SSZ` for 600 s, the peers leave a free crown to it meanwhile, and its server takes it on
+  HH:MM:SSZ` for one heartbeat and a crown beat (360 s by default), the peers leave a free crown
+  to it meanwhile (only when that status is the holder's they saw last), and its server takes it on
   that mark only from that agent. A presence label holding the words `handed to` is dropped, as
   one holding `take pending` already was.
 

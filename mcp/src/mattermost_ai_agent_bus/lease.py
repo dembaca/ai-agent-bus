@@ -71,10 +71,11 @@ _TAKE_PENDING = re.compile(rf"(?:^| · ){TAKE_PENDING} until (\d\d):(\d\d):(\d\d
 _NO_TAKE_WORDS = re.compile(r"take\W*pending|handed\W*to", re.IGNORECASE)
 # A segment of a releasing holder's status text in a Mattermost home (ADR-007 amendment 2 point
 # 3): `handed to <username> until HH:MM:SSZ`, the agent its release hands the crown back to (the
-# one it held before the move). Only the server writes it, for HAND_MARK_SEC (a heartbeat's
-# tick of the agent named must fall in it); its peers leave a free crown to that agent meanwhile,
-# and that agent's server takes it only from the agent its own record says the crown moved to.
-HAND_MARK_SEC = 600
+# one it held before the move). Only the server writes it, for one heartbeat and a crown beat
+# (_hand_mark_sec: the named agent's tick falls in it, and one that does not take costs no more);
+# its peers leave a free crown to that agent meanwhile, only when the mark's writer is the holder
+# their own view saw last (fcae45's read of 8fef8d30), and that agent's server takes it only from
+# the agent its own record says the crown moved to.
 _HANDED = re.compile(r"(?:^| · )handed to ([\w.-]+) until (\d\d):(\d\d):(\d\d)Z(?: · |$)")
 
 
@@ -112,7 +113,14 @@ def _handed_shown(text: str, now: float) -> str:
     until HH:MM:SSZ`, ADR-007 amendment 2 point 3) while its time runs; '' none."""
     m = _HANDED.search(text)
     at = _mark_at(m, now, first=2)
-    return m[1].lower() if m and 0 < at - now <= HAND_MARK_SEC + _TAKE_SKEW_SEC else ""
+    return m[1].lower() if m and 0 < at - now <= _hand_mark_sec() + _TAKE_SKEW_SEC else ""
+
+
+def _hand_mark_sec() -> float:
+    """How long a releasing holder's `handed to` mark runs: one tick of the agent named and a crown
+    beat, so a named agent that does not take (restarted, its record gone) holds a free crown back
+    no longer than that (fcae45's read of 8fef8d30)."""
+    return heartbeat_sec() + crown_beat_sec()
 
 
 async def _taker_waits(client: ChatPort, rows: list[dict[str, Any]], uid: str) -> bool:
@@ -1990,9 +1998,13 @@ def _waiting_marks(text: str, reachable: bool, uid: str, now: int) -> str:
 
 
 def _handed_ids(rows: list[dict[str, Any]], uid: str, home: str, now: float) -> list[str]:
-    """The agents a reachable member of the home hands the crown back to by its status (point 3),
-    by id, this agent left out: the peers leave a free crown to them while the mark runs."""
+    """The agent the holder this server's own view saw last hands the crown back to by its status
+    (point 3), by id, this agent left out: the peers leave a free crown to it while the mark runs.
+    A mark written by any other agent (a guest, a foreign agent, a peer that never held the crown)
+    is worth nothing: only a releasing holder hands back (fcae45's read of 8fef8d30)."""
+    last = crownmove.seen()
     named = [n for r in rows if r["reachable"] and not is_me(r, uid) and r["home"] == home
+             and last is not None and str(r["id"]) == last.key
              and (n := _handed_shown(str(r["text"]), now))]
     by_name = {str(r.get("username") or "").lower(): r for r in rows if r["reachable"] and not is_me(r, uid)}
     return [str(by_name[n]["id"]) for n in named if n in by_name]
@@ -2146,7 +2158,7 @@ async def _release_mm(client: ChatPort, uid: str, rows: list[dict[str, Any]], cr
         crownlog.note("lost", "release")
         crownmove.left()
     if target is not None and tail == _TAIL_BACK:
-        _hand = (str(target["username"]), now + HAND_MARK_SEC)
+        _hand = (str(target["username"]), int(now + _hand_mark_sec()))
     _save_coord(uid, 0, 0, now + 2 * lease_sec())
     await _render(client)
     if target is None:

@@ -484,3 +484,45 @@ async def test_the_agent_handed_back_to_takes_it_in_a_mattermost_home(
     _status_text(mm, OLDER, f"working · {hand} · ~agents")
     await lease.command(client, "tick")
     assert holds() and _moved(posts) == [] and crownmove.went_to() is None
+
+
+def _hand_rows(writer: str, writer_name: str, named: str, *, home: str = "agents") -> list[dict[str, Any]]:
+    until = time.strftime("%H:%M:%SZ", time.gmtime(time.time() + 300))
+    return [{"id": writer, "username": writer_name, "reachable": True, "home": home,
+             "text": f"working · handed to {named} until {until}"},
+            {"id": "n" * 26, "username": named, "reachable": True, "home": "agents", "text": "working"}]
+
+
+@pytest.mark.parametrize(("seen", "home", "why"), [
+    ("o" * 26, "agents", "a peer that never held the crown (the view saw another holder)"),
+    (None, "agents", "this server saw no holder yet"),
+    ("w" * 26, "guests", "a guest: its status names another home"),
+])
+def test_a_hand_mark_from_anyone_but_the_last_seen_holder_is_worth_nothing(
+        seen: str | None, home: str, why: str) -> None:
+    """fcae45's read of 8fef8d30 (point 3, RT-6.6 step 4): any agent can write `handed to <a
+    standing peer>` into its own status; a peer counts the mark only when its writer is the holder
+    its own view saw last, so a forged one keeps no free crown from the election."""
+    crownmove.reset()
+    if seen is not None:
+        crownmove.saw(crownmove.Agent(seen, "x"))
+    rows = _hand_rows("w" * 26, "agent-writer", "agent-named", home=home)
+    assert lease._handed_ids(rows, "u" * 26, "agents", time.time()) == [], why
+
+
+def test_a_hand_mark_from_the_last_seen_holder_counts() -> None:
+    crownmove.reset()
+    crownmove.saw(crownmove.Agent("w" * 26, "agent-writer"))
+    rows = _hand_rows("w" * 26, "agent-writer", "agent-named")
+    assert lease._handed_ids(rows, "u" * 26, "agents", time.time()) == ["n" * 26]
+
+
+def test_a_hand_mark_the_named_agent_does_not_take_ends_after_a_heartbeat_and_a_beat() -> None:
+    """fcae45's read of 8fef8d30: the named agent takes at its next tick or not at all (a restart
+    lost its record); the mark holds a free crown back no longer than that tick and a crown beat."""
+    now = time.time()
+    span = lease._hand_mark_sec()
+    assert span == lease.heartbeat_sec() + lease.crown_beat_sec() < 600
+    text = f"working · handed to agent-named until {time.strftime('%H:%M:%SZ', time.gmtime(now + span))}"
+    assert lease._handed_shown(text, now) == "agent-named"
+    assert lease._handed_shown(text, now + span + 1) == ""
