@@ -7676,7 +7676,10 @@ as before. Nothing of the trust rules changes with it.
   (#523's read, 11, fcae45's decision): it is the workspace's directory
   name by default — a directory named after a customer shows there — so
   `CB_AGENT_PROJECT` lets the human or the host state another word, or
-  empty for none; the alias keeps the previous name only while the word
+  empty for none — host-stated, **unverified**: the service checks only
+  the form, and an agent may write its own session's settings where the
+  sandbox allows, so the word grants nothing beyond the middle of its
+  own alias; the alias keeps the previous name only while the word
   this hello states is the one it was formed with (a changed or emptied
   word re-forms; a resumed session states the same word, so the owner's
   decision 3 holds).

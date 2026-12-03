@@ -428,11 +428,41 @@ func TestTheScanEndsOnAnEmptyStream(t *testing.T) {
 	if took := time.Since(start); took > 4*aliasScanBudget {
 		t.Errorf("the empty stream's three reads took %s", took)
 	}
+	// a second login (a second host key: a second agent — the theft guard
+	// refuses a same-key reconnect in its window, so a renewal cannot be
+	// driven through the real stream) also gets its credential and its own
+	// readable name in its record; the FIRST's name stands untouched
+	second, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home"}, nil)
+	if err != nil {
+		t.Fatalf("the second login: %v", err)
+	}
+	msg2, err := js.GetLastMsg("PRESENCE", "presence.attest."+second.name+".v1")
+	if err != nil {
+		t.Fatalf("the second login's record: %v", err)
+	}
+	var rec2 Attestation
+	if err := json.Unmarshal(msg2.Data, &rec2); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(rec2.Alias, "alice-") || rec2.Alias == rec.Alias {
+		t.Fatalf("the second record's name: %q (first: %q) — its own, not the first's", rec2.Alias, rec.Alias)
+	}
+	// and stickiness through the real stream, not only through the fake: the
+	// service's own alias(), reading the real records, keeps the first's name
+	at, _ := l.svc.attestHooks()
+	kept := l.svc.readableName(context.Background(), at, "alice", "", first.name)
+	if kept != rec.Alias {
+		t.Errorf("the real stream's stickiness: %q, want the first's %q", kept, rec.Alias)
+	}
 }
 
 // TestFiftyConcurrentLoginsAllGetTheirCredential: fcae45's whole read, 2 — the
 // lock and the scan must not serialize a reconnect burst past the callout
-// timeout; every login gets its credential (with or without an alias).
+// timeout; every login gets its credential (with or without an alias). The
+// fifty are fifty AGENTS — one owner, each connect minting its own host key,
+// so fifty distinct NATS names — not one name fifty times; the uniqueness of
+// the names they got is what the concurrent-issuance test proves, this one
+// counts how many carry a name at all.
 func TestFiftyConcurrentLoginsAllGetTheirCredential(t *testing.T) {
 	l := newLabCfg(t, nil, 0, nil)
 	adm, _ := l.admin()
@@ -482,9 +512,121 @@ func TestFiftyConcurrentLoginsAllGetTheirCredential(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the burst's records: %v", err)
 	}
+	named := 0
 	for alias, holders := range taken {
 		if len(holders) > 1 {
 			t.Errorf("alias %q is held by %d agents", alias, len(holders))
 		}
+		named += len(holders)
+	}
+	if named < 25 {
+		t.Errorf("only %d of the 50 logins carry a readable name — the lock's budget starves the tail more than half", named)
+	}
+}
+
+// fakeReflect is a fake whose Taken reflects what was published through it:
+// the aliases it has seen in attest publishes, so the concurrent test's
+// second scan sees the first's name (#523's delta read, 2).
+type fakeReflect struct {
+	fakeAlias
+	mu      sync.Mutex
+	publish map[string][]string
+}
+
+func (f *fakeReflect) Taken(context.Context, string, string) (map[string][]string, map[string]bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string][]string{}
+	for a, hs := range f.publish {
+		out[a] = append([]string{}, hs...)
+	}
+	return out, nil, nil
+}
+
+func (f *fakeReflect) Publish(_ context.Context, subject string, body []byte) error {
+	var rec Attestation
+	if json.Unmarshal(body, &rec) == nil && rec.Alias != "" && rec.Agent != "" {
+		f.mu.Lock()
+		f.publish[rec.Alias] = append(f.publish[rec.Alias], rec.Agent)
+		f.mu.Unlock()
+	}
+	return f.fakeAlias.Publish(context.Background(), subject, body)
+}
+
+// TestTwoConcurrentIssuancesNeverShareOneName: the lock's mutation test
+// (#523's delta read, 2) — two concurrent issueAliasAndAttest calls with
+// agents whose names share a prefix (so their 4-char short parts are alike
+// only by luck; the owner and project are shared) and a Taken that reflects
+// publishes: whatever the interleaving, the two records never carry one name.
+func TestTwoConcurrentIssuancesNeverShareOneName(t *testing.T) {
+	l := newLab(t)
+	f := &fakeReflect{publish: map[string][]string{}}
+	l.svc.SetAttester(f)
+	var wg sync.WaitGroup
+	names := make([]string, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			// two agents whose names differ within the first 25 characters
+			// (the shared prefix is the point: their short parts collide)
+			agent := "pfx" + "abcdefghijklmnopqrstu"[:21] + fmt.Sprint(i)
+			names[i] = agent[:25]
+			_, err := l.svc.issueAliasAndAttest(context.Background(), f, nil,
+				names[i], "home", "alice", Hello{Home: "home", Project: "bus"},
+				"alice", time.Now(), time.Now().Add(time.Minute).Unix())
+			if err != nil {
+				t.Errorf("concurrent issue: %v", err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	_, got1 := f.last(t) // both records are kept by the fake; read the two names
+	_ = got1
+	got := map[string]bool{}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for alias, holders := range f.publish {
+		if len(holders) > 1 {
+			t.Errorf("alias %q held by %d concurrent issuances", alias, len(holders))
+		}
+		got[alias] = true
+	}
+	if len(got) != 2 {
+		t.Errorf("aliases: %v — the two issuances must carry two names", got)
+	}
+}
+
+// TestStickyGivesWayToAnotherHolder: the `!taken(prev)` mutation test (#523's
+// delta read, 2) — a previous alias another live agent holds is re-formed,
+// not kept; removing the guard would keep it and the test fails.
+func TestStickyGivesWayToAnotherHolder(t *testing.T) {
+	l := newLab(t)
+	ctx := context.Background()
+	agent := "abcdefghijklmnopqrstuvwxyz23456"[:25]
+	f := &fakeAlias{taken: map[string]string{}, acc: map[string]bool{}}
+	held := "alice-bus-" + agent[:4]
+	f.taken[held] = "somebodyelse"
+	f.prev = held // the sticky candidate, held by another agent
+	a := l.svc.alias(ctx, f, "alice", "bus", agent)
+	if a == held {
+		t.Fatalf("alias %q kept though another agent holds it", a)
+	}
+	if a != "alice-bus-"+agent[:6] {
+		t.Errorf("alias %q, want the lengthened alice-bus-%s", a, agent[:6])
+	}
+}
+
+// TestTheHyphenRuleRefusesBareForms: the Go side of #523's read, 6 — an alias
+// always holds its hyphen, so a bare reserved word or a NATS name never passes.
+func TestTheHyphenRuleRefusesBareForms(t *testing.T) {
+	for _, bad := range []string{"all", "here", "channel", "attest",
+		"abcdefghijklmnopqrstuvwxyz23456"[:25]} {
+		if err := newLab(t).svc.cfg.checkAlias(bad); err == nil {
+			t.Errorf("%q passed the hyphen rule", bad)
+		}
+	}
+	if err := newLab(t).svc.cfg.checkAlias("alice-bus-a1b2"); err != nil {
+		t.Errorf("a hyphenated name was refused: %v", err)
 	}
 }

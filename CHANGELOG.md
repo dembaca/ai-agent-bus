@@ -20,8 +20,9 @@ before 0.5.0 are described in the git history.
   The alias is an improvement, never a gate: a failed read issues none, and no login fails over it.
   **The project word is readable by everyone who reads the records** — it is the workspace's
   directory name by default, so a directory named after a customer shows there; `CB_AGENT_PROJECT`
-  lets the human or the host state another word, or empty for none, and the alias keeps the previous
-  name only while the word this hello states is the one it was formed with. The scan runs under one
+  lets the human or the host state another word, or empty for none — host-stated, unverified: the
+  service checks only the form — and the alias keeps the previous name only while the word this
+  hello states is the one it was formed with. The scan runs under one
   lock with the record's publish (two concurrent logins cannot take one name), on a budget of its
   own (a slow stream costs the alias, never the login), and the records age with the stream, so the
   picture can differ after a day.

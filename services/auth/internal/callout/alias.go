@@ -156,7 +156,8 @@ func (s *Service) alias(ctx context.Context, r AliasReads, owner, project, agent
 	// #523's read, 2: the scan and the publish are one critical section under
 	// s.aliasMu (issueAliasAndAttest locks), so two logins at once cannot both
 	// take a free name; and stickiness gives way when another live record holds
-	// the previous alias — the later record re-forms, the earlier keeps it.
+	// the previous alias — the publish that came later by stream order keeps
+	// the name, the earlier record re-forms at its next credential.
 	prev, err := r.LastAlias(ctx, s.attestSubject(agent))
 	if err != nil {
 		return ""
@@ -185,12 +186,23 @@ func (s *Service) alias(ctx context.Context, r AliasReads, owner, project, agent
 	if prev != "" && s.cfg.checkAlias(prev) == nil && !taken(prev) && s.wordHeld(prev, project, owner, hash) {
 		return prev
 	}
+	// the word form at every length first (#523's delta read: a collision
+	// lengthens the short part while the project word stays readable), and
+	// only when every length is taken does the word give way to the
+	// owner-short form — never the whole name to nothing without trying both.
+	try := func(a string) string {
+		if a == "" || len(a) > AliasMax || s.cfg.checkAlias(a) != nil || taken(a) {
+			return ""
+		}
+		return a
+	}
 	for _, n := range shortLens {
-		short := hash[:n]
-		for _, a := range []string{joinAlias(owner, project, short), joinAlias(owner, "", short)} {
-			if a == "" || len(a) > AliasMax || s.cfg.checkAlias(a) != nil || taken(a) {
-				continue
-			}
+		if a := try(joinAlias(owner, project, hash[:n])); a != "" {
+			return a
+		}
+	}
+	for _, n := range shortLens {
+		if a := try(joinAlias(owner, "", hash[:n])); a != "" {
 			return a
 		}
 	}
@@ -346,12 +358,26 @@ func (n aliasReads) lastPerSubject(ctx context.Context, filter string, each func
 	}
 	want := int(ci.NumPending)
 	for seen := 0; seen < want; {
-		if err := ctx.Err(); err != nil {
-			return err // the budget's end: a failed read, never a wait
+		// every wait bounded by the scan's own deadline (#523's delta read, 1):
+		// the count governs the end, the deadline bounds each wait, so 500
+		// records cannot stretch a 300 ms budget into seconds.
+		deadline, ok := ctx.Deadline()
+		if !ok {
+			deadline = time.Now().Add(aliasScanBudget)
 		}
-		msg, err := sub.NextMsg(50 * time.Millisecond)
+		wait := time.Until(deadline)
+		if wait <= 0 {
+			return ctx.Err() // the budget's end: a failed read, never a wait
+		}
+		if wait > 50*time.Millisecond {
+			wait = 50 * time.Millisecond
+		}
+		msg, err := sub.NextMsg(wait)
 		if err != nil {
 			if err == nats.ErrTimeout {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				continue // the count governs the end, not a quiet window
 			}
 			if err == nats.ErrSlowConsumer {
