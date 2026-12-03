@@ -471,8 +471,11 @@ def info(have: str | None = None) -> dict[str, Any]:
 
 async def check_loop() -> None:
     """Started with the server: with CB_RECORDS_URL set, the bridge's record read
-    at once and every RECORD_EVERY (RT-6.30, plan B piece 14b); else nothing."""
-    if not records_configured():
+    at once and every RECORD_EVERY (RT-6.30, plan B piece 14b); else nothing. Nothing
+    either while the served settings keep the session off the bus (RT-6.48 step 11)."""
+    from . import hostsettings
+
+    if hostsettings.gate() or not records_configured():
         return
     while True:
         try:

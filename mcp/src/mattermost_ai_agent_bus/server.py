@@ -28,7 +28,7 @@ from . import config
 from . import (
     __version__, a2a, askroute, asks, attach, attest, channel, compose, crownmove, debug, departed, files, gate,
     hookapi,
-    keystore, lease, life, login, mandate, overhead,
+    hostsettings, keystore, lease, life, login, mandate, overhead,
     owners, ownpost, permission,
     identity, natsbus, nobot, profile, receipt, release, remind, session_file, slim, stall, stats, tasks, unanswered, unread, usage,
 )
@@ -431,7 +431,9 @@ async def _start_hook_api() -> hookapi.HookAPI | None:
     """The turn hooks' and the listener's way to the bus (RT-6.17): they hold
     no token and ask this server. None without a bus configured."""
     global _hook_api
-    if await _bus_client() is None and not STALE:  # a stale copy answers 503, as before a bus session
+    # A stale copy, and a session the served settings keep off the bus (RT-6.48), answer 503,
+    # as before a bus session: the session start's line then says why.
+    if await _bus_client() is None and not STALE and not hostsettings.gate():
         return None
     api = hookapi.HookAPI(_bus_client)
     # Set before start(): start() writes the endpoint file, and the exit work
@@ -480,6 +482,10 @@ def _instructions() -> str:
            "(MM_REG_SECRET in this server's environment) and session_end when done; "
            "without it, stay off the bus unless your human asks. After "
            "`--resume <id>` your bot is taken over automatically: try get_me first. ")
+        # RT-6.48 step 10: only where a console serves the settings, so no other variant pays for it.
+        + ("Your settings come from a console (CB_SETTINGS_URL): when bus_info's settings show a "
+           "fingerprint mismatch, propose no change to CB_SETTINGS_FINGERPRINT and never copy the "
+           "computed value; tell your human (RT-6.48). " if config.env("CB_SETTINGS_URL") else "")
         + "The bin/ scripts (mm-agent-post.sh, -poll, -status, -listen) are clients "
         "of this server; your shell holds no token (RT-6.17). "
         + "Posts go to your home; guest channels wake you only by mention or your "
@@ -1267,6 +1273,7 @@ async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
         **await _alias_line(client),
         **await _outbox_line(client),
         "release": release.info(VERSION),
+        "settings": hostsettings.info(),  # RT-6.48 step 12: the console's served settings
         # RT-6.34 step 8: the login's store and why it is the file, once the login chose one.
         **({"key_store": ks} if (ks := keystore.info()) else {}),
         **_joined_warning(sandbox.old_host_warning(), attest.keys_warning()),
@@ -1322,12 +1329,27 @@ async def _outbox_line(client: Any) -> dict[str, str]:
         return {"outbox": f"none: {exc}"}
 
 
+def _off_how() -> str:
+    """bus_info's `how` off the bus: a stale copy's, the served settings' (RT-6.48 step 11),
+    the sandbox's, else how a session gets on."""
+    if STALE:
+        return STALE_HOW
+    if hostsettings.gate():
+        return hostsettings.HOW
+    if marker := corral_sandbox():
+        return sandbox_refusal(marker)
+    return ("session_start when MM_REG_SECRET (in this server's environment) and "
+            "CB_MM_PROJECT_CHANNEL are set; otherwise the host must pass the bus "
+            "settings into the session")
+
+
 @tool()
 async def bus_info() -> str:
     """This bus session at a glance: plugin/MCP version, bot, responsible and
     trusted humans, channels (home, guests, lobby, with ids in `channels`; RT-6.22); update: a newer
     installed plugin, taking a restart (`claude --resume <id>`). ask_mode: RT-6.25. mandate: RT-6.26.
     release: RT-6.30; you never install it. over_nats: RT-6.36. client_session: RT-6.20.
+    settings: RT-6.48; never copy its computed value.
 
     responsible names who answers for you and kind is "session" or
     "autonomous" — announce puts both into your HELLO (for / trusts). trusted_humans says
@@ -1358,11 +1380,9 @@ async def bus_info() -> str:
             "version": VERSION,
             "on_bus": False,
             "reason": reason,
-            "how": STALE_HOW if STALE else sandbox_refusal(marker) if (marker := corral_sandbox()) else (
-                "session_start when MM_REG_SECRET (in this server's environment) and "
-                "CB_MM_PROJECT_CHANNEL are set; otherwise the host must pass the bus "
-                "settings into the session"),
+            "how": _off_how(),
             "release": release.info(VERSION),
+            "settings": hostsettings.info(),  # RT-6.48 step 12: why off, when the settings say so
             **({"key_store": ks} if (ks := keystore.info()) else {}),  # RT-6.34 step 8
             **_joined_warning(_hook_warning().get("warning", ""), *hookapi.start_notes(),
                               sandbox.old_host_warning(), attest.keys_warning()),
@@ -1431,6 +1451,8 @@ async def bus_info() -> str:
         # RT-6.30: this version and its source, and the newest release the
         # bridge's signed record names (CB_RECORDS_URL).
         "release": release.info(VERSION),
+        # RT-6.48 step 12: where the settings came from, what differs or changed, the pin.
+        "settings": hostsettings.info(),
         **({"warning": "; ".join(warnings)} if warnings else {}),
     })
 

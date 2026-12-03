@@ -92,6 +92,26 @@ before 0.5.0 are described in the git history.
   prove nothing until compared with the services. The operator guide's two chapters on the
   hand-out and the pin are written. The host's side (the fetch at start and the comparison)
   comes with its own build.
+- **The host takes its settings from the console when the fingerprint matches (RT-6.48 steps
+  8 to 14; ADR-015, the addition of 2026-12-03, plan row 7).** Two new settings: `CB_SETTINGS_URL`,
+  the console's address (`https://` only), and `CB_SETTINGS_FINGERPRINT`, the fingerprint the
+  operator handed out, or two comma-separated during a rotation. With them the MCP server
+  fetches `<address>/settings/v1` once at its start, never during a session, computes the
+  fingerprint over the six values as served and, on a match, fills the names not set by hand; a
+  value set by hand wins and never hides a mismatch. On a mismatch, with none given, with an
+  answer that is malformed or holds a blank, backslash, control or format character, or with no
+  answer and no cache, the session stays off the bus: no chat client, NATS, login or release
+  check starts, `bus_info` and the session start's line say why, and the reason shows the
+  computed and the given fingerprint and that the computed one is never copied into
+  `CB_SETTINGS_FINGERPRINT`. The answer is cached in the login's file store and read only when
+  the console does not answer, only for the same address, and checked like a fresh one; under
+  corral the cache keeps only the six values under the fingerprint (the owner's decision of
+  2026-12-03, bus ask n1:ai-agent-bus-dev:7836). `bus_info` gains `settings` (source, console, computed, given, which of the
+  six differ, which of the five others changed since the last start, the pin beside the
+  running version, the reason); the pin informs and blocks nothing. The console's value rule and
+  its escaping moved into the shared `served.py`, and the console's address now has no case in
+  its host. Without `CB_SETTINGS_URL` nothing changes. The `bin/` scripts' own Mattermost paths
+  for a bot handed in by hand still read their values from the shell.
 
 - **Every move of the crown is told, and `release` names whom it hands to (#539, ADR-007
   amendment 2 points 2 and 3).** When the crown comes to an agent without a `take` of its own or a

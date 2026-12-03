@@ -153,3 +153,22 @@ def test_fetch_follows_no_redirect_and_bounds_the_size() -> None:
         served.fetch(url, transport=transport(body=b"x" * (served.ANSWER_MAX + 1)))
     with pytest.raises(served.Refused, match="https only"):
         served.fetch("http://c.example.org/settings/v1", transport=transport())
+
+
+def test_the_host_of_the_address_has_no_case() -> None:
+    """RT-6.48 step 8: the cache's key is the URL fetched, so the host's case must not count."""
+    assert served.settings_url("https://Console.Example.ORG:8443/Bus/") == "https://console.example.org:8443/Bus/settings/v1"
+
+
+@pytest.mark.parametrize("c", [" ", "\t", " ", "\\", "\x7f", "‮", "​", "\ud800"])
+def test_the_value_rule_the_console_and_the_hosts_share(c: str) -> None:
+    """RT-6.48 steps 1 and 9: a blank, a backslash, a control, format or surrogate character."""
+    assert served.unserved_char(c)
+    with pytest.raises(served.Refused, match="CB_MM_TEAM: holds a blank"):
+        served.check_values({"CB_NATS_URL": "tls://n", "CB_MM_TEAM": f"a{c}b"})
+
+
+def test_plain_values_pass_and_are_shown_as_they_are() -> None:
+    served.check_values({"CB_MM_TEAM": "agents", "CB_NATS_URL": "tls://a:1,tls://b:2"})
+    assert served.shown("https://chat.example.org") == "https://chat.example.org"
+    assert served.shown("a‮b\\c ") == "a\\u202eb\\\\c\\u00a0"

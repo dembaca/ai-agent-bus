@@ -88,6 +88,10 @@ RENAMED: dict[str, tuple[str, ...]] = {
     # Plan B piece 14b: new, no old spelling (ADR-014, the owner's decision of
     # 2026-11-27; docs/env-names.md, "Goes with the registrar"). Unset: off.
     "CB_RECORDS_URL": (),
+    # Release 0.110.0, the settings a console serves (ADR-015, the addition of
+    # 2026-12-03; RT-6.48 steps 8 onward): new, no old spelling. Unset: as before.
+    "CB_SETTINGS_URL": (),
+    "CB_SETTINGS_FINGERPRINT": (),
     # Hooks and scripts (the ones this package reads or passes on).
     "CB_AGENT_SESSION_FILE": ("MM_AGENT_SESSION_FILE",),
     "CB_MM_BOT_TOKEN_FD": ("MM_BOT_TOKEN_FD",),

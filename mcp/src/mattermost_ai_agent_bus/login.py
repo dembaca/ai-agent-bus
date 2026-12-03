@@ -1021,6 +1021,11 @@ def start(get_client: Callable[[], Awaitable[ChatPort | None]]) -> asyncio.Task[
     global _current, _task
     if _current is not None:
         return _task
+    from . import hostsettings
+
+    if why := hostsettings.gate():  # served settings not confirmed: no login (RT-6.48 step 11)
+        log.warning("login not started: %s", why)
+        return None
     settings = settings_from_env()
     if settings is None:
         return None

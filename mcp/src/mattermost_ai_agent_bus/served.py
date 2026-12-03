@@ -66,6 +66,32 @@ def has_control(value: str) -> bool:
     return any(unicodedata.category(c) in ("Cc", "Cs") for c in value)
 
 
+def unserved_char(c: str) -> bool:
+    """A character no served value holds (the console's rule, RT-6.48 step 1,
+    and the host's, step 9): a blank (any whitespace), a backslash, a control
+    (Cc), format (Cf: bidi marks, zero-width) or surrogate (Cs) character. They
+    could hide or turn a value a person or an operator reads."""
+    return c.isspace() or c == "\\" or unicodedata.category(c) in ("Cc", "Cf", "Cs")
+
+
+def check_values(settings: Mapping[str, str]) -> None:
+    """The host's check of a whole answer (RT-6.48 step 9): one value holding a
+    character of unserved_char refuses all of them; names the setting, never
+    the value."""
+    for name, value in settings.items():
+        if any(unserved_char(c) for c in value):
+            raise Refused(f"{name}: holds a blank, backslash, control or format character")
+
+
+def shown(value: str) -> str:
+    """A value as a person or an operator reads it: every character that is
+    not plainly printable (a bidi mark, a zero-width or other format character,
+    a blank other than the space) escaped as \\uXXXX, so a console cannot show
+    an address other than the one it serves; a backslash doubled."""
+    return "".join(c if c.isprintable() and c != "\\" else
+                   ("\\\\" if c == "\\" else f"\\u{ord(c):04x}") for c in value)
+
+
 def canonical_keys(value: str) -> str:
     """The keys as one value: entries trimmed, empty ones and duplicates
     dropped, sorted by their bytes, joined by commas."""
@@ -107,8 +133,9 @@ def given_fingerprint(text: str) -> str:
 
 def settings_url(console: str) -> str:
     """The URL fetched for a console's address: https only, a host, no user,
-    query or fragment; ``/settings/v1`` after the address's path without its
-    trailing slashes."""
+    query or fragment; the host lowercased (a host's name has no case, so the
+    cache's key does not either); ``/settings/v1`` after the address's path
+    without its trailing slashes."""
     try:
         parts = urlsplit(console.strip())
         _ = parts.port
@@ -118,7 +145,7 @@ def settings_url(console: str) -> str:
         raise Refused("the console's address must be an https:// URL with a host")
     if "@" in parts.netloc or parts.query or parts.fragment or "?" in console or "#" in console:
         raise Refused("the console's address takes no user, query or fragment")
-    return f"https://{parts.netloc}{parts.path.rstrip('/')}{PATH}"
+    return f"https://{parts.netloc.lower()}{parts.path.rstrip('/')}{PATH}"
 
 
 @dataclass(frozen=True)
