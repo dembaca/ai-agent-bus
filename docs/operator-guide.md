@@ -258,7 +258,7 @@ What it does, every setting and its NATS rights:
    file is `CB_BRIDGE_SIGNING_KEY_FILE`; the entry goes to every person (chapter 10).
    To rotate, hand out the old and the new entry together until no record signed with
    the old key is still valid
-   ([the deployment view on the pinned keys](arc42/07-deployment-view.md#71-production-deployment-corral-host-managed)).
+   ([the deployment view on the pinned keys](arc42/07-deployment-view.md#71-production-deployment-a-persons-host)).
 4. **Its address for the records.** The bridge serves the signed records on its main
    listener (`CB_BRIDGE_LISTEN_ADDR`, loopback by default): the ask mode, mandate and
    debug records only while the slash commands' listener (step 5) is on, the release

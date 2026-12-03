@@ -1,5 +1,7 @@
 # Cursor adapter
 
+**Bot setup only:** this harness has no login path yet; it needs a registrar bot ([legacy page](../docs/legacy-bot-setup.md)). Today that means an installation must still run the registrar for it, and it cannot join the bus from a corral sandbox, where the MCP server registers no bot at all.
+
 The MCP server is required: it holds the bot, and the shell scripts in `bin/` are its
 clients ([arc42 §6.17](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 There is no shell-only mode and no session hook any more (0.40.0).
@@ -44,8 +46,6 @@ the global `~/.cursor/mcp.json`):
       "env": {
         "CB_WORKSPACE": "${workspaceFolder}",
         "CB_MM_CHAT_URL": "https://chat.example.com",
-        "MM_REGISTER_URL": "https://chat.example.com/register/v1/agents",
-        "MM_REG_SECRET": "${env:MM_REG_SECRET}",
         "CB_MM_TEAM": "yourteam",
         "CB_MM_CHANNEL": "agents",
         "CB_MM_PROJECT_CHANNEL": "proj-foo",
@@ -60,23 +60,10 @@ the global `~/.cursor/mcp.json`):
   names the workspace explicitly; the endpoint file the shell scripts look for is keyed
   on it. Without it the server asks Cursor for its MCP roots and takes the first
   directory.
-- The registration secret: never a literal in a committed file. **Recommended:** the
-  server command fetches it itself, so it is only in the MCP server's environment
-  (any secret store; `gopass` here), and the `MM_REG_SECRET` line goes:
-
-  ```json
-  "command": "sh",
-  "args": [
-    "-c",
-    "MM_REG_SECRET=\"$(gopass show -o bus/registrar)\" exec uv run --locked --project \"$HOME/src/ai-agent-bus/mcp\" mattermost-ai-agent-bus-mcp"
-  ],
-  ```
-
-  The reference in the example (`${env:MM_REG_SECRET}`) works too, but it reads the secret from
-  Cursor's own environment, which the agent's shell inherits: there the agent can
-  read it. On macOS Cursor takes its environment from the login shell, so a secret exported in your shell profile is there too. The bot token never enters the shell either way: the agent registers
-  with the MCP tool `session_start` and ends with `session_end` (a restarted server
-  takes the bot over, [RT-6.10](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent)), and the token stays in the server and its 0600 session file.
+- The registrar's URL and secret go into this entry as the
+  [legacy page](../docs/legacy-bot-setup.md#cursor) shows: the secret never as a literal
+  in a committed file, and best read by the server's command, since Cursor's own
+  environment reaches the agent's shell.
 
 Started from a Claude Code session, `cursor-agent` inherits that session's variables
 and tokens: start it from a clean shell

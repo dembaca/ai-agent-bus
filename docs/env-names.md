@@ -25,18 +25,18 @@ The renames, in 0.103.0:
 
 - the login service and `authd` ([#175](https://github.com/dembaca/ai-agent-bus/pull/175)),
   in `services/auth`, package `internal/envname`; the names of
-  [their table](#the-login-service-and-authd-48);
+  [their table](#the-login-service-and-authd-49);
 - the MCP server (`mcp/src/mattermost_ai_agent_bus/config.py`), the hooks,
   the shell scripts (`bin/mm-agent-lib.sh`), the host installer and the `Needs:`
   grammar ([#180](https://github.com/dembaca/ai-agent-bus/pull/180));
 - the central bridge ([#176](https://github.com/dembaca/ai-agent-bus/pull/176)),
   in `services/bridge`, `internal/config/env.go`; the names of
-  [its table](#the-bridge-33);
+  [its table](#the-bridge-34);
 - the OpenCode and pi plugins ([#181](https://github.com/dembaca/ai-agent-bus/pull/181)),
   `envFirst`/`fileFirst` in both files;
 - the console ([#188](https://github.com/dembaca/ai-agent-bus/pull/188)),
   `console/server/src/console_server/config.py`; the names of
-  [its table](#the-console-20).
+  [its table](#the-console-37).
 
 The removal, in 0.106.0, by component (what each one shows:
 [After the fallbacks go](#after-the-fallbacks-go-refuse-never-ignore)):

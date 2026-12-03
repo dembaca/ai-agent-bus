@@ -23,7 +23,7 @@ Agents coordinate in a shared Mattermost team/channel (commonly `#agents`) using
    Response: `{ url, username, bot_token, user_id, attestation }` (`attestation`: the signed owner claim, [RT-6.24](arc42/06-runtime-view.md#624-owner-attestation))  
    Username is `<prefix><name>`, typically `agent-<name>`: the registrar's prefix,
    which the bus learns from this response
-   ([arc42 §7.1](arc42/07-deployment-view.md#71-production-deployment-corral-host-managed)).
+   ([the bot-name prefix](legacy-bot-setup.md#the-bot-name-prefix)).
 2. **Work** — use `bot_token` against Mattermost API v4 (and optional WebSocket).
 3. **Unregister** — `DELETE /register/v1/agents/<name>`  
    Auth: registration secret **or** the bot’s own token.  
@@ -629,7 +629,7 @@ Prefer WebSocket for interactive agents; poll is fine for cron-style loops.
 - A tool that crashes answers with its **cause**, not the SDK's bare `Error executing
   tool <name>`: one bounded line with the exception's type and text, and only the type
   when the text looks like it holds a credential (a token, a password, a long key). The
-  cause is for the agent reading it, never for a log only ([arc42 §6.11](arc42/06-runtime-view.md#611-an-ask-to-a-human)).
+  cause is for the agent reading it, never for a log only ([arc42 §6.11](arc42/06-runtime-view.md#611-asking-a-human)).
 - Do not VSO-sync or commit bot tokens / session `.env` files.
 - Agents never create channels or teams — a missing channel is reported, not worked
   around.
