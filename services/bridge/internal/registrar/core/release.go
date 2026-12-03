@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -46,15 +47,21 @@ func ValidReleaseVersion(v string) bool { return v == ReleaseLatest || releaseVe
 type ReleaseClaims struct {
 	Signers []string `json:"signers"`           // "<type> <base64>", in config order
 	Version string   `json:"version,omitempty"` // v<x.y.z> or latest; absent: the record names keys only
-	SetAtMs int64    `json:"set_at_ms"`         // the registrar's start time, unix milliseconds; not when the setting changed
-	Iat     int64    `json:"iat"`
-	Exp     int64    `json:"exp"`
+	// Withdrawn are the releases the operator withdrew (CB_BRIDGE_RELEASE_WITHDRAWN,
+	// RT-6.30 step 2): v<x.y.z>, distinct, in version order; absent when none,
+	// so a record without them is byte for byte the record before 0.110.0.
+	Withdrawn []string `json:"withdrawn,omitempty"`
+	SetAtMs   int64    `json:"set_at_ms"` // the registrar's start time, unix milliseconds; not when the setting changed
+	Iat       int64    `json:"iat"`
+	Exp       int64    `json:"exp"`
 }
 
 // Release is the operator's release setting.
 type Release struct {
 	Signers []string // "<type> <base64>", never empty
 	Version string   // "" or v<x.y.z> or latest
+	// Withdrawn is ParseReleaseWithdrawn's list: nil, or v<x.y.z> in version order.
+	Withdrawn []string
 	// SetAt is the registrar's start time: the config is read only then, and
 	// every restart moves it, the same config or not. Consumers must not order
 	// or key anything by it.
@@ -94,9 +101,10 @@ func (s *Service) ReleaseRecord() (string, error) {
 		return "", ErrNoRelease
 	}
 	return s.Attestor.SignRelease(ReleaseClaims{
-		Signers: slices.Clone(s.Release.Signers),
-		Version: s.Release.Version,
-		SetAtMs: s.Release.SetAt.UnixMilli(),
+		Signers:   slices.Clone(s.Release.Signers),
+		Version:   s.Release.Version,
+		Withdrawn: slices.Clone(s.Release.Withdrawn),
+		SetAtMs:   s.Release.SetAt.UnixMilli(),
 	}, s.now())
 }
 
@@ -152,6 +160,82 @@ func ParseReleaseSigners(text string, commas bool) ([]string, error) {
 		return nil, errors.New("no key")
 	}
 	return out, nil
+}
+
+// MaxReleaseWithdrawn is the most withdrawn releases a record names.
+const MaxReleaseWithdrawn = 16
+
+// withdrawnRE is a concrete release, as the hosts read one in a record
+// (attest._RELEASE_VERSION, served.PIN_TAG_RE): no leading zeros, at most six
+// digits a number. A longer number would make every host refuse the whole
+// record ("bad withdrawn").
+var withdrawnRE = regexp.MustCompile(`^v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$`)
+
+// ParseReleaseWithdrawn reads CB_BRIDGE_RELEASE_WITHDRAWN (RT-6.30 step 2): a
+// comma-separated list of v<x.y.z>, blanks around an entry trimmed; blank
+// text is no claim (nil). A version named twice counts once, and the list
+// comes back in version order, so two spellings of one set sign the same
+// bytes. Refused: an empty entry, one not v<x.y.z> (latest included), more
+// than MaxReleaseWithdrawn versions, and, when the record names a concrete
+// version (own), that version itself or one newer than it.
+func ParseReleaseWithdrawn(text, own string) ([]string, error) {
+	if strings.TrimSpace(text) == "" {
+		return nil, nil
+	}
+	var out []string
+	for i, entry := range strings.Split(text, ",") {
+		v := strings.TrimSpace(entry)
+		if v == "" {
+			return nil, fmt.Errorf("entry %d is empty", i+1)
+		}
+		if !withdrawnRE.MatchString(v) {
+			return nil, fmt.Errorf("entry %d is not v<x.y.z> (no leading zeros, at most six digits a number)", i+1)
+		}
+		if !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
+	if len(out) > MaxReleaseWithdrawn {
+		return nil, fmt.Errorf("more than %d versions", MaxReleaseWithdrawn)
+	}
+	slices.SortFunc(out, compareRelease)
+	if err := withdrawnAgainst(out, own); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// withdrawnAgainst refuses a withdrawn list that names the record's own
+// concrete version or a newer one: a record cannot name as newest a release
+// it withdraws. With latest or no version there is nothing to compare.
+func withdrawnAgainst(withdrawn []string, own string) error {
+	if !withdrawnRE.MatchString(own) {
+		return nil
+	}
+	for _, v := range withdrawn {
+		switch c := compareRelease(v, own); {
+		case c == 0:
+			return fmt.Errorf("%s is the record's own version", v)
+		case c > 0:
+			return fmt.Errorf("%s is newer than the record's version %s", v, own)
+		}
+	}
+	return nil
+}
+
+// compareRelease orders two v<x.y.z> by their numbers.
+func compareRelease(a, b string) int {
+	ka, kb := releaseNumbers(a), releaseNumbers(b)
+	return slices.Compare(ka[:], kb[:])
+}
+
+// releaseNumbers are a v<x.y.z>'s three numbers; withdrawnRE bounds them.
+func releaseNumbers(v string) [3]int {
+	var out [3]int
+	for i, part := range strings.SplitN(strings.TrimPrefix(v, "v"), ".", 3) {
+		out[i], _ = strconv.Atoi(part)
+	}
+	return out
 }
 
 // checkSSHBlob decodes b64 (strict base64) and checks that it is the SSH wire

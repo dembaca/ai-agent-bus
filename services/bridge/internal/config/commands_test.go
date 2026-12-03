@@ -134,3 +134,28 @@ func TestTheTrustedProxiesSetting(t *testing.T) {
 		}
 	}
 }
+
+// RT-6.30 step 2: the withdrawn list alone turns the release record on, so it
+// needs the bridge's own key like the other release settings; blanks are unset.
+func TestTheReleaseWithdrawnSetting(t *testing.T) {
+	load := func(extra map[string]string) (Config, error) {
+		env := loadable()
+		for k, v := range extra {
+			env[k] = v
+		}
+		return Load(mapEnv(env, nil))
+	}
+	c, err := load(map[string]string{"CB_BRIDGE_RELEASE_WITHDRAWN": "  "})
+	if err != nil || c.ReleaseWithdrawn != "" || c.ReleaseOn() {
+		t.Fatalf("blank: %+v %v", c, err)
+	}
+	_, err = load(map[string]string{"CB_BRIDGE_RELEASE_WITHDRAWN": "v0.108.0"})
+	if err == nil || !strings.Contains(err.Error(), "CB_BRIDGE_SIGNING_KEY_FILE") {
+		t.Fatalf("without the signing key: %v", err)
+	}
+	c, err = load(map[string]string{"CB_BRIDGE_RELEASE_WITHDRAWN": " v0.108.0 ",
+		"CB_BRIDGE_SIGNING_KEY_FILE": "/run/key"})
+	if err != nil || c.ReleaseWithdrawn != "v0.108.0" || !c.ReleaseOn() {
+		t.Fatalf("set: %+v %v", c, err)
+	}
+}

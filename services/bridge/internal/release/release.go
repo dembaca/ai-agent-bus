@@ -7,12 +7,15 @@
 // contract: header `{"alg":"EdDSA","typ":"mm-agent-release+jwt","kid":…}`,
 // claims `signers` (1 to 16 distinct ssh-ed25519 keys, canonical),
 // `version` (`v<x.y.z>`, or `latest`, optional: keys only means no target),
-// `set_at_ms`, `iat`, `exp` (an hour later).
+// `withdrawn` (optional, absent when unset: up to 16 distinct `v<x.y.z>` in
+// version order, CB_BRIDGE_RELEASE_WITHDRAWN), `set_at_ms`, `iat`, `exp` (an
+// hour later).
 package release
 
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -26,14 +29,17 @@ import (
 type Handler struct {
 	Signers []string // canonical "<type> <base64>", 1 to 16
 	Version string   // "", "latest" or "v<x.y.z>"
-	Attest  *core.Attestor
-	SetAt   time.Time // the bridge's start: it orders and keys nothing
-	Now     func() time.Time
+	// Withdrawn is core.ParseReleaseWithdrawn's list; nil leaves the claim out.
+	Withdrawn []string
+	Attest    *core.Attestor
+	SetAt     time.Time // the bridge's start: it orders and keys nothing
+	Now       func() time.Time
 }
 
 // New validates the settings and returns the handler. The signers text is in
-// authorized_keys form, one key per line (the registrar's parser and limits).
-func New(signersText, version string, attest *core.Attestor, setAt time.Time) (*Handler, error) {
+// authorized_keys form, one key per line (the registrar's parser and limits);
+// withdrawn is CB_BRIDGE_RELEASE_WITHDRAWN as set (core.ParseReleaseWithdrawn).
+func New(signersText, version, withdrawn string, attest *core.Attestor, setAt time.Time) (*Handler, error) {
 	signers, err := core.ParseReleaseSigners(signersText, false)
 	if err != nil {
 		return nil, err
@@ -44,10 +50,15 @@ func New(signersText, version string, attest *core.Attestor, setAt time.Time) (*
 	if version != "" && !core.ValidReleaseVersion(version) {
 		return nil, errors.New("release version: v<x.y.z> (no leading zeros), latest, or empty")
 	}
+	gone, err := core.ParseReleaseWithdrawn(withdrawn, version)
+	if err != nil {
+		return nil, fmt.Errorf("CB_BRIDGE_RELEASE_WITHDRAWN: %w", err)
+	}
 	if setAt.IsZero() {
 		return nil, errors.New("release set_at: the bridge's start time")
 	}
-	return &Handler{Signers: signers, Version: version, Attest: attest, SetAt: setAt, Now: time.Now}, nil
+	return &Handler{Signers: signers, Version: version, Withdrawn: gone, Attest: attest, SetAt: setAt,
+		Now: time.Now}, nil
 }
 
 // SignersText reads a release signers file.
@@ -84,7 +95,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec, err := h.Attest.SignRelease(core.ReleaseClaims{
-		Signers: h.Signers, Version: h.Version, SetAtMs: h.SetAt.UnixMilli(),
+		Signers: h.Signers, Version: h.Version, Withdrawn: h.Withdrawn, SetAtMs: h.SetAt.UnixMilli(),
 	}, h.now())
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)

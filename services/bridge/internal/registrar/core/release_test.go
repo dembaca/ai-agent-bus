@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -106,6 +107,15 @@ func TestReleaseRecordFromService(t *testing.T) {
 		SetAtMs: now.Add(-time.Minute).UnixMilli(), Iat: now.Unix(), Exp: now.Unix() + 3600}) {
 		t.Fatalf("record: %+v %v", c, err)
 	}
+	// RT-6.30 step 2: the withdrawn claim goes into the service's record too.
+	s.Release.Withdrawn = []string{"v1.0.0", "v1.2.0"}
+	tok, err = s.ReleaseRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err := VerifyRelease(tok, vectorPub(), now); err != nil || !reflect.DeepEqual(c.Withdrawn, []string{"v1.0.0", "v1.2.0"}) {
+		t.Fatalf("withdrawn: %+v %v", c, err)
+	}
 	s.Attestor = nil
 	if _, err := s.ReleaseRecord(); err != ErrNoRelease {
 		t.Fatalf("no attestor: %v", err)
@@ -194,5 +204,68 @@ func TestReleaseVersionAndFingerprint(t *testing.T) {
 	sum := sha256.Sum256(blob)
 	if fp := SignerFingerprint(k); fp != "SHA256:"+base64.RawStdEncoding.EncodeToString(sum[:]) || strings.HasSuffix(fp, "=") {
 		t.Fatalf("fingerprint %s", fp)
+	}
+}
+
+// RT-6.30 step 2: CB_BRIDGE_RELEASE_WITHDRAWN, parsed once at the start.
+func TestParseReleaseWithdrawn(t *testing.T) {
+	for _, blank := range []string{"", "  ", "\t\n"} {
+		if got, err := ParseReleaseWithdrawn(blank, "v1.0.0"); got != nil || err != nil {
+			t.Errorf("%q: %q %v, want no claim", blank, got, err)
+		}
+	}
+	// Version order, not text order, and a version named twice counts once,
+	// so two spellings of one set sign the same bytes.
+	a, err := ParseReleaseWithdrawn(" v0.10.0, v0.9.0,v0.10.0 ,v0.108.0", "v0.110.0")
+	if err != nil || !reflect.DeepEqual(a, []string{"v0.9.0", "v0.10.0", "v0.108.0"}) {
+		t.Fatalf("sorted: %q %v", a, err)
+	}
+	b, err := ParseReleaseWithdrawn("v0.108.0,v0.9.0,v0.10.0", "v0.110.0")
+	if err != nil || !reflect.DeepEqual(a, b) {
+		t.Fatalf("another spelling of the set: %q %v", b, err)
+	}
+	// latest or no version: nothing to compare, any concrete version may be withdrawn.
+	for _, own := range []string{"latest", ""} {
+		if got, err := ParseReleaseWithdrawn("v9.0.0", own); err != nil || !reflect.DeepEqual(got, []string{"v9.0.0"}) {
+			t.Errorf("own %q: %q %v", own, got, err)
+		}
+	}
+	for _, tc := range []struct{ text, own, why string }{
+		{"v1.0.0,,v1.1.0", "v2.0.0", "entry 2 is empty"},
+		{"v1.0.0,", "v2.0.0", "entry 2 is empty"},
+		{",v1.0.0", "v2.0.0", "entry 1 is empty"},
+		{"v1.0.0, ,v1.1.0", "v2.0.0", "entry 2 is empty"},
+		{"latest", "v2.0.0", "entry 1 is not v<x.y.z>"},
+		{"1.0.0", "v2.0.0", "entry 1 is not"},
+		{"v1.0", "v2.0.0", "entry 1 is not"},
+		{"v01.0.0", "v2.0.0", "entry 1 is not"},
+		{"v1.0.0-rc1", "v2.0.0", "entry 1 is not"},
+		{"V1.0.0", "v2.0.0", "entry 1 is not"},
+		{"v1.1234567.0", "latest", "entry 1 is not"},
+		{"v1.0.0 v1.1.0", "v2.0.0", "entry 1 is not"},
+		{"v1.0.0;v1.1.0", "v2.0.0", "entry 1 is not"},
+		{"v1.0.0,v2.0.0", "v2.0.0", "v2.0.0 is the record's own version"},
+		{"v1.0.0,v2.0.1", "v2.0.0", "v2.0.1 is newer than the record's version v2.0.0"},
+		{"v10.0.0", "v9.99.99", "is newer"},
+	} {
+		got, err := ParseReleaseWithdrawn(tc.text, tc.own)
+		if err == nil || got != nil || !strings.Contains(err.Error(), tc.why) {
+			t.Errorf("%q (own %q): %q %v, want %q", tc.text, tc.own, got, err, tc.why)
+		}
+	}
+	var list []string
+	for i := 0; i < MaxReleaseWithdrawn+1; i++ {
+		list = append(list, fmt.Sprintf("v0.%d.0", i))
+	}
+	got, err := ParseReleaseWithdrawn(strings.Join(list[:MaxReleaseWithdrawn], ","), "v1.0.0")
+	if err != nil || len(got) != MaxReleaseWithdrawn {
+		t.Fatalf("16: %d %v", len(got), err)
+	}
+	// The limit counts versions: a repeat is no seventeenth.
+	if _, err := ParseReleaseWithdrawn(strings.Join(append(list[:MaxReleaseWithdrawn:MaxReleaseWithdrawn], "v0.0.0"), ","), "v1.0.0"); err != nil {
+		t.Fatalf("16 and a repeat: %v", err)
+	}
+	if _, err := ParseReleaseWithdrawn(strings.Join(list, ","), "v1.0.0"); err == nil || !strings.Contains(err.Error(), "more than 16") {
+		t.Fatalf("17: %v", err)
 	}
 }

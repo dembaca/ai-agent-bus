@@ -263,7 +263,8 @@ What it does, every setting and its NATS rights:
    listener (`CB_BRIDGE_LISTEN_ADDR`, loopback by default): the ask mode, mandate and
    debug records only while the slash commands' listener (step 5) is on, the release
    record only with `CB_BRIDGE_RELEASE_SIGNERS_FILE` (its signers in `authorized_keys`
-   form) and `CB_BRIDGE_RELEASE_VERSION` (`v<x.y.z>` or `latest`); without them those
+   form) and `CB_BRIDGE_RELEASE_VERSION` (`v<x.y.z>` or `latest`), and its withdrawn
+   releases with `CB_BRIDGE_RELEASE_WITHDRAWN` (chapter 12); without them those
    routes answer nothing. Put it behind your TLS proxy as
    `https://bridge.example.test`: that is every person's `CB_RECORDS_URL`. Name the
    proxy in `CB_BRIDGE_TRUSTED_PROXIES`.
@@ -606,3 +607,51 @@ The pin informs a host; it installs and blocks nothing.
 
    The console never falls back to the pin it verified before: fix the setting and
    restart.
+
+### Withdrawn releases
+
+A release the owner withdraws is named on a `Withdrawn: v<x.y.z>[, …]` line of a later
+[CHANGELOG](../CHANGELOG.md) entry. Those lines are the one source: the bridge's list
+follows them, and you never withdraw a release they do not name. The bridge signs the
+list into its release record, and every host whose version is on it shows
+`this host's <version> is withdrawn` in `bus_info` and its turn-end banner; it informs
+only, and stops, installs and blocks nothing
+([which release is out, and what it needs (RT-6.30)](arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)).
+
+1. **Gather the versions** of every `Withdrawn:` line of the CHANGELOG up to the release
+   the bridge names (`CB_BRIDGE_RELEASE_VERSION`).
+2. **Set them on the bridge,** comma-separated, each `v<x.y.z>` without leading zeros:
+
+   ```bash
+   CB_BRIDGE_RELEASE_WITHDRAWN=v1.4.0,v1.5.2
+   ```
+
+   At most 16 versions; a version named twice counts once, and the order does not
+   matter (the bridge signs them in version order). Never `latest`, never the version
+   the record names or a newer one. Unset, the record carries no withdrawn list.
+3. **Restart the bridge.** Its log says `the release record is served` with the list.
+   A list it refuses stops the start, and the log's `bridge: stopped` line names the
+   setting and the entry (`CB_BRIDGE_RELEASE_WITHDRAWN: entry 2 is empty`).
+4. **Move the console's pin too** when it names a withdrawn release: the console does
+   not read the bridge's list and serves a verified pin as it is
+   ([RT-6.48 step 5](arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)).
+   A host's `bus_info` shows both, the pin under `settings` and `withdrawn` under
+   `release`.
+
+### Rotating the release keys
+
+The release keys sign the version tags. Two lists hold them, each up to 16 keys in
+authorized_keys form: the console's `CB_CONSOLE_RELEASE_SIGNERS_FILE` (it checks the
+pin's tag) and the bridge's `CB_BRIDGE_RELEASE_SIGNERS_FILE` (it publishes the keys in
+its release record). A rotation keeps the pin verified at every step:
+
+1. **Add the new key beside the old one** in both files, one per line.
+2. **Restart the console and the bridge.** The pin still verifies with the old key.
+3. **The owner signs the next tag with the new key.**
+4. **Move the pin** to that tag (the steps of the version pin above) and restart the
+   console.
+5. **Check the pin:** `/healthz` answers `pin: verified` and `/settings/v1` serves
+   `"pin"` with the new tag.
+6. **Only then drop the old key** from both files and restart both. Dropped while the
+   pin still names a tag the old key signed, the pin reads `pin: not verified: unknown
+   signer` and is not served.

@@ -19,7 +19,7 @@ code does today and point here where a decision will change them.
 | ADR-008 | Context and limits of the agents in the chat: the status line's numbers reach the server, the bot's status, the roster and one fyi line per threshold; a blocked agent is marked, answered for and not reachable | Proposed (2026-11-04); phase 1 built (0.71.6): the tap, A and C; phase 3 partly built (0.76.0): the context threshold; the window thresholds and the blocked state, B and the other runtimes open | – |
 | ADR-009 | Push for plugin runtimes: a long-poll wake endpoint, OpenCode without a listen window, a pi adapter | Decided, built (proposed 2026-11-04): phase 1 (0.71.8: the long poll of `GET /v1/wake`), phase 2 (0.71.10: the OpenCode plugin without a listen window) and phase 3 (0.79.0: the pi extension, RT-6.27) | – |
 | ADR-010 | MCP debug: a trusted human switches, per home, which categories of its own MCP server's decisions show (`/agent-debug`, additive, an hour by default, a signed record); the agent's own post carries them as a grey `debug` attachment, the agent gets them in its channel tag and `wait_for_events`; never in a guest channel or the lobby, in a DM only what the other side may see | Decided, built: phase 1 in the registrar (0.8.0), phase 2 on the bus (0.85.0, 2026-11-12, RT-6.31) | – |
-| ADR-011 | Updates from a signed release only: the host copy is installed from a release tag signed by a pinned release key into a directory per version, switched in one step and rolled back the same way; the bus tells which release is available and what it needs, a human approves every update, a breaking one never runs by itself | Accepted, phase 1a built (0.81.0): `releases/`, `current` and `previous` as symlinks switched in one rename, `--rollback`, `--downgrade`, the release recorded per session, a hook dispatcher corral approves once; phase 1b built (0.82.0): `--release v<x.y.z>` installs an annotated tag with its name, tree version and tag object checked, and its SSH signature when the host pins the keys in `CB_RELEASE_SIGNERS` (opt-in; the owner's key and an offline backup); phase 2 built (0.83.0): the release check on the host (the installer's `--check`, the MCP server once a day (hourly while the newest found is older than the running host copy) as a bounded child, a plugin's server through the host copy's script), the notice in `bus_info`, the start hook and the turn-end banner, the version in the roster, the `Needs:`/`Withdrawn:` lines with a doc-check (RT-6.30); 0.84.0, decisions (4) and (5) of 2026-11-12: keys pinned once per host in `release-signers` beside `releases/`, `--replace-signers`, `--forget-signers`, a withdrawn version refused unless `--withdrawn-ok` (ADR-011); phase 3 built (0.86.0: the registrar distributes the release keys once and names the version, and corral's host copy updated itself to it between sessions (gone with plan B piece 14d), `latest` built (0.87.0). Describes what was since 0.106.0; the signature check at the administrator's pin is decided in ADR-015's addition of 2026-12-03, not built | – |
+| ADR-011 | Updates from a signed release only: the host copy is installed from a release tag signed by a pinned release key into a directory per version, switched in one step and rolled back the same way; the bus tells which release is available and what it needs, a human approves every update, a breaking one never runs by itself | Accepted, phase 1a built (0.81.0): `releases/`, `current` and `previous` as symlinks switched in one rename, `--rollback`, `--downgrade`, the release recorded per session, a hook dispatcher corral approves once; phase 1b built (0.82.0): `--release v<x.y.z>` installs an annotated tag with its name, tree version and tag object checked, and its SSH signature when the host pins the keys in `CB_RELEASE_SIGNERS` (opt-in; the owner's key and an offline backup); phase 2 built (0.83.0): the release check on the host (the installer's `--check`, the MCP server once a day (hourly while the newest found is older than the running host copy) as a bounded child, a plugin's server through the host copy's script), the notice in `bus_info`, the start hook and the turn-end banner, the version in the roster, the `Needs:`/`Withdrawn:` lines with a doc-check (RT-6.30); 0.84.0, decisions (4) and (5) of 2026-11-12: keys pinned once per host in `release-signers` beside `releases/`, `--replace-signers`, `--forget-signers`, a withdrawn version refused unless `--withdrawn-ok` (ADR-011); phase 3 built (0.86.0: the registrar distributes the release keys once and names the version, and corral's host copy updated itself to it between sessions (gone with plan B piece 14d), `latest` built (0.87.0). Describes what was since 0.106.0; the signature check at the administrator's pin, decided in ADR-015's addition of 2026-12-03, is built in the console (0.110.0, RT-6.48 step 5) | – |
 | ADR-012 | Files an agent attaches: the server never opens a path the agent names; the bytes come from inside the sandbox (the shell's `POST /v1/files`, or a small text in the `attach` tool), checked by their bytes, uploaded for a post that takes only this server's fresh uploads | Decided 2026-11-14, built (0.90.0, RT-6.33) | — |
 | ADR-013 | The channel banner shows what waits: the home's 👑 server writes it on a change only, at most once a minute; a stall in red, asks waiting on a human in amber, else the crown and the agents by status; display only, never input; a human's banner is left alone and told to its human; without the licence or the permission everything stays as today; later the 👑 prefix only on asks and routings | Withdrawn (2026-11-16): depends on the Mattermost edition and a permission setting; the header carries the rare facts instead | — |
 
@@ -2267,7 +2267,10 @@ and `CB_RELEASE_URL` are read by nothing. Release tags are still signed by the
 owner alone and never moved. Where a signature is checked from 0.110.0 on, at
 the administrator's pin and on no host, is in the console decision's addition
 of 2026-12-03 (ADR-015, "the install, with settings served by the console",
-point 4); not built yet.
+point 4), built in 0.110.0: the console checks the pinned tag's signature at
+its start against its release keys and serves no pin that does not verify
+(RT-6.48 step 5), and the bridge's signed release record names the withdrawn
+releases (`CB_BRIDGE_RELEASE_WITHDRAWN`, RT-6.30 step 2).
 
 *The owner's decisions for phase 1b (dembaca, 2026-11-12).* A release
 signature is a git SSH signature on the annotated version tag `v<x.y.z>`
@@ -7163,9 +7166,10 @@ every start, the release's commit, the pin's failure rule) and the six points
 below with their recommendations (bus ask n1:ai-agent-bus-dev:7356, 👍 "all ten
 as written"). The crown of a listening coordinator stays with its own issue
 (#539).
-**Not built,** but for points 1, 2 and 4 on the console's and on the host's
-side, and for two parts of point 5, the login command and adding a person by
-username (the *Built (0.110.0)* notes below). It touches hook trust and release and signing, so every part
+**Built in part** (0.110.0): points 1, 2 and 4 on the console's and on the host's
+side, point 3's packages without their publishing, two parts of point 5 (the login
+command and adding a person by username) and decided point 4, the withdrawn claim (the *Built (0.110.0)* notes below); what no such
+note names is not built yet. It touches hook trust and release and signing, so every part
 takes the full way, the security read included. The two reads of this addition's draft (PR #540) went in on the
 same day: one fingerprint over six values instead of the keys alone, the
 refetch at every start, the release's commit instead of the tag's name, and
@@ -7610,6 +7614,36 @@ the next row; the npm names and scope are not set here.
   Point 3's "a commit cannot be pointed elsewhere" holds for the tree; that the commit
   is one of this repository's releases is the signed tag's and the registry's
   provenance to prove (RISK-42), not the commit's.
+
+**Built (0.110.0): the withdrawn claim (decided point 4)** (plan row 12; the bridge,
+RT-6.30 step 2). The bridge's operator sets `CB_BRIDGE_RELEASE_WITHDRAWN`, the
+CHANGELOG's `Withdrawn:` versions, and the bridge signs them as the release record's
+`withdrawn` claim, absent when unset so the record stays byte for byte as before. What
+the build and its security read decided:
+
+- **The pin stays in the console.** The read weighed moving the pin into the bridge's
+  record, under the bridge's keys, and kept it in the console: no host verifies a tag
+  signature, so a second verifier in the bridge buys nothing a host can check, and the
+  console's check (point 4) already serves no pin that does not verify.
+- **The cost: the pin and the list do not know each other.** A console that pins a
+  release the bridge lists as withdrawn serves it as verified; withdrawing a release
+  means moving the pin too, and a host's `bus_info` is where the two meet (RT-6.48
+  step 5).
+- **One form for both sides.** Each entry is a concrete `v<x.y.z>` as a host reads it
+  (no leading zeros, at most six digits a number, the console's pin rule), never
+  `latest`; at most 16; signed in version order, a version named twice counted once,
+  so two spellings of one set sign the same bytes. A repeat is taken, not refused:
+  gathering the `Withdrawn:` lines of several CHANGELOG entries names a version twice
+  in good faith.
+- **Never the record's own version or a newer one** while the record names a concrete
+  version: a record cannot name as newest a release it withdraws. With `latest` or keys
+  only there is nothing to compare.
+- **A refused list stops the start,** as a wrong release version or signers file does
+  today: the reason is the log's `bridge: stopped` line, and no record is served.
+- **No `Needs:` line.** The hosts of 0.108.0 and 0.109.0 read `withdrawn` as one of
+  the optional claims of plan B piece 14b; a test loads their reader from the tags and
+  verifies the Go bridge's record with it. A host informs only: no stop, no install,
+  no gate, also on the withdrawn version itself.
 
 ## ADR-016: The bus without a chat as its source
 

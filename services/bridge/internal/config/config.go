@@ -68,6 +68,9 @@ type Config struct {
 	// serves the record signed with the same key.
 	ReleaseSignersFile string // CB_BRIDGE_RELEASE_SIGNERS_FILE
 	ReleaseVersion     string // CB_BRIDGE_RELEASE_VERSION: v<x.y.z>, latest, or empty (keys only)
+	// ReleaseWithdrawn is CB_BRIDGE_RELEASE_WITHDRAWN as set: comma-separated
+	// v<x.y.z>, checked by release.New at the start; empty: no claim.
+	ReleaseWithdrawn string
 
 	// BotKeep is CB_BRIDGE_MM_BOT_KEEP, default 24h, at least 1h: the sweep
 	// disables a bot the bridge made once its agent showed no presence for
@@ -111,6 +114,7 @@ func Load(env *Env) (Config, error) {
 	trustedProxies := strings.TrimSpace(get("CB_BRIDGE_TRUSTED_PROXIES", ""))
 	releaseSigners := strings.TrimSpace(get("CB_BRIDGE_RELEASE_SIGNERS_FILE", ""))
 	releaseVersion := strings.TrimSpace(get("CB_BRIDGE_RELEASE_VERSION", ""))
+	releaseWithdrawn := strings.TrimSpace(get("CB_BRIDGE_RELEASE_WITHDRAWN", ""))
 	// new in #151 step 2: no old spelling
 	botKeep := strings.TrimSpace(get("CB_BRIDGE_MM_BOT_KEEP", ""))
 	c := Config{
@@ -141,6 +145,7 @@ func Load(env *Env) (Config, error) {
 		RecordsBucket:       recordsBucket,
 		ReleaseSignersFile:  releaseSigners,
 		ReleaseVersion:      releaseVersion,
+		ReleaseWithdrawn:    releaseWithdrawn,
 	}
 	if bad != nil {
 		return Config{}, bad
@@ -293,11 +298,17 @@ func Load(env *Env) (Config, error) {
 			return Config{}, err
 		}
 	}
-	if (c.ReleaseSignersFile != "" || c.ReleaseVersion != "") && c.SigningKeyFile == "" {
-		return Config{}, fmt.Errorf("CB_BRIDGE_RELEASE_SIGNERS_FILE and CB_BRIDGE_RELEASE_VERSION need " +
+	if c.ReleaseOn() && c.SigningKeyFile == "" {
+		return Config{}, fmt.Errorf("CB_BRIDGE_RELEASE_SIGNERS_FILE, CB_BRIDGE_RELEASE_VERSION and CB_BRIDGE_RELEASE_WITHDRAWN need " +
 			"CB_BRIDGE_SIGNING_KEY_FILE: the release record is signed with the bridge's own key")
 	}
 	return c, nil
+}
+
+// ReleaseOn says whether any release setting is set: the bridge then serves
+// the release record, or does not start when the settings are refused.
+func (c Config) ReleaseOn() bool {
+	return c.ReleaseSignersFile != "" || c.ReleaseVersion != "" || c.ReleaseWithdrawn != ""
 }
 
 // checkCommands validates the slash commands' settings and reads their token
