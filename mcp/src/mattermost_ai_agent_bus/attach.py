@@ -280,6 +280,12 @@ async def read_file(session: str, name: str) -> tuple[str, bytes, str]:
         data, where = await anyio.to_thread.run_sync(_read)
     except outbox.NotAllowed as exc:  # hold's refusal, or the open's
         raise NotAllowed(str(exc)) from exc
+    from . import login
+
+    # RT-6.34 step 11: a file's own content, as every tool's text, never carries the waiting
+    # login approval's code or link (it was removed from the outbox above, as every refusal is).
+    if refusal := login.outbound_refusal(data.decode("utf-8", errors="replace")):
+        raise NotAllowed(refusal)
     return name, data, where
 
 

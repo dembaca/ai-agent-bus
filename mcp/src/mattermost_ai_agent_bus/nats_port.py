@@ -1009,7 +1009,10 @@ class NatsPort:
                 if lobby and ch == lobby:
                     return (f"~{ch} was not granted: the login service's CB_AUTH_LOBBY is unset "
                             "or names another channel")
-                return f"~{ch} was not granted by the login service"
+                # #527 row 9: the missing membership by the session's own channel alone, never
+                # who else is or is not a member.
+                return (f"~{ch} was not granted by the login service: this session's person is "
+                        "no member of it in its directory")
             missing = nobot.ALL_PIECES - pieces_of(ch)
             if missing:
                 return f"plan B piece {min(missing)} is off in ~{ch}"

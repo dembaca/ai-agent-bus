@@ -264,15 +264,20 @@ async def _lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
 async def _nats_start() -> None:
     """The NATS bus of a home that runs over NATS (RT-6.36); never raises (a
     cancellation, which ends it on exit, is not an error)."""
+    global _nats_phase
     try:
         client = await _bus_client()
         port = compose.nats_port_of(client)
         if port is not None:
             wire_nats(port)
+            _nats_phase = "handshake"  # #527 row 9: bus_info says what the bus waits for
+            try:
+                settled = await _settle_session()
+            finally:
+                _nats_phase = ""
             # In a thread: the kept part waits for a predecessor's exit work to free its lock
             # (session_file.NONCE_LOCK_WAIT_SEC, RT-6.2 step 9); the event loop must not sleep.
-            await asyncio.to_thread(port.settle_session, await _settle_session(),
-                                    session_file.NONCE_LOCK_WAIT_SEC)
+            await asyncio.to_thread(port.settle_session, settled, session_file.NONCE_LOCK_WAIT_SEC)
         await compose.start_nats(client)
         # Plan B piece 14d (RT-6.18 step 13): the server decides at its start, since nobody calls
         # session_start for a corral session; session_start still decides when it comes first.
@@ -292,6 +297,11 @@ async def _nats_start() -> None:
 # How long the bus's start waits for the handshake to name the session (_settle_session); the
 # roots wait up to 10 s of it (_key_on_roots).
 SETTLE_SEC = 15.0
+# "handshake" while the NATS bus's start waits for it (_nats_start), so that bus_info says so and
+# not "bot token required" (#426 point 7, #527 row 9); "" otherwise.
+_nats_phase = ""
+HANDSHAKE_REASON = ("the bus is not up yet: waiting for the MCP handshake (the client's name and "
+                    "its roots name the session)")
 
 
 async def _settle_session(timeout: float = SETTLE_SEC) -> bool:
@@ -633,6 +643,14 @@ def _is_registrar(scheme: str, host: str, path: str) -> bool:
 
 
 
+def _outbound_check(name: str, arguments: dict[str, Any]) -> None:
+    """RT-6.34 step 11: no tool takes the waiting login approval's code or link anywhere - every
+    text of every tool's arguments, before the tool runs (a post, a DM, an ask, a note, a file's
+    text, a goal); a file read from the outbox is checked by `attach.read_file` itself."""
+    if refusal := login.outbound_refusal(*login.texts_in(arguments)):
+        raise ToolError(f"Error executing tool {name}: {refusal}")
+
+
 class _StrictServer(MCPServer):
     """An unknown argument fails the call with the field's name and the tool's valid
     fields, so the agent corrects it in its next call instead of guessing."""
@@ -640,6 +658,7 @@ class _StrictServer(MCPServer):
     async def call_tool(self, name: str, arguments: dict[str, Any], *args: Any,
                         **kwargs: Any) -> Any:
         life.take_up()  # ADR-007 amendment step 1: a sign of the agent, which takes up its pushes
+        _outbound_check(name, arguments)
         try:
             return await super().call_tool(name, arguments, *args, **kwargs)
         except ToolError as exc:
@@ -1265,8 +1284,18 @@ async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
     (identity.bot_less, plan B piece 14c-2b) also the NATS name the session is known by, why its
     state is not keyed by that name (session_file.latch_refused) and why its heartbeat does not
     run (lease.beat_off), each when there is one."""
+    # On the bus as the hook API's gate reads it (hookapi.served): decided without a bot and
+    # its NATS name known, which takes the bus up and the login's credential accepted - the
+    # decision or a token alone is not enough (#527 row 9). The served settings' gate
+    # (hostsettings.gate, RT-6.48 step 11) comes first: closed, compose.client_from_env makes no
+    # client, so this branch is never reached and bus_info goes off the bus with its literal.
+    up = bool(identity.key_now(client))
+    state = login_info()
+    why = f" ({state['reason']})" if state["state"] not in ("on_bus", "none") else ""
     out: dict[str, Any] = {
-        "version": VERSION, "on_bus": True, "bot": None, "no_bot": no_bot,
+        "version": VERSION, "on_bus": up, "login": state,
+        **({} if up else {"reason": f"the NATS bus is not up yet{why}"}),
+        "bot": None, "no_bot": no_bot,
         "home": client.work_channel_name, "guests": list(getattr(client, "guest_channel_names", ())),
         "lobby": client.channel_name,
         **({"over_nats": over} if (over := lease.nats_visibility()) else {}),
@@ -1343,6 +1372,40 @@ def _off_how() -> str:
             "settings into the session")
 
 
+GATED_LOGIN = ("no NATS login starts: the console's served settings are not confirmed; "
+               "bus_info's settings say why (RT-6.48)")
+
+
+def login_info(reason: str = "") -> dict[str, Any]:
+    """The NATS login's state (RT-6.34 step 9) for `bus_info.login` and the hook API's login
+    routes alike: `login.describe` with this server's cause rule, so an error shows as a tool's
+    error line would (`_cause_text`: a BusError as written, else the word gate)."""
+    running = login.current()
+    if running is None and not reason and hostsettings.gate():
+        reason = GATED_LOGIN  # RT-6.48 step 11: no login starts; the detail stays in `settings`
+    return login.describe(running.state() if running is not None else None, _cause_text, reason)
+
+
+def _off_bus_reason(client: BusClient | None, exc: BaseException) -> str:
+    """Why a session without a Mattermost bot is not on the bus (#427, #527 row 9): the MCP
+    handshake the NATS bus's start waits for, the no-bot decision's reason, the NATS login it
+    waits for, or a home left out of CB_NATS_HOMES - never the generic "bot token required"
+    when one of those holds. With a bot, or without a client, the error's own text."""
+    reason = str(exc)
+    if client is None or nobot.has_bot(client):
+        return reason
+    if _nats_phase == "handshake":
+        return HANDSHAKE_REASON
+    if needed := nobot.needed():
+        return f"a bot is needed ({needed})"
+    if nobot.deferrable(client):
+        return ("waiting for the NATS login (the no-bot decision is open: the bus and the "
+                "plan B records are still being read)")
+    if left_out := lease.left_out_note():
+        return left_out  # the home is not in CB_NATS_HOMES: no NATS login starts (#261)
+    return reason
+
+
 @tool()
 async def bus_info() -> str:
     """This bus session at a glance: plugin/MCP version, bot, responsible and
@@ -1356,6 +1419,7 @@ async def bus_info() -> str:
     whose posts are marked from_trusted_human and where that came from; if the
     list is empty, approvals over the bus are off. Off the bus (no chat URL, no
     bot yet, stale copy) it says so in on_bus/reason instead of failing.
+    login: RT-6.34; never post its link or code.
     """
     client: BusClient | None = None
     try:
@@ -1367,19 +1431,11 @@ async def bus_info() -> str:
         # Plan B piece 14a: on the bus over NATS alone (RT-6.18 step 13), decided so (nobot.status).
         if client is not None and (no_bot := nobot.status()):
             return _out("bus_info", await _no_bot_info(client, no_bot))
-        # #427: while the no-bot decision is open, say that the login is what is awaited; once it
-        # said a bot is needed, give its reason - never the generic "bot token required".
-        reason = str(exc)
-        if client is not None and not nobot.has_bot(client):
-            if needed := nobot.needed():
-                reason = f"a bot is needed ({needed})"
-            elif nobot.deferrable(client):
-                reason = ("waiting for the NATS login (the no-bot decision is open: the bus and the "
-                          "plan B records are still being read)")
         return _out("bus_info", {
             "version": VERSION,
             "on_bus": False,
-            "reason": reason,
+            "reason": _off_bus_reason(client, exc),
+            "login": login_info(),
             "how": _off_how(),
             "release": release.info(VERSION),
             "settings": hostsettings.info(),  # RT-6.48 step 12: why off, when the settings say so
@@ -1409,6 +1465,7 @@ async def bus_info() -> str:
     return _out("bus_info", {
         "version": VERSION,
         "on_bus": True,
+        "login": login_info(),
         "bot": {"username": me.username, "id": me.id},
         "pid": os.getpid(),
         **({"client_session": sid} if (sid := os.environ.get("OPENCODE_SESSION_ID", "")) else {}),

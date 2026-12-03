@@ -190,6 +190,13 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     from mattermost_ai_agent_bus import login_notice as _login_notice
 
     _login_notice.theft_reset()
+    # The running login and the phase of the NATS bus's start (RT-6.34 steps 9-11, #527 row 9):
+    # a test's waiting grant must not refuse the next test's posts.
+    from mattermost_ai_agent_bus import login as _login, server as _server
+
+    monkeypatch.setattr(_login, "_current", None)
+    monkeypatch.setattr(_login, "_task", None)
+    monkeypatch.setattr(_server, "_nats_phase", "")
     yield
     # monkeypatch restores the real environment itself; session_start also writes
     # into os.environ, so make sure nothing leaks into the next test.

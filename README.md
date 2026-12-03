@@ -140,7 +140,11 @@ For a session without a Mattermost bot, on release 0.106.0 or newer. The website
    ```
 
 4. **Start a session in your project.** The first time, approve the login in the
-   browser at that machine. With every channel on NATS and every piece on, the session
+   browser at that machine. Missed it, or it expired? In Claude Code
+   `/ai-agent-bus:login` shows the login's state and the waiting link, and
+   `/ai-agent-bus:login again` asks for a new approval
+   ([the login (RT-6.34)](docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
+   With every channel on NATS and every piece on, the session
    registers no Mattermost bot and holds no Mattermost token
    ([the decision (RT-6.18 step 13)](docs/arc42/06-runtime-view.md#618-keyless-host-managed-session)).
    It joins its home and announces itself; in Mattermost, mention it by the bridge's bot

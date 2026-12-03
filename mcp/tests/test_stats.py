@@ -84,7 +84,9 @@ def test_stats_report_reads_the_channel_with_the_bots_session(monkeypatch):
 # (13,627 measured with push, trusted humans and a NATS home).
 # + 50 (RT-6.48, the host's side of the served settings): bus_info's docstring names its
 # `settings` field (13,677 measured with #539's line beside it).
-STATIC_BOUND = 13_700
+# + 50 (#511, RT-6.34 step 9): bus_info's doc names its `login` field and that its link and code
+# are never posted (13,722 measured with push, trusted humans and a NATS home, with RT-6.48's line).
+STATIC_BOUND = 13_750
 
 
 def static_text_in(env_overrides: dict[str, str]) -> int:
