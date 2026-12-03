@@ -7,8 +7,10 @@
 // `create_at` of a person's post or reaction the bridge carried onto NATS (the
 // catch-up's watermark, RT-6.42 step 1), and `r.<post>.<emoji>` how many
 // agents reacted with that emoji (the bridge's bot holds one reaction per post
-// and emoji). The keys of people's events it carried live in a bucket of their
-// own with an age limit (Seen).
+// and emoji), `j.<name>.<channel>` that an agent's bot was joined to a
+// channel (#434) and `u.<name>` the readable usernames the bridge made for an
+// agent's bot (#525, RT-6.44 steps 3 and 8). The keys of people's events it
+// carried live in a bucket of their own with an age limit (Seen).
 package store
 
 import (
@@ -17,6 +19,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strconv"
 
 	"github.com/nats-io/nats.go"
@@ -188,6 +192,94 @@ func (s *KV) UnmarkJoined(ctx context.Context, name, channel string) error {
 		return nil
 	}
 	return s.kv.Delete(ctx, "j."+name+"."+channel)
+}
+
+// UsernameForm is the Mattermost username form of an agent's bot, the bridge's
+// own (agentbots' username, pinned equal by its test): what `u.<name>` holds.
+const UsernameForm = `^[a-z][a-z0-9._-]{2,63}$`
+
+// MaxMadeUsernames bounds `u.<name>`: a ninth username drops the oldest.
+const MaxMadeUsernames = 8
+
+// ErrBadUsernames is a `u.<name>` value that is not a JSON list of at most
+// MaxMadeUsernames usernames of UsernameForm. Its error names the key, never
+// the value.
+var ErrBadUsernames = errors.New("holds no list of the bridge's usernames")
+
+var usernameRE = regexp.MustCompile(UsernameForm)
+
+// MadeUsernames are the readable usernames the bridge made (or found under the
+// fresh alias) for the bot of the agent name, newest last (#525, RT-6.44 step
+// 8): after a restart past the presence stream's age the sweep still knows its
+// own readable bot by them. A name that is no key token holds none; a bad value
+// is ErrBadUsernames, a read failure the store's error.
+func (s *KV) MadeUsernames(ctx context.Context, name string) ([]string, error) {
+	if !validKey(name) {
+		return nil, nil
+	}
+	list, _, err := s.madeUsernames(ctx, "u."+name)
+	return list, err
+}
+
+// RememberUsername adds a readable username of the agent name's bot to
+// `u.<name>` (#525, RT-6.44 step 3): de-duplicated, newest last, the oldest
+// dropped past MaxMadeUsernames. A bad stored value is replaced by a list of
+// this one. The entry stays after a sweep: the agent's return needs it.
+func (s *KV) RememberUsername(ctx context.Context, name, username string) error {
+	if !validKey(name) || !usernameRE.MatchString(username) {
+		return fmt.Errorf("store: %q is no key token, or its bot's username is off the form", name)
+	}
+	key := "u." + name
+	for range 5 {
+		list, rev, err := s.madeUsernames(ctx, key)
+		if err != nil && !errors.Is(err, ErrBadUsernames) {
+			return err
+		}
+		if n := len(list); n > 0 && list[n-1] == username {
+			return nil // the newest already: no write
+		}
+		value, err := json.Marshal(withUsername(list, username))
+		if err != nil {
+			return err
+		}
+		if rev == 0 {
+			_, err = s.kv.Create(ctx, key, value)
+		} else {
+			_, err = s.kv.Update(ctx, key, value, rev)
+		}
+		if err == nil || !isWrongSequence(err) && !errors.Is(err, jetstream.ErrKeyExists) {
+			return err
+		}
+	}
+	return jetstream.ErrKeyExists
+}
+
+// madeUsernames reads key's list and its revision (0 when there is none); a bad
+// value gives ErrBadUsernames with the revision, so a write may replace it.
+func (s *KV) madeUsernames(ctx context.Context, key string) ([]string, uint64, error) {
+	e, err := s.kv.Get(ctx, key)
+	if errors.Is(err, jetstream.ErrKeyNotFound) {
+		return nil, 0, nil
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	var list []string
+	if json.Unmarshal(e.Value(), &list) != nil || len(list) > MaxMadeUsernames ||
+		slices.ContainsFunc(list, func(u string) bool { return !usernameRE.MatchString(u) }) {
+		return nil, e.Revision(), fmt.Errorf("store: %s %w", key, ErrBadUsernames)
+	}
+	return list, e.Revision(), nil
+}
+
+// withUsername is list with username moved or added last, the oldest dropped
+// past MaxMadeUsernames.
+func withUsername(list []string, username string) []string {
+	list = append(slices.DeleteFunc(slices.Clone(list), func(u string) bool { return u == username }), username)
+	if len(list) > MaxMadeUsernames {
+		list = list[len(list)-MaxMadeUsernames:]
+	}
+	return list
 }
 
 // Watermark is the newest `create_at` (ms) of a person's post or reaction this

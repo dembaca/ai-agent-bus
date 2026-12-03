@@ -504,7 +504,7 @@ func attestReaderOn(cfg config.Config) bool {
 
 func agentBots(ctx context.Context, cfg config.Config, snapshot *presence.Snapshot,
 	accounts *inbound.Accounts, attests *presence.Attestations, nc *nats.Conn,
-	joins agentbots.Joins, log *slog.Logger) (*agentbots.Bots, error) {
+	kv *store.KV, log *slog.Logger) (*agentbots.Bots, error) {
 	if cfg.AdminToken == "" {
 		return nil, nil
 	}
@@ -515,7 +515,7 @@ func agentBots(ctx context.Context, cfg config.Config, snapshot *presence.Snapsh
 		return nil, err
 	}
 	bots := &agentbots.Bots{Admin: adm, Presence: snapshot, Owners: accounts, Aliases: attests, Prefix: cfg.BotPrefix, URL: cfg.MMURL, Log: log,
-		NATS: inbound.Confirmed{NC: nc}, Joins: joins}
+		NATS: inbound.Confirmed{NC: nc}, Joins: kv, Usernames: kv}
 	if err := bots.Check(ctx, cfg.MMToken); err != nil {
 		return nil, err
 	}

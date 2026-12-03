@@ -104,6 +104,18 @@ type Joins interface {
 	UnmarkJoined(ctx context.Context, name, channel string) error
 }
 
+// Usernames remembers, across restarts, the readable usernames this bridge
+// made for an agent's bot (#525, RT-6.44 steps 3 and 8), as `u.<name>` in the
+// bridge's bucket: the alias in memory comes from the presence stream, which
+// keeps a day, so after a restart past that the sweep knows its own readable
+// bot only by this list. MadeUsernames is newest last; a bad stored value is
+// an error naming the key. nil remembers none (tests, a bridge without the
+// bucket): the sweep then knows a readable bot by the alias in memory alone.
+type Usernames interface {
+	MadeUsernames(ctx context.Context, name string) ([]string, error)
+	RememberUsername(ctx context.Context, name, username string) error
+}
+
 // Owners is the login service's account records read the other way round
 // (inbound.Accounts): the one Mattermost account bound to a person's anchor,
 // "" when none or more than one is, or before the records are read; Anchor
@@ -128,7 +140,10 @@ type Bots struct {
 	// it never touches the posting path's Backoff.
 	JoinBackoff time.Duration
 	Joins       Joins // the joins the bridge made, across restarts (#434); nil remembers none
-	Now         func() time.Time
+	// Usernames are the readable usernames the bridge made, across restarts
+	// (#525, RT-6.44 step 8); nil remembers none
+	Usernames Usernames
+	Now       func() time.Time
 	// NATS carries the bot record (record.go); nil publishes none
 	NATS Publisher
 
@@ -594,12 +609,12 @@ func (b *Bots) botName(name string) string {
 // hyphen held, at most 32 characters — the bridge's own username shape.
 var aliasUsernameRE = regexp.MustCompile(`^[a-z][a-z0-9._-]{1,31}$`)
 
-// itsUsername says whether user is a username the bridge could have made for
-// the agent name (#413, fcae45's fix): the hash form, or a readable form
-// (whatever alias the agent's record stated at the bot's making, a re-formed
-// one included). The mark, not the username, names the agent — this only
-// keeps a username the bridge would never have made out.
-func (b *Bots) itsUsername(user, name string) bool {
+// itsUsername says whether user is a username the bridge made for the agent
+// name (#413, fcae45's fix; #525, RT-6.44 step 8): the hash form, the alias of
+// the agent's newest kept record, or one in this bridge's own list of the
+// readable usernames it made for name. The mark, not the username, names the
+// agent — this only keeps a username the bridge did not make out.
+func (b *Bots) itsUsername(ctx context.Context, user, name string) bool {
 	rest, ok := strings.CutPrefix(user, b.Prefix)
 	if !ok {
 		return false
@@ -613,10 +628,44 @@ func (b *Bots) itsUsername(user, name string) bool {
 	// The newest KEPT record's alias counts here (#524's delta read, 1): the
 	// sweep acts after the keep, when the fresh record is long expired, and
 	// the bot it made carries the alias of a record that has been since.
-	if b.Aliases != nil {
-		return rest == b.Aliases.NewestAlias(name)
+	if b.Aliases != nil && rest != "" && rest == b.Aliases.NewestAlias(name) {
+		return true
 	}
-	return false
+	// #525: after a restart past the presence stream's age the alias in
+	// memory is gone; the bridge's own list still names the bots it made, and
+	// only those — another bridge's bot with the same mark is not in it
+	return b.madeHere(ctx, user, name)
+}
+
+// madeHere says whether user is in this bridge's list of the readable
+// usernames it made for name (#525, RT-6.44 step 8). A list that cannot be
+// read, or a bad stored value, counts as not known: that bot is skipped this
+// pass, logged (the error names the key, never the value).
+func (b *Bots) madeHere(ctx context.Context, user, name string) bool {
+	if b.Usernames == nil {
+		return false
+	}
+	made, err := b.Usernames.MadeUsernames(ctx, name)
+	if err != nil {
+		b.Log.Warn("agentbots: the bridge's list of the agent's readable usernames cannot be read; "+
+			"its readable bot is not swept this pass", "agent", name, "error", err)
+		return false
+	}
+	return slices.Contains(made, user)
+}
+
+// remember keeps a readable username the bridge made or found under the fresh
+// alias for name (#525, RT-6.44 step 3), so the sweep knows the bot after a
+// restart past the presence stream's age. The hash form needs no entry; a
+// failure is logged and changes nothing else.
+func (b *Bots) remember(ctx context.Context, name, user string) {
+	if b.Usernames == nil || user == b.Prefix+name {
+		return
+	}
+	if err := b.Usernames.RememberUsername(ctx, name, user); err != nil {
+		b.Log.Warn("agentbots: the bot's readable username cannot be kept; after a restart past the "+
+			"presence stream's age the sweep may not know the bot", "agent", name, "bot", user, "error", err)
+	}
 }
 
 // recordKnown says whether the agent's attestation is known (#413): the
@@ -649,6 +698,7 @@ func (b *Bots) createBot(ctx context.Context, user, name string, owner *core.Hum
 	if err != nil {
 		return core.Agent{}, fmt.Errorf("create: %w", err)
 	}
+	b.remember(ctx, name, user) // #525: before the bind, which may fail
 	if err := b.Admin.BindOwner(ctx, a, *owner); err != nil {
 		return core.Agent{}, fmt.Errorf("bind the owner: %w", err)
 	}
@@ -681,6 +731,7 @@ func (b *Bots) ours(ctx context.Context, name string) (*core.Agent, error) {
 			missed = found // another account under this form: the other form decides
 			continue
 		}
+		b.remember(ctx, name, user) // #525: a readable bot made before the list
 		return found, nil
 	}
 	if missed != nil {
@@ -767,6 +818,7 @@ func (b *Bots) setUp(ctx context.Context, name, ownerID string) (core.Agent, err
 			return core.Agent{}, fmt.Errorf("restore the mark: %w", err)
 		}
 	}
+	b.remember(ctx, name, user) // #525: a readable bot made before the list
 	return *found, nil
 }
 
