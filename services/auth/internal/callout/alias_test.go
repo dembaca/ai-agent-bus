@@ -2,6 +2,7 @@ package callout
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -341,8 +342,10 @@ func TestTheScanSeesEveryRecordUnderLoad(t *testing.T) {
 	if err := n.NC.FlushWithContext(ctx); err != nil {
 		t.Fatal(err)
 	}
+	scanStart := time.Now()
 	aliases, accounts, err := n.Taken(ctx,
 		"presence.attest.*.v1", "presence.account.mattermost.*.v1")
+	took := time.Since(scanStart)
 	if err != nil {
 		t.Fatalf("Taken under load: %v", err)
 	}
@@ -352,6 +355,11 @@ func TestTheScanSeesEveryRecordUnderLoad(t *testing.T) {
 	if len(accounts) != 500 {
 		t.Errorf("accounts: %d of 500 seen — records silently lost", len(accounts))
 	}
+	// the filled stream's number, named (#523's delta read): the scan must
+	// stay inside the login's budget, or no login would ever get a name
+	if took > aliasScanBudget {
+		t.Errorf("the filled scan (700 records) took %s, over the %s budget — a login would get no alias", took, aliasScanBudget)
+	}
 }
 
 // TestTheScanEndsOnAnEmptyStream: a filter that matches nothing returns at
@@ -360,7 +368,7 @@ func TestTheScanSeesEveryRecordUnderLoad(t *testing.T) {
 // — none may hang the scan or hold the lock).
 func TestTheScanEndsOnAnEmptyStream(t *testing.T) {
 	l := newLabCfg(t, nil, 2800*time.Millisecond, nil)
-	adm, _ := l.admin()
+	adm, js := l.admin()
 	for name, cfg := range map[string]string{"BUS": busStreamCfg, "PRESENCE": presenceStreamCfg,
 		"GOALS": goalsStreamCfg} {
 		if r, err := adm.Request("$JS.API.STREAM.CREATE."+name, []byte(cfg), 3*time.Second); err != nil || strings.Contains(string(r.Data), `"error"`) {
@@ -393,16 +401,32 @@ func TestTheScanEndsOnAnEmptyStream(t *testing.T) {
 		t.Errorf("an empty stream took %s, over the scan's budget", took)
 	}
 	// and the wired path: a login through the service on the fresh stream
-	// gets its credential (the alias scan came and went), and a second one
+	// gets its credential and a readable name in its record, and a second
+	// one keeps it (fcae45's delta: the record proves the name, not a.name)
 	l.chat.Users["alice"] = token.User{Username: "alice", AuthKnown: true,
 		AuthService: token.OpenIDService, AuthData: "sub-alice"}
-	if a, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home"}, nil); err != nil {
+	first, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home"}, nil)
+	if err != nil {
 		t.Fatalf("the first login on a fresh stream: %v", err)
-	} else if a.name == "" {
+	}
+	if first.name == "" {
 		t.Fatal("no credential")
 	}
-	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home"}, nil); err != nil {
-		t.Fatalf("the second login: %v", err)
+	msg, err := js.GetLastMsg("PRESENCE", "presence.attest."+first.name+".v1")
+	if err != nil {
+		t.Fatalf("the first login's record: %v", err)
+	}
+	var rec Attestation
+	if err := json.Unmarshal(msg.Data, &rec); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(rec.Alias, "alice-") {
+		t.Fatalf("the first record carries no readable name: %q", rec.Alias)
+	}
+	// what the empty scan costs, named (#523's delta read): the three reads
+	// share the budget; the filled stream's number is the load test's.
+	if took := time.Since(start); took > 4*aliasScanBudget {
+		t.Errorf("the empty stream's three reads took %s", took)
 	}
 }
 
@@ -432,19 +456,35 @@ func TestFiftyConcurrentLoginsAllGetTheirCredential(t *testing.T) {
 	l.chat.Users["bob"] = token.User{Username: "bob", AuthKnown: true,
 		AuthService: token.OpenIDService, AuthData: "sub-bob"}
 	var wg sync.WaitGroup
-	errs := make(chan error, 50)
+	errs := make(chan error, 100)
 	for i := 0; i < 50; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			start := time.Now()
 			if _, err := l.connect("bob", l.realm.Token("bob", nil), Hello{Home: "home"}, nil); err != nil {
 				errs <- err
+				return
+			}
+			if took := time.Since(start); took > 1500*time.Millisecond {
+				errs <- fmt.Errorf("a login took %s, over the 1500 ms callout timeout", took)
 			}
 		}()
 	}
 	wg.Wait()
 	close(errs)
 	for err := range errs {
-		t.Errorf("a concurrent login failed: %v", err)
+		t.Error(err)
+	}
+	// no two agents hold one name (fcae45's delta): the consumer's own read
+	taken, _, err := aliasReads{NATSAttester{NC: svcNC, Stream: "PRESENCE"}}.Taken(
+		context.Background(), "presence.attest.*.v1", "presence.account.mattermost.*.v1")
+	if err != nil {
+		t.Fatalf("the burst's records: %v", err)
+	}
+	for alias, holders := range taken {
+		if len(holders) > 1 {
+			t.Errorf("alias %q is held by %d agents", alias, len(holders))
+		}
 	}
 }

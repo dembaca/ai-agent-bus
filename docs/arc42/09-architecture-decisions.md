@@ -7689,7 +7689,10 @@ as before. Nothing of the trust rules changes with it.
   day can meet a different alias picture than it left.
 - **The lock is per process** (#523's whole read): two replicas of `authd`
   can still issue one name, as the theft guard holds the same limit — the
-  service is one instance, and a second replica is not supported.
+  service is one instance, and a second replica is not supported. Its wait
+  is bounded by the alias's own budget: a login that would wait longer than
+  that goes on **without a name for that one credential's time** (a
+  reconnect burst's tail), never without its record.
 - **The scan is bounded and never a gate:** the alias's reads run on a
   budget of their own (a slow stream costs the alias, never the login),
   under one lock with the record's publish (two concurrent logins cannot

@@ -379,8 +379,13 @@ func (s *Service) issueAliasAndAttest(ctx context.Context, at Attester, tr Trust
 	case s.aliasMu <- struct{}{}: // one scan-and-publish at a time
 		defer func() { <-s.aliasMu }()
 		readable = s.readableName(ctx, at, owner, hello.Project, agent)
+	case <-time.After(aliasScanBudget):
+		// the lock is held longer than the alias's whole budget: no alias for
+		// this credential (ADR-018 says so), the record still written — on the
+		// request's own context, which still has its time.
 	case <-ctx.Done():
-		// the lock would have waited past the deadline: no alias, the record still written
+		// the request itself is done: the record write below fails with it,
+		// as any other login at its deadline does (never the alias's doing).
 	}
 	return s.attest(ctx, at, tr, agent, home, readable,
 		directory.Trusted{Anchor: anchor, Name: owner},

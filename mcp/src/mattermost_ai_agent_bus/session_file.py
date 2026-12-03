@@ -329,7 +329,6 @@ def use_alias(alias: str) -> None:
         _alias[0] = alias  # a re-formed name follows (#523's whole read, 3)
     else:
         _alias.append(alias)
-    _alias.append(alias)
     if _alias_listener is not None:
         try:
             _alias_listener()
