@@ -1106,22 +1106,80 @@ func (s *Store) DropAccount(ctx context.Context, product, name string, rev uint6
 // ByAccount finds the identity that has the chat account `name` of `product`;
 // false when none has.
 func (s *Store) ByAccount(ctx context.Context, product, name string) (Identity, bool, error) {
-	key, err := accountKey(product, name)
-	if err != nil {
-		return Identity{}, false, err
-	}
-	e, err := s.kv.Get(ctx, key)
-	if errors.Is(err, jetstream.ErrKeyNotFound) {
-		return Identity{}, false, nil
-	}
-	if err != nil {
-		return Identity{}, false, err
-	}
-	id, _, ok, err := s.Identity(ctx, string(e.Value()))
-	if err != nil || !ok || id.Accounts[product] != name {
+	id, _, agrees, err := s.accountHolder(ctx, product, name)
+	if err != nil || !agrees {
 		return Identity{}, false, err
 	}
 	return id, true, nil
+}
+
+// accountHolder reads the index entry of `name` and the record of the
+// identity it points at: indexed when there is an entry, agrees when that
+// record lists the name too (ByAccount's rule).
+func (s *Store) accountHolder(ctx context.Context, product, name string) (id Identity, indexed, agrees bool, err error) {
+	key, err := accountKey(product, name)
+	if err != nil {
+		return Identity{}, false, false, err
+	}
+	e, err := s.kv.Get(ctx, key)
+	if errors.Is(err, jetstream.ErrKeyNotFound) {
+		return Identity{}, false, false, nil
+	}
+	if err != nil {
+		return Identity{}, false, false, err
+	}
+	id, _, ok, err := s.Identity(ctx, string(e.Value()))
+	if err != nil {
+		return Identity{}, true, false, err
+	}
+	return id, true, ok && id.Accounts[product] == name, nil
+}
+
+// NameState says whether a chat name resolves to an identity, and why not
+// (ResolveName).
+type NameState int
+
+const (
+	// NameHeld: the index entry and the identity's record agree.
+	NameHeld NameState = iota
+	// NameUnknown: no index entry holds the name. A password account's name
+	// stays so until an admin sets its entry; a claim an admin dropped leaves
+	// no trace, so its name reads so too.
+	NameUnknown
+	// NameMoving: the entry points at an identity whose record does not list
+	// the name, a move between identities that has not finished.
+	NameMoving
+	// NamePending: a password account's claim on the name that no admin has
+	// confirmed (RT-6.40 step 7).
+	NamePending
+)
+
+// ResolveName finds the `sub` that holds the chat name `name` of `product`
+// by ByAccount's strict rule, and says why when none does (RT-6.40 step 5:
+// a channel's owner adds a person by username). An unconfirmed claim of the
+// name resolves to nothing, whatever the index holds: only an admin's
+// confirmation makes a password account's name a person's.
+func (s *Store) ResolveName(ctx context.Context, product, name string) (string, NameState, error) {
+	if product == "mattermost" { // the import's claims are Mattermost's
+		var claim Pending
+		_, claimed, err := s.get(ctx, pendingKey(name), &claim)
+		if err != nil {
+			return "", NameUnknown, err
+		}
+		if claimed && !claim.Confirmed {
+			return "", NamePending, nil
+		}
+	}
+	id, indexed, agrees, err := s.accountHolder(ctx, product, name)
+	switch {
+	case err != nil:
+		return "", NameUnknown, err
+	case agrees:
+		return id.Sub, NameHeld, nil
+	case indexed:
+		return "", NameMoving, nil
+	}
+	return "", NameUnknown, nil
 }
 
 // Trusted is one human a host trusts: the anchor of their identity and the

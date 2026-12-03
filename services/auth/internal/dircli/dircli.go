@@ -46,8 +46,11 @@ commands:
   owner <channel> <sub|->             set the owner ("-" clears it)
   public <channel> on|off             make a channel public or private
   planb <channel> <n,...|->           switch plan B pieces 1 to 15 on, the others off ("-": all off)
-  members add <channel> <sub>...      add members
-  members rm <channel> <sub>...       remove members
+  members add <channel> <name>... [--sub <sub>...]
+                                      add members by their chat username (the
+                                      service resolves it); after --sub, by Keycloak id
+  members rm <channel> <name>... [--sub <sub>...]
+                                      remove members, the same way
   import                              copy the Mattermost channels once
   stats-import [--all]                copy the stats channel's STATS lines into the STATS
                                       stream (repeatable); --all reads the whole channel
@@ -181,6 +184,8 @@ func parseArgs(args []string, env func(string) string) (s settings, pos []string
 		case a == "--":
 			pos = append(pos, args[i+1:]...)
 			return s, pos, false, nil
+		case a == "--sub": // a marker among the words of members, not a setting
+			pos = append(pos, a)
 		case strings.HasPrefix(a, "--"):
 			name, val, hasVal := strings.Cut(a[2:], "=")
 			if p, ok := bools[name]; ok {
@@ -230,6 +235,9 @@ func (c *cli) check(pos []string) error {
 	if c.s.all && pos[0] != "stats-import" {
 		return usageError("--all belongs to stats-import")
 	}
+	if pos[0] != "members" && slices.Contains(pos, "--sub") {
+		return usageError("--sub belongs to members add and members rm")
+	}
 	need := func(n int, exact bool) error {
 		if len(pos)-1 < n || (exact && len(pos)-1 != n) {
 			return usageError("wrong number of arguments for " + pos[0])
@@ -260,12 +268,7 @@ func (c *cli) check(pos []string) error {
 			return err
 		}
 	case "members":
-		if len(pos) < 2 || (pos[1] != "add" && pos[1] != "rm") {
-			return usageError("members wants add or rm")
-		}
-		if len(pos) < 4 {
-			return usageError("members " + pos[1] + " wants a channel and at least one sub")
-		}
+		return checkMembers(pos)
 	case "account":
 		return c.checkAccount(pos)
 	default:
@@ -276,6 +279,46 @@ func (c *cli) check(pos []string) error {
 
 // accountNameRE is a bus username, as the API wants it.
 var accountNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+
+// checkMembers validates `members add|rm <channel> <name>... [--sub <sub>...]`.
+func checkMembers(pos []string) error {
+	if len(pos) < 2 || (pos[1] != "add" && pos[1] != "rm") {
+		return usageError("members wants add or rm")
+	}
+	if len(pos) < 4 {
+		return usageError("members " + pos[1] + " wants a channel and at least one name (or --sub and a Keycloak id)")
+	}
+	if pos[2] == "--sub" {
+		return usageError("members " + pos[1] + " wants the channel before --sub")
+	}
+	_, _, err := memberWords(pos[3:])
+	return err
+}
+
+// memberWords splits the words after the channel (RT-6.40 step 5): before
+// --sub chat usernames, after it Keycloak ids. A word without --sub is
+// always a name, never guessed as a sub.
+func memberWords(words []string) (names, subs []string, err error) {
+	names = words
+	if i := slices.Index(words, "--sub"); i >= 0 {
+		names, subs = words[:i], words[i+1:]
+		if len(subs) == 0 {
+			return nil, nil, usageError("--sub wants at least one Keycloak id after it")
+		}
+		if slices.Contains(subs, "--sub") {
+			return nil, nil, usageError("--sub once: every word after it is a Keycloak id")
+		}
+	}
+	for _, n := range names {
+		if !accountNameRE.MatchString(n) {
+			return nil, nil, usageError(fmt.Sprintf("%+.70q is no bus username: lower case a-z, 0-9, . _ - (at most 64, a letter or digit first); a Keycloak id goes after --sub", n))
+		}
+	}
+	if slices.Contains(subs, "") {
+		return nil, nil, usageError("a Keycloak id after --sub is empty")
+	}
+	return names, subs, nil
+}
 
 // checkAccount validates `account show|set|rm` before anything is sent.
 func (c *cli) checkAccount(pos []string) error {
@@ -769,22 +812,7 @@ func (c *cli) command(pos []string) error {
 		}
 		return c.printChannel(r)
 	case "members":
-		path := "/v1/directory/channels/" + esc(pos[2])
-		cur, _, err := c.read(path)
-		if err != nil {
-			return err
-		}
-		b := map[string][]string{"add": {}, "remove": {}}
-		if pos[1] == "add" {
-			b["add"] = pos[3:]
-		} else {
-			b["remove"] = pos[3:]
-		}
-		r, err := c.call("PATCH", path+"/members", map[string]string{"If-Match": cur.etag}, b)
-		if err != nil {
-			return err
-		}
-		return c.printChannel(r)
+		return c.members(pos)
 	case "import":
 		r, err := c.call("POST", "/v1/directory/import", nil, nil)
 		if err != nil {

@@ -153,6 +153,16 @@ func (r *rig) serveAPI(w http.ResponseWriter, req *http.Request) {
 		}
 		w.WriteHeader(http.StatusConflict)
 		_, _ = io.WriteString(w, `{"error":"changed meanwhile; read again"}`)
+	case strings.HasPrefix(p, "/v1/directory/channels/refuse"): // RT-6.40 step 5: names refused
+		w.Header().Set("ETag", `"5"`)
+		if req.Method == "GET" {
+			_, _ = io.WriteString(w, chJSON)
+			return
+		}
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = io.WriteString(w, `{"error":"names refused, nothing changed: no account holds zed; bob is moving","refused":[`+
+			`{"name":"zed","code":"no_account","reason":"no account holds zed"},`+
+			`{"name":"bob","code":"moving","reason":"bob is moving between identities; try again after its next login, or use --sub"}]}`)
 	case strings.HasPrefix(p, "/v1/directory/channels/missing"):
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = io.WriteString(w, `{"error":"no such channel"}`)
@@ -301,8 +311,13 @@ func TestCommands(t *testing.T) {
 		// plan B's switches (RT-6.39 step 5): the list sorted, "-" all off
 		{"planb", []string{"planb", "dev team", "6, 1,15"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"u1","public":false,"bindings":{"mattermost":"dev"},"planb":[1,6,15],"chat_ids":{"mattermost":"cccccccccccccccccccccccccc"}}`},
 		{"planb off", []string{"planb", "dev team", "-"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"u1","public":false,"bindings":{"mattermost":"dev"},"planb":[],"chat_ids":{"mattermost":"cccccccccccccccccccccccccc"}}`},
-		{"members add", []string{"members", "add", "dev team", "s1", "s2"}, "PATCH", "/v1/directory/channels/dev%20team/members", `"5"`, "", `{"add":["s1","s2"],"remove":[]}`},
-		{"members rm", []string{"members", "rm", "dev team", "m1"}, "PATCH", "/v1/directory/channels/dev%20team/members", `"5"`, "", `{"add":[],"remove":["m1"]}`},
+		// RT-6.40 step 5: words are usernames, resolved by the service; after --sub Keycloak ids
+		{"members add", []string{"members", "add", "dev team", "bob", "carol.x"}, "PATCH", "/v1/directory/channels/dev%20team/members", `"5"`, "", `{"add":[],"remove":[],"add_names":["bob","carol.x"]}`},
+		{"members add a uuid-shaped name", []string{"members", "add", "dev team", "0b5e0f3c-1d2e-4f5a-8b9c-0d1e2f3a4b5c"}, "PATCH", "/v1/directory/channels/dev%20team/members", `"5"`, "", `{"add":[],"remove":[],"add_names":["0b5e0f3c-1d2e-4f5a-8b9c-0d1e2f3a4b5c"]}`},
+		{"members add --sub", []string{"members", "add", "dev team", "--sub", "s1", "S-2"}, "PATCH", "/v1/directory/channels/dev%20team/members", `"5"`, "", `{"add":["s1","S-2"],"remove":[]}`},
+		{"members add mixed", []string{"members", "add", "dev team", "bob", "--sub", "s1"}, "PATCH", "/v1/directory/channels/dev%20team/members", `"5"`, "", `{"add":["s1"],"remove":[],"add_names":["bob"]}`},
+		{"members rm", []string{"members", "rm", "dev team", "bob"}, "PATCH", "/v1/directory/channels/dev%20team/members", `"5"`, "", `{"add":[],"remove":[],"remove_names":["bob"]}`},
+		{"members rm --sub", []string{"members", "rm", "dev team", "--sub", "m1"}, "PATCH", "/v1/directory/channels/dev%20team/members", `"5"`, "", `{"add":[],"remove":["m1"]}`},
 		{"chat-id", []string{"chat-id", "dev team", "mattermost", "abcdefghijklmnopqrstuvwxyz"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"u1","public":false,"bindings":{"mattermost":"dev"},"chat_ids":{"mattermost":"abcdefghijklmnopqrstuvwxyz"}}`},
 		// removing the last chat id sends an empty map, which clears them; leaving the key out would keep them
 		{"chat-id remove", []string{"chat-id", "dev team", "mattermost", "-"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"u1","public":false,"bindings":{"mattermost":"dev"},"chat_ids":{}}`},
@@ -347,6 +362,42 @@ func TestCommands(t *testing.T) {
 	}
 }
 
+// RT-6.40 step 5: the answer names each name with the sub it resolved to,
+// and the subs given with --sub as given.
+func TestMembersPrintsEachNameWithItsSub(t *testing.T) {
+	r := newRig(t)
+	r.body = map[string]string{"/v1/directory/channels/dev%20team/members": `{"name":"dev team","owner":"u1","public":false,` +
+		`"members":["m1","sub-bob","s9"],"added_names":[{"name":"bob","sub":"sub-bob"}]}`}
+	code, out, errs := r.do("members", "add", "dev team", "bob", "--sub", "s9")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errs)
+	}
+	for _, s := range []string{"3 members: m1,sub-bob,s9", "added bob → sub-bob\n", "added s9\n"} {
+		if !strings.Contains(out, s) {
+			t.Fatalf("output lacks %q: %q", s, out)
+		}
+	}
+}
+
+// RT-6.40 step 5: a 422 lists every refused name; one no account holds gets
+// the hint to add by Keycloak id, the others not.
+func TestMembersRefusalsNameEachName(t *testing.T) {
+	r := newRig(t)
+	code, _, errs := r.do("members", "add", "refuse", "zed", "bob")
+	if code != 1 {
+		t.Fatalf("exit %d: %q", code, errs)
+	}
+	for _, s := range []string{"names refused, nothing changed (HTTP 422)", "no account holds zed; to add by Keycloak id, use --sub",
+		"bob is moving between identities; try again after its next login, or use --sub\n"} {
+		if !strings.Contains(errs, s) {
+			t.Fatalf("stderr lacks %q: %q", s, errs)
+		}
+	}
+	if code, _, errs = r.do("members", "rm", "refuse", "zed"); code != 1 || strings.Contains(errs, "to add by Keycloak id") {
+		t.Fatalf("rm: exit %d: %q", code, errs)
+	}
+}
+
 func TestJSONOutput(t *testing.T) {
 	r := newRig(t)
 	code, out, _ := r.do("--json", "pending")
@@ -380,10 +431,20 @@ func TestConflictAndErrors(t *testing.T) {
 
 func TestUsageErrors(t *testing.T) {
 	r := newRig(t)
-	for _, args := range [][]string{{}, {"nope"}, {"show"}, {"public", "x", "maybe"}, {"planb", "x"}, {"planb", "x", "0"}, {"planb", "x", "16"}, {"planb", "x", "1,1"}, {"planb", "x", "a"}, {"planb", "x", ""}, {"members", "add", "x"}, {"ls", "--public"}, {"--bogus", "ls"}, {"stats-import", "x"}} {
+	for _, args := range [][]string{{}, {"nope"}, {"show"}, {"public", "x", "maybe"}, {"planb", "x"}, {"planb", "x", "0"}, {"planb", "x", "16"}, {"planb", "x", "1,1"}, {"planb", "x", "a"}, {"planb", "x", ""}, {"members", "add", "x"},
+		// RT-6.40 step 5: a name breaks the lowercase ASCII rule (upper case, blank, empty, a control
+		// character, a Cyrillic look-alike); --sub without ids, twice, before the channel or elsewhere
+		{"members", "add", "x", "Bob"}, {"members", "add", "x", "bo b"}, {"members", "add", "x", ""}, {"members", "rm", "x", "bo\x01b"},
+		{"members", "add", "x", "\u0430lice"}, {"members", "add", "x", "--sub"}, {"members", "add", "x", "bob", "--sub"},
+		{"members", "add", "x", "--sub", "a", "--sub", "b"}, {"members", "add", "--sub", "a"}, {"members", "add", "x", "--sub", ""},
+		{"show", "x", "--sub"}, {"ls", "--public"}, {"--bogus", "ls"}, {"stats-import", "x"}} {
 		if code, _, _ := r.do(args...); code != 2 {
 			t.Fatalf("%v: exit %d", args, code)
 		}
+	}
+	// RT-6.40 step 5: the usage error names the rule and where a Keycloak id goes
+	if _, _, errs := r.do("members", "add", "x", "Bob"); !strings.Contains(errs, `"Bob" is no bus username: lower case a-z`) || !strings.Contains(errs, "after --sub") {
+		t.Fatalf("upper case: %q", errs)
 	}
 	if code, out, _ := r.do("-h"); code != 0 || !strings.Contains(out, "usage: authd dir") || !strings.Contains(out, "stats-import ") {
 		t.Fatalf("-h: exit %d %q", code, out)

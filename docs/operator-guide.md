@@ -374,16 +374,17 @@ The settings it serves to a person's host and the version pin are in chapter 10
    private channel: a public one admits every identity of the realm (`authd dir
    public <channel> on|off`; the import makes an open Mattermost channel public).
    Before the import membership came from Mattermost; after it, only the channel's
-   owner adds members, by their Keycloak id (`sub`, the user's *ID* in Keycloak's
-   admin console; an administrator also finds it with `authd dir account show <name>`
-   once they have logged in). Where
+   owner adds members, by their chat username (next section) or by their Keycloak id
+   with `--sub` (`sub`, the user's *ID* in Keycloak's admin console; an administrator
+   also finds it with `authd dir account show <name>` once they have logged in). Where
    `authd dir show <channel>` names no owner (the import sets one only when the
    channel's creator is still a member with an OpenID login), a directory
    administrator sets one first:
 
    ```bash
-   authd dir owner payments-dev <owner's sub>   # an administrator, once
-   authd dir members add payments-dev <sub>     # the owner
+   authd dir owner payments-dev <owner's sub>      # an administrator, once
+   authd dir members add payments-dev alice        # the owner, by username
+   authd dir members add payments-dev --sub <sub>  # or by Keycloak id
    ```
 
    A person who is no member gets refused at the login service only; on their side it
@@ -391,7 +392,36 @@ The settings it serves to a person's host and the version pin are in chapter 10
 
 ### Adding a person by username
 
-Comes with 0.110.0 (see the install decision, PR #540).
+`authd dir members add <channel> <name>…` adds people by their Mattermost username;
+`members rm` removes them the same way. The login service looks each name up in the
+account index it keeps and stores the person's Keycloak id, never the name
+([RT-6.40 step 5](arc42/06-runtime-view.md#640-maintaining-the-channel-directory-and-the-import-from-mattermost)):
+
+```bash
+authd dir members add payments-dev alice bob          # names
+authd dir members add payments-dev alice --sub <sub>  # names, then Keycloak ids
+authd dir members rm payments-dev --sub <sub>         # someone who left, by id
+```
+
+- **A name resolves** once the person has logged in over the bus with a Mattermost
+  account that logs in through Keycloak (OpenID), or once an administrator has set its
+  entry (`authd dir account set <name> <sub>`). A password account's name resolves to
+  nobody while its claim waits for an administrator's confirmation (`authd dir
+  pending`, `confirm`), and also after the confirmation until its entry is set.
+- **All or nothing.** If any name is refused, nothing changes and the answer lists
+  each refused name with its reason: no account holds it, it is moving between
+  identities, its claim is not confirmed, it is no member (on `rm`), or it is no
+  username (lower case ASCII letters, digits, `.`, `_`, `-`; at most 64). At most 100
+  names a call.
+- **The answer names the Keycloak id** each name resolved to, the one `authd dir show`
+  lists: check that it is whom you meant (`added alice → <sub>`).
+- **A word is always a name.** A Keycloak id goes after `--sub`; without it, an id is
+  looked up as a name and refused.
+- **A membership belongs to the person, not the name.** If a name later moves to
+  someone else, or the person leaves, `members rm <name>` is refused: remove them with
+  `--sub` and the id `authd dir show` lists.
+- Only the channel's owner learns whether a name resolves; every change is logged with
+  the name and the Keycloak id.
 
 ## 10. What you hand to a person
 
