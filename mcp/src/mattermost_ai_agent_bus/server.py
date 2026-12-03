@@ -595,7 +595,7 @@ def _http_cause(cause: BaseException) -> str | None:
         return None
     method = str(getattr(request, "method", "") or "")
     reason = str(getattr(response, "reason_phrase", "") or "")
-    if any(secret_scan.findings(part) != [] for part in (method, path, unquote(path), reason)):
+    if any(secret_scan.http_gate(part) for part in (method, path, unquote(path), reason)):
         line = f"{type(cause).__name__} {status} {scheme}://{host}"
     else:
         line = " ".join(f"{type(cause).__name__} {status} {reason} ({method} {scheme}://{host}{path})".split())

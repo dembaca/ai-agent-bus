@@ -872,7 +872,7 @@ def test_a_token_in_the_path_method_or_reason_hides_the_whole_line(monkeypatch):
     from mattermost_ai_agent_bus import server as srv
 
     monkeypatch.setenv("CB_MM_CHAT_URL", "https://chat.example.org")
-    for path in ("/hooks/" + "q" * 26, "/hooks/" + "q" * 13 + "%71" + "q" * 12):
+    for path in ("/hooks/SECRETSECRET", "/hooks/SECRET%53ECRET"):
         req = httpx.Request("GET", "https://chat.example.org" + path)
         got = srv._cause_text(httpx.HTTPStatusError("x", request=req,
                                                     response=httpx.Response(404, request=req)))

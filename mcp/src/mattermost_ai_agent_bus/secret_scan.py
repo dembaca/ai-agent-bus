@@ -46,6 +46,13 @@ _TOKENS = re.compile(
     # sk- keys (also sk-ant-…): never inside a word, so `task-…` or `risk-…` slugs pass (#521)
     r"|(?<![A-Za-z0-9])sk-[A-Za-z0-9][A-Za-z0-9_-]{19,255}")
 _AUTH_HEADER = re.compile(r"(?i)\b(?:bearer|basic)[ \t]{1,8}([A-Za-z0-9._~+/=-]{1,4096})")
+_FILE_BEARER_MIN = 16  # a file's "bearer of bad news" is prose; an error line's `Bearer abcdef` is not
+# The old word gate, kept for the HTTP parts alone (`http_gate`, #263): a path, a method or a
+# reason that names a credential hides the pretty line, as before #408.
+_SECRETISH = re.compile(
+    r"(?i)(?:token|secret|password|passwd|pwd|credential|session|authorization|auth|cookie"
+    r"|bearer|basic|mmauth|enrollment|sig|code|key|seed|jwt)"
+    r"|://[^\s/@]+@")
 # A .netrc line on its own is exactly two tokens, so a sentence that begins with one of the words
 # passes; inline, the machine/account/macdef/default context carries the password word (#521).
 _NETRC = re.compile(r"(?im)^[ \t]*(?:password|login)[ \t]+\S{1,512}[ \t]*$"
@@ -55,7 +62,10 @@ _NETRC_WORD = re.compile(r"(?i)\b(?:password|login)\b")
 # character: #521's 85 s for 10 MiB); `git` alone as the user is a remote's, not a credential.
 _USERINFO = re.compile(r"://([^\s/@]{1,256})@")
 _GIT_USER = "git"
-_SECRET_KEY = (r"(?:token|secret|password|passwd|pwd|passphrase|credential|key|auth|cookie"
+# `auth` and `cookie` are not keys here (GLM's ruling on #408): `auth: none` and `cookie:
+# chocolate chip` are pinned false positives of the file scan; an Authorization header's
+# credential is the Bearer/Basic pattern's.
+_SECRET_KEY = (r"(?:token|secret|password|passwd|pwd|passphrase|credential|key"
                r"|session|seed|sig|signature|code|jwt|enrollment)")
 # The key word (anywhere in a name: only the value is redacted, so the name's start is never
 # needed, and starting at the key word keeps the scan linear), the rest of the name, then `=` or
@@ -128,13 +138,14 @@ def _line_end(text: str, at: int) -> int:
     return len(text) if nl < 0 else nl
 
 
-def _spans(text: str, named_ids: bool, runs: bool) -> Iterator[tuple[int, int]]:
+def _spans(text: str, named_ids: bool, file: bool) -> Iterator[tuple[int, int]]:
     for m in _KEY_BLOCK.finditer(text):
         yield m.span()
     for m in _TOKENS.finditer(text):
         yield m.span()
     for m in _AUTH_HEADER.finditer(text):
-        yield m.span(1)
+        if not file or len(m.group(1)) >= _FILE_BEARER_MIN:
+            yield m.span(1)
     for m in _USERINFO.finditer(text):
         if m.group(1) != _GIT_USER:
             yield m.span(1)
@@ -145,21 +156,23 @@ def _spans(text: str, named_ids: bool, runs: bool) -> Iterator[tuple[int, int]]:
     for m in _ASSIGNED.finditer(text):
         if _a_value(text, m):
             yield m.span(2)
-    if runs:
+    if not file:
         yield from _runs(text, named_ids)
 
 
-def findings(text: str, *, named_ids: bool = False, runs: bool = True) -> list[tuple[int, int]] | None:
+def findings(text: str, *, named_ids: bool = False, file: bool = False) -> list[tuple[int, int]] | None:
     """The spans of `text` that look like a credential's value, merged and in order; None when
     a line is longer than MAX_LINE (not judged). `named_ids`: a 26-character run after a word
     naming an id is an id (a not-found's post id), else a bare one counts (a bot token has
-    exactly that shape). `runs=False` leaves out the long-run rule: a file's hashes, slugs and
-    embedded data are no credential by length alone (the file scan, #521)."""
+    exactly that shape). `file=True` judges a file's line (the file scan, #521): no long-run
+    rule (a file's hashes, slugs and embedded data are no credential by length alone), and a
+    Bearer or Basic credential of 16 characters and more. Two findings with only blanks between
+    them are one (`Authorization: Bearer abcdef` → `Authorization: [redacted]`, GLM's ruling)."""
     if any(_too_long(line) for line in text.splitlines()):
         return None
     merged: list[tuple[int, int]] = []
-    for start, end in sorted(_spans(text, named_ids, runs)):
-        if merged and start <= merged[-1][1]:
+    for start, end in sorted(_spans(text, named_ids, file)):
+        if merged and (start <= merged[-1][1] or not text[merged[-1][1]:start].strip(" \t")):
             merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
         else:
             merged.append((start, end))
@@ -180,12 +193,19 @@ def redact(text: str, *, named_ids: bool = False) -> str | None:
     return "".join(out)
 
 
+def http_gate(text: str) -> bool:
+    """Whether an HTTP error's path, method or reason may not be shown (`server._http_cause`,
+    #263, unchanged by #408): a word that names a credential, or any value `findings` takes (a
+    token in a path, also URL-encoded, is a 26-character run)."""
+    return bool(_SECRETISH.search(text) or findings(text))
+
+
 def secret_lines(text: str) -> list[int]:
     """The 1-based numbers of the lines that hold a credential-shaped value or are too long to
     judge (over MAX_LINE): what `attach` refuses, by number, never by content. A key block
     counts on its first line. The long-run rule is left out (see `findings`)."""
     out = []
     for n, line in enumerate(text.splitlines(), 1):
-        if _too_long(line) or findings(line, runs=False):
+        if _too_long(line) or findings(line, file=True):
             out.append(n)
     return out
