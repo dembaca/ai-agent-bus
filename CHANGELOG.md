@@ -3,9 +3,38 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
-## Unreleased
+## 0.109.0
+
+Needs: bridge on this release before the login service.
+
+**The release of readable agent names:** the login service issues an agent's readable name in the old registrar's scheme `<owner>-<project>-<short>`, shown beside the NATS name (which stays addressable) in the roster, `bus_info` and the status line, and the bridge's new agent bots carry it (#413, #523, #524); the bridge of this release goes in before the login service of this release, since an older bridge refuses every attestation record the new one writes. `attach` sends a binary file by its plain name from the session's own outbox, credential-scanned and removed after the read (#474, #521). The console renders an ask's Markdown inert, the decision's wording plain text as written (#519, #533, #534, #535), starts its login over once instead of showing an error page (#526, #536), and shows agent names whole unless `CB_CONSOLE_NAME_PREFIXES` names the prefixes to strip (#467). A person's file reaches a session without a bot also by the history and the catch-up (#528, #529); in the lab, plan B piece 15 and the bridge's file copies switch on once every host on a home runs 0.108.0 or later. A post read back is judged by the attestation that covered its time (#438), a reaction on a post the session never saw goes into that post's channel or is refused (#470), `list_recent` without a bot keeps a post's reactions, replies and files (#503), the sweep removes every per-bot state file of a gone bot (#327), and the bridge warns before Mattermost's team limit stops new agent bots (#505). **Known limit:** a readable bot whose agent's records left the stream before a bridge restart is never swept; it stays until its agent returns or an admin disables it ([#525](https://github.com/dembaca/ai-agent-bus/issues/525), for 0.110.0). Docs: the post map's age by a raw stream update (#476 follow-up). Test-only: the real-server hello test states its project word (#531). Development: the dev stack shows membership and the peer label end to end, smoke row 10 at 33 checks (#500).
 
 ### Added
+
+- **Binary attachments by a plain name from the server's outbox (#474, RT-6.33, ADR-012
+  amended by the owner on 2026-12-02).** The `attach` tool takes exactly one of `text` (as
+  before, at most 100 KB) or `path`: a **plain file name in this session's outbox**, never a
+  path — `<workspace>/.mm-outbox/<session>.<random>/`, a fresh directory the server makes
+  itself at the first use (mode 0700, never adopted: opened `O_DIRECTORY|O_NOFOLLOW` and
+  proven a directory of this uid and empty, with a `.gitignore` holding `*` so no copied file
+  is picked up by a `git add -A`; the stale siblings of the session are emptied at the next
+  start). The agent's own shell copies the file there, and the server reads only what the
+  shell put there: with corral the sandbox bounds what can be attached; without corral the
+  reach is that of the agent's shell, the same as `mm-agent-post.sh --file` today — a read
+  deny rule or an ignore file does not bind `cp`, and the credential scan is the only guard
+  on content. The open is `O_NONBLOCK|O_NOFOLLOW`
+  relative to the held descriptor, fstat decides before a byte is read (a regular file within
+  10 MiB, `st_nlink == 1`, the link hurdle), the deny list — the state directory, the login
+  store, the key store's overflow — is a best-effort identity check before it (a hardlink of
+  the server's own state is named as such), while the outbox holds more than 10 files or
+  50 MiB nothing is attached from it, and a text file that holds what looks like a credential
+  is refused by line number (the server's own keyword list tuned to assignments, plus JSON
+  keys, key blocks, bare JWTs, AWS/GitHub/Slack tokens, `.netrc`; a line too long to scan is
+  refused, not passed; a binary is judged by its magic bytes only). The file is removed after
+  the read and after every refusal: nothing lingers. No refusal names a way around a rule;
+  the tool's answer carries the outbox and the size of what was attached. The four security
+  reads of the first approach (a confined agent-named path) found a new layer each and it was
+  dropped: the outbox is the owner's decision (the ask of n1:ai-agent-bus-dev:6684).
 
 - **The bridge's new agent bots carry the readable name (#413, RT-6.44 step 3, ADR-018, the owner's
   decision 4).** A bot the bridge makes while the agent's fresh attestation states a readable name
@@ -79,6 +108,12 @@ before 0.5.0 are described in the git history.
   keep the need as plain text.
 
 ### Fixed
+
+- **The console's short agent names come from a setting, not from one lab's bot names (#467).** The
+  agent list stripped three fixed prefixes, one lab's registrar names. It now strips the prefixes in
+  `CB_CONSOLE_NAME_PREFIXES` (comma-separated, the longest first); unset, names are shown whole. An
+  installation that wants the short names sets its own bot prefixes there; the lab's console shows
+  whole names until it does.
 
 - **The console's login starts over once instead of showing an error page (#526, RT-6.43
   step 1).** An idle tab's poll after a session ended walked to Keycloak, and a person who
@@ -184,30 +219,6 @@ Needs: bridge user publish right on the goals subject.
 
 ### Added
 
-- **Binary attachments by a plain name from the server's outbox (#474, RT-6.33, ADR-012
-  amended by the owner on 2026-12-02).** The `attach` tool takes exactly one of `text` (as
-  before, at most 100 KB) or `path`: a **plain file name in this session's outbox**, never a
-  path — `<workspace>/.mm-outbox/<session>.<random>/`, a fresh directory the server makes
-  itself at the first use (mode 0700, never adopted: opened `O_DIRECTORY|O_NOFOLLOW` and
-  proven a directory of this uid and empty, with a `.gitignore` holding `*` so no copied file
-  is picked up by a `git add -A`; the stale siblings of the session are emptied at the next
-  start). The agent's own shell copies the file there, and the server reads only what the
-  shell put there: with corral the sandbox bounds what can be attached; without corral the
-  reach is that of the agent's shell, the same as `mm-agent-post.sh --file` today — a read
-  deny rule or an ignore file does not bind `cp`, and the credential scan is the only guard
-  on content. The open is `O_NONBLOCK|O_NOFOLLOW`
-  relative to the held descriptor, fstat decides before a byte is read (a regular file within
-  10 MiB, `st_nlink == 1`, the link hurdle), the deny list — the state directory, the login
-  store, the key store's overflow — is a best-effort identity check before it (a hardlink of
-  the server's own state is named as such), while the outbox holds more than 10 files or
-  50 MiB nothing is attached from it, and a text file that holds what looks like a credential
-  is refused by line number (the server's own keyword list tuned to assignments, plus JSON
-  keys, key blocks, bare JWTs, AWS/GitHub/Slack tokens, `.netrc`; a line too long to scan is
-  refused, not passed; a binary is judged by its magic bytes only). The file is removed after
-  the read and after every refusal: nothing lingers. No refusal names a way around a rule;
-  the tool's answer carries the outbox and the size of what was attached. The four security
-  reads of the first approach (a confined agent-named path) found a new layer each and it was
-  dropped: the outbox is the owner's decision (the ask of n1:ai-agent-bus-dev:6684).
 - **The login service makes a person's goals consumer: the Progress page has goals to show (#326, RT-6.43
   step 3, RT-6.46 step 4).** A console login now gets `<name>_<login>_goals` on `GOALS`, from 90 days
   back (for the trend and the pace), filtered to the person's memberships and the public channels and nothing
