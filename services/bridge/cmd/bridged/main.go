@@ -162,8 +162,7 @@ func run(log *slog.Logger) error {
 			perm.Run(ctx)
 		}()
 		hist := &history.Handler{Log: log, Team: cfg.MMTeam, Presence: snapshot,
-			Switches: planb, People: accounts,
-			FileCopies: true} // the file handler is wired just below (fileCopies), RT-6.42 step 2
+			Switches: planb, People: accounts}
 		if bots != nil {
 			hist.Bots = bots
 		}
@@ -183,6 +182,8 @@ func run(log *slog.Logger) error {
 			Prefix: cfg.GoalsPrefix, Publisher: goal.NATS{NC: nc}}
 		handlers["goal"] = gw.Piece
 		fileCopies = true
+		// the history names files' ids by the same rule as the live event (RT-6.42 step 2, #528)
+		hist.FileCopies = fileCopies
 		// The DM relay (#460, RT-6.47): a session without a Mattermost bot DMs an
 		// agent that reads no NATS DM lane through its OWN bridge-made bot, never
 		// the bridge bot; the recipient bot's replies come back on
