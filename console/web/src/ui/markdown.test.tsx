@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { mockApi } from "../api/mock"
 import type { Ask } from "../api/types"
 import { Detail } from "./Detail"
-import { Markdown, MarkdownInline, safeHref } from "./markdown"
+import { CARD_CONTROL, Markdown, MarkdownInline, safeHref } from "./markdown"
 import { sourceText } from "../sourceText"
 
 const css = sourceText("ui/markdown.css")
@@ -103,6 +103,40 @@ describe("the ask's Markdown (#519, RT-6.43 step 6)", () => {
     expect(css).toMatch(/\.md__label, \.md__url \{ unicode-bidi: isolate; \}/)
   })
 
+  // #534: the label filter covers the server's set and the format characters the issue names.
+  it("drops each named format character from a label", () => {
+    const href = "https://a.example/"
+    for (const ch of ["᠋", "᠌", "᠍", "᠎", "᠏", "￹", "￺", "￻",
+      "\u{1d173}", "\u{1d174}", "\u{1d175}", "\u{1d176}", "\u{1d177}", "\u{1d178}", "\u{1d179}", "\u{1d17a}",
+      "\u{e0080}", "\u{e0100}", "\u{e01ef}", "\u{e0fff}",
+      // a sample of the server's set
+      "\u0000", "\u009f", "­", "؜", "​", " ", "‮", "⁦", "⁩", "﻿",
+      "\ud800", "\udfff", "\u{e0001}", "\u{e007f}"]) {
+      expect(one(`[a${ch}b](${href})`)).toBe(a(href, "ab") + tgt(href))
+    }
+  })
+
+  it("mirrors the server's natsbus._CARD_CONTROL range for range", () => {
+    const py = sourceText("../../../mcp/src/mattermost_ai_agent_bus/natsbus.py")
+    const call = /^_CARD_CONTROL = re\.compile\(([\s\S]*?)\)$/m.exec(py)
+    expect(call).not.toBeNull()
+    const literal = [...call![1].matchAll(/"([^"]*)"/g)].map((m) => m[1]).join("")
+    expect(literal.startsWith("[") && literal.endsWith("]")).toBe(true)
+    /** The ranges of a character class written with \x, \u, \U or \u{} escapes. */
+    const ranges = (cls: string) => {
+      const points = [...cls.matchAll(/\\(?:x([0-9a-fA-F]{2})|u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8}))|(-)/g)]
+        .map((m) => (m[5] ? "-" : parseInt(m[1] ?? m[2] ?? m[3] ?? m[4], 16)))
+      expect(points.length).toBeGreaterThan(0)
+      const out: [number, number][] = []
+      for (let i = 0; i < points.length; i++) {
+        const lo = points[i] as number
+        if (points[i + 1] === "-") { out.push([lo, points[i + 2] as number]); i += 2 } else out.push([lo, lo])
+      }
+      return out
+    }
+    expect(ranges(CARD_CONTROL)).toEqual(ranges(literal.slice(1, -1)))
+  })
+
   it("refuses a host without a letter unless it is a dotted-quad IPv4, and a port above 65535", () => {
     for (const target of ["https://2130706433/", "https://0x7f.1/", "https://1.2.3/", "https://127.0.0.010/",
       "https://256.1.1.1/", "https://-/", "https://a.example:65536/"]) {
@@ -170,6 +204,11 @@ describe("the ask's Markdown (#519, RT-6.43 step 6)", () => {
     ["list marker", "Steps:\n1. one\n5. five\n- dash\n  * star", "15.-* " + "\n"],
     ["escape", "\\*not\\* C:\\_tmp \\[x]", "\\"],
     ["bold", "**see `a**b` here** and **x**", "*`"],
+    ["bold not flanking", "rm logs/** but keep data/** and 2 ** 10 and ** not bold **", ""],
+    ["intraword bold", "x**y**z", "*"],
+    ["link, format characters in the label", "[a᠋\u{1d173}b\u{e0100}￹](https://a.example/)",
+      "[]᠋\u{1d173}\u{e0100}￹"],
+    ["link, white space around label and target", "[ ok ](  https://a.example/x  )", "[] "],
     ["html", "<script>alert(1)</script> <img src=x onerror=y>", ""],
   ]
   const shownText = (html: string) => html.replace(/<br\/>/g, "\n").replace(/<[^>]*>/g, "")
@@ -199,6 +238,17 @@ describe("the ask's Markdown (#519, RT-6.43 step 6)", () => {
     expect(one("C:\\_tmp and C:\\Users\\x")).toBe("C:\\_tmp and C:\\Users\\x")
     expect(one("**open `a` and [l](https://a.example)**")).toBe(
       `<strong>open <code>a</code> and ${a("https://a.example", "l")}${tgt("https://a.example")}</strong>`)
+  })
+
+  // #534: CommonMark's flanking rule for `**`.
+  it("opens bold only left-flanking and closes it only right-flanking", () => {
+    expect(one("rm logs/** but keep data/**")).toBe("rm logs/** but keep data/**")
+    expect(one("2 ** 10 and wait 5 ** 2")).toBe("2 ** 10 and wait 5 ** 2")
+    expect(one("** not bold **")).toBe("** not bold **")
+    expect(one("**bold**")).toBe("<strong>bold</strong>")
+    expect(one("a **b** c")).toBe("a <strong>b</strong> c")
+    expect(one("x**y**z")).toBe("x<strong>y</strong>z")
+    expect(one("**a ** b**")).toBe("<strong>a ** b</strong>")
   })
 
   it("does not close bold inside a code span", () => {

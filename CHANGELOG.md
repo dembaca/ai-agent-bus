@@ -80,6 +80,14 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **The console's ask Markdown: bold by CommonMark's flanking rule, the label filter on the server's set
+  (#534, RT-6.43 step 6, ADR-015's addition of 2026-12-03).** A `**` opens bold only when
+  left-flanking and closes it only when right-flanking, so `rm logs/** but keep data/**` and
+  `2 ** 10` stay text, while `x**y**z` still bolds the `y`. A link's label drops at least the
+  server's set for card texts (`natsbus._CARD_CONTROL`, mirrored in the renderer and compared by a
+  test) and the format characters U+180B to U+180F, U+FFF9 to U+FFFB, U+1D173 to U+1D17A and
+  U+E0080 to U+E0FFF. ADR-015's set of dropped markup names the white space trimmed around a
+  link's target and at its label's ends.
 - **A person's file reaches a session without a bot also by the history and the catch-up (#528,
   RT-6.42 step 2, RT-6.23 step 1).** A person's Mattermost post with a file came to a session
   without a bot with its count but no id when it was read back from the bridge's history (plan B
