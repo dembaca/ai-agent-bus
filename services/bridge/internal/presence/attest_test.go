@@ -29,7 +29,7 @@ func attestBody(mut map[string]string) string {
 		}
 	}
 	var parts []string
-	for _, k := range []string{"v", "agent", "home", "owner", "trusted", "cut", "iat", "exp", "extra"} {
+	for _, k := range []string{"v", "agent", "home", "alias", "owner", "trusted", "cut", "iat", "exp", "extra"} {
 		if v, ok := f[k]; ok {
 			parts = append(parts, fmt.Sprintf("%q:%s", k, v))
 		}
@@ -206,5 +206,54 @@ func TestRT613TheBridgeReadsTheAttestationsAfterEveryRestart(t *testing.T) {
 	}
 	if a, _ := at2.Get("coder"); a.Owner != "carol" {
 		t.Fatal("restart replays the newest")
+	}
+}
+
+// #413 (ADR-018): the alias the login service issues travels in the record;
+// the bridge must keep decoding it (DisallowUnknownFields would refuse the
+// new service's every record without the field — the cutover's pin), a
+// malformed one is ignored with the record standing, and the Attestations
+// hand the newest unexpired record's alias to the bots that carry it.
+func TestTheAliasDecodesAndIsIgnoredWhenMalformed(t *testing.T) {
+	a, err := DecodeAttestation("coder", []byte(attestBody(map[string]string{
+		"alias": `"alice-shop-a1b2"`})))
+	if err != nil || a.Alias != "alice-shop-a1b2" {
+		t.Fatalf("%+v %v: the alias must decode", a, err)
+	}
+	// a malformed one: ignored, the record stands (it decides nothing of trust)
+	a, err = DecodeAttestation("coder", []byte(attestBody(map[string]string{
+		"alias": `"Not A Name"`})))
+	if err != nil || a.Alias != "" || a.Owner != "alice" {
+		t.Fatalf("%+v %v: a malformed alias must not cost the record", a, err)
+	}
+	// absent: none, as before the login service issued them
+	a, err = DecodeAttestation("coder", []byte(attestBody(nil)))
+	if err != nil || a.Alias != "" {
+		t.Fatalf("%+v %v: no alias stated none", a, err)
+	}
+}
+
+// The Attestations' Alias: the newest unexpired record's readable name, "" for
+// none, stale or absent — what the bots' new names are made of (#413).
+func TestTheAttestationsHandTheFreshAlias(t *testing.T) {
+	now := time.Unix(150, 0) // iat 100, exp 200: fresh at 150, stale at 250
+	s := &Attestations{Now: func() time.Time { return now }}
+	body := []byte(attestBody(map[string]string{"alias": `"alice-shop-a1b2"`}))
+	a, err := DecodeAttestation("coder", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Observed("coder", a, 1)
+	if s.Alias("coder") != "alice-shop-a1b2" {
+		t.Fatalf("alias %q", s.Alias("coder"))
+	}
+	if s.Alias("other") != "" {
+		t.Fatal("an unattested agent has an alias")
+	}
+	// expired: none
+	s2 := &Attestations{Now: func() time.Time { return now.Add(time.Hour) }}
+	s2.Observed("coder", a, 1)
+	if s2.Alias("coder") != "" {
+		t.Fatal("an expired record's alias counts")
 	}
 }

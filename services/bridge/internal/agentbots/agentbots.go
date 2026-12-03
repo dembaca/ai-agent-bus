@@ -78,6 +78,14 @@ type Presence interface {
 	Names() []string
 }
 
+// Aliases reads the agents' readable names as the login service issued them
+// (#413, ADR-018): nil or an agent without one names its bot by the NATS
+// name, as before; a bot that carries the readable name is a NEW bot's shape
+// — the hash-named ones are never renamed (the owner's decision 4).
+type Aliases interface {
+	Alias(agent string) string
+}
+
 // Joins remembers, across restarts, that a bot was joined to a channel (#434):
 // the bridge joins a bot once per agent and channel, so a read that finds it
 // gone refuses instead of joining it again and a person's removal stands. nil
@@ -102,9 +110,10 @@ type Owners interface {
 type Bots struct {
 	Admin    *mattermost.Adapter // with the admin token, TokenDescription and the team
 	Presence Presence
-	Owners   Owners // the account records; nil binds no owner, so every agent falls back
-	Prefix   string // CB_BRIDGE_MM_BOT_PREFIX
-	URL      string // Mattermost, for the bots' own clients
+	Aliases  Aliases // nil: the bots carry the NATS names, as before #413
+	Owners   Owners  // the account records; nil binds no owner, so every agent falls back
+	Prefix   string  // CB_BRIDGE_MM_BOT_PREFIX
+	URL      string  // Mattermost, for the bots' own clients
 	Log      *slog.Logger
 	Backoff  time.Duration // DefaultBackoff when 0
 	// JoinBackoff throttles a failed join per agent and channel (30 s when 0);
@@ -542,6 +551,21 @@ func (b *Bots) fail(e *entry, name string, err error) error {
 	return err
 }
 
+// botName is the username a NEW bot of the agent is made under (#413,
+// ADR-018): the readable name its fresh record states when one exists — a
+// bot people and agents recognise at a glance — else the NATS name. The
+// marker in the bot's description and the status's link tag stay keyed to
+// the NATS name in both forms.
+func (b *Bots) botName(name string) string {
+	if b.Aliases != nil {
+		if alias := b.Aliases.Alias(name); alias != "" &&
+			username.MatchString(b.Prefix+alias) {
+			return b.Prefix + alias
+		}
+	}
+	return b.Prefix + name
+}
+
 // ours is name's bot when it is an active bot with the bridge's mark for
 // name, nil when there is none of that name; an error for anything else.
 func (b *Bots) ours(ctx context.Context, name string) (*core.Agent, error) {
@@ -565,7 +589,7 @@ func (b *Bots) ours(ctx context.Context, name string) (*core.Agent, error) {
 // setUp finds the bot, or creates it and binds its owner, the account
 // ownerID; a bot owned by any other account is not used.
 func (b *Bots) setUp(ctx context.Context, name, ownerID string) (core.Agent, error) {
-	user := b.Prefix + name
+	user := b.botName(name)
 	if !username.MatchString(user) {
 		return core.Agent{}, fmt.Errorf("%q is no Mattermost username", user)
 	}

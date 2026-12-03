@@ -20,6 +20,9 @@ var (
 	attestAnchorRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 	// attestNameRE is a human's name as the login service reads it.
 	attestNameRE = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
+	// attestAliasRE is an agent's readable name as the login service issues it
+	// (#413, ADR-018): lower-case, a hyphen held, at most 32 characters.
+	attestAliasRE = regexp.MustCompile(`^[a-z][a-z0-9._-]{1,31}$`)
 )
 
 // Attestation is what the bridge keeps of the login service's attestation of
@@ -31,6 +34,7 @@ type Attestation struct {
 	Trusted []string // the trusted humans' anchors
 	Home    string   // the home the login service stated
 	HasHome bool     // false: an older login service stated none
+	Alias   string   // the agent's readable name the login service issued (#413): "" without one
 	Exp     time.Time
 }
 
@@ -76,6 +80,7 @@ func DecodeAttestation(agent string, body []byte) (Attestation, error) {
 		V       *int            `json:"v"`
 		Agent   *string         `json:"agent"`
 		Home    *string         `json:"home"`
+		Alias   *string         `json:"alias"`
 		Owner   *attestPerson   `json:"owner"`
 		Trusted *[]attestPerson `json:"trusted"`
 		Cut     *bool           `json:"cut"`
@@ -114,7 +119,19 @@ func DecodeAttestation(agent string, body []byte) (Attestation, error) {
 	if raw.Home != nil {
 		a.Home, a.HasHome = *raw.Home, true
 	}
+	a.Alias = attestAlias(raw.Alias) // #413: malformed is "", the record stands
 	return a, nil
+}
+
+// attestAlias is the record's readable name (#413): in the login service's
+// form, "" for none, absent or malformed — a malformed one is ignored (the
+// MCP's rule), never a reason to drop the record, which decides nothing of
+// trust.
+func attestAlias(v *string) string {
+	if v == nil || !attestAliasRE.MatchString(*v) {
+		return ""
+	}
+	return *v
 }
 
 // Attestations keeps, per agent, the newest attestation by stream sequence.
@@ -132,6 +149,19 @@ type Attestations struct {
 type attestEntry struct {
 	a   Attestation
 	seq uint64
+}
+
+// Alias is the agent's readable name as its newest unexpired attestation
+// states it (#413): "" without one, for the bot that carries it is named at
+// its making (agentbots.setUp), never renamed.
+func (s *Attestations) Alias(agent string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	e, ok := s.m[agent]
+	if !ok || s.Now().After(e.a.Exp) {
+		return ""
+	}
+	return e.a.Alias
 }
 
 // Observed keeps a for agent unless one of a later stream sequence is held.

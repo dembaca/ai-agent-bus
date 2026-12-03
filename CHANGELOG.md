@@ -7,6 +7,14 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **The bridge's new agent bots carry the readable name (#413, RT-6.44 step 3, ADR-018, the owner's
+  decision 4).** A bot the bridge makes while the agent's fresh attestation states a readable name
+  is `<CB_BRIDGE_MM_BOT_PREFIX><readable name>` — recognisable at a glance in Mattermost — while the
+  description's mark and the status's link tag stay keyed to the NATS name. **New bots only:**
+  today's hash-named bots are never renamed and never re-enabled once the record names a readable
+  name; a new bot is made under the readable form and the hash one is left to the sweep's keep.
+  The bridge's attestation decode knows the record's `alias` field (without it every record of the
+  new login service would be refused), a malformed one ignored with the record standing.
 - **The login service issues an agent's readable name (#413, RT-6.37 step 8, RT-6.41 steps 1 and 3, ADR-018,
   the owner's six decisions).** In the old registrar's scheme `<owner>-<project>-<short>`: the project word a
   new hello field (`project`, one lower-case word, dropped when it does not fit, never a refusal), the short

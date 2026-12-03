@@ -88,7 +88,12 @@ func run(log *slog.Logger) error {
 	// The account records map a person's account to the anchor (RT-6.42) and,
 	// the other way round, an agent bot's owner to the account (RT-6.44).
 	accounts := &inbound.Accounts{Log: log, Deliver: cfg.Deliver + ".accounts", Stream: "PRESENCE"}
-	bots, err := agentBots(ctx, cfg, snapshot, accounts, nc, kv, log)
+	// The login service's attestations of the agents, read through the bridge's
+	// own consumer (made here so the agents' bots can read the readable names
+	// #413, ADR-018): piece 10 reads whose request it is and whom it may reach,
+	// and the crown records whether each claimant has a fresh record (#400).
+	attests := &presence.Attestations{Now: snapshot.ServerNow}
+	bots, err := agentBots(ctx, cfg, snapshot, accounts, attests, nc, kv, log)
 	if err != nil {
 		return err
 	}
@@ -111,10 +116,6 @@ func run(log *slog.Logger) error {
 	// The crown claims (crowns.go): one view for piece 9 and the crown records.
 	claims := &presence.Claims{}
 	p9 := newPiece9(cfg, log, client, bots, snapshot, planb, claims)
-	// The login service's attestations of the agents, read through the bridge's
-	// own consumer: piece 10 reads whose request it is and whom it may reach,
-	// and the crown records whether each claimant has a fresh record (#400).
-	attests := &presence.Attestations{Now: snapshot.ServerNow}
 	unreadOnDisconnect(nc, claims, attests)
 	if cfg.ReqPrefix != "" || cfg.CommandsListen != "" {
 		ar := &presence.AttestReader{Log: log, Deliver: cfg.Deliver + ".attest", Stream: "PRESENCE", Into: attests}
@@ -491,8 +492,8 @@ func run(log *slog.Logger) error {
 // agentBots is the agents' own bots (RT-6.44) when CB_BRIDGE_MM_ADMIN_TOKEN_FILE
 // is set, after the start checks; nil keeps the one bridge bot.
 func agentBots(ctx context.Context, cfg config.Config, snapshot *presence.Snapshot,
-	accounts *inbound.Accounts, nc *nats.Conn, joins agentbots.Joins,
-	log *slog.Logger) (*agentbots.Bots, error) {
+	accounts *inbound.Accounts, attests *presence.Attestations, nc *nats.Conn,
+	joins agentbots.Joins, log *slog.Logger) (*agentbots.Bots, error) {
 	if cfg.AdminToken == "" {
 		return nil, nil
 	}
@@ -502,7 +503,7 @@ func agentBots(ctx context.Context, cfg config.Config, snapshot *presence.Snapsh
 	if err != nil {
 		return nil, err
 	}
-	bots := &agentbots.Bots{Admin: adm, Presence: snapshot, Owners: accounts, Prefix: cfg.BotPrefix, URL: cfg.MMURL, Log: log,
+	bots := &agentbots.Bots{Admin: adm, Presence: snapshot, Owners: accounts, Aliases: attests, Prefix: cfg.BotPrefix, URL: cfg.MMURL, Log: log,
 		NATS: inbound.Confirmed{NC: nc}, Joins: joins}
 	if err := bots.Check(ctx, cfg.MMToken); err != nil {
 		return nil, err

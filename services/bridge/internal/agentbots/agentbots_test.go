@@ -1065,3 +1065,94 @@ func TestOwnTakesNoChannelStep(t *testing.T) {
 		t.Fatal("an own bot without an owner")
 	}
 }
+
+// fakeAliases is the Aliases seam of the tests (#413): a map, nil-safe.
+type fakeAliases map[string]string
+
+func (f fakeAliases) Alias(agent string) string { return f[agent] }
+
+// RT-6.44 step 2, #413 (ADR-018, the owner's decision 4): a bot the bridge
+// makes while the agent's record states a readable name carries that name —
+// a bot people and agents recognise at a glance — while the description's
+// marker stays keyed to the NATS name (the link test) and the owner is bound
+// as before.
+func TestANewBotCarriesTheReadableNameOfTheRecord(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	b := newBots(t, f, aliceAgent())
+	b.Aliases = fakeAliases{"agent-a": "alice-shop-a1b2"}
+	s := b.Bot(ctx, "agent-a", "home")
+	if s == nil {
+		t.Fatal("no bot")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	bot := f.bots["bot1"]
+	if bot["username"] != "bb-alice-shop-a1b2" {
+		t.Fatalf("username %v, want the readable form", bot["username"])
+	}
+	if d, _ := bot["description"].(string); d != Marker+"agent-a" {
+		t.Fatalf("description %q, want the marker of the NATS name", d)
+	}
+	if bot["owner_id"] != "alice" {
+		t.Fatalf("owner %v", bot["owner_id"])
+	}
+}
+
+// The owner's decision 4: today's hash-named bots stay, never renamed and
+// never re-enabled once the record names a readable name — a NEW bot is made
+// under the readable form, and the hash bot is left to the sweep's keep.
+func TestAHashBotIsNotRenamedWhenTheRecordNamesAReadableName(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	b := newBots(t, f, aliceAgent())
+	if b.Bot(ctx, "agent-a", "home") == nil { // the hash bot, made as before
+		t.Fatal("no hash bot")
+	}
+	f.mu.Lock()
+	hash := f.bots["bot1"]["username"]
+	f.mu.Unlock()
+	if hash != "bb-agent-a" {
+		t.Fatalf("the first bot is %q, want the hash form", hash)
+	}
+	// the record names a readable name now (the agent reconnected)
+	b2 := newBots(t, f, aliceAgent())
+	b2.Aliases = fakeAliases{"agent-a": "alice-shop-a1b2"}
+	if b2.Bot(ctx, "agent-a", "home") == nil {
+		t.Fatal("no bot under the readable name")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var alias map[string]any
+	for _, bot := range f.bots {
+		if bot["username"] == "bb-alice-shop-a1b2" {
+			alias = bot
+		}
+	}
+	if f.bots["bot1"]["username"] != "bb-agent-a" {
+		t.Fatalf("the hash bot was renamed: %v", f.bots["bot1"]["username"])
+	}
+	if alias == nil {
+		t.Fatalf("no new bot under the readable form: %v", f.bots)
+	}
+	if d, _ := alias["description"].(string); d != Marker+"agent-a" {
+		t.Fatalf("the readable bot's description %q, want the marker of the NATS name", d)
+	}
+}
+
+// A record without a readable name (an older login service, or nothing fit)
+// keeps the hash form: the bots carry the NATS names, as before #413.
+func TestWithoutAReadableNameTheBotCarriesTheNATSName(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	b := newBots(t, f, aliceAgent())
+	b.Aliases = fakeAliases{"agent-a": ""} // stated none
+	if b.Bot(ctx, "agent-a", "home") == nil {
+		t.Fatal("no bot")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if bot := f.bots["bot1"]; bot["username"] != "bb-agent-a" {
+		t.Fatalf("username %v, want the NATS name", bot["username"])
+	}
+}
