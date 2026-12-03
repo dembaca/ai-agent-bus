@@ -156,7 +156,9 @@ Needs: bridge on this release before the login service.
   session as "details hidden", which cost one session an hour. Now a refusal the bus writes itself
   (`BusError`: a literal or a template of named constants, checked at every raise site by a test)
   is shown as written: that message, `bot token required (… session_start or CB_MM_BOT_TOKEN)`,
-  the registrar's other settings and the `pass channel_id` refusals. Any other text keeps the old
+  the registrar's other settings, the `pass channel_id` refusals and the NATS port's not-found
+  answers (`get_thread`'s `the post is not in this session's NATS memory`, hidden before for the
+  word `session`). Any other text keeps the old
   word gate, grown by `pass`, `cred`, `enroll`, `priv`, `pw`, `pin` and matched inside a word
   (`--password`, `oauth`, `unauthorized`); a text without such a word loses every
   credential-shaped value in place (`secret_scan`: key blocks, JWTs, NKey seeds, cloud and API

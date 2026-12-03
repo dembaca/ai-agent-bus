@@ -137,7 +137,7 @@ from . import requests as bridge_requests
 from .buserror import BusError
 from .events import ChatEvent, EventSource, EventStream, MembershipEvent, PostEvent, ReactionEvent
 from .ids import _ID, NATS_POST, dm_seq
-from .model import Channel, FileInfo, NotFound, Post, Reaction, Thread, UnreadChannel
+from .model import BusNotFound, Channel, FileInfo, Post, Reaction, Thread, UnreadChannel
 from .natsbus import BOT_RE, DM_SINCE, Attestation, Event, NameMismatch, NatsBus, NatsBusError, NatsSettings
 from .port import AttestedCircle
 
@@ -1295,8 +1295,8 @@ class NatsPort:
             known = {} if team_name else await self.resolve()
             if n in known:
                 return known[n]
-            raise NotFound(f"~{n} is no channel of this session over NATS, and without a "
-                           "Mattermost bot no other channel is looked up")
+            raise BusNotFound("the channel is no channel of this session over NATS, and without a "
+                              "Mattermost bot no other channel is looked up")
         return await self.inner.get_channel_id(channel_name, team_name)
 
     async def join_channel(self, channel_name: str) -> str:
@@ -4052,11 +4052,11 @@ class NatsPort:
         self._home(ch)
         known = self._posts[ch].get(seq) if ch in self._posts else None
         if known is None:
-            raise NotFound(f"post {post_id} is not in this session's NATS memory")
+            raise BusNotFound("the post is not in this session's NATS memory")
         root = known.root_id or known.id
         posts = [p for p in self._channel_posts(ch) if root in (p.id, p.root_id)]
         if not any(p.id == root for p in posts):
-            raise NotFound(f"the root of thread {post_id} is no longer in this session's NATS memory")
+            raise BusNotFound("the thread's root is no longer in this session's NATS memory")
         people = [p for p in self._person_replies.values() if p.root_id == root]  # plan B piece 6
         if people:
             posts = sorted([*posts, *people], key=lambda p: p.create_at)
@@ -4068,7 +4068,7 @@ class NatsPort:
             return await self.inner.post_channel_id(post_id)
         ids = await self.resolve()
         if got[0] not in ids:
-            raise NotFound(f"~{got[0]} is no NATS home of this session")
+            raise BusNotFound("the post's channel is no NATS home of this session")
         return ids[got[0]]
 
     def _merged(self, name: str, others: Iterable[Post], keep: Callable[[Post], bool]) -> list[Post]:

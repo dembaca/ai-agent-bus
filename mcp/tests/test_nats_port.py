@@ -663,14 +663,18 @@ async def test_threads_and_reads_come_from_the_memory() -> None:
     r = (await port.reactions("n1:home:10"))[0]
     assert (r.user_id, r.post_id, r.emoji_name) == (BOB, "n1:home:10", "eyes")
     assert await port.reactions("n1:home:99") == []
-    with pytest.raises(NotFound):
+    with pytest.raises(NotFound) as missing:
         await port.thread("n1:home:99")
+    # #408: the bus wrote it, so the error line reads whole (0.108.0's gate hid it for "session")
+    from mattermost_ai_agent_bus.server import _cause_text
+    assert _cause_text(missing.value) == "BusNotFound: the post is not in this session's NATS memory"
     # the unread count sees the newest NATS post, which Mattermost does not know
     (home,) = [c for c in await port.member_channels() if c.channel_id == WORK]
     assert home.nats and home.nats_last_post_at == (await port.channel_posts(WORK))[0].create_at
     assert await port.post_channel_id("n1:home:10") == WORK
-    with pytest.raises(NotFound):
+    with pytest.raises(NotFound) as missing:
         await port.post_channel_id("n1:nothome:10")
+    assert "details hidden" not in _cause_text(missing.value)
 
 
 async def test_the_memory_is_bounded_per_channel_and_the_oldest_go() -> None:
