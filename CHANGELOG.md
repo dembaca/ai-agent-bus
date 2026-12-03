@@ -7,6 +7,25 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **The login service issues an agent's readable name (#413, RT-6.37 step 8, RT-6.41 steps 1 and 3, ADR-018,
+  the owner's six decisions).** In the old registrar's scheme `<owner>-<project>-<short>`: the project word a
+  new hello field (`project`, one lower-case word, dropped when it does not fit, never a refusal), the short
+  part the first characters of the NATS name — sticky, so a resumed session keeps it (the service takes the
+  agent's own previous record's alias verbatim), and lengthened while a live agent's alias or a known chat
+  account's name holds the formed one. The record carries it (`alias`, beside `home`); the MCP resolves the
+  bare name and the bridge's bot of it (`<prefix><readable name>`) only from fresh agents' records, never
+  from what a presence states, and two records naming one resolve to nobody. The bridge's bot records accept
+  the readable form of the username (new bots carry it with the release). The roster, `bus_info` and the
+  status line show it beside the NATS name (`MM_AGENT_ALIAS` in the endpoint file), which stays addressable.
+  The alias is an improvement, never a gate: a failed read issues none, and no login fails over it.
+  **The project word is readable by everyone who reads the records** — it is the workspace's
+  directory name by default, so a directory named after a customer shows there; `CB_AGENT_PROJECT`
+  lets the human or the host state another word, or empty for none — host-stated, unverified: the
+  service checks only the form — and the alias keeps the previous name only while the word this
+  hello states is the one it was formed with. The scan runs under one
+  lock with the record's publish (two concurrent logins cannot take one name), on a budget of its
+  own (a slow stream costs the alias, never the login), and the records age with the stream, so the
+  picture can differ after a day.
 - **The bridge warns before Mattermost's team limit stops new agent bots (#505).** A Mattermost team stops
   at `MaxUsersPerTeam` (default 50) active members, and the bridge makes a bot per agent: at the limit
   no new bot could join and every history read of that agent failed with no cause in sight (the dev

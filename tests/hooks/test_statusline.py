@@ -286,3 +286,21 @@ def test_tap_finds_the_server_by_its_endpoint_file(run, api):
         f"MM_BUS_ENDPOINT={api.env['MM_BUS_ENDPOINT']}\nMM_BUS_KEY={api.env['MM_BUS_KEY']}\n")
     run(SCRIPT, stdin=_status(20), CB_MM_BOT_USERNAME="agent-x-1")
     assert api.wait(1)[0]["ctx"] == 20
+
+
+def test_the_readable_name_shows_beside_the_nats_name(run):
+    """#413 (ADR-018): the endpoint file's MM_AGENT_ALIAS, when the own record states
+    one, shows as "<alias> (<NATS name>)" — the hash stays addressable; without the
+    field the NATS name is the whole name, as before."""
+    _botless(run, "sess-alias", os.getpid())
+    key = hashlib.sha1(b"sess-alias").hexdigest()[:16]
+    f = run.state_dir / f"endpoint-sid-{key}.env"
+    f.write_text(f.read_text() + "MM_AGENT_ALIAS=alice-ai-agent-bus-q7xk\n")
+    r = run(SCRIPT, stdin=json.dumps({"session_id": "sess-alias"}),
+            CB_MM_BOT_USERNAME=None, CB_MM_BOT_USER_ID=None)
+    assert r.stdout == "@alice-ai-agent-bus-q7xk (" + NATS_NAME + ")"
+    # a malformed one shows nothing: the form check holds the line
+    f.write_text(f.read_text().replace("alice-ai-agent-bus-q7xk", "Not A Name"))
+    r = run(SCRIPT, stdin=json.dumps({"session_id": "sess-alias"}),
+            CB_MM_BOT_USERNAME=None, CB_MM_BOT_USER_ID=None)
+    assert r.stdout == f"@{NATS_NAME}"
