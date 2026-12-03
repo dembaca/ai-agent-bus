@@ -109,6 +109,11 @@ Needs: bridge on this release before the login service.
 
 ### Fixed
 
+- **The login service waits for its work after an answer without a data race (#523, #543).**
+  It counted each callout request and each record write after an answer in a
+  `sync.WaitGroup` that its end, and the tests, waited on while new requests still added to
+  it, a misuse the race detector reported in the auth job. A counter of its own now does
+  that, and the tests wait for it before they read the records.
 - **The console's short agent names come from a setting, not from one lab's bot names (#467).** The
   agent list stripped three fixed prefixes, one lab's registrar names. It now strips the prefixes in
   `CB_CONSOLE_NAME_PREFIXES` (comma-separated, the longest first); unset, names are shown whole. An
