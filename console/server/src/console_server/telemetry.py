@@ -54,7 +54,7 @@ MAX_VERSIONS = 8
 _ROUTES = ("/", "/livez", "/login", "/callback", "/logout", "/metrics",
            "/v1/me", "/v1/fleet", "/v1/asks", "/v1/notices", "/v1/notices/confirm", "/v1/stats",
            "/v1/agent-stats", "/v1/groups", "/v1/graph", "/v1/goals",
-           "/v1/threads", "health", "static")
+           "/v1/threads", "/settings/v1", "health", "static")
 
 
 def route_bucket(path: str, health: str = "") -> str:

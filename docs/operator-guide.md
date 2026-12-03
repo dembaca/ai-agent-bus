@@ -357,7 +357,10 @@ The login service needs `CB_AUTH_CONSOLE_CLIENT_ID` and `CB_AUTH_OPERATOR_GROUP`
 it. The console has no static NATS user: a leftover `CB_CONSOLE_NATS_SEED_FILE`
 refuses its start. The unattended metrics page is extra: the metrics user of chapter 2
 and `CB_CONSOLE_METRICS_LISTEN_ADDR`, `CB_CONSOLE_METRICS_NKEY_SEED_FILE`,
-`CB_CONSOLE_METRICS_TOKEN_FILE` ([env-names](env-names.md#the-console-21)).
+`CB_CONSOLE_METRICS_TOKEN_FILE` ([env-names](env-names.md#the-console-37)).
+The settings it serves to a person's host and the version pin are in chapter 10
+([served settings](#served-settings-and-the-fingerprint-hand-out)) and chapter 12
+([the version pin](#the-version-pin-and-its-signature-check)).
 
 ## 9. Adding a person
 
@@ -416,7 +419,63 @@ trust, never from the same place a stranger could change.
 
 ### Served settings and the fingerprint hand-out
 
-Comes with 0.110.0 (see the install decision, PR #540).
+From 0.110.0 the console serves the values of the table above that hold no secret,
+at `GET /settings/v1`, without a login ([the console serves a person's settings
+(RT-6.48)](arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)).
+The host's side, which fetches them at every start and compares the fingerprint, comes
+with its own build; until then a person still sets the values by hand, and this
+section prepares the hand-out.
+
+1. **Set what the console serves.** One setting per value, never the console's own
+   issuer, client or NATS address; leave out any you would rather hand over yourself:
+
+   | Console setting | Served as | This guide's example |
+   |---|---|---|
+   | `CB_CONSOLE_SERVE_LOGIN_ISSUER` | `CB_LOGIN_ISSUER` | `https://auth.example.test/realms/example` |
+   | `CB_CONSOLE_SERVE_LOGIN_CLIENT_ID` | `CB_LOGIN_CLIENT_ID` | `agent-bus` |
+   | `CB_CONSOLE_SERVE_NATS_URL` | `CB_NATS_URL` | `tls://nats.example.test:4222` |
+   | `CB_CONSOLE_SERVE_RECORDS_URL` | `CB_RECORDS_URL` | `https://bridge.example.test` |
+   | `CB_CONSOLE_SERVE_REGISTRAR_KEYS` | `MM_REGISTRAR_KEYS` | the entry `bridge-keygen` printed |
+   | `CB_CONSOLE_SERVE_MM_CHAT_URL` | `CB_MM_CHAT_URL` | `https://chat.example.test` |
+   | `CB_CONSOLE_SERVE_MM_TEAM` | `CB_MM_TEAM` | `example-team` |
+   | `CB_CONSOLE_SERVE_MM_CHANNEL` | `CB_MM_CHANNEL` | `agents` |
+   | `CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL` | `CB_MM_PROJECT_CHANNEL` | the installation's default home |
+   | `CB_CONSOLE_SERVE_NATS_HOMES` | `CB_NATS_HOMES` | `payments-dev,agents` |
+   | `CB_CONSOLE_SERVE_MM_BRIDGE_BOT` | `CB_MM_BRIDGE_BOT` | `bus-bridge` |
+
+   A bad value stops the console's start and names the setting: the three web
+   addresses `https://`, the NATS address `tls://`, no user, query or fragment in any
+   of them, the NATS addresses comma-separated, every key entry a key, no blank,
+   backslash, control or format character (a bidi mark, a zero-width space) anywhere.
+   Never served: the
+   trusted humans (each person sets their own), the CA file, the fingerprint.
+2. **Behind a reverse proxy,** list it in `CB_CONSOLE_TRUSTED_PROXIES` (IPs or CIDRs),
+   so the endpoint's bound counts each client (20 a minute) beside the global 300 a
+   minute; without it the global bound alone applies. Make the proxy append the
+   client's address to `X-Forwarded-For`; the console reads it as the bridge does.
+3. **Compute the fingerprint** from where a person will fetch it, with the console
+   server's command from a checkout of the release:
+
+   ```bash
+   uv run --directory console/server console-settings-fingerprint https://console.example.test
+   ```
+
+   It prints the six values under the fingerprint (the issuer, the client id, the NATS
+   address, the records address, the chat's address and the bridge's keys), the
+   fingerprint, 64 hex characters, and the pin.
+4. **Compare the six with the services themselves,** not with the console's
+   settings: the realm's address and the bus's client in Keycloak (chapter 3), the
+   NATS server's address and certificate (chapter 2), the bridge's records address and
+   the public key `bridge-keygen` printed (chapter 6), the Mattermost address. The
+   values came from the console and prove nothing alone: a console changed before
+   your first hand-out would otherwise be vouched for by you.
+5. **Hand out the console's address and the fingerprint by another way than the
+   console**: this guide's hand-out, a chat message to the person. Never copy the
+   fingerprint from a page the console shows; it shows none.
+6. **At a change of one of the six** (a key rotation, a moved login service), every
+   host needs the new fingerprint: compute it on the changed console, compare again,
+   and announce it with the change. A host will accept the current and the next one
+   for the time of the change (decided point 1 of the install decision).
 
 ## 11. Checking it works
 
@@ -446,4 +505,49 @@ The order:
 
 ### The version pin and its signature check
 
-Comes with 0.110.0 (see the install decision, PR #540).
+The console can name the release this installation is meant to run, as a tag and its
+commit, and serves it only when the tag's signature verifies against the release keys
+(step 5 of [the console serves a person's settings (RT-6.48)](arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)).
+The pin informs a host; it installs and blocks nothing.
+
+1. **Fetch the signed tag and keep its object** where the console reads it:
+
+   ```bash
+   git fetch origin tag v0.110.0
+   git cat-file tag v0.110.0 > v0.110.0.tag      # the exact bytes, signature included
+   git rev-parse 'v0.110.0^{commit}'             # the commit to pin
+   ```
+
+2. **The release keys,** in authorized_keys form, one per line,
+   `<type> <base64> [comment]`: the owner's release keys, `ssh-ed25519` or a security
+   key's `sk-ssh-ed25519`. No principal and no options (`namespaces=`,
+   `no-touch-required`, `cert-authority`): a line with one refuses the whole file.
+   Take them from where you trust them, never from the tagged tree.
+3. **Set the pin:**
+
+   | Setting | Value |
+   |---|---|
+   | `CB_CONSOLE_PIN_TAG` | `v0.110.0` |
+   | `CB_CONSOLE_PIN_COMMIT` | the 40 hex characters of step 1 |
+   | `CB_CONSOLE_PIN_TAG_FILE` | the tag object's file |
+   | `CB_CONSOLE_RELEASE_SIGNERS_FILE` | the release keys' file |
+
+   Tag and commit both or neither; a tag file without them stops the start.
+4. **Restart the console.** It checks the pin once at its start, as
+   `git verify-tag` would with those keys as allowed signers. Its log says
+   `the pin v0.110.0 at … is verified`, `/healthz` answers `pin: verified`, and
+   `/settings/v1` serves `"pin": {"tag", "commit"}`.
+5. **When it does not verify,** the console serves `"pin": null` with one reason,
+   `/healthz` says `pin: not verified: <reason>`, and the log has the detail:
+
+   | Reason | What to check |
+   |---|---|
+   | `unsigned` | the tag file is set and readable, and the tag is a signed one |
+   | `bad signature` | the file holds the exact bytes of `git cat-file tag`, nothing added |
+   | `unsupported key` | the tag is signed with an Ed25519 key (`ssh-ed25519` or a security key), not RSA or ECDSA |
+   | `unknown signer` | the signers file is set, readable, without options, and holds the key that signed |
+   | `commit mismatch` | `CB_CONSOLE_PIN_COMMIT` is the tag's commit, and the tag points at a commit |
+   | `tag mismatch` | `CB_CONSOLE_PIN_TAG` is the tag the file holds |
+
+   The console never falls back to the pin it verified before: fix the setting and
+   restart.
