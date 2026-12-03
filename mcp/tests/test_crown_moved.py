@@ -288,6 +288,7 @@ async def test_a_crown_moved_post_by_another_agent_moves_nothing_and_gives_no_ev
     inbox = WebSocketInbox(client=StallClient(), source=FakeEvents())
     monkeypatch.setattr(server, "_inbox", inbox)
     monkeypatch.setattr(server, "_client", StallClient())
+    monkeypatch.setattr(server, "_adopt_tried", True)  # no session take-over in this test (an earlier test may name the client)
     [item] = await server._event_items([ClassifiedEvent(kind="watched_channel", post=fake)])
     assert item["kind"] == "watched_channel" and item.get("quiet") is True and "to_me" not in item
 
@@ -299,6 +300,7 @@ async def test_the_event_reaches_the_agent_as_the_servers_own(monkeypatch: pytes
     monkeypatch.setattr(server, "_inbox", inbox)
     monkeypatch.setattr(server, "_get_inbox", lambda: inbox)
     monkeypatch.setattr(server, "_client", StallClient())
+    monkeypatch.setattr(server, "_adopt_tried", True)  # no session take-over in this test (an earlier test may name the client)
     monkeypatch.setattr(crownmove, "sink", server._crown_moved_event)
     a, b = crownmove.Agent(NAME_A, "agent-a"), crownmove.Agent(NAME_ME, "agent-me")
     crownmove.tell(to_me=True, old=a, new=b, why="lapsed")

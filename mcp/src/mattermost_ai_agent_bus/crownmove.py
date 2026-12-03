@@ -131,9 +131,7 @@ def line(old: Agent, new: Agent, why: str) -> str:
 
 
 def props(old: Agent, new: Agent, why: str) -> dict[str, Any]:
-    out = a2a.props(kind=a2a.CROWN_MOVED) or {}
-    out["a2a"] = {**out.get("a2a", {}), "from": old.name, "to": new.name, "why": why}
-    return out
+    return a2a.crown_moved_props(old.name, new.name, why)
 
 
 def tell(*, to_me: bool, old: Agent, new: Agent, why: str) -> None:

@@ -251,6 +251,14 @@ def props(message: str = "", to: str = "", kind: str = "",
     return out or None
 
 
+def crown_moved_props(old: str, new: str, why: str) -> dict[str, Any]:
+    """The props of the server's `crown_moved` line (ADR-007 amendment 2 point 2, #539): the kind
+    and who had it, who has it, why; told, never believed (no server acts on them)."""
+    out = props(kind=CROWN_MOVED) or {}
+    out["a2a"] = {**out.get("a2a", {}), "from": old, "to": new, "why": why}
+    return out
+
+
 # RT-6.16 step 8: the props an agent may add to its own posts (post_message,
 # reply_in_thread): only keys with the configured prefix, for what a caller outside
 # the bus (a bridge) reads from them. The bus's own keys (a2a, agent_card, ...) never
