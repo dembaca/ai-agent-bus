@@ -111,7 +111,8 @@ before 0.5.0 are described in the git history.
   running version, the reason); the pin informs and blocks nothing. The console's value rule and
   its escaping moved into the shared `served.py`, and the console's address now has no case in
   its host. Without `CB_SETTINGS_URL` nothing changes. The `bin/` scripts' own Mattermost paths
-  for a bot handed in by hand still read their values from the shell.
+  for a bot handed in by hand still read their values from the shell. The fetch's worker stops at
+  the deadline on its own, and a store another user owns is refused (#553 follow-up).
 
 - **Every move of the crown is told, and `release` names whom it hands to (#539, ADR-007
   amendment 2 points 2 and 3).** When the crown comes to an agent without a `take` of its own or a

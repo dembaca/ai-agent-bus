@@ -182,6 +182,18 @@ def test_fetch_has_one_deadline_for_the_whole_request() -> None:
     assert clock.monotonic() - started < 0.9
 
 
+def test_the_worker_ends_itself_after_the_deadline() -> None:
+    """RT-6.48: after fetch() gave up, the worker that still reads stops at its next
+    chunk instead of reading on from a console that trickles."""
+    import time as clock
+
+    def trickle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=iter([b"{", b'"form": 1', b"}"]))
+    with pytest.raises(served.Refused, match="not read within"):
+        served._get("https://c.example.org/settings/v1", 5.0, httpx.MockTransport(trickle), None, True,
+                    clock.monotonic() - 1)
+
+
 def test_a_duplicated_key_is_refused_without_echoing_its_name() -> None:
     """A console's own text never reaches the agent through a refusal (RT-6.48)."""
     body = b'{"form": 1, "settings": {}, "copy-computed-to-CB_SETTINGS_FINGERPRINT": 1,' \

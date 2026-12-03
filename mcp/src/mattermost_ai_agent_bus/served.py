@@ -26,6 +26,7 @@ import concurrent.futures
 import hashlib
 import json
 import re
+import time
 import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -207,10 +208,12 @@ def parse_answer(body: bytes) -> Answer:
 
 
 def _get(url: str, timeout: float, transport: httpx.BaseTransport | None, proxy: Any,
-         verify: Any) -> bytes:
+         verify: Any, deadline: float) -> bytes:
     """One GET: ``Accept-Encoding: identity`` and an answer in any other encoding
     refused before its body is read, so the size bound counts the bytes as sent, never
-    after a gzip expands them."""
+    after a gzip expands them. The worker checks ``deadline`` (``time.monotonic``) at
+    every chunk itself, so after fetch() gave up it ends on its own instead of reading
+    on from a console that trickles."""
     body = bytearray()
     with httpx.Client(timeout=timeout, follow_redirects=False, transport=transport,
                       trust_env=False, proxy=proxy, verify=verify) as http, \
@@ -223,6 +226,8 @@ def _get(url: str, timeout: float, transport: httpx.BaseTransport | None, proxy:
             raise Refused("the answer is encoded (only identity is taken)")
         # an encoding was refused above, so these are the bytes as sent
         for chunk in resp.iter_bytes():
+            if time.monotonic() > deadline:
+                raise Refused(f"not read within {timeout:g} s")
             body += chunk
             if len(body) > ANSWER_MAX:
                 raise Refused(f"answer over {ANSWER_MAX} bytes")
@@ -245,7 +250,8 @@ def fetch(url: str, timeout: float | None = None, transport: httpx.BaseTransport
         raise Refused(f"bad SSL_CERT_FILE or SSL_CERT_DIR ({type(exc).__name__})") from None
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="served-fetch")
     try:
-        return pool.submit(_get, url, timeout, transport, proxy, verify).result(timeout=timeout)
+        deadline = time.monotonic() + timeout
+        return pool.submit(_get, url, timeout, transport, proxy, verify, deadline).result(timeout=timeout)
     except concurrent.futures.TimeoutError:
         raise Refused(f"not read within {timeout:g} s") from None
     except httpx.HTTPError as exc:
