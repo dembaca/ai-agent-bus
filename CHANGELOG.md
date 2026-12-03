@@ -20,6 +20,18 @@ before 0.5.0 are described in the git history.
   are no id). `attach`'s file scan (the outbox, #521) moved onto the same module
   (`secret_lines`, refused by line number), with #521's patterns and tests; a `git` remote's
   userinfo passes there.
+- **The install decision for 0.110.0, decided by the owner (#527, #540).** An addition to the
+  console's decision (ADR-015): the console serves a person's settings, read-only and public,
+  fetched at the MCP server's first start from the console's address alone; six values are
+  fingerprinted (SHA-256 over a canonical form), the operator hands the fingerprint out by
+  another way, the first start shows it beside the computed one, and a rotation accepts two;
+  OpenCode and pi as npm packages, published only by the workflow on the signed tag through
+  trusted publishing, and the MCP server by `uvx` from the release's commit; a signature check
+  where the administrator pins the version, in 0.110.0 in the console's served settings, none
+  on a host (ADR-011 gets a pointer to what holds now); a withdrawn release as a claim of the
+  bridge's signed release record; the trust list not served; an operator guide. Two new risks
+  (RISK-41, RISK-42). Not built yet: each part takes the full way (hook trust, release and
+  signing).
 
 - **Docs: the crown's amendment (ADR-007 amendment 2, #539), decided by the owner, not built yet.**
   A coordinator started as a channel keeps the crown while idle as long as its channel is
