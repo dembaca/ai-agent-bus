@@ -108,7 +108,7 @@
   font-size: 11px;
   font-weight: 600;
   letter-spacing: .04em;
-  color: var(--idle);
+  color: var(--muted);
   background: var(--idle-bg);
 }
 /* an empty chip keeps its column, so the text stays in the third */
