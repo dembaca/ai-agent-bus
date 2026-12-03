@@ -29,6 +29,21 @@ survives the container. No agent sees it. Remove it with `docker volume rm vibe-
 4. The bus login of the MCP server is a Keycloak device login: approve it as alice with
    `dev/compose/approve.py <link> alice` on the host (the container has no secret).
 
+## Runs without a terminal (agents)
+
+`dev/vibe/run.sh cmd <command>` is `shell` without `-t`, for one command; `VIBE_NAME` names
+the container so a second shell can `docker exec` into it. The two probes of the spike:
+
+- `run.sh cmd bash /repo/dev/vibe/probe-hooks.sh`: Vibe's own hooks in a scratch project
+  (`session_start`, `pre_agent`, `post_agent` with one `deny`, `session_end`), one `-p` run.
+  `PROBE_PROMPT`, `PROBE_REASON` and `PROBE_AGENTS` (an `AGENTS.md`) vary the run.
+- `VIBE_NAME=vibe-probe run.sh cmd bash /repo/dev/vibe/probe-mcp.sh`: the bus tools under `-p`,
+  then `--resume` of that session. While run one waits, approve the server's device login from
+  the host: `docker exec vibe-probe cat /tmp/link`, then `dev/compose/approve.py <link> alice`.
+
+Both read nothing from `~/.vibe` and stop at `--max-turns`/`--max-price`. The answers are on
+#532.
+
 ## Open questions to settle (from #532)
 
 1. Do hooks need `enable_experimental_hooks`?

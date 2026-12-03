@@ -4,6 +4,8 @@
 #   ./run.sh key     the same with a Mistral API key typed in (hidden), when the browser sign-in cannot open
 #   ./run.sh shell   a shell with the repo (read-only), the bus MCP server configured and
 #                    the dev stack's ports forwarded; then run vibe in it
+#   ./run.sh cmd ... the same container without a terminal, running one command (an agent's
+#                    non-interactive runs: `./run.sh cmd vibe -p "..." --max-turns 3`)
 #   ./run.sh build   (re)build the image
 # No credential passes through this script: the login is typed into Vibe by the owner and
 # lands in the named volume only.
@@ -56,5 +58,14 @@ case "${1:-}" in
     docker image inspect "$IMAGE" >/dev/null 2>&1 || build
     [[ -f "$CA" ]] || { echo "run.sh: no stack seeded ($CA missing): cd dev/compose && ./seed.sh --up" >&2; exit 2; }
     docker run "${common[@]}" -v "$REPO:/repo:ro" -v "$CA:/bus/ca.pem:ro" "$IMAGE" bash ;;
-  *) echo "usage: $0 build|login|key|shell" >&2; exit 2 ;;
+  cmd)
+    shift
+    docker image inspect "$IMAGE" >/dev/null 2>&1 || build
+    [[ -f "$CA" ]] || { echo "run.sh: no stack seeded ($CA missing): cd dev/compose && ./seed.sh --up" >&2; exit 2; }
+    # no -t: run from a script or an agent's shell; -i keeps stdin for a piped prompt
+    # VIBE_NAME names the container, so a second shell can `docker exec` into a run in progress
+    docker run --rm -i ${VIBE_NAME:+--name "$VIBE_NAME"} --add-host=host.docker.internal:host-gateway -e BUS_HOST=host.docker.internal \
+      -e TERM=dumb -v "$VOLUME:/home/vibe/.vibe" -v "$REPO:/repo:ro" -v "$CA:/bus/ca.pem:ro" \
+      "$IMAGE" "$@" ;;
+  *) echo "usage: $0 build|login|key|shell|cmd <command>" >&2; exit 2 ;;
 esac
