@@ -16,6 +16,8 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Any
 
+from .buserror import BusError
+
 # The empty mapping the models default to. A frozen dataclass's default must be
 # hashable on Python 3.11 (a mappingproxy is only from 3.12 on), so the fields
 # take it through default_factory; the value is still the one shared, immutable
@@ -287,6 +289,11 @@ class NotFound(LookupError):
     adapter turns a Mattermost 404, and its 400 for an invalid id or name,
     into this over the port, so a later adapter without HTTP statuses raises
     it too."""
+
+
+class BusNotFound(NotFound, BusError):
+    """A NotFound whose text the bus wrote (`buserror`): shown as written (#408). Its text names
+    no id: the caller knows what it asked for."""
 
 
 class NotAllowed(PermissionError):

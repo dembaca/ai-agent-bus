@@ -32,6 +32,7 @@ from . import (
     identity, natsbus, nobot, profile, receipt, release, remind, session_file, slim, stall, stats, tasks, unanswered, unread, usage,
 )
 from .a2a import attachment_props, props_view, with_debug
+from .buserror import BusError
 from .compose import BusClient
 from .homes import guest_ids
 from .ids import InvalidId, dm_seq, mm_id, mm_name, post_id_arg
@@ -40,7 +41,7 @@ from .nats_port import NatsPortError
 from .natsbus import NatsBusError
 from .port import ChatPort
 from .registration import RegistrationPort
-from . import sandbox
+from . import sandbox, secret_scan
 from .sandbox import corral_sandbox, sandbox_refusal
 from .websocket_inbox import FYI_EVENTS, OWN_EVENTS, WebSocketInbox, channel_type
 
@@ -538,48 +539,10 @@ ArgModelBase.model_config["extra"] = "forbid"
 
 
 # What a crash's text may not carry out of the server (the NATS pilot's empty error made
-# this the only place a cause is readable). A text that looks like it holds a credential
-# is replaced by the type alone: a tool's error is for an agent, never for a token.
-_SECRETISH = re.compile(
-    r"(?i)(?:token|secret|password|passwd|pwd|credential|session|authorization|auth|cookie"
-    r"|bearer|basic|mmauth|enrollment|sig|code|key|seed|jwt)"
-    r"|://[^\s/@]+@")
-# A run of characters that can carry a key, but not an id: the bus's own ids are a Mattermost
-# id (26 lower-case letters and digits), a NATS name (`nats-` and its hash) or a NATS post id
-# (`n1:<channel>:<n>`, which the run never holds whole because of its colons). #429 point 2:
-# a plain NotFound was hidden because the post id in it looked like a credential.
-_RUN = re.compile(r"[A-Za-z0-9+/=_-]{20,}")
-_NATS_NAME = re.compile(r"nats-[a-z0-9]{24,26}")
-_MM_ID = re.compile(r"[a-z0-9]{26}")
-# A run after one of these is an id the message names (`post 9qftu…`), not a bare token.
-_ID_WORDS = ("post", "channel", "user", "thread", "root")
-
-
-def _id_named(text: str, start: int) -> bool:
-    """Whether the word right before `start` names an id (a post, a channel, a user …)."""
-    before = text[:start].rstrip(" :=\"'([{<#")
-    return bool(before) and (before.split() or [""])[-1].lower() in _ID_WORDS
-
-
-def _secretish(text: str, *, tokens: bool = True) -> bool:
-    """Whether a message may carry a credential (RT-6.11 step 1): a word that names one, a
-    userinfo URL, or a run that is no id.
-
-    A NATS name (`nats-…`) is always an id. A bare 26-character lower-case run is not: a
-    Mattermost bot, personal-access or session token has exactly an id's shape, so it is shown
-    only where an id-naming word is in front of it (`NotFound: post 9qftu…`, #441's review).
-    `tokens=False` for an HTTP cause, whose parts are no not-found: no 26-character run is
-    shown then."""
-    if _SECRETISH.search(text):
-        return True
-    for m in _RUN.finditer(text):
-        run = m.group(0)
-        if _NATS_NAME.fullmatch(run):
-            continue
-        if tokens and _MM_ID.fullmatch(run) and _id_named(text, m.start()):
-            continue
-        return True
-    return False
+# this the only place a cause is readable): a credential-shaped value is redacted in place
+# (secret_scan, #408), so a message that only names a setting stays readable; a text that
+# cannot be judged is replaced by the type alone. A tool's error is for an agent, never for
+# a token.
 CAUSE_MAX = 300  # one bounded line: an error answer is read by an agent, not a log
 
 
@@ -587,9 +550,12 @@ def _cause_text(cause: BaseException) -> str:
     """A crash as one bounded line: its type and its own text, never a credential.
 
     Found in the NATS pilot: 0.98.0 answered "Error executing tool announce" with no
-    cause at all, and only the host log named it. The text a tool raises can carry what
-    a person pasted into it, so anything that looks like a token, a password or a long
-    key is replaced by the type alone.
+    cause at all, and only the host log named it. A refusal the bus wrote itself
+    (`buserror.BusError`: a literal or a template of constants) is shown as written, so
+    `MM_REG_SECRET is required for session_start` reads whole (#408). Any other text can
+    carry what a person pasted into it: a secret's word anywhere in it leaves only the type,
+    as before #408, and a text without one loses every credential-shaped value in place
+    (`secret_scan.error_text`).
 
     An `httpx.HTTPStatusError` is the exception: its own text carries the URL, so it was
     hidden whole and a 403 from the registrar read like any other failure (#263). Its line
@@ -602,9 +568,15 @@ def _cause_text(cause: BaseException) -> str:
     if http is not None:
         return http
     text = " ".join(str(cause).split())
-    if _secretish(text, tokens=name == "NotFound"):
+    if isinstance(cause, BusError):
+        shown: str | None = text  # the bus wrote it: a literal or a template of constants (buserror)
+    else:
+        # judged whole, cut only for showing; a secret's word anywhere, or a text too long to
+        # judge, leaves only the type (the crown's cut on #530)
+        shown = secret_scan.error_text(text, named_ids=name == "NotFound")
+    if shown is None:
         return f"{name} (details hidden: the message may carry a credential)"
-    body = f"{name}: {text}" if text else name
+    body = f"{name}: {shown}" if shown else name
     return body[:CAUSE_MAX] + ("…" if len(body) > CAUSE_MAX else "")
 
 
@@ -630,8 +602,7 @@ def _http_cause(cause: BaseException) -> str | None:
         return None
     method = str(getattr(request, "method", "") or "")
     reason = str(getattr(response, "reason_phrase", "") or "")
-    if _secretish(method, tokens=False) or _secretish(path, tokens=False) \
-            or _secretish(unquote(path), tokens=False) or _secretish(reason, tokens=False):
+    if any(secret_scan.http_gate(part) for part in (method, path, unquote(path), reason)):
         line = f"{type(cause).__name__} {status} {scheme}://{host}"
     else:
         line = " ".join(f"{type(cause).__name__} {status} {reason} ({method} {scheme}://{host}{path})".split())

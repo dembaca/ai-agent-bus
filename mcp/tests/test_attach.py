@@ -13,7 +13,7 @@ import httpx
 import pytest
 from fakes import BOT, WORK, HookClient
 
-from mattermost_ai_agent_bus import attach, hookapi, server
+from mattermost_ai_agent_bus import attach, hookapi, secret_scan, server
 from mattermost_ai_agent_bus.client import MattermostAdapter
 from mattermost_ai_agent_bus.model import Channel, NotFound, Refused
 
@@ -661,7 +661,7 @@ async def test_the_scan_is_bounded_in_time_on_a_huge_line(tmp_path, monkeypatch)
     outbox, box = await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
     import time as _time
 
-    (box.path / "big.txt").write_text("ok\n" + "x" * (attach._SCAN_LINE_MAX + 100) + "\n")
+    (box.path / "big.txt").write_text("ok\n" + "x" * (secret_scan.MAX_LINE + 100) + "\n")
     t0 = _time.monotonic()
     with pytest.raises(attach.NotAllowed, match="line 2"):
         await attach.read_file("kohry2", "big.txt")

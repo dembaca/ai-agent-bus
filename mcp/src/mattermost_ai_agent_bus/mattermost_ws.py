@@ -18,6 +18,7 @@ from typing import Any, Protocol, runtime_checkable
 from websockets.asyncio.client import connect as ws_connect
 
 from .client import post_of, reaction_of, read_links, ws_url_from_http
+from .buserror import BusRuntimeError
 from .events import ChatEvent, MembershipEvent, PostEvent, ReactionEvent
 
 log = logging.getLogger(__name__)
@@ -148,7 +149,7 @@ class MattermostEvents:
         socket still open from before is closed first (#250), so the source
         never holds two connections."""
         if not self.client.token:
-            raise RuntimeError("bot token required for WebSocket")
+            raise BusRuntimeError("bot token required for WebSocket")
         previous, self._ws = self._ws, None
         await _close_quietly(previous)
         self._ws = await ws_connect(ws_url_from_http(self.client.base_url))

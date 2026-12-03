@@ -21,6 +21,7 @@ import httpx
 
 from . import a2a, asks, attest, links, owners, ownpost, profile, release, session_file, stats, unanswered
 from . import watermark
+from .buserror import BusRuntimeError
 # Neutral helpers that lived here, re-exported: client.X is the moved X.
 from .a2a import DEBUG_TITLE as DEBUG_TITLE, JWS_MIN as JWS_MIN, PROP_VALUE_MAX as PROP_VALUE_MAX
 from .a2a import attachment_props as attachment_props, props_view as props_view, with_debug as with_debug
@@ -554,7 +555,9 @@ class MattermostAdapter:
     def _auth_headers(self, bearer: str | None = None) -> dict[str, str]:
         tok = bearer if bearer is not None else self.token
         if not tok:
-            raise RuntimeError(self.no_bot or "bot token required (outside a corral sandbox: session_start or CB_MM_BOT_TOKEN)")
+            if self.no_bot:
+                raise RuntimeError(self.no_bot)
+            raise BusRuntimeError("bot token required (outside a corral sandbox: session_start or CB_MM_BOT_TOKEN)")
         return {"Authorization": f"Bearer {tok}"}
 
     async def _api(
@@ -592,9 +595,9 @@ class MattermostAdapter:
         if self.no_bot:  # plan B piece 14a: decided at the start, kept (nobot.py)
             raise RuntimeError(self.no_bot)
         if not self.reg_secret:
-            raise RuntimeError("MM_REG_SECRET is required for session_start")
+            raise BusRuntimeError("MM_REG_SECRET is required for session_start")
         if not self.register_url:
-            raise RuntimeError("MM_REGISTER_URL is required for session_start")
+            raise BusRuntimeError("MM_REGISTER_URL is required for session_start")
         # Already this session's bot (taken over after `claude --continue`, or a
         # second call): registering again would abandon it (RT-6.10).
         if self.session is not None and self.token:
@@ -1107,14 +1110,14 @@ class MattermostAdapter:
             raise RuntimeError(self.no_bot)
         short = name or (self.session.name if self.session else os.environ.get("MM_REG_BOT_NAME"))
         if not short:
-            raise RuntimeError("no agent name; pass name or call session_start first")
+            raise BusRuntimeError("no agent name; pass name or call session_start first")
         short = mm_name(short.removeprefix(session_file.agent_prefix()), "agent")
         uid = self.bot_id
         if not self.register_url:
-            raise RuntimeError("MM_REGISTER_URL is required for session_end")
+            raise BusRuntimeError("MM_REGISTER_URL is required for session_end")
         bearer = self.reg_secret or self.token
         if not bearer:
-            raise RuntimeError("MM_REG_SECRET or bot token required for session_end")
+            raise BusRuntimeError("MM_REG_SECRET or bot token required for session_end")
         resp = await self._http().delete(
             f"{self.register_url}/{short}",
             headers={"Authorization": f"Bearer {bearer}"},
