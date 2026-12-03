@@ -7161,7 +7161,8 @@ every start, the release's commit, the pin's failure rule) and the six points
 below with their recommendations (bus ask n1:ai-agent-bus-dev:7356, 👍 "all ten
 as written"). The crown of a listening coordinator stays with its own issue
 (#539).
-**Not built.** It touches hook trust and release and signing, so every part
+**Not built,** but for the console's side of points 1, 2 and 4 (*Built
+(0.110.0)* below). It touches hook trust and release and signing, so every part
 takes the full way, the security read included. The two reads of this addition's draft (PR #540) went in on the
 same day: one fingerprint over six values instead of the keys alone, the
 refetch at every start, the release's commit instead of the tag's name, and
@@ -7434,6 +7435,42 @@ to RISK-35 of that amendment are not entered; their numbers stay free for it.
 **Risks created:** the console's address and the operator's hand-out as the
 anchor of a host's settings (RISK-41) and the packages as a second release
 path (RISK-42).
+
+**Built (0.110.0): the console's side** (plan row 6, the served settings; the
+console server, RT-6.48). What the build decided where the text above left it
+open:
+
+- **The path and the shape.** `GET /settings/v1`, answering
+  `{"form": 1, "settings": {…}, "pin": {"tag", "commit"}}` under the host's own
+  names, or `"pin": null` with `"pin_status"`, one of `unsigned`,
+  `bad signature`, `unknown signer`, `commit mismatch`, `tag mismatch` and
+  `no pin`; the detail of a failed check goes to the log only. With no value set
+  the settings object is empty, never a 404. No CORS header.
+- **The values' source.** A console setting per served value,
+  `CB_CONSOLE_SERVE_<rest>` (`docs/env-names.md`), never the console's own
+  issuer, client or NATS address, each checked at the start.
+- **The rate numbers and the trusted-proxy rule.** One global token bucket of
+  300 a minute; a per-client bucket of 20 a minute only behind a proxy listed in
+  `CB_CONSOLE_TRUSTED_PROXIES`, the client found as the bridge finds it for its
+  read buckets (the right-most `X-Forwarded-For` entry that is no trusted
+  proxy); `429` with `Retry-After` over the bound.
+- **The pin from a tag-object file.** The pin is `CB_CONSOLE_PIN_TAG` and
+  `CB_CONSOLE_PIN_COMMIT`; the evidence is the tag object's bytes
+  (`CB_CONSOLE_PIN_TAG_FILE`, `git cat-file tag v<x.y.z>`), checked once at the
+  start against the release keys (`CB_CONSOLE_RELEASE_SIGNERS_FILE`,
+  authorized_keys form, no options) as `git verify-tag` would, in Python, since
+  the image has no git. A security key's user-presence flag is under the
+  signature and no rule reads it, as `ssh-keygen -Y verify` reads none (OpenSSH
+  10.6p2 accepts a signature without it and refuses `no-touch-required` in an
+  allowed-signers file as an unknown option). The health answer names the pin's
+  state; a pin that does not verify leaves the console ready.
+- **The fingerprint's code** is the MCP package's (`served.py`), so the host's
+  side computes byte for byte what the operator's command
+  (`console-settings-fingerprint`) prints.
+
+The host's side (the fetch at every start, the comparison, the cache, the two
+accepted fingerprints at a rotation, `bus_info` and the login command) is not
+built yet.
 
 ## ADR-016: The bus without a chat as its source
 

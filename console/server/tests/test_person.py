@@ -715,7 +715,7 @@ async def test_healthz_is_ready_when_nats_answers() -> None:
     await c.start()
     try:
         status, _h, body = await get(c, "/healthz")
-        assert (status, body) == (200, b"ok")   # no login, no fleet: ready
+        assert (status, body) == (200, b"ok\npin: no pin")   # no login, no fleet: ready
         server.close()
         await server.wait_closed()
         c._reach = None                          # past the 5 s cache

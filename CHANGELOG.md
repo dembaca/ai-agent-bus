@@ -75,6 +75,24 @@ before 0.5.0 are described in the git history.
   fingerprint hand-out, the version pin), and sizing figures and minimum versions are not
   written, for want of a source.
 
+- **The console serves a person's settings (plan row 6, the console's side; RT-6.48).**
+  `GET /settings/v1` is the console's first route without a login: read-only, from memory,
+  `{"form": 1, "settings": {…}, "pin": …}` under the host's own names, each value from a
+  console setting of its own (`CB_CONSOLE_SERVE_*`, eleven, checked at the start), no CORS
+  header, `Cache-Control: no-store`. Its rate bound is its own, apart from the login's: 300 a
+  minute in all, and 20 a minute per client behind a proxy listed in the new
+  `CB_CONSOLE_TRUSTED_PROXIES`, the client found as the bridge finds it; over it a `429` with
+  `Retry-After`. The version pin (`CB_CONSOLE_PIN_TAG`, `CB_CONSOLE_PIN_COMMIT`) is served only
+  when the tag object (`CB_CONSOLE_PIN_TAG_FILE`) verifies at the start against the release keys
+  (`CB_CONSOLE_RELEASE_SIGNERS_FILE`), as `git verify-tag` would, in Python, `ssh-ed25519` and
+  security keys alike; otherwise `"pin": null` with one fixed reason, also named by `/healthz`,
+  which now answers `ok` and a `pin:` line. The new operator command
+  `console-settings-fingerprint <console address>` prints the six fingerprinted values and
+  their fingerprint, whose canonical form is the MCP package's (`served.py`), and says they
+  prove nothing until compared with the services. The operator guide's two chapters on the
+  hand-out and the pin are written. The host's side (the fetch at start and the comparison)
+  comes with its own build.
+
 ## 0.109.0
 
 Needs: bridge on this release before the login service.

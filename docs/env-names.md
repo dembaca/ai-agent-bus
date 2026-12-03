@@ -649,7 +649,7 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 have no `MM` in their names; the rename gives them one, as the rule says:
 `CB_BRIDGE_MM_BOT_PREFIX` and `CB_BRIDGE_MM_HIDE_BOT_DM`.
 
-### The console (21)
+### The console (37)
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
 | `CONSOLE_ADDR` | `CB_CONSOLE_ADDR` | no | `console/server/src/console_server/config.py` | |
@@ -671,6 +671,22 @@ have no `MM` in their names; the rename gives them one, as the rule says:
 | `CONSOLE_STATS_SUBJECT` | `CB_CONSOLE_STATS_SUBJECT` | no | same | |
 | `CB_CONSOLE_NAME_PREFIXES` | `CB_CONSOLE_NAME_PREFIXES` | no | same, `fleet.py` | new with #467: no old spelling; the bot username prefixes the agent list strips |
 | `CONSOLE_TOKEN_ALGS` | `CB_CONSOLE_TOKEN_ALGS` | no | same | |
+| `CB_CONSOLE_SERVE_LOGIN_ISSUER` | `CB_CONSOLE_SERVE_LOGIN_ISSUER` | no | `console/server/src/console_server/config.py` | new with 0.110.0 (RT-6.48): no old spelling; served as `CB_LOGIN_ISSUER`; `https://` with a host, no user, query or fragment; never the console's own issuer, client or NATS address, no control character in any served value |
+| `CB_CONSOLE_SERVE_LOGIN_CLIENT_ID` | `CB_CONSOLE_SERVE_LOGIN_CLIENT_ID` | no | same | served as `CB_LOGIN_CLIENT_ID` |
+| `CB_CONSOLE_SERVE_NATS_URL` | `CB_CONSOLE_SERVE_NATS_URL` | no | same | served as `CB_NATS_URL`; one or more `tls://` URLs, comma or blank separated |
+| `CB_CONSOLE_SERVE_RECORDS_URL` | `CB_CONSOLE_SERVE_RECORDS_URL` | no | same | served as `CB_RECORDS_URL`; `https://`, as the issuer |
+| `CB_CONSOLE_SERVE_REGISTRAR_KEYS` | `CB_CONSOLE_SERVE_REGISTRAR_KEYS` | no | same | served as `MM_REGISTRAR_KEYS`; every entry a key, parsed as the hosts parse `MM_REGISTRAR_KEYS` |
+| `CB_CONSOLE_SERVE_MM_CHAT_URL` | `CB_CONSOLE_SERVE_MM_CHAT_URL` | yes | same | served as `CB_MM_CHAT_URL`; `https://`, as the issuer |
+| `CB_CONSOLE_SERVE_MM_TEAM` | `CB_CONSOLE_SERVE_MM_TEAM` | yes | same | served as `CB_MM_TEAM` |
+| `CB_CONSOLE_SERVE_MM_CHANNEL` | `CB_CONSOLE_SERVE_MM_CHANNEL` | yes | same | served as `CB_MM_CHANNEL` |
+| `CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL` | `CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL` | yes | same | served as `CB_MM_PROJECT_CHANNEL` |
+| `CB_CONSOLE_SERVE_NATS_HOMES` | `CB_CONSOLE_SERVE_NATS_HOMES` | no | same | served as `CB_NATS_HOMES` |
+| `CB_CONSOLE_SERVE_MM_BRIDGE_BOT` | `CB_CONSOLE_SERVE_MM_BRIDGE_BOT` | yes | same | served as `CB_MM_BRIDGE_BOT` |
+| `CB_CONSOLE_TRUSTED_PROXIES` | `CB_CONSOLE_TRUSTED_PROXIES` | no | same, `served.py` | new with 0.110.0: IPs or CIDRs, comma-separated, as `CB_BRIDGE_TRUSTED_PROXIES`; only their `X-Forwarded-For` gives `/settings/v1` a per-client bucket, empty: the global bucket alone |
+| `CB_CONSOLE_PIN_TAG` | `CB_CONSOLE_PIN_TAG` | no | same, `pin.py` | new with 0.110.0: the pinned release, `v<x.y.z>`; with `CB_CONSOLE_PIN_COMMIT`, both or neither |
+| `CB_CONSOLE_PIN_COMMIT` | `CB_CONSOLE_PIN_COMMIT` | no | same | new with 0.110.0: the pinned tag's commit, 40 hex |
+| `CB_CONSOLE_PIN_TAG_FILE` | `CB_CONSOLE_PIN_TAG_FILE` | no | same | new with 0.110.0: the tag object's bytes (`git cat-file tag v<x.y.z>`), checked at the start |
+| `CB_CONSOLE_RELEASE_SIGNERS_FILE` | `CB_CONSOLE_RELEASE_SIGNERS_FILE` | no | same | new with 0.110.0: the release keys in authorized_keys form, no options; unset: the pin is `unknown signer` |
 | `CONSOLE_WEB_DIR` | `CB_CONSOLE_WEB_DIR` | no | same, `app.py`; `console/server/Dockerfile` | |
 | `VITE_CONSOLE_API` | `VITE_CB_CONSOLE_API` | no | `console/web/src/main.tsx`, `console/web/src/api/http.ts`, `console/web/vite.config.ts`; `console/server/Dockerfile` | build time only; Vite passes only `VITE_` names to the page, so `VITE_` stays in front; since 0.106.0 the app reads the new name only, and `vite.config.ts` refuses the build when the old name is set alone or to a different value, and warns when both are equal (0.103.0 to 0.105.0: the new name first, else the old one) |
 ### The OpenCode plugin (6)

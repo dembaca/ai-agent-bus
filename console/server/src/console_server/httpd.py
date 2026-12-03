@@ -162,8 +162,7 @@ class Httpd:
                             break
                         if len(h) > MAX_LINE or len(headers) >= MAX_HEADERS:
                             raise ValueError("head too big")
-                        name, _, value = h.decode("latin-1").partition(":")
-                        headers[name.strip().lower()] = value.strip()
+                        _header(headers, h)
                     if parts[0] == "POST":
                         # a POST carries no body the console reads (the
                         # logout's form is empty): a small one is drained;
@@ -180,6 +179,9 @@ class Httpd:
                 # the method as a pseudo-header: no line of the head can
                 # name it (a leading ":" leaves an empty name)
                 headers[":method"] = parts[0]
+                # the connection's peer, likewise out of any line's reach: the
+                # served settings' rate bound reads it (RT-6.48)
+                headers[":peer"] = _peer(writer)
             except (asyncio.TimeoutError, ValueError, ConnectionError,
                     asyncio.IncompleteReadError) as exc:
                 writer.write(Response(status=getattr(exc, "status", 400)).head())
@@ -209,6 +211,24 @@ class Httpd:
                 await writer.wait_closed()
             except (ConnectionError, OSError):
                 pass
+
+
+def _header(headers: dict[str, str], line: bytes) -> None:
+    """One header line into ``headers``, its name lowercased; a later line
+    replaces an earlier one, but ``X-Forwarded-For`` lines are joined in order
+    as one list (RFC 9110 5.3), so its right-most entry stays the proxy's own."""
+    name, _, value = line.decode("latin-1").partition(":")
+    name = name.strip().lower()
+    if name == "x-forwarded-for" and name in headers:
+        headers[name] += ", " + value.strip()
+    else:
+        headers[name] = value.strip()
+
+
+def _peer(writer: asyncio.StreamWriter) -> str:
+    """The connection's peer address ("" when the transport names none)."""
+    peer = writer.get_extra_info("peername")
+    return str(peer[0]) if isinstance(peer, tuple) and peer else ""
 
 
 async def write_event(writer: asyncio.StreamWriter,

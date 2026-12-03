@@ -31,6 +31,7 @@ ALLOWED = {
     "nats_port.py": "the NATS adapter: the bus's note (a2a) as the flat props of message format v1 and "
                     "back, no Mattermost carrier (RT-6.36)",
     "login.py": "Keycloak's device flow and token endpoint over HTTP: no chat carrier (RT-6.34)",
+    "served.py": "the console's served settings over HTTP, no chat carrier (RT-6.48)",
 }
 # Keys that are a carrier wherever they appear.
 CARRIERS = {

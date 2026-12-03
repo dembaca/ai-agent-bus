@@ -1,0 +1,201 @@
+"""The settings a console serves to a person's host, and their fingerprint
+(ADR-015, the addition of 2026-12-03, points 1 and 2; RT-6.48).
+
+The console answers ``GET /settings/v1`` with ``{"form": 1, "settings": {...},
+"pin": ...}``, the settings under the host's own names. Nothing served is
+trusted at its first fetch: the person gives the console's address and a
+fingerprint over six of the values, which the operator computed from the same
+answer and handed out by another way than the console. This module is the one
+place that says how the fingerprint is computed, how the console's address
+becomes the URL fetched and how an answer is read, so the operator's command
+(the console server's ``console-settings-fingerprint``) and the host compute
+byte for byte the same.
+
+The canonical form, fixed with the form's version 1: six lines in the order of
+FINGERPRINTED, each ``<name>=<value>`` and one line feed, UTF-8, the value as
+served after JSON decoding; a value holding a control character is refused, a
+value not served counts as empty; the keys (``MM_REGISTRAR_KEYS``) are one
+value, each entry trimmed, empty entries and duplicates dropped, sorted by
+their UTF-8 bytes and joined by commas. SHA-256 over those bytes, 64 lowercase
+hex characters. The names are the form's labels: a later rename of a setting
+keeps its label or versions the form.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+import unicodedata
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any
+from urllib.parse import urlsplit
+
+import httpx
+
+from . import release
+
+FORM = 1
+PATH = "/settings/v1"
+KEYS = "MM_REGISTRAR_KEYS"
+# what a console may serve, in the ADR table's order (the answer's order)
+SERVED = ("CB_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID", "CB_NATS_URL", "CB_RECORDS_URL", KEYS,
+          "CB_MM_CHAT_URL", "CB_MM_TEAM", "CB_MM_CHANNEL", "CB_MM_PROJECT_CHANNEL",
+          "CB_NATS_HOMES", "CB_MM_BRIDGE_BOT")
+# the six values under the fingerprint, in the canonical form's order
+FINGERPRINTED = ("CB_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID", "CB_NATS_URL", "CB_RECORDS_URL",
+                 "CB_MM_CHAT_URL", KEYS)
+ANSWER_MAX = 16 * 1024    # the console bounds its answer to this
+TIMEOUT = 5.0
+PIN_REASONS = ("unsigned", "bad signature", "unknown signer", "commit mismatch",
+               "tag mismatch", "no pin")
+
+
+class Refused(ValueError):
+    """A value, an address or an answer that is not taken: why (no value)."""
+
+
+def has_control(value: str) -> bool:
+    """A control character: C0, DEL or C1 (Unicode category Cc)."""
+    return any(unicodedata.category(c) == "Cc" for c in value)
+
+
+def canonical_keys(value: str) -> str:
+    """The keys as one value: entries trimmed, empty ones and duplicates
+    dropped, sorted by their bytes, joined by commas."""
+    entries = {e.strip() for e in value.split(",")} - {""}
+    return ",".join(sorted(entries, key=lambda e: e.encode("utf-8")))
+
+
+def canonical(values: Mapping[str, object]) -> bytes:
+    """The six lines the fingerprint hashes; refuses a value that is not a
+    string or holds a control character (a line feed included)."""
+    lines = []
+    for name in FINGERPRINTED:
+        value = values.get(name, "")
+        if not isinstance(value, str):
+            raise Refused(f"{name}: not a string")
+        if has_control(value):
+            raise Refused(f"{name}: holds a control character")
+        if name == KEYS:
+            value = canonical_keys(value)
+        lines.append(f"{name}={value}\n")
+    return "".join(lines).encode("utf-8")
+
+
+def fingerprint(values: Mapping[str, object]) -> str:
+    """SHA-256 over the canonical form, 64 lowercase hex characters."""
+    return hashlib.sha256(canonical(values)).hexdigest()
+
+
+def given_fingerprint(text: str) -> str:
+    """A fingerprint as a person gives it: trimmed and lowercased, then 64 hex
+    characters or refused."""
+    value = text.strip().lower()
+    if len(value) != 64 or any(c not in "0123456789abcdef" for c in value):
+        raise Refused("a fingerprint is 64 hex characters")
+    return value
+
+
+def settings_url(console: str) -> str:
+    """The URL fetched for a console's address: https only, a host, no user,
+    query or fragment; ``/settings/v1`` after the address's path without its
+    trailing slashes."""
+    try:
+        parts = urlsplit(console.strip())
+        _ = parts.port
+    except ValueError:
+        raise Refused("the console's address is not a URL") from None
+    if parts.scheme != "https" or not parts.hostname:
+        raise Refused("the console's address must be an https:// URL with a host")
+    if "@" in parts.netloc or parts.query or parts.fragment or "?" in console or "#" in console:
+        raise Refused("the console's address takes no user, query or fragment")
+    return f"https://{parts.netloc}{parts.path.rstrip('/')}{PATH}"
+
+
+@dataclass(frozen=True)
+class Answer:
+    """A console's answer: the settings it serves (known names only), the pin
+    as tag and commit, or the reason it serves none."""
+
+    settings: dict[str, str] = field(default_factory=dict)
+    pin_tag: str = ""
+    pin_commit: str = ""
+    pin_status: str = ""
+
+
+def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k, v in pairs:
+        if k in out:
+            raise Refused(f"the answer names {k[:40]!r} twice")
+        out[k] = v
+    return out
+
+
+def _pin(data: dict[str, Any]) -> tuple[str, str, str]:
+    pin = data.get("pin")
+    if pin is None:
+        status = data.get("pin_status")
+        if status not in PIN_REASONS:
+            raise Refused("the answer's pin_status is not one of the known reasons")
+        return "", "", str(status)
+    if (not isinstance(pin, dict) or set(pin) != {"tag", "commit"}
+            or not all(isinstance(v, str) and v.isascii() and v.isprintable() for v in pin.values())):
+        raise Refused("the answer's pin is not a tag and a commit")
+    return pin["tag"], pin["commit"], ""
+
+
+def parse_answer(body: bytes) -> Answer:
+    """The answer of ``/settings/v1``, form 1. Unknown setting names are left
+    out (a later console may serve more); a known one that is not a string, a
+    name given twice or another form is refused."""
+    if len(body) > ANSWER_MAX:
+        raise Refused(f"the answer is over {ANSWER_MAX} bytes")
+    try:
+        data = json.loads(body.decode("utf-8"), object_pairs_hook=_no_duplicates)
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise Refused(str(exc) if isinstance(exc, Refused) else "the answer is not JSON") from None
+    if not isinstance(data, dict) or data.get("form") != FORM or isinstance(data.get("form"), bool):
+        raise Refused(f"the answer is not of form {FORM}")
+    settings = data.get("settings")
+    if not isinstance(settings, dict):
+        raise Refused("the answer holds no settings object")
+    known = {k: v for k, v in settings.items() if k in SERVED}
+    if not all(isinstance(v, str) for v in known.values()):
+        raise Refused("a served setting is not a string")
+    tag, commit, status = _pin(data)
+    return Answer(known, tag, commit, status)
+
+
+def fetch(url: str, timeout: float | None = None, transport: httpx.BaseTransport | None = None,
+          environ: Mapping[str, str] | None = None) -> bytes:
+    """The answer's bytes from ``url`` (settings_url()): https only, no
+    redirect followed, at most ANSWER_MAX bytes, within ``timeout`` from the
+    start, proxy and trust store only as release.network() takes them from
+    ``environ``. Anything else raises Refused."""
+    if not url.startswith("https://"):
+        raise Refused("https only")
+    timeout = TIMEOUT if timeout is None else timeout
+    deadline = time.monotonic() + timeout
+    body = bytearray()
+    try:
+        proxy, verify = release.network(url, {} if environ is None else environ)
+    except (OSError, ValueError) as exc:
+        raise Refused(f"bad SSL_CERT_FILE or SSL_CERT_DIR ({type(exc).__name__})") from None
+    try:
+        with httpx.Client(timeout=timeout, follow_redirects=False, transport=transport,
+                          trust_env=False, proxy=proxy, verify=verify) as http, \
+                http.stream("GET", url, headers={"Accept": "application/json"}) as resp:
+            if resp.status_code != 200:
+                raise Refused(f"HTTP {resp.status_code}"
+                              + (" (a redirect is never followed)" if resp.is_redirect else ""))
+            for chunk in resp.iter_bytes():
+                if time.monotonic() > deadline:
+                    raise Refused(f"not read within {timeout:g} s")
+                body += chunk
+                if len(body) > ANSWER_MAX:
+                    raise Refused(f"answer over {ANSWER_MAX} bytes")
+    except httpx.HTTPError as exc:
+        raise Refused(f"not read ({type(exc).__name__})") from None
+    return bytes(body)
