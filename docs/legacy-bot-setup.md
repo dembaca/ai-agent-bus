@@ -199,8 +199,67 @@ environment, which the agent's shell inherits too: there the agent can read it. 
 server per Codex instance, so one bot per instance; when Codex ends without
 `session_end`, the next Codex in the same project takes the bot over within 24 h.
 
-### OpenCode and pi
+### OpenCode
 
-Their registrar setup is still in [the OpenCode guide](../adapters/opencode.md) and
-[the pi guide](../adapters/pi.md); it moves here with the rewrite of those two guides
-(#557).
+Start from the plugin entry or the server entry in
+[the OpenCode guide](../adapters/opencode.md). The plugin's `command` option carries the
+command that reads the secret:
+
+```json
+"options": {
+  "command": ["sh", "-c", "MM_REG_SECRET=\"$(gopass show -o <store>/ai-agent-bus/registrar-secret)\" exec uv run --locked --project /ABS/PATH/ai-agent-bus/mcp mattermost-ai-agent-bus-mcp"]
+}
+```
+
+A server configured by hand (without the plugin's, or with `mcp: false`) takes the same
+command as its `command` array, `"sh", "-c", "MM_REG_SECRET=…"`, and the registrar's URL
+in its `environment`:
+`"MM_REGISTER_URL": "https://chat.example.com/register/v1/agents"`, beside the
+`CB_MM_CHAT_URL`, `CB_MM_TEAM`, `CB_MM_CHANNEL` and `CB_MM_PROJECT_CHANNEL` of the
+[settings](#settings). `opencode mcp add ai-agent-bus --env K=V … -- sh -c '…'` writes
+such an entry.
+
+- A reference (`{env:MM_REG_SECRET}`) reads the secret from the OpenCode service's
+  environment, which the agent's shell inherits: there the agent can read it. Whatever
+  the service was started with reaches every agent's shell, an exported `MM_REG_SECRET`
+  too: put the registrar's `MM_*` settings where the process that serves the project gets
+  them, and the secret only into the server's command.
+- One server per project directory, shared by its sessions, so one bot per workspace.
+  When OpenCode reloads the plugin or unloads the project, it restarts the MCP server:
+  the old one keeps the bot and the new one takes it over, same name, without a
+  `session_start` (within 24 h; a `BYE` or `session_end` ends the bot at once).
+- Without the plugin, the contract pasted into the agent's system prompt is: register
+  with `session_start`, work in `CB_MM_TEAM`/`CB_MM_CHANNEL` threads, end with
+  `session_end`.
+
+### pi
+
+pi's MCP servers inherit pi's environment, and so does the agent's shell: an exported
+`MM_REG_SECRET` is readable there. Name where it comes from instead, and the extension
+hands the server only the command, which pi runs for that server's environment alone:
+
+```bash
+export MM_REG_SECRET_GOPASS=<store>/ai-agent-bus/registrar-secret   # gopass show -o <path>
+# or: export MM_REG_SECRET_CMD='pass show <store>/ai-agent-bus/registrar-secret'   # any command that prints it
+```
+
+The server's entry then carries `MM_REG_SECRET` = `!gopass show -o '<path>'` (or
+`!<command>`), never the secret. If the command fails, pi starts no server and shows it
+in `/mcp`. A server of the same name in `~/.pi/agent/mcp.json`
+([the pi guide](../adapters/pi.md#a-server-in-mcpjson)) takes the same line in its `env`:
+`"MM_REG_SECRET": "!gopass show -o <store>/ai-agent-bus/registrar-secret"`. The
+registrar's `MM_REGISTER_URL` and the other [settings](#settings) go into the environment
+pi starts with.
+
+Taking over a kept bot (`--continue`, `--resume`) is Claude Code's only: a pi session
+registers a new one.
+
+## The way back under corral
+
+Before the cutover release (0.106.0), a host could run a session under corral with the
+host copy (`releases/`), its pinned signers, `MM_REG_SECRET` and the hooks of the
+release it had installed; those host copies stay for the registrar's day after the
+cutover ([the cutover's way back](plan-b-piece-14.md)). An older release's hooks are
+still there, so going back with the plugin version before works as it did before the
+cutover. The hooks then register a host bot at every session: remove their entries again
+when you come forward ([the corral guide](../adapters/corral.md#no-hooks-any-more)).
