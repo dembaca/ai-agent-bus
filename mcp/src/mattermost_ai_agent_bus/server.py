@@ -26,7 +26,8 @@ from pydantic import ValidationError
 
 from . import config
 from . import (
-    __version__, a2a, askroute, asks, attach, attest, channel, compose, debug, departed, files, gate, hookapi,
+    __version__, a2a, askroute, asks, attach, attest, channel, compose, crownmove, debug, departed, files, gate,
+    hookapi,
     keystore, lease, life, login, mandate, overhead,
     owners, ownpost, permission,
     identity, natsbus, nobot, profile, receipt, release, remind, session_file, slim, stall, stats, tasks, unanswered, unread, usage,
@@ -787,6 +788,15 @@ def _stall_waits() -> bool:
 
 
 stall.sink, stall.waiting = _stall_event, _stall_waits
+
+
+def _crown_moved_event(text: str, fields: dict[str, Any]) -> None:
+    """The crown moved to or from this agent, by its server's own view (ADR-007 amendment 2
+    point 2, RT-6.6 step 11): its event, as the server's other own events reach it."""
+    _get_inbox().notify(a2a.CROWN_MOVED, text, fields)
+
+
+crownmove.sink = _crown_moved_event
 
 
 def _inbox_edits() -> list[unread.Pending]:
@@ -2931,19 +2941,22 @@ async def resolve_ask(post_id: str, note: str = "") -> str:
 
 
 @tool()
-async def coordinator(action: str = "who", scope: str = "home") -> str:
+async def coordinator(action: str = "who", scope: str = "home", to: str = "") -> str:
     """The coordinator role, held as a 👑 status lease (RT-6.6).
 
     action: "who" (current coordinator), "take" (on your ACK to a HANDOVER;
     waits until the holder releases or its lease runs out), "release" (right
-    after the agent you handed over to ACKed), "tasks" (open tasks and asks)
+    after the agent you handed over to ACKed; to: whom, else a pending take or
+    the agent it moved from), "tasks" (open tasks and asks)
     or "roster" (reachable agents), one row each (RT-6.14). scope="all":
     both per channel you are in, with its crown, and asks per human.
-    Without a crown anywhere, the oldest reachable peer takes it on its own; a 💤 coordinator loses it within 150 s. Holding it, read
-    coordinator.md next to the skill.
+    Without a crown anywhere, the oldest reachable peer takes it on its own; a 💤 coordinator loses it within 150 s. A move
+    comes as event crown_moved. Holding it, read coordinator.md next to the skill.
     """
     if scope not in ("home", "all"):
         return _refused("coordinator", 'scope must be "home" or "all"')
+    if to and (action != "release" or scope != "home"):
+        return _refused("coordinator", '"to" is for "release" only')
     if scope == "all":
         if action not in ("tasks", "roster"):
             return _refused("coordinator", 'scope "all" is for "tasks" and "roster" only')
@@ -2976,7 +2989,7 @@ async def coordinator(action: str = "who", scope: str = "home") -> str:
             **({"hint": hint} if (hint := lease.crown_hint(client.work_channel_name)) else {})})
     if action not in ("who", "take", "release"):
         return _refused("coordinator", 'action must be "who", "take", "release", "tasks" or "roster"')
-    out = await lease.command(_get_client(), action)
+    out = await lease.command(_get_client(), action, to)
     return _out("coordinator", {"action": action, "result": out or "(no coordinator)"})
 
 
@@ -3354,6 +3367,12 @@ def _note_answer(uid: str, root: str, create_at_ms: int, *, thread: bool, questi
                      **({"coord": 1} if got[0] in questions else {}))
 
 
+def _own_fields(event: Any) -> dict[str, Any]:
+    """What a server's own event carries beside its text: crown_moved's to_me, from, to, why
+    (ADR-007 amendment 2 point 2); none for the others."""
+    return dict(event.raw or {})
+
+
 async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, Any]]:
     client = _get_client()
     posts = [e.post for e in events if e.kind not in OWN_EVENTS]
@@ -3390,7 +3409,8 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
             payload.append({"kind": e.kind, "from_trusted_human": False, "from_agent": False,
                             "post": {"message": e.post.message},
                             # Needs no answer: wakes no coordinator (RT-6.14 step 8); a stall does.
-                            **({"intent": a2a.FYI} if e.kind in FYI_EVENTS else {})})
+                            **({"intent": a2a.FYI} if e.kind in FYI_EVENTS else {}),
+                            **_own_fields(e)})
             continue
         author = e.post.user_id
         # Server-verified (RT-6.8, RT-6.16): Mattermost authenticates the author,

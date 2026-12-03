@@ -38,7 +38,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-from . import a2a, channel, crownlog, identity, life, owners, ownpost, planb, release, session_file, stats, usage
+from . import a2a, channel, crownlog, crownmove, identity, life, owners, ownpost, planb, release, session_file, stats, usage
 from . import config
 from .model import ChannelUser, Mark, Post, Refused, RosterEntry, StatusMark
 
@@ -68,37 +68,64 @@ TAKE_PENDING = "take pending"
 TAKE_MARK_SEC = 60
 _TAKE_SKEW_SEC = 15  # the clocks of two hosts may differ a little
 _TAKE_PENDING = re.compile(rf"(?:^| · ){TAKE_PENDING} until (\d\d):(\d\d):(\d\d)Z(?: · |$)")
-_NO_TAKE_WORDS = re.compile(r"take\W*pending", re.IGNORECASE)
+_NO_TAKE_WORDS = re.compile(r"take\W*pending|handed\W*to", re.IGNORECASE)
+# A segment of a releasing holder's status text in a Mattermost home (ADR-007 amendment 2 point
+# 3): `handed to <username> until HH:MM:SSZ`, the agent its release hands the crown back to (the
+# one it held before the move). Only the server writes it, for HAND_MARK_SEC (a heartbeat's
+# tick of the agent named must fall in it); its peers leave a free crown to that agent meanwhile,
+# and that agent's server takes it only from the agent its own record says the crown moved to.
+HAND_MARK_SEC = 600
+_HANDED = re.compile(r"(?:^| · )handed to ([\w.-]+) until (\d\d):(\d\d):(\d\d)Z(?: · |$)")
 
 
 def _take_mark(now: float) -> str:
     return f"{TAKE_PENDING} until {time.strftime('%H:%M:%SZ', time.gmtime(now + TAKE_MARK_SEC))}"
 
 
-def _take_shown(text: str, now: float) -> bool:
-    """The status text shows a waiting take whose time has not run out (nor lies far ahead)."""
-    m = _TAKE_PENDING.search(text)
+def _mark_at(m: re.Match[str] | None, now: float, *, first: int = 1) -> float:
+    """The epoch of a mark's `HH:MM:SSZ` (groups first..first+2) nearest to now; 0 without one."""
     if not m:
-        return False
+        return 0.0
     day = now - now % 86400
-    at = day + int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3])
+    at = day + int(m[first]) * 3600 + int(m[first + 1]) * 60 + int(m[first + 2])
     if at - now > 43200:
         at -= 86400  # written before midnight, read after it
     elif now - at > 43200:
         at += 86400
-    return 0 < at - now <= TAKE_MARK_SEC + _TAKE_SKEW_SEC
+    return at
+
+
+def _take_at(text: str, now: float) -> float:
+    """When a waiting take's mark in the status text runs out (epoch s): 0 when there is none, or
+    its time has run out or lies far ahead. Marks renewed alike: the earlier, the earlier take."""
+    at = _mark_at(_TAKE_PENDING.search(text), now)
+    return at if 0 < at - now <= TAKE_MARK_SEC + _TAKE_SKEW_SEC else 0.0
+
+
+def _take_shown(text: str, now: float) -> bool:
+    """The status text shows a waiting take whose time has not run out (nor lies far ahead)."""
+    return bool(_take_at(text, now))
+
+
+def _handed_shown(text: str, now: float) -> str:
+    """The username a releasing holder's status hands the crown back to (`handed to <name>
+    until HH:MM:SSZ`, ADR-007 amendment 2 point 3) while its time runs; '' none."""
+    m = _HANDED.search(text)
+    at = _mark_at(m, now, first=2)
+    return m[1].lower() if m and 0 < at - now <= HAND_MARK_SEC + _TAKE_SKEW_SEC else ""
 
 
 async def _taker_waits(client: ChatPort, rows: list[dict[str, Any]], uid: str) -> bool:
     """Another reachable agent of this home, a peer that stands (_election), shows a
-    waiting take in time: a free crown is its (#64). A guest, a foreign agent or a mark
-    past its time counts for nothing."""
+    waiting take in time, or a releasing holder's hand-back names it (ADR-007 amendment 2
+    point 3): a free crown is its (#64). A guest, a foreign agent or a mark past its time
+    counts for nothing."""
     now = time.time()
     home = client.work_channel_name
     # The home exactly: _at_home also lets in a status that names no home (a plugin before
     # 0.59.0), which cannot have written a mark; one that shows it anyway counts for nothing.
     waiting = [r["id"] for r in rows if r["reachable"] and not is_me(r, uid) and r["home"] == home
-               and _take_shown(str(r["text"]), now)]
+               and _take_shown(str(r["text"]), now)] + _handed_ids(rows, uid, home, now)
     if not waiting:
         return False
     ids = (await _election(client, rows)).ids
@@ -264,7 +291,10 @@ class CrownView:
     stands ('' while somebody does), for `take` and the `crown` debug lines (#243);
     take_pending: this session's own claim is a pending take; handover: (holder, taker, server
     time) of a recorded handover that still counts (step 12: young enough, the taker stands
-    with a pending take), None otherwise."""
+    with a pending take), None otherwise; takers: the other candidates whose take is pending, in
+    claim order (the earliest take first: a take claim moves behind); handed_by: the standing
+    holder of a young handover naming this session, pending take or not ('' none; ADR-007
+    amendment 2 point 3, the hand-back)."""
 
     me: str
     holder: str = ""
@@ -276,6 +306,8 @@ class CrownView:
     why: str = ""
     take_pending: bool = False
     handover: tuple[str, str, float] | None = None
+    takers: tuple[str, ...] = ()
+    handed_by: str = ""
 
     @property
     def mine(self) -> bool:
@@ -611,11 +643,15 @@ def _kept_age() -> float:
     return wall if wall < 0 else max(wall, time.monotonic() - _nats_mine_mono)
 
 
-async def _claim_again(source: NatsSource, name: str, *, to: str = "") -> None:
-    """This agent claims again and moves behind (a yield, a release, a step aside): from here
-    no unknown view keeps a crown for it (#539, fcae45's read of 6bf1cb90)."""
+async def _claim_again(source: NatsSource, name: str, *, to: str = "", left: bool = False) -> None:
+    """This agent claims again and moves behind (a yield, a release, a step aside, the 23 h
+    renewal): from here no unknown view keeps a crown for it (#539, fcae45's read of 6bf1cb90).
+    left: its own release or step aside, whose loss is no move to tell (ADR-007 amendment 2
+    point 2); a self-yield of its server and the renewal are."""
     global _nats_mine_at
     _nats_mine_at = 0.0
+    if left:
+        crownmove.left()
     if to:
         await source.claim(name, to=to)
     else:
@@ -965,10 +1001,7 @@ async def _set_status(client: ChatPort, state: str, label: str = "") -> None:
         text = f"coordinator · {text}" if nats is not None else f"coordinator · {text} · {RECEIPT_MARK}"
     else:
         crown = 0
-        if text and reachable and take_pending(uid):
-            # RT-6.6 step 4 (#64): the take waits in this server's file only; the status says
-            # so, and no peer of this home claims a free crown while it shows (_taker_waits).
-            text = f"{text} · {_take_mark(now)}"
+        text = _waiting_marks(text, reachable, uid, now)
     mirrored = status_mirrored(client.work_channel_name)
     crowned = bool(emoji) and emoji == a2a.status_emoji(StatusMark.COORDINATOR)
     if text:
@@ -1406,11 +1439,12 @@ def entry(row: Mapping[str, Any], crown_of: str = "") -> RosterEntry:
 
 # --- the crown --------------------------------------------------------------------------
 
-async def command(client: ChatPort, action: str) -> str:
+async def command(client: ChatPort, action: str, to: str = "") -> str:
     """The coordinator crown (RT-6.6): who (the coordinator's username), take
     (now, or as soon as the holder releases or its lease runs out), release
-    (after a HANDOVER is ACKed), tick (the heartbeat: renew the own status,
-    then claim or yield). '' when the bus cannot be read."""
+    (after a HANDOVER is ACKed; `to` names whom it hands to, else the rule of
+    ADR-007 amendment 2 point 3 picks one), tick (the heartbeat: renew the own
+    status, then claim or yield). '' when the bus cannot be read."""
     if action not in ACTIONS:
         raise ValueError(f"action must be one of {', '.join(ACTIONS)}")
     if not _beats(client):
@@ -1418,12 +1452,13 @@ async def command(client: ChatPort, action: str) -> str:
     passed: list[bool] = []
     try:
         async with _lock():
-            out = await _command(client, action, passed)
+            out = await _command(client, action, passed, to)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 — fail open, like the status
         log.debug("lease %s: %s", action, exc)
         return ""
+    await _tell_moves(client)
     if passed:
         await _crown_came()
     return out
@@ -1524,16 +1559,16 @@ async def _elected(client: ChatPort, uid: str, rows: list[dict[str, Any]]) -> bo
     return bool(ids) and ids[0] == uid
 
 
-async def _command(client: ChatPort, action: str, passed: list[bool] | None = None) -> str:
+async def _command(client: ChatPort, action: str, passed: list[bool] | None = None, to: str = "") -> str:
     uid = await _user_id(client)
     if not session_file.key_ok(uid):  # a bot id or, without a bot, the NATS name (piece 14c-2a)
         return ""
-    now, lease = int(time.time()), lease_sec()
+    now = int(time.time())
     state = _coord(uid)
     crown, pending, yield_until = (state.get(k, 0) for k in ("CROWN_UNTIL", "PENDING", "YIELD_UNTIL"))
     cid = await home_id(client)
     if is_nats_home(client.work_channel_name):
-        return await _command_nats(client, action, passed, uid, cid)
+        return await _command_nats(client, action, passed, uid, cid, to)
     if action == "tick":
         await _render(client)
         # Re-read: the renewal may have let an idle crown run out.
@@ -1542,6 +1577,8 @@ async def _command(client: ChatPort, action: str, passed: list[bool] | None = No
     # A crown per home (ADR-002): only the agents whose home this is count.
     rows = _at_home(await _rows(client, cid, client.work_channel_name), client.work_channel_name)
     others = [r for r in rows if r["crown"] and not is_me(r, uid)]  # oldest first
+    _mm_saw(uid, rows, crown > now)  # ADR-007 amendment 2 point 2: a move from this agent is told
+    pending = max(pending, _hand_back_due(client, rows, uid, action))  # point 3: a hand-back is a take
     global _took_from, _crown_since, _ousted
     if crown <= now:
         _took_from, _crown_since, _ousted = "", 0.0, None
@@ -1559,6 +1596,7 @@ async def _command(client: ChatPort, action: str, passed: list[bool] | None = No
         await _render(client)
         if crown <= now:
             crownlog.note("gained", way)
+            _gain_mm(uid, rows, way)  # ADR-007 amendment 2 point 2: an election is a move
             # The crown passed to this agent: is the header's bus part there (step 7)?
             if passed is not None:
                 passed.append(True)
@@ -1577,11 +1615,7 @@ async def _command(client: ChatPort, action: str, passed: list[bool] | None = No
         return (f"pending: @{others[0]['username']} still holds the crown; "
                 "it passes to you once released or expired")
     if action == "release":
-        if crown > now:
-            crownlog.note("lost", "release")
-        _save_coord(uid, 0, 0, now + 2 * lease)
-        await _render(client)
-        return "released"
+        return await _release_mm(client, uid, rows, crown, now, to)
 
     holding = crown > now
     by, posts = await _taken_from_me(client, cid, uid, rows) if holding else ("", None)
@@ -1731,6 +1765,7 @@ async def nats_beat(client: ChatPort) -> None:
             if not session_file.key_ok(uid) or state.kind != "ok" or state.view is None or source is None:
                 return
             view = state.view
+            await _nats_moves(client, uid, view)  # ADR-007 amendment 2 point 2, before the hold resets
             _nats_hold_track(view)
             if not view.mine:
                 return
@@ -1741,10 +1776,11 @@ async def nats_beat(client: ChatPort) -> None:
         raise
     except Exception as exc:  # noqa: BLE001 — cosmetic, like the status
         log.debug("lease nats beat: %s", exc)
+    await _tell_moves(client)  # ADR-007 amendment 2 point 2: after the lock, never raises
 
 
 async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None,
-                        uid: str, cid: str) -> str:
+                        uid: str, cid: str, to: str = "") -> str:
     """_command in a home over NATS (RT-6.38): the crown is the claim order on the NATS bus,
     this agent's 👑 status only its mirror. who names the bot linked to the NATS holder; take
     is `taken` when this agent holds it and pending otherwise (the claim order cannot be
@@ -1772,6 +1808,7 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
     _note_view(state)  # the tick's read counts too: a peer seen holding it between (#539)
     rows = _at_home(await _rows(client, cid, client.work_channel_name), client.work_channel_name)
     links = await _linked_owned(client, source, rows)
+    await _nats_moves(client, uid, view, rows, links)  # ADR-007 amendment 2 point 2
     _nats_hold_track(view)
     if action == "tick":
         from . import debug  # here: debug imports modules that import lease (receipt sets hold_began)
@@ -1820,23 +1857,7 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
         return (f"pending: {who}; your take is marked: the crown comes to you once the holder releases "
                 "naming you in its HANDOVER, otherwise the claim order decides")
     if action == "release":
-        if not view.mine:
-            return "not held by you: nothing to release"
-        others = [c for c in view.candidates if c != view.me]
-        target = _handover_target(view.me)
-        _forget_handover()
-        if view.member:
-            # a new claim moves behind every other; one naming the HANDOVER's agent makes the
-            # claims ahead of it step aside while its take is pending (step 12)
-            await _claim_again(source, name, to=target[0] if target else "")
-        if not others:
-            return "released; no other fresh claim here, the crown stays with you"
-        _save_coord(uid, 0, 0, now + NATS_YIELD_SEC)
-        await _render(client)
-        if target and view.member:
-            return (f"released, handed to {target[1]}: it holds the crown once its take is marked, "
-                    "otherwise the claim order decides")
-        return "released"
+        return await _release_nats(client, source, uid, view, rows, links, now, to)
 
     # tick: claim, then arm or drop the mirror.
     if view.member and (view.claim_age is None or view.claim_age > CLAIM_RENEW_SEC):
@@ -1846,12 +1867,13 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
             return ""
         view = state.view
         _nats_hold_track(view)
+    await _nats_hand_back(source, name, view)  # ADR-007 amendment 2 point 3: a hand-back is a take
     if view.handover is not None and _step_aside_due(view):
         # step 12: a claim ahead of the agent a holder's release named, whose take is pending,
         # moves behind it, once per handover; no mirror is armed for the crown meanwhile
         if len(_stepped_aside) >= 64:
             _stepped_aside.discard(min(_stepped_aside, key=lambda h: h[2]))
-        await _claim_again(source, name)
+        await _claim_again(source, name, left=True)
         _stepped_aside.add(view.handover)  # only once the claim is out: a failed one is tried again
         if view.mine or _coord(uid).get("CROWN_UNTIL", 0) > now:
             _save_coord(uid, 0, 0, now + NATS_YIELD_SEC)
@@ -1937,6 +1959,306 @@ async def note_handover(client: ChatPort, names: Sequence[str], channel_id: str)
     except Exception as exc:  # noqa: BLE001 — the post is out; the claim order decides
         log.info("handover not noted: %s", type(exc).__name__)
         return ""
+
+
+# --- every move told, release names whom it hands to (ADR-007 amendment 2 points 2 and 3) ------
+
+# The moves this server's view showed since the last flush: (post the line, to_me, old, new, why).
+# Told after the lease lock (_tell_moves): a line in the home and the agent's event.
+_to_tell: list[tuple[bool, bool, crownmove.Agent, crownmove.Agent, str]] = []
+# The agent a release in a Mattermost home hands the crown back to (username, until epoch s): its
+# status shows `handed to <username> until …` while it runs (_waiting_marks).
+_hand: tuple[str, int] | None = None
+# What a hand-back's answer says of the agent it names, by how it was picked.
+_TAIL_HANDOVER = "it holds the crown once its take is marked, otherwise the claim order decides"
+_TAIL_TAKE = "its take is pending, so the crown passes to it"
+_TAIL_BACK = "it held the crown before it moved to you and takes it back"
+
+
+def _waiting_marks(text: str, reachable: bool, uid: str, now: int) -> str:
+    """The marks a status without the crown carries: a waiting take (RT-6.6 step 4, #64: the
+    take waits in this server's file only; the status says so, and no peer of this home claims
+    a free crown while it shows, _taker_waits) and a release's hand-back (ADR-007 amendment 2
+    point 3)."""
+    if not (text and reachable):
+        return text
+    if take_pending(uid):
+        text = f"{text} · {_take_mark(now)}"
+    if _hand is not None and _hand[1] > now:
+        text = f"{text} · handed to {_hand[0]} until {time.strftime('%H:%M:%SZ', time.gmtime(_hand[1]))}"
+    return text
+
+
+def _handed_ids(rows: list[dict[str, Any]], uid: str, home: str, now: float) -> list[str]:
+    """The agents a reachable member of the home hands the crown back to by its status (point 3),
+    by id, this agent left out: the peers leave a free crown to them while the mark runs."""
+    named = [n for r in rows if r["reachable"] and not is_me(r, uid) and r["home"] == home
+             and (n := _handed_shown(str(r["text"]), now))]
+    by_name = {str(r.get("username") or "").lower(): r for r in rows if r["reachable"] and not is_me(r, uid)}
+    return [str(by_name[n]["id"]) for n in named if n in by_name]
+
+
+def _hand_back_due(client: ChatPort, rows: list[dict[str, Any]], uid: str, action: str = "tick") -> int:
+    """1 when the agent this server's record says the crown moved to (crownmove.went_to) is a
+    reachable member of this Mattermost home whose status hands the crown back to this agent
+    (point 3): the tick takes it as a take of its own (RT-6.6 step 4). Once, at a tick; 0
+    otherwise."""
+    back, me = crownmove.went_to(), next((r for r in rows if is_me(r, uid)), None)
+    if back is None or me is None or action != "tick":
+        return 0
+    row = next((r for r in rows if str(r["id"]) == back.key and r["reachable"]
+                and r["home"] == client.work_channel_name), None)
+    if row is None or _handed_shown(str(row["text"]), time.time()) != str(me["username"]).lower():
+        return 0
+    crownmove.handed_back()
+    log.info("crown: %s hands it back (ADR-007 amendment 2 point 3)", back.name)
+    return 1
+
+
+def _mm_agent(row: Mapping[str, Any]) -> crownmove.Agent:
+    return crownmove.Agent(str(row["id"]), str(row.get("username") or row["id"]))
+
+
+def _mm_saw(uid: str, rows: list[dict[str, Any]], holding: bool) -> None:
+    """A Mattermost home's holder as this server sees it (point 2): this agent while it holds,
+    else the first live crown; another one after this agent held it is a move from it, told
+    unless this agent released."""
+    me = next((r for r in rows if is_me(r, uid)), None)
+    if holding:
+        if me is not None:
+            crownmove.saw(_mm_agent(me))
+        return
+    other = next((r for r in rows if r["crown"] and not is_me(r, uid)), None)
+    if other is not None and me is not None and crownmove.lost(uid, _mm_agent(other)):
+        _to_tell.append((False, False, _mm_agent(me), _mm_agent(other), _why_mine(uid)))
+
+
+def _why_mine(uid: str, view: CrownView | None = None) -> str:
+    """Why the crown moved from this agent, as its own view shows it (point 2): silent, idle (💤),
+    a self-yield over a missing receipt (yielded over NATS, silent on Mattermost where a peer
+    took it over), no longer a candidate over NATS (lapsed), the claims (claim order: the 23 h
+    renewal, a race of two crowns); on Mattermost a crown that ran out otherwise: lapsed."""
+    lost = crownlog.last_lost()
+    if _silent(uid) or (view is None and lost == "taken_over"):
+        return "silent"
+    if not _judged(uid)[0]:
+        return "idle"
+    if view is None:
+        return "claim order" if lost == "two_crowns" else "lapsed"
+    if _nats_yielded:
+        return "yielded"
+    return "lapsed" if view.me not in view.candidates else "claim order"
+
+
+def _why_left(row: Mapping[str, Any] | None, view: CrownView | None = None, key: str = "") -> str:
+    """Why the crown moved from the agent of `row` (its roster row, None: it has none), as this
+    new holder's view shows it (point 2). Over NATS (`view`, `key` its NATS name): no longer a
+    candidate → lapsed, else its row silent → silent, 💤 → idle, else claim order. On Mattermost:
+    no live status → lapsed, silent → silent, 💤 → idle, reachable without the crown → yielded."""
+    if (view is not None and key not in view.candidates) or (view is None and (row is None or not row["live"])):
+        return "lapsed"
+    if row is not None and _SILENT_SINCE.match(str(row["text"])):
+        return "silent"
+    if row is not None and not row["reachable"]:
+        return "idle"
+    return "claim order" if view is not None else "yielded"
+
+
+def _gain_mm(uid: str, rows: list[dict[str, Any]], way: str, *, posted: bool = False,
+             old_id: str = "") -> None:
+    """This agent gained the crown in a Mattermost home by `way` (point 2): a take is no move;
+    an election or a slot is one, told by a line unless a crown_taken already says it (posted:
+    the slot over a silent holder, the takeover over a missing receipt, whose why is silent)."""
+    old_row = next((r for r in rows if str(r["id"]) == old_id), None) if old_id else None
+    if old_row is not None:
+        crownmove.saw(_mm_agent(old_row))
+    me = next((r for r in rows if is_me(r, uid)), None)
+    if me is None:
+        return
+    old = crownmove.gained(_mm_agent(me), own=way == "take", fresh=True)
+    if old is None:
+        return
+    row = next((r for r in rows if str(r["id"]) == old.key), None)
+    why = "silent" if way == "receipt" else _why_left(row)
+    _to_tell.append((not posted, True, old, _mm_agent(me), why))
+
+
+async def _nats_moves(client: ChatPort, uid: str, view: CrownView,
+                      rows: list[dict[str, Any]] | None = None, links: Mapping[str, str] | None = None) -> None:
+    """A known NATS view's holder (point 2, RT-6.38): this agent named after another one, by no
+    take of its own, is a move to it (a line and its event); another one named after this agent
+    held it, by no release or step aside of its own, is a move from it (its event only). A view
+    with no holder changes nothing; an unknown one is never read here."""
+    if not view.holder:
+        return
+    me = crownmove.Agent(view.me, view.me)
+    if not view.mine:
+        holder = crownmove.Agent(view.holder, view.holder)
+        if crownmove.lost(view.me, holder):
+            _to_tell.append((False, False, me, holder, _why_mine(uid, view)))
+        return
+    old = crownmove.gained(me, own=view.take_pending)
+    if old is None:
+        return
+    row = None
+    if _nats_source is not None:
+        if rows is None or links is None:
+            rows = _at_home(await _rows(client, await home_id(client), client.work_channel_name),
+                            client.work_channel_name)
+            links = await _linked_owned(client, _nats_source, rows)
+        row = next((r for r in rows if links.get(str(r["id"])) == old.key or str(r["id"]) == old.key), None)
+    _to_tell.append((True, True, old, me, _why_left(row, view, old.key)))
+
+
+async def _tell_moves(client: ChatPort) -> None:
+    """Tell the moves seen (point 2): the line in the home for a move to this agent (fyi, wakes
+    nobody: a2a.QUIET; it mentions neither agent), and this agent's event. Never raises."""
+    while _to_tell:
+        post, to_me, old, new, why = _to_tell.pop(0)
+        if post:
+            await _post_moved(client, old, new, why)
+        crownmove.tell(to_me=to_me, old=old, new=new, why=why)
+
+
+async def _post_moved(client: ChatPort, old: crownmove.Agent, new: crownmove.Agent, why: str) -> None:
+    try:
+        message = crownmove.line(old, new, why)
+        stats.record("post", chars=len(message), w="other")
+        await client.post(message, channel_id=await home_id(client), props=crownmove.props(old, new, why))
+        log.info("crown moved from %s to %s: %s (ADR-007 amendment 2 point 2)", old.name, new.name, why)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — the crown moved all the same
+        log.info("crown_moved not posted: %s", exc)
+
+
+async def _release_mm(client: ChatPort, uid: str, rows: list[dict[str, Any]], crown: int, now: int,
+                      to: str) -> str:
+    """`release` in a Mattermost home (RT-6.6 step 4, ADR-007 amendment 2 point 3): the crown
+    ends here and this agent does not claim for two status leases; the agent it hands to is
+    `to`, else the earliest pending take, else the one that held it before this agent got it by
+    a move. A pending take takes it by its own mark; the agent it held before takes it back by
+    the hand-back in this status. No agent that fits: the election decides."""
+    global _hand
+    _hand = None
+    target, tail, note = (await _mm_target(client, uid, rows, to)) if crown > now else (None, "", "")
+    if crown > now:
+        crownlog.note("lost", "release")
+        crownmove.left()
+    if target is not None and tail == _TAIL_BACK:
+        _hand = (str(target["username"]), now + HAND_MARK_SEC)
+    _save_coord(uid, 0, 0, now + 2 * lease_sec())
+    await _render(client)
+    if target is None:
+        return "released" + note
+    return f"released, handed to @{target['username']}: {tail}"
+
+
+async def _mm_target(client: ChatPort, uid: str, rows: list[dict[str, Any]],
+                     to: str) -> tuple[dict[str, Any] | None, str, str]:
+    """(the row of the agent a release hands to, what the answer says of it, a note when `to`
+    does not fit) by point 3's rule. It fits as a HANDOVER's agent does: a reachable member of
+    this home that stands for the crown (a peer by ADR-001, _election), not this agent."""
+    now = time.time()
+    ids = (await _election(client, rows)).ids
+    fits = [r for r in rows if r["reachable"] and r["home"] == client.work_channel_name
+            and not is_me(r, uid) and r["id"] in ids]
+    back = crownmove.came_from()
+    if to:
+        return _mm_named(fits, to, back, now)
+    takers = sorted((_take_at(str(r["text"]), now), i) for i, r in enumerate(fits) if _take_shown(str(r["text"]), now))
+    if takers:
+        return fits[takers[0][1]], _TAIL_TAKE, ""
+    got = next((r for r in fits if back is not None and str(r["id"]) == back.key), None)
+    return (got, _TAIL_BACK, "") if got is not None else (None, "", "")
+
+
+def _mm_named(fits: list[dict[str, Any]], to: str, back: crownmove.Agent | None,
+              now: float) -> tuple[dict[str, Any] | None, str, str]:
+    """_mm_target for `to`: the agent of that username among those that fit, and how it takes it."""
+    got = next((r for r in fits if str(r["username"]).lower() == to.lstrip("@").lower()), None)
+    if got is None:
+        return None, "", f"; {to} is no reachable member of this home that stands: the election decides"
+    tail = (_TAIL_TAKE if _take_shown(str(got["text"]), now)
+            else _TAIL_BACK if back is not None and back.key == str(got["id"])
+            else "it holds the crown once it takes it, otherwise the election decides")
+    return got, tail, ""
+
+
+async def _release_nats(client: ChatPort, source: NatsSource, uid: str, view: CrownView,
+                        rows: list[dict[str, Any]], links: Mapping[str, str], now: int, to: str) -> str:
+    """`release` in a home over NATS (RT-6.38 steps 4 and 12, ADR-007 amendment 2 point 3): a new
+    claim moves behind every other; one naming an agent (`to`, the HANDOVER's, the earliest pending
+    take, the one that held it before a move) makes the claims ahead of it step aside while its
+    take is pending; the agent it held it before marks its take on seeing it (_nats_hand_back)."""
+    if not view.mine:
+        return "not held by you: nothing to release"
+    others = [c for c in view.candidates if c != view.me]
+    target, note = _nats_target(source, view, rows, links, to)
+    _forget_handover()
+    if view.member:
+        await _claim_again(source, client.work_channel_name.lower(), to=target[0] if target else "",
+                           left=bool(others))
+    if not others:
+        return "released; no other fresh claim here, the crown stays with you"
+    _save_coord(uid, 0, 0, now + NATS_YIELD_SEC)
+    await _render(client)
+    if target and view.member:
+        return f"released, handed to {target[1]}: {target[2]}"
+    return "released" + note
+
+
+def _nats_target(source: NatsSource, view: CrownView, rows: list[dict[str, Any]], links: Mapping[str, str],
+                 to: str) -> tuple[tuple[str, str, str] | None, str]:
+    """((NATS name, name shown, what the answer says), note) of the agent a release hands to (point
+    3): `to`, else the agent the HANDOVER named (step 12), else the earliest pending take (claim
+    order), else the one that held the crown before this agent got it by a move. It fits as a
+    HANDOVER's agent does: a candidate (a member with a fresh presence that stands, a peer by
+    ADR-001), reachable by its linked bot's status where it has one, not this agent."""
+    shown = {links.get(str(r["id"]), str(r["id"])): r for r in rows}
+
+    def fits(name: str) -> bool:
+        row = shown.get(name)
+        return bool(name) and name != view.me and name in view.candidates and (row is None or bool(row["reachable"]))
+
+    def named(name: str) -> str:
+        row = shown.get(name)
+        return str(row["username"]) if row is not None else name
+
+    back = crownmove.came_from()
+    if to:
+        by_user = {str(r["username"]).lower(): links.get(str(r["id"]), "") for r in rows}
+        got = source.named(to.lstrip("@")) or by_user.get(to.lstrip("@").lower(), "")
+        if not fits(got):
+            return None, f"; {to} is no reachable member of this home that stands: the claim order decides"
+        return (got, to.lstrip("@"), _TAIL_BACK if back is not None and back.key == got else _TAIL_HANDOVER), ""
+    handover = _handover_target(view.me)
+    if handover is not None:
+        return (handover[0], handover[1], _TAIL_HANDOVER), ""
+    takers = [t for t in view.takers if fits(t)]
+    if takers:
+        return (takers[0], named(takers[0]), _TAIL_TAKE), ""
+    if back is not None and fits(back.key):
+        return (back.key, named(back.key), _TAIL_BACK), ""
+    return None, ""
+
+
+def _hand_back_due_nats(view: CrownView) -> bool:
+    """A young handover naming this session comes from the agent its own record says the crown
+    moved to (crownmove.went_to): it takes the crown back (point 3)."""
+    back = crownmove.went_to()
+    return bool(view.handed_by and back is not None and back.key == view.handed_by
+                and view.member and not view.take_pending and not view.mine)
+
+
+async def _nats_hand_back(source: NatsSource, name: str, view: CrownView) -> None:
+    """Point 3 over NATS: the hand-back of _hand_back_due_nats is taken as a take of this agent's
+    own (step 12 (a)), once: the claims ahead of it then step aside as for any handover."""
+    if not _hand_back_due_nats(view):
+        return
+    crownmove.handed_back()
+    await source.claim(name, take=True)
+    log.info("crown: %s hands it back, take marked (ADR-007 amendment 2 point 3)", view.handed_by)
 
 
 # --- the slot (ADR-007 step 2) -----------------------------------------------------------
@@ -2080,6 +2402,7 @@ async def look(client: ChatPort) -> bool:
             state = _coord(uid)
             cid = await home_id(client)
             rows = _at_home(await _rows(client, cid, client.work_channel_name), client.work_channel_name)
+            _mm_saw(uid, rows, state.get("CROWN_UNTIL", 0) > now)  # ADR-007 amendment 2 point 2
             free = not any(r["crown"] for r in rows)
             gone = not any(r["id"] == _holder_id and r["reachable"] for r in rows)
             mine = any(is_me(r, uid) and r["reachable"] for r in rows) and not _silent(uid)
@@ -2095,6 +2418,8 @@ async def look(client: ChatPort) -> bool:
                     _crown_since = now
                     old = next((r for r in rows if r["id"] == _holder_id), None)
                     silent = (old, m) if old and (m := _SILENT_SINCE.match(str(old["text"]))) else None
+                    # point 2: a move; a silent holder's crown_taken below says it, no second line
+                    _gain_mm(uid, rows, "slot", posted=silent is not None, old_id=_holder_id)
                 await _header(client, cid, uid)
             _plan(uid, rows)
             if free and not any(claimed):
@@ -2109,6 +2434,7 @@ async def look(client: ChatPort) -> bool:
         # line names the silence (RT-6.6 step 10).
         old, m = silent
         await _crown_taken(client, cid, uid, str(old["id"]), f"`{old['username']}` silent since {m[1]}")
+    await _tell_moves(client)
     if any(claimed):
         await _crown_came()
     return any(claimed)
@@ -2168,6 +2494,7 @@ async def take_over(client: ChatPort, holder_id: str, post_id: str) -> bool:
             _took_from, _took_why, _crown_since = holder_id, why, now
             log.info("crown taken over from %s: no receipt for %s (ADR-007 step 3)", held["username"], post_id)
             crownlog.note("gained", "receipt")
+            _gain_mm(uid, rows, "receipt", posted=True, old_id=holder_id)  # crown_taken says it
             await _header(client, cid, uid)
     except asyncio.CancelledError:
         raise
@@ -2175,6 +2502,7 @@ async def take_over(client: ChatPort, holder_id: str, post_id: str) -> bool:
         log.info("crown not taken over: %s", exc)
         return False
     await _crown_taken(client, cid, uid, holder_id, why)
+    await _tell_moves(client)
     await _crown_came()
     return True
 
@@ -2542,7 +2870,8 @@ def _nats_arm_due(uid: str) -> bool:
     if not _nats_home:
         return False
     state = nats_state()
-    if state.kind == "ok" and state.view is not None and _step_aside_due(state.view):
+    if state.kind == "ok" and state.view is not None and (_step_aside_due(state.view)
+                                                          or _hand_back_due_nats(state.view)):
         return True
     if state.kind != "ok" or state.view is None or not state.view.mine:
         return False

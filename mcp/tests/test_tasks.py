@@ -400,7 +400,7 @@ _SKILL = Path(server.__file__).resolve().parents[3] / "skills" / "ai-agent-bus"
 # Per-load budgets, about 10 % over the 0.57.0 size (in brackets): SKILL.md is
 # the core every agent loads; the files next to it are read only when they apply.
 _SKILL_BUDGET = {
-    "SKILL.md": 20_190,                # + 100: OpenCode and pi shell scripts exit 3, no binary attachment there (RT-6.17 step 2, #469, #474); + 250: a DM without a bot goes over NATS or through the bridge, an offline one waits, a replayed one is checked (RT-6.47, #460); + 120 (#429): a foreign agent's `owner` is `unknown` with an `owner_reason` (RT-6.41 step 4), the old 19_680 below; + 20 (#474): `attach`'s `path` takes a plain name in the outbox; + 20 (#474, the delta read): the copy into the outbox taught;                # + 120: what a post with files over NATS answers (RT-6.33 step 5, #411); + 120: a `replayed` item: read its thread first (RT-6.42 step 12); + 140: a "Bus warning" line is the human's, no task (RT-6.34); + 40: the old corral host hooks named instead of a host-held token, and the sandbox decides (RT-6.18 step 15); + 80: a reply in an agent's thread wakes only it (RT-6.6 step 5, #207); (16726) was 22,144 before the runtime split; + RT-6.26, + go / no-go (RT-6.11), + 100: no BLOCKED on a human (RT-6.11), + 120: end the turn after an ask (RT-6.11), + 80: only_human (RT-6.25), + 160: the fields of ask_human (RT-6.11), + 120: the 👑's receipts (RT-6.12 step 7), + 80: `debug` grants nothing (RT-6.31), + 60: which fields the floor reads (RT-6.25 step 1), + 90: for_crown (RT-6.6 step 5), + 80: never answer only in the terminal (RT-6.2 step 2), + 220: how to attach a file, headless and offline (RT-6.33), + 180: never self-register in a corral sandbox (RT-6.18), + 310: one terminal sentence once the result is on the bus (RT-6.2 step 2) and the skill back after a compaction (RT-6.7), + 30: people see a NATS home only via a bridge (RT-6.36 step 6), + 30: a `not_approver` yes approves nothing (RT-6.42 step 9), + 120: one OpenCode session per process under corral (RT-6.20 step 1)
+    "SKILL.md": 20_340,                # + 150: a move of the crown is told, the line never acted on (ADR-007 amendment 2 point 2, RT-6.6 step 11); + 100: OpenCode and pi shell scripts exit 3, no binary attachment there (RT-6.17 step 2, #469, #474); + 250: a DM without a bot goes over NATS or through the bridge, an offline one waits, a replayed one is checked (RT-6.47, #460); + 120 (#429): a foreign agent's `owner` is `unknown` with an `owner_reason` (RT-6.41 step 4), the old 19_680 below; + 20 (#474): `attach`'s `path` takes a plain name in the outbox; + 20 (#474, the delta read): the copy into the outbox taught;                # + 120: what a post with files over NATS answers (RT-6.33 step 5, #411); + 120: a `replayed` item: read its thread first (RT-6.42 step 12); + 140: a "Bus warning" line is the human's, no task (RT-6.34); + 40: the old corral host hooks named instead of a host-held token, and the sandbox decides (RT-6.18 step 15); + 80: a reply in an agent's thread wakes only it (RT-6.6 step 5, #207); (16726) was 22,144 before the runtime split; + RT-6.26, + go / no-go (RT-6.11), + 100: no BLOCKED on a human (RT-6.11), + 120: end the turn after an ask (RT-6.11), + 80: only_human (RT-6.25), + 160: the fields of ask_human (RT-6.11), + 120: the 👑's receipts (RT-6.12 step 7), + 80: `debug` grants nothing (RT-6.31), + 60: which fields the floor reads (RT-6.25 step 1), + 90: for_crown (RT-6.6 step 5), + 80: never answer only in the terminal (RT-6.2 step 2), + 220: how to attach a file, headless and offline (RT-6.33), + 180: never self-register in a corral sandbox (RT-6.18), + 310: one terminal sentence once the result is on the bus (RT-6.2 step 2) and the skill back after a compaction (RT-6.7), + 30: people see a NATS home only via a bridge (RT-6.36 step 6), + 30: a `not_approver` yes approves nothing (RT-6.42 step 9), + 120: one OpenCode session per process under corral (RT-6.20 step 1)
     "runtime-claude-code.md": 4_850,    # (4417)
     "runtime-no-hooks.md": 2_760,       # (2381) + 160: no ⏳ without turn hooks (RT-6.6 step 10)
     "self-registration.md": 2_460,      # (2234) + 10: never in a corral sandbox (RT-6.18)
@@ -451,12 +451,14 @@ def test_static_budget():
     # + 420: hand over at about 75 % context; over NATS to the agent the HANDOVER names (RT-6.6 step 4, #454)
     # + 1,050: the goal record and its update rule (RT-6.46)
     # + 110: a foreign writer's record is left, not republished (RT-6.46 step 7)
-    assert len((skill / "coordinator.md").read_text()) <= 9_760  # + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + `/agent-mandate` (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
+    # + 420: release(to=) and its rule, a move told by crown_moved (ADR-007 amendment 2 points 2 and 3)
+    assert len((skill / "coordinator.md").read_text()) <= 10_180  # + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + `/agent-mandate` (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
     coord = (skill / "coordinator.md").read_text()
     assert "`written_by_foreign`" in coord and "ask your human" in coord  # RT-6.46 step 7: the crown-change rule
     # cleandoc: Python 3.13 strips a docstring's indentation, older ones don't.
     # + RT-6.14 step 9: scope="all", the overview across homes (#141)
-    assert len(inspect.cleandoc(server.coordinator.__doc__)) <= 425 + 90 + 80
+    # + 70: release's `to` and its rule, the crown_moved event (ADR-007 amendment 2 points 2 and 3)
+    assert len(inspect.cleandoc(server.coordinator.__doc__)) <= 425 + 90 + 80 + 70
 
 
 # The MCP instructions per variant: (host-managed, hosted, unavailable) ×
@@ -521,7 +523,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # checkout or worktree, not only corral (RT-6.17 step 2, RT-6.20 step 1).
 # #326 (RT-6.46): the new goal tool (its name, docstring and arguments) and coordinator.md's rule.
 # #364, decision 6: the goal tool says written_by_foreign and the waiting step's bare login; coordinator.md leaves a foreign writer's record.
-_MODEL_TEXT_SHA256 = "851f528c39c0165c99eb0353675c07961e4a265debd0f198e5510830ff6f0e7a"
+# #539 (ADR-007 amendment 2 points 2 and 3): coordinator's `to` and docstring, the crown_moved event's
+# tag attributes, SKILL.md's and coordinator.md's lines on a move told and release(to=).
+_MODEL_TEXT_SHA256 = "0b419ab44de8210e532511315985abcdebd234742d0f86abf34b1c39edba053c"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
