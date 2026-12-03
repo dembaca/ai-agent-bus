@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Spike #532: Mistral Vibe CLI in a container (README.md here).
+#   ./run.sh login   the owner's one-time Mistral login, kept in the volume
+#   ./run.sh shell   a shell with the repo (read-only), the bus MCP server configured and
+#                    the dev stack's ports forwarded; then run vibe in it
+#   ./run.sh build   (re)build the image
+# No credential passes through this script: the login is typed into Vibe by the owner and
+# lands in the named volume only.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO="$(cd "$HERE/../.." && pwd -P)"
+IMAGE="${VIBE_IMAGE:-vibe-532:dev}"
+VOLUME="${VIBE_VOLUME:-vibe-532-home}"
+CA="$REPO/dev/compose/secrets/ca.pem"
+
+build() { docker build -f "$HERE/Dockerfile" -t "$IMAGE" "$REPO"; }
+
+common=(--rm -it --add-host=host.docker.internal:host-gateway
+  -e BUS_HOST=host.docker.internal -e TERM="${TERM:-xterm-256color}"
+  -v "$VOLUME:/home/vibe/.vibe")
+
+case "${1:-}" in
+  build) build ;;
+  login)
+    docker image inspect "$IMAGE" >/dev/null 2>&1 || build
+    docker run "${common[@]}" "$IMAGE" vibe --setup ;;
+  shell)
+    docker image inspect "$IMAGE" >/dev/null 2>&1 || build
+    [[ -f "$CA" ]] || { echo "run.sh: no stack seeded ($CA missing): cd dev/compose && ./seed.sh --up" >&2; exit 2; }
+    docker run "${common[@]}" -v "$REPO:/repo:ro" -v "$CA:/bus/ca.pem:ro" "$IMAGE" bash ;;
+  *) echo "usage: $0 build|login|shell" >&2; exit 2 ;;
+esac
