@@ -1063,6 +1063,21 @@ async def _(a: Audit) -> None:
     assert r.status_code == 200
 
 
+@row("hook_login_state")
+async def _(a: Audit) -> None:
+    """The login's state for the login command (RT-6.34 step 10): no chat client, no Mattermost call."""
+    r = await a.call("GET", "/v1/login/state")
+    assert r.status_code == 200 and "state" in r.json()
+
+
+@row("hook_login_again")
+async def _(a: Audit) -> None:
+    """A new approval on demand (RT-6.34 step 10): the login's own business, no Mattermost call
+    (503 without a login in the audit's session, else the state)."""
+    r = await a.call("POST", "/v1/login/again", body={})
+    assert r.status_code in (200, 503) and "state" in r.json()
+
+
 @row("hook_notice_shown")
 async def _(a: Audit) -> None:
     """The theft warning's shown mark (RT-6.34): no chat client, no Mattermost call."""
@@ -1117,6 +1132,14 @@ async def _(a: Audit) -> None:
     api/v4 path is what gate 9 watches here (the recording server fails the row on it)."""
     out = await asyncio.to_thread(a.shell, "mm-agent-unread.sh", ["baseline"])
     assert out.returncode == 0, out.stderr
+
+
+@row("shell_login")
+async def _(a: Audit) -> None:
+    """The login command's script (RT-6.34 step 10) asks only the hook API."""
+    out = await asyncio.to_thread(a.shell, "mm-agent-login.sh", [])
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.startswith(b"Login state: ")
 
 
 @row("shell_statusline")

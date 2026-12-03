@@ -87,7 +87,7 @@ def open_browser(url: str) -> bool:
 class _Notifier(Protocol):
     async def start(self) -> None: ...
 
-    async def waiting(self, grant: DeviceGrant) -> None: ...
+    async def waiting(self, grant: DeviceGrant) -> str | None: ...
 
     async def settled(self, outcome: str) -> None: ...
 
@@ -159,12 +159,15 @@ class Combined:
             except Exception as exc:  # noqa: BLE001
                 log.warning("login: an earlier ask was not settled (%s)", type(exc).__name__)
 
-    async def waiting(self, grant: DeviceGrant) -> None:
+    async def waiting(self, grant: DeviceGrant) -> str | None:
+        """"approval" when one way asked the responsible human by DM (RT-6.34 step 9)."""
         from .login import NoBot, NotifyError
         reached = 0
+        by: str | None = None
         for part in self._parts:
             try:
-                await part.waiting(grant)
+                if await part.waiting(grant) == "approval":
+                    by = "approval"
                 reached += 1
             except NoBot:
                 # A way that does not exist now (no bot): not reached, and no warning (#427).
@@ -174,6 +177,7 @@ class Combined:
                             type(part).__name__, type(exc).__name__)
         if not reached:
             raise NotifyError("the approval link reached no one")
+        return by
 
     async def settled(self, outcome: str) -> None:
         for part in self._parts:
@@ -266,7 +270,8 @@ class DMNotifier:
             return None
         return client
 
-    async def waiting(self, grant: DeviceGrant) -> None:
+    async def waiting(self, grant: DeviceGrant) -> str | None:
+        """The DM with link and code, then the ask in the home: "approval" (RT-6.34 step 9)."""
         from .login import NoBot
         client = await self._with_bot()
         if client is None:
@@ -293,6 +298,7 @@ class DMNotifier:
             self._ask = post.id
         except Exception as exc:  # noqa: BLE001
             log.warning("login: the ask in the home was not posted (%s)", type(exc).__name__)
+        return "approval"
 
     async def start(self) -> None:
         """An ask left open by a session that ended mid-approval is settled."""

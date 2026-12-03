@@ -7511,7 +7511,31 @@ steps 8 to 14). What the build decided where the text above left it open:
   the running version (the tag only: a host does not know its own commit) and
   the reason. The pin informs only.
 
-The login command of point 5 is not built yet.
+**Built (0.110.0): the login command** (plan row 9, #511; RT-6.34 steps 9 to 11).
+`/ai-agent-bus:login`, the plugin's first command, runs `bin/mm-agent-login.sh`, and
+`bus_info.login` carries the same state for OpenCode and pi, the waiting link and code
+included: the owner's decision of 2026-12-03 (bus ask n1:ai-agent-bus-dev:7894) over
+only "a link waits", with the outbound refusal of RT-6.34 step 11 beside it. What the
+build decided where the text above left it open:
+
+- **The states.** `token` (never `on_bus`: that is `bus_info`'s word for the whole session), `waiting` (by the device link at this machine, or by an
+  approval the responsible human was asked for by direct message), `cooling`, `error`,
+  `starting` and `none`, each with a reason; the error's text only through the server's
+  cause rule. While a grant waits the state carries its link and code, checked as the
+  terminal line is; the script prints only the named fields, never the raw answer.
+- **The new approval** is `POST /v1/login/again` on the hook API, started at once instead
+  of at the next reconnect; never while a grant waits, a token is held or the cooldown
+  runs, and at most four an hour per server process.
+- **The decline backoff.** A declined approval cools down 1, 5, 15, then 60 minutes for
+  each decline in a row, kept in the host's cooldown mark across restarts; an approval
+  resets it.
+- **The outbound check.** While a grant waits, the server refuses a tool call, a shell
+  post, a file or a status label that carries its code or link in any spelling, with a
+  fixed text; what stands behind a miss is that only the responsible human's approval
+  counts.
+- **The reasons of plan row 9.** `bus_info` names the MCP handshake it waits for, a home
+  outside `CB_NATS_HOMES` and a home not granted, by the session's own channel alone,
+  instead of `bot token required`.
 
 ## ADR-016: The bus without a chat as its source
 

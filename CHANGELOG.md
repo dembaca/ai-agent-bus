@@ -5,6 +5,24 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+- **The login command `/ai-agent-bus:login` (#511, #527 row 9).** A Claude Code plugin command
+  (`commands/login.md`, the plugin's first) runs the new `bin/mm-agent-login.sh`: the session's
+  NATS login state (a token held, waiting for the device login or for the human's approval by
+  direct message, cooling down, failed, under way, none) with its reason, a waiting approval's
+  link and code and how long they are good for, and when a new approval can start; with
+  `again` a new approval now instead of at the next reconnect, never while one waits, a token is
+  held or the cooldown runs, at most four an hour. It prints only those named fields. The same
+  state is `bus_info.login` in every branch, for OpenCode and pi too, and the hook API serves it
+  as `GET /v1/login/state` and `POST /v1/login/again`. After a declined approval the cooldown
+  grows with each decline in a row, 1, 5, 15, then 60 minutes, kept in the host's cooldown mark
+  (`<deadline> <why> declines=<n>`; a mark without the count still reads) across restarts; an
+  expiry, a refusal or a failure keep 1 minute, an approval resets the count. The server refuses
+  every tool call, shell post, file and status label that carries the waiting approval's code or
+  link, in any case, with separators, percent-encoded or without the scheme, with a fixed text
+  that repeats neither. `bus_info`'s reason now says when the bus waits for the MCP handshake, a
+  home left out of `CB_NATS_HOMES` and a home the login service did not grant (no membership),
+  instead of `bot token required`; without a bot `on_bus` is true only once the NATS name is
+  there, as the hook API's gate reads it ([RT-6.34 steps 9 to 11](docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
 - **The bus's own refusals read whole in a tool's error line (#408).** The line hid the whole
   message as soon as it named a secret: `MM_REG_SECRET is required for session_start` reached a
   session as "details hidden", which cost one session an hour. Now a refusal the bus writes itself

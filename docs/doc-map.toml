@@ -29,6 +29,11 @@ docs = [
 ]
 
 [[rule]]
+name = "plugin commands: what a person runs in Claude Code"
+paths = ["commands/*"]
+docs = ["docs/arc42/06-runtime-view.md"]
+
+[[rule]]
 name = "MCP server: tools, inbox, instructions"
 paths = ["mcp/src/*"]
 docs = [
