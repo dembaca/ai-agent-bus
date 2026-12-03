@@ -33,6 +33,7 @@
   --text: #0e1322;
   --muted: #4c5270;
   --shadow: 0 1px 2px rgba(14, 19, 34, .06), 0 4px 14px rgba(14, 19, 34, .07);
+  --shadow-drawer: -8px 0 24px rgba(14, 19, 34, .12);
 
   /* the accent (cobalt here, periwinkle in dark) and the buttons */
   --accent: #3450c4;
@@ -209,7 +210,7 @@ button, input, select { font: inherit; color: inherit; }
   padding: 14px 18px 24px;
   background: var(--bg);
   border-left: 1px solid var(--line);
-  box-shadow: -8px 0 24px rgba(14, 19, 34, .12);
+  box-shadow: var(--shadow-drawer);
 }
 @media (max-width: 799px) {
   .drawer { width: 100vw; border-left: 0; }
