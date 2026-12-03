@@ -157,8 +157,9 @@ Needs: bridge on this release before the login service.
   (`secret_scan`) finds the values (a key block, a JWT, an NKey seed, cloud and API tokens, a
   Bearer or Basic credential, a URL's userinfo, an assignment's value under a secret's name, a long
   key-like run that is no id) and replaces each with `[redacted]`; names, states and prose stay. A
-  text it cannot judge still leaves only the exception's type. `attach`'s file scan (the outbox, #521) asks the
-  same module, by line number.
+  text it cannot judge still leaves only the exception's type. `attach`'s file scan (the outbox, #521) moved onto
+  the same module (`secret_lines`, refused by line number), with #521's patterns and tests; a file
+  leaves out the long-run rule, and a `git` remote's userinfo passes.
 
 - **The console's short agent names come from a setting, not from one lab's bot names (#467).** The
   agent list stripped three fixed prefixes, one lab's registrar names. It now strips the prefixes in

@@ -8,8 +8,9 @@ A value counts, never a name: `CB_MM_BOT_TOKEN` or "the session" in a text stay 
 - a private key block (`-----BEGIN … PRIVATE KEY-----` to its end), a PGP private key block,
   an NKey seed (`S` and a type letter, then 56 base32 characters);
 - a JWT, an AWS access key id, a GitHub, Slack or `sk-` API token;
-- the credential after `Bearer` or `Basic`, the userinfo of a URL (`scheme://user:pw@`), and a
-  `.netrc` line's password;
+- the credential after `Bearer` or `Basic`, the userinfo of a URL (`scheme://user:pw@`; `git`
+  alone as the user passes, a remote's), and a `.netrc` line (two tokens on their own, or after
+  its `machine`/`account`/`macdef`/`default` word);
 - the value of an assignment whose key names a secret (`k=v`, `k: v`, `"k": "v"`), unless the
   value is a state word (`auth: none`, `token: expired`) or prose (`cookie: chocolate chip`, a
   lower-case word with more words after it); after a key and only a space (`password 'x'`,
@@ -34,19 +35,26 @@ MAX_LINE = 4096
 REDACTED = "[redacted]"
 
 _KEY_BLOCK = re.compile(
-    r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----"
+    r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----"  # PEM, OPENSSH, PGP
     r"(?:[A-Za-z0-9+/=\s:,.-]{0,16384}?-----END [A-Z0-9 ]{0,40}-----)?")
 _TOKENS = re.compile(
-    r"\bS[UAONCPX][A-Z2-7]{56}\b"                                    # NKey seed
-    r"|\bey[A-Za-z0-9_-]{8,2048}\.[A-Za-z0-9_-]{8,2048}\.[A-Za-z0-9_-]{8,2048}"   # JWT
+    r"\bS[UAONCPX][A-Z2-7]{54,56}\b"                                 # NKey seed
+    r"|(?<![A-Za-z0-9_-])ey[A-Za-z0-9_-]{8,2048}\.[A-Za-z0-9_-]{8,2048}\.[A-Za-z0-9_-]{8,2048}"  # JWT
     r"|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"                                # AWS access key id
-    r"|\bgh[pousr]_[A-Za-z0-9]{30,255}|\bgithub_pat_[A-Za-z0-9_]{30,255}"  # GitHub
+    r"|\bgh[pousr]_[A-Za-z0-9]{30,255}|\bgithub_pat_[A-Za-z0-9_]{20,255}"  # GitHub
     r"|\bxox[abprs]-[A-Za-z0-9-]{10,255}"                            # Slack
-    r"|\bsk-[A-Za-z0-9_-]{20,255}")                                  # sk- API keys
+    # sk- keys (also sk-ant-…): never inside a word, so `task-…` or `risk-…` slugs pass (#521)
+    r"|(?<![A-Za-z0-9])sk-[A-Za-z0-9][A-Za-z0-9_-]{19,255}")
 _AUTH_HEADER = re.compile(r"(?i)\b(?:bearer|basic)[ \t]{1,8}([A-Za-z0-9._~+/=-]{1,4096})")
-_NETRC = re.compile(r"\bmachine[ \t]{1,8}\S{1,256}[ \t]{1,8}login[ \t]{1,8}\S{1,256}[ \t]{1,8}"
-                    r"password[ \t]{1,8}(\S{1,512})")
-_USERINFO = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]{0,30}://([^\s/@]{1,256})@")
+# A .netrc line on its own is exactly two tokens, so a sentence that begins with one of the words
+# passes; inline, the machine/account/macdef/default context carries the password word (#521).
+_NETRC = re.compile(r"(?im)^[ \t]*(?:password|login)[ \t]+\S{1,512}[ \t]*$"
+                    r"|^[ \t]*(?:machine|account|macdef|default)\b.{0,512}?\b(?:password|login)[ \t]+\S{1,512}")
+_NETRC_WORD = re.compile(r"(?i)\b(?:password|login)\b")
+# A URL's userinfo, anchored on `://` alone (a case-insensitive scheme match restarted at every
+# character: #521's 85 s for 10 MiB); `git` alone as the user is a remote's, not a credential.
+_USERINFO = re.compile(r"://([^\s/@]{1,256})@")
+_GIT_USER = "git"
 _SECRET_KEY = (r"(?:token|secret|password|passwd|pwd|passphrase|credential|key|auth|cookie"
                r"|session|seed|sig|signature|code|jwt|enrollment)")
 # The key word (anywhere in a name: only the value is redacted, so the name's start is never
@@ -65,6 +73,11 @@ _NATS_NAME = re.compile(r"nats-[a-z0-9]{24,26}")
 _MM_ID = re.compile(r"[a-z0-9]{26}")
 _ENV_NAME = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+")
 _ID_WORDS = ("post", "channel", "user", "thread", "root")
+
+
+def _too_long(line: str) -> bool:
+    """A line longer than MAX_LINE bytes (UTF-8): not judged."""
+    return len(line) > MAX_LINE or len(line.encode("utf-8", "ignore")) > MAX_LINE
 
 
 def _id_named(text: str, start: int) -> bool:
@@ -110,29 +123,42 @@ def _runs(text: str, named_ids: bool) -> Iterator[tuple[int, int]]:
         yield m.span()
 
 
-def _spans(text: str, named_ids: bool) -> Iterator[tuple[int, int]]:
+def _line_end(text: str, at: int) -> int:
+    nl = text.find("\n", at)
+    return len(text) if nl < 0 else nl
+
+
+def _spans(text: str, named_ids: bool, runs: bool) -> Iterator[tuple[int, int]]:
     for m in _KEY_BLOCK.finditer(text):
         yield m.span()
     for m in _TOKENS.finditer(text):
         yield m.span()
-    for rx in (_AUTH_HEADER, _USERINFO, _NETRC):
-        for m in rx.finditer(text):
+    for m in _AUTH_HEADER.finditer(text):
+        yield m.span(1)
+    for m in _USERINFO.finditer(text):
+        if m.group(1) != _GIT_USER:
             yield m.span(1)
+    for m in _NETRC.finditer(text):
+        # from its first login or password word to the line's end; `machine <host>` stays
+        word = _NETRC_WORD.search(text, m.start(), m.end())
+        yield (word.start() if word else m.start()), _line_end(text, m.start())
     for m in _ASSIGNED.finditer(text):
         if _a_value(text, m):
             yield m.span(2)
-    yield from _runs(text, named_ids)
+    if runs:
+        yield from _runs(text, named_ids)
 
 
-def findings(text: str, *, named_ids: bool = False) -> list[tuple[int, int]] | None:
+def findings(text: str, *, named_ids: bool = False, runs: bool = True) -> list[tuple[int, int]] | None:
     """The spans of `text` that look like a credential's value, merged and in order; None when
     a line is longer than MAX_LINE (not judged). `named_ids`: a 26-character run after a word
     naming an id is an id (a not-found's post id), else a bare one counts (a bot token has
-    exactly that shape)."""
-    if any(len(line) > MAX_LINE for line in text.split("\n")):
+    exactly that shape). `runs=False` leaves out the long-run rule: a file's hashes, slugs and
+    embedded data are no credential by length alone (the file scan, #521)."""
+    if any(_too_long(line) for line in text.splitlines()):
         return None
     merged: list[tuple[int, int]] = []
-    for start, end in sorted(_spans(text, named_ids)):
+    for start, end in sorted(_spans(text, named_ids, runs)):
         if merged and start <= merged[-1][1]:
             merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
         else:
@@ -157,9 +183,9 @@ def redact(text: str, *, named_ids: bool = False) -> str | None:
 def secret_lines(text: str) -> list[int]:
     """The 1-based numbers of the lines that hold a credential-shaped value or are too long to
     judge (over MAX_LINE): what `attach` refuses, by number, never by content. A key block
-    counts on its first line."""
+    counts on its first line. The long-run rule is left out (see `findings`)."""
     out = []
-    for n, line in enumerate(text.split("\n"), 1):
-        if len(line) > MAX_LINE or findings(line):
+    for n, line in enumerate(text.splitlines(), 1):
+        if _too_long(line) or findings(line, runs=False):
             out.append(n)
     return out

@@ -117,3 +117,31 @@ def test_a_long_pathological_text_is_judged_in_linear_time(line: str) -> None:
     started = time.perf_counter()
     assert secret_scan.findings("y" * (10 * 1024 * 1024)) is None
     assert time.perf_counter() - started < 1.0
+
+
+def test_a_git_remote_passes_and_a_token_as_the_user_does_not() -> None:
+    """fcae45's note on #521: `git` alone as the userinfo is a remote's (`git remote -v`), not a
+    credential; any other userinfo, a token among them, is redacted."""
+    remote = "origin ssh://" + "git" + "@github.com/org/repo.git (fetch)"
+    assert secret_scan.redact(remote) == remote and secret_scan.secret_lines(remote) == []
+    assert secret_scan.redact("ssh://deploy:t0ken@host/x") == f"ssh://{R}@host/x"
+
+
+@pytest.mark.parametrize(("line", "found"), [
+    ("login alice", True), ("  password s3cret", True), ("default login anonymous password x", True),
+    ("machine example.org login bob password pw", True),
+    ("Default timeout is 30 seconds.", False), ("Login page shows the roster after the redirect.", False),
+    ("Password rotation is done by the operator.", False),
+])
+def test_a_netrc_line_is_found_and_a_sentence_is_not(line: str, found: bool) -> None:
+    """#521's two-token .netrc rule, now in the one detector: a line on its own is two tokens;
+    inline, the machine/account/macdef/default word carries it; a sentence passes."""
+    assert bool(secret_scan.secret_lines(line)) is found
+
+
+def test_a_file_scan_leaves_out_the_long_run_rule() -> None:
+    """A file's hashes, slugs and embedded data are no credential by length alone (#521's tests:
+    10 MiB of plain lines attach), while an error line still loses such a run."""
+    for line in ("x" * 4000, "sha256 " + "0123456789abcdef" * 4, "a risk-based-authentication-model"):
+        assert secret_scan.secret_lines(line) == [], line
+    assert secret_scan.redact("x" * 40) == R
