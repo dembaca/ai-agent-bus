@@ -1525,6 +1525,9 @@ async def test_connect_json_and_reconnect_with_fresh_token_and_since(
         return h
 
     monkeypatch.setattr(natsbus, "build_hello", spy)
+    # No project word (#413): the expectation must not depend on the directory pytest runs in;
+    # the word itself is pinned by the test below.
+    monkeypatch.setenv("CB_AGENT_PROJECT", "")
     alice_login, bob_login = rig.logins["alice"], rig.logins["bob"]
 
     bob, b_ev = await rig.agent("bob")
@@ -1556,6 +1559,27 @@ async def test_connect_json_and_reconnect_with_fresh_token_and_since(
     assert seqs == sorted(set(seqs))
     assert alice_login.calls == 1
     assert "tok-" not in caplog.text and "tok-" not in repr(bob)
+
+
+async def test_the_hello_carries_the_project_word_the_host_states(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#413 (RT-6.41 step 3): the CONNECT hello of a real connection carries the host's project
+    word for its readable name, and none when `CB_AGENT_PROJECT` is set empty."""
+    hellos: list[dict[str, Any]] = []
+    real = natsbus.build_hello
+
+    def spy(*a: Any, **k: Any) -> str:
+        h = real(*a, **k)
+        hellos.append(json.loads(h))
+        return h
+
+    monkeypatch.setattr(natsbus, "build_hello", spy)
+    monkeypatch.setenv("CB_AGENT_PROJECT", "Agent-Bus")
+    await rig.agent("bob")
+    assert hellos[-1]["project"] == "agent-bus"
+    monkeypatch.setenv("CB_AGENT_PROJECT", "")
+    await rig.agent("alice")
+    assert "project" not in hellos[-1]
 
 
 async def test_a_name_the_credential_does_not_carry_stops_the_bus(rig: Rig) -> None:
