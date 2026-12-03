@@ -62,6 +62,15 @@ What a corral user sees when the entries are still in `~/.config/corral/config.y
 - A login store in the sandbox's private home, written once by the browser flow
   ([RT-6.34](../docs/arc42/06-runtime-view.md#634-login-and-the-local-approval)),
   since a sandbox's `~` is not the host's.
+- **Where a console serves the settings** (release 0.110.0): the grants
+  `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT` instead of the eleven values it
+  serves, `CB_NATS_CA_FILE` read-only where the bus uses a private CA, and the
+  console's host reachable from the sandbox. The cache of the console's answer and the
+  confirmed set lie beside the login store in the sandbox's home; under corral the
+  cache keeps only the six values under the fingerprint, so when the console does not
+  answer the team, lobby, default home, homes over NATS and bridge bot come only by
+  hand ([the console serves a person's settings (RT-6.48 steps 8 to
+  14)](../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)).
 - Network to the login service and NATS. Deliberately **not** needed: the registration
   secret or a bot token set by hand — a session with every plan B piece on registers
   none, and one with a piece off gets no bus at all (the cutover release's `Needs:`).

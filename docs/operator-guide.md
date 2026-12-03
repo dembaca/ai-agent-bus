@@ -395,8 +395,12 @@ Comes with 0.110.0 (see the install decision, PR #540).
 
 ## 10. What you hand to a person
 
-Today twelve values, by hand, out of band; the same block is in the README's
-[quick start](../README.md#quick-start):
+Where a console serves the settings (the next section), two values: the console's
+address as `CB_SETTINGS_URL` and the fingerprint as `CB_SETTINGS_FINGERPRINT`, plus
+`CB_NATS_CA_FILE` where your NATS certificate needs one, the person's own
+`CB_TRUSTED_HUMANS` and, per project, their `CB_MM_PROJECT_CHANNEL` when it is not
+the installation's default. Without a console, twelve values, by hand, out of band;
+the same block is in the README's [quick start](../README.md#quick-start):
 
 | Setting | Value in this guide's example |
 |---|---|
@@ -422,9 +426,13 @@ trust, never from the same place a stranger could change.
 From 0.110.0 the console serves the values of the table above that hold no secret,
 at `GET /settings/v1`, without a login ([the console serves a person's settings
 (RT-6.48)](arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)).
-The host's side, which fetches them at every start and compares the fingerprint, comes
-with its own build; until then a person still sets the values by hand, and this
-section prepares the hand-out.
+The MCP server of a person's host fetches them at every start and uses them only when
+the fingerprint the person was given matches; a value the person sets by hand wins.
+On a mismatch, with no fingerprint, or when the console does not answer and no cache
+holds its settings, the session stays off the bus and `bus_info` says why (steps 8 to
+14 of that scenario). This section is the hand-out: the person gets the console's
+address and the fingerprint from you, and nothing else of the table above but what
+the console leaves out.
 
 1. **Set what the console serves.** One setting per value, never the console's own
    issuer, client or NATS address; leave out any you would rather hand over yourself:
@@ -471,11 +479,23 @@ section prepares the hand-out.
    your first hand-out would otherwise be vouched for by you.
 5. **Hand out the console's address and the fingerprint by another way than the
    console**: this guide's hand-out, a chat message to the person. Never copy the
-   fingerprint from a page the console shows; it shows none.
+   fingerprint from a page the console shows; it shows none. The person sets them as
+   `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT` (under corral both as grants, with
+   `CB_NATS_CA_FILE` read-only where your NATS uses a private CA, and the console's
+   host reachable from the sandbox). A host that is off the bus shows the fingerprint
+   it computed beside the one it was given: that value is what the console serves, so
+   a person must never copy it into `CB_SETTINGS_FINGERPRINT`; when it differs, they
+   come back to you.
 6. **At a change of one of the six** (a key rotation, a moved login service), every
    host needs the new fingerprint: compute it on the changed console, compare again,
-   and announce it with the change. A host will accept the current and the next one
-   for the time of the change (decided point 1 of the install decision).
+   and announce it with the change. A host accepts the current and the next one for
+   the time of the change (decided point 1 of the install decision): the person sets
+   `CB_SETTINGS_FINGERPRINT` to both, comma-separated, before the change and to the
+   new one alone after it. A host whose console does not answer at a start uses its
+   cache only while the given fingerprint still matches it, so a rotation never leaves
+   a host on the old values from its cache. Under corral that cache holds only the
+   six values under the fingerprint; the five others (team, lobby, default home, the
+   homes over NATS, the bridge bot) then come only from a fresh answer or by hand.
 
 ## 11. Checking it works
 

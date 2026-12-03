@@ -7163,8 +7163,8 @@ every start, the release's commit, the pin's failure rule) and the six points
 below with their recommendations (bus ask n1:ai-agent-bus-dev:7356, 👍 "all ten
 as written"). The crown of a listening coordinator stays with its own issue
 (#539).
-**Not built,** but for the console's side of points 1, 2 and 4 (*Built
-(0.110.0)* below). It touches hook trust and release and signing, so every part
+**Not built,** but for points 1, 2 and 4 on the console's and on the host's
+side (the two *Built (0.110.0)* notes below; the login command of point 5 not). It touches hook trust and release and signing, so every part
 takes the full way, the security read included. The two reads of this addition's draft (PR #540) went in on the
 same day: one fingerprint over six values instead of the keys alone, the
 refetch at every start, the release's commit instead of the tag's name, and
@@ -7470,9 +7470,48 @@ open:
   side computes byte for byte what the operator's command
   (`console-settings-fingerprint`) prints.
 
-The host's side (the fetch at every start, the comparison, the cache, the two
-accepted fingerprints at a rotation, `bus_info` and the login command) is not
-built yet.
+**Built (0.110.0): the host's side** (plan row 7; the MCP server, RT-6.48
+steps 8 to 14). What the build decided where the text above left it open:
+
+- **The two settings.** `CB_SETTINGS_URL`, the console's address (`https://`
+  only, turned into the URL fetched by `served.settings_url`, which now also
+  lowercases the host), and `CB_SETTINGS_FINGERPRINT`, one fingerprint or two
+  comma-separated (the current and the next). A wrong form of either keeps the
+  session off the bus with the reason rather than stopping the server, so that
+  `bus_info` can say why. Without `CB_SETTINGS_URL` nothing changes.
+- **Where the fetch runs.** In `entry.main`, before the server module is
+  imported, once per process (`hostsettings.start`); the values go into the
+  server's own environment (`config.put`) and so reach its children, not the
+  hooks' or the shell's: the `bin/` scripts' own Mattermost paths for a bot
+  handed in by hand still read their values from the shell (RT-6.48 step 14).
+- **The value rule on the host.** The console's rule for a served value (no
+  blank, backslash, control, format or surrogate character) moved into
+  `served.py` (`unserved_char`, `check_values`), and so did its escaping for
+  showing a value (`shown`); the console uses both from there. One value that
+  breaks it refuses the whole answer, and a malformed answer is not taken for a
+  missing one: the cache is not read then.
+- **The gate.** One check where each bus path starts: the bus client
+  (`compose.client_from_env`, which every tool reaches through `_get_client`),
+  the NATS start, the login and the release check. A test calls every MCP tool
+  with the gate closed and asserts that none makes a client, a NATS bus or a
+  login, so a tool added later is covered.
+- **The cache and the confirmed set.** `served_answer` and `served_confirmed`
+  in the login's file store (`keystore.HostFile`); the cache is written only
+  after an answer that matched, read only when the console does not answer,
+  only for the same URL, and checked against the given fingerprints like a
+  fresh answer. A store entry the file store refuses (a symlink, another owner,
+  readable by others) keeps the session off. **Under corral** the cache keeps
+  only the six values under the fingerprint: option (a), decided by the owner on
+  2026-12-03 (bus ask n1:ai-agent-bus-dev:7836) over no cache under corral (b)
+  and the whole answer (c); the choice is one function
+  (`hostsettings._cacheable`).
+- **`bus_info`'s `settings`** in every branch: the source, the console, the
+  computed and given fingerprints, which of the six differ from the confirmed
+  set, which of the five others changed since the last start, the pin beside
+  the running version (the tag only: a host does not know its own commit) and
+  the reason. The pin informs only.
+
+The login command of point 5 is not built yet.
 
 ## ADR-016: The bus without a chat as its source
 

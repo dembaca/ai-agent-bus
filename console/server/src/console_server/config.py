@@ -6,7 +6,6 @@ import json
 import logging
 import re
 import os
-import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
@@ -280,10 +279,9 @@ def check_served(host_name: str, name: str, value: str) -> None:
 
 
 def _unserved_char(c: str) -> bool:
-    """A character no served value holds: a blank (any whitespace), a
-    backslash, a control (Cc), format (Cf: bidi marks, zero-width) or surrogate
-    (Cs) character. They could hide or turn a value an operator reads (RT-6.48)."""
-    return c.isspace() or c == "\\" or unicodedata.category(c) in ("Cc", "Cf", "Cs")
+    """A character no served value holds: the rule the hosts apply too
+    (served.unserved_char, RT-6.48 steps 1 and 9)."""
+    return served.unserved_char(c)
 
 
 def _plain_url(value: str, name: str, schemes: tuple[str, ...]) -> None:

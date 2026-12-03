@@ -22,10 +22,10 @@ keeps its label or versions the form.
 """
 from __future__ import annotations
 
+import concurrent.futures
 import hashlib
 import json
 import re
-import time
 import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -64,6 +64,32 @@ def has_control(value: str) -> bool:
     """A control character: C0, DEL or C1 (Unicode category Cc), or a lone
     surrogate (Cs), which no UTF-8 can carry and JSON can still spell."""
     return any(unicodedata.category(c) in ("Cc", "Cs") for c in value)
+
+
+def unserved_char(c: str) -> bool:
+    """A character no served value holds (the console's rule, RT-6.48 step 1,
+    and the host's, step 9): a blank (any whitespace), a backslash, a control
+    (Cc), format (Cf: bidi marks, zero-width) or surrogate (Cs) character. They
+    could hide or turn a value a person or an operator reads."""
+    return c.isspace() or c == "\\" or unicodedata.category(c) in ("Cc", "Cf", "Cs")
+
+
+def check_values(settings: Mapping[str, str]) -> None:
+    """The host's check of a whole answer (RT-6.48 step 9): one value holding a
+    character of unserved_char refuses all of them; names the setting, never
+    the value."""
+    for name, value in settings.items():
+        if any(unserved_char(c) for c in value):
+            raise Refused(f"{name}: holds a blank, backslash, control or format character")
+
+
+def shown(value: str) -> str:
+    """A value as a person or an operator reads it: every character that is
+    not plainly printable (a bidi mark, a zero-width or other format character,
+    a blank other than the space) escaped as \\uXXXX, so a console cannot show
+    an address other than the one it serves; a backslash doubled."""
+    return "".join(c if c.isprintable() and c != "\\" else
+                   ("\\\\" if c == "\\" else f"\\u{ord(c):04x}") for c in value)
 
 
 def canonical_keys(value: str) -> str:
@@ -107,8 +133,9 @@ def given_fingerprint(text: str) -> str:
 
 def settings_url(console: str) -> str:
     """The URL fetched for a console's address: https only, a host, no user,
-    query or fragment; ``/settings/v1`` after the address's path without its
-    trailing slashes."""
+    query or fragment; the host lowercased (a host's name has no case, so the
+    cache's key does not either); ``/settings/v1`` after the address's path
+    without its trailing slashes."""
     try:
         parts = urlsplit(console.strip())
         _ = parts.port
@@ -118,7 +145,7 @@ def settings_url(console: str) -> str:
         raise Refused("the console's address must be an https:// URL with a host")
     if "@" in parts.netloc or parts.query or parts.fragment or "?" in console or "#" in console:
         raise Refused("the console's address takes no user, query or fragment")
-    return f"https://{parts.netloc}{parts.path.rstrip('/')}{PATH}"
+    return f"https://{parts.netloc.lower()}{parts.path.rstrip('/')}{PATH}"
 
 
 @dataclass(frozen=True)
@@ -136,7 +163,7 @@ def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for k, v in pairs:
         if k in out:
-            raise Refused(f"the answer names {k[:40]!r} twice")
+            raise Refused("the answer names a key twice")  # never the console's own text
         out[k] = v
     return out
 
@@ -179,34 +206,49 @@ def parse_answer(body: bytes) -> Answer:
     return Answer(known, tag, commit, status)
 
 
+def _get(url: str, timeout: float, transport: httpx.BaseTransport | None, proxy: Any,
+         verify: Any) -> bytes:
+    """One GET: ``Accept-Encoding: identity`` and an answer in any other encoding
+    refused before its body is read, so the size bound counts the bytes as sent, never
+    after a gzip expands them."""
+    body = bytearray()
+    with httpx.Client(timeout=timeout, follow_redirects=False, transport=transport,
+                      trust_env=False, proxy=proxy, verify=verify) as http, \
+            http.stream("GET", url, headers={"Accept": "application/json",
+                                             "Accept-Encoding": "identity"}) as resp:
+        if resp.status_code != 200:
+            raise Refused(f"HTTP {resp.status_code}"
+                          + (" (a redirect is never followed)" if resp.is_redirect else ""))
+        if resp.headers.get("content-encoding", "identity").strip().lower() not in ("", "identity"):
+            raise Refused("the answer is encoded (only identity is taken)")
+        # an encoding was refused above, so these are the bytes as sent
+        for chunk in resp.iter_bytes():
+            body += chunk
+            if len(body) > ANSWER_MAX:
+                raise Refused(f"answer over {ANSWER_MAX} bytes")
+    return bytes(body)
+
+
 def fetch(url: str, timeout: float | None = None, transport: httpx.BaseTransport | None = None,
           environ: Mapping[str, str] | None = None) -> bytes:
     """The answer's bytes from ``url`` (settings_url()): https only, no
-    redirect followed, at most ANSWER_MAX bytes, within ``timeout`` from the
-    start, proxy and trust store only as release.network() takes them from
-    ``environ``. Anything else raises Refused."""
+    redirect followed, at most ANSWER_MAX bytes as sent, within ``timeout`` for the
+    whole request (connection, TLS, headers and body: a console that trickles cannot
+    hold a start longer), proxy and trust store only as release.network() takes them
+    from ``environ``. Anything else raises Refused."""
     if not url.startswith("https://"):
         raise Refused("https only")
     timeout = TIMEOUT if timeout is None else timeout
-    deadline = time.monotonic() + timeout
-    body = bytearray()
     try:
         proxy, verify = release.network(url, {} if environ is None else environ)
     except (OSError, ValueError) as exc:
         raise Refused(f"bad SSL_CERT_FILE or SSL_CERT_DIR ({type(exc).__name__})") from None
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="served-fetch")
     try:
-        with httpx.Client(timeout=timeout, follow_redirects=False, transport=transport,
-                          trust_env=False, proxy=proxy, verify=verify) as http, \
-                http.stream("GET", url, headers={"Accept": "application/json"}) as resp:
-            if resp.status_code != 200:
-                raise Refused(f"HTTP {resp.status_code}"
-                              + (" (a redirect is never followed)" if resp.is_redirect else ""))
-            for chunk in resp.iter_bytes():
-                if time.monotonic() > deadline:
-                    raise Refused(f"not read within {timeout:g} s")
-                body += chunk
-                if len(body) > ANSWER_MAX:
-                    raise Refused(f"answer over {ANSWER_MAX} bytes")
+        return pool.submit(_get, url, timeout, transport, proxy, verify).result(timeout=timeout)
+    except concurrent.futures.TimeoutError:
+        raise Refused(f"not read within {timeout:g} s") from None
     except httpx.HTTPError as exc:
         raise Refused(f"not read ({type(exc).__name__})") from None
-    return bytes(body)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)

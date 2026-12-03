@@ -82,7 +82,9 @@ def test_stats_report_reads_the_channel_with_the_bots_session(monkeypatch):
 # flow (13,534 measured with push, trusted humans and a NATS home).
 # + 50 (#539, ADR-007 amendment 2 point 3): the coordinator tool's `to` argument and its rule
 # (13,627 measured with push, trusted humans and a NATS home).
-STATIC_BOUND = 13_650
+# + 50 (RT-6.48, the host's side of the served settings): bus_info's docstring names its
+# `settings` field (13,677 measured with #539's line beside it).
+STATIC_BOUND = 13_700
 
 
 def static_text_in(env_overrides: dict[str, str]) -> int:

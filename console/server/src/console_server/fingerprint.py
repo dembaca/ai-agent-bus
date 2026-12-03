@@ -41,13 +41,8 @@ def parser() -> argparse.ArgumentParser:
     return ap
 
 
-def shown(value: str) -> str:
-    """A value as the operator reads it: every character that is not plainly
-    printable (a bidi mark, a zero-width or other format character, a
-    blank other than the space) escaped as \\uXXXX, so a console cannot show
-    an address other than the one it serves; a backslash doubled."""
-    return "".join(c if c.isprintable() and c != "\\" else
-                   ("\\\\" if c == "\\" else f"\\u{ord(c):04x}") for c in value)
+# A value as the operator reads it: the escaping the hosts use too (served.shown).
+shown = served.shown
 
 
 def report(url: str, answer: served.Answer) -> str:

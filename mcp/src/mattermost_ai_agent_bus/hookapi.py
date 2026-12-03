@@ -1467,10 +1467,12 @@ async def instructions(client: ChatPort, query: Mapping[str, str], body: Mapping
 
 def start_notes() -> list[str]:
     """What a session's start line says besides the login (#261): every unknown `CB_` name
-    and why no NATS login starts. Names, never values."""
-    from . import config, lease
+    and why no NATS login starts; that the served settings keep the bus off (RT-6.48).
+    Names, never values."""
+    from . import config, hostsettings, lease
 
-    return [*config.unknown_names(), *([n] if (n := lease.left_out_note()) else [])]
+    return [*config.unknown_names(), *([n] if (n := lease.left_out_note()) else []),
+            *([n] if (n := hostsettings.note()) else [])]
 
 
 async def login_link(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:

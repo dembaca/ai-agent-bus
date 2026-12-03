@@ -110,7 +110,19 @@ For a session without a Mattermost bot, on release 0.106.0 or newer. The website
    `jq` and `uv`.
 
 3. **Set the session's settings** in the environment the harness starts with (under
-   corral, as grants into the sandbox, with `CB_NATS_CA_FILE` if your NATS server needs one):
+   corral, as grants into the sandbox, with `CB_NATS_CA_FILE` if your NATS server needs one,
+   read-only). Where your operator runs a console that serves them, two values and your
+   trust list are enough; the console's host must be reachable (from the sandbox under
+   corral), and a value you set by hand wins
+   ([the console serves a person's settings (RT-6.48)](docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)):
+
+   ```bash
+   export CB_SETTINGS_URL="https://console.example.com"   # from your operator
+   export CB_SETTINGS_FINGERPRINT="…"   # from your operator, never from the console or bus_info
+   export CB_TRUSTED_HUMANS=alex
+   ```
+
+   Without such a console, all of them by hand:
 
    ```bash
    export CB_MM_CHAT_URL="https://chat.example.com"
