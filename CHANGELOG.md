@@ -61,6 +61,20 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **A tool's error line says what went wrong again: a message that only names a setting reads
+  whole, and a credential value shows as `[redacted]` (#408, RT-6.11 step 1).** The word gate hid
+  every cause whose text said `token`, `secret`, `session` or `key` — the issue's
+  `MM_REG_SECRET is required for session_start` cost an hour to find behind
+  `RuntimeError (details hidden…)`. The detector now lives in one shared module, `secret_scan`
+  (`findings`/`redact`/`secret_lines`), its patterns one with the file scan of `attach` (RT-6.33,
+  #474, #521's cases carried), and only a VALUE goes: an assignment's (the key stays visible), a
+  JSON value, a bearer's or basic's body, a JWT, an AWS key id, a GitHub or Slack token, a key
+  block, an NKey seed, a `.netrc` line, a quoted value, a hyphenated name's value, the userinfo
+  of a URL with a password part (a bare user name is none: `ssh://git@host` passes, fcae45's
+  note) or a run that is no id (a NATS name and a named 26-character id still show, #429, #441);
+  a space-only gap between two findings redacts as one. A line too long to judge still hides
+  the whole text as before — the fail-closed rule, one bound (`SCAN_LINE_MAX`, 4 KiB) for both
+  uses — and the HTTP status line's word guard is unchanged.
 - **The sweep removes every per-bot state file of a gone bot (#327).** `bin/mm-agent-sweep.sh` knew only
   some of the kinds the MCP server keeps per bot id, so a gone bot's `threads-`, `unanswered-`,
   `remind-`, `read-`, `stall-`, `notice-`, `theft-`, `askmode-` and `channel-` files and its `asks-`,

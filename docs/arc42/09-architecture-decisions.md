@@ -2629,10 +2629,11 @@ at the next start — plain files of this uid only, anything else stays. No
 sweep touches it: a host-side script deleting inside a tree the agent can
 write is the wrong tool. The server reads only what the agent's own shell
 put there: with corral the sandbox bounds what can be attached; without corral the reach is that of the agent's shell, the same as `mm-agent-post.sh --file` today — a read deny rule or an ignore file does not bind `cp`, so no text may say it does. The credential scan is the only guard on content. Nothing may promise more. Two guards stay: the credential scan of a text file
-(refused by line number — the server's own keyword list tuned to
-assignments, plus JSON keys, private and PGP key blocks, NKey seeds, bare
-JWTs, AWS key ids, GitHub and Slack tokens, bearers, `.netrc` lines,
-userinfo URLs; a line too long to scan is refused, not passed) and a
+(refused by line number — the shared detector `secret_scan`, #408, its
+patterns one with a tool error line's redaction, RT-6.11 step 1: a keyword
+list tuned to assignments, plus JSON keys, private and PGP key blocks, NKey
+seeds, bare JWTs, AWS key ids, GitHub and Slack tokens, bearers, `.netrc`
+lines, userinfo URLs; a line too long to scan is refused, not passed) and a
 best-effort identity check that no file of the server's own state — the
 state directory, the login store, the key store's overflow — is attached,
 by device and inode, entries and subdirectories alike.

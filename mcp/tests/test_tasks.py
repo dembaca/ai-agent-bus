@@ -774,21 +774,44 @@ async def test_a_crashing_tool_names_its_cause():
     assert isinstance(err.value, UnexpectedToolError), type(err.value)
 
 
-def test_a_cause_that_may_hold_a_credential_names_the_type_only():
+def test_a_cause_that_may_hold_a_credential_shows_its_text_with_the_value_redacted():
+    """RT-6.11 step 1, #408: the issue's two startup messages name a setting,
+    not a value — they read whole (the word gate hid them and cost an hour);
+    a credential value never leaves the server: it shows as `[redacted]`,
+    the rest readable; only a line too long to judge hides the whole text."""
     from mattermost_ai_agent_bus import server as srv
 
-    for text in ("posting failed token=SECRETSECRET", '{"token": "abc123xyz"}',
-                 "nats://bot:hunter2@host:4222", "api_key=abcdefgh", "Bearer abcdef",
-                 "passwd=hunter22", "pwd=hunter2", "credentials=a:b1234567",
-                 "session_id=abcdefgh", "sig=abcdefgh", "invalid password 'hunter2'",
-                 "password=abc", "token: expired", "Basic dXNlcjpwYXNz",
-                 "X-Enrollment-Secret abc123", "a" * 20):
+    # the issue's two (#408): settings named, no value — shown whole
+    for text in ("bot token required (session_start or CB_MM_BOT_TOKEN)",
+                 "MM_REG_SECRET is required for session_start"):
         got = srv._cause_text(RuntimeError(text))
-        assert "details hidden" in got and "SECRETSECRET" not in got, (text, got)
+        assert "details hidden" not in got and text in got, (text, got)
+    # a value in each shape (#408's plan): redacted in place, the rest readable
+    for text, gone in (("posting failed token=SECRETSECRET", "SECRETSECRET"),
+                       ('{"token": "abc123xyz"}', "abc123xyz"),
+                       ("nats://bot:hunter2@host:4222", "hunter2"),
+                       ("api_key=abcdefgh", "abcdefgh"),
+                       ("Bearer abcdef", "abcdef"),
+                       ("passwd=hunter22", "hunter22"),
+                       ("pwd=hunter2", "hunter2"),
+                       ("credentials=a:b1234567", "a:b1234567"),
+                       ("session_id=abcdefgh", "abcdefgh"),
+                       ("sig=abcdefgh", "abcdefgh"),
+                       ("invalid password 'hunter2'", "hunter2"),
+                       ("password=abc", "abc"),
+                       ("token: expired", "expired"),
+                       ("Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
+                       ("X-Enrollment-Secret abc123", "abc123"),
+                       ("a" * 20, "a" * 20)):
+        got = srv._cause_text(RuntimeError(text))
+        assert "[redacted]" in got and gone not in got, (text, got)
     assert srv._cause_text(RuntimeError("boom")) == "RuntimeError: boom"
     # what must stay readable: a path without a secret word or a long run
     for text in ("post failed with 403", "the thread is gone"):
         assert "details hidden" not in srv._cause_text(RuntimeError(text)), text
+    # a line too long to judge: the whole text hidden, as before (#408's plan,
+    # the fail-closed rule of the file scan, one bound for both uses)
+    assert "details hidden" in srv._cause_text(RuntimeError("x" * 5000))
 
 
 def test_an_id_in_a_cause_is_no_credential():
@@ -803,14 +826,19 @@ def test_an_id_in_a_cause_is_no_credential():
         assert "details hidden" not in got and text in got, got
     got = srv._cause_text(RuntimeError("the agent nats-zaw46q5xueykrszja7mp3tu47 is gone"))
     assert "details hidden" not in got, got
-    # a run that only looks like an id stays hidden, and so does a named secret
-    for text in ("abcdefghijklmnopqrstuvwx", "A1b2C3d4" * 4, "a" * 33, "token=abcdefgh"):
-        assert "details hidden" in srv._cause_text(RuntimeError(text)), text
-    # #441's review: a bare 26-character run is a Mattermost token's shape, not an id — it is
-    # shown only in a NotFound that names it, never bare and never in another cause.
+    # a run that only looks like an id is redacted, never shown, and so is a named value
+    for text, gone in (("abcdefghijklmnopqrstuvwx", "abcdefghijklmnopqrstuvwx"),
+                       ("A1b2C3d4" * 4, "A1b2C3d4" * 4), ("a" * 33, "a" * 33),
+                       ("token=abcdefgh", "abcdefgh")):
+        got = srv._cause_text(RuntimeError(text))
+        assert "[redacted]" in got and gone not in got, (text, got)
+    # #441's review: a bare 26-character run is a Mattermost token's shape, not an id — it
+    # shows only in a NotFound that names it; bare and in another cause it is redacted.
     bare = "z" * 26
-    assert "details hidden" in srv._cause_text(RuntimeError(f"login failed for {bare}"))
-    assert "details hidden" in srv._cause_text(type("NotFound", (Exception,), {})(bare))
+    for cause in (RuntimeError(f"login failed for {bare}"),
+                  type("NotFound", (Exception,), {})(bare)):
+        got = srv._cause_text(cause)
+        assert "[redacted]" in got and bare not in got, got
     assert bare in srv._cause_text(type("NotFound", (Exception,), {})("post " + bare))
 
 
