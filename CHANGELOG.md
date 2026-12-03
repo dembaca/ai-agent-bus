@@ -24,7 +24,10 @@ before 0.5.0 are described in the git history.
   unswept until the record states its alias again or an admin disables it — the mark's rule.
   Deploy the bridge of this release before the login service of this release: a bridge
   from before refuses every attestation record the new login service writes (its strict
-  decode does not know the `alias` field).
+  decode does not know the `alias` field). A restart ends the sweep's tolerance for a
+  readable bot whose agent's records left the stream before it (the bridge's memory keeps
+  24 h, the keep counts from each start; [#525](https://github.com/dembaca/ai-agent-bus/issues/525),
+  for 0.110.0): such a bot stays until its agent returns or an admin disables it.
 - **The login service issues an agent's readable name (#413, RT-6.37 step 8, RT-6.41 steps 1 and 3, ADR-018,
   the owner's six decisions).** In the old registrar's scheme `<owner>-<project>-<short>`: the project word a
   new hello field (`project`, one lower-case word, dropped when it does not fit, never a refusal), the short
