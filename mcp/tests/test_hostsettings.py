@@ -257,6 +257,19 @@ def test_the_default_store_under_corral_is_in_the_sandbox_home(tmp_path, monkeyp
     assert (home / ".local/state/mm-agent-bus/login" / hostsettings.CONFIRMED_ENTRY).is_file()
 
 
+def test_a_store_owned_by_someone_else_is_refused(store, monkeypatch):
+    """RT-6.48 step 12: a cache another user wrote (its directory or file not ours) is
+    never read; the session stays off. Without root a file cannot be given away, so the
+    store's owner check is shown another user id instead."""
+    from mattermost_ai_agent_bus import keystore
+    assert run(given(), store, answering()).reason == ""
+    real = os.geteuid()
+    monkeypatch.setattr(keystore.os, "geteuid", lambda: real + 1)
+    state = run(given(), store, silent())
+    assert state.source == "none" and "not owned by this user" in state.reason
+    assert "CB_NATS_URL" not in given()
+
+
 def test_a_cache_readable_by_others_or_a_symlink_is_refused(store, tmp_path):
     assert run(given(), store, answering()).reason == ""
     entry_path = store.directory / hostsettings.ANSWER_ENTRY
