@@ -89,7 +89,8 @@ async def test_a_signed_record_gives_the_notice_and_the_banner(monkeypatch):
 
 async def test_needs_withdrawn_and_breaking_come_from_the_record_when_it_carries_them(monkeypatch):
     """RT-6.30, 14b: the record may carry the CHANGELOG's lines; the notice
-    shows them as the host's check would. The bridge as built sends none."""
+    shows them as the host's check would. The bridge as built sends `withdrawn`
+    (CB_BRIDGE_RELEASE_WITHDRAWN, 0.110.0), no `needs` and no `breaking`."""
     monkeypatch.setenv(release.RECORDS_ENV, URL)
     token = record(needs=["MM_X set first."], withdrawn=["v1.2.0"], breaking=["v1.4.0"])
     await release.refresh_record(transport=_answer(token))
@@ -99,6 +100,38 @@ async def test_needs_withdrawn_and_breaking_come_from_the_record_when_it_carries
     assert out["notice"] == (
         "this host's 1.2.0 is withdrawn (the release record of v1.4.0); release v1.4.0 "
         "is out (minor, Breaking; needs: MM_X set first.; record signed)")
+
+
+async def test_the_bridge_s_withdrawn_list_reaches_the_notice_and_brakes_nothing(monkeypatch):
+    """RT-6.30 steps 2 and 3: the record as the bridge signs it with
+    CB_BRIDGE_RELEASE_WITHDRAWN (in version order, nothing else added), read
+    end to end through `verify_release` with a test key. A host on a withdrawn
+    version gets the line and `withdrawn`; one on another version none. It
+    informs only: the marketplace note, nothing that stops or installs."""
+    monkeypatch.setenv(release.RECORDS_ENV, URL)
+    token = record("v1.4.0", withdrawn=["v1.2.0", "v1.3.0"])
+    state, why = await release.refresh_record(transport=_answer(token))
+    assert state is not None and why == "" and state.withdrawn == {"1.2.0", "1.3.0"}
+    out = release.info("1.3.0")
+    assert out["withdrawn"] is True
+    assert out["notice"] == ("this host's 1.3.0 is withdrawn (the release record of v1.4.0); "
+                             "release v1.4.0 is out (minor; record signed)")
+    assert out["note"] == release.RECORD_NOTE and "marketplace" in out["note"]
+    assert not any(w in out["notice"] for w in ("stop", "block", "refus", "must"))
+    out = release.info("1.1.0")
+    assert "withdrawn" not in out and out["notice"] == "release v1.4.0 is out (minor; record signed)"
+
+
+async def test_a_withdrawn_list_added_after_signing_gives_no_notice(monkeypatch):
+    """RT-6.30 step 2: a `withdrawn` claim put into a signed record afterwards
+    breaks the signature: no notice, not a partial one."""
+    monkeypatch.setenv(release.RECORDS_ENV, URL)
+    head, payload, sig = record("v1.4.0").split(".")
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    claims["withdrawn"] = ["v1.3.0"]
+    await release.refresh_record(transport=_answer(f"{head}.{_b64(json.dumps(claims).encode())}.{sig}"))
+    out = release.info("1.3.0")
+    assert "notice" not in out and "withdrawn" not in out and out["record"].endswith("bad signature")
 
 
 async def test_a_needs_line_outside_the_grammar_gives_no_notice(monkeypatch):

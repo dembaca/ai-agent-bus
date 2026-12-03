@@ -31,7 +31,7 @@ services/bridge/
 
 Read from the environment, in `internal/config/config.go`; every secret is a file. An
 invalid or missing required setting stops the start with a message naming it. The
-names with their old spellings: [env-names](../../docs/env-names.md#the-bridge-34).
+names with their old spellings: [env-names](../../docs/env-names.md#the-bridge-35).
 
 **Required**
 
@@ -82,6 +82,7 @@ names with their old spellings: [env-names](../../docs/env-names.md#the-bridge-3
 | `CB_BRIDGE_MODE_COMMAND_TOKEN_FILE`, `CB_BRIDGE_MANDATE_COMMAND_TOKEN_FILE`, `CB_BRIDGE_DEBUG_COMMAND_TOKEN_FILE` | the Mattermost slash commands' tokens (0600); at least one with the listener |
 | `CB_BRIDGE_TRUSTED_PROXIES` | IPs or CIDRs whose `X-Forwarded-For` counts for the read limits |
 | `CB_BRIDGE_RELEASE_SIGNERS_FILE`, `CB_BRIDGE_RELEASE_VERSION` | the release record: its signers in `authorized_keys` form, and `v<x.y.z>`, `latest` or empty |
+| `CB_BRIDGE_RELEASE_WITHDRAWN` | the record's `withdrawn` claim: the CHANGELOG's withdrawn releases, comma-separated `v<x.y.z>`, at most 16, none the record's own version or newer, only beside a concrete `v<x.y.z>` version with the signers and the signing key; signed in version order, a repeat counted once; a list refused stops the start ([RT-6.30](../../docs/arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)) |
 
 ## Its NATS user's rights
 

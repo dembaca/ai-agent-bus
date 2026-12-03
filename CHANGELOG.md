@@ -23,6 +23,23 @@ before 0.5.0 are described in the git history.
   someone else resolves to its earlier holder until one of them logs in. The operator
   guide's chapter on adding a person by username is written.
 
+- **The bridge's release record names the withdrawn releases (#426 point 5, #527 row 12).** The
+  operator sets `CB_BRIDGE_RELEASE_WITHDRAWN` to the versions of the CHANGELOG's `Withdrawn:`
+  lines, comma-separated `v<x.y.z>`, and the bridge signs them as the record's `withdrawn` claim:
+  in version order, a version named twice counted once, at most 16, never `latest`, never the
+  record's own version or a newer one, and only beside a concrete `CB_BRIDGE_RELEASE_VERSION` with
+  the release signers and the signing key. A list it refuses (an empty entry, another form, 17
+  versions, its own or a newer version, `latest` or no version, the signers or the key missing)
+  stops the bridge's start with the reason in its log, and the bridge relays nothing until it is
+  fixed; unset, the record is byte for byte as before. `CB_BRIDGE_RELEASE_VERSION` is now bounded
+  as the hosts read it too, at most six digits a number. A host on a listed version shows `this host's <version>
+  is withdrawn` in `bus_info` and the turn-end banner and does nothing else: no stop, no install,
+  no gate. Hosts of 0.108.0 and 0.109.0 read the claim already, so it needs nothing first. The
+  console's version pin does not read the list: withdrawing a release means moving the pin too.
+  The operator guide gains the withdrawn list and the rotation of the release keys, and the
+  decision on updates from a signed release (ADR-011) now points to the console's built check
+  ([RT-6.30 step 2](docs/arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs),
+  [RT-6.48 step 5](docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)).
 - **The login command `/ai-agent-bus:login` (#511, #527 row 9).** A Claude Code plugin command
   (`commands/login.md`, the plugin's first) runs the new `bin/mm-agent-login.sh`: the session's
   NATS login state (a token held, waiting for the device login or for the human's approval by
