@@ -22,10 +22,10 @@ keeps its label or versions the form.
 """
 from __future__ import annotations
 
+import concurrent.futures
 import hashlib
 import json
 import re
-import time
 import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -163,7 +163,7 @@ def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for k, v in pairs:
         if k in out:
-            raise Refused(f"the answer names {k[:40]!r} twice")
+            raise Refused("the answer names a key twice")  # never the console's own text
         out[k] = v
     return out
 
@@ -206,34 +206,49 @@ def parse_answer(body: bytes) -> Answer:
     return Answer(known, tag, commit, status)
 
 
+def _get(url: str, timeout: float, transport: httpx.BaseTransport | None, proxy: Any,
+         verify: Any) -> bytes:
+    """One GET: ``Accept-Encoding: identity`` and an answer in any other encoding
+    refused before its body is read, so the size bound counts the bytes as sent, never
+    after a gzip expands them."""
+    body = bytearray()
+    with httpx.Client(timeout=timeout, follow_redirects=False, transport=transport,
+                      trust_env=False, proxy=proxy, verify=verify) as http, \
+            http.stream("GET", url, headers={"Accept": "application/json",
+                                             "Accept-Encoding": "identity"}) as resp:
+        if resp.status_code != 200:
+            raise Refused(f"HTTP {resp.status_code}"
+                          + (" (a redirect is never followed)" if resp.is_redirect else ""))
+        if resp.headers.get("content-encoding", "identity").strip().lower() not in ("", "identity"):
+            raise Refused("the answer is encoded (only identity is taken)")
+        # an encoding was refused above, so these are the bytes as sent
+        for chunk in resp.iter_bytes():
+            body += chunk
+            if len(body) > ANSWER_MAX:
+                raise Refused(f"answer over {ANSWER_MAX} bytes")
+    return bytes(body)
+
+
 def fetch(url: str, timeout: float | None = None, transport: httpx.BaseTransport | None = None,
           environ: Mapping[str, str] | None = None) -> bytes:
     """The answer's bytes from ``url`` (settings_url()): https only, no
-    redirect followed, at most ANSWER_MAX bytes, within ``timeout`` from the
-    start, proxy and trust store only as release.network() takes them from
-    ``environ``. Anything else raises Refused."""
+    redirect followed, at most ANSWER_MAX bytes as sent, within ``timeout`` for the
+    whole request (connection, TLS, headers and body: a console that trickles cannot
+    hold a start longer), proxy and trust store only as release.network() takes them
+    from ``environ``. Anything else raises Refused."""
     if not url.startswith("https://"):
         raise Refused("https only")
     timeout = TIMEOUT if timeout is None else timeout
-    deadline = time.monotonic() + timeout
-    body = bytearray()
     try:
         proxy, verify = release.network(url, {} if environ is None else environ)
     except (OSError, ValueError) as exc:
         raise Refused(f"bad SSL_CERT_FILE or SSL_CERT_DIR ({type(exc).__name__})") from None
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="served-fetch")
     try:
-        with httpx.Client(timeout=timeout, follow_redirects=False, transport=transport,
-                          trust_env=False, proxy=proxy, verify=verify) as http, \
-                http.stream("GET", url, headers={"Accept": "application/json"}) as resp:
-            if resp.status_code != 200:
-                raise Refused(f"HTTP {resp.status_code}"
-                              + (" (a redirect is never followed)" if resp.is_redirect else ""))
-            for chunk in resp.iter_bytes():
-                if time.monotonic() > deadline:
-                    raise Refused(f"not read within {timeout:g} s")
-                body += chunk
-                if len(body) > ANSWER_MAX:
-                    raise Refused(f"answer over {ANSWER_MAX} bytes")
+        return pool.submit(_get, url, timeout, transport, proxy, verify).result(timeout=timeout)
+    except concurrent.futures.TimeoutError:
+        raise Refused(f"not read within {timeout:g} s") from None
     except httpx.HTTPError as exc:
         raise Refused(f"not read ({type(exc).__name__})") from None
-    return bytes(body)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)

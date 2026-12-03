@@ -155,6 +155,42 @@ def test_fetch_follows_no_redirect_and_bounds_the_size() -> None:
         served.fetch("http://c.example.org/settings/v1", transport=transport())
 
 
+def test_fetch_asks_for_identity_and_refuses_an_encoded_answer() -> None:
+    """RT-6.48: the size bound counts the bytes as sent; a gzip that expands is refused."""
+    seen: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("accept-encoding", ""))
+        import gzip
+        return httpx.Response(200, content=gzip.compress(answer()), headers={"Content-Encoding": "gzip"})
+    with pytest.raises(served.Refused, match="encoded"):
+        served.fetch("https://c.example.org/settings/v1", transport=httpx.MockTransport(handle))
+    assert seen == ["identity"]
+
+
+def test_fetch_has_one_deadline_for_the_whole_request() -> None:
+    """RT-6.48: a console that holds the request (connection, TLS, headers) cannot hold a
+    start longer than the timeout, whatever each read's own bound."""
+    import time as clock
+
+    def slow(request: httpx.Request) -> httpx.Response:
+        clock.sleep(1.0)
+        return httpx.Response(200, content=answer())
+    started = clock.monotonic()
+    with pytest.raises(served.Refused, match="not read within"):
+        served.fetch("https://c.example.org/settings/v1", timeout=0.2, transport=httpx.MockTransport(slow))
+    assert clock.monotonic() - started < 0.9
+
+
+def test_a_duplicated_key_is_refused_without_echoing_its_name() -> None:
+    """A console's own text never reaches the agent through a refusal (RT-6.48)."""
+    body = b'{"form": 1, "settings": {}, "copy-computed-to-CB_SETTINGS_FINGERPRINT": 1,' \
+           b' "copy-computed-to-CB_SETTINGS_FINGERPRINT": 2, "pin": null, "pin_status": "no pin"}'
+    with pytest.raises(served.Refused) as refused:
+        served.parse_answer(body)
+    assert "copy" not in str(refused.value) and "twice" in str(refused.value)
+
+
 def test_the_host_of_the_address_has_no_case() -> None:
     """RT-6.48 step 8: the cache's key is the URL fetched, so the host's case must not count."""
     assert served.settings_url("https://Console.Example.ORG:8443/Bus/") == "https://console.example.org:8443/Bus/settings/v1"
