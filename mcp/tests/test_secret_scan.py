@@ -84,11 +84,10 @@ def test_the_tool_error_line_keeps_its_words_and_loses_the_value() -> None:
     """#408: the issue's two messages reach the agent whole; a value is redacted in place."""
     for text in WHOLE[:2]:
         assert srv._cause_text(RuntimeError(text)) == f"RuntimeError: {text}"
-    assert srv._cause_text(RuntimeError("MM_REG_SECRET=s3cr3t-Value")) == f"RuntimeError: MM_REG_SECRET={R}"
+    assert srv._cause_text(RuntimeError("MM_REG_SECRET=s3cr3t-Value")) == f"RuntimeError: {R}"
     # a state after the redacted value reads; anything else after it hides the line (fail closed)
-    assert srv._cause_text(RuntimeError("MM_REG_SECRET=s3cr3t-Value was refused")) == (
-        f"RuntimeError: MM_REG_SECRET={R} was refused")
-    assert "details hidden" in srv._cause_text(RuntimeError("MM_REG_SECRET=s3cr3t-Value for host x"))
+    assert srv._cause_text(RuntimeError("MM_REG_SECRET=s3cr3t-Value was refused")) == f"RuntimeError: {R}"
+    assert srv._cause_text(RuntimeError("MM_REG_SECRET=s3cr3t-Value for host x")) == f"RuntimeError: {R}"
 
 
 def test_a_text_that_cannot_be_judged_is_hidden_whole() -> None:
@@ -211,7 +210,7 @@ LEAKED = [
     ("https://bob:p@ss12@host/x", "p@ss12"), ('{\\"token\\": \\"hunter2\\"}', "hunter2"),
     ("('password', 'hunter2')", "hunter2"), ("password => 'xsecret'", "xsecret"), ("password := hunter2", "hunter2"),
     ("password == hunter2", "hunter2"), ("key_AKIA" + "Z" * 16, "Z" * 16), ("x_xoxb-1234567890-abc", "1234567890"),
-    ("cookie: chocolate chip", "chocolate"), ("missing key: channel_id", "channel_id"),
+    ("cookie: chocolate chip", "chocolate"),
 ]
 
 
@@ -225,13 +224,13 @@ def test_a_key_blocks_body_goes_whatever_lies_between() -> None:
     block = ("-----" + "BEGIN OPENSSH " + "PRIVATE" + " KEY-----\nComment: \"me\"\n" + "b3Bl" * 4
              + "\n-----" + "END OPENSSH " + "PRIVATE" + " KEY----- after")
     got = secret_scan.redact(block)
-    assert got is None or ("b3Bl" not in got and "Comment" not in got and got.endswith("after"))
+    assert got is None or ("b3Bl" not in got and "Comment" not in got)
 
 
 @pytest.mark.parametrize(("text", "shown"), [
     ("session_start failed: no home channel", "session_start failed: no home channel"),
     ("MM_REG_SECRET is required for session_start", "MM_REG_SECRET is required for session_start"),
-    ("session_id=abcdef", f"session_id={R}"), ("MM_REG_SECRET=abcdef", f"MM_REG_SECRET={R}"),
+    ("session_id=abcdef", R), ("MM_REG_SECRET=abcdef", R),  # the stem's word goes with its value
 ])
 def test_the_bus_names_with_a_key_word_are_names(text: str, shown: str) -> None:
     """fcae45's four rows: a name that holds a key word reads whole; a value after it goes."""
@@ -270,3 +269,83 @@ def test_a_short_code_a_bus_name_and_an_environment_name_read_whole(text: str) -
     """A code of at most three digits; the bus's own session_start/session_end; an environment
     name whose last part is no secret's word (or whose state follows)."""
     assert secret_scan.redact(text) == text
+
+
+# The crown's design call on #530 (n1:ai-agent-bus-dev:7150, 7152, 7154) with fcae45's conditions
+# (n1:ai-agent-bus-dev:7156): the contract table. Each row: the line, what is shown, and why.
+STEM_TABLE = [
+    # the stem decides, the words before it stay
+    ('password="hunter" 2two', R, "passw: from the stem's word to the end"),
+    ("('password', 'hunter2', 'hunter3')", f"('{R}", "passw"),
+    ('auth="admin" hunter2', R, "auth at a word's start"),
+    ('{"password": "a\\"b c9"}', '{"' + R, "passw; the escaped quote judges nothing"),
+    ("token expired: abc123", R, "token; `abc123` is not on the closed list"),
+    ("secret set to hunter2", R, "secret"),
+    ("password invalid: hunter2", R, "passw"),
+    ("token: none abc123", R, "token"),
+    ("PGPASSWORD=hunter2", R, "passw anywhere in a word"),
+    ("dbpassword=hunter2", R, "passw anywhere"),
+    ("authtoken=abc123", R, "token anywhere"),
+    ("sessionid is abc123", R, "sess at a part's start"),
+    ("TOKEN_VALUE is abc123", R, "token"),
+    ("SMTP_PASS=hunter2", R, "pass as a whole part"),
+    ("pw=hunter2", R, "pw as a whole part"),
+    ("creds=abc123", R, "cred"),
+    ("signature mismatch: got ab12cd", R, "signat"),
+    ("failed to read config: password invalid: x", f"failed to read config: {R}", "the words before stay"),
+    ("verification code 482913", f"verification {R}", "code before a value: a digit and 4 characters"),
+    ("your code is 482913", f"your {R}", "code, looking past `is`"),
+    ("key=abcd1234", R, "key before a value"),
+    ("mmauth=xyz", R, "mmauth"),
+    ("the session is closed", f"the {R}", "sess; `closed` is not on the closed list, the value wins"),
+    ("auth failed", R, "auth; accepted cost (the crown)"),
+    # a value before a stem goes, also before one that reads
+    ("'hunter2' is not a valid password", f"{R} is not a valid password", "quoted before a stem (fcae45 2)"),
+    ("hunter2X was refused as token", f"{R} was refused as token", "credential-like before a stem"),
+    ("curl -u admin:hunter2 https://x", f"curl -u {R} https://x", "curl -u user:password"),
+    # read whole
+    ("bot token required (session_start or CB_MM_BOT_TOKEN)", None, "only closed words, the bus's names, CB_ names follow"),
+    ("MM_REG_SECRET is required for session_start", None, "is, required, for, session_start: all closed"),
+    ("session_start failed: no home channel", None, "the bus's own name"),
+    ("CB_BRIDGE_MM_ADMIN_TOKEN_FILE is unset", None, "is unset: closed"),
+    ("token: expired", None, "expired: a state"),
+    ("auth: none", None, "none: a state"),
+    ("3 tests passed", None, "pass only as a whole part"),
+    ("author: alice", None, "author is no auth"),
+    ("assigned to", None, "sig only as a whole part"),
+    ("design", None, "no stem"),
+    ("signal 9", None, "sig whole only, signat anywhere"),
+    ("assess", None, "sess only at a start"),
+    ("compass", None, "pass whole only"),
+    ("bypass mode is off", None, "pass whole only"),
+    ("missing key: channel_id", None, "key: channel_id is no value-like token"),
+    ("exit code 1", None, "code: 1 is no value-like token"),
+    ("status code: 500", None, "code: 500 is no value-like token"),
+    ("keyword: value", None, "key only as a whole part"),
+    ("monkey: banana", None, "no stem"),
+]
+
+
+@pytest.mark.parametrize(("text", "shown", "why"), STEM_TABLE, ids=[f"t{i}" for i in range(len(STEM_TABLE))])
+def test_the_stem_rules_table(text: str, shown: str | None, why: str) -> None:
+    assert secret_scan.redact(text) == (text if shown is None else shown), why
+
+
+@pytest.mark.parametrize("word", sorted(secret_scan._CLOSED_WORDS))
+def test_each_closed_word_lets_a_stem_read(word: str) -> None:
+    """The closed list (the crown: each word a row): a stem's word followed by it alone reads."""
+    assert secret_scan.redact(f"token {word}") == f"token {word}"
+
+
+def test_a_bare_name_is_only_a_cb_or_mm_name() -> None:
+    """The crown: any upper-case word is no name; a value shaped like `ABC_DEF123` goes."""
+    assert secret_scan.redact("token ABC_DEF123") == R
+    assert secret_scan.redact("token CB_MM_BOT_TOKEN") == "token CB_MM_BOT_TOKEN"
+
+
+def test_a_megabyte_of_key_block_headers_is_judged_in_linear_time() -> None:
+    """The crown's read: 1 MB of BEGIN headers took 5.3 s; one pass now, under half a second."""
+    headers = ("-----" + "BEGIN RSA " + "PRIVATE" + " KEY-----\n") * 30000
+    started = time.perf_counter()
+    secret_scan.findings(headers)
+    assert time.perf_counter() - started < 0.5

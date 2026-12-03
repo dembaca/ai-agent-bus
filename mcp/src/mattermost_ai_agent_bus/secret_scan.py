@@ -11,24 +11,26 @@ A value counts, never a name: `CB_MM_BOT_TOKEN` or "the session" in a text stay 
 - the credential after `Bearer` or `Basic`, the userinfo of a URL (`scheme://user:pw@`; `git`
   alone as the user passes, a remote's), and a `.netrc` line (two tokens on their own, or after
   its `machine`/`account`/`macdef`/`default` word);
-- on an error line, the value of an assignment whose key names a secret (`k=v`, `k: v`,
-  `"k": "v"`, `k => v`, `k := v`, `('k', 'v')`, `password 'x'`, `X-Enrollment-Secret abc123`;
-  the key word not inside a word, so `monkey:` and `author:` pass): a quoted value to its closing
-  (escape-aware) quote, a bare one to the next blank, unless a state word (`auth: none`,
-  `token: expired`); after only blanks, a credential-looking value; under `code` or `key` only
-  after `=`/`:` and a strong value (`exit code: 1` stays whole). A file's line takes #521's
-  rule instead: its key list, any value;
 - any other run of 20 or more key characters that is no id: a NATS name (`nats-…`) never is
   one, a 26-character Mattermost id only where a word naming an id stands before it
   (`post 9qftu…`, #429, #441), and a name-shaped run (`CB_BRIDGE_MM_ADMIN_TOKEN_FILE`, words
-  joined by `_`, `-`, `.` or `/`) is no value either.
+  joined by `_`, `-`, `.` or `/`) is no value either;
+- `curl -u <user>:<password>`.
 
-An error line then fails closed (the crown's read of #530): when a secret's word (`password`,
-`token`, `auth`, `key`, `session` …, as a word or a name's last part, not inside a longer name
-like `session_start` or `CB_MM_BOT_TOKEN_FILE`) is still followed by anything but [redacted], a
-state word (also after `is`, `was`, `not` …) or the end, or a password's redacted value runs on
-into more words, `redact` gives None and the caller hides the whole text. A pattern's miss then
-costs readability, never the value.
+On an error line a secret's stem decides, and nothing judges where a value ends (the crown's
+design call on #530): a line holding one is redacted from the stem's word to the line's end, and
+a quoted string or a credential-like token before it goes too. The stems, matched in any case:
+`passw`, `passphrase`, `pwd`, `secret`, `token`, `cred`, `bearer`, `jwt`, `cookie`, `apikey`,
+`signat`, `mmauth` anywhere in a word; `auth` (not `author`), `sess`, `private`, `enroll` at a
+word's or a name part's start; `pass`, `sig`, `pw`, `basic` as a whole part; `key`, `code`, `seed`
+as a whole part when a value-like token follows (quoted, or a digit and four characters, or 16
+characters), so `missing key: channel_id` and `exit code 1` read. One exemption, an allow-list and
+no judgement: a stem's word stays when everything after it on the line is a word of the closed
+list (`_CLOSED_WORDS`: states, `is`/`was`/`not`, `or`/`for`/`to` …), punctuation, the bus's own
+`session_start`/`session_end` or a bare `CB_`/`MM_` name. So `bot token required (session_start or
+CB_MM_BOT_TOKEN)` and `MM_REG_SECRET is required for session_start` read whole, while `token
+expired: abc123` loses everything from `token` on. A file's line takes #521's rule instead (its
+key list, any value after `=`/`:`, a JSON key), and no stem.
 
 Every pattern is anchored at a fixed token or has bounded repeats, so a scan runs in time
 linear in the text (#508's third read: an unbounded `[a-z]*://` was quadratic). A line longer
@@ -43,9 +45,10 @@ from collections.abc import Iterator
 MAX_LINE = 4096
 REDACTED = "[redacted]"
 
-_KEY_BLOCK = re.compile(  # PEM, OPENSSH, PGP: to its END, whatever lies between, or to the end
-    r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----"
-    r"(?s:.{0,16384}?)(?:-----END [A-Z0-9 ]{0,40}-----|\Z)")
+# A key block (PEM, OPENSSH, PGP) runs from its BEGIN to its END, whatever lies between, or to the
+# text's end; found in one pass (`_key_blocks`), not by a lazy pattern per header.
+_KEY_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----")
+_KEY_END = re.compile(r"-----END [A-Z0-9 ]{0,40}-----")
 _TOKENS = re.compile(
     r"(?<![A-Za-z0-9])S[UAONCPX][A-Z2-7]{54,56}(?![A-Za-z0-9])"       # NKey seed
     r"|(?<![A-Za-z0-9_-])ey[A-Za-z0-9_-]{8,2048}\.[A-Za-z0-9_-]{8,2048}\.[A-Za-z0-9_-]{8,2048}"  # JWT
@@ -71,24 +74,7 @@ _NETRC_WORD = re.compile(r"(?i)\b(?:password|login)\b")
 # character: #521's 85 s for 10 MiB); `git` alone as the user is a remote's, not a credential.
 _USERINFO = re.compile(r"://([^\s/]{1,256})@")  # to the last `@` before a `/` or a blank
 _GIT_USER = "git"
-# The assignment on an error line (#408, fcae45's read of #530): the key word with a left boundary
-# (no letter before it, except a camelCase capital: `apiKey`), so `monkey`, `assigned`, `keyword`
-# pass, and a separator, a capital or the end right after it, so `author` passes; then `=`/`:` or
-# blanks, then the value, a quoted one to its closing quote.
-_STRONG_KEYS = (r"api[_-]?key|access[_-]?key|private[_-]?key|secret[_-]?key|client[_-]?secret"
-                r"|refresh[_-]?token|mm[_-]?auth|authorization|passphrase|passwords?|passwd|pwd"
-                r"|secrets?|tokens?|credentials?|enrollment|auth|cookies?|session|seed|signature|sig|jwt")
-# A weak key needs `=`/`:` and a strong value: `exit code: 1`, `missing key: channel_id` (fcae45)
-_WEAK_KEYS = r"code|key"
-_PASSWORDS = frozenset({"password", "passwd", "pwd", "passphrase", "secret"})  # no prose exemption
-_PUNCT = ".,;:)]}'\"\\"
-_ASSIGNED = re.compile(
-    r"(?:(?<![A-Za-z])|(?<=[a-z])(?=[A-Z]))"
-    r"(?P<key>(?i:" + _STRONG_KEYS + "|" + _WEAK_KEYS + r"))(?![a-z])[A-Za-z0-9_.-]{0,40}"
-    r"\\?[\"']?(?P<sep>[ \t]{0,3}(?::=|==|=>|[:=,])|[ \t]{1,3})[ \t]{0,3}"
-    r"(?:\\?\"(?P<dq>(?:\\.|[^\"\\\n]){1,512}?)\\?\"|\\?'(?P<sq>(?:\\.|[^'\\\n]){1,512}?)\\?'"
-    r"|(?P<bare>\S{1,512}))")
-_WEAK = re.compile(r"(?i:" + _WEAK_KEYS + ")")
+_CURL_USER = re.compile(r"(?<!\S)-u[ \t]{1,8}(\S{1,256}:\S{1,256})")  # curl -u user:password
 # A file's assignment (#521's rule, kept whole for the file scan): its own key list, any value after
 # `=`/`:`, and a JSON key; `auth: none` and `cookie: chocolate chip` pass, `code`/`key` are no key.
 _FILE_ASSIGNED = re.compile(
@@ -127,104 +113,118 @@ def _name_shaped(run: str) -> bool:
     return len(parts) > 1 and all(len(p) <= 12 and (p.isalpha() or p.isdigit()) for p in parts)
 
 
-def _credential_like(value: str) -> bool:
-    """A value that looks like a credential, not a word: a digit, mixed case, a sign, or long."""
-    return (any(c.isdigit() for c in value) or (value.lower() != value and value.upper() != value)
-            or not value.isalnum() or len(value) >= 16)
-
-
-def _strong_value(value: str) -> bool:
-    """A weak key's value that is a credential: 16 characters and more, or 8 with a letter and a
-    digit (`exit code: 1`, `status code: 500`, `missing key: channel_id` stay readable)."""
-    return len(value) >= 16 or (len(value) >= 8 and bool(_LETTER.search(value))
-                                and bool(_DIGIT.search(value)))
-
-
-def _a_value(text: str, m: re.Match[str]) -> bool:
-    """Whether an error line's assignment match holds a value to redact (see the module's list)."""
-    if m.group("dq") is not None or m.group("sq") is not None:
-        return True  # a quoted value always counts, to its closing quote
-    key, value = m.group("key").lower().rstrip("s"), m.group("bare")
-    assignment = m.group("sep").strip() != ""
-    if value.strip(_PUNCT).lower() in _STATE_WORDS:
-        return False
-    value = value.rstrip(_PUNCT) or value  # `session_start failed:` - the colon is no part of it
-    if _WEAK.fullmatch(key):
-        return assignment and _strong_value(value)
-    return assignment or _credential_like(value)
-
-
-_HEADER_KEYS = frozenset({"authorization", "auth", "cookie", "cookies"})
-
-
-def _assigned(text: str) -> Iterator[tuple[int, int]]:
-    """An error line's assignments that hold a value to redact: the value's span, a quoted one's
-    inside its quotes; under `authorization`, `auth` or `cookie` a bare value runs to the line's
-    end (`Token <v>`, `Digest …, response=<v>`, `theme=dark; sid=<v>`)."""
-    for m in _ASSIGNED.finditer(text):
-        if _a_value(text, m):
-            v = "dq" if m.group("dq") is not None else "sq" if m.group("sq") is not None else "bare"
-            start, end = m.span(v)
-            if v == "bare" and m.group("key").lower() in _HEADER_KEYS:
-                end = _line_end(text, start)
-            yield start, end
-
-
-# The words the residue check looks for: at least the old gate's (`_SECRETISH`), so no line the old
-# gate hid shows a value this pass did not judge (fcae45's read of #530, point 2).
-_SECRET_PARTS = frozenset({
-    "password", "passwords", "passwd", "pwd", "passphrase", "secret", "secrets", "token", "tokens",
-    "authorization", "auth", "cookie", "cookies", "key", "keys", "credential", "credentials",
-    "session", "sig", "seed", "code", "enrollment", "jwt", "bearer", "basic", "mmauth"})
+# The stems (the crown's list on #530, n1:ai-agent-bus-dev:7152/7154, and fcae45's n1:…:7156).
+_STEM_ANY = re.compile(r"(?i)passw|passphrase|pwd|secret|token|cred|bearer|jwt|cookie"
+                       r"|api[_-]?key|signat|mmauth")
+_STEM_START = ("sess", "private", "enroll")      # at a word's or a name part's start
+_STEM_WHOLE = frozenset({"pass", "sig", "pw", "basic"})
+_STEM_IF_VALUE = frozenset({"key", "keys", "code", "codes", "seed", "seeds"})
+# The closed list a stem's word may be followed by and still read (each word a test row).
+_CLOSED_WORDS = _STATE_WORDS | frozenset({
+    "is", "was", "are", "were", "be", "been", "not", "has", "had", "now",
+    "or", "and", "for", "to", "of", "in", "on", "at", "by", "with", "from", "the", "a", "an"})
 _BUS_NAMES = frozenset({"session_start", "session_end"})  # the bus's own tools: names, not keys
-_NAME_TOKEN = re.compile(r"[A-Za-z0-9_-]{1,128}")
+_BARE_ENV = re.compile(r"(?:CB|MM)_[A-Z0-9_]+")          # never any upper-case word (the crown)
+_LINE_TOKEN = re.compile(r"[A-Za-z0-9_./-]{1,256}|\S")
 _NAME_PART = re.compile(r"[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])")
-_SHORT_NUMBER = re.compile(r"[0-9]{1,3}")  # `exit code 1`, `status code: 500`
-_LEAD = re.compile(r"[\s\"'\\:=,()\]{}<>;]*")  # never `[`: that starts [redacted]
-_LINKS = frozenset({"is", "was", "are", "were", "be", "been", "not", "has", "had", "now"})
+_QUOTED = re.compile(r"'[^'\n]{0,512}'|\"[^\"\n]{0,512}\"")
+_NEXT_TOKEN = re.compile(r"[ \t:=]{0,8}(?:(?:is|was|are|were|be)[ \t]{1,8})?(['\"]|[^\s,;)\]}]{1,256})")
 
 
-def _secret_name(token: str) -> str | None:
-    """The secret's word a name token holds, or None. A lower-case or camelCase name counts by
-    any of its parts (`password_hash`, `session_id`, `apiKey`), the bus's own `session_start`
-    and `session_end` aside; an environment name only by its last part (`MM_REG_SECRET` counts,
-    `CB_MM_BOT_TOKEN_FILE` is a name). A word glued to more letters (`keyword`, `monkey`) is none."""
-    if token.lower() in _BUS_NAMES:
-        return None
-    parts = [w.lower() for piece in re.split(r"[_-]", token) for w in _NAME_PART.findall(piece)]
-    if not parts:
-        return None
-    if _ENV_NAME.fullmatch(token):
-        return parts[-1] if parts[-1] in _SECRET_PARTS else None
-    return next((w for w in parts if w in _SECRET_PARTS), None)
+def _parts(word: str) -> list[str]:
+    """A word's name parts, lower case: split at `_`, `.`, `-`, `/` and camelCase humps."""
+    return [w.lower() for piece in re.split(r"[_./-]", word) for w in _NAME_PART.findall(piece)]
 
 
-def _settled(rest: str, word: str) -> bool:
-    """Whether what follows a secret's word is settled: the end, [redacted] (a quoted one ended
-    at its quote) with nothing after it but a state word or the end, or a state word (also after
-    `is`, `was`, `not` …: `MM_REG_SECRET is required`, `the token was refused`); a `code` also by
-    a number of at most three digits. Anything else may be a value: not settled."""
-    rest = rest[_LEAD.match(rest).end():]  # type: ignore[union-attr]
-    if rest.startswith(REDACTED):
-        after = rest[len(REDACTED):]
-        if after[:1] in ("\"", "'", "\\"):
-            return True  # a quoted value ended at its quote
-        rest = after[_LEAD.match(after).end():]  # type: ignore[union-attr]
-    if not rest:
+def _value_like(rest: str) -> bool:
+    """Whether the token after a `key`, `code` or `seed` looks like a value: quoted, a digit and
+    four characters or more, or 16 characters and more (fcae45's rule)."""
+    m = _NEXT_TOKEN.match(rest)
+    if not m:
+        return False
+    tok = m.group(1)
+    return tok in ("'", "\"") or len(tok) >= 16 or (len(tok) >= 4 and bool(_DIGIT.search(tok)))
+
+
+def _a_stem(word: str, rest: str) -> bool:
+    """Whether a word holds a secret's stem (see the module's list)."""
+    if word.lower() in _BUS_NAMES:
+        return False
+    if _STEM_ANY.search(word):
         return True
-    words = [w.strip(_PUNCT).lower() for w in rest.split(None, 2)[:2]]
-    if words[0] in _STATE_WORDS or (word == "code" and _SHORT_NUMBER.fullmatch(words[0])):
-        return True
-    return words[0] in _LINKS and len(words) > 1 and words[1] in _STATE_WORDS
-
-
-def _residue(text: str) -> bool:
-    """A secret's word in the redacted text still followed by something unjudged: hide the line."""
-    for m in _NAME_TOKEN.finditer(text):
-        word = _secret_name(m.group(0))
-        if word is not None and not _settled(text[m.end():m.end() + 160], word):
+    for part in _parts(word):
+        if part in _STEM_WHOLE or part.startswith(_STEM_START):
+            return True
+        if part.startswith("auth") and (part.startswith("authoriz") or not part.startswith("author")):
+            return True
+        if part in _STEM_IF_VALUE and _value_like(rest):
             return True
     return False
+
+
+def _closed(token: str) -> bool:
+    """A token a stem's word may be followed by and still read: punctuation, a word of the closed
+    list, the bus's own name, a bare `CB_`/`MM_` name."""
+    if len(token) == 1 and not token.isalnum() and token not in ("'", "\""):
+        return True
+    return token.lower() in _CLOSED_WORDS or token in _BUS_NAMES or bool(_BARE_ENV.fullmatch(token))
+
+
+def _credential_token(token: str) -> bool:
+    """A token before a stem that may be its value: a letter and a digit, a capital after the first
+    letter beside lower case, or 16 characters and more; never the bus's names."""
+    if token in _BUS_NAMES or _BARE_ENV.fullmatch(token) or not token[0].isalnum():
+        return False
+    mixed = any(c.isupper() for c in token[1:]) and any(c.islower() for c in token)
+    return len(token) >= 16 or mixed or (bool(_LETTER.search(token)) and bool(_DIGIT.search(token)))
+
+
+def _stem_spans(line: str, offset: int) -> Iterator[tuple[int, int]]:
+    """An error line's stem rule: from the first counting stem's word to the line's end, and a
+    quoted string or a credential-like token before it."""
+    toks = list(_LINE_TOKEN.finditer(line))
+    closed_after = [True] * (len(toks) + 1)  # every token from i on is on the closed list
+    for i in range(len(toks) - 1, -1, -1):
+        closed_after[i] = closed_after[i + 1] and _closed(toks[i].group(0))
+    for i, m in enumerate(toks):
+        word = m.group(0)
+        if not (word[0].isalnum() or word[0] == "_") or not _a_stem(word, line[m.end():]):
+            continue
+        # a value before a stem goes, also before one that reads (`'hunter2' is not a valid password`)
+        yield from _before(line, offset, toks[:i], m.start())
+        if not closed_after[i + 1]:
+            yield offset + m.start(), offset + len(line)
+            return
+
+
+def _before(line: str, offset: int, toks: list[re.Match[str]], end: int) -> Iterator[tuple[int, int]]:
+    """The quoted strings and credential-like tokens of a line before a stem's word."""
+    for q in _QUOTED.finditer(line, 0, end):
+        yield offset + q.start(), offset + q.end()
+    for b in toks:
+        if _credential_token(b.group(0)):
+            yield offset + b.start(), offset + b.end()
+
+
+def _stems(text: str) -> Iterator[tuple[int, int]]:
+    at = 0
+    for line in text.split("\n"):
+        yield from _stem_spans(line, at)
+        at += len(line) + 1
+
+
+def _key_blocks(text: str) -> Iterator[tuple[int, int]]:
+    """Each key block from its BEGIN to its END, or to the text's end: one pass."""
+    pos = 0
+    for m in _KEY_BEGIN.finditer(text):
+        if m.start() < pos:
+            continue
+        end = _KEY_END.search(text, m.end())
+        if end is None:
+            yield m.start(), len(text)
+            return
+        yield m.start(), end.end()
+        pos = end.end()
 
 
 def _runs(text: str, named_ids: bool) -> Iterator[tuple[int, int]]:
@@ -243,8 +243,7 @@ def _line_end(text: str, at: int) -> int:
 
 
 def _spans(text: str, named_ids: bool, file: bool) -> Iterator[tuple[int, int]]:
-    for m in _KEY_BLOCK.finditer(text):
-        yield m.span()
+    yield from _key_blocks(text)
     for m in _TOKENS.finditer(text):
         yield m.span()
     for m in _AUTH_HEADER.finditer(text):
@@ -261,7 +260,9 @@ def _spans(text: str, named_ids: bool, file: bool) -> Iterator[tuple[int, int]]:
         for m in _FILE_ASSIGNED.finditer(text):
             yield m.span()  # the file scan names the line; nothing of it is shown
         return
-    yield from _assigned(text)
+    for m in _CURL_USER.finditer(text):
+        yield m.span(1)
+    yield from _stems(text)
     yield from _runs(text, named_ids)
 
 
@@ -285,11 +286,9 @@ def findings(text: str, *, named_ids: bool = False, file: bool = False) -> list[
 
 
 def redact(text: str, *, named_ids: bool = False) -> str | None:
-    """`text` with every credential-shaped value replaced by REDACTED, the rest unchanged;
-    None when it cannot be judged: a line over MAX_LINE, or a secret's word that, after the
-    redaction, is still followed by something other than [redacted], a state word or the end
-    (fail closed: a pattern's miss then costs readability, never the value). The caller hides
-    the whole text then."""
+    """`text` with every credential-shaped value and every line's tail from a secret's stem
+    replaced by REDACTED, the rest unchanged; None when it cannot be judged (a line over
+    MAX_LINE): the caller hides the whole text then."""
     spans = findings(text, named_ids=named_ids)
     if spans is None:
         return None
@@ -298,8 +297,7 @@ def redact(text: str, *, named_ids: bool = False) -> str | None:
         out += [text[at:start], REDACTED]
         at = end
     out.append(text[at:])
-    shown = "".join(out)
-    return None if _residue(shown) else shown
+    return "".join(out)
 
 
 def http_gate(text: str) -> bool:

@@ -156,9 +156,10 @@ Needs: bridge on this release before the login service.
   reached a session as "details hidden", which cost one session an hour. Now one detector
   (`secret_scan`) finds the values (a key block, a JWT, an NKey seed, cloud and API tokens, a
   Bearer or Basic credential, a URL's userinfo, an assignment's value under a secret's name, a long
-  key-like run that is no id) and replaces each with `[redacted]`; names and states stay. The line then fails closed: a secret's
-  word still followed by anything else hides the whole line as before, so a pattern's miss costs
-  readability, never the value. A
+  key-like run that is no id) and replaces each with `[redacted]`; and a line holding a secret's stem (`passw`, `token`, `auth`,
+  `sess` …) is redacted from the stem's word to its end, nothing judging where a value ends, unless
+  only a closed list of state and link words, punctuation and the bus's own names follow it. So the
+  issue's two messages read whole and `token expired: abc123` keeps only what came before `token`. A
   text it cannot judge still leaves only the exception's type. `attach`'s file scan (the outbox, #521) moved onto
   the same module (`secret_lines`, refused by line number), with #521's patterns and tests; a file
   leaves out the long-run rule, and a `git` remote's userinfo passes.
