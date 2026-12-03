@@ -50,22 +50,37 @@ class _Module:
                         self.names[alias.asname or alias.name] = (node.module.rsplit(".", 1)[-1], alias.name)
         self.package = package
 
-    def constant(self, node: ast.expr) -> bool:
-        """A name bound at a package module's top level to a string or number literal."""
+    def constant(self, node: ast.expr, local: frozenset[str] = frozenset()) -> bool:
+        """A name bound once at a package module's top level to a string or number literal, and
+        not bound again in the function around the call (`local`)."""
         if isinstance(node, ast.Name):
+            if node.id in local:
+                return False
             if node.id in self.constants:
                 return True
             module, name = self.names.get(node.id, ("", ""))
             return name in self.package.constants.get(module, set())
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            if node.value.id in local:
+                return False
             module = self.modules.get(node.value.id, "")
             return node.attr in self.package.constants.get(module, set())
         return False
 
 
 def _module_constants(tree: ast.Module) -> set[str]:
-    """Upper-case names a module binds once, at its top level, to a string or number literal."""
+    """Upper-case names a module binds once, at its top level, to a string or number literal, and
+    nowhere through `global` (the crown's read of dc602158)."""
     out: set[str] = set()
+    bound: dict[str, int] = {}
+    for node in tree.body:
+        targets = (node.targets if isinstance(node, ast.Assign) else [node.target]
+                   if isinstance(node, (ast.AnnAssign, ast.AugAssign)) else [])
+        for target in targets:
+            for name in ast.walk(target):
+                if isinstance(name, ast.Name):
+                    bound[name.id] = bound.get(name.id, 0) + 1
+    globals_ = {n for node in ast.walk(tree) if isinstance(node, ast.Global) for n in node.names}
     for node in tree.body:
         target, value = None, None
         if isinstance(node, ast.Assign) and len(node.targets) == 1:
@@ -75,7 +90,20 @@ def _module_constants(tree: ast.Module) -> set[str]:
         if (isinstance(target, ast.Name) and target.id.isupper() and isinstance(value, ast.Constant)
                 and isinstance(value.value, _LITERAL) and not isinstance(value.value, bool)):
             out.add(target.id)
-    return out
+    return {n for n in out if bound.get(n) == 1 and n not in globals_}
+
+
+def _local_names(call: ast.Call, parents: dict[ast.AST, ast.AST]) -> frozenset[str]:
+    """The names the functions around a call bind themselves: parameters and any store."""
+    names: set[str] = set()
+    node: ast.AST | None = parents.get(call)
+    while node is not None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            a = node.args
+            names |= {x.arg for x in [*a.posonlyargs, *a.args, *a.kwonlyargs, a.vararg, a.kwarg] if x}
+            names |= {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+        node = parents.get(node)
+    return frozenset(names)
 
 
 def _bus_error_classes(trees: dict[Path, ast.Module]) -> set[str]:
@@ -98,21 +126,21 @@ def _name(node: ast.expr) -> str | None:
     return None
 
 
-def _static(node: ast.expr, module: _Module) -> bool:
+def _static(node: ast.expr, module: _Module, local: frozenset[str] = frozenset()) -> bool:
     """A literal, or a template of literals and constants the package binds to a literal."""
     if isinstance(node, ast.Constant):
         return isinstance(node.value, str)
     if isinstance(node, ast.JoinedStr):
         return all(isinstance(v, ast.Constant) or (
-            isinstance(v, ast.FormattedValue) and module.constant(v.value)
-            and (v.format_spec is None or _static(v.format_spec, module))) for v in node.values)
+            isinstance(v, ast.FormattedValue) and module.constant(v.value, local)
+            and (v.format_spec is None or _static(v.format_spec, module, local))) for v in node.values)
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        return _static(node.left, module) and _static(node.right, module)
+        return _static(node.left, module, local) and _static(node.right, module, local)
     return False
 
 
-def _allowed(call: ast.Call, module: _Module) -> bool:
-    return len(call.args) == 1 and not call.keywords and _static(call.args[0], module)
+def _allowed(call: ast.Call, module: _Module, local: frozenset[str] = frozenset()) -> bool:
+    return len(call.args) == 1 and not call.keywords and _static(call.args[0], module, local)
 
 
 def _parents(tree: ast.AST) -> dict[ast.AST, ast.AST]:
@@ -159,10 +187,13 @@ def _misuses(path: Path, tree: ast.Module, classes: set[str]) -> list[str]:
 
 def test_every_bus_error_says_only_what_the_bus_wrote() -> None:
     package = _Package()
-    sites = [(f"{p.name}:{node.lineno}", node, package.module(p)) for p, tree in package.trees.items()
-             for node in ast.walk(tree) if isinstance(node, ast.Call) and _name(node.func) in package.classes]
+    sites = []
+    for p, tree in package.trees.items():
+        parents = _parents(tree)
+        sites += [(f"{p.name}:{node.lineno}", node, package.module(p), _local_names(node, parents))
+                  for node in ast.walk(tree) if isinstance(node, ast.Call) and _name(node.func) in package.classes]
     assert len(sites) >= 16, sites  # the issue's refusals are there: the walk is not empty
-    bad = [where for where, call, module in sites if not _allowed(call, module)]
+    bad = [where for where, call, module, local in sites if not _allowed(call, module, local)]
     assert bad == [], f"a BusError with an argument that is no literal or constant template: {bad}"
 
 
@@ -175,9 +206,14 @@ def test_no_bus_error_text_comes_in_another_way() -> None:
 
 
 @functools.cache
+def _package() -> _Package:
+    return _Package()
+
+
+@functools.cache
 def _nats_port() -> _Module:
     """nats_port.py's view (it imports `requests as bridge_requests`), for the rows below."""
-    return _Package().module(PACKAGE / "nats_port.py")
+    return _package().module(PACKAGE / "nats_port.py")
 
 
 @pytest.mark.parametrize("source", [
@@ -202,6 +238,28 @@ def test_the_walk_refuses_a_value_from_outside(source: str) -> None:
 def test_the_walk_takes_a_literal_or_a_constant_template(source: str) -> None:
     call = ast.parse(source, mode="eval").body
     assert isinstance(call, ast.Call) and _allowed(call, _nats_port())
+
+
+@pytest.mark.parametrize("source", [
+    "HISTORY_SEC = 35.0\ndef f(exc):\n    HISTORY_SEC = str(exc)\n    raise BusError(f'{HISTORY_SEC}')",
+    "HISTORY_SEC = 35.0\ndef f(HISTORY_SEC):\n    raise BusError(f'{HISTORY_SEC}')",
+    "HISTORY_SEC = 35.0\nHISTORY_SEC = 36.0\ndef f():\n    raise BusError(f'{HISTORY_SEC}')",
+    "HISTORY_SEC = 35.0\ndef g(x):\n    global HISTORY_SEC\n    HISTORY_SEC = x\ndef f():\n    raise BusError(f'{HISTORY_SEC}')",
+])
+def test_a_constant_shadowed_or_bound_again_is_none(source: str) -> None:
+    """The crown's read of dc602158: a local of the same name, a second binding, a `global`."""
+    tree = ast.parse(source)
+    module = _Module(_package(), tree)
+    parents = _parents(tree)
+    (call,) = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and _name(n.func) == "BusError"]
+    assert not _allowed(call, module, _local_names(call, parents))
+
+
+def test_a_constant_bound_once_counts() -> None:
+    tree = ast.parse("HISTORY_SEC = 35.0\ndef f(exc):\n    raise BusError(f'{HISTORY_SEC:.0f} s')")
+    parents = _parents(tree)
+    (call,) = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and _name(n.func) == "BusError"]
+    assert _allowed(call, _Module(_package(), tree), _local_names(call, parents))
 
 
 @pytest.mark.parametrize("source", [

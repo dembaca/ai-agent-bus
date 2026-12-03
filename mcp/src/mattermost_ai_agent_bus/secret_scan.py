@@ -25,7 +25,8 @@ without such a word still loses every value the detectors find:
 
 Named limits (RT-6.11 step 1): a value after a word that is not on the gate's list
 (`invalid value: hunter2`) is shown when the detectors do not know its shape, and so is a gate
-word spelled with lookalike or zero-width characters.
+word spelled with lookalike or zero-width characters; `-P <password>`, a `login <user> <password>`
+inside a line, and the tail of `-p'two words'` are shown.
 
 A file's line takes #521's rule instead (its key list, any value after `=`/`:`, a JSON key).
 
@@ -122,7 +123,8 @@ _GATE = re.compile(
 # A client's `-p <password>` or `-p<password>` (mysql's), and a userinfo on an error line that a
 # file's URL never has: one with a `/` in the password, or one without a scheme
 # (`admin:pw@db:5432`). Error lines only: a file's `@scope/pkg` path is no credential.
-_DASH_P = re.compile(r"(?<!\S)-p(?:[ \t]{1,8})?(\S{1,256})")
+# glued only when the token holds a digit or a symbol, so `-path` and `-print` read (the crown)
+_DASH_P = re.compile(r"(?<!\S)-p(?:[ \t]{1,8}(\S{1,256})|(?=\S{0,256}[^A-Za-z\s])(\S{1,256}))")
 _USERINFO_SLASH = re.compile(r"://([^\s@/]{0,256}:[^\s@]{1,256})@")
 _USERINFO_BARE = re.compile(r"(?<![\w/:.@%+-])([A-Za-z0-9._%+-]{1,64}:[^\s@/]{1,256})@[A-Za-z0-9.-]{1,253}")
 
@@ -176,7 +178,9 @@ def _spans(text: str, named_ids: bool, file: bool) -> Iterator[tuple[int, int]]:
         return
     for m in _CURL_USER.finditer(text):
         yield m.span(1)
-    for pattern in (_DASH_P, _USERINFO_SLASH, _USERINFO_BARE):
+    for m in _DASH_P.finditer(text):
+        yield m.span(1) if m.group(1) is not None else m.span(2)
+    for pattern in (_USERINFO_SLASH, _USERINFO_BARE):
         for m in pattern.finditer(text):
             yield m.span(1)
     yield from _runs(text, named_ids)

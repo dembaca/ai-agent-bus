@@ -115,6 +115,7 @@ READABLE = [
     "the agent nats-zaw46q5xueykrszja7mp3tu47 is gone", "see /usr/local/share/mm-agent-bus/state/file.env",
     "3 tests failed", "no such channel: ~web-app", "see https://www.npmjs.com/package/@scope/x",
     "3 tests passed", "bypass mode is off", "the compass points north", "passing 2 of 3",  # read in 0.108.0
+    "find . -path ./x -print failed", "tar -pxf a.tar failed",  # a glued -p without a digit or symbol
 ]
 # What it hides now, by the gate's words inside a word: the cost, as in 0.108.0 (the crown's cut).
 HIDDEN_COST = [
