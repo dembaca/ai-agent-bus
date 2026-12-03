@@ -237,7 +237,25 @@ What it does, every setting and its NATS rights:
    (`CB_BRIDGE_LISTEN_ADDR`, loopback by default). Put it behind your TLS proxy as
    `https://bridge.example.test`: that is every person's `CB_RECORDS_URL`. Name the
    proxy in `CB_BRIDGE_TRUSTED_PROXIES`.
-5. **Start it** after the login service, then check `GET /healthz`.
+5. **Its slash commands** (optional: without them nobody sets the ask mode, a mandate or
+   the debug setting by a signed record). They have a listener of their own,
+   `CB_BRIDGE_COMMANDS_LISTEN_ADDR`, with TLS off loopback
+   (`CB_BRIDGE_COMMANDS_TLS_CERT_FILE` and `…_KEY_FILE`), at an address Mattermost
+   reaches, say `https://bridge-commands.example.test`. In Mattermost, under
+   *Integrations → Slash Commands*, add one command per route, method `POST`:
+
+   | Trigger word | Request URL | The token's file |
+   |---|---|---|
+   | `agent-ask-mode` | `…/register/v1/mode` | `CB_BRIDGE_MODE_COMMAND_TOKEN_FILE` |
+   | `agent-mandate` | `…/register/v1/mandate` | `CB_BRIDGE_MANDATE_COMMAND_TOKEN_FILE` |
+   | `agent-debug` | `…/register/v1/debug` | `CB_BRIDGE_DEBUG_COMMAND_TOKEN_FILE` |
+
+   Mattermost shows each command's token once it is saved; write it into its file
+   (mode 0600). A file may hold several tokens, comma-separated, so a new token and
+   the old one both work while you rotate. The bridge answers with the trigger
+   Mattermost sends, so another trigger word works too; the bus's texts name these
+   three. A route without a token file stays off.
+6. **Start it** after the login service, then check `GET /healthz`.
 
 ## 7. The channel directory
 
