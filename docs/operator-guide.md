@@ -82,7 +82,10 @@ public keys and file paths only. A test starts a server from it, so it does not 
    do anything in the account:** publish as any agent, write any record, delete
    streams. So add it only for chapter 6's steps (and later ones that make a bucket
    or a consumer), then take it out of the configuration again and delete its seed;
-   while it exists its seed file is mode 0600 and nobody else's. Since the handshake
+   while it exists its seed file is mode 0600 and nobody else's. The removal counts
+   only once the server reads its configuration again: restart it (which also ends a
+   connection the user still holds) or reload it (`nats-server --signal reload`), then
+   check that a connection with the old seed is refused. Since the handshake
    is TLS first, the command line needs `--tlsfirst`, your CA and its key:
 
    ```bash
