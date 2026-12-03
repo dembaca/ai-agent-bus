@@ -531,8 +531,10 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # and code and the login command.
 # #464 (RT-6.20 and RT-6.27 step 1, package mode): the plugin's and the extension's new
 # sentences are lines for the person (OpenCode's log, pi's UI notice) on a refused package
-# start, and code comments; none reaches the model.
-_MODEL_TEXT_SHA256 = "831c0fe9472c6dcaa11c5fbce763c971c306006c7c398c4614f203518499488c"
+# start, and code comments; none reaches the model. The read of #557 and the owner's
+# decision of 2026-12-03 (bus ask n1:ai-agent-bus-dev:8036, an own environment with hashes):
+# the same kind of lines and comments, reworded.
+_MODEL_TEXT_SHA256 = "8cc50cb781ce8431014dd479c0d21fe3c90abf06cffec18b9680ff11db935bfb"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

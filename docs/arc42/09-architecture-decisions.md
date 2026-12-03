@@ -7569,33 +7569,45 @@ What the build decided where the text above left it open:
 **Built (0.110.0): the packages, without publishing** (plan row 10, #464; RT-6.20
 and RT-6.27 step 1). The OpenCode plugin and the pi extension run in two modes:
 from a checkout as before, or as a package whose directory carries
-`build-info.json` and `pins.txt`, which `scripts/pack-packages.sh` writes from a
-commit's own files and nothing commits. Publishing them (decided point 3) is the
-next row; the npm names and scope are not set here.
+`build-info.json`, `start.py`, `pins.txt` and `build-pins.txt`, which
+`scripts/pack-packages.sh` writes from a commit's own files and nothing commits. A
+directory inside a checkout is never a package. Publishing them (decided point 3) is
+the next row; the npm names and scope are not set here.
 
 - **Point 3's check failed as measured.** `uvx` from git does not install what
   `uv.lock` pins: it has no `--locked`, and without pins it resolved 19 of the 42
   packages of the export to other versions. It does not check hashes either: a
   requirements file or a constraints file with a wrong hash installed all the same
-  (uv 0.13.4, also with `UV_REQUIRE_HASHES` and `UV_VERIFY_HASHES`); only
-  `uv pip install --require-hashes` into an environment of its own checks them, which
-  is no `uvx` start.
-- **How the pins are done: pending the owner's answer** (bus ask
-  n1:ai-agent-bus-dev:7933: hashes, exact versions or vendored wheels). Built for now:
-  a constraints file of exact versions, `uv export --frozen --no-dev
-  --no-emit-project --no-hashes` at the commit, passed as `--constraints`; the form
-  is one function on each side (`pins_export` in the script, `pinsArgs` in the
-  plugin and the extension). Because the versions alone are not checked by uv
-  against anything, the MCP server checks them at its start: it carries its commit's
-  `uv.lock` and refuses to start when an installed dependency has another version.
-  The least uv that takes `--constraints` for a tool run is 0.6.5.
+  (uv 0.13.4, also with `UV_REQUIRE_HASHES` and `UV_VERIFY_HASHES`), and
+  `--constraints` does not bind the build backend (hatchling 1.33.0 built despite a
+  pin to 1.20.0; only `--build-constraints` binds it).
+- **The pins: an environment of its own with hashes,** the owner's decision of
+  2026-12-03 (bus ask n1:ai-agent-bus-dev:8036), over exact versions through
+  `uvx --constraints` and vendored wheels. The package's `start.py` makes one
+  environment per commit in the user's cache: `uv venv`, the dependencies with
+  `uv pip install --require-hashes` from `uv export --frozen --no-dev
+  --no-emit-project` with hashes, every build with `--build-constraints
+  build-pins.txt --require-build-hashes`, then the MCP server itself with `--no-deps`
+  from the repository at the commit, and a marker written last that names the commit
+  and the digest of both pin files; a later start reuses it only on that marker.
+  Hash-checked: every dependency and every build dependency (the project's backend,
+  hatchling with its own, and setuptools for the one dependency the lock has only as
+  an sdist). Not hash-checked: the MCP server, which a git URL fetches by its commit
+  (`--require-hashes` refuses a git requirement without a hash, and none can be given),
+  and the Python interpreter. Every uv call gets `--no-config` and no `UV_*` variable
+  that names an index, pins or no hash checks. The least uv is 0.13.0, the first with
+  `uv pip install --require-build-hashes`.
+- **A second line behind the hashes:** the server carries its commit's `uv.lock`
+  and checks at its start, before any third-party import, that nothing is missing that
+  a no-dev install needs here, nothing is installed the lock does not name, nothing at
+  another version, and that the package's commit is the installed one.
 - **The commit comes from the package's build-info only,** exactly 40 lower-case hex
-  digits, and reaches the server as `CB_RUNNING_COMMIT`, which only informs:
-  `bus_info`'s pin then compares tag and commit. The skill comes from the server's own
-  package, never from a path an environment variable names. Point 3's "a commit
-  cannot be pointed elsewhere" holds for the tree; that the commit is one of this
-  repository's releases is the signed tag's and the registry's provenance to prove
-  (RISK-42), not the commit's.
+  digits, and reaches the server as `CB_RUNNING_COMMIT`, which `bus_info`'s pin
+  compares with tag and commit; a checkout's entry carries it empty. The skill comes
+  from the server's own package, never from a path an environment variable names.
+  Point 3's "a commit cannot be pointed elsewhere" holds for the tree; that the commit
+  is one of this repository's releases is the signed tag's and the registry's
+  provenance to prove (RISK-42), not the commit's.
 
 ## ADR-016: The bus without a chat as its source
 

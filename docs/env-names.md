@@ -433,7 +433,7 @@ each component's pull request renames its own reads.
 | `CB_PLANB_TEST` | `CB_PLANB_TEST` | no | `planb.py` | new with #244: no old spelling; plan B pieces switched on for tests, read only while pytest runs a test |
 | `CB_SETTINGS_URL` | `CB_SETTINGS_URL` | no | `hostsettings.py`, `server.py` | new with release 0.110.0 (RT-6.48 step 8): no old spelling; the operator console's address, `https://` only; the MCP server fetches `<address>/settings/v1` once at its start and fills the names not set by hand when the fingerprint matches. Unset: nothing is fetched, everything as before |
 | `CB_SETTINGS_FINGERPRINT` | `CB_SETTINGS_FINGERPRINT` | no | `hostsettings.py`, `server.py` | new with release 0.110.0 (RT-6.48 step 9): no old spelling; the fingerprint the operator handed out by another way than the console, 64 hex characters, or two comma-separated (the current and the next) during a rotation; anything else refuses. Never the computed value `bus_info` shows |
-| `CB_RUNNING_COMMIT` | `CB_RUNNING_COMMIT` | no | `release.py`, `hostsettings.py` | new with release 0.110.0 (RT-6.20 and RT-6.27 step 1): no old spelling; set by an OpenCode or pi package, never by a person: the commit it started the MCP server from, from the package's own `build-info.json`. Only exactly 40 lower-case hex digits count, another form is ignored with a log line. It informs only: `bus_info.settings.pin` then compares tag and commit (RT-6.48 step 13) |
+| `CB_RUNNING_COMMIT` | `CB_RUNNING_COMMIT` | no | `pins.py`, `release.py`, `hostsettings.py` | new with release 0.110.0 (RT-6.20 and RT-6.27 step 1): no old spelling; set by an OpenCode or pi package, never by a person: the commit it started the MCP server from, from the package's own `build-info.json`; a checkout's entry sets it empty. Only exactly 40 lower-case hex digits count, another form is ignored with a log line. `bus_info.settings.pin` then compares tag and commit (RT-6.48 step 13), and the start check (`pins.check`) refuses a server whose installed commit is another and treats a server without an install record as a package |
 
 #### Why the channel names get `CB_MM_` and `BRIDGE_HOMES` does not
 
@@ -705,7 +705,7 @@ server it starts.
 | `MM_BUS_MCP_ENDPOINT` | `CB_BUS_MCP_ENDPOINT` | no | same | internal: the old name alone still read |
 | `MM_CHANNEL_PUSH` | `CB_CHANNEL_PUSH` | no | same | handed to the server, under the new name only since 0.106.0; in a user's `environment` the old name alone or differing: reported, no server |
 | `MM_WORKSPACE` | `CB_WORKSPACE` | no | same | handed to the server, under the new name only since 0.106.0; in a user's `environment` the old name alone or differing: reported, no server |
-| `CB_RUNNING_COMMIT` | `CB_RUNNING_COMMIT` | no | same | new with release 0.110.0: no old spelling; handed to the server in package mode only, the commit of the package's `build-info.json`; it wins over one in the user's `environment` (RT-6.20 step 1) |
+| `CB_RUNNING_COMMIT` | `CB_RUNNING_COMMIT` | no | same | new with release 0.110.0: no old spelling; handed to the server in package mode, the commit of the package's `build-info.json`, over one in the user's `environment`; empty in checkout mode, so an inherited one never reaches a checkout's server (RT-6.20 step 1) |
 
 ### The pi extension (7)
 
@@ -720,7 +720,7 @@ starts.
 | `MM_BUS_MCP_ENDPOINT` | `CB_BUS_MCP_ENDPOINT` | no | same | internal: the old name alone still read |
 | `MM_CHANNEL_PUSH` | `CB_CHANNEL_PUSH` | no | same | handed to the server, under the new name only since 0.106.0 |
 | `MM_WORKSPACE` | `CB_WORKSPACE` | no | same | handed to the server, under the new name only since 0.106.0 |
-| `CB_RUNNING_COMMIT` | `CB_RUNNING_COMMIT` | no | same | new with release 0.110.0: no old spelling; handed to the server in package mode only, the commit of the package's `build-info.json` (RT-6.27 step 1) |
+| `CB_RUNNING_COMMIT` | `CB_RUNNING_COMMIT` | no | same | new with release 0.110.0: no old spelling; handed to the server in package mode, the commit of the package's `build-info.json`; empty in checkout mode, so an inherited one never reaches a checkout's server (RT-6.27 step 1) |
 
 ### Tests and CI (6)
 

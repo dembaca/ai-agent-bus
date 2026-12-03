@@ -6,13 +6,17 @@
 #
 # <out dir>/opencode and <out dir>/pi each get the commit's own files of the
 # plugin or extension (git archive, never the working tree), the bus skill, the
-# LICENSE, build-info.json ({"commit", "version"}) and pins.txt, the MCP server's
-# dependencies at that commit's uv.lock. In package mode the plugin and the
-# extension start the server with uvx from the repository at that commit with
-# those pins; nothing else writes build-info.json and nothing commits it.
+# LICENSE, start.py (scripts/package-start.py), build-info.json ({"commit",
+# "version"}), pins.txt (the MCP server's dependencies at that commit's uv.lock,
+# with hashes) and build-pins.txt (what their builds need, with hashes). In package
+# mode the plugin and the extension run start.py, which makes an environment of its
+# own per commit from those pins (the owner's decision of 2026-12-03, bus ask
+# n1:ai-agent-bus-dev:8036); nothing else writes build-info.json and nothing
+# commits it.
 #
 # The publishing workflow (plan row 11) calls this from a verified, signed tag;
-# publishing is not done here. Needs git, tar and uv.
+# publishing is not done here. Needs git, tar, python3 and uv, and the network
+# (PyPI) for the build pins.
 set -euo pipefail
 
 die() {
@@ -33,30 +37,40 @@ tagged=$(git -C "$repo" show "${commit}:.claude-plugin/plugin.json" |
   sed -n 's/^ *"version": *"\([0-9.]*\)".*/\1/p' | head -n 1)
 [[ $tagged == "$version" ]] || die "the commit's .claude-plugin/plugin.json says ${tagged:-no version}, not $version"
 
+[[ -L $out ]] && die "$out is a symbolic link: name the directory itself"
 parent=$(cd "$(dirname "$out")" 2>/dev/null && pwd -P) || die "the parent of $out does not exist"
 out="$parent/$(basename "$out")"
-case "$out/" in
-  "$(cd "$repo" && pwd -P)/"*) die "$out lies in the checkout: build-info.json is never committed" ;;
-esac
+checkout=$(cd "$repo" && pwd -P)
+inside() { case "$1/" in "$checkout/"*) return 0 ;; esac; return 1; }
+inside "$out" && die "$out lies in the checkout: build-info.json is never committed"
 if [[ -e $out ]]; then
   [[ -d $out && -z $(ls -A "$out") ]] || die "$out exists and is not an empty directory"
 fi
 mkdir -p "$out"
+# Resolved again once it exists: no link on the way leads into the checkout.
+out=$(cd "$out" && pwd -P)
+inside "$out" && die "$out lies in the checkout: build-info.json is never committed"
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/pack-packages.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 git -C "$repo" archive --format=tar "$commit" opencode pi skills/ai-agent-bus LICENSE \
+  scripts/package-start.py scripts/build-requires.py \
   mcp/pyproject.toml mcp/uv.lock mcp/README.md | tar -x -C "$work"
 
-# The pins: exact versions from the commit's uv.lock, a constraints file for uvx.
-# uvx checks no hashes (#464, measured with uv 0.13.4), so they carry none; the one
-# place to change when the owner decides otherwise (bus ask n1:ai-agent-bus-dev:7933).
-pins_export() {
-  uv export --quiet --frozen --no-dev --no-emit-project --no-header --no-hashes \
-    --directory "$work/mcp" --output-file "$1"
-}
-pins_export "$work/pins.txt"
-grep -q '^[A-Za-z0-9]' "$work/pins.txt" || die "the export of $commit's uv.lock holds no pin"
+# The pins: the commit's uv.lock exported with its hashes (no dev group, not the
+# project), installed with --require-hashes.
+uv export --quiet --no-config --frozen --no-dev --no-emit-project --no-header \
+  --directory "$work/mcp" --output-file "$work/pins.txt"
+grep -q -- '--hash=sha256:' "$work/pins.txt" || die "the export of $commit's uv.lock holds no hashed pin"
+
+# The build pins: the project's build backend and the build needs of each dependency
+# the lock has only as an sdist, resolved as of the commit's date (reproducible for a
+# commit) with hashes, installed with --require-build-hashes.
+when=$(git -C "$repo" show -s --format=%cI "$commit")
+python3 -I "$work/scripts/build-requires.py" "$work/mcp/pyproject.toml" "$work/mcp/uv.lock" "$work/pins.txt" |
+  uv pip compile --quiet --no-config - --universal --python-version 3.11 --exclude-newer "$when" \
+    --generate-hashes --no-header --no-annotate --output-file "$work/build-pins.txt"
+grep -q -- '--hash=sha256:' "$work/build-pins.txt" || die "the build pins of $commit hold no hashed pin"
 
 lay_out() { # <package dir> <files of the commit's package directory…>
   local dir=$1 from
@@ -68,6 +82,8 @@ lay_out() { # <package dir> <files of the commit's package directory…>
   cp -R "$work/skills/ai-agent-bus" "$out/$dir/skills/ai-agent-bus"
   cp "$work/LICENSE" "$out/$dir/LICENSE"
   cp "$work/pins.txt" "$out/$dir/pins.txt"
+  cp "$work/build-pins.txt" "$out/$dir/build-pins.txt"
+  cp "$work/scripts/package-start.py" "$out/$dir/start.py"
   printf '{"commit": "%s", "version": "%s"}\n' "$commit" "$version" >"$out/$dir/build-info.json"
 }
 lay_out opencode server.ts plugin package.json README.md

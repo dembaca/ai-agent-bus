@@ -11,11 +11,19 @@ from __future__ import annotations
 
 import sys
 
-from . import config, hostsettings, release, sandbox
+# The standard library only, imported and run before every other module of the package:
+# a dependency the package's pins did not bring never runs a line first (RT-6.20 step 1).
+from . import pins
 
 
 def main(argv: list[str] | None = None) -> None:
     """The plain stdio server; ``--host`` (the old preStart's host process) is refused."""
+    # Installed from a harness's package: the dependencies at this commit's lock, or no
+    # start (RT-6.20 and RT-6.27 step 1; a checkout's `uv run --locked` holds them already).
+    if why := pins.check():
+        sys.exit(fail(why))
+    from . import config, hostsettings, sandbox  # their imports bring httpx and the rest
+
     args = sys.argv[1:] if argv is None else list(argv)
     if args[:1] == ["--host"]:
         sys.exit(fail("--host is gone with the cutover: old corral host hooks still start "
@@ -26,10 +34,6 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(fail(str(exc)))
     if line := sandbox.guard_old_host():
         print(f"ai-agent-bus: {line}", file=sys.stderr, flush=True)
-    # Installed from a harness's package: the dependencies at this commit's lock, or no
-    # start (RT-6.20 and RT-6.27 step 1; a checkout's `uv run --locked` holds them already).
-    if why := release.check_pins():
-        sys.exit(fail(why))
     # The console's served settings, once per start and before the server module reads any
     # setting (RT-6.48 step 8): a closed gate keeps the session off the bus, never silent.
     if why := hostsettings.start().reason:

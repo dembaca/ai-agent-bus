@@ -48,31 +48,41 @@ in pi's environment. It needs no `npm install`: its only import from pi is types
 Without a checkout the extension runs as a package
 ([RT-6.27 step 1](../docs/arc42/06-runtime-view.md#627-pi-turn-cycle-through-its-extension)):
 `scripts/pack-packages.sh <commit> <version> <out dir>` lays out `<out dir>/pi` with
-the extension of that commit, the bus skill, `build-info.json`
-(`{"commit": "<40 hex>", "version": "x.y.z"}`) and `pins.txt` (the MCP server's
-dependencies at that commit's `uv.lock`). The publishing workflow will publish it from
-the signed tag (not yet: until then link or name `<out dir>/pi/mattermost-agent-bus.ts`
-as above). An extension whose directory carries `build-info.json` and no
-`CB_AGENT_BUS_ROOT` naming a checkout registers the MCP server as `uvx --isolated --from
-git+https://github.com/dembaca/ai-agent-bus@<commit>#subdirectory=mcp --constraints
-<package>/pins.txt mattermost-ai-agent-bus-mcp`, hands it `CB_RUNNING_COMMIT` (the
-commit, which `bus_info`'s pin compares) and adds the package's skill directory.
+the extension of that commit, the bus skill, `start.py`, `build-info.json`
+(`{"commit": "<40 hex>", "version": "x.y.z"}`), `pins.txt` (the MCP server's
+dependencies at that commit's `uv.lock`, with hashes) and `build-pins.txt` (what their
+builds need, with hashes). The publishing workflow will publish it from the signed tag
+(not yet: until then link or name `<out dir>/pi/mattermost-agent-bus.ts` as above). An
+extension whose directory carries `build-info.json` and no `CB_AGENT_BUS_ROOT` naming a
+checkout registers the MCP server as `uv run --no-config --no-project --python >=3.11
+python -I <package>/start.py <commit> <package> <environment>
+mattermost-ai-agent-bus-mcp`, the start OpenCode's plugin uses
+([adapters/opencode.md](opencode.md#as-a-package-package-mode)), hands it
+`CB_RUNNING_COMMIT` and adds the package's skill directory.
 
-The package's start needs **uv 0.6.5 or later** (`uvx`; older ones lack `--constraints`
-for a tool run), **git** on `PATH` (uv fetches the commit with it at every start, a warm
-cache too), a Python 3.11 or later (uv downloads one when none is there), network to
-github.com and PyPI at the first start of each commit, and a writable uv cache. Without
-`uvx` or `git` on `PATH`, or with a `build-info.json` whose commit is not exactly 40
-lower-case hex digits or whose `pins.txt` is missing or empty, the extension adds no server
-and says why in pi's UI; it never starts one without its pins. A first start that cannot
-fetch (no network, github.com or PyPI unreachable, a slow clone) ends within 180 s (the server's `timeout`) with
-uv's reason in `/mcp`; git never prompts for a password and gives up below 1 kB/s for
-30 s. The server itself refuses to start when an installed dependency is not in the lock or its version is not
-the one its commit's `uv.lock` names, so a constraint that was not applied shows. The
-pins are exact versions, no hashes: `uvx` checks none (measured with uv 0.13.4, #464);
-whether they stay that way is pending the owner's answer (bus ask
-n1:ai-agent-bus-dev:7933). The shell scripts in `bin/` are not in the package: they need
-a checkout; the bus tools do the same work.
+The package's start needs **uv 0.13.0 or later** (older ones lack `uv pip install
+--require-build-hashes`; `start.py` says so), **git** on `PATH` (uv fetches the commit
+with it), a Python 3.11 or later (uv downloads one when none is there), network to
+github.com and PyPI at the first start of each commit, and a writable cache: the
+environment lies in `${XDG_CACHE_HOME:-~/.cache}/ai-agent-bus/venvs/<commit>`, safe to
+delete (the next start makes it again). Without `uv` or `git` on `PATH`, or with a
+`build-info.json` whose commit is not exactly 40 lower-case hex digits, or a `pins.txt`
+or `build-pins.txt` that is missing or holds no hashed pin, the extension adds no server and
+says why in pi's UI; it never starts one without its pins. A directory inside a checkout
+(`mcp/pyproject.toml` beside it) is never a package: a `build-info.json` there is
+ignored. A first start that cannot fetch (no network, github.com or PyPI unreachable, a
+slow clone) or a hash that does not match ends within 180 s (the server's `timeout`) with uv's reason in `/mcp`;
+git never prompts for a password and gives up below 1 kB/s for 30 s. What is
+hash-checked: every dependency (`--require-hashes`) and every build dependency
+(`--require-build-hashes`: the project's build backend and those of the dependencies
+that come only as source); not hash-checked: the MCP server itself, fetched by git at
+the commit (a git URL takes no hash), and the Python interpreter. As a second line the
+server refuses to start when an installed distribution is missing, not in its commit's
+`uv.lock` or at another version. The pins are the owner's decision of 2026-12-03 (bus
+ask n1:ai-agent-bus-dev:8036): an environment of its own with hashes; `uvx` checked
+none. Every uv call gets `--no-config`, and the `UV_*` variables that could name another
+index, other pins or no hash checks are emptied. The shell scripts in `bin/` are not in
+the package: they need a checkout; the bus tools do the same work.
 
 Before every run the extension puts the server's instructions into the system
 prompt as a section of its own, asked for lazily while they are missing

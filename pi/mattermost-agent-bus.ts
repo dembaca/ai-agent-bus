@@ -294,26 +294,41 @@ export function venvDir(env: Env, root: string): string {
 
 // Package mode (ADR-015 point 3; RT-6.20 step 1, RT-6.27 step 1): the package's
 // directory carries build-info.json ({"commit", "version"}), which only
-// scripts/pack-packages.sh writes and nothing commits, and the pins file beside it.
-// The MCP server then comes from the repository at that commit by uvx, never from a
-// checkout: a tag's name can be pointed elsewhere, a commit cannot.
+// scripts/pack-packages.sh writes and nothing commits, its start.py and its pins
+// (pins.txt, build-pins.txt, both with hashes). start.py makes an environment of its
+// own per commit (the owner's decision of 2026-12-03, bus ask n1:ai-agent-bus-dev:8036):
+// the dependencies with --require-hashes, the project from the repository at that
+// commit, never from a checkout: a tag's name can be pointed elsewhere, a commit cannot.
 export const BUILD_INFO = "build-info.json"
 export const PINS_FILE = "pins.txt"
-export const REPO_GIT = "git+https://github.com/dembaca/ai-agent-bus"
-// The least uv whose uvx takes constraints (measured for #464).
-export const UV_LEAST = "0.6.5"
+export const BUILD_PINS_FILE = "build-pins.txt"
+export const START_FILE = "start.py"
+// The least uv with every flag start.py and its start use (measured for #464:
+// `uv pip install --require-build-hashes` came with 0.13.0).
+export const UV_LEAST = "0.13.0"
 // The bound of a start in package mode (ms): a first one clones, builds and downloads.
 export const START_MS = 180_000
 const PKG_COMMIT = /^[0-9a-f]{40}$/
 const PKG_VERSION = /^[0-9]+\.[0-9]+\.[0-9]+$/
-export type Pkg = { dir: string; commit: string; version: string; pins: string }
+export type Pkg = { dir: string; commit: string; version: string; pins: string; buildPins: string; start: string }
 
-// The package's build in `dir`: null without build-info.json (no package: a
-// checkout), the reason when it is refused (no server then: never a start without
-// its commit or without its pins).
+// A pins file that holds hashed pins; the reason when it does not.
+function hashedPins(path: string): string {
+  let text: string
+  try {
+    text = readFileSync(path, "utf8")
+  } catch {
+    return `${path} is missing: the package starts no server without its pins`
+  }
+  return text.includes("--hash=sha256:") ? "" : `${path} holds no hashed pin: the package starts no server without them`
+}
+
+// The package's build in `dir`: null without build-info.json or inside a checkout (a
+// checkout is never a package: mcp/pyproject.toml beside the directory), the reason
+// when it is refused (no server then: never a start without its commit or its pins).
 export function readPackage(dir: string): Pkg | string | null {
   const info = join(dir, BUILD_INFO)
-  if (!existsSync(info)) return null
+  if (!existsSync(info) || existsSync(join(dirname(dir), "mcp", "pyproject.toml"))) return null
   let data: any
   try {
     data = JSON.parse(readFileSync(info, "utf8"))
@@ -325,44 +340,45 @@ export function readPackage(dir: string): Pkg | string | null {
   if (typeof commit !== "string" || !PKG_COMMIT.test(commit)) return `${info}: the commit is not 40 lower-case hex digits`
   if (typeof version !== "string" || !PKG_VERSION.test(version)) return `${info}: the version is not x.y.z`
   const pins = join(dir, PINS_FILE)
-  let text: string
-  try {
-    text = readFileSync(pins, "utf8")
-  } catch {
-    return `${pins} is missing: the package starts no server without its pins`
-  }
-  if (!text.split(/\r?\n/).some((l) => /^[A-Za-z0-9]/.test(l))) {
-    return `${pins} holds no pin: the package starts no server without its pins`
-  }
-  return { dir, commit, version, pins }
+  const buildPins = join(dir, BUILD_PINS_FILE)
+  const start = join(dir, START_FILE)
+  const why = hashedPins(pins) || hashedPins(buildPins)
+  if (why) return why
+  if (!existsSync(start)) return `${start} is missing`
+  return { dir, commit, version, pins, buildPins, start }
 }
 
-// How the pins reach uvx: a constraints file of exact versions (uv export
-// --no-hashes), since uvx checks no hashes (#464). The one place to change.
-export function pinsArgs(pins: string): string[] {
-  return ["--constraints", pins]
+// The commit's own environment in the user's cache, made by start.py once.
+export function packageVenv(env: Env, commit: string): string {
+  const cache = env.XDG_CACHE_HOME || join(env.HOME || homedir(), ".cache")
+  return join(cache, "ai-agent-bus", "venvs", commit)
 }
 
-// The start in package mode: uvx with separate arguments, never through a shell;
-// --isolated, so a tool installed by hand never runs in its place.
-export function packageCommand(pkg: Pkg): string[] {
-  return ["uvx", "--isolated", "--from", `${REPO_GIT}@${pkg.commit}#subdirectory=mcp`, ...pinsArgs(pkg.pins),
-          "mattermost-ai-agent-bus-mcp"]
+// The start in package mode: start.py under uv's Python, with separate arguments,
+// never through a shell; -I keeps the workspace (the cwd) off Python's path. The last
+// argument names what start.py runs, so the entry reads as the bus's server (runsBus).
+export function packageCommand(pkg: Pkg, env: Env): string[] {
+  return ["uv", "run", "--no-config", "--no-project", "--python", ">=3.11", "python", "-I", pkg.start,
+          pkg.commit, pkg.dir, packageVenv(env, pkg.commit), "mattermost-ai-agent-bus-mcp"]
 }
 
-// What the package hands its server: the commit (it informs only: bus_info's pin),
-// and git bounded, so a start without network ends with a reason, never a hang: no
-// credential prompt, an abort below 1 kB/s for 30 s.
+// What the package hands its server: the commit (bus_info's pin compares it, the
+// server's start check holds it to the installed one); git bounded, so a start without
+// network ends with a reason, never a hang (no credential prompt, an abort below 1 kB/s
+// for 30 s); and the uv variables that could point the start at another index, other
+// pins or no hash checks, emptied (start.py drops them again for its uv calls).
+export const UV_EMPTIED = ["UV_INDEX", "UV_DEFAULT_INDEX", "UV_EXTRA_INDEX_URL", "UV_FIND_LINKS", "UV_INDEX_URL",
+  "UV_CONSTRAINT", "UV_OVERRIDE", "UV_BUILD_CONSTRAINT", "UV_NO_VERIFY_HASHES", "UV_INSECURE_HOST", "UV_CONFIG_FILE"]
 export function packageEnv(pkg: Pkg): Record<string, string> {
   return { CB_RUNNING_COMMIT: pkg.commit, GIT_TERMINAL_PROMPT: "0", GIT_HTTP_LOW_SPEED_LIMIT: "1000",
-           GIT_HTTP_LOW_SPEED_TIME: "30" }
+           GIT_HTTP_LOW_SPEED_TIME: "30", ...Object.fromEntries(UV_EMPTIED.map((n) => [n, ""])) }
 }
 
-// What package mode needs on PATH and lacks: uvx, and git, with which uv fetches the
-// commit and looks at it again at every start, from a warm cache too (measured, #464).
+// What package mode needs on PATH and lacks: uv, and git, with which uv fetches the
+// commit (measured, #464).
 export function missingTools(env: Env): string[] {
   const dirs = (env.PATH ?? "").split(delimiter).filter(Boolean)
-  return ["uvx", "git"].filter((name) => !dirs.some((d) => existsSync(join(d, name))))
+  return ["uv", "git"].filter((name) => !dirs.some((d) => existsSync(join(d, name))))
 }
 
 // The package's line for the person when it adds no server: a refused build, or a
@@ -372,7 +388,7 @@ export function packageNotes(found: Pkg | string | null, env: Env): { pkg: Pkg |
   if (typeof found === "string") return { pkg: null, notes: [`${SERVER}: no MCP server: ${found}`] }
   const missing = missingTools(env)
   if (!missing.length) return { pkg: found, notes: [] }
-  const need = missing.map((n) => (n === "uvx" ? `uvx (uv ${UV_LEAST} or later)` : n)).join(" and ")
+  const need = missing.map((n) => (n === "uv" ? `uv (${UV_LEAST} or later)` : n)).join(" and ")
   return { pkg: null, notes: [`${SERVER}: no MCP server: ${need} not on PATH, which the package's start needs`] }
 }
 // keep-in-step: end
@@ -807,17 +823,18 @@ export function secretCommand(env: Env): string | null {
 // session: the pi session's id (ctx.sessionManager.getSessionId()), as PI_SESSION_ID: the
 // server ties its kept state to it across a restart (RT-6.2 step 9); blank without one, so
 // an inherited value never names another session. It keys no file (RT-6.27 step 1).
-// Package mode (root a Pkg): uvx from the repository at the package's commit with its
-// pins, the commit handed on, no project environment; pi's timeout bounds the first
-// start too, and a failed one shows uv's reason in /mcp.
+// Package mode (root a Pkg): the package's start.py, which makes the commit's own
+// environment with hashes once, the commit handed on, no project environment; pi's
+// timeout bounds the first start too, and a failed one shows the reason in /mcp.
 export function mcpConfig(root: string | Pkg, workspace: string, env: Env = {}, session = "") {
   const secret = secretCommand(env)
   const start = typeof root === "string"
     ? { args: ["run", "--locked", "--project", join(root, "mcp"), "mattermost-ai-agent-bus-mcp"],
-        env: { UV_PROJECT_ENVIRONMENT: venvDir(env, root) } }
-    : { args: packageCommand(root).slice(1), env: packageEnv(root) }
+        // a checkout does not know its commit: an inherited one is blanked
+        env: { UV_PROJECT_ENVIRONMENT: venvDir(env, root), CB_RUNNING_COMMIT: "" } }
+    : { args: packageCommand(root, env).slice(1), env: packageEnv(root) }
   return {
-    command: typeof root === "string" ? "uv" : "uvx",
+    command: "uv",
     args: start.args,
     // The two settings under their new names only (#169).
     env: { CLAUDE_CODE_SESSION_ID: "", CLAUDE_PROJECT_DIR: "", PI_SESSION_ID: session,

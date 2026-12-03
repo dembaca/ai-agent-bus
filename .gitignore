@@ -46,9 +46,3 @@ scratchpad/
 # Go build outputs (a local `go build` in a service's module)
 services/bridge/bridged
 services/bridge/bridge-keygen
-
-# A package build (scripts/pack-packages.sh writes it outside the tree): never committed
-opencode/build-info.json
-opencode/pins.txt
-pi/build-info.json
-pi/pins.txt

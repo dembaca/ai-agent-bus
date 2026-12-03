@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
 from collections.abc import Iterator
@@ -23,6 +24,18 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "pack-packages.sh"
 
 pytestmark = pytest.mark.skipif(not shutil.which("uv") or not shutil.which("git"), reason="needs uv and git")
+
+
+def _online() -> bool:
+    try:
+        socket.create_connection(("pypi.org", 443), timeout=3).close()
+        return True
+    except OSError:
+        return False
+
+
+# The build pins are resolved on PyPI and read the lock's sdist-only packages from there.
+needs_pypi = pytest.mark.skipif(not _online(), reason="needs PyPI for the build pins")
 
 
 def git(*args: str) -> str:
@@ -50,6 +63,7 @@ def head() -> tuple[str, str]:
     return commit, version
 
 
+@needs_pypi
 def test_rt_6_20_the_packages_carry_the_commit_s_files_build_info_and_pins(outside: Path, head) -> None:
     commit, version = head
     out = outside / "out with blank"
@@ -58,17 +72,25 @@ def test_rt_6_20_the_packages_carry_the_commit_s_files_build_info_and_pins(outsi
     for pkg, files in (("opencode", ["server.ts", "plugin/mattermost-agent-bus.ts", "plugin/usage.ts", "package.json"]),
                        ("pi", ["mattermost-agent-bus.ts", "package.json"])):
         d = out / pkg
-        for f in [*files, "README.md", "LICENSE", "skills/ai-agent-bus/SKILL.md", "skills/ai-agent-bus/coordinator.md"]:
+        for f in [*files, "README.md", "LICENSE", "skills/ai-agent-bus/SKILL.md", "skills/ai-agent-bus/coordinator.md",
+                  "start.py", "build-pins.txt"]:
             assert (d / f).is_file(), f"{pkg}/{f}"
+        assert (d / "start.py").read_text() == git("show", f"{commit}:scripts/package-start.py")
         # the commit's own files, not the working tree's
         assert (d / files[0]).read_text() == git("show", f"{commit}:{pkg}/{files[0]}")
         assert not (d / "test").exists() and not (d / "bin").exists()  # the bin/ scripts need a checkout
         assert json.loads((d / "build-info.json").read_text()) == {"commit": commit, "version": version}
+        # every pin with its hashes (the owner's decision of 2026-12-03: an own environment with hashes)
         pins = (d / "pins.txt").read_text()
-        lines = [line for line in pins.splitlines() if re.match(r"^[A-Za-z0-9]", line)]
-        assert lines and all(re.match(r"^[A-Za-z0-9._-]+==[^ ]+( ; .*)?$", line) for line in lines), pins
-        assert "--hash" not in pins and not [line for line in lines if line.startswith("mattermost-ai-agent-bus")]
-        assert "nats-py==2.16.0" in lines
+        blocks = re.findall(r"^([A-Za-z0-9._-]+)==([^ \\]+)[^\n]*\\\n((?:    --hash=sha256:[0-9a-f]{64}[ \\]*\n)+)",
+                            pins, re.M)
+        names = [b[0] for b in blocks]
+        assert len(names) == len(re.findall(r"^[A-Za-z0-9]", pins, re.M)), "a pin without a hash"
+        assert "nats-py" in names and "mattermost-ai-agent-bus" not in names
+        build = (d / "build-pins.txt").read_text()
+        built = re.findall(r"^([A-Za-z0-9._-]+)==", build, re.M)
+        assert "hatchling" in built and "setuptools" in built, build  # the project's backend, nkeys's
+        assert build.count("--hash=sha256:") >= len(built)
     # the plugin and the extension accept what the script wrote, a path with a blank too
     if shutil.which("node"):
         probe = ("import { readPackage as a } from %s; import { readPackage as b } from %s;"
@@ -82,6 +104,7 @@ def test_rt_6_20_the_packages_carry_the_commit_s_files_build_info_and_pins(outsi
         assert json.loads(ran.stdout) == [commit, commit, "object", "object"]
 
 
+@needs_pypi
 def test_rt_6_20_the_script_refuses_a_commit_version_or_place_it_cannot_vouch_for(outside: Path, head) -> None:
     commit, version = head
     for args, why in (
@@ -104,13 +127,24 @@ def test_rt_6_20_the_script_refuses_a_commit_version_or_place_it_cannot_vouch_fo
     got = pack(commit, version, str(inside))
     assert got.returncode == 2 and "lies in the checkout: build-info.json is never committed" in got.stderr
     assert not inside.exists()
+    # an out dir that is a link (into the checkout or anywhere) is refused, also an empty one
+    link = outside / "link"
+    link.symlink_to(ROOT / "opencode")
+    got = pack(commit, version, str(link))
+    assert got.returncode == 2 and "is a symbolic link" in got.stderr
+    # a link on the way into the checkout: refused once the directory is resolved
+    (outside / "via").symlink_to(ROOT)
+    got = pack(commit, version, str(outside / "via" / "pack-test-out2"))
+    assert got.returncode == 2 and "lies in the checkout" in got.stderr
+    assert not (ROOT / "pack-test-out2").exists()
     assert pack(commit, version).returncode == 2
 
 
 def test_rt_6_20_no_build_info_or_pins_in_the_tree() -> None:
-    """Nothing commits a package build: build-info.json switches a checkout into package mode."""
+    """Nothing commits a package build, and nothing hides one: a planted build-info.json in a
+    checkout shows in `git status` (the plugin and the extension ignore it there anyway: a
+    checkout is never a package)."""
     tracked = git("ls-files").split("\n")
-    assert not [p for p in tracked if p.endswith(("build-info.json", "/pins.txt"))]
+    assert not [p for p in tracked if p.endswith(("build-info.json", "/pins.txt", "/build-pins.txt"))]
     ignored = (ROOT / ".gitignore").read_text()
-    for p in ("opencode/build-info.json", "opencode/pins.txt", "pi/build-info.json", "pi/pins.txt"):
-        assert p in ignored
+    assert "build-info.json" not in ignored and "pins.txt" not in ignored

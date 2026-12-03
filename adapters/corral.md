@@ -73,10 +73,12 @@ What a corral user sees when the entries are still in `~/.config/corral/config.y
   14)](../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)).
 - **The OpenCode or pi package without a checkout** (package mode, release 0.110.0):
   the npm registry to install it, github.com (uv's git fetch of the release's commit,
-  with `git` in the sandbox) and PyPI for the server's dependencies, and a writable uv
-  cache in the sandbox's home; no grant of a checkout's path. As with the plugin tree,
-  an agent in the sandbox can write that cache and the package's own directory, which
-  the next start runs from (RISK-37); package mode does not widen that.
+  with `git` in the sandbox) and PyPI for the server's dependencies, uv 0.13.0 or later,
+  and a writable cache in the sandbox's home (uv's, and the commit's own environment in
+  `~/.cache/ai-agent-bus/venvs/<commit>`); no grant of a checkout's path. As with the
+  plugin tree, an agent in the sandbox can write that environment, the cache and the
+  package's own directory, which the next start runs from (RISK-37); the hashes guard
+  the download, not a file changed afterwards; package mode does not widen that.
 - Network to the login service and NATS. Deliberately **not** needed: the registration
   secret or a bot token set by hand — a session with every plan B piece on registers
   none, and one with a piece off gets no bus at all (the cutover release's `Needs:`).

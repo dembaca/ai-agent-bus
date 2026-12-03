@@ -14,8 +14,8 @@ import ocBus from "../../opencode/plugin/mattermost-agent-bus.ts"
 import { busFile as ocBusFile } from "../../opencode/plugin/mattermost-agent-bus.ts"
 import mattermostAgentBus, { busFile, busRoot, create, envFirst, EnvConflict, EnvRefused, fileFirst, hookApi, keyless, MCP_TIMEOUT_SEC, mcpConfig, secretCommand, SERVER, SKILL,
   chars, timing, venvDir, waitSec, wakeBackoffMs, contextSegments, COORDINATION, Meter, OVERHEAD, requestSplit, Segments,
-  TASK, toolCategory, waitResult, busTool, pyJson, BUILD_INFO, busPackage, packageCommand, PINS_FILE, readPackage,
-  UV_LEAST } from "../mattermost-agent-bus.ts"
+  TASK, toolCategory, waitResult, busTool, pyJson, BUILD_INFO, BUILD_PINS_FILE, busPackage, packageCommand, PINS_FILE,
+  readPackage, START_FILE, UV_EMPTIED, UV_LEAST } from "../mattermost-agent-bus.ts"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = dirname(dirname(HERE))
@@ -177,7 +177,8 @@ test("RT-6.27 step 1: the MCP server and the skill at session_start, nothing whe
     command: "uv", args: ["run", "--locked", "--project", join(REPO, "mcp"), "mattermost-ai-agent-bus-mcp"],
     env: { CLAUDE_CODE_SESSION_ID: "", CLAUDE_PROJECT_DIR: "", PI_SESSION_ID: "",
            CB_CHANNEL_PUSH: "0", CB_WORKSPACE: ws, // the new names only (0.106.0)
-           UV_PROJECT_ENVIRONMENT: join(homedir(), ".cache", "mm-agent-bus", `venv-${sha16(realpathSync(REPO))}`) },
+           UV_PROJECT_ENVIRONMENT: join(homedir(), ".cache", "mm-agent-bus", `venv-${sha16(realpathSync(REPO))}`),
+           CB_RUNNING_COMMIT: "" },  // a checkout does not know its commit
     cwd: ws, exposure: "direct", timeout: MCP_TIMEOUT_SEC,
     description: f.registered[0].config.description } }])
   assert.deepEqual(await f.emit("resources_discover", { cwd: ws, reason: "startup" }),
@@ -537,13 +538,16 @@ test("RT-6.27: the default export is pi's factory and starts nothing", async () 
 // A pi package as scripts/pack-packages.sh lays it out (RT-6.27 step 1): the
 // extension beside build-info.json and the pins, and the skill.
 const COMMIT = "0123456789abcdef0123456789abcdef01234567"
-function piPackage(name: string, info: any = { commit: COMMIT, version: "0.110.0" }, pins: string | null = "httpx==0.28.1\n") {
-  const dir = join(tmp, name)
+const HASHED = "httpx==0.28.1 \\\n    --hash=sha256:" + "a".repeat(64) + "\n"
+function piPackage(name: string, info: any = { commit: COMMIT, version: "0.110.0" }, pins: string | null = HASHED) {
+  const dir = join(tmp, "pkgs", name)
   mkdirSync(join(dir, "skills", SKILL), { recursive: true })
   writeFileSync(join(dir, "mattermost-agent-bus.ts"), "")
   writeFileSync(join(dir, "skills", SKILL, "SKILL.md"), "---\nname: ai-agent-bus\n---\n")
   writeFileSync(join(dir, BUILD_INFO), typeof info === "string" ? info : JSON.stringify(info))
   if (pins !== null) writeFileSync(join(dir, PINS_FILE), pins)
+  writeFileSync(join(dir, BUILD_PINS_FILE), HASHED)
+  writeFileSync(join(dir, START_FILE), "")
   return dir
 }
 function binWith(names: string[]): string {
@@ -552,20 +556,23 @@ function binWith(names: string[]): string {
   return bin
 }
 
-test("RT-6.27 step 1: package mode registers uvx at the package's commit with its pins, and the package's skill", async () => {
+test("RT-6.27 step 1: package mode registers the package's start.py for its commit, and the package's skill", async () => {
   const dir = piPackage("pi pkg")
-  const env = { CB_BUS_ENDPOINT: endpoint, CB_BUS_KEY: KEY, PATH: binWith(["uvx", "git"]), HOME: "/h" }
+  const env = { CB_BUS_ENDPOINT: endpoint, CB_BUS_KEY: KEY, PATH: binWith(["uv", "git"]), HOME: "/h" }
   const f = fakePi(env, join(dir, "mattermost-agent-bus.ts"))
   await f.emit("session_start", { reason: "startup" })
   assert.equal(f.registered.length, 1)
   const cfg = f.registered[0].config
-  assert.equal(cfg.command, "uvx")
-  assert.deepEqual(cfg.args, ["--isolated", "--from", `git+https://github.com/dembaca/ai-agent-bus@${COMMIT}#subdirectory=mcp`,
-    "--constraints", join(dir, PINS_FILE), "mattermost-ai-agent-bus-mcp"])
-  assert.deepEqual(packageCommand(readPackage(dir) as any), ["uvx", ...cfg.args])
+  assert.equal(cfg.command, "uv")
+  assert.deepEqual(cfg.args, ["run", "--no-config", "--no-project", "--python", ">=3.11", "python", "-I",
+    join(dir, START_FILE), COMMIT, dir, `/h/.cache/ai-agent-bus/venvs/${COMMIT}`, "mattermost-ai-agent-bus-mcp"])
+  assert.deepEqual(packageCommand(readPackage(dir) as any, env), ["uv", ...cfg.args])
   assert.deepEqual(cfg.env, { CLAUDE_CODE_SESSION_ID: "", CLAUDE_PROJECT_DIR: "", PI_SESSION_ID: "", CB_CHANNEL_PUSH: "0",
     CB_WORKSPACE: ws, CB_RUNNING_COMMIT: COMMIT, GIT_TERMINAL_PROMPT: "0", GIT_HTTP_LOW_SPEED_LIMIT: "1000",
-    GIT_HTTP_LOW_SPEED_TIME: "30" })
+    GIT_HTTP_LOW_SPEED_TIME: "30", ...Object.fromEntries(UV_EMPTIED.map((n: string) => [n, ""])) })
+  for (const n of ["UV_DEFAULT_INDEX", "UV_INDEX_URL", "UV_CONSTRAINT", "UV_OVERRIDE", "UV_NO_VERIFY_HASHES"]) {
+    assert.equal(cfg.env[n], "", n)
+  }
   assert.equal(cfg.timeout, MCP_TIMEOUT_SEC)  // pi's bound of the start too
   assert.deepEqual(await f.emit("resources_discover", { cwd: ws, reason: "startup" }),
                    { skillPaths: [join(dir, "skills", SKILL)] })
@@ -573,22 +580,35 @@ test("RT-6.27 step 1: package mode registers uvx at the package's commit with it
   // CB_AGENT_BUS_ROOT names a checkout: checkout mode, as before.
   assert.equal(busPackage({ CB_AGENT_BUS_ROOT: REPO }, join(dir, "x.ts")), null)
   assert.equal(busPackage({}, join(REPO, "pi", "mattermost-agent-bus.ts")), null)  // no build-info: a checkout
+  // A checkout is never a package, also with a planted build-info.json and pins in its pi/.
+  const co = join(tmp, "pi-checkout")
+  mkdirSync(join(co, "mcp"), { recursive: true })
+  writeFileSync(join(co, "mcp", "pyproject.toml"), "")
+  mkdirSync(join(co, "pi"), { recursive: true })
+  for (const n of [BUILD_INFO, PINS_FILE, BUILD_PINS_FILE, START_FILE]) {
+    writeFileSync(join(co, "pi", n), n === BUILD_INFO ? JSON.stringify({ commit: COMMIT, version: "0.110.0" }) : HASHED)
+  }
+  assert.equal(busPackage({}, join(co, "pi", "mattermost-agent-bus.ts")), null)
+  assert.equal(readPackage(join(co, "pi")), null)
+  // A checkout does not know its commit: an inherited CB_RUNNING_COMMIT is blanked.
+  assert.equal(mcpConfig(REPO, ws, { CB_RUNNING_COMMIT: COMMIT }).env.CB_RUNNING_COMMIT, "")
 })
 
-test("RT-6.27 step 1: a refused package build, no uvx or no git: the reason in pi's UI", async () => {
+test("RT-6.27 step 1: a refused package build, no uv or no git: the reason in pi's UI", async () => {
   const run = async (dir: string, path: string) => {
     const f = fakePi({ CB_BUS_ENDPOINT: endpoint, CB_BUS_KEY: KEY, PATH: path }, join(dir, "mattermost-agent-bus.ts"))
     await f.emit("session_start", { reason: "startup" })
     return { f, skill: await f.emit("resources_discover", { cwd: ws, reason: "startup" }) }
   }
-  const both = binWith(["uvx", "git"])
+  const both = binWith(["uv", "git"])
   for (const [name, info, pins, why] of [
-    ["p39", { commit: COMMIT.slice(1), version: "0.110.0" }, "x==1\n", "the commit is not 40 lower-case hex digits"],
-    ["pupper", { commit: COMMIT.toUpperCase(), version: "0.110.0" }, "x==1\n", "the commit is not 40"],
-    ["pblank", { commit: COMMIT.slice(0, 39) + " ", version: "0.110.0" }, "x==1\n", "the commit is not 40"],
-    ["poption", { commit: "--from x", version: "0.110.0" }, "x==1\n", "the commit is not 40"],
+    ["p39", { commit: COMMIT.slice(1), version: "0.110.0" }, HASHED, "the commit is not 40 lower-case hex digits"],
+    ["pupper", { commit: COMMIT.toUpperCase(), version: "0.110.0" }, HASHED, "the commit is not 40"],
+    ["pblank", { commit: COMMIT.slice(0, 39) + " ", version: "0.110.0" }, HASHED, "the commit is not 40"],
+    ["poption", { commit: "--from x", version: "0.110.0" }, HASHED, "the commit is not 40"],
     ["pnopins", { commit: COMMIT, version: "0.110.0" }, null, "is missing: the package starts no server"],
-    ["pempty", { commit: COMMIT, version: "0.110.0" }, "\n", "holds no pin"],
+    ["pempty", { commit: COMMIT, version: "0.110.0" }, "\n", "holds no hashed pin"],
+    ["punhashed", { commit: COMMIT, version: "0.110.0" }, "httpx==0.28.1\n", "holds no hashed pin"],
   ] as Array<[string, any, string | null, string]>) {
     const { f, skill } = await run(piPackage(name, info, pins), both)
     assert.deepEqual(f.registered, [], name)
@@ -598,12 +618,12 @@ test("RT-6.27 step 1: a refused package build, no uvx or no git: the reason in p
   const dir = piPackage("p tools")
   const nouv = await run(dir, binWith(["git"]))
   assert.deepEqual(nouv.f.registered, [])
-  assert.ok(nouv.f.box.notes.some((n) => n.includes(`no MCP server: uvx (uv ${UV_LEAST} or later) not on PATH`)))
-  const nogit = await run(dir, binWith(["uvx"]))
+  assert.ok(nouv.f.box.notes.some((n) => n.includes(`no MCP server: uv (${UV_LEAST} or later) not on PATH`)))
+  const nogit = await run(dir, binWith(["uv"]))
   assert.deepEqual(nogit.f.registered, [])  // uv needs git at every start, a warm cache too
   assert.ok(nogit.f.box.notes.some((n) => n.includes("no MCP server: git not on PATH")))
   const neither = await run(dir, binWith([]))
-  assert.ok(neither.f.box.notes.some((n) => n.includes(`uvx (uv ${UV_LEAST} or later) and git not on PATH`)))
+  assert.ok(neither.f.box.notes.some((n) => n.includes(`uv (${UV_LEAST} or later) and git not on PATH`)))
 })
 
 test("RT-6.27 step 1: the server's environment in the user's cache, one per checkout, never in it", () => {
