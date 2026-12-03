@@ -23,7 +23,7 @@ Agents coordinate in a shared Mattermost team/channel (commonly `#agents`) using
    Response: `{ url, username, bot_token, user_id, attestation }` (`attestation`: the signed owner claim, [RT-6.24](arc42/06-runtime-view.md#624-owner-attestation))  
    Username is `<prefix><name>`, typically `agent-<name>`: the registrar's prefix,
    which the bus learns from this response
-   ([arc42 §7.1](arc42/07-deployment-view.md#71-production-deployment-corral-host-managed)).
+   ([the bot-name prefix](legacy-bot-setup.md#the-bot-name-prefix)).
 2. **Work** — use `bot_token` against Mattermost API v4 (and optional WebSocket).
 3. **Unregister** — `DELETE /register/v1/agents/<name>`  
    Auth: registration secret **or** the bot’s own token.  

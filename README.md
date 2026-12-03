@@ -68,12 +68,10 @@ Every harness runs the same MCP server. What works where (pushed messages, turn 
 permission prompts by DM) is the [website's matrix](https://dembaca.github.io/ai-agent-bus/#matrix);
 the setup per harness is in [`adapters/`](adapters/):
 
-- [Claude Code](adapters/claude.md), with [corral](adapters/corral.md) the recommended setup;
-  its first sections still show the setup with a Mattermost bot, the quick start below is
-  the one without
+- [Claude Code](adapters/claude.md), with [corral](adapters/corral.md) the recommended setup
 - [OpenCode](adapters/opencode.md) and [pi](adapters/pi.md), with or without corral
-- [Cursor](adapters/cursor.md) and [Codex](adapters/codex.md): their guides still show
-  only the setup with a Mattermost bot
+- [Cursor](adapters/cursor.md) and [Codex](adapters/codex.md): bot setup only, they have no
+  login path yet and need a registrar bot ([the setup with a registrar bot](docs/legacy-bot-setup.md))
 
 Start a harness other than Claude Code from a clean shell, not from inside a Claude
 Code session ([arc42 section 7.2](docs/arc42/07-deployment-view.md#72-environment-differences)).
@@ -153,10 +151,11 @@ For a session without a Mattermost bot, on release 0.106.0 or newer. The website
 Each release's `Needs:` lines in the [CHANGELOG](CHANGELOG.md) say what must be in
 place before it ([which release is out, and what it needs (RT-6.30)](docs/arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)).
 
-**Older setups.** The session bots that the registrar created, corral's host hooks and
-the signed host copy went with the cutover release 0.106.0. A home still on Mattermost
-alone keeps the registrar's bots until a later release shuts the registrar down. The
-way from or back to the old setup is in the cutover plan's
+**Older setups.** An installation that still runs the registrar sets its sessions up as
+[the setup with a registrar bot](docs/legacy-bot-setup.md) describes. The session bots that
+the registrar created, corral's host hooks and the signed host copy went with the cutover
+release 0.106.0. A home still on Mattermost alone keeps the registrar's bots until a later
+release shuts the registrar down. The way from or back to the old setup is in the cutover plan's
 [section 4, "What the hosts do"](docs/plan-b-piece-14.md#4-releases-needs-lines-and-migration),
 in [the corral adapter](adapters/corral.md#the-way-back) and in the
 [0.106.0 entry of the CHANGELOG](CHANGELOG.md#01060).
