@@ -7151,16 +7151,18 @@ the same one).
 
 **Addition, 2026-12-03: the install, with settings served by the console**
 (the scope note and plan for release 0.110.0, "the install experience", #527;
-setup through the console, #192). Decided by the owner on 2026-12-03 (bus ask
-n1:ai-agent-bus-dev:6910, 👍 "take all nine": the nine recommendations of the
-scope note stand as written, with his operator-console vision as the frame).
+setup through the console, #192). **Status:** the nine answers are decided by
+the owner on 2026-12-03 (bus ask n1:ai-agent-bus-dev:6910, 👍 "take all nine":
+the nine recommendations of the scope note stand as written, with his
+operator-console vision as the frame); the fingerprint's scope over five
+values, the refetch at every start, the release's commit and the pin's failure
+rule are **proposed, pending his go**.
 **Not built.** It touches hook trust and release and signing, so every part
 takes the full way, the security read included. Six points are open for the
 owner (below). The two reads of this addition's draft (PR #540) went in on the
 same day: one fingerprint over five values instead of the keys alone, the
 refetch at every start, the release's commit instead of the tag's name, and
-the rule for a pin that cannot be verified. They go beyond the nine answers
-and stand with the owner's go on this addition. The base is the amendment proposed for setup through the
+the rule for a pin that cannot be verified. The base is the amendment proposed for setup through the
 console (PR #193, of 2026-11-26), cut down to what the nine answers took;
 what it holds beyond that is listed under *Not decided here*.
 
@@ -7271,8 +7273,13 @@ serve and change.
      fingerprint; it never goes on with the old set from the cache. A running
      session keeps its confirmed set, so records signed by a new key do not
      verify there, which fails closed as an unpinned key does today. Every
-     host therefore needs a new out-of-band value at a rotation: the operator
-     guide has the operator hand it out before the change.
+     host therefore needs a new out-of-band value at a rotation. With one
+     accepted fingerprint there is no moment without a mismatch: a host that
+     holds the new value before the change and one that holds the old value
+     after it both stay off the bus from their next start until both sides
+     agree. Either that is the stated cost of a rotation, or a host holds two
+     accepted fingerprints, the current and the next, for the time of a
+     change; which of the two is the owner's answer (open point 1).
    - **Where it is kept.** The confirmed set and the cache lie beside the
      login, under corral in the sandbox's home, which the agent can write. A
      steered agent can rewrite both and so send the next start of its own and
@@ -7358,6 +7365,11 @@ keys, signing or trust), each with the plan's recommendation:
    page. Recommended: the second value. It works alike on every harness and
    as a grant under corral and passes no model; a page can come with the
    writing console, and would have to show a value the console did not make.
+   And at a rotation (see *A change* above): one accepted fingerprint, with
+   every host off the bus from its next start until both sides agree, or two
+   for the time of a change, the current and the next. Recommended: two, the
+   next one given by the operator with the announcement of the change and
+   dropped once the change is done, so a planned rotation costs no outage.
 2. **Where the version is pinned in 0.110.0.** Recommended: in the console's
    served settings, verified by the console at its start and at a change of
    the pin; the console as marketplace later, since it has unchecked points
