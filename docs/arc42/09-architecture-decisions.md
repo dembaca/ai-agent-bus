@@ -2585,25 +2585,75 @@ most that long.
 ## ADR-012: Files an agent attaches come from inside the sandbox
 
 **Status:** Decided 2026-11-14 by the owner, built (0.90.0, RT-6.33).
+**Amended 2026-12-02 by the owner** (his 👍 on the ask itself,
+n1:ai-agent-bus-dev:6684): the `attach` tool's `path` argument reads a
+file the agent names **only from a fresh per-session outbox in the
+workspace** (the outbox design), instead of never reading agent-named
+paths.
 
 **Context:** Agents could read the files humans post (`get_file`, RT-6.23)
-but post none: asked for a bar chart, an agent posted text bars. Under corral
-the MCP server that holds the bot token runs on the host, outside the
-agent's sandbox (RT-6.18; the relay's session values are "never opened,
-resolved or entered on the host"). A tool argument naming a file path that
-the server opens would read that path with the host's rights: a symlink or
-a hard link in the workspace pointing at `~/.ssh` or a credentials file
-would put it into the chat, a sandbox escape. The server cannot tell such a
-link from a real file safely (a link can be swapped between a check and the
-open), and it must not learn the sandbox's view of the file system.
+but post none: asked for a bar chart, an agent posted text bars. When this
+decision was made, the MCP server that held the bot token ran on the host,
+outside the agent's sandbox (RT-6.18 as it was), so a tool argument naming
+a file path would have read that path with the host's rights — a symlink
+or a hard link in the workspace pointing at `~/.ssh` or a credentials file
+would have put it into the chat, a sandbox escape. Since the plan B
+cutover (0.106.0, RT-6.18 step 15) that host process no longer exists:
+`entry.py` refuses `--host`, the host hooks, the relay and the signed host
+copy are gone, and the server is a stdio child of the harness — inside
+the sandbox under corral, outside it still the harness's own child. A
+first amendment (#508's rounds, four security reads) tried to confine an
+agent-named path to the workspace and the temp directory; each read found
+the next layer (a root re-resolved per call, an ancestor swapped for a
+symlink), and the approach was dropped: confining an agent-named path
+inside a tree the agent can rearrange is the hard problem, not a patch
+away. The owner decided the outbox instead.
+
+**Amendment (decided):** the server reads a file the agent names **only
+from its own outbox** — `<workspace>/.mm-outbox/<session>.<random>/`, a
+directory the server itself makes at its first use (an `attach` with a
+path, or `bus_info` naming it), mode 0700, **never adopted** (a fresh one per server start, opened
+`O_DIRECTORY|O_NOFOLLOW` and proven a directory of this uid and empty; a
+planted one is emptied as a stale sibling, never read), with a
+`.gitignore` holding `*` so no copied file is picked up by a
+`git add -A` (kept out of it, not uncommittable: a `git clean -fdx`
+removes the directory, and the next read makes a fresh one). The agent's
+own shell copies the file into it, and `attach(path=…)` takes a **plain
+file name in it** — never a path — opened `O_NONBLOCK|O_NOFOLLOW` relative
+to the held descriptor, a regular file with no other names in the file
+system (`st_nlink == 1`, a hurdle, not a guarantee) and at most 10 MiB.
+While the outbox holds more than 10 files or 50 MiB, nothing is attached
+from it. The file is removed after the read and after every refusal
+(an invalid name never), and the stale siblings of the session are emptied
+at the next start — plain files of this uid only, anything else stays. No
+sweep touches it: a host-side script deleting inside a tree the agent can
+write is the wrong tool. The server reads only what the agent's own shell
+put there: with corral the sandbox bounds what can be attached; without corral the reach is that of the agent's shell, the same as `mm-agent-post.sh --file` today — a read deny rule or an ignore file does not bind `cp`, so no text may say it does. The credential scan is the only guard on content. Nothing may promise more. Two guards stay: the credential scan of a text file
+(refused by line number — the server's own keyword list tuned to
+assignments, plus JSON keys, private and PGP key blocks, NKey seeds, bare
+JWTs, AWS key ids, GitHub and Slack tokens, bearers, `.netrc` lines,
+userinfo URLs; a line too long to scan is refused, not passed) and a
+best-effort identity check that no file of the server's own state — the
+state directory, the login store, the key store's overflow — is attached,
+by device and inode, entries and subdirectories alike.
+
+**The limit, said plainly:** the outbox bounds where a file may come
+from; it does not make a file's content safe to post. That stays with the
+agent and its person. No refusal names a way around a rule, and the
+tool's answer names the outbox and the size of what was attached, so the
+transcript shows what left the machine.
 
 **Decision:**
 
-1. **The server never opens a path the agent names.** The bytes come from
-   inside the sandbox: `mm-agent-post.sh --file PATH` reads the file with the
-   agent's own rights (curl, in the sandbox, where corral's rules apply) and
-   sends it as the body of `POST /v1/files` to the hook API (RT-6.17, the
-   session's key). The same single path holds without corral: no second mode.
+1. **The server reads a file the agent names only from a fresh per-session
+   outbox in the workspace.** The bytes come from the agent's own reach:
+   `mm-agent-post.sh --file PATH` reads the file with the agent's own
+   rights (curl, under corral's rules where it runs) and sends it as the
+   body of `POST /v1/files` to the hook API (RT-6.17, the session's key);
+   the `attach` tool's `path` argument takes a plain file name in the
+   outbox (the amendment above). The reach is the same in both cases —
+   the shell's and the server's — for the server reads only what the
+   shell put there: no second mode.
 2. **Small text files without a shell:** the `attach(name, text)` tool
    carries the text in its argument, at most 100 KB. Base64 in a tool
    argument would be safe too, but costs about one token per three bytes (a
