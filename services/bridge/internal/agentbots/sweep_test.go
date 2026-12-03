@@ -460,6 +460,15 @@ func TestRT644SweepAndBotAtOnce(t *testing.T) {
 	}
 }
 
+// expiredAliases is the sweep's real picture (#524's delta read, 1): the
+// agent's fresh record is long expired, so Alias (the fresh one) is "" —
+// only the newest KEPT record still names the readable form.
+type expiredAliases map[string]string
+
+func (f expiredAliases) Alias(agent string) string       { return "" }
+func (f expiredAliases) NewestAlias(agent string) string { return f[agent] }
+func (f expiredAliases) Known(agent string) bool         { _, ok := f[agent]; return ok }
+
 // RT-6.44 step 8: an enabled bot that still has the swept mark (a sweep cut
 // off between the mark and the disable) is swept at the next pass, its mark
 // kept, not set again.
@@ -523,7 +532,9 @@ func TestAReadableBotIsSweptAndEnabledAgain(t *testing.T) {
 	f.addBot("b1", "bb-alice-shop-a1b2", Marker+"agent-1")
 	f.set("b1", "owner_id", "alice") // the record's owner, or the re-enable is refused
 	b, snap, c := emptyWorld(t, f, 2*time.Hour)
-	b.Aliases = fakeAliases{"agent-1": "alice-shop-a1b2"} // the record names the readable form
+	// #524's delta read, 1: by the sweep's keep the fresh record is expired —
+	// the kept newest record still names the form, the fresh one is "".
+	b.Aliases = expiredAliases{"agent-1": "alice-shop-a1b2"}
 	s := &Sweeper{Bots: b, Keep: time.Hour, Start: t0}
 	saw := func(at time.Duration) { snap.Observed("agent-1", "alice~x", "", presence.Online, c.now().Add(-at)) }
 	saw(25 * time.Hour) // idle past the keep
@@ -537,6 +548,8 @@ func TestAReadableBotIsSweptAndEnabledAgain(t *testing.T) {
 	// the agent comes back: the bot is enabled again, whatever form it is under
 	saw(0)
 	snap.Observed("agent-1", "alice~x", "", presence.Online, c.now())
+	// the agent is back: its record is fresh again, so botName names the form
+	b.Aliases = fakeAliases{"agent-1": "alice-shop-a1b2"}
 	if b.Bot(context.Background(), "agent-1", "home") == nil {
 		t.Fatal("the readable bot was not enabled again on the agent's return")
 	}

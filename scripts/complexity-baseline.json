@@ -78,7 +78,7 @@
   "mcp/src/mattermost_ai_agent_bus/mandate.py::held": [18],
   "mcp/src/mattermost_ai_agent_bus/mandate.py::observe": [17],
   "mcp/src/mattermost_ai_agent_bus/mandate.py::refresh": [16],
-  "mcp/src/mattermost_ai_agent_bus/nats_port.py::_agent_bot": [21],
+  "mcp/src/mattermost_ai_agent_bus/nats_port.py::_agent_bot": [20],
   "mcp/src/mattermost_ai_agent_bus/nats_port.py::_catch_up": [19],
   "mcp/src/mattermost_ai_agent_bus/nats_port.py::_dm_linked": [16],
   "mcp/src/mattermost_ai_agent_bus/nats_port.py::_history": [16],

@@ -265,6 +265,7 @@ class BusLike(Protocol):
     def anchor_of(self, agent: str) -> str: ...
 
     def attestation_of(self, agent: str) -> Attestation | None: ...
+    def attestations_of(self, agent: str) -> list[Attestation]: ...
     def attestation_covering(self, agent: str, at: float) -> Attestation | None: ...
     def attestation_known(self, agent: str) -> bool: ...
     def records_on(self) -> bool: ...
@@ -1850,8 +1851,9 @@ class NatsPort:
         if identity.bot_less(self):
             bus = self._live()
             rec = bus.recorded_agent(user_id) if bus is not None else None
-            return (rec is not None and rec.agent in senders
-                    and (rec.username or "").lower() == f"{prefix}{rec.agent}".lower())
+            if rec is None or rec.agent not in senders:
+                return False
+            return self._records_username(prefix, rec)
         # #413 (the crown's read of #524, 4): a bot may carry the readable
         # name the sender's record states, so both usernames of each sender
         # are looked up — the hash form and the record's alias.
@@ -1862,6 +1864,26 @@ class NatsPort:
             log.debug("nats: the agents' bots could not be read (%s): their copies are kept", type(exc).__name__)
             return False
         return any(u.id and u.id == user_id for n, u in found.items() if n in names)
+
+    def _records_username(self, prefix: str, rec: Any) -> bool:
+        """Whether the stale bot record's username is one of the agent's own
+        forms (#524's delta read, 2): the hash name, or the readable one of
+        its kept records' aliases (fresh or stale: a left agent's records
+        stay 24 h)."""
+        user = (rec.username or "").lower()
+        return (user == f"{prefix}{rec.agent}".lower()
+                or user in self._record_usernames(prefix, rec.agent))
+
+    def _record_usernames(self, prefix: str, agent: str) -> set[str]:
+        """The usernames the agent's OWN kept records state (#524's delta, 2):
+        the aliases of its attestations, fresh or stale, prefixed — the
+        bot-less branch of _agent_bot takes a stale bot record as it is, so
+        the readable form must be recognised from records of any age."""
+        bus = self._live()
+        if bus is None:
+            return set()
+        return {f"{prefix}{alias}".lower()
+                for rec in bus.attestations_of(agent) if (alias := rec.alias)}
 
     def _bot_usernames(self, prefix: str, senders: AbstractSet[str]) -> set[str]:
         """Every username a bot of these senders may be under (#413): the hash

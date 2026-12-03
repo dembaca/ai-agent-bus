@@ -178,6 +178,22 @@ func (s *Attestations) Known(agent string) bool {
 	return s.read && s.m != nil && s.m[agent].a.Exp.After(s.Now())
 }
 
+// NewestAlias is the agent's readable name as its newest KEPT record states
+// it, the record's expiry aside (#524's delta read, 1: the record lives as
+// long as the credential — 15 minutes — while the sweep acts only after the
+// keep, at least an hour, so at every sweep of a quiet agent the fresh alias
+// is gone). For the sweep's username check alone: the mark still names the
+// agent, a stranger's username still fails.
+func (s *Attestations) NewestAlias(agent string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	e, ok := s.m[agent]
+	if !ok {
+		return ""
+	}
+	return e.a.Alias
+}
+
 // Observed keeps a for agent unless one of a later stream sequence is held.
 func (s *Attestations) Observed(agent string, a Attestation, seq uint64) {
 	s.mu.Lock()

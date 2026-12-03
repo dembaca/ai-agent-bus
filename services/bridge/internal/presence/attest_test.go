@@ -257,3 +257,31 @@ func TestTheAttestationsHandTheFreshAlias(t *testing.T) {
 		t.Fatal("an expired record's alias counts")
 	}
 }
+
+// #524's delta read, 1: the sweep's check must not starve on expiry —
+// NewestAlias answers the newest KEPT record's alias with a clock past exp.
+func TestNewestAliasIgnoresExpiry(t *testing.T) {
+	now := time.Unix(150, 0)
+	s := &Attestations{Now: func() time.Time { return now }}
+	body := []byte(attestBody(map[string]string{"alias": `"alice-shop-a1b2"`}))
+	a, err := DecodeAttestation("coder", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Observed("coder", a, 1)
+	if s.Alias("coder") != "alice-shop-a1b2" {
+		t.Fatalf("fresh: %q", s.Alias("coder"))
+	}
+	// past exp: the fresh alias is gone, the kept newest still names it
+	s2 := &Attestations{Now: func() time.Time { return now.Add(time.Hour) }}
+	s2.Observed("coder", a, 1)
+	if s2.Alias("coder") != "" {
+		t.Fatal("Alias must answer nothing past exp")
+	}
+	if s2.NewestAlias("coder") != "alice-shop-a1b2" {
+		t.Fatalf("NewestAlias: %q — the sweep's keep outlives the record", s2.NewestAlias("coder"))
+	}
+	if s2.NewestAlias("nobody") != "" {
+		t.Fatal("an unattested agent has an alias")
+	}
+}

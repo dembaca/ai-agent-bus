@@ -8,9 +8,6 @@ before 0.5.0 are described in the git history.
 ### Added
 
 - **The bridge's new agent bots carry the readable name (#413, RT-6.44 step 3, ADR-018, the owner's
-  decision 4).** Deploy the bridge of this release before the login service of this release: a
-  bridge from before refuses every attestation record the new login service writes (its strict
-  decode does not know the `alias` field).
   decision 4).** A bot the bridge makes while the agent's fresh attestation states a readable name
   is `<CB_BRIDGE_MM_BOT_PREFIX><readable name>` — recognisable at a glance in Mattermost — while the
   description's mark and the status's link tag stay keyed to the NATS name. **New bots only:**
@@ -21,9 +18,13 @@ before 0.5.0 are described in the git history.
   reader runs whenever the agent bots are on, and no new bot is made before the agent's record is
   known (the bridge bot posts meanwhile). The sweep takes a readable bot as the hash one (the mark
   names the agent, and only a username of that agent's own forms — the hash name or the alias its
-  record states — counts as the bridge's, a stranger's never), and a reaction of an agent under
+  records state (the newest kept one, expiry aside: the record lives fifteen minutes, the sweep
+  acts after the keep) — counts as the bridge's, a stranger's never), and a reaction of an agent under
   either form is removed after a restart. A re-formed readable name leaves the earlier readable bot
   unswept until the record states its alias again or an admin disables it — the mark's rule.
+  Deploy the bridge of this release before the login service of this release: a bridge
+  from before refuses every attestation record the new login service writes (its strict
+  decode does not know the `alias` field).
 - **The login service issues an agent's readable name (#413, RT-6.37 step 8, RT-6.41 steps 1 and 3, ADR-018,
   the owner's six decisions).** In the old registrar's scheme `<owner>-<project>-<short>`: the project word a
   new hello field (`project`, one lower-case word, dropped when it does not fit, never a refusal), the short

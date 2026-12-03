@@ -1069,8 +1069,9 @@ func TestOwnTakesNoChannelStep(t *testing.T) {
 // fakeAliases is the Aliases seam of the tests (#413): a map, nil-safe.
 type fakeAliases map[string]string
 
-func (f fakeAliases) Alias(agent string) string { return f[agent] }
-func (f fakeAliases) Known(agent string) bool   { _, ok := f[agent]; return ok }
+func (f fakeAliases) Alias(agent string) string       { return f[agent] }
+func (f fakeAliases) NewestAlias(agent string) string { return f[agent] }
+func (f fakeAliases) Known(agent string) bool         { _, ok := f[agent]; return ok }
 
 // RT-6.44 step 2, #413 (ADR-018, the owner's decision 4): a bot the bridge
 // makes while the agent's record states a readable name carries that name —
@@ -1243,5 +1244,28 @@ func TestBotNameFallsBackWhenTheReadableFormDoesNotFit(t *testing.T) {
 	b.Prefix = "bb-"
 	if got := b.botName("agent-a"); got != "bb-alice-ai-agent-bus-shop-project-q7xk-abcd" {
 		t.Fatalf("botName %q, want the readable form", got)
+	}
+}
+
+// #524's delta read, 3: a foreign account under the readable form does not
+// stop ours — the hash form is tried beside it before the error.
+func TestOursTriesTheHashFormWhenTheReadableOneIsForeign(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	b := newBots(t, f, aliceAgent())
+	if b.Bot(ctx, "agent-a", "home") == nil { // the hash bot, made before any alias
+		t.Fatal("no hash bot")
+	}
+	// the record names a readable form now; a stranger's account holds its username
+	f.addBot("fx", "bb-alice-shop-a1b2", "someone else's bot")
+	b.Aliases = fakeAliases{"agent-a": "alice-shop-a1b2"}
+	a, err := b.ours(ctx, "agent-a")
+	if err != nil || a == nil {
+		t.Fatalf("ours did not find the hash bot past the foreign readable one: %v %v", a, err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.bots[a.ID]["username"] != "bb-agent-a" {
+		t.Fatalf("ours found %v, want the hash bot", f.bots[a.ID]["username"])
 	}
 }

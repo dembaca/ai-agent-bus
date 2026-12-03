@@ -84,6 +84,10 @@ type Presence interface {
 // — the hash-named ones are never renamed (the owner's decision 4).
 type Aliases interface {
 	Alias(agent string) string
+	// NewestAlias is the alias of the agent's newest KEPT record, its expiry
+	// aside (#524's delta read, 1): the sweep's username check alone uses it,
+	// for a quiet agent's fresh record is long gone by the keep.
+	NewestAlias(agent string) string
 	// Known says whether the stored attestations were read and this agent's
 	// record was observed (#413): until both, no new bot is made — the
 	// bridge bot posts, as for an agent without an owner record.
@@ -603,12 +607,14 @@ func (b *Bots) itsUsername(user, name string) bool {
 	if rest == name {
 		return true // the hash form
 	}
-	// the readable form: only the alias THIS agent's record states — the mark
-	// names the agent, the username must belong to it (a bot with another
-	// agent's username and this one's mark is not the bridge's, and an alias
-	// the record no longer states leaves its old bot to an admin, not to us)
+	// the readable form: only an alias of THIS agent's own records — the
+	// mark names the agent, the username must belong to it (a bot with
+	// another agent's username and this one's mark is not the bridge's).
+	// The newest KEPT record's alias counts here (#524's delta read, 1): the
+	// sweep acts after the keep, when the fresh record is long expired, and
+	// the bot it made carries the alias of a record that has been since.
 	if b.Aliases != nil {
-		return b.Aliases.Alias(name) != "" && rest == b.Aliases.Alias(name)
+		return rest == b.Aliases.NewestAlias(name)
 	}
 	return false
 }
@@ -655,6 +661,8 @@ func (b *Bots) ours(ctx context.Context, name string) (*core.Agent, error) {
 	// one (a reaction posted before the record stated a name lives under
 	// it): the readable form first, the hash form beside it, the mark of
 	// the NATS name accepting either.
+	var missed *core.Agent // the readable form's find: a foreign account there,
+	// the hash form is still tried before the error (#524's delta read, 3)
 	for _, user := range b.bothBotNames(name) {
 		found, err := b.Admin.FindAgent(ctx, user)
 		if err != nil {
@@ -670,9 +678,13 @@ func (b *Bots) ours(ctx context.Context, name string) (*core.Agent, error) {
 		case bot == nil:
 			return nil, fmt.Errorf("%s is no active bot", user)
 		case bot.Description != Marker+name:
-			return nil, fmt.Errorf("%s is not the bridge's bot", user)
+			missed = found // another account under this form: the other form decides
+			continue
 		}
 		return found, nil
+	}
+	if missed != nil {
+		return nil, fmt.Errorf("%s is not the bridge's bot", b.botName(name))
 	}
 	return nil, nil
 }
