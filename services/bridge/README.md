@@ -88,23 +88,11 @@ names with their old spellings: [env-names](../../docs/env-names.md#the-bridge-3
 A static nkey user in the tenant account, listed in the server's `auth_users`, with
 exactly the rights of
 [`services/auth/nats-server.example.conf`](../auth/nats-server.example.conf), whose
-comments say what each is for. In short:
-
-- **Reads** only what its own push consumers deliver (`deliver.bridge.>`), the
-  answers in its own inbox (`_INBOX_bridge.>`) and the agents' requests (`req.>`). It
-  never pulls and holds no delete right.
-- **Publishes**, per home of `CB_BRIDGE_HOMES`, people's posts on `bus.hu.<home>.*`,
-  its signal `presence.bridge.<home>.v1` and the goal record `goals.<home>.v1`; a
-  person's direct message to an agent (`bus.hu.dm.*.*`), the replies of the direct
-  message relay (`bus.relay.dm.*.*`), the agents' bot records (`presence.bot.*.v1`)
-  and its answers to requests (`deliver.*.req.*`). Never `bus.ch`, `bus.dm` or
-  `bus.ans`.
-- **Its buckets:** `BUS_BRIDGE`, `BUS_BRIDGE_SEEN` and `BUS_BRIDGE_RECORDS`, made by the
-  operator from the definitions in `internal/store/`.
-- **Its consumers:** a `bridge_<home>` per home on `BUS` and `bridge_presence` on
-  `PRESENCE`, made by the operator; `bridge_accounts`, `bridge_planb`, `bridge_members`,
-  `bridge_attest` and `bridge_crown`, which it makes itself at every start, each create
-  right pinned to that name and filter.
+comments say what each is for. It never pulls and holds no delete right. You make its
+buckets (`BUS_BRIDGE`, `BUS_BRIDGE_SEEN`, `BUS_BRIDGE_RECORDS`, from `internal/store/`)
+and two kinds of consumers, a `bridge_<home>` per home on `BUS` and `bridge_presence` on
+`PRESENCE` ([the operator guide, chapter 6](../../docs/operator-guide.md#6-the-bridge)); the
+others it makes itself at every start.
 
 ## How it starts
 

@@ -78,8 +78,12 @@ public keys and file paths only. A test starts a server from it, so it does not 
 7. **Your own administration user** for the `nats` command line (buckets and
    consumers in chapter 6) is yours to add; the example names none. Make it an nkey
    user in the tenant account and list it in `auth_users` too, or the callout sends it
-   to the login service, which refuses it. Since the handshake is TLS first, the
-   command line needs `--tlsfirst`, your CA and its key:
+   to the login service, which refuses it. **Such a user without a permission block may
+   do anything in the account:** publish as any agent, write any record, delete
+   streams. So add it only for chapter 6's steps (and later ones that make a bucket
+   or a consumer), then take it out of the configuration again and delete its seed;
+   while it exists its seed file is mode 0600 and nobody else's. Since the handshake
+   is TLS first, the command line needs `--tlsfirst`, your CA and its key:
 
    ```bash
    export NATS_URL=tls://nats.example.test:4222
@@ -160,7 +164,7 @@ the names with their old spellings in
 | `CB_AUTH_LISTEN_ADDR` | the health listener, `:8080` by default (`GET /healthz`) |
 | `CB_AUTH_NATS_URL`, `CB_AUTH_JS_URL` | `tls://nats.example.test:4222`, the second defaults to the first |
 | `CB_AUTH_NATS_CA_FILE` | your CA, if the server's certificate needs one |
-| `CB_AUTH_NATS_SEED_FILE`, `CB_AUTH_ISSUER_SEED_FILE`, `CB_AUTH_XKEY_SEED_FILE`, `CB_AUTH_JS_SEED_FILE` | the four seed files of chapter 2 |
+| `CB_AUTH_NATS_SEED_FILE`, `CB_AUTH_ISSUER_SEED_FILE`, `CB_AUTH_XKEY_SEED_FILE`, `CB_AUTH_JS_SEED_FILE` | the four seed files of chapter 2, each mode 0600 (or 0400), owned by the user the service runs as |
 | `CB_AUTH_ACCOUNT` | the tenant account, `BUS` in the example |
 | `CB_AUTH_KEYCLOAK_ISSUER`, `CB_AUTH_KEYCLOAK_JWKS_URL`, `CB_AUTH_KEYCLOAK_CLIENT_ID` | the realm, its keys (`…/protocol/openid-connect/certs`) and the bus's client |
 | `CB_AUTH_APPROVER_GROUP` | the approvers' group |
@@ -188,9 +192,14 @@ setting stops it at the start with a message naming the variable.
    default of `CB_MM_STATS_CHANNEL`).
 2. **System Console:** *Enable Bot Account Creation* and *Enable Personal Access
    Tokens* on.
-3. **The login service's token:** a personal access token of a system admin, as a file
-   for `CB_AUTH_MM_TOKEN_FILE`. Only an admin's token shows how an account logs in,
-   which the login checks.
+3. **The login service's token:** a personal access token of a dedicated system admin
+   account of its own (a regular user, used by nobody interactively, with MFA), as a
+   file for `CB_AUTH_MM_TOKEN_FILE`. Only an admin's token shows how an account logs
+   in, which the login checks.
+
+   Every token file of this chapter (this one, the bridge bot's and the admin
+   account's below) is mode 0600 (or 0400), owned by the user its service runs as:
+   two of them are system admins.
 4. **The bridge's bot:** a bot account, for example `bus-bridge` (every person's
    `CB_MM_BRIDGE_BOT`), with no role beyond `system_user`, `system_post_all` and
    `system_post_all_public`, a member of the team and of every channel the bridge
@@ -202,7 +211,8 @@ setting stops it at the start with a message naming the variable.
    by nobody interactively, with MFA, its personal access token a file for
    `CB_BRIDGE_MM_ADMIN_TOKEN_FILE`, beside it the prefix of the bots it makes,
    `CB_BRIDGE_MM_BOT_PREFIX` (required with it; the development stack uses `agent-`).
-   The bridge's slash commands need it too (chapter 6). With it, every agent posts as a bot of its own
+   The bridge's slash commands need it too (chapter 6). With it, every agent posts as a
+   bot of its own
    instead of the bridge's bot, and people's posts in a home that checks the account
    binding can be bound. What it may do and why:
    [the deployment view, the bridge's admin account](arc42/07-deployment-view.md#software-to-infrastructure-mapping)
@@ -283,8 +293,13 @@ directory, not from Mattermost
 ([the channel directory (RT-6.39)](arc42/06-runtime-view.md#639-the-channel-directory-membership-and-anchors),
 [maintaining it (RT-6.40)](arc42/06-runtime-view.md#640-maintaining-the-channel-directory-and-the-import-from-mattermost)).
 Its command line is the login service's own binary, `authd dir`; it logs in with
-Keycloak's device flow on every run, as a member of the directory administrators'
-group. Point it at the admin listener with `CB_AUTHD_DIR_API`
+Keycloak's device flow on every run, as the person who runs it. Who may run what:
+the administration commands (channels, `owner`, `public`, `planb`, the import, the
+claims, the account index and the stats import) need the directory administrators'
+group (`CB_AUTH_DIRECTORY_ADMIN_GROUP`); `members add` and `members rm` need the
+channel's owner, and only the owner, who needs no group. Do not put owners into the
+administrators' group to let them keep members. Point it at the admin listener with
+`CB_AUTHD_DIR_API`
 (`--api`), the realm with `CB_AUTH_KEYCLOAK_ISSUER`, the bus's client with
 `CB_AUTH_KEYCLOAK_CLIENT_ID`, and an extra CA with `CB_AUTHD_DIR_CA_FILE`
 ([every command](../services/auth/README.md#the-directory-from-the-command-line-authd-dir)).
@@ -354,7 +369,8 @@ and `CB_CONSOLE_METRICS_LISTEN_ADDR`, `CB_CONSOLE_METRICS_NKEY_SEED_FILE`,
    public <channel> on|off`; the import makes an open Mattermost channel public).
    Before the import membership came from Mattermost; after it, only the channel's
    owner adds members, by their Keycloak id (`sub`, the user's *ID* in Keycloak's
-   admin console, or `authd dir account show <name>` once they have logged in). Where
+   admin console; an administrator also finds it with `authd dir account show <name>`
+   once they have logged in). Where
    `authd dir show <channel>` names no owner (the import sets one only when the
    channel's creator is still a member with an OpenID login), a directory
    administrator sets one first:
