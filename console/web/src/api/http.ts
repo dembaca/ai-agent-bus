@@ -111,6 +111,15 @@ export class SignedOutError extends Error {
   }
 }
 
+// A page the browser restores from its back/forward cache (the person came
+// back from Keycloak with "Back") is a page shown anew: it may go to the login
+// once more, else it would wait for a redirect that left with the old showing.
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("pageshow", (event: PageTransitionEvent) => {
+    if (event.persisted && signedOut === "redirecting") setSignedOut("in")
+  })
+}
+
 /** Go to the server's `/login`, at most once per page load. */
 export function startLogin(): void {
   if (signedOut === "redirecting" || typeof window === "undefined") return
@@ -192,8 +201,12 @@ export function httpApi(base: string): ConsoleApi {
     watchFleet(onEvent: (event: FleetEvent) => void,
                onState?: (state: ConnState) => void): () => void {
       let opened = false
+      // After a 401 no request leaves (#526): no stream is opened, and an open
+      // one closes, so the browser does not reconnect it either.
+      if (signedOut !== "in") return () => {}
       // Same-origin: EventSource carries the session cookie by default.
       const source = new EventSource(`${strip}/v1/fleet`)
+      const unwatch = watchSignedOut(() => { if (signedOut !== "in") source.close() })
       source.onopen = () => { opened = true; onState?.("live") }
       source.onerror = () => {
         // CLOSED without a session or a server: error; in between, the
@@ -209,7 +222,7 @@ export function httpApi(base: string): ConsoleApi {
           onEvent(JSON.parse(ev.data) as FleetEvent)
         } catch { /* one unreadable line does not end the stream */ }
       }
-      return () => source.close()
+      return () => { unwatch(); source.close() }
     },
     async asks(): Promise<Ask[]> {
       const rows = await json<WireAsk[]>(strip, "/v1/asks")

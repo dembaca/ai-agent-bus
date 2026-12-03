@@ -8,6 +8,18 @@ let assign: ReturnType<typeof vi.fn>
 let fetches: string[]
 let visibility: "visible" | "hidden"
 let listeners: Map<string, Set<() => void>>
+let pageshow: Set<(event: { persisted: boolean }) => void>
+let streams: FakeSource[]
+
+class FakeSource {
+  static CLOSED = 2
+  readyState = 0
+  onopen: (() => void) | null = null
+  onerror: (() => void) | null = null
+  onmessage: ((ev: { data: string }) => void) | null = null
+  constructor(readonly url: string) { streams.push(this) }
+  close(): void { this.readyState = FakeSource.CLOSED }
+}
 
 async function fresh(): Promise<Http> {
   vi.resetModules()  // a new page load: the module's flag starts over
@@ -24,7 +36,15 @@ beforeEach(() => {
   fetches = []
   visibility = "visible"
   listeners = new Map()
-  vi.stubGlobal("window", { location: { assign } })
+  pageshow = new Set()
+  streams = []
+  vi.stubGlobal("window", {
+    location: { assign },
+    addEventListener: (type: string, fn: (event: { persisted: boolean }) => void) => {
+      if (type === "pageshow") pageshow.add(fn)
+    },
+  })
+  vi.stubGlobal("EventSource", FakeSource)
   vi.stubGlobal("document", {
     get visibilityState() { return visibility },
     addEventListener: (type: string, fn: () => void) => {
@@ -90,5 +110,31 @@ describe("a 401 (RT-6.43 step 1, #526)", () => {
     expect(assign).toHaveBeenCalledTimes(1)
     show()
     expect(assign).toHaveBeenCalledTimes(1)
+  })
+
+  it("closes the fleet stream at a sign-out and opens none after it", async () => {
+    const http = await fresh()
+    const api = http.httpApi("")
+    const stop = api.watchFleet(() => {})
+    expect(streams.map((x) => x.url)).toEqual(["/v1/fleet"])
+    await expect(api.asks()).rejects.toBeInstanceOf(http.SignedOutError)
+    expect(streams[0].readyState).toBe(FakeSource.CLOSED)
+    api.watchFleet(() => {})  // the App reopening it: nothing leaves
+    expect(streams).toHaveLength(1)
+    stop()
+  })
+
+  it("a page restored from the back/forward cache may go to the login once more", async () => {
+    const http = await fresh()
+    const api = http.httpApi("")
+    await expect(api.asks()).rejects.toBeInstanceOf(http.SignedOutError)
+    expect(assign).toHaveBeenCalledTimes(1)
+    for (const fn of pageshow) fn({ persisted: false })  // a plain load: nothing changes
+    expect(http.signedOutState()).toBe("redirecting")
+    for (const fn of pageshow) fn({ persisted: true })   // "Back" from Keycloak
+    expect(http.signedOutState()).toBe("in")
+    await expect(api.asks()).rejects.toBeInstanceOf(http.SignedOutError)
+    expect(assign).toHaveBeenCalledTimes(2)
+    expect(fetches).toEqual(["/v1/asks", "/v1/asks"])
   })
 })

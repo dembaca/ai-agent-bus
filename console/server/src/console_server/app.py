@@ -30,7 +30,7 @@ from collections import deque
 import httpx
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
 from . import auth, build, config, fleet, httpd, notices, stats_view, telemetry
@@ -120,7 +120,7 @@ class Console:
         self.sessions = auth.Sessions()
         self.keyring = auth.Keyring()
         self.endpoints: auth.Endpoints | None = None
-        self._pending: dict[str, tuple[str, float, str]] = {}  # state→(verifier, until, flow)
+        self._pending: dict[str, _Login] = {}  # state → its login (#526)
         self._state_rate: deque[float] = deque()  # when states were made
         self._confirm_rate: dict[str, deque[float]] = {}  # session → its "Seen" times (RT-6.34)
         self._http: httpd.Httpd | None = None
@@ -599,12 +599,15 @@ class Console:
                      headers: dict[str, str]) -> httpd.Response:
         assert self.endpoints is not None
         if path == "/login":
-            return self._start_login(headers)
+            return self._start_login(query, headers)
         return await self._callback(query, headers)
 
-    def _start_login(self, headers: dict[str, str]) -> httpd.Response:
+    def _start_login(self, query: dict[str, str],
+                     headers: dict[str, str]) -> httpd.Response:
         """A fresh state and PKCE verifier, kept here (the verifier never
-        leaves the server), and the browser's cookie for this login alone."""
+        leaves the server), and the browser's cookie for this login alone.
+        ``restarted=1`` (a callback's restart) only makes the login stricter:
+        its failed callback shows the page, never a second restart."""
         assert self.endpoints is not None
         now = time.time()
         while self._state_rate and now - self._state_rate[0] > STATE_RATE_SEC:
@@ -616,36 +619,47 @@ class Console:
         self._state_rate.append(now)
         url, state, verifier = auth.login_url(self.endpoints, self.settings.client_id,
                                               f"{self.base()}/callback")
-        flow = _b64u_cookie()
-        self._pending = {k: row for k, row in self._pending.items() if row[1] > now}
-        held = [x for x in self._flow_labels(headers) if x != state[:8]] + [state[:8]]
+        browser, labels = self._flow_list(headers)
+        browser = browser or secrets.token_urlsafe(16)
+        held = [x for x in labels if x != state[:8]] + [state[:8]]
         dropped, held = held[:-FLOWS_PER_BROWSER], held[-FLOWS_PER_BROWSER:]
-        for label in dropped:
-            # the browser's oldest login past its cap: gone here too
-            for key in [k for k in self._pending if k.startswith(label)]:
-                del self._pending[key]
-        while len(self._pending) >= STATE_MAX:
-            oldest = min(self._pending, key=lambda k: self._pending[k][1])
-            del self._pending[oldest]
-        self._pending[state] = (verifier, now + STATE_TTL, flow)
+        self._make_room(now, browser)
+        login = _Login(verifier, now + STATE_TTL, _b64u_cookie(), browser,
+                       query.get("restarted") == "1")
+        self._pending[state] = login
         response = httpd.Response.see(url)
         response.headers = response.headers + (
-            ("Set-Cookie", self._cookie(FLOW_PREFIX + state[:8], flow, int(STATE_TTL),
-                                        "/callback")),
+            ("Set-Cookie", self._cookie(FLOW_PREFIX + state[:8], login.flow,
+                                        int(STATE_TTL), "/callback")),
             *(("Set-Cookie", self._cookie(FLOW_PREFIX + label, "", 0, "/callback"))
               for label in dropped),
-            ("Set-Cookie", self._cookie(FLOW_LIST, ".".join(held), int(STATE_TTL))),)
+            ("Set-Cookie", self._cookie(FLOW_LIST, ".".join([browser, *held]),
+                                        int(STATE_TTL))),)
         return response
 
-    def _flow_labels(self, headers: dict[str, str]) -> list[str]:
-        """The labels of the browser's open logins, oldest first; anything
-        else in the list is dropped."""
-        raw = self._cookie_value(headers, FLOW_LIST) or ""
+    def _make_room(self, now: float, browser: str) -> None:
+        """Expired states go; this browser keeps at most FLOWS_PER_BROWSER - 1
+        beside the new one, found by its own random id in the server's rows
+        (never by a label the client names); the whole table at most
+        STATE_MAX - 1, the oldest first."""
+        self._pending = {k: row for k, row in self._pending.items() if row.until > now}
+        mine = sorted((k for k, row in self._pending.items() if row.browser == browser),
+                      key=lambda k: self._pending[k].until)
+        for key in mine[:max(0, len(mine) + 1 - FLOWS_PER_BROWSER)]:
+            del self._pending[key]
+        while len(self._pending) >= STATE_MAX:
+            oldest = min(self._pending, key=lambda k: self._pending[k].until)
+            del self._pending[oldest]
+
+    def _flow_list(self, headers: dict[str, str]) -> tuple[str | None, list[str]]:
+        """FLOW_LIST: the browser's random id, then the labels of its open
+        logins, oldest first; anything else in it is dropped."""
+        browser, *rest = (self._cookie_value(headers, FLOW_LIST) or "").split(".")
         labels: list[str] = []
-        for label in raw.split(".")[-2 * FLOWS_PER_BROWSER:]:
+        for label in rest[-2 * FLOWS_PER_BROWSER:]:
             if _LABEL.fullmatch(label) and label not in labels:
                 labels.append(label)
-        return labels
+        return (browser if _BROWSER.fullmatch(browser) else None), labels
 
     def _flow_done(self, headers: dict[str, str], label: str | None
                    ) -> tuple[tuple[str, str], ...]:
@@ -653,10 +667,12 @@ class Console:
         failure alike: its cookie expires and its label leaves the list."""
         if label is None:
             return ()
-        held = [x for x in self._flow_labels(headers) if x != label]
+        browser, labels = self._flow_list(headers)
+        held = [x for x in labels if x != label]
+        listed = (self._cookie(FLOW_LIST, ".".join([browser, *held]), int(STATE_TTL))
+                  if browser and held else self._cookie(FLOW_LIST, "", 0))
         return (("Set-Cookie", self._cookie(FLOW_PREFIX + label, "", 0, "/callback")),
-                ("Set-Cookie", self._cookie(FLOW_LIST, ".".join(held),
-                                            int(STATE_TTL) if held else 0)))
+                ("Set-Cookie", listed))
 
     def _guard(self, on: bool) -> tuple[str, str]:
         return ("Set-Cookie", self._cookie(GUARD_COOKIE, "1" if on else "",
@@ -678,25 +694,30 @@ class Console:
             log.warning("console login: Keycloak answered %s", word)
             return self._error_page(400, f"Keycloak did not complete the login ({word}).", done)
         got = self._cookie_value(headers, FLOW_PREFIX + label) if label else None
-        if row is None or row[1] < time.time():
-            return self._restart("an unknown or expired login state", headers, done)
-        if not query.get("code"):
-            return self._restart("a callback without a code", headers, done)
-        if not got or not hmac.compare_digest(got.encode(), row[2].encode()):
+        if row is None or row.until < time.time():
+            reason = "an unknown or expired login state"
+        elif not query.get("code"):
+            reason = "a callback without a code"
+        elif not got or not hmac.compare_digest(got.encode(), row.flow.encode()):
             # a login of ours has its flow cookie; without it, it is not this
             # browser's: a fresh login of its own person, never this code
-            return self._restart("no matching flow cookie", headers, done)
-        return await self._finish(query["code"], row[0], headers, done)
+            reason = "no matching flow cookie"
+        else:
+            return await self._finish(query["code"], row.verifier, headers, done)
+        return self._restart(reason, row, headers, done)
 
-    def _restart(self, reason: str, headers: dict[str, str],
+    def _restart(self, reason: str, row: _Login | None, headers: dict[str, str],
                  done: tuple[tuple[str, str], ...]) -> httpd.Response:
-        """Once: a fresh /login (new state, new verifier), never the old
-        code; the guard cookie makes a second failure the error page."""
-        if self._cookie_value(headers, GUARD_COOKIE):
+        """Once per login started: a fresh /login (new state, new verifier),
+        never the old code. The control is the server's own mark: the restart
+        starts a login marked restarted, whose failed callback shows the page,
+        so even a browser without cookies restarts once. The guard cookie
+        covers what the server cannot see, a state it no longer holds."""
+        if (row is not None and row.restarted) or self._cookie_value(headers, GUARD_COOKIE):
             log.warning("console login: %s, again after a restart: the error page", reason)
             return self._error_page(400, "The login could not be completed.", done)
         log.warning("console login: %s: starting the login once more", reason)
-        response = httpd.Response.see("/login")
+        response = httpd.Response.see("/login?restarted=1")
         response.headers = response.headers + (*done, self._guard(True))
         return response
 
@@ -753,8 +774,8 @@ class Console:
                ) -> httpd.Response:
         # discovery, token endpoint, jwks, transport: the server's fault,
         # not the person's
-        log.warning("console login failed: %s", exc)
-        return self._error_page(502, f"The console could not reach the login: {exc}."
+        log.warning("console login failed: %s: %s", type(exc).__name__, exc)
+        return self._error_page(502, "The console could not reach the login server."
                                 " Try again in a moment.", done)
 
 
@@ -803,6 +824,16 @@ class Console:
 
 
 _LABEL = re.compile(r"[A-Za-z0-9_-]{8}")      # a state's first 8 characters
+_BROWSER = re.compile(r"[A-Za-z0-9_-]{22}")   # FLOW_LIST's random browser id
+
+
+class _Login(NamedTuple):
+    """A login started at /login and not yet called back (#526)."""
+    verifier: str      # PKCE: never leaves the server
+    until: float
+    flow: str          # the flow cookie's value, compared whole
+    browser: str       # FLOW_LIST's random id: the browser's own logins
+    restarted: bool    # started by a restart: its failure shows the page
 _ERROR_WORD = re.compile(r"[a-z_]{1,40}")     # Keycloak's error=, else not logged
 
 
