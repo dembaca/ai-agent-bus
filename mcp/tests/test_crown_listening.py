@@ -359,6 +359,42 @@ async def test_a_half_open_connection_believes_at_most_one_lease_after_its_own_l
     assert not lease.crown_held(BOT)
 
 
+async def test_the_mirror_kept_through_an_unknown_view_never_runs_past_the_bound(
+        clock: list[float], monkeypatch: pytest.MonkeyPatch) -> None:
+    """The crown's read of d7343f03: while an unknown view keeps the crown, the beat's renewal is
+    capped at the bound, so the status and the hooks' coordinator flag (crown_until) end with it."""
+    w = await _holder(monkeypatch)
+    w.fake.echo_age = 70.0  # half-open: the view still known and mine, the echo 70 s old
+    assert lease.crown_held(BOT)
+    bound = clock[0] - 70 + LEASE
+    w.fake.echo_age = natsbus.OWN_ECHO_SEC + 5  # unknown from here
+    for _ in range(4):
+        clock[0] += 20
+        await lease.set_status(w.port, "renew")  # type: ignore[arg-type]
+        assert lease.crown_until(BOT) <= bound + 1
+    clock[0] = bound + 2
+    await lease.set_status(w.port, "renew")  # type: ignore[arg-type]
+    assert not lease.crown_held(BOT) and lease.crown_until(BOT) <= bound + 1
+
+
+async def test_a_wall_clock_set_back_less_than_the_age_does_not_stretch_the_bound(
+        clock: list[float], monkeypatch: pytest.MonkeyPatch) -> None:
+    """The crown's low note on d7343f03: the bound's age is the larger of the wall and the monotonic
+    age, so a wall clock set back by less than the current age does not lengthen the keep."""
+    mono = [1000.0]
+    monkeypatch.setattr(time, "monotonic", lambda: mono[0])
+    w = await _holder(monkeypatch)
+    assert lease.crown_held(BOT)  # stamped now (echo age 0)
+    _unknown(w, monkeypatch, "unsynced")(True)
+    clock[0] += 140
+    mono[0] += 140
+    clock[0] -= 60  # set back 60 s: the wall age reads 80, the monotonic one 140
+    assert lease.crown_held(BOT)
+    clock[0] += 20
+    mono[0] += 20  # monotonic 160 s: past the lease, whatever the wall clock says
+    assert not lease.crown_held(BOT)
+
+
 async def test_an_echo_age_that_cannot_be_read_keeps_nothing(
         clock: list[float], monkeypatch: pytest.MonkeyPatch) -> None:
     """fcae45's read of d7343f03: the control fails closed; an error reading the own echo's age

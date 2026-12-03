@@ -559,10 +559,12 @@ def _note_view(state: NatsState) -> bool:
     presence's last echo, the last proof the connection carried, not this read's, so a half-open
     connection's believing (up to OWN_ECHO_SEC before the view turns unknown) counts against the
     lease (the crown's read of 6bf1cb90)."""
-    global _nats_mine_at, _nats_other_seen
+    global _nats_mine_at, _nats_mine_mono, _nats_other_seen
     view = state.view
     mine = bool(view is not None and view.mine)
-    _nats_mine_at = time.time() - _echo_age() if mine else 0.0
+    age = _echo_age() if mine else 0.0
+    _nats_mine_at = time.time() - age if mine else 0.0
+    _nats_mine_mono = time.monotonic() - age if mine else 0.0
     if view is not None and not mine and view.holder:
         _nats_other_seen = True
     return mine
@@ -588,9 +590,16 @@ def _unknown_kept(user_id: str) -> bool:
     Past that the mirror lapses as before: a server cut off from NATS never keeps a crown the
     claims may have given to another agent meanwhile. A yield, a release or a step aside ends it
     at once (_claim_again)."""
-    age = time.time() - _nats_mine_at  # wall time, which runs on through a sleep; a clock set
-    return (bool(_nats_mine_at) and 0.0 <= age <= crown_lease_sec()  # back counts as expired
+    return (bool(_nats_mine_at) and 0.0 <= _kept_age() <= crown_lease_sec()
             and _judged(user_id)[1] and not _silent(user_id))
+
+
+def _kept_age() -> float:
+    """The age of the last proof (#539): the larger of its wall-clock age, which runs on through a
+    sleep, and its monotonic age, which a wall clock set back does not shorten; negative (the
+    wall clock set back past the proof) when the wall clock went back further."""
+    wall = time.time() - _nats_mine_at
+    return wall if wall < 0 else max(wall, time.monotonic() - _nats_mine_mono)
 
 
 async def _claim_again(source: NatsSource, name: str, *, to: str = "") -> None:
@@ -940,6 +949,10 @@ async def _set_status(client: ChatPort, state: str, label: str = "") -> None:
         # says this agent holds the crown; unknown or down, it runs out on its own.
         if reachable and (nats is None or _nats_mine(uid, nats)):
             crown = now + crown_lease_sec()  # ADR-007 step 1: the beat renews it
+            if nats is not None and not _view_known(nats):
+                # kept through an unknown view (#539): the mirror, and with it the status and the
+                # hooks' coordinator flag, ends with the bound, not a lease after it
+                crown = min(crown, int(_nats_mine_at + crown_lease_sec()))
         # The marker (ADR-007 amendment, decided 2026-11-12): this holder's server sets
         # the receipts, so the others may claim over a post without one (receipt.py). The
         # mirror of a crown over NATS has none: nobody claims over a missing receipt there.
@@ -1631,6 +1644,7 @@ _nats_hold = False
 # said this agent holds the crown; 0 when the last known view said another or nobody. Bounds how
 # long an unknown view keeps a holder's crown (#539).
 _nats_mine_at = 0.0
+_nats_mine_mono = 0.0  # the same moment by the monotonic clock: a wall clock set back does not stretch it
 # A known view named another holder since this agent's mirror was armed: a late re-arm then logs
 # the loss and the gain (#539, the crown's read of 6bf1cb90).
 _nats_other_seen = False
