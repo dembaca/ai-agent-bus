@@ -14,12 +14,14 @@ file's content, a header or a value from outside; no f-string over a variable, n
 no `__str__`), is never imported under another name, assigned or passed on, and is only raised,
 derived from or checked (`isinstance`, `except`). `server._cause_text` shows the `args` as given at
 the raise, so nothing assigns `.args` afterwards. A constant counts only when its module binds
-it once and nothing rebinds it (`global`, a local of the same name). `tests/test_bus_error.py`
+it exactly once in all of it, by a top-level assignment of a literal, no attribute store names it,
+and the function around the raise does not bind the name; an imported constant or a module alias
+counts only when the import is its one binding in the importing module. `tests/test_bus_error.py`
 walks every module of the package and fails on anything else. `raise BusError(...) from exc`
 shows the template only.
 
 A review rule the walk cannot check: no reflection on these classes or their instances
-(`e.__class__(…)`, `setattr(e, "args", …)`, `getattr(module, "BusError")`); a reviewer refuses it.
+(`e.__class__(…)`, `e.__init__(text)`, `setattr(e, "args", …)`, `getattr(module, "BusError")`); a reviewer refuses it.
 """
 
 from __future__ import annotations

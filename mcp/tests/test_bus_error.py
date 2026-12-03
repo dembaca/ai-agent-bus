@@ -28,7 +28,8 @@ class _Package:
     def __init__(self) -> None:
         self.trees = {p: ast.parse(p.read_text(), str(p)) for p in sorted(PACKAGE.rglob("*.py"))}
         self.classes = _bus_error_classes(self.trees)
-        self.constants = {p.stem: _module_constants(tree) for p, tree in self.trees.items()}
+        self.attr_stores = {n for tree in self.trees.values() for n in _attr_stores(tree)}
+        self.constants = {p.stem: _module_constants(tree, self.attr_stores) for p, tree in self.trees.items()}
 
     def module(self, path: Path) -> _Module:
         return _Module(self, self.trees[path])
@@ -38,7 +39,9 @@ class _Module:
     """One file's view: its own constants and what it imports from the package."""
 
     def __init__(self, package: _Package, tree: ast.Module) -> None:
-        self.constants = _module_constants(tree)
+        self.attr_stores = package.attr_stores | _attr_stores(tree)
+        self.bindings = _bindings(tree)
+        self.constants = _module_constants(tree, self.attr_stores)
         self.modules: dict[str, str] = {}             # alias -> module (`bridge_requests` -> requests)
         self.names: dict[str, tuple[str, str]] = {}   # imported name -> (module, name)
         for node in tree.body:
@@ -51,36 +54,59 @@ class _Module:
         self.package = package
 
     def constant(self, node: ast.expr, local: frozenset[str] = frozenset()) -> bool:
-        """A name bound once at a package module's top level to a string or number literal, and
-        not bound again in the function around the call (`local`)."""
+        """A name its module binds exactly once, at its top level, to a string or number literal,
+        that no attribute store anywhere names, and that the function around the call does not
+        bind (`local`); an imported name or a module alias counts only when the import is its
+        one binding in this module (fcae45's read of f8106e73)."""
         if isinstance(node, ast.Name):
             if node.id in local:
                 return False
             if node.id in self.constants:
                 return True
             module, name = self.names.get(node.id, ("", ""))
-            return name in self.package.constants.get(module, set())
+            return (self.bindings.get(node.id) == 1 and name not in self.attr_stores
+                    and name in self.package.constants.get(module, set()))
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-            if node.value.id in local:
+            if node.value.id in local or self.bindings.get(node.value.id) != 1:
                 return False
             module = self.modules.get(node.value.id, "")
-            return node.attr in self.package.constants.get(module, set())
+            return node.attr not in self.attr_stores and node.attr in self.package.constants.get(module, set())
         return False
 
 
-def _module_constants(tree: ast.Module) -> set[str]:
-    """Upper-case names a module binds once, at its top level, to a string or number literal, and
-    nowhere through `global` (the crown's read of dc602158)."""
-    out: set[str] = set()
-    bound: dict[str, int] = {}
-    for node in tree.body:
-        targets = (node.targets if isinstance(node, ast.Assign) else [node.target]
-                   if isinstance(node, (ast.AnnAssign, ast.AugAssign)) else [])
-        for target in targets:
-            for name in ast.walk(target):
-                if isinstance(name, ast.Name):
-                    bound[name.id] = bound.get(name.id, 0) + 1
-    globals_ = {n for node in ast.walk(tree) if isinstance(node, ast.Global) for n in node.names}
+def _bindings(tree: ast.Module) -> dict[str, int]:
+    """How often each name is bound anywhere in a module, of any kind: a store (also nested at
+    module level, a `for` or comprehension target, `:=`), a deletion, an import's name, a `def`
+    or `class`, `except … as`, a parameter, `global`/`nonlocal`."""
+    count: dict[str, int] = {}
+    for node in ast.walk(tree):
+        names: list[str] = []
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            names = [node.id]
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names = [node.name]
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            names = [node.name]
+        elif isinstance(node, ast.alias):
+            names = [(node.asname or node.name).split(".")[0]]
+        elif isinstance(node, ast.arg):
+            names = [node.arg]
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            names = list(node.names)
+        for name in names:
+            count[name] = count.get(name, 0) + 1
+    return count
+
+
+def _attr_stores(tree: ast.Module) -> set[str]:
+    """The attribute names a module assigns or deletes (`br.HISTORY_SEC = x`)."""
+    return {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute) and isinstance(n.ctx, (ast.Store, ast.Del))}
+
+
+def _module_constants(tree: ast.Module, attr_stores: set[str] | frozenset[str] = frozenset()) -> set[str]:
+    """Upper-case names a module binds exactly once in all of it (`_bindings`), that binding a
+    top-level assignment of a string or number literal, and no attribute store names."""
+    bindings, out = _bindings(tree), set()
     for node in tree.body:
         target, value = None, None
         if isinstance(node, ast.Assign) and len(node.targets) == 1:
@@ -90,7 +116,7 @@ def _module_constants(tree: ast.Module) -> set[str]:
         if (isinstance(target, ast.Name) and target.id.isupper() and isinstance(value, ast.Constant)
                 and isinstance(value.value, _LITERAL) and not isinstance(value.value, bool)):
             out.add(target.id)
-    return {n for n in out if bound.get(n) == 1 and n not in globals_}
+    return {n for n in out if bindings.get(n) == 1 and n not in attr_stores}
 
 
 def _local_names(call: ast.Call, parents: dict[ast.AST, ast.AST]) -> frozenset[str]:
@@ -245,6 +271,17 @@ def test_the_walk_takes_a_literal_or_a_constant_template(source: str) -> None:
     "HISTORY_SEC = 35.0\ndef f(HISTORY_SEC):\n    raise BusError(f'{HISTORY_SEC}')",
     "HISTORY_SEC = 35.0\nHISTORY_SEC = 36.0\ndef f():\n    raise BusError(f'{HISTORY_SEC}')",
     "HISTORY_SEC = 35.0\ndef g(x):\n    global HISTORY_SEC\n    HISTORY_SEC = x\ndef f():\n    raise BusError(f'{HISTORY_SEC}')",
+    # fcae45's read of f8106e73: every other way a module binds the name again
+    "LIMIT = 5\ntry:\n    LIMIT = x\nexcept E:\n    pass\ndef f():\n    raise BusError(f'{LIMIT}')",
+    "LIMIT = 5\nif c:\n    LIMIT = x\ndef f():\n    raise BusError(f'{LIMIT}')",
+    "LIMIT = 5\nfor LIMIT in xs:\n    pass\ndef f():\n    raise BusError(f'{LIMIT}')",
+    "LIMIT = 5\n(LIMIT := x)\ndef f():\n    raise BusError(f'{LIMIT}')",
+    "LIMIT = 5\ntry:\n    pass\nexcept E as LIMIT:\n    pass\ndef f():\n    raise BusError(f'{LIMIT}')",
+    "LIMIT = 5\nmsgs = [BusError(f'{LIMIT}') for LIMIT in xs]",
+    "from .requests import HISTORY_SEC\nHISTORY_SEC = x\ndef f():\n    raise BusError(f'{HISTORY_SEC}')",
+    "from .requests import HISTORY_SEC\nfrom os import environ as HISTORY_SEC\ndef f():\n    raise BusError(f'{HISTORY_SEC}')",
+    "from . import requests as br\nbr = other\ndef f():\n    raise BusError(f'{br.HISTORY_SEC}')",
+    "from . import requests as br\nbr.HISTORY_SEC = x\ndef f():\n    raise BusError(f'{br.HISTORY_SEC}')",
 ])
 def test_a_constant_shadowed_or_bound_again_is_none(source: str) -> None:
     """The crown's read of dc602158: a local of the same name, a second binding, a `global`."""
@@ -255,8 +292,13 @@ def test_a_constant_shadowed_or_bound_again_is_none(source: str) -> None:
     assert not _allowed(call, module, _local_names(call, parents))
 
 
-def test_a_constant_bound_once_counts() -> None:
-    tree = ast.parse("HISTORY_SEC = 35.0\ndef f(exc):\n    raise BusError(f'{HISTORY_SEC:.0f} s')")
+@pytest.mark.parametrize("source", [
+    "HISTORY_SEC = 35.0\ndef f(exc):\n    raise BusError(f'{HISTORY_SEC:.0f} s')",
+    "from .requests import HISTORY_SEC\ndef f():\n    raise BusError(f'{HISTORY_SEC:.0f} s')",
+    "from . import requests as br\ndef f():\n    raise BusError(f'{br.HISTORY_SEC:.0f} s')",
+])
+def test_a_constant_bound_once_counts(source: str) -> None:
+    tree = ast.parse(source)
     parents = _parents(tree)
     (call,) = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and _name(n.func) == "BusError"]
     assert _allowed(call, _Module(_package(), tree), _local_names(call, parents))
