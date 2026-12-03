@@ -64,6 +64,17 @@ before 0.5.0 are described in the git history.
   stays at WCAG AA (4.5:1 or more); work blue and done green are a touch darker in light, work
   blue lighter in dark, than the requested values, same hue, for that.
 
+- **An operator guide, from nothing to a bus a person can join (#527, #544).**
+  `docs/operator-guide.md` walks through NATS (TLS first, JetStream, the auth callout, the
+  static keys and the operator's own user), Keycloak, the login service, Mattermost, the bridge
+  (its buckets, consumers, signing key, records address and slash commands), the channel
+  directory, the console, adding a person, what to hand a person, checking it works and
+  updating; it links the arc42 sections for behaviour. `services/bridge/README.md` is new: what
+  the bridge does, its settings, its NATS user's rights, how it starts. Three chapters stay
+  headings until 0.110.0 builds them (adding a person by username, served settings and the
+  fingerprint hand-out, the version pin), and sizing figures and minimum versions are not
+  written, for want of a source.
+
 ## 0.109.0
 
 Needs: bridge on this release before the login service.
@@ -276,6 +287,9 @@ Needs: bridge on this release before the login service.
   Mattermost team takes 5000 users (it stopped at 50, and a few runs made enough agent bots to fill it:
   the bridge could add none and every history read failed).
   bob's password is generated into the git-ignored `.env` like the others.
+- **`overhead.measure` taken apart, no behaviour change (#487, #513).** Its complexity of 103, the
+  worst in the Python code, is now a loop handing each transcript row to a private `_Scan`, whose
+  methods are the old branches; every call happens in the same order.
 
 ## 0.108.0
 
