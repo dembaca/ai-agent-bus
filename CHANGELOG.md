@@ -80,6 +80,11 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **Console follow-ups to #534 and #526.** Bold's flanking test reads an emoji beside a `**` as
+  one character, so `a**😀**` stays text as in CommonMark; the test that mirrors the server's
+  `_CARD_CONTROL` fails on any class content it does not parse; ADR-015 names that a planted
+  `choirbus_logins` id can cost a browser's pending logins one restart, never a foreign session.
+
 - **The console's login starts over once instead of showing an error page (#526, RT-6.43
   step 1).** An idle tab's poll after a session ended walked to Keycloak, and a person who
   signed in more than ten minutes later met a login state the console no longer held; two tabs
