@@ -7155,8 +7155,12 @@ setup through the console, #192). Decided by the owner on 2026-12-03 (bus ask
 n1:ai-agent-bus-dev:6910, 👍 "take all nine": the nine recommendations of the
 scope note stand as written, with his operator-console vision as the frame).
 **Not built.** It touches hook trust and release and signing, so every part
-takes the full way, the security read included. Seven points are open for the
-owner (below). The base is the amendment proposed for setup through the
+takes the full way, the security read included. Six points are open for the
+owner (below). The two reads of this addition's draft (PR #540) went in on the
+same day: one fingerprint over five values instead of the keys alone, the
+refetch at every start, the release's commit instead of the tag's name, and
+the rule for a pin that cannot be verified. They go beyond the nine answers
+and stand with the owner's go on this addition. The base is the amendment proposed for setup through the
 console (PR #193, of 2026-11-26), cut down to what the nine answers took;
 what it holds beyond that is listed under *Not decided here*.
 
@@ -7175,10 +7179,11 @@ serve and change.
 **Decision.**
 
 1. **The console serves the settings that hold no secret.** One public,
-   read-only endpoint; the MCP server fetches it at its first start, and the
-   console's address is the person's only input. It is one process on every
-   harness, so one implementation, and one grant under corral instead of
-   twelve.
+   read-only endpoint, read by the MCP server. The person gives the console's
+   address and the fingerprint of the trust anchor (point 2), plus the CA file
+   (`CB_NATS_CA_FILE`) where the bus uses a private CA: a file on the host,
+   never served. It is one process on every harness, so one implementation,
+   and two or three grants under corral instead of twelve.
    - **What is served, by name.** It is the console's first endpoint without a
      login, so "holds no secret" is stated per value, for the security read to
      check:
@@ -7189,80 +7194,149 @@ serve and change.
      | `CB_LOGIN_CLIENT_ID` | the bus's client in that realm | a public client without a secret; the device login shows it anyway |
      | `CB_NATS_URL` | the NATS server's address | connecting needs a credential the login service issues after the approval, bound to the host's key |
      | `CB_RECORDS_URL` | the bridge's address for its signed records | the records are public and count only when a confirmed key verifies them |
+     | `MM_REGISTRAR_KEYS` | the bridge's public keys, which sign its records | public keys; they count only when the fingerprint of point 2 matches |
      | `CB_MM_CHAT_URL` | the Mattermost server's address | the address every member opens in a browser |
      | `CB_MM_TEAM`, `CB_MM_CHANNEL` | the names of the team and the lobby | names, no right: membership is the channel directory's |
      | `CB_MM_PROJECT_CHANNEL`, `CB_NATS_HOMES` | the default home and the channels that run over NATS | names again; served as the installation's default, a project's own value is set by hand |
      | `CB_MM_BRIDGE_BOT` | the bridge bot's username | visible to every member of the chat |
-     | `CB_TRUSTED_HUMANS` | usernames of people who may approve | personal data, and the one value that grants authority instead of informing: see below |
-     | the bridge's public keys and their fingerprint | which keys sign the bridge's records | public keys; they count only after the confirmation of point 2 |
      | the pinned version | the release the administrator wants hosts to run | a public tag and commit |
 
      No token, seed, password, private key or CA key is served, and nothing a
      person or an agent wrote. The names above are internal identifiers, so the
      endpoint is meant for a console reachable inside the organisation; the
      operator may leave any value unserved, and it is then set by hand as today.
-   - **The trusted humans are served only once their confirmation is settled.**
+   - **Not served.** The fingerprint, which must reach the person by another
+     way (point 2); the CA file; and the trusted humans (`CB_TRUSTED_HUMANS`).
      The trust list is set on the host by the agent's owner, never by an
-     administrator (the bus without a chat as its source, ADR-016 point 4). A
-     list fetched from a public endpoint would be set by whoever runs the
-     console. So a served list counts only after the person confirms it on the
-     host, as the keys do; until the owner's answer on how (open point 7) the
-     endpoint serves ten values and `CB_TRUSTED_HUMANS` stays by hand.
-   - **The fetch.** Over `https` only, no redirect to another origin followed,
-     a bounded size, values checked as the same settings are today. The result
-     is cached beside the login, for starts without the console. **A value set
-     by hand wins** over a served one. When the fetch fails and no cache holds,
-     `bus_info` and the login command (point 5) say why in a readable line;
-     the start is never silent about it.
+     administrator (the bus without a chat as its source, ADR-016 point 4); a
+     list from a public endpoint would be set by whoever runs the console.
+     Whether that changes is the owner's answer (the trust list's question,
+     open point 6).
+   - **The fetch, and when it is repeated.** At every start of the MCP server,
+     never during a session. Over `https` only, no redirect to another origin
+     followed, a bounded size, values checked as the same settings are today.
+     The result is cached beside the login and used only when the console does
+     not answer at a start. **A value set by hand wins** over a served one.
+     When the fetch fails and no cache holds, `bus_info` and the login command
+     (point 5) say why in a readable line; the start is never silent about it.
+   - **What a changed value does.** A change in one of the five fingerprinted
+     values stops the start and asks again (point 2). The others are followed
+     at the next start, and `bus_info` names what changed: the chat's address
+     (`CB_MM_CHAT_URL`), the team and channel names (`CB_MM_TEAM`,
+     `CB_MM_CHANNEL`, `CB_MM_PROJECT_CHANNEL`, `CB_NATS_HOMES`), the bridge
+     bot's name (`CB_MM_BRIDGE_BOT`) and the pinned version. They pick where a
+     session posts and listens, not whom it believes: over NATS a person counts
+     by the login service's word and the bridge's signed records, and both are
+     under the fingerprint. The security read of the build checks that claim
+     for a home still on Mattermost, where the chat's address is also where a
+     person's post comes from.
    - **A rate bound of its own.** The endpoint answers from the console's
      configuration, with no call to NATS or Keycloak per request, and has its
      own bound, separate from the login's budget of 16 a minute (RISK-24), so a
      flood on the open endpoint cannot lock operators out of the login.
-   - **Why this is safe for hook trust.** Nothing served is a secret, so
-     reading the endpoint gains nobody a right. What a served value can do is
-     point a host somewhere: the keys, which decide whose signed records the
-     hooks and the MCP server believe, count only after the confirmation by
-     hand; the trust list not at all for now; a value set by hand is never
-     overridden. The other values are as good as the address the person typed
-     and its web certificate, as the twelve values today are as good as the
-     note they came in (RISK-41).
-2. **The bridge's pinned keys are confirmed by hand, once.** They are the anchor
-   every signed record hangs on, so they are never trusted at their first
-   fetch. Served keys count only after the person's confirmation, which is kept
-   beside the login. **A change of the keys asks again and says that the keys
-   changed**; until it is confirmed the old keys stay in use. The confirmation
-   proves something only when it reaches the person by another way than the
-   settings it vouches for: a fingerprint copied from the same console matches
-   whatever that console serves, a wrong address included. So the fingerprint
-   comes from the operator out of band (the operator guide's hand-out, a chat
-   message), never from the console's page, and the first start shows the
-   fingerprint it computed beside the one given. The form of the confirmation
-   is open point 1.
-3. **OpenCode and pi install as packages; the MCP server runs from a release
-   tag.** The OpenCode plugin and the pi extension become packages on npm; the
-   MCP server needs no registry, the package starts it with `uvx` from the
-   release tag, so no harness needs a checkout and the path with the version
-   in it goes away under corral. **Packages are published only by a workflow
-   from a verified, signed tag `v<version>`, with the registry's provenance;
-   agents publish nothing by hand,** as they never sign or push a version tag.
-   Who holds the registry's scope is open point 3.
+   - What these measures leave open is listed once, in the risk of the
+     console's address and the operator's hand-out as a host's anchor
+     (RISK-41).
+2. **One fingerprint over the trust anchor, given out of band, compared by the
+   MCP server.** Nothing served is trusted at its first fetch.
+   - **What it covers.** Five served values: the issuer (`CB_LOGIN_ISSUER`),
+     the client id (`CB_LOGIN_CLIENT_ID`), the NATS address (`CB_NATS_URL`),
+     the records address (`CB_RECORDS_URL`) and the bridge's keys
+     (`MM_REGISTRAR_KEYS`). Not the keys alone: the issuer and the NATS address
+     also pick the login service, and its word decides who is a trusted human
+     over NATS (ADR-016 point 4). A wrong console could otherwise lead a host
+     to a foreign bus whose operator tasks and approves the agent, and a trust
+     list set by hand would not help, since that login service resolves its
+     names.
+   - **How it is computed.** Five lines in the order above, each
+     `<name>=<value>` and one line feed, in UTF-8, the value byte for byte as
+     served; the keys are one value, sorted and joined by commas, so their
+     order does not count. SHA-256 over those bytes, given and shown whole as
+     64 lowercase hex characters: it is pasted, not read aloud, so a shortened
+     form would save nothing.
+   - **Who compares.** The MCP server computes the fingerprint from what it
+     fetched, before a value set by hand replaces a served one, and compares
+     it with the one the person gave. On a mismatch, or with none given, it
+     uses none of the five and the session stays off the bus; `bus_info` and
+     the login command show the computed and the given value and say which of
+     the five differ from the last confirmed set.
+   - **Where it comes from.** The operator computes it with a command from the
+     services' configuration and hands it out by another way than the console
+     (the operator guide's hand-out, a chat message). A fingerprint copied
+     from the console's page would match whatever that console serves, a wrong
+     address included, so the console never serves or shows it. The form in
+     which the person gives it is the owner's answer (open point 1).
+   - **A change, a key rotation included.** A start that finds one of the five
+     changed refuses with that reason until the person gives the new
+     fingerprint; it never goes on with the old set from the cache. A running
+     session keeps its confirmed set, so records signed by a new key do not
+     verify there, which fails closed as an unpinned key does today. Every
+     host therefore needs a new out-of-band value at a rotation: the operator
+     guide has the operator hand it out before the change.
+   - **Where it is kept.** The confirmed set and the cache lie beside the
+     login, under corral in the sandbox's home, which the agent can write. A
+     steered agent can rewrite both and so send the next start of its own and
+     its neighbouring sessions to a foreign bus. That adds nothing to what it
+     can already do by changing the MCP server's code in the same home (the
+     shared plugin tree, RISK-37): the fingerprint guards against a wrong
+     address and a taken-over console, not against an agent inside the
+     sandbox.
+3. **OpenCode and pi install as packages; the MCP server runs from the
+   release's commit.** The OpenCode plugin and the pi extension become
+   packages on npm, so no harness needs a checkout and the path with the
+   version in it goes away under corral.
+   - **By commit, not by tag name.** The MCP server needs no registry: the
+     package starts it with `uvx` from the repository at the release's commit,
+     which the publishing workflow writes into the package. A tag's name can
+     be pointed elsewhere, a commit cannot. To check before the build: that
+     `uvx` from git installs what `uv.lock` pins; if it does not, the
+     dependencies float and the build has to pin them another way.
+   - **Published only by a workflow from a verified, signed tag
+     `v<version>`,** with the registry's provenance; agents publish nothing by
+     hand, as they never sign or push a version tag. The release keys the
+     workflow verifies against come from the repository's settings, never from
+     the tagged tree, which could bring keys of its own. It publishes through
+     npm's trusted publishing (OIDC), so no stored token exists to steal; a
+     token only if the scope cannot use it. Who holds the scope is the owner's
+     answer (open point 3).
 4. **A signature check where the administrator pins the version, none on a
    host.** The pin names tag and commit. The service that holds the pin
    verifies the tag's signature against the release keys, which the operator
-   gives it as configuration, and refuses a pin it cannot verify; where the pin
-   lives in 0.110.0 is open point 2. No host checks a signature: inside a
-   sandbox the agent can write, a host's check proves little, and the host copy
-   that carried it is gone. This replaces the owner's choice of 2026-11-26 in
-   the proposed amendment (the console checks, a host may keep the signed host
-   copy on top) in its second half. `CB_RELEASE_SIGNERS` and `CB_RELEASE_URL`
-   leave the docs and stay only in the lists of refused old names; the
-   decision on updates from a signed release (ADR-011) gets a pointer that it
-   describes what was. This check is the owner's decision 5 for 0.110.0: it
-   leaves the release only by his own word, not as a planning cut, and the
-   docs would then say that the pin is served unchecked.
+   gives it as configuration; where the pin lives in 0.110.0 is the owner's
+   answer (open point 2).
+   - **What the pin does on a host.** It informs, it installs and blocks
+     nothing: the MCP server compares its own version and commit with the pin,
+     and `bus_info` and the login command say when they differ. No host checks
+     a signature: inside a sandbox the agent can write, a host's check proves
+     little, and the host copy that carried it is gone.
+   - **A stated limit.** Claude Code's marketplace follows the repository's
+     default branch unchecked, so a Claude Code host runs what that branch
+     holds, and the pin only shows the difference. The packages for OpenCode
+     and pi carry their commit, so there the package's version settles the
+     MCP server's code.
+   - **A pin that cannot be verified is not served.** When the tag is missing,
+     its signature fails or the release keys are not set, the service serves
+     no version and says "pin not verified" with the reason in its log, its
+     health answer and the served settings. Not the last verified one: that
+     would hide the administrator's failed change and could keep naming a
+     withdrawn release, and a host loses only a comparison. A pair of tag and
+     commit verified once stays verified, since tags are never moved.
+   - **Beside the bridge's signed release record** (the release notice,
+     RT-6.30), not in place of it: the record says which release is out and
+     what it needs, under the bridge's keys; the pin says which release this
+     installation is meant to run, on the console's word. A host shows both.
+   - This replaces the owner's choice of 2026-11-26 in the proposed amendment
+     (the console checks, a host may keep the signed host copy on top) in its
+     second half. `CB_RELEASE_SIGNERS` and `CB_RELEASE_URL` leave the docs and
+     stay only in the lists of refused old names; the decision on updates from
+     a signed release (ADR-011) gets a pointer that it describes what was.
+     This check is the owner's decision 5 for 0.110.0: it leaves the release
+     only by his own word, not as a planning cut, and the docs would then say
+     that the pin is served unchecked.
 5. **The person's host, plus a written guide for the operator.**
    - One operator guide from NATS to the console, text only; no chart and no
-     seeded stack in 0.110.0.
+     seeded stack in 0.110.0. It holds the command for the fingerprint and
+     the order of a key rotation (point 2).
    - The old setup with a registrar bot moves to one legacy page. Claude Code,
      OpenCode and pi are the verified harnesses; Cursor and Codex are marked
      "bot setup only".
@@ -7277,64 +7351,65 @@ serve and change.
      the MCP server knows and opens no new way to a credential.
 
 **Open points,** each closed by the owner's answer alone (they touch login,
-keys, signing or the crown), each with the plan's recommendation:
+keys, signing or trust), each with the plan's recommendation:
 
-1. **How the keys' confirmation is given:** a fingerprint as a second value
-   beside the console's address, or a link at the first start to a
-   confirmation page. Recommended: the fingerprint as a second value, on the
-   condition of point 2 that the operator hands it out by another way than the
-   console. It works alike on every harness and as a grant under corral and
-   passes no model; a page can come with the writing console.
+1. **How the person gives the fingerprint:** as a second value beside the
+   console's address, or through a link at the first start to a confirmation
+   page. Recommended: the second value. It works alike on every harness and
+   as a grant under corral and passes no model; a page can come with the
+   writing console, and would have to show a value the console did not make.
 2. **Where the version is pinned in 0.110.0.** Recommended: in the console's
-   served settings, verified by the console at its start; the console as
-   marketplace later, since it has unchecked points of its own.
-3. **Who publishes the packages.** Recommended: the workflow on the signed tag,
-   under an npm scope the owner creates once with its token; not the owner by
-   hand.
+   served settings, verified by the console at its start and at a change of
+   the pin; the console as marketplace later, since it has unchecked points
+   of its own.
+3. **Who publishes the packages.** Recommended: the workflow on the signed tag
+   through trusted publishing, under an npm scope the owner creates once; not
+   the owner by hand, and no stored token.
 4. **A withdrawn release in the bridge's signed release record** (the host-side
    leftovers, #426 point 5): add the claim, or drop the `Withdrawn:` rule.
-   Recommended: add it together with the signature check of point 4, since
-   both change what is signed and take one security read.
-5. **Whether a listening coordinator keeps the crown while idle** (#539).
-   Recommended: yes, it loses the crown only when its server is gone or stale.
-   This is a question of the crown's lease, not of the console or the install:
-   it may belong to the decision on a dead 👑 found in seconds (ADR-007) and
-   is recorded here only so the release's open points stand in one place.
-6. **The emergency brake keyed by the Keycloak identity instead of the
+   Recommended: add it together with the signature check of the pin (point
+   4), since both change what is signed and take one security read; the same
+   read can weigh moving the pin into that record, under the bridge's keys.
+5. **The emergency brake keyed by the Keycloak identity instead of the
    username** (#336, an open point of ADR-016). Recommended: in 0.111.0, with
    the limit and the rename procedure stated in the operator guide; not later,
    since the install release invites the first installations outside the lab.
-7. **How a served trust list is confirmed** (found while writing this addition,
-   not in the plan). Recommended: the fingerprint of open point 1 covers the
-   keys and the served list together, so one value from the operator confirms
-   both; without the owner's answer the list is not served. A served list is
-   also the same for everyone, so its first entry would become every agent's
-   responsible human unless `CB_RESPONSIBLE_HUMAN` is set by hand.
+6. **Is the trust list served in 0.110.0?** Recommended: no. It stays set by
+   hand on the host, as the decision on the bus without a chat as its source
+   has it (ADR-016 point 4), which this addition does not amend. A served
+   list would be the administrator's and the same for everyone, so its first
+   entry would become every agent's responsible human unless
+   `CB_RESPONSIBLE_HUMAN` is set by hand. A yes is an amendment of that
+   decision with a security read of its own, not a part of this one.
 
 **Consequences.** A new person installs the plugin or the package, gives it
 the console's address and a fingerprint, approves the login in the browser,
 and has one command that says why a session is not on the bus. The console
-turns from a view into a source of settings, and its address into the one
-value a host's trust in the rest starts from. Release 0.110.0 gains a second
-release path beside the signed tag, the npm packages. The operator still
-installs the central services by hand, from one guide. New scenarios and
-their tests come with the build PRs, not with this addition.
+turns from a view into a source of settings; a host's trust in them starts
+from the operator's hand-out, not from the console. A key rotation or a moved
+login service now needs a new hand-out to every host. Release 0.110.0 gains a
+second release path beside the signed tag, the npm packages. The operator
+still installs the central services by hand, from one guide. New scenarios
+and their tests come with the build PRs, not with this addition.
 
 **Not decided here** (the rest of the proposed amendment, PR #193, and of the
 plan): the console as marketplace with its `marketplace.json`, the team
 repositories' marketplace line and the four unchecked facts about Claude
-Code; a signed configuration and the stop-and-tell rule for a changed issuer
-or NATS address (the authenticity of the configuration, on hold since
-2026-11-26); a part of the settings served only after the login; the default
-home per repository; a checksum per package channel shown in the console; the
-writing console and its admin area; trust lists set in the console with a
-local confirmation (which would amend ADR-016 point 4; untouched here); an MCP
-entry line for Cursor and Codex; a chart or a seeded stack for the operator.
-The proposed risks RISK-33 to RISK-35 of that amendment are not entered; their
-numbers stay free for it.
+Code; a signed configuration (the authenticity of the configuration, on hold
+since 2026-11-26; its stop-and-tell rule for a changed issuer or NATS address
+is taken here as the fingerprint); a part of the settings served only after
+the login; the default home per repository; a checksum per package channel
+shown in the console; the writing console and its admin area; trust lists set
+in the console with a local confirmation (which would amend ADR-016 point 4;
+untouched here); an MCP entry line for Cursor and Codex; a chart or a seeded
+stack for the operator. Nor whether a listening coordinator keeps the crown
+while idle (#539): that is a question of the crown's lease and belongs to the
+decision on a dead 👑 found in seconds (ADR-007). The proposed risks RISK-33
+to RISK-35 of that amendment are not entered; their numbers stay free for it.
 
-**Risks created:** the console's address as the anchor of a host's settings
-(RISK-41) and the packages as a second release path (RISK-42).
+**Risks created:** the console's address and the operator's hand-out as the
+anchor of a host's settings (RISK-41) and the packages as a second release
+path (RISK-42).
 
 ## ADR-016: The bus without a chat as its source
 
