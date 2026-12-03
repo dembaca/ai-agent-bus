@@ -58,6 +58,16 @@ before 0.5.0 are described in the git history.
   a later read inside the backoff names the first failure. A disabled bot frees its place (the lab: limit
   200, 71 active of 656 members), so the limit and the keep are a sizing pair (RT-6.44 step 8, RT-7).
   The lab's 40 active bots of the old registrar are no one's to sweep but its operator's.
+- **The console renders an ask's Markdown, inert (#519, ADR-015's addition of 2026-12-03).** The
+  unfolded ask card (context, recommendation, where and the decision's wording) shows paragraphs
+  with the ask's line breaks, lists with nesting, fenced code blocks kept verbatim, bold, inline code
+  and links; the detail view's ask block shows the need's bold, code and links on its one line.
+  The ask is the agent's text, so it is untrusted: a small renderer in the browser app turns it
+  straight into React nodes, with no new dependency and no HTML parsed (a tag stays escaped text). A
+  link is an anchor only for an `https://` target without userinfo, white space or control
+  characters (opened in a new tab, `noopener noreferrer`); `http:`, `javascript:`, `data:` and
+  relative links show their label as text, and an image only its alt text. The list rows and the
+  start page keep the need as plain text.
 
 ### Fixed
 

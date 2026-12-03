@@ -7,6 +7,7 @@ import {
 } from "./agents"
 import { AgentLabel, Context, SharedMark, nameTitle } from "./AgentList"
 import { CrownIcon } from "./icons"
+import { MarkdownInline } from "./markdown"
 import "./Detail.css"
 
 type Fail = (what: string, error: unknown) => void
@@ -229,7 +230,7 @@ function AskBlock({ ask, by }: { ask: Ask; by: { text: string; shared: boolean; 
       <h2 className="section-title detail__ask-title">
         {ask.forMe ? "Waiting on you" : "Open ask"}
       </h2>
-      <strong className="detail__ask-need">{ask.need}</strong>
+      <strong className="detail__ask-need"><MarkdownInline text={ask.need} /></strong>
       <span className="muted">
         {ask.kind} by <AgentLabel name={by} />
         {ask.human && <> to {ask.human}</>} · asked {since(ask.at)} ago

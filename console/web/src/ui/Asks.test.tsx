@@ -75,7 +75,7 @@ describe("Asks (#285)", () => {
     expect(at(">Recommendation<")).toBeLessThan(at("Merge mine first."))
     expect(at("Merge mine first.")).toBeLessThan(at(">Where<"))
     expect(at(">Where<")).toBeLessThan(at("PR 118<"))
-    expect(html).toContain("Two PRs touch the same file.\nMine is smaller.")  // line breaks kept, as text
+    expect(html).toContain("Two PRs touch the same file.<br/>Mine is smaller.")  // line breaks kept (#519)
     const some = unfolded({ ...base, ...card, recommendation: "", where: "  " })
     expect(some).toContain(">Context<")
     for (const caption of [">Recommendation<", ">Where<"]) expect(some).not.toContain(caption)
@@ -92,17 +92,32 @@ describe("Asks (#285)", () => {
 
   it("the answer box counts as approval of the decision's wording, never of the title", () => {
     const html = unfolded({ ...base, ...card })
-    expect(html).toMatch(/This counts as your approval of: <strong[^>]*>Merge PR 118 into main<\/strong>/)
-    expect(html).not.toMatch(/approval of: <strong[^>]*>Ship it\?/)
+    expect(html).toMatch(/This counts as your approval of:<\/p><div class="md asks__text asks__decision"><p>Merge PR 118 into main<\/p><\/div>/)
+    expect(html).not.toMatch(/asks__decision"><p>Ship it\?/)
     const none = unfolded(base)
     expect(none).not.toContain("This counts as your approval of:")
     expect(none).toContain("states no decision of its own")
   })
 
-  it("the card is plain text, never markup", () => {
+  it("the card is the ask's Markdown, inert: HTML stays text (#519)", () => {
     const html = unfolded({ ...base, context: "<img src=x onerror=alert(1)> **bold**" })
     expect(html).not.toContain("<img")
-    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt; **bold**")
+    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt; <strong>bold</strong>")
+  })
+
+  it("renders the card's list, bold, inline code and https link; HTML and javascript: stay inert (#519)", () => {
+    const html = unfolded({
+      ...base,
+      context: "Two options:\n\n- **merge** `PR 118` first\n- read [the PR](https://github.com/o/r/pull/118)",
+      recommendation: "<script>alert(1)</script> and [click](javascript:alert(1))",
+      decision: "Merge <b>PR 118</b>",
+    })
+    expect(html).toContain("<ul><li><p><strong>merge</strong> <code>PR 118</code> first</p></li>")
+    expect(html).toContain('<a href="https://github.com/o/r/pull/118" rel="noopener noreferrer" target="_blank">the PR</a>')
+    expect(html).not.toContain("<script")
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt; and click")
+    expect(html).not.toContain("javascript:")
+    expect(html).toContain("Merge &lt;b&gt;PR 118&lt;/b&gt;")
   })
 
   it("answer 5: the answered state replaces the state in its column", () => {

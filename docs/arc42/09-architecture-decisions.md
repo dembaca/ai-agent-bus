@@ -6139,8 +6139,10 @@ agent publishes passes for a person's word.
     leaves out; `iat` and `exp`. The whole record is at most 4 KiB: past 20
     asks, or when the titles do not fit, the newest are left out and
     counted in `more`. No `props`, no context, recommendation or answer
-    text. The console renders `title` as plain text, never as markup or a
-    link, with control and direction characters stripped; a `human` that
+    text. The console renders `title` as text, never as HTML, with control
+    and direction characters stripped: plain in the lists, and as inert
+    inline Markdown in the detail view's ask block (the addition of
+    2026-12-03 on an ask's Markdown); a `human` that
     is not `-` or an anchor in that form (a lower-case letter or digit,
     then up to 63 of `[a-z0-9~_-]`) drops the record. "For me" compares
     `human` with the anchor of the operator's own credential in the same
@@ -6838,6 +6840,28 @@ refuses. The browser app reads `VITE_CB_CONSOLE_API` only; the build refuses
 `VITE_CONSOLE_API` set alone or differing, and warns when the two are equal
 (`console/web/vite.config.ts`). The rules for every component are in
 [docs/env-names.md](../env-names.md#after-the-fallbacks-go-refuse-never-ignore).
+
+**Addition, 2026-12-03: an ask's Markdown, rendered inert** (issue #519). Agents
+write an ask's need, context, recommendation and decision in Markdown, and the
+console showed it as raw text. The unfolded ask card now renders its context,
+recommendation, where and the decision's wording as Markdown blocks (paragraphs
+with the ask's line breaks, ordered and unordered lists with nesting, fenced code
+blocks kept whole and verbatim as RT-6.11 writes them, bold, inline code and
+links), and the detail view's ask block renders the need inline (bold, code,
+links) on its one line; the list rows and the start page keep it plain text. The
+text is the agent's, so untrusted: a small renderer of its own
+(`console/web/src/ui/markdown.tsx`) turns it straight into React nodes and never
+parses HTML, so a tag such as `<script>` or `<img onerror=…>` stays escaped text
+and nothing is executed or loaded. A link becomes an anchor only when its target
+starts with `https://` and holds no userinfo (`@`) in its authority and no white
+space, control, invisible or direction character, opened in a new tab with
+`rel="noopener noreferrer"`; every other target (`http:`, `javascript:`, `data:`,
+relative, `//host`) shows the label as plain text, and an image never loads, its
+alt text stands in its place. The parser stays linear on long or hostile input
+(no backtracking expression, cached searches, lists nested at most eight deep).
+Rejected: a Markdown library with an HTML sanitizer, a new dependency and an HTML
+path where none is needed; escaping everything, which is what made long asks hard
+to read.
 
 ## ADR-016: The bus without a chat as its source
 
