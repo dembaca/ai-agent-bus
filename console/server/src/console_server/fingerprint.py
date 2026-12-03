@@ -41,15 +41,24 @@ def parser() -> argparse.ArgumentParser:
     return ap
 
 
+def shown(value: str) -> str:
+    """A value as the operator reads it: every character that is not plainly
+    printable (a bidi mark, a zero-width or other format character, a
+    blank other than the space) escaped as \\uXXXX, so a console cannot show
+    an address other than the one it serves; a backslash doubled."""
+    return "".join(c if c.isprintable() and c != "\\" else
+                   ("\\\\" if c == "\\" else f"\\u{ord(c):04x}") for c in value)
+
+
 def report(url: str, answer: served.Answer) -> str:
     """What the command prints: the six values, the fingerprint, the warning."""
     values = answer.settings
     lines = [f"Fetched from {url}", ""]
     for name in served.FINGERPRINTED:
-        shown = values.get(name, "")
+        value = values.get(name, "")
         if name == served.KEYS:
-            shown = served.canonical_keys(shown)
-        lines.append(f"  {name}={shown}" if name in values else f"  {name}= (not served: counts as empty)")
+            value = served.canonical_keys(value)
+        lines.append(f"  {name}={shown(value)}" if name in values else f"  {name}= (not served: counts as empty)")
     lines += ["", f"fingerprint: {served.fingerprint(values)}", ""]
     if answer.pin_tag:
         lines.append(f"pin: {answer.pin_tag} {answer.pin_commit} (verified by the console)")

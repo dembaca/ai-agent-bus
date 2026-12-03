@@ -47,18 +47,22 @@ from typing import Any
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from mattermost_ai_agent_bus import served
 
 log = logging.getLogger("console")
 
 VERIFIED = "verified"
 UNSIGNED = "unsigned"
 BAD_SIGNATURE = "bad signature"
+UNSUPPORTED_KEY = "unsupported key"
 UNKNOWN_SIGNER = "unknown signer"
 COMMIT_MISMATCH = "commit mismatch"
 TAG_MISMATCH = "tag mismatch"
 NO_PIN = "no pin"
 # the only words a served pin_status or the health answer ever holds
-REASONS = (UNSIGNED, BAD_SIGNATURE, UNKNOWN_SIGNER, COMMIT_MISMATCH, TAG_MISMATCH, NO_PIN)
+REASONS = (UNSIGNED, BAD_SIGNATURE, UNSUPPORTED_KEY, UNKNOWN_SIGNER, COMMIT_MISMATCH,
+           TAG_MISMATCH, NO_PIN)
+assert REASONS == served.PIN_REASONS, "one list of reasons on both sides"
 
 ED25519 = "ssh-ed25519"
 SK_ED25519 = "sk-ssh-ed25519@" + "openssh.com"
@@ -70,8 +74,9 @@ END = b"-----END SSH SIGNATURE-----\n"
 TAG_MAX = 64 * 1024          # a tag object; a release's is under 1 KiB
 SIGNERS_MAX = 64 * 1024      # the signers file
 MAX_SIGNERS = 16             # as the bridge's release signers
-TAG_RE = re.compile(r"v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})")
-COMMIT_RE = re.compile(r"[0-9a-f]{40}")
+# one form for the pin on both sides: the hosts' reader refuses anything else
+TAG_RE = served.PIN_TAG_RE
+COMMIT_RE = served.PIN_COMMIT_RE
 _B64_LINE = re.compile(rb"[A-Za-z0-9+/=]+")
 
 
@@ -158,18 +163,23 @@ class Key:
     blob: bytes
 
 
-def parse_key(blob: bytes, refuse: str = BAD_SIGNATURE) -> Key:
-    """One public key blob; anything but the two Ed25519 types is refused."""
+def parse_key(blob: bytes, refuse: str = BAD_SIGNATURE, other_type: str = "") -> Key:
+    """One public key blob; anything but the two Ed25519 types is refused, as
+    ``other_type`` when given (a signature by an RSA or ECDSA key reads
+    ``unsupported key``), else as ``refuse``."""
     w = _Wire(blob)
     try:
         kind = w.string().decode("ascii")
         if kind not in KEY_TYPES:
-            raise PinError(refuse, f"key type {kind[:40]!r} is not {ED25519} or {SK_ED25519}")
+            raise PinError(other_type or refuse,
+                           f"key type {kind[:40]!r} is not {ED25519} or {SK_ED25519}")
         raw = w.string()
         application = w.string() if kind == SK_ED25519 else b""
         w.end("public key")
-    except (UnicodeDecodeError, PinError) as exc:
-        raise PinError(refuse, getattr(exc, "detail", "key type is not ASCII")) from None
+    except UnicodeDecodeError:
+        raise PinError(refuse, "key type is not ASCII") from None
+    except PinError as exc:
+        raise PinError(exc.status if exc.status == other_type else refuse, exc.detail) from None
     if len(raw) != 32:
         raise PinError(refuse, "an Ed25519 key holds 32 bytes")
     return Key(kind, raw, application, blob)
@@ -249,7 +259,7 @@ def parse_sshsig(blob: bytes) -> Sshsig:
     w = _Wire(blob)
     if w.take(6) != b"SSHSIG" or w.u32() != 1:
         raise PinError(BAD_SIGNATURE, "not an SSHSIG of version 1")
-    key = parse_key(w.string())
+    key = parse_key(w.string(), other_type=UNSUPPORTED_KEY)
     namespace = w.string()
     w.string()                                   # reserved
     hash_alg = w.string()

@@ -260,19 +260,30 @@ def served_settings(given: Callable[[str], str]) -> tuple[tuple[str, str], ...]:
 def check_served(host_name: str, name: str, value: str) -> None:
     """One served value: no control character (the fingerprint refuses one, and
     a host would), bounded, and the form its host setting takes."""
-    if len(value) > SERVED_VALUE_MAX or any(unicodedata.category(c) == "Cc" for c in value):
-        raise ConfigError(f"{name}: no control character, at most {SERVED_VALUE_MAX} characters")
+    if len(value) > SERVED_VALUE_MAX or any(_unserved_char(c) for c in value):
+        raise ConfigError(f"{name}: no blank, backslash, control or format character (a bidi mark"
+                          f" among them), at most {SERVED_VALUE_MAX} characters")
     if host_name in _HTTPS_SERVED:
         _plain_url(value, name, ("https",))
     elif host_name == "CB_NATS_URL":
-        # a list, as the hosts read it (comma or blank separated)
-        for url in (u for u in re.split(r"[,\s]+", value) if u):
+        # a list, comma-separated (the hosts also read blanks; the console
+        # serves none), every item a URL: an empty item is refused
+        for url in value.split(","):
+            if not url:
+                raise ConfigError(f"{name}: an empty item in the list")
             _plain_url(url, name, ("tls",))
     elif host_name == "MM_REGISTRAR_KEYS":
         # parsed as the hosts parse it (attest.pinned): every entry a key
         if not attest.pinned(value) or attest.keys_warning(value):
             raise ConfigError(f"{name}: comma-separated base64url Ed25519 public keys"
                               " (32 bytes each), every entry a key")
+
+
+def _unserved_char(c: str) -> bool:
+    """A character no served value holds: a blank (any whitespace), a
+    backslash, a control (Cc), format (Cf: bidi marks, zero-width) or surrogate
+    (Cs) character. They could hide or turn a value an operator reads (RT-6.48)."""
+    return c.isspace() or c == "\\" or unicodedata.category(c) in ("Cc", "Cf", "Cs")
 
 
 def _plain_url(value: str, name: str, schemes: tuple[str, ...]) -> None:

@@ -158,6 +158,17 @@ async def test_none_set_serves_an_empty_settings_object() -> None:
     ("CB_CONSOLE_SERVE_MM_BRIDGE_BOT", "bo\x85t"),
     ("CB_CONSOLE_SERVE_LOGIN_CLIENT_ID", "x" * 4097),
     ("CB_CONSOLE_SERVE_MM_TEAM", "${CB_MM_TEAM}"),
+    # what could hide or turn a value an operator reads (RT-6.48): blanks,
+    # backslashes, format characters (a bidi mark, a zero-width space), and an
+    # empty item in the NATS list
+    ("CB_CONSOLE_SERVE_LOGIN_ISSUER", "https://exa mple.org/a b"),
+    ("CB_CONSOLE_SERVE_LOGIN_ISSUER", "https://good.example\\.evil.example"),
+    ("CB_CONSOLE_SERVE_MM_CHAT_URL", "https://chat.\u202eelpmaxe.org"),
+    ("CB_CONSOLE_SERVE_MM_TEAM", "bus\u200b"),
+    ("CB_CONSOLE_SERVE_MM_CHANNEL", "age\u00a0nts"),
+    ("CB_CONSOLE_SERVE_NATS_URL", ","),
+    ("CB_CONSOLE_SERVE_NATS_URL", "tls://a.example.org,"),
+    ("CB_CONSOLE_SERVE_NATS_URL", "tls://a.example.org tls://b.example.org"),
     ("CB_CONSOLE_TRUSTED_PROXIES", "10.0.0.1,proxy.example.org"),
     ("CB_CONSOLE_PIN_TAG", "v0.110.0"),                      # without its commit
     ("CB_CONSOLE_PIN_COMMIT", REAL_COMMIT),                  # without its tag
@@ -468,3 +479,18 @@ def test_the_command_refuses(url: str, status: int, headers: dict[str, str] | No
     assert fingerprint.main([url], transport=transport_of(body, status, headers), environ={}) == 1
     captured = capsys.readouterr()
     assert captured.out == "" and "console-settings-fingerprint:" in captured.err
+
+
+def test_the_command_prints_a_value_escaped_so_no_mark_turns_it() -> None:
+    """RT-6.48 step 7: a console cannot show the operator an address other
+    than the one it serves: a bidi mark, a zero-width or other format
+    character and a blank other than the space print as \\uXXXX, a backslash
+    doubled."""
+    assert fingerprint.shown("https://chat.‮elpmaxe.org") == "https://chat.\\u202eelpmaxe.org"
+    assert fingerprint.shown("bus​") == "bus\\u200b"
+    assert fingerprint.shown("a b") == "a\\u00a0b"
+    assert fingerprint.shown("a\\b") == "a\\\\b"
+    assert fingerprint.shown("https://büs.example.org/x y") == "https://büs.example.org/x y"
+    answer = fingerprint.served.Answer({"CB_MM_CHAT_URL": "https://chat.‮elpmaxe.org"}, "", "", "no pin")
+    out = fingerprint.report("https://console.example.org", answer)
+    assert "‮" not in out and "CB_MM_CHAT_URL=https://chat.\\u202eelpmaxe.org" in out

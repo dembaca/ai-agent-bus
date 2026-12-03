@@ -543,6 +543,7 @@ The pin informs a host; it installs and blocks nothing.
    |---|---|
    | `unsigned` | the tag file is set and readable, and the tag is a signed one |
    | `bad signature` | the file holds the exact bytes of `git cat-file tag`, nothing added |
+   | `unsupported key` | the tag is signed with an Ed25519 key (`ssh-ed25519` or a security key), not RSA or ECDSA |
    | `unknown signer` | the signers file is set, readable, without options, and holds the key that signed |
    | `commit mismatch` | `CB_CONSOLE_PIN_COMMIT` is the tag's commit, and the tag points at a commit |
    | `tag mismatch` | `CB_CONSOLE_PIN_TAG` is the tag the file holds |

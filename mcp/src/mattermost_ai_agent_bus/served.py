@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 import unicodedata
 from collections.abc import Mapping
@@ -45,10 +46,14 @@ SERVED = ("CB_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID", "CB_NATS_URL", "CB_RECORDS_UR
 # the six values under the fingerprint, in the canonical form's order
 FINGERPRINTED = ("CB_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID", "CB_NATS_URL", "CB_RECORDS_URL",
                  "CB_MM_CHAT_URL", KEYS)
+# a pin's tag and commit as the console verifies them (console_server.pin): the
+# host runs the MCP server by that commit, so nothing else may pass the reader
+PIN_TAG_RE = re.compile(r"v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})")
+PIN_COMMIT_RE = re.compile(r"[0-9a-f]{40}")
 ANSWER_MAX = 16 * 1024    # the console bounds its answer to this
 TIMEOUT = 5.0
-PIN_REASONS = ("unsigned", "bad signature", "unknown signer", "commit mismatch",
-               "tag mismatch", "no pin")
+PIN_REASONS = ("unsigned", "bad signature", "unsupported key", "unknown signer",
+               "commit mismatch", "tag mismatch", "no pin")
 
 
 class Refused(ValueError):
@@ -56,13 +61,16 @@ class Refused(ValueError):
 
 
 def has_control(value: str) -> bool:
-    """A control character: C0, DEL or C1 (Unicode category Cc)."""
-    return any(unicodedata.category(c) == "Cc" for c in value)
+    """A control character: C0, DEL or C1 (Unicode category Cc), or a lone
+    surrogate (Cs), which no UTF-8 can carry and JSON can still spell."""
+    return any(unicodedata.category(c) in ("Cc", "Cs") for c in value)
 
 
 def canonical_keys(value: str) -> str:
     """The keys as one value: entries trimmed, empty ones and duplicates
     dropped, sorted by their bytes, joined by commas."""
+    if has_control(value):
+        raise Refused(f"{KEYS}: holds a control character or a lone surrogate")
     entries = {e.strip() for e in value.split(",")} - {""}
     return ",".join(sorted(entries, key=lambda e: e.encode("utf-8")))
 
@@ -76,7 +84,7 @@ def canonical(values: Mapping[str, object]) -> bytes:
         if not isinstance(value, str):
             raise Refused(f"{name}: not a string")
         if has_control(value):
-            raise Refused(f"{name}: holds a control character")
+            raise Refused(f"{name}: holds a control character or a lone surrogate")
         if name == KEYS:
             value = canonical_keys(value)
         lines.append(f"{name}={value}\n")
@@ -141,8 +149,9 @@ def _pin(data: dict[str, Any]) -> tuple[str, str, str]:
             raise Refused("the answer's pin_status is not one of the known reasons")
         return "", "", str(status)
     if (not isinstance(pin, dict) or set(pin) != {"tag", "commit"}
-            or not all(isinstance(v, str) and v.isascii() and v.isprintable() for v in pin.values())):
-        raise Refused("the answer's pin is not a tag and a commit")
+            or not isinstance(pin["tag"], str) or not isinstance(pin["commit"], str)
+            or not PIN_TAG_RE.fullmatch(pin["tag"]) or not PIN_COMMIT_RE.fullmatch(pin["commit"])):
+        raise Refused("the answer's pin is not a tag v<x.y.z> and a 40-hex commit")
     return pin["tag"], pin["commit"], ""
 
 
@@ -164,6 +173,8 @@ def parse_answer(body: bytes) -> Answer:
     known = {k: v for k, v in settings.items() if k in SERVED}
     if not all(isinstance(v, str) for v in known.values()):
         raise Refused("a served setting is not a string")
+    if any(has_control(v) for v in known.values()):
+        raise Refused("a served setting holds a control character or a lone surrogate")
     tag, commit, status = _pin(data)
     return Answer(known, tag, commit, status)
 

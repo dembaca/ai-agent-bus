@@ -7443,7 +7443,7 @@ open:
 - **The path and the shape.** `GET /settings/v1`, answering
   `{"form": 1, "settings": {…}, "pin": {"tag", "commit"}}` under the host's own
   names, or `"pin": null` with `"pin_status"`, one of `unsigned`,
-  `bad signature`, `unknown signer`, `commit mismatch`, `tag mismatch` and
+  `bad signature`, `unsupported key`, `unknown signer`, `commit mismatch`, `tag mismatch` and
   `no pin`; the detail of a failed check goes to the log only. With no value set
   the settings object is empty, never a 404. No CORS header.
 - **The values' source.** A console setting per served value,

@@ -168,7 +168,9 @@ def test_a_flipped_byte_anywhere_in_the_signature_is_refused() -> None:
         bent = bytearray(blob)
         bent[at] ^= 0x01
         got = check(payload + armour(bytes(bent)), keys("release-owner.pub"), "v0.109.0", REAL_COMMIT)
-        assert got == "bad signature", at
+        # refused either way: a flip in the signing key's type name reads as a
+        # key type the check does not take, every other one as a bad signature
+        assert got in ("bad signature", "unsupported key"), at
 
 
 def test_the_user_presence_flag_changed_on_the_real_vector_fails_the_signature() -> None:
@@ -184,8 +186,10 @@ def test_the_user_presence_flag_changed_on_the_real_vector_fails_the_signature()
 
 
 def test_an_unknown_key_type_is_refused() -> None:
-    assert check(raw("ecdsa-v1.2.3.tag"), keys("k1.pub")) == "bad signature"
-    assert check(raw("ecdsa-v1.2.3.tag"), keys("k3.pub")) == "bad signature"
+    # a valid signature by an ECDSA key: not a forgery, a key type the check
+    # does not take (RT-6.48), whatever the signers file lists
+    assert check(raw("ecdsa-v1.2.3.tag"), keys("k1.pub")) == "unsupported key"
+    assert check(raw("ecdsa-v1.2.3.tag"), keys("k3.pub")) == "unsupported key"
 
 
 def test_an_unknown_hash_algorithm_is_refused() -> None:

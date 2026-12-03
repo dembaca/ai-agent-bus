@@ -63,7 +63,7 @@ def test_utf8_bytes() -> None:
     assert "CB_LOGIN_CLIENT_ID=büs\n".encode("utf-8") in served.canonical(v)
 
 
-@pytest.mark.parametrize("bad", ["a\nb", "a\rb", "a\tb", "a\x00b", "a\x7fb", "a\x85b"])
+@pytest.mark.parametrize("bad", ["a\nb", "a\rb", "a\tb", "a\x00b", "a\x7fb", "a\x85b", "a\ud800b", "\udfff"])
 def test_a_control_character_is_refused(bad: str) -> None:
     for name in served.FINGERPRINTED:
         with pytest.raises(served.Refused):
@@ -112,6 +112,18 @@ def test_an_answer_is_read() -> None:
     b"not json", b"[]", answer(form=2), answer(form=True), answer(settings=[]),
     answer(settings={"CB_NATS_URL": 1}), answer(pin=None), answer(pin=None, pin_status="oops"),
     answer(pin={"tag": "v1"}), answer(pin={"tag": "v1\n", "commit": "a"}),
+    # a lone surrogate, which JSON can spell and no UTF-8 can carry (RT-6.48)
+    b'{"form": 1, "settings": {"CB_LOGIN_ISSUER": "\\ud800"}, "pin": null, "pin_status": "no pin"}',
+    b'{"form": 1, "settings": {"MM_REGISTRAR_KEYS": "a,\\udfff"}, "pin": null, "pin_status": "no pin"}',
+    # the pin's form (RT-6.48): a tag v<x.y.z> and a 40-hex lower-case commit only
+    answer(pin={"tag": "v0.110.0", "commit": "--from x"}),
+    answer(pin={"tag": "v0.110.0 ", "commit": "a" * 40}),
+    answer(pin={"tag": "--branch=main", "commit": "a" * 40}),
+    answer(pin={"tag": "v0.110.0", "commit": "a" * 39}),
+    answer(pin={"tag": "v0.110.0", "commit": "A" * 40}),
+    answer(pin={"tag": "v0.110", "commit": "a" * 40}),
+    answer(pin={"tag": "v0.110.0", "commit": "a" * 40 + " "}),
+    answer(pin={"tag": "v0.110.0", "commit": 1}),
     b'{"form": 1, "form": 1, "settings": {}, "pin": null, "pin_status": "no pin"}',
     b"x" * (served.ANSWER_MAX + 1),
 ])
