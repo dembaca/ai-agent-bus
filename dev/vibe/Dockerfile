@@ -12,7 +12,9 @@ RUN apt-get update \
 # uv for the bus's MCP server, as the plugin starts it; Vibe from PyPI, pinned.
 RUN pip install uv==0.9.5 "mistral-vibe==${VIBE_VERSION}"
 
-RUN useradd -m -s /bin/bash vibe
+# The named volume mounts at ~/.vibe; a new volume takes this directory's owner, so the login can write.
+RUN useradd -m -s /bin/bash vibe \
+ && mkdir -p /home/vibe/.vibe/skills && chown -R vibe:vibe /home/vibe/.vibe
 # The MCP server's environment lives outside the (read-only) repo mount: the plugin's
 # command (uv run --locked --directory /repo/mcp ...) finds it through UV_PROJECT_ENVIRONMENT.
 ENV UV_PROJECT_ENVIRONMENT=/opt/bus-venv UV_CACHE_DIR=/opt/uv-cache
