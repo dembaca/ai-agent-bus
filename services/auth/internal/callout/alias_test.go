@@ -485,6 +485,10 @@ func TestFiftyConcurrentLoginsAllGetTheirCredential(t *testing.T) {
 	l.svc.SetAttester(NATSAttester{NC: svcNC, Stream: "PRESENCE"}.WithAlias())
 	l.chat.Users["bob"] = token.User{Username: "bob", AuthKnown: true,
 		AuthService: token.OpenIDService, AuthData: "sub-bob"}
+	// Each login is timed alone: settle waits for every request in work, so
+	// inside connect it would time the whole burst. The burst settles once,
+	// before its records are read.
+	l.noSettle = true
 	var wg sync.WaitGroup
 	errs := make(chan error, 100)
 	for i := 0; i < 50; i++ {
@@ -502,6 +506,7 @@ func TestFiftyConcurrentLoginsAllGetTheirCredential(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+	l.settle()
 	close(errs)
 	for err := range errs {
 		t.Error(err)
