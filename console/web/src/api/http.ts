@@ -12,7 +12,8 @@
 // `are` the contract. The ask rows and `/v1/me` use the ADR-015 spellings
 // (`for_me`, `may_answer`, `display_name`, `username`), mapped here so no
 // cast goes unchecked. A 401 anywhere means the session is gone: the app
-// goes to the server's `/login` route (the mock never 401s).
+// goes to the server's `/login` route (the mock never 401s), once per page
+// load, and no further request leaves (RT-6.43 step 1, #526).
 import type {
   AgentCard, AgentStatsRow, Ask, ConsoleApi, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
   GroupsAnswer, NoticeSeen, Post, RangeKey, Report, Scope, ThreadPage,
@@ -77,16 +78,73 @@ export class Unavailable extends Error {
   }
 }
 
-const json = async <T>(base: string, path: string): Promise<T> => {
-  const res = await fetch(`${base}${path}`, { credentials: "same-origin" })
-  if (res.status === 401) {
-    // The session is gone: the server owns the login route (it runs the
-    // PKCE flow); a same-origin redirect is the honest move.
-    if (typeof window !== "undefined") {
-      window.location.assign("/login")
-    }
-    throw new Error("operator login required")
+/** Where the page stands after a 401 (RT-6.43 step 1, #526): `"in"` until
+ * one; `"redirecting"` once it went to the server's `/login`; `"waiting"` in a
+ * tab nobody looks at, which starts the login only when it is shown again or
+ * the person clicks "sign in again" — an idle tab's poll walking to Keycloak
+ * is what let a login's state expire before anyone typed a password. */
+export type SignedOut = "in" | "waiting" | "redirecting"
+
+let signedOut: SignedOut = "in"
+const watchers = new Set<() => void>()
+
+/** The page's sign-in state, for the App's notice (useSyncExternalStore). */
+export function signedOutState(): SignedOut { return signedOut }
+
+export function watchSignedOut(onChange: () => void): () => void {
+  watchers.add(onChange)
+  return () => { watchers.delete(onChange) }
+}
+
+function setSignedOut(next: SignedOut): void {
+  signedOut = next
+  for (const onChange of watchers) onChange()
+}
+
+/** The session is gone: every call of this page load after it fails at once,
+ * without a request, so the polls stop and the console's 16 logins a minute
+ * (RISK-24) are not spent by one tab. */
+export class SignedOutError extends Error {
+  constructor() {
+    super("operator login required")
+    this.name = "SignedOutError"
   }
+}
+
+/** Go to the server's `/login`, at most once per page load. */
+export function startLogin(): void {
+  if (signedOut === "redirecting" || typeof window === "undefined") return
+  setSignedOut("redirecting")
+  window.location.assign("/login")
+}
+
+/** A 401: in a visible tab the login starts at once; in a hidden one it
+ * waits until the tab is shown (or the person clicks). */
+function sessionGone(): SignedOutError {
+  if (signedOut !== "in") return new SignedOutError()
+  if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+    setSignedOut("waiting")
+    const onShown = () => {
+      if (document.visibilityState !== "visible") return
+      document.removeEventListener("visibilitychange", onShown)
+      startLogin()
+    }
+    document.addEventListener("visibilitychange", onShown)
+  } else {
+    startLogin()
+  }
+  return new SignedOutError()
+}
+
+const call = async (url: string, init: RequestInit): Promise<Response> => {
+  if (signedOut !== "in") throw new SignedOutError()
+  const res = await fetch(url, init)
+  if (res.status === 401) throw sessionGone()
+  return res
+}
+
+const json = async <T>(base: string, path: string): Promise<T> => {
+  const res = await call(`${base}${path}`, { credentials: "same-origin" })
   if (res.status === 503) throw new Unavailable(path)
   if (!res.ok) throw new Error(`${path}: ${res.status} ${res.statusText}`)
   return await res.json() as Promise<T>
@@ -164,11 +222,7 @@ export function httpApi(base: string): ConsoleApi {
       // The console's one write (RT-6.34): a same-origin POST, so the server sees the
       // page's own Origin; the key alone, the server takes the anchor from the login.
       const path = `/v1/notices/confirm?id=${encodeURIComponent(id)}`
-      const res = await fetch(`${strip}${path}`, { method: "POST", credentials: "same-origin" })
-      if (res.status === 401) {
-        if (typeof window !== "undefined") window.location.assign("/login")
-        throw new Error("operator login required")
-      }
+      const res = await call(`${strip}${path}`, { method: "POST", credentials: "same-origin" })
       if (res.status === 503) throw new Unavailable(path)
       if (res.status === 404) throw new Error("this notice is no longer open")
       if (!res.ok) throw new Error(`${path}: ${res.status} ${res.statusText}`)

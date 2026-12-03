@@ -2,7 +2,6 @@
  "about": "Functions above complexity 15 as of the ratchet's start (decision 8, 0.108.0), each name with the complexities of its functions above 15, largest first. It may only shrink: scripts/complexity.py --update lowers or drops entries and never adds or raises one, and --base compares it with the base branch's.",
  "limit": 15,
  "functions": {
-  "console/server/src/console_server/app.py::_login": [18],
   "console/server/src/console_server/app.py::_route": [46],
   "console/server/src/console_server/auth.py::_check_claims": [19],
   "console/server/src/console_server/config.py::_check": [22],

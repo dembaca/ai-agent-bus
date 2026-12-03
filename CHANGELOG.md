@@ -80,6 +80,15 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **The console's login starts over once instead of showing an error page (#526, RT-6.43
+  step 1).** An idle tab's poll after a session ended walked to Keycloak, and a person who
+  signed in more than ten minutes later met a login state the console no longer held; two tabs
+  overwrote each other's flow cookie. A state now lives 30 minutes and is single-use, each login
+  has a cookie of its own on `/callback` (at most four per browser), and what a fresh login
+  fixes (an unknown or expired state, a missing or foreign flow cookie, no code) restarts the
+  login once; a refused code, Keycloak's `error`, a missing operators group and a server fault
+  show a plain page with a "Sign in again" link. The browser app goes to `/login` once per page
+  load, sends nothing more after a 401, and a hidden tab waits until it is shown.
 - **A person's file reaches a session without a bot also by the history and the catch-up (#528,
   RT-6.42 step 2, RT-6.23 step 1).** A person's Mattermost post with a file came to a session
   without a bot with its count but no id when it was read back from the bridge's history (plan B

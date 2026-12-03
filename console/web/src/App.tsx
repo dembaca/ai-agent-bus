@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import type {
   AgentCard, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, GroupsAnswer, Operator, TheftNotice,
 } from "./api/types"
 import { AGENT_STATES } from "./api/types"
-import { Unavailable } from "./api/http"
+import { SignedOutError, Unavailable, signedOutState, startLogin, watchSignedOut } from "./api/http"
 import { TopBar, type View } from "./ui/TopBar"
 import { Footer } from "./ui/Footer"
 import { AgentList } from "./ui/AgentList"
@@ -41,6 +41,25 @@ import { useTheme } from "./theme"
  * it has read the fleet's replay, and the proxy in front answers 503 for it.
  * The top bar says "syncing…" and the app tries again every few seconds;
  * only a 503 that lasts longer than SYNC_GIVE_UP_MS is shown as an error. */
+/** A call refused because the session ended (#526: http.ts already started
+ * the login, or waits for the tab to be shown) or a 503 while syncing: no notice. */
+function quiet(error: unknown, syncing: (error: unknown) => boolean): boolean {
+  return error instanceof SignedOutError || syncing(error)
+}
+
+/** RT-6.43 step 1 (#526): a hidden tab whose session ended does not go to the
+ * login by itself; it says so, and the login starts when it is shown or here. */
+function SignedOutNotice() {
+  const signedOut = useSyncExternalStore(watchSignedOut, signedOutState, signedOutState)
+  if (signedOut !== "waiting") return null
+  return (
+    <div className="notice" role="alert">
+      <span>Signed out: the console session ended.</span>
+      <button type="button" onClick={startLogin}>Sign in again</button>
+    </div>
+  )
+}
+
 const SYNC_RETRY_MS = 3_000
 const SYNC_GIVE_UP_MS = 120_000
 
@@ -116,7 +135,7 @@ export function App({ api }: { api: ConsoleApi }) {
         if (!gone) setMe(who)
       })
       .catch((error: unknown) => {
-        if (!gone && !syncing(error)) {
+        if (!gone && !quiet(error, syncing)) {
           setConn("error")
           setNotice(`operator: ${error instanceof Error ? error.message : String(error)}`)
         }
@@ -126,7 +145,7 @@ export function App({ api }: { api: ConsoleApi }) {
 
   // Asks change at turn ends; asking every 30 s is faster than that.
   const fail = useCallback((what: string, error: unknown) => {
-    if (syncing(error)) return
+    if (quiet(error, syncing)) return
     setNotice(`${what}: ${error instanceof Error ? error.message : String(error)}`)
   }, [syncing])
   // Each read is numbered: an older answer that comes late never overwrites
@@ -361,6 +380,7 @@ export function App({ api }: { api: ConsoleApi }) {
         theme={theme} onToggleTheme={toggle}
       />
       <main className="stage">
+        <SignedOutNotice />
         {notice && (
           <div className="notice" role="alert">
             <span>{notice}</span>
