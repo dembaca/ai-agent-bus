@@ -560,13 +560,26 @@ def _note_view(state: NatsState) -> bool:
 
 def _unknown_kept(user_id: str) -> bool:
     """ADR-007 amendment 2 point 1 (#539): an unknown NATS view (a reconnect, the replay after it,
-    an own echo older than 75 s, a claimant without its login record) keeps a listening holder's
-    crown for at most one crown lease after the last known view that said it holds it, and only
-    while its channel is confirmed, so a working push (a failed push ends the confirmation,
-    server._channel_lost). Past that the mirror lapses as before: a server cut off from NATS never
-    keeps a crown the claims may have given to another agent meanwhile."""
+    an own echo older than 75 s, a claimant without its login record) keeps a reachable holder's
+    crown for at most one crown lease after the last known view that said it holds it: one in a
+    turn, or idle as a confirmed channel session, whose confirmation stands only while its push
+    works (a failed push ends it, server._channel_lost); never a silent one, never one 💤 idle.
+    Past that the mirror lapses as before: a server cut off from NATS never keeps a crown the
+    claims may have given to another agent meanwhile. A yield, a release or a step aside ends it
+    at once (_claim_again)."""
     return (bool(_nats_mine_at) and time.time() - _nats_mine_at <= crown_lease_sec()
-            and _judged(user_id)[1])
+            and _judged(user_id)[0] and not _silent(user_id))
+
+
+async def _claim_again(source: NatsSource, name: str, *, to: str = "") -> None:
+    """This agent claims again and moves behind (a yield, a release, a step aside): from here
+    no unknown view keeps a crown for it (#539, fcae45's read of 6bf1cb90)."""
+    global _nats_mine_at
+    _nats_mine_at = 0.0
+    if to:
+        await source.claim(name, to=to)
+    else:
+        await source.claim(name)
 
 
 def _nats_mine(user_id: str, state: NatsState) -> bool:
@@ -1647,7 +1660,7 @@ async def _nats_holder_checks(client: ChatPort, source: NatsSource, uid: str, na
                  and links.get(str(r["id"])) in view.candidates}
         if peers - {view.me}:
             _nats_yielded = True
-            await source.claim(name)
+            await _claim_again(source, name)
             log.info("crown yielded: this holder is not reachable, another member stands (RT-6.38)")
             await _render(client)
     elif (any(c != view.me for c in view.candidates) and not _in_grace(uid)
@@ -1655,7 +1668,7 @@ async def _nats_holder_checks(client: ChatPort, source: NatsSource, uid: str, na
         # A post that needs the holder got neither 👀 nor ⏳ in time (RT-6.6 step 10, the
         # promise of coordinator.md): the holder's own server claims again, once.
         _nats_yielded = True
-        await source.claim(name)
+        await _claim_again(source, name)
         log.info("crown yielded: a post that needs this holder has no receipt (RT-6.38)")
         await _render(client)
 
@@ -1765,7 +1778,7 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
         if view.member:
             # a new claim moves behind every other; one naming the HANDOVER's agent makes the
             # claims ahead of it step aside while its take is pending (step 12)
-            await source.claim(name, to=target[0] if target else "")
+            await _claim_again(source, name, to=target[0] if target else "")
         if not others:
             return "released; no other fresh claim here, the crown stays with you"
         _save_coord(uid, 0, 0, now + NATS_YIELD_SEC)
@@ -1777,7 +1790,7 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
 
     # tick: claim, then arm or drop the mirror.
     if view.member and (view.claim_age is None or view.claim_age > CLAIM_RENEW_SEC):
-        await source.claim(name)
+        await _claim_again(source, name)
         state = nats_state()
         if state.kind != "ok" or state.view is None:
             return ""
@@ -1788,7 +1801,7 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
         # moves behind it, once per handover; no mirror is armed for the crown meanwhile
         if len(_stepped_aside) >= 64:
             _stepped_aside.discard(min(_stepped_aside, key=lambda h: h[2]))
-        await source.claim(name)
+        await _claim_again(source, name)
         _stepped_aside.add(view.handover)  # only once the claim is out: a failed one is tried again
         if view.mine or _coord(uid).get("CROWN_UNTIL", 0) > now:
             _save_coord(uid, 0, 0, now + NATS_YIELD_SEC)

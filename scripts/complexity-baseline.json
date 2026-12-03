@@ -36,7 +36,7 @@
   "mcp/src/mattermost_ai_agent_bus/attest.py::_verify_jws": [25],
   "mcp/src/mattermost_ai_agent_bus/channel.py::notification": [21],
   "mcp/src/mattermost_ai_agent_bus/channel.py::recheck": [16],
-  "mcp/src/mattermost_ai_agent_bus/channel.py::run": [27],
+  "mcp/src/mattermost_ai_agent_bus/channel.py::run": [25],
   "mcp/src/mattermost_ai_agent_bus/channel.py::wake_reason": [30],
   "mcp/src/mattermost_ai_agent_bus/client.py::bots_named": [16],
   "mcp/src/mattermost_ai_agent_bus/client.py::posts_after": [16],

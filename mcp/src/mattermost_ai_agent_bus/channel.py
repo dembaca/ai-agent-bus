@@ -510,21 +510,13 @@ class Pusher:
             except Exception as exc:  # noqa: BLE001 — no bus yet
                 log.info("channel check waits for the bus: %s", exc)
                 await asyncio.sleep(retry_sec)
-        # Unconfirmed, the session may not see a single push: leave the inbox
-        # to wait_for_events and the listener, which mark read what they hand over.
-        # Claude Code drops a push that comes before it registered the channel
-        # (some 100 ms after the handshake), and the session may be busy: send
-        # the check a little later, then again with growing gaps.
-        gaps = iter(check_after)
-        while not self.confirmed.is_set():
-            try:
-                await asyncio.wait_for(self.confirmed.wait(), next(gaps, check_every))
-                break
-            except asyncio.TimeoutError:
-                tag = check(self.code)
-                if await self.send(tag, wakes=False):
-                    stats.record("inject", name="check", chars=len(tag["content"]))  # RT-6.9 step 2
+        await self._checked(check_after, check_every)
         while True:
+            if not self.confirmed.is_set():
+                # A push failed and ended the confirmation (#539): check the channel again
+                # with a new code before anything else is pushed; the inbox waits meanwhile.
+                self.code = secrets.token_hex(4)
+                await self._checked(check_after, check_every)
             batch: list[dict[str, Any]] = []
             try:
                 batch = list(await wait(self._timeout(wait_cap)))
@@ -567,6 +559,22 @@ class Pusher:
                 else:
                     self.held = held + self.held  # not out: the digest waits
                     await asyncio.sleep(retry_sec)  # held_since is old: no tight loop
+
+    async def _checked(self, check_after: tuple[float, ...], check_every: float) -> None:
+        """Until the session confirms the code: unconfirmed, the session may not see a single
+        push, so the inbox is left to wait_for_events and the listener, which mark read what
+        they hand over. Claude Code drops a push that comes before it registered the channel
+        (some 100 ms after the handshake), and the session may be busy: send the check a
+        little later, then again with growing gaps."""
+        gaps = iter(check_after)
+        while not self.confirmed.is_set():
+            try:
+                await asyncio.wait_for(self.confirmed.wait(), next(gaps, check_every))
+                break
+            except asyncio.TimeoutError:
+                tag = check(self.code)
+                if await self.send(tag, wakes=False):
+                    stats.record("inject", name="check", chars=len(tag["content"]))  # RT-6.9 step 2
 
     @staticmethod
     def _give_back(batch: list[dict[str, Any]], give_back: Callable[[list[dict[str, Any]]], None] | None) -> None:

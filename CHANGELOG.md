@@ -36,8 +36,10 @@ before 0.5.0 are described in the git history.
   lines on a half-hour and six-minute rhythm. Now an unknown view keeps such a holder's crown for
   at most one crown lease after the view last said it holds it, so a server cut off from NATS still
   lets it go; a mirror that ran out while the view still says so is armed again without a new
-  `gained` line; and a channel push that fails ends the channel's confirmation, so that session
-  shows 💤 and loses the crown after one lease. The claim renewal after 23 h still rotates the
+  `gained` line; a holder in a turn keeps it through such a moment too; its own yield or release
+  ends the exception at once. A channel push that fails ends the channel's confirmation (the
+  session shows 💤 and, holding the crown, loses it after one lease) until the session confirms the
+  new check the pusher then sends. The claim renewal after 23 h still rotates the
   crown (RT-6.38 step 1), as the decided amendment says.
 
 ## 0.109.0

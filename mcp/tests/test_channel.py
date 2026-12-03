@@ -613,3 +613,54 @@ def test_reads_real_processes():
 
     assert channel._parent(os.getpid()) == os.getppid()
     assert channel._argv(os.getpid())
+
+
+@pytest.mark.anyio
+async def test_a_failed_push_ends_the_confirmation_and_the_channel_is_checked_again():
+    """ADR-007 amendment 2 point 1 (#539) and fcae45's read of 6bf1cb90: a push that fails ends
+    the confirmation (on_lost: server._channel_lost removes the file), the event goes back to the
+    inbox, and the run checks the channel again with a new code before it pushes anything else;
+    once the session confirms that code, the push goes out. One transient failure costs a check,
+    not the session's channel until its restart."""
+    lost: list[int] = []
+    pusher = _pusher()
+    pusher.on_lost = lambda: lost.append(1)
+    pusher.confirm(pusher.code)  # the channel was confirmed earlier in this process
+    first = pusher.code
+    conn = pusher.connection
+    sent_ok = conn.notify
+    failed = [False]
+
+    async def notify(method, params):
+        if not failed[0] and params["meta"]["kind"] != "channel_check":
+            failed[0] = True
+            raise ConnectionError("dropped")
+        await sent_ok(method, params)
+    conn.notify = notify
+    inbox = [[MENTION], [MENTION]]
+    given_back: list[list[dict]] = []
+
+    async def wait(timeout):
+        if inbox:
+            return inbox.pop(0)
+        await asyncio.sleep(3600)
+
+    codes: list[str] = []
+
+    async def answer():  # the session answers every check it gets, as a live Claude Code does
+        while True:
+            checks = [p for p in conn.sent if p["meta"]["kind"] == "channel_check"]
+            if len(checks) > len(codes):
+                codes.append(pusher.code)
+                pusher.confirm(pusher.code)
+            await asyncio.sleep(0.005)
+
+    with anyio.move_on_after(0.5):
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(answer)
+            await pusher.run(wait, give_back=given_back.append, retry_sec=0.01,
+                             check_after=(0.01,), check_every=10)
+    assert lost == [1] and given_back == [[MENTION]]
+    # the run's own check, then after the failure a second one with a new code, then the push
+    assert len(codes) == 2 and first not in codes and codes[0] != codes[1] and pusher.confirmed.is_set()
+    assert conn.sent == [channel.check(codes[0]), channel.check(codes[1]), channel.notification(MENTION)]

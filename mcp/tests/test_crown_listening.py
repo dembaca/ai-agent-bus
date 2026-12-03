@@ -113,6 +113,20 @@ async def _run(w: World, clock: list[float], monkeypatch: pytest.MonkeyPatch, se
     return seen
 
 
+def _unknown_at_claim(monkeypatch: pytest.MonkeyPatch, switch: Callable[[bool], None]) -> None:
+    """The view turns unknown the moment this agent claims again (the claim's own reconnect), so
+    no known view clears the last \"mine\" before the next read (fcae45's read of 6bf1cb90)."""
+    source = lease._nats_source
+    assert source is not None
+    claim = source.claim
+
+    async def claim_then_unknown(name: str, **kw: Any) -> Any:
+        out = await claim(name, **kw)
+        switch(True)
+        return out
+    monkeypatch.setattr(source, "claim", claim_then_unknown)
+
+
 def _unknown(w: World, monkeypatch: pytest.MonkeyPatch, how: str) -> Callable[[bool], None]:
     """A switch that makes the NATS view unknown (None) the way `how` names (nats_port.crown_view)."""
     records = [False]
@@ -272,6 +286,49 @@ async def test_a_listening_holder_that_takes_up_no_post_still_yields_by_the_miss
     lost = next(t for t, held in seen if not held)
     assert life.ack_wait_sec() <= lost <= life.ack_wait_sec() + BEAT + 1
     assert len(w.fake.claimed_homes) == claims + 1 and w.view().holder == NAME_A  # type: ignore[union-attr]
+
+
+async def test_a_yield_by_the_missing_receipt_followed_by_an_unknown_view_keeps_nothing(
+        clock: list[float], monkeypatch: pytest.MonkeyPatch) -> None:
+    """fcae45's read of 6bf1cb90: after this holder's own yield (it claimed again and moved
+    behind), an unknown view that comes before the next known one keeps no crown for it."""
+    from mattermost_ai_agent_bus.client import post_of
+    w = await _holder(monkeypatch)
+    switch = _unknown(w, monkeypatch, "unsynced")
+    await receipt.arrived(w.port, post_of({"id": "p" * 26, "message": "please look", "user_id": HUMAN,  # type: ignore[arg-type]
+                                           "channel_id": WORK, "create_at": 1}), BOT, False)
+    _unknown_at_claim(monkeypatch, switch)
+    seen = await _run(w, clock, monkeypatch, 3 * 60)
+    lost = next(t for t, held in seen if not held)
+    assert lost <= life.ack_wait_sec() + BEAT + 1  # within the lease the stamp would still cover
+    assert not any(held for t, held in seen if t >= lost) and not lease.crown_held(BOT)
+
+
+async def test_a_release_followed_by_an_unknown_view_keeps_nothing(
+        clock: list[float], monkeypatch: pytest.MonkeyPatch) -> None:
+    """fcae45's read of 6bf1cb90: `release` claims again; an unknown view right after keeps no
+    crown for the releasing agent (no 👑, no for_crown taken up)."""
+    w = await _holder(monkeypatch)
+    switch = _unknown(w, monkeypatch, "unsynced")
+    _unknown_at_claim(monkeypatch, switch)
+    await lease.command(w.port, "release")  # type: ignore[arg-type]
+    assert lease.nats_state().view is None  # unknown from the claim on
+    assert not lease.crown_held(BOT)
+    await lease.set_status(w.port, "renew")  # type: ignore[arg-type]
+    assert not lease.crown_held(BOT)
+
+
+async def test_a_holder_in_a_turn_keeps_the_crown_through_a_short_unknown_view(
+        clock: list[float], monkeypatch: pytest.MonkeyPatch) -> None:
+    """fcae45's read of 6bf1cb90: the bound holds for a holder in a turn too (reachable by its
+    turn, not silent): the reconnect's unknown beat writes no `lapsed` for a busy coordinator."""
+    w = await _holder(monkeypatch)
+    life.turn(True)
+    await lease.set_status(w.port, "working")  # type: ignore[arg-type]
+    switch = _unknown(w, monkeypatch, "unsynced")
+    seen = await _run(w, clock, monkeypatch, 15 * 60, at=lambda t: switch(600 <= t < 700))
+    assert all(held for _, held in seen)
+    assert _log() == [("gained", "nats")]
 
 
 async def test_a_listening_holder_that_takes_up_no_push_still_drops_the_crown_as_silent(
