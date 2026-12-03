@@ -5519,12 +5519,13 @@ The console is the operators' view of the bus itself.
    pane; changed again by the addition of 2026-11-28, issue #283). A top
    bar carries the Choirbus logo and wordmark, which leads to the agents
    list, the three views — Agents (the start page), Asks with the number
-   of open asks (orange when one is the operator's), Stats — the flock
+   of open asks (coral when one is the operator's), Stats — the flock
    stream's state, a
    light/dark toggle and the logged-in operator with the logout. The look is
-   the website's brand: Inter only, the logo's navy as the accent, the
-   site's word colors (orange asks, blue tasks, green done), compact rows,
-   soft shadows, 2 px corners; dark follows the system until the operator
+   the website's brand in the company colours (#547, colour only): Inter only,
+   a navy page in dark, a periwinkle accent in dark and cobalt in light,
+   cobalt buttons, the word colors (coral asks, blue work, green done, amber
+   in check), compact rows, soft shadows, 2 px corners; dark follows the system until the operator
    picks one with the toggle, which this browser keeps. A footer names the
    console's release version and source commit, both from the image build
    (#182). A click on an agent (a row, an entry of the panel "Needs you",

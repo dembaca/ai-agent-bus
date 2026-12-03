@@ -43,6 +43,15 @@ before 0.5.0 are described in the git history.
   pusher then sends; the old code confirms nothing. The claim renewal after 23 h still rotates the
   crown (RT-6.38 step 1), as the decided amendment says.
 
+- **The console in the company colours, colour only (#547).** A navy page in dark, a
+  periwinkle accent in dark and cobalt in light, cobalt buttons, coral asks, blue work, green
+  done, amber in check; the logo's tile is a lighter navy so it shows on the dark bar. Every
+  colour is now a token in `console/web/src/app.css`, the Progress steps' and the asks' new
+  badge's included. No element moved: a box map of every element on Agents, Asks, Progress,
+  Stats and the agent drawer, in both themes, is the same before and after. Text contrast
+  stays at WCAG AA (4.5:1 or more); work blue and done green are a touch darker in light, work
+  blue lighter in dark, than the requested values, same hue, for that.
+
 ## 0.109.0
 
 Needs: bridge on this release before the login service.

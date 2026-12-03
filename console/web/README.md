@@ -39,9 +39,10 @@ image.
   the key caps A to D, go / no-go for an approval with none. Everyone else reads the
   title and the answers as plain text, with no answer box.
 - **The look**: the design the owner agreed on 2026-11-25, in the website's
-  Choirbus brand — tokens in `src/app.css` after `site/src/page.css`, the
-  logo's navy as the accent, the site's word colors (orange asks, blue tasks,
-  green done), Inter only (self-hosted, `src/fonts/`, hashed into `/assets/`
+  Choirbus brand, recoloured to the company colours on 2026-12-03 (#547,
+  colour only) — every colour a token in `src/app.css`: a navy page in dark,
+  a periwinkle accent in dark and cobalt in light, cobalt buttons, the word
+  colors (coral asks, blue work, green done, amber in check), Inter only (self-hosted, `src/fonts/`, hashed into `/assets/`
   by the build), compact rows, soft shadows, 2 px corners. Light by default;
   dark follows `prefers-color-scheme` until the top bar's sun/moon toggle
   picks one, kept in this browser's `localStorage` (`src/theme.ts`; a

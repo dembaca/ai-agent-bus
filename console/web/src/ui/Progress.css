@@ -1,14 +1,6 @@
 /* The Progress page (#326): the agreed canvas "4 · Progress". The step colours are the
    console's word colours: green done, amber in check, blue in progress, orange waits on a
    human, a grey tint open. */
-:root {
-  --step-check: #b98a00;
-  --step-open: rgba(0, 0, 0, .06);
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) { --step-check: #e3c25c; --step-open: rgba(255, 255, 255, .09); }
-}
-:root[data-theme="dark"] { --step-check: #e3c25c; --step-open: rgba(255, 255, 255, .09); }
 
 .progress-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 
@@ -72,12 +64,7 @@
 .goal-step__box {
   height: 40px; display: grid; place-items: center; font-weight: 600; border-radius: 2px; color: var(--ink);
 }
-.goal-step__box--done, .goal-step__box--in-progress { color: #fff; }
-:root[data-theme="dark"] .goal-step__box--done, :root[data-theme="dark"] .goal-step__box--in-progress { color: #111; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .goal-step__box--done,
-  :root:not([data-theme="light"]) .goal-step__box--in-progress { color: #111; }
-}
+.goal-step__box--done, .goal-step__box--in-progress { color: var(--on-step); }
 .goal-step__box--waits-human, .goal-step__box--in-check { color: var(--on-ask); }
 .goal-step__box--on { box-shadow: 0 0 0 2px var(--accent); }
 .goal-step__name { font-size: 11px; line-height: 1.25; overflow-wrap: break-word; hyphens: auto; color: var(--muted); }
@@ -97,7 +84,7 @@
 .goal__note { color: var(--muted); font-size: 12px; margin-top: 4px; }
 
 .goal-trend { display: flex; align-items: flex-end; gap: 3px; height: 44px; margin-top: 6px; }
-.goal-trend__bar { flex: 1; background: var(--idle-bg); border-radius: 1px; min-width: 2px; max-width: 24px; }
+.goal-trend__bar { flex: 1; background: var(--idle); border-radius: 1px; min-width: 2px; max-width: 24px; }
 .goal-trend__bar--last { background: var(--done); }
 /* n/a: a full-height dashed outline, never a short bar that reads as 0 % */
 .goal-trend__bar--na { background: none; border: 1px dashed var(--line); box-sizing: border-box; }

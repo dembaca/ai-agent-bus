@@ -44,8 +44,8 @@
   height: 18px;
   padding: 0 4px;
   border-radius: 9px;
-  background: #d92d20;
-  color: #fff;
+  background: var(--ask-fill);
+  color: var(--on-ask);
   font-size: 11px;
   font-weight: 600;
   line-height: 1;

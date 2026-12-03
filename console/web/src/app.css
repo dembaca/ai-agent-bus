@@ -1,14 +1,16 @@
-/* ai-agent-bus: operator console (ADR-015), in the Choirbus brand of site/
-   (site/src/page.css): Inter only, the logo's navy as the accent, the site's
-   word colors (orange asks, blue tasks, green done). Light by default; dark
-   follows prefers-color-scheme until the top bar's toggle sets data-theme on
-   <html>. Compact, 2 px corners, soft shadows. Plain CSS: tokens here, one
-   file per component beside it.
+/* ai-agent-bus: operator console (ADR-015), in the company colours (#547): navy page,
+   periwinkle accent in dark and cobalt in light, cobalt buttons; the status words in
+   their own colours (coral asks, blue work, green done, amber in check). Inter only.
+   Light by default; dark follows prefers-color-scheme until the top bar's toggle sets
+   data-theme on <html>. Compact, 2 px corners, soft shadows. Plain CSS: every colour is
+   a token here, one file per component beside it.
 
-   Text contrast (WCAG AA, 4.5:1) was checked for every text token on the
-   surfaces it sits on, in both themes — on the page, a card and a hovered
-   row, each tint over each of them: 4.5:1 or more everywhere (muted on bg
-   5.2 light / 6.8 dark; green on its tint over the page 4.9). */
+   Text contrast (WCAG AA, 4.5:1) was checked for every text token on the surfaces it
+   sits on, in both themes: on the page, a card and a hovered row, each tint over each
+   of them, and the text on the buttons, badges and filled steps. The lowest pairs are
+   4.54 (dark: the accent on its soft fill over a hovered row) and 4.61 (light: green on
+   its tint over a hovered row). Work blue and done green are a touch darker in light and
+   work blue lighter in dark than #547's values, same hue, for that. */
 
 @font-face {
   font-family: "Inter";
@@ -21,41 +23,47 @@
 :root {
   color-scheme: light;
 
-  --bg: #f6f6f4;
+  --bg: #f3f4f9;
   --surface: #ffffff;
-  --surface-2: #fafaf9;
-  --hair: rgba(0, 0, 0, .04);
-  --line: rgba(0, 0, 0, .08);
-  --ink: #111111;
-  --text: rgba(0, 0, 0, .72);
-  --muted: rgba(0, 0, 0, .58);
-  --shadow: 0 1px 2px rgba(0, 0, 0, .05), 0 4px 14px rgba(0, 0, 0, .06);
+  /* a hovered row: the soft accent over a surface */
+  --surface-2: color-mix(in srgb, #3450c4 7%, #ffffff);
+  --hair: rgba(14, 19, 34, .05);
+  --line: rgba(14, 19, 34, .10);
+  --ink: #0e1322;
+  --text: #0e1322;
+  --muted: #4c5270;
+  --shadow: 0 1px 2px rgba(14, 19, 34, .06), 0 4px 14px rgba(14, 19, 34, .07);
 
-  /* the logo's navy, and the buttons that carry it */
-  --accent: #140b47;
-  --accent-soft: rgba(20, 11, 71, .07);
-  --btn: #140b47;
-  --on-btn: #fdf6ea;
-  --focus: rgba(11, 98, 196, .6);
+  /* the accent (cobalt here, periwinkle in dark) and the buttons */
+  --accent: #3450c4;
+  --accent-soft: rgba(52, 80, 196, .07);
+  --btn: #3450c4;
+  --on-btn: #ffffff;
+  --focus: #3450c4;
 
-  /* the site's words: asks orange, tasks blue, done green; red for gone */
-  --ask-fill: #f09637;
-  --ask-text: #9a5207;
-  --ask-bg: rgba(240, 150, 55, .12);
+  /* the status words: asks coral, work blue, done green; ask-coloured text for gone */
+  --ask-fill: #e0553e;
+  --ask-text: #b3361f;
+  --ask-bg: rgba(224, 85, 62, .12);
   --on-ask: #1d1206;
-  --task: #0b62c4;
-  --task-bg: rgba(11, 98, 196, .09);
-  --done: #1a6e36;
-  --done-bg: rgba(26, 110, 54, .09);
-  --gone: #b3301e;
-  --gone-bg: rgba(196, 50, 31, .08);
-  --idle: rgba(0, 0, 0, .6);
-  --idle-bg: rgba(0, 0, 0, .05);
+  --task: #2662c3;
+  --task-bg: rgba(38, 98, 195, .09);
+  --done: #1d7446;
+  --done-bg: rgba(29, 116, 70, .09);
+  --gone: #b3361f;
+  --gone-bg: rgba(179, 54, 31, .08);
+  /* organising and trend bars; a quiet chip's tint is the open step's */
+  --idle: rgba(14, 19, 34, .25);
+  --idle-bg: rgba(14, 19, 34, .06);
+  /* the Progress steps: in check amber, an open box the quiet tint, the number on a filled box */
+  --step-check: #a77d00;
+  --step-open: var(--idle-bg);
+  --on-step: #ffffff;
 
   /* the status colors, by the state words the bus carries */
   --state-working: var(--task);
   --state-listening: var(--done);
-  --state-bus: var(--accent);
+  --state-bus: var(--task);
   --state-idle: var(--idle);
   --state-silent: var(--idle);
   --state-offline: var(--gone);
@@ -72,59 +80,65 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #161615;
-    --surface: #1d1d1c;
-    --surface-2: #232322;
-    --hair: rgba(255, 255, 255, .05);
-    --line: rgba(255, 255, 255, .1);
-    --ink: #f3f3f1;
-    --text: rgba(255, 255, 255, .74);
-    --muted: rgba(255, 255, 255, .6);
-    --shadow: 0 1px 2px rgba(0, 0, 0, .5), 0 6px 18px rgba(0, 0, 0, .35);
-    --accent: #b4adf2;
-    --accent-soft: rgba(180, 173, 242, .14);
-    --btn: #fdf6ea;
-    --on-btn: #140b47;
-    --focus: rgba(124, 188, 255, .75);
-    --ask-text: #f09637;
-    --ask-bg: rgba(240, 150, 55, .13);
-    --task: #7cbcff;
-    --task-bg: rgba(124, 188, 255, .14);
-    --done: #6fd08f;
-    --done-bg: rgba(111, 208, 143, .14);
-    --gone: #ff7a6b;
-    --gone-bg: rgba(255, 122, 107, .12);
-    --idle: rgba(255, 255, 255, .66);
-    --idle-bg: rgba(255, 255, 255, .07);
+    --bg: #0e1322;
+    --surface: #151b2e;
+    --surface-2: color-mix(in srgb, #8fa0f0 12%, #151b2e);
+    --hair: rgba(143, 160, 240, .07);
+    --line: rgba(143, 160, 240, .14);
+    --ink: #f2f4fb;
+    --text: #f2f4fb;
+    --muted: #a6abc2;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .45), 0 8px 24px rgba(0, 0, 0, .35);
+    --accent: #8fa0f0;
+    --accent-soft: rgba(143, 160, 240, .12);
+    --btn: #3450c4;
+    --on-btn: #ffffff;
+    --focus: #8fa0f0;
+    --ask-fill: #ff7a5c;
+    --ask-text: #ff8f75;
+    --ask-bg: rgba(255, 122, 92, .13);
+    --task: #81a7ff;
+    --task-bg: rgba(129, 167, 255, .14);
+    --done: #5fd39a;
+    --done-bg: rgba(95, 211, 154, .14);
+    --gone: #ff8f75;
+    --gone-bg: rgba(255, 143, 117, .12);
+    --idle: rgba(166, 171, 194, .32);
+    --idle-bg: rgba(143, 160, 240, .10);
+    --step-check: #e6c35c;
+    --on-step: #0e1322;
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #161615;
-  --surface: #1d1d1c;
-  --surface-2: #232322;
-  --hair: rgba(255, 255, 255, .05);
-  --line: rgba(255, 255, 255, .1);
-  --ink: #f3f3f1;
-  --text: rgba(255, 255, 255, .74);
-  --muted: rgba(255, 255, 255, .6);
-  --shadow: 0 1px 2px rgba(0, 0, 0, .5), 0 6px 18px rgba(0, 0, 0, .35);
-  --accent: #b4adf2;
-  --accent-soft: rgba(180, 173, 242, .14);
-  --btn: #fdf6ea;
-  --on-btn: #140b47;
-  --focus: rgba(124, 188, 255, .75);
-  --ask-text: #f09637;
-  --ask-bg: rgba(240, 150, 55, .13);
-  --task: #7cbcff;
-  --task-bg: rgba(124, 188, 255, .14);
-  --done: #6fd08f;
-  --done-bg: rgba(111, 208, 143, .14);
-  --gone: #ff7a6b;
-  --gone-bg: rgba(255, 122, 107, .12);
-  --idle: rgba(255, 255, 255, .66);
-  --idle-bg: rgba(255, 255, 255, .07);
+  --bg: #0e1322;
+  --surface: #151b2e;
+  --surface-2: color-mix(in srgb, #8fa0f0 12%, #151b2e);
+  --hair: rgba(143, 160, 240, .07);
+  --line: rgba(143, 160, 240, .14);
+  --ink: #f2f4fb;
+  --text: #f2f4fb;
+  --muted: #a6abc2;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .45), 0 8px 24px rgba(0, 0, 0, .35);
+  --accent: #8fa0f0;
+  --accent-soft: rgba(143, 160, 240, .12);
+  --btn: #3450c4;
+  --on-btn: #ffffff;
+  --focus: #8fa0f0;
+  --ask-fill: #ff7a5c;
+  --ask-text: #ff8f75;
+  --ask-bg: rgba(255, 122, 92, .13);
+  --task: #81a7ff;
+  --task-bg: rgba(129, 167, 255, .14);
+  --done: #5fd39a;
+  --done-bg: rgba(95, 211, 154, .14);
+  --gone: #ff8f75;
+  --gone-bg: rgba(255, 143, 117, .12);
+  --idle: rgba(166, 171, 194, .32);
+  --idle-bg: rgba(143, 160, 240, .10);
+  --step-check: #e6c35c;
+  --on-step: #0e1322;
 }
 
 * { box-sizing: border-box; }
@@ -195,7 +209,7 @@ button, input, select { font: inherit; color: inherit; }
   padding: 14px 18px 24px;
   background: var(--bg);
   border-left: 1px solid var(--line);
-  box-shadow: -8px 0 24px rgba(0, 0, 0, .12);
+  box-shadow: -8px 0 24px rgba(14, 19, 34, .12);
 }
 @media (max-width: 799px) {
   .drawer { width: 100vw; border-left: 0; }
@@ -252,7 +266,7 @@ button, input, select { font: inherit; color: inherit; }
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
-  color: var(--idle);
+  color: var(--muted);
   background: var(--idle-bg);
 }
 .pill::before {
