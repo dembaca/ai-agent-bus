@@ -33,7 +33,7 @@ before 0.5.0 are described in the git history.
   (RISK-41, RISK-42). Not built yet: each part takes the full way (hook trust, release and
   signing).
 
-- **Docs: the crown's amendment (ADR-007 amendment 2, #539), decided by the owner, not built yet.**
+- **Docs: the crown's amendment (ADR-007 amendment 2, #539), decided by the owner; built in this release (below).**
   A coordinator started as a channel keeps the crown while idle as long as its channel is
   confirmed and its push works; one that takes up no post meant for it loses it as today. Every
   move of the crown that is no handover will post one line in the home, which no server acts on;
@@ -92,6 +92,31 @@ before 0.5.0 are described in the git history.
   prove nothing until compared with the services. The operator guide's two chapters on the
   hand-out and the pin are written. The host's side (the fetch at start and the comparison)
   comes with its own build.
+
+- **Every move of the crown is told, and `release` names whom it hands to (#539, ADR-007
+  amendment 2 points 2 and 3).** When the crown comes to an agent without a `take` of its own or a
+  `HANDOVER` naming it (an election, a lapsed holder, a self-yield, the claim order, the 23 h
+  claim renewal), its server posts one fyi line in the home, `👑 moved from <old> to <new>: <why>`
+  (props kind `crown_moved` with `from`, `to`, `why`: `lapsed`, `silent`, `idle`, `yielded`,
+  `claim order`), which mentions neither agent, and gives its agent an event `crown_moved`
+  (`to_me: true`). The old holder's server gives its agent the same event (`to_me: false`) and
+  posts nothing; its own `release` or step aside is no move. A takeover already announced by
+  `crown_taken` posts no second line. The line is told, never believed: such a post is quiet (no
+  push, no digest) and no server acts on it; each event comes from the server's own view.
+  `coordinator("release", to=<agent>)` hands to that agent; without `to` the earliest pending
+  `take` comes first, then the agent the crown moved from (this server's own record), if it is a
+  reachable member of the home that stands for the crown, otherwise the claim order or the
+  election. The answer names the agent, except in a Mattermost home with more than one take
+  pending, where it says the crown goes to the election. A handover and a hand-back are no move:
+  nothing is told, also by an agent first for a moment before it steps aside, and the agent that
+  handed the crown back is no previous holder to return it to. The agent handed back to takes it
+  on its own: over NATS its server marks a take when the release's recorded handover comes from
+  the agent its record says the crown moved to; in a Mattermost home the releasing status shows
+  `handed to <agent> until HH:MM:SSZ` for one heartbeat and a crown beat (360 s by default), its
+  server, ticking every crown beat for 30 min after the move, takes it on that mark only from that
+  agent, and the peers leave a free crown to it only for the mark's first crown beat (only when
+  that status is the holder's they saw last). A presence label holding the words `handed to` is dropped, as
+  one holding `take pending` already was.
 
 ## 0.109.0
 

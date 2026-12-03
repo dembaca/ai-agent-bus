@@ -80,7 +80,9 @@ def test_stats_report_reads_the_channel_with_the_bots_session(monkeypatch):
 # human's and no task (13,478 measured with push, trusted humans and a NATS home).
 # + 100 (#474's outbox): the attach tool's description teaches the plain-name-in-the-outbox
 # flow (13,534 measured with push, trusted humans and a NATS home).
-STATIC_BOUND = 13_600
+# + 50 (#539, ADR-007 amendment 2 point 3): the coordinator tool's `to` argument and its rule
+# (13,627 measured with push, trusted humans and a NATS home).
+STATIC_BOUND = 13_650
 
 
 def static_text_in(env_overrides: dict[str, str]) -> int:

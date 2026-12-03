@@ -67,7 +67,8 @@ session dies. Its posts start with 👑. You never claim it by hand: without a
 crown anywhere, the oldest reachable peer takes it (in a home over NATS the lowest crown claim holds it, RT-6.38). Ask
 `coordinator("who")`. If you are alone, you coordinate. Posts for the 👑 get
 👀 once it has them, ⏳ during its turn (RT-6.12); neither in 45 s +
-2.5 min: a peer takes the crown.
+2.5 min: a peer takes the crown. A move without a handover: your event
+`crown_moved` (`to_me`, `from`, `why`) and a line in the home, never acted on (RT-6.6 step 11).
 
 When you wear the crown, or are about to take it, read
 [coordinator.md](coordinator.md) first: handover, assignment table,

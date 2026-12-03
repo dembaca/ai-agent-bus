@@ -76,14 +76,18 @@ USAGE = "usage"
 # The server's line in the home when it took the crown over (ADR-007 step 4, RT-6.6
 # step 10): fyi, for people; props.a2a.holder names the holder it took it from.
 CROWN_TAKEN = "crown_taken"
-_OWN = (ASK, PERMISSION, REMINDER, ASK_LINK, ASK_MODE, MANDATE, USAGE, CROWN_TAKEN)
+# The server's line in the home when the crown moved to its agent without a take or a
+# handover (ADR-007 amendment 2 point 2, RT-6.6 step 11): fyi, for people; props.a2a.from,
+# to and why. Told, never believed: no server acts on one (crownmove.py).
+CROWN_MOVED = "crown_moved"
+_OWN = (ASK, PERMISSION, REMINDER, ASK_LINK, ASK_MODE, MANDATE, USAGE, CROWN_TAKEN, CROWN_MOVED)
 # Posts the server sends on its own: no post of the agent's, so they neither undo
 # a sign-off (ownpost.py) nor count as its activity (stall.py).
-SERVER_OWN = (REMINDER, USAGE, CROWN_TAKEN)
+SERVER_OWN = (REMINDER, USAGE, CROWN_TAKEN, CROWN_MOVED)
 # An agent's posts no other agent needs a turn for: they wake nobody and enter no
 # digest (the roster carries the number, RT-6.6 steps 9 and 10). Only an agent's
 # props count.
-QUIET = (USAGE, CROWN_TAKEN)
+QUIET = (USAGE, CROWN_TAKEN, CROWN_MOVED)
 # The wire door of the core (arc42 §5.1): the meanings the core speaks in
 # (model.Mark, Answer, StatusMark) and what they look like in Mattermost
 # (symbols.py, the one place that knows the characters and shortcodes).
@@ -194,7 +198,7 @@ def state(kind: str | None) -> str | None:
 def intent(kind: str | None) -> str | None:
     if kind in (ASK, PERMISSION):
         return REPLY
-    if kind in (REMINDER, ASK_MODE, MANDATE, USAGE, CROWN_TAKEN):
+    if kind in (REMINDER, ASK_MODE, MANDATE, USAGE, CROWN_TAKEN, CROWN_MOVED):
         return FYI
     return WORDS.get((kind or "").upper(), _NONE)[2]
 
@@ -245,6 +249,14 @@ def props(message: str = "", to: str = "", kind: str = "",
     if note:
         out["a2a"] = note
     return out or None
+
+
+def crown_moved_props(old: str, new: str, why: str) -> dict[str, Any]:
+    """The props of the server's `crown_moved` line (ADR-007 amendment 2 point 2, #539): the kind
+    and who had it, who has it, why; told, never believed (no server acts on them)."""
+    out = props(kind=CROWN_MOVED) or {}
+    out["a2a"] = {**out.get("a2a", {}), "from": old, "to": new, "why": why}
+    return out
 
 
 # RT-6.16 step 8: the props an agent may add to its own posts (post_message,

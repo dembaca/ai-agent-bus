@@ -125,6 +125,18 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     from mattermost_ai_agent_bus import crownlog as _crownlog
 
     monkeypatch.setattr(_crownlog, "_explained", True)  # no crown held in the log at a test's start
+    monkeypatch.setattr(_crownlog, "_last_lost", "")
+    # ADR-007 amendment 2 points 2 and 3 (#539): the moves this server saw and has to tell.
+    from mattermost_ai_agent_bus import crownmove as _crownmove
+
+    for _name in ("_seen", "_came_from", "_went_to"):
+        monkeypatch.setattr(_crownmove, _name, None)
+    monkeypatch.setattr(_crownmove, "_left", False)
+    monkeypatch.setattr(_crownmove, "sink", lambda text, fields: None)
+    monkeypatch.setattr(_lease, "_to_tell", [])
+    monkeypatch.setattr(_lease, "_hand", None)
+    monkeypatch.setattr(_lease, "_hand_watched", 0.0)
+    monkeypatch.setattr(_crownmove, "_went_at", 0.0)
     # The crown's handover over NATS (RT-6.38 step 12): the named agent, the step-asides done.
     monkeypatch.setattr(_lease, "_handover_to", None)
     monkeypatch.setattr(_lease, "_stepped_aside", set())

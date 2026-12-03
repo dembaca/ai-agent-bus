@@ -202,6 +202,21 @@ REPLAY_SEEN_MAX = 5000  # people's events the replay remembers by count, not tim
 MM_CHANNEL_MAX = 10_000  # Mattermost post ids whose channel is kept for thread and reactions
 
 
+
+def _handover_of(got: tuple[str, str, float] | None, now: float, me: str, standing: Sequence[str],
+                 pending: Callable[[str], bool]) -> tuple[tuple[str, str, float] | None, str]:
+    """RT-6.38 step 12: (the handover that counts, the holder that handed back to this session).
+    A recorded handover younger than HANDOVER_SEC counts when its holder and its taker stand and
+    the taker's take is pending; the holder that named the taker must stand too, as any holder
+    does (a peer by its login record, step 2): the bus recorded it by the raw claim order alone
+    (#478's read). handed_by (ADR-007 amendment 2 point 3): the holder of a young one naming this
+    session, standing, whether or not its take is pending: its server takes a hand-back only from
+    the agent its own record says the crown moved to (crownmove.went_to), '' otherwise."""
+    if got is None or not (now - got[2] < natsbus.HANDOVER_SEC and got[0] in standing):
+        return None, ""
+    handed_by = got[0] if got[1] == me else ""
+    return (got if got[1] in standing and pending(got[1]) else None), handed_by
+
 class NatsPortError(Exception):
     """A NATS operation of the port failed. The text never holds content, a token
     or a seed."""
@@ -4749,18 +4764,13 @@ class NatsPort:
             return (got is not None and flags.get(agent, (False, ""))[0]
                     and bus.server_now - got[1] < natsbus.TAKE_PENDING_SEC)
 
-        handover = bus.handover(home)
-        # The holder that named the taker must stand too, as any holder does (a peer by its login
-        # record, step 2): the bus recorded it by the raw claim order alone (#478's read).
-        if handover is not None and not (bus.server_now - handover[2] < natsbus.HANDOVER_SEC
-                                         and handover[0] in standing and handover[1] in standing
-                                         and pending(handover[1])):
-            handover = None
+        handover, handed_by = _handover_of(bus.handover(home), bus.server_now, me, standing, pending)
         return lease.CrownView(me=me, holder=standing[0] if standing else "", candidates=tuple(standing),
                                member=bus.is_member(home, me),
                                claim_age=bus.server_now - mine[1] if mine is not None else None,
                                claimants=tuple(order), members=tuple(sorted(a for a in seen if bus.is_member(home, a))),
-                               why=why, take_pending=pending(me), handover=handover)
+                               why=why, take_pending=pending(me), handover=handover,
+                               takers=tuple(a for a in standing if a != me and pending(a)), handed_by=handed_by)
 
     def crown_unknown_why(self, home: str) -> str:
         """Why the last crown_view of a home was unknown for the login records (#397): '' when

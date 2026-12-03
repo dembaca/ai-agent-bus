@@ -28,8 +28,10 @@ log = logging.getLogger(__name__)
 
 
 # Events the server raises itself, with no post behind them: a stall (RT-6.19),
-# a question passed on to the human (RT-6.25 step 6), a queued ask posted (RT-6.11).
-OWN_EVENTS = ("stall", askroute.KIND, askroute.POSTED)
+# a question passed on to the human (RT-6.25 step 6), a queued ask posted (RT-6.11), the
+# crown moved to or from this agent by its server's own view (ADR-007 amendment 2 point 2,
+# crownmove.py; never a post's: a crown_moved post is QUIET).
+OWN_EVENTS = ("stall", askroute.KIND, askroute.POSTED, a2a.CROWN_MOVED)
 # Of these, the ones that only inform (RT-6.14 step 8): a stall wakes the 👑, they do not.
 FYI_EVENTS = (askroute.KIND, askroute.POSTED)
 
@@ -779,12 +781,14 @@ class WebSocketInbox:
             self._gate_tasks.add(task)
             task.add_done_callback(self._gate_tasks.discard)
 
-    def notify(self, kind: str, message: str) -> None:
+    def notify(self, kind: str, message: str, fields: dict[str, Any] | None = None) -> None:
         """Queue an event the server raises itself, with no post behind it
-        (RT-6.19: a stall); delivered like any other."""
+        (RT-6.19: a stall); delivered like any other. fields: what the event
+        carries beside its text (crown_moved: to_me, from, to, why)."""
         now = int(time.time() * 1000)
         self._queue.put_nowait(ClassifiedEvent(kind=kind, post=_made_up(
-            {"id": "", "message": message, "create_at": now}, id="", message=message, create_at=now)))
+            {"id": "", "message": message, "create_at": now}, id="", message=message, create_at=now),
+            raw=dict(fields) if fields else None))
         self._queued()
 
     def _queued(self) -> None:
