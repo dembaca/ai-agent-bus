@@ -161,7 +161,7 @@ def test_every_bus_error_says_only_what_the_bus_wrote() -> None:
     package = _Package()
     sites = [(f"{p.name}:{node.lineno}", node, package.module(p)) for p, tree in package.trees.items()
              for node in ast.walk(tree) if isinstance(node, ast.Call) and _name(node.func) in package.classes]
-    assert len(sites) >= 10, sites  # the issue's refusals are there: the walk is not empty
+    assert len(sites) >= 16, sites  # the issue's refusals are there: the walk is not empty
     bad = [where for where, call, module in sites if not _allowed(call, module)]
     assert bad == [], f"a BusError with an argument that is no literal or constant template: {bad}"
 

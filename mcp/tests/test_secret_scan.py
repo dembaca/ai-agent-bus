@@ -78,6 +78,10 @@ CORPUS = [
     ("seed " + _FAKE_SEED + " in it", _FAKE_SEED), (_KEY_BLOCK + " x", "b3Bl" * 6), ("a " + _PGP_BLOCK + " pasted", "lQOY" * 2),
     ("login failed for " + "z" * 26, "z" * 26), ("a run " + "A1b2C3d4" * 4, "A1b2C3d4" * 4),
     ("mysql -u root -p hunter2 db", "hunter2"),
+    # the crown's read of af2c5c43: the cheap ones
+    ("otp 123456", "123456"), ("psk=hunter2", "hunter2"), ("Kennwort: hunter2", "hunter2"),
+    ("mysql -u root -phunter2", "hunter2"), ("connect admin:hunter2@db:5432 failed", "admin:hunter2"),
+    ("https://user:pa/ss9@host/x", "pa/ss9"),
 ]
 
 
@@ -107,7 +111,7 @@ def test_a_value_without_a_secret_s_word_is_redacted_in_place() -> None:
 READABLE = [
     "post failed with 403", "the thread is gone", "connection refused", "timeout after 30 s",
     "the agent nats-zaw46q5xueykrszja7mp3tu47 is gone", "see /usr/local/share/mm-agent-bus/state/file.env",
-    "3 tests failed", "no such channel: ~web-app",
+    "3 tests failed", "no such channel: ~web-app", "see https://www.npmjs.com/package/@scope/x",
 ]
 # What it hides now, by the gate's words inside a word: the cost, as in 0.108.0 (the crown's cut).
 HIDDEN_COST = [

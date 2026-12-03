@@ -20,7 +20,12 @@ without such a word still loses every value the detectors find:
   one, a 26-character Mattermost id only where a word naming an id stands before it
   (`post 9qftu…`, #429, #441), and a name-shaped run (`CB_BRIDGE_MM_ADMIN_TOKEN_FILE`, words
   joined by `_`, `-`, `.` or `/`) is no value either;
-- `curl -u <user>:<password>` and `-p <password>`.
+- `curl -u <user>:<password>`, `-p <password>` and `-p<password>`, and on an error line a
+  userinfo with a `/` in it or without a scheme (`admin:pw@db:5432`).
+
+Named limits (RT-6.11 step 1): a value after a word that is not on the gate's list
+(`invalid value: hunter2`) is shown when the detectors do not know its shape, and so is a gate
+word spelled with lookalike or zero-width characters.
 
 A file's line takes #521's rule instead (its key list, any value after `=`/`:`, a JSON key).
 
@@ -104,13 +109,19 @@ def _name_shaped(run: str) -> bool:
 # The word gate of an error line not written by the bus (`error_text`): the old gate's words
 # (`_SECRETISH`) and the finds of the crown's last read of #530 (`pass` covers `--password`,
 # `passcode`; `auth` covers `oauth`, `unauthorized`; `key` covers `nkey`), matched anywhere in a
-# word and in any case; `pw` and `pin` only as words of their own. Hiding whole is cheap here:
-# it is what 0.108.0 did with every such line.
+# word and in any case (`kennwort` too); `pw`, `pin`, `otp` and `psk` only as words of their own
+# (the crown's read of af2c5c43). Hiding whole is cheap here: it is what 0.108.0 did with every
+# such line.
 _GATE = re.compile(
     r"(?i)pass|pwd|secret|token|cred|auth|cookie|bearer|basic|jwt|sess|sig|code|key|seed|enroll"
-    r"|priv|(?<![A-Za-z0-9])(?:pw|pin)(?![A-Za-z0-9])"
+    r"|priv|kennwort|(?<![A-Za-z0-9])(?:pw|pin|otp|psk)(?![A-Za-z0-9])"
     r"|://[^\s/@]+@")
-_DASH_P = re.compile(r"(?<!\S)-p[ \t]{1,8}(\S{1,256})")  # a client's `-p <password>`
+# A client's `-p <password>` or `-p<password>` (mysql's), and a userinfo on an error line that a
+# file's URL never has: one with a `/` in the password, or one without a scheme
+# (`admin:pw@db:5432`). Error lines only: a file's `@scope/pkg` path is no credential.
+_DASH_P = re.compile(r"(?<!\S)-p(?:[ \t]{1,8})?(\S{1,256})")
+_USERINFO_SLASH = re.compile(r"://([^\s@/]{0,256}:[^\s@]{1,256})@")
+_USERINFO_BARE = re.compile(r"(?<![\w/:.@%+-])([A-Za-z0-9._%+-]{1,64}:[^\s@/]{1,256})@[A-Za-z0-9.-]{1,253}")
 
 
 def _key_blocks(text: str) -> Iterator[tuple[int, int]]:
@@ -162,8 +173,9 @@ def _spans(text: str, named_ids: bool, file: bool) -> Iterator[tuple[int, int]]:
         return
     for m in _CURL_USER.finditer(text):
         yield m.span(1)
-    for m in _DASH_P.finditer(text):
-        yield m.span(1)
+    for pattern in (_DASH_P, _USERINFO_SLASH, _USERINFO_BARE):
+        for m in pattern.finditer(text):
+            yield m.span(1)
     yield from _runs(text, named_ids)
 
 

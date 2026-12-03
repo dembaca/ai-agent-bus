@@ -3983,7 +3983,7 @@ class NatsPort:
         except TimeoutError:
             log.warning("nats: the bridge did not answer the thread lookup within %.0f s",
                         bridge_requests.HISTORY_SEC)
-            raise NatsPortError(
+            raise NatsPortRefusal(
                 "the bridge did not answer the lookup of that post's thread within "
                 f"{bridge_requests.HISTORY_SEC:.0f} s: ask again, or pass the channel it is in") from None
 
@@ -4009,7 +4009,7 @@ class NatsPort:
         except TimeoutError:
             log.warning("nats: the bridge did not answer the thread lookup within %.0f s",
                         bridge_requests.HISTORY_SEC)
-            raise NatsPortError(
+            raise NatsPortRefusal(
                 "the bridge did not answer the lookup of that post's thread within "
                 f"{bridge_requests.HISTORY_SEC:.0f} s: ask again, or pass the channel it is in") from None
 
