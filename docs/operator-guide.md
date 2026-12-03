@@ -445,18 +445,19 @@ section prepares the hand-out.
 
    A bad value stops the console's start and names the setting: the three web
    addresses `https://`, the NATS address `tls://`, no user, query or fragment in any
-   of them, every key entry a key, no control character anywhere. Never served: the
+   of them, the NATS addresses comma-separated, every key entry a key, no blank,
+   backslash, control or format character (a bidi mark, a zero-width space) anywhere.
+   Never served: the
    trusted humans (each person sets their own), the CA file, the fingerprint.
 2. **Behind a reverse proxy,** list it in `CB_CONSOLE_TRUSTED_PROXIES` (IPs or CIDRs),
    so the endpoint's bound counts each client (20 a minute) beside the global 300 a
    minute; without it the global bound alone applies. Make the proxy append the
    client's address to `X-Forwarded-For`; the console reads it as the bridge does.
 3. **Compute the fingerprint** from where a person will fetch it, with the console
-   server's command, from a checkout or from the console's image:
+   server's command from a checkout of the release:
 
    ```bash
    uv run --directory console/server console-settings-fingerprint https://console.example.test
-   docker run --rm --entrypoint python3 <console image> -m console_server.fingerprint https://console.example.test
    ```
 
    It prints the six values under the fingerprint (the issuer, the client id, the NATS
