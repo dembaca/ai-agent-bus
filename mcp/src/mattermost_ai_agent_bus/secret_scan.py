@@ -11,11 +11,13 @@ A value counts, never a name: `CB_MM_BOT_TOKEN` or "the session" in a text stay 
 - the credential after `Bearer` or `Basic`, the userinfo of a URL (`scheme://user:pw@`; `git`
   alone as the user passes, a remote's), and a `.netrc` line (two tokens on their own, or after
   its `machine`/`account`/`macdef`/`default` word);
-- the value of an assignment whose key names a secret (`k=v`, `k: v`, `"k": "v"`), unless the
-  value is a state word (`auth: none`, `token: expired`) or prose (`cookie: chocolate chip`, a
-  lower-case word with more words after it); after a key and only a space (`password 'x'`,
-  `X-Enrollment-Secret abc123`) only a credential-looking value (a digit, mixed case, a sign
-  or 16 characters and more) counts, so `MM_REG_SECRET is required` stays whole;
+- on an error line, the value of an assignment whose key names a secret (`k=v`, `k: v`,
+  `"k": "v"`, `password 'x'`, `X-Enrollment-Secret abc123`; the key word not inside a word, so
+  `monkey:` and `author:` pass): a quoted value always, to its closing quote; else unless a
+  state word (`auth: none`, `token: expired`) or, for a key other than a password's or a
+  secret's, prose (`cookie: chocolate chip`); after only blanks, a credential-looking value; and
+  under `code` or `key` only after `=`/`:` and a strong value (`exit code: 1`, `missing key:
+  channel_id` stay whole). A file's line takes #521's rule instead: its key list, any value;
 - any other run of 20 or more key characters that is no id: a NATS name (`nats-…`) never is
   one, a 26-character Mattermost id only where a word naming an id stands before it
   (`post 9qftu…`, #429, #441), and a name-shaped run (`CB_BRIDGE_MM_ADMIN_TOKEN_FILE`, words
@@ -62,22 +64,35 @@ _NETRC_WORD = re.compile(r"(?i)\b(?:password|login)\b")
 # character: #521's 85 s for 10 MiB); `git` alone as the user is a remote's, not a credential.
 _USERINFO = re.compile(r"://([^\s/@]{1,256})@")
 _GIT_USER = "git"
-# `auth` and `cookie` are not keys here (GLM's ruling on #408): `auth: none` and `cookie:
-# chocolate chip` are pinned false positives of the file scan; an Authorization header's
-# credential is the Bearer/Basic pattern's.
-_SECRET_KEY = (r"(?:token|secret|password|passwd|pwd|passphrase|credential|key"
-               r"|session|seed|sig|signature|code|jwt|enrollment)")
-# The key word (anywhere in a name: only the value is redacted, so the name's start is never
-# needed, and starting at the key word keeps the scan linear), the rest of the name, then `=` or
-# `:` (an assignment) or only blanks (`password 'x'`), then the value.
+# The assignment on an error line (#408, fcae45's read of #530): the key word with a left boundary
+# (no letter before it, except a camelCase capital: `apiKey`), so `monkey`, `assigned`, `keyword`
+# pass, and a separator, a capital or the end right after it, so `author` passes; then `=`/`:` or
+# blanks, then the value, a quoted one to its closing quote.
+_STRONG_KEYS = (r"api[_-]?key|access[_-]?key|private[_-]?key|secret[_-]?key|client[_-]?secret"
+                r"|refresh[_-]?token|mm[_-]?auth|authorization|passphrase|password|passwd|pwd"
+                r"|secret|token|credentials?|enrollment|auth|cookie|session|seed|signature|sig|jwt")
+# A weak key needs `=`/`:` and a strong value: `exit code: 1`, `missing key: channel_id` (fcae45)
+_WEAK_KEYS = r"code|key"
+_PASSWORDS = frozenset({"password", "passwd", "pwd", "passphrase", "secret"})  # no prose exemption
 _ASSIGNED = re.compile(
-    r"(?i)" + _SECRET_KEY + r"[A-Za-z0-9_.-]{0,40}"
-    r"[\"']?([ \t]{0,3}[:=]|[ \t]{1,3})[ \t]{0,3}[\"']?([^\s\"',;)\]}]{1,512})")
+    r"(?:(?<![A-Za-z])|(?<=[a-z])(?=[A-Z]))"
+    r"(?P<key>(?i:" + _STRONG_KEYS + "|" + _WEAK_KEYS + r"))(?![a-z])[A-Za-z0-9_.-]{0,40}"
+    r"[\"']?(?P<sep>[ \t]{0,3}[:=]|[ \t]{1,3})[ \t]{0,3}"
+    r"(?:\"(?P<dq>[^\"\n]{1,512})\"|'(?P<sq>[^'\n]{1,512})'|(?P<bare>[^\s\"',;)\]}]{1,512}))")
+_WEAK = re.compile(r"(?i:" + _WEAK_KEYS + ")")
+# A file's assignment (#521's rule, kept whole for the file scan): its own key list, any value after
+# `=`/`:`, and a JSON key; `auth: none` and `cookie: chocolate chip` pass, `code`/`key` are no key.
+_FILE_ASSIGNED = re.compile(
+    r"(?i)(?:token|secret|secret_key|refresh_token|password|passwd|pwd|credential|authorization"
+    r"|api_key|apikey|access_key|private_key|client_secret|mm_auth|enrollment)\s*[:=]\s*[\x21-\x7e]"
+    r"|\"(?:password|secret|token|refresh_token|credential|api_key|client_secret|access_key"
+    r"|secret_key)\"\s*:\s*\"")
 _STATE_WORDS = frozenset({"none", "null", "nil", "true", "false", "yes", "no", "on", "off", "empty",
                           "unset", "missing", "required", "invalid", "expired", "ok", "set",
                           "given", "refused", "denied", "unknown", "absent", "present"})
 _WORD = re.compile(r"[a-z]{1,40}")
 _PROSE_NEXT = re.compile(r"[ \t]{1,3}[a-z]{2,}")
+_LETTER, _DIGIT = re.compile(r"[A-Za-z]"), re.compile(r"[0-9]")
 _RUN = re.compile(r"[A-Za-z0-9+/_.-]{20,}={0,2}")  # `=` only as base64's padding: `K=v` is two
 _NATS_NAME = re.compile(r"nats-[a-z0-9]{24,26}")
 _MM_ID = re.compile(r"[a-z0-9]{26}")
@@ -111,16 +126,35 @@ def _credential_like(value: str) -> bool:
             or not value.isalnum() or len(value) >= 16)
 
 
+def _strong_value(value: str) -> bool:
+    """A weak key's value that is a credential: 16 characters and more, or 8 with a letter and a
+    digit (`exit code: 1`, `status code: 500`, `missing key: channel_id` stay readable)."""
+    return len(value) >= 16 or (len(value) >= 8 and bool(_LETTER.search(value))
+                                and bool(_DIGIT.search(value)))
+
+
 def _a_value(text: str, m: re.Match[str]) -> bool:
-    """Whether an assignment's match holds a value to redact (see the module's list)."""
-    value = m.group(2)
+    """Whether an error line's assignment match holds a value to redact (see the module's list)."""
+    if m.group("dq") is not None or m.group("sq") is not None:
+        return True  # a quoted value always counts, to its closing quote
+    key, value = m.group("key").lower(), m.group("bare")
+    assignment = m.group("sep").strip() in (":", "=")
     if value.lower() in _STATE_WORDS:
         return False
-    if _WORD.fullmatch(value) and _PROSE_NEXT.match(text, m.end()):
+    if _WEAK.fullmatch(key):
+        return assignment and _strong_value(value)
+    if key not in _PASSWORDS and _WORD.fullmatch(value) and _PROSE_NEXT.match(text, m.end()):
         return False  # prose: `cookie: chocolate chip`
-    if m.group(1).strip() in (":", "="):
-        return True
-    return _credential_like(value)  # only blanks after the key
+    return assignment or _credential_like(value)
+
+
+def _assigned(text: str) -> Iterator[tuple[int, int]]:
+    """An error line's assignments that hold a value to redact: the value's span, a quoted one's
+    inside its quotes."""
+    for m in _ASSIGNED.finditer(text):
+        if _a_value(text, m):
+            v = "dq" if m.group("dq") is not None else "sq" if m.group("sq") is not None else "bare"
+            yield m.span(v)
 
 
 def _runs(text: str, named_ids: bool) -> Iterator[tuple[int, int]]:
@@ -153,11 +187,12 @@ def _spans(text: str, named_ids: bool, file: bool) -> Iterator[tuple[int, int]]:
         # from its first login or password word to the line's end; `machine <host>` stays
         word = _NETRC_WORD.search(text, m.start(), m.end())
         yield (word.start() if word else m.start()), _line_end(text, m.start())
-    for m in _ASSIGNED.finditer(text):
-        if _a_value(text, m):
-            yield m.span(2)
-    if not file:
-        yield from _runs(text, named_ids)
+    if file:
+        for m in _FILE_ASSIGNED.finditer(text):
+            yield m.span()  # the file scan names the line; nothing of it is shown
+        return
+    yield from _assigned(text)
+    yield from _runs(text, named_ids)
 
 
 def findings(text: str, *, named_ids: bool = False, file: bool = False) -> list[tuple[int, int]] | None:
@@ -197,7 +232,8 @@ def http_gate(text: str) -> bool:
     """Whether an HTTP error's path, method or reason may not be shown (`server._http_cause`,
     #263, unchanged by #408): a word that names a credential, or any value `findings` takes (a
     token in a path, also URL-encoded, is a 26-character run)."""
-    return bool(_SECRETISH.search(text) or findings(text))
+    found = findings(text)
+    return bool(_SECRETISH.search(text)) or found is None or bool(found)  # not judged: gated
 
 
 def secret_lines(text: str) -> list[int]:

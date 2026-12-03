@@ -145,3 +145,46 @@ def test_a_file_scan_leaves_out_the_long_run_rule() -> None:
     for line in ("x" * 4000, "sha256 " + "0123456789abcdef" * 4, "a risk-based-authentication-model"):
         assert secret_scan.secret_lines(line) == [], line
     assert secret_scan.redact("x" * 40) == R
+
+
+# fcae45's read of #530: the error line and the file each by their own rule, both directions.
+ERROR_LEAKS = [  # (text, the value that must go)
+    ("invalid password 'hunter'", "hunter"), ("password: hunter rejected by host", "hunter"),
+    ('{"password": "three word pass"}', "three word pass"), ('password="with some blanks"', "with some blanks"),
+    ("auth=abcdef", "abcdef"), ("x-auth: abcdef", "abcdef"), ("Cookie: sid=abcdef", "abcdef"),
+    ("SECRET_KEY=abc", "=abc"), ('{"refresh_token": "abc"}', '"abc"'), ("apiKey=abcdefgh", "abcdefgh"),
+]
+ERROR_WHOLE = ["exit code 1", "exit code: 1", "HTTP status code 500", "missing key: channel_id", "assigned: 3",
+               "author: alice", "keyword: value", "monkey: banana"]
+FILE_PASSES = ["keyword: value", "monkey: banana", "exit code: 1", '"code": 200', "status_code: 404", "key: name",
+               "design: v2", "auth: none", "cookie: chocolate chip"]
+FILE_CAUGHT = ["authorization: abcdef", "mm_auth=abcdef", "password: two words", '"password": "two words"']
+
+
+@pytest.mark.parametrize(("text", "value"), ERROR_LEAKS, ids=[f"e{i}" for i in range(len(ERROR_LEAKS))])
+def test_an_error_lines_lower_case_or_quoted_secret_goes(text: str, value: str) -> None:
+    got = secret_scan.redact(text)
+    assert got is not None and value not in got and R in got, (text, got)
+
+
+@pytest.mark.parametrize("text", ERROR_WHOLE)
+def test_an_ordinary_error_line_keeps_its_value(text: str) -> None:
+    assert secret_scan.redact(text) == text
+
+
+@pytest.mark.parametrize("line", FILE_PASSES)
+def test_an_ordinary_file_line_passes(line: str) -> None:
+    assert secret_scan.secret_lines(line) == []
+
+
+@pytest.mark.parametrize("line", FILE_CAUGHT)
+def test_a_files_assignment_is_caught_with_any_value(line: str) -> None:
+    """#521's rule for a file, kept whole: its key list and any value."""
+    assert secret_scan.secret_lines(line) == [1]
+
+
+def test_an_http_part_too_long_to_judge_is_gated() -> None:
+    """fcae45: `findings` answers None over MAX_LINE; the HTTP gate must close on it."""
+    assert secret_scan.http_gate("/hooks/" + "q" * 26)
+    assert secret_scan.http_gate("/x/" + "a" * (secret_scan.MAX_LINE + 10))
+    assert not secret_scan.http_gate("/api/v4/posts")
