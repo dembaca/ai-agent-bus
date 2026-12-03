@@ -61,6 +61,16 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **A person's file reaches a session without a bot also by the history and the catch-up (#528,
+  RT-6.42 step 2, RT-6.23 step 1).** A person's Mattermost post with a file came to a session
+  without a bot with its count but no id when it was read back from the bridge's history (plan B
+  piece 5) or carried by the bridge's catch-up after a socket gap, so `get_file` had nothing to
+  fetch. Both now name the files' ids by the live event's rule: only while plan B piece 15 is on
+  for the channel and the bridge's file handler is wired, the count alone otherwise. The MCP
+  server checks a history answer's `file_ids` as it checks a live body's (at most 10, each an
+  id, none twice), keeps the count alone for a list that fails, and notes their channel so
+  `get_file` takes the bridge's file request there, which still checks that the file lies in
+  that channel.
 - **The sweep removes every per-bot state file of a gone bot (#327).** `bin/mm-agent-sweep.sh` knew only
   some of the kinds the MCP server keeps per bot id, so a gone bot's `threads-`, `unanswered-`,
   `remind-`, `read-`, `stall-`, `notice-`, `theft-`, `askmode-` and `channel-` files and its `asks-`,

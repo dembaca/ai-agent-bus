@@ -414,11 +414,27 @@ async def row4() -> None:
         with urllib.request.urlopen(req, timeout=20) as resp:
             fid = json.loads(resp.read())["file_infos"][0]["id"]
         token_f = f"smoke-4f-{int(time.time())}"
-        mm("POST", "/posts", {"channel_id": ch, "message": f"@{name} file {token_f}", "file_ids": [fid]}, token=tok)
+        posted = mm("POST", "/posts", {"channel_id": ch, "message": f"@{name} file {token_f}", "file_ids": [fid]},
+                    token=tok)
         ev = await events_until(a, mentions(token_f))
         check(row, ev is not None, "alice's post with a file reaches the agent")
         check(row, ev is not None and bool((ev.get("post") or {}).get("files")),
               "that event names the file (fails on 0.106.0: no files over NATS)", ev)
+        # #528, RT-6.42 step 2: a session started afterwards reads the post back from the
+        # bridge's history (piece 5), with the file's id (piece 15), and get_file serves it.
+        h = await logged_in("smoke-4h", row)
+        if h is not None:
+            try:
+                got = await h.call("get_thread", post_id=posted["id"], raw=True)
+                back = next((p for p in _posts(got) if p.get("id") == posted["id"]), {})
+                check(row, fid in (back.get("file_ids") or []),
+                      "a session started afterwards reads the file's id back from the history "
+                      "(fails before #528: the count alone)", back)
+                served = await h.call("get_file", file_id=fid)
+                check(row, isinstance(served, dict) and "row 4 file" in str(served.get("text", "")),
+                      "get_file serves that file to it over the bridge", served)
+            finally:
+                await h.__aexit__()
     finally:
         await a.__aexit__()
 

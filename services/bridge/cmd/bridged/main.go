@@ -162,7 +162,8 @@ func run(log *slog.Logger) error {
 			perm.Run(ctx)
 		}()
 		hist := &history.Handler{Log: log, Team: cfg.MMTeam, Presence: snapshot,
-			Switches: planb, People: accounts}
+			Switches: planb, People: accounts,
+			FileCopies: true} // the file handler is wired just below (fileCopies), RT-6.42 step 2
 		if bots != nil {
 			hist.Bots = bots
 		}

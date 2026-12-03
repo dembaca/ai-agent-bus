@@ -81,7 +81,7 @@ containers: the smoke test starts real MCP servers on the host, as a session doe
   person of the test realm, without a browser (standard library only).
 - `dir.sh <authd dir command>` runs `authd dir` from this checkout against the
   admin API, its login answered as alice: `./dir.sh ls`, `./dir.sh show agents`,
-  `./dir.sh planb <channel> 1,…,13`.
+  `./dir.sh planb <channel> 1,…,13,15` (the list `seed.sh` sets).
 - `seed.sh --stack` is the second phase alone, on a running stack.
 
 ## The smoke test
@@ -97,7 +97,7 @@ settings or state), its device login answered as alice, every channel in
 | 1 | the device login: the link on stderr, no device code there, on the bus, the home, no warning, no bot, the login service's `issued` | pass |
 | 2 | `handshake_first` in the server's TLS block; an agent's post in the home and the bridge's copy of it in Mattermost | pass |
 | 3 | two agents: a post from one reaches the other, marked `from_agent`; `coordinator who` answers | pass (see below) |
-| 4 | alice from Mattermost: a mention (also before the agent's first wait), a reply in its thread, a post with a file reach the agent, the file named | pass |
+| 4 | alice from Mattermost: a mention (also before the agent's first wait), a reply in its thread, a post with a file reach the agent, the file named; a session started afterwards reads the file's id back from the history and `get_file` serves it (#528) | pass (the history part not run yet) |
 | 5 | alice presses "No", mallory (no Mattermost account) approves: neither agent gets on the bus | pass |
 | 6 | a session with a bot (the registrar) | cannot run locally (below) |
 | 7 | a session without a bot reads the guest channel and the lobby as its home: another agent's posts there (lab row 6, 2a); a person's post, reaction and thread need the history read | agent b's posts pass in the home, the guest channel and the lobby; alice's: not run (below) |
