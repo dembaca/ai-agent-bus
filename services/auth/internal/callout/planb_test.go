@@ -225,7 +225,7 @@ func TestThePlanBWriteDoesNotDelayTheCredential(t *testing.T) {
 		t.Fatal("no record was written")
 	}
 	close(b.release)
-	l.svc.bg.Wait()
+	l.settle()
 }
 
 type blockingPub struct{ entered, release chan struct{} }
