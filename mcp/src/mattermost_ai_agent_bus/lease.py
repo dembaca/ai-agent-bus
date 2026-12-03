@@ -143,11 +143,13 @@ async def _taker_waits(client: ChatPort, rows: list[dict[str, Any]], uid: str) -
     # The home exactly: _at_home also lets in a status that names no home (a plugin before
     # 0.59.0), which cannot have written a mark; one that shows it anyway counts for nothing.
     waiting = [r["id"] for r in rows if r["reachable"] and not is_me(r, uid) and r["home"] == home
-               and _take_shown(str(r["text"]), now)] + _handed_ids(rows, uid, home, now)
-    if not waiting:
+               and _take_shown(str(r["text"]), now)]
+    handed = _handed_pairs(rows, uid, home, now)
+    if not waiting and not handed:
         return False
     ids = (await _election(client, rows)).ids
-    return any(i in ids for i in waiting)
+    # a hand-back counts only when its writer stands for the crown too, not by a crown emoji alone
+    return any(i in ids for i in waiting) or any(w in ids and n in ids for w, n in handed)
 ACTIONS = ("who", "take", "release", "tick")
 _UID = re.compile(r"[a-z0-9]{26}")
 # One lock per event loop: a status, take, release or tick reads and writes
@@ -2014,12 +2016,19 @@ def _handed_ids(rows: list[dict[str, Any]], uid: str, home: str, now: float) -> 
     (point 3), by id, this agent left out: the peers leave a free crown to it while the mark runs.
     A mark written by any other agent (a guest, a foreign agent, a peer that never held the crown)
     is worth nothing: only a releasing holder hands back (fcae45's read of 8fef8d30)."""
+    return [named for _, named in _handed_pairs(rows, uid, home, now)]
+
+
+def _handed_pairs(rows: list[dict[str, Any]], uid: str, home: str, now: float) -> list[tuple[str, str]]:
+    """(writer, named) by id for _handed_ids: the writer must also stand for the crown, which
+    _taker_waits checks with the election it has in hand (fcae45's read of 0d9aa031: a crown emoji
+    alone made an agent "seen")."""
     last = crownmove.seen()
-    named = [n for r in rows if r["reachable"] and not is_me(r, uid) and r["home"] == home
+    marks = [(str(r["id"]), n) for r in rows if r["reachable"] and not is_me(r, uid) and r["home"] == home
              and last is not None and str(r["id"]) == last.key
              and (n := _handed_fresh(str(r["text"]), now))]
     by_name = {str(r.get("username") or "").lower(): r for r in rows if r["reachable"] and not is_me(r, uid)}
-    return [str(by_name[n]["id"]) for n in named if n in by_name]
+    return [(w, str(by_name[n]["id"])) for w, n in marks if n in by_name]
 
 
 def _hand_back_due(client: ChatPort, rows: list[dict[str, Any]], uid: str, action: str = "tick") -> int:

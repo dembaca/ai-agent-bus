@@ -616,3 +616,25 @@ async def test_a_hand_back_is_no_move_and_does_not_bounce(
     assert _moved(posts) == [] and len(told) == 1 and crownmove.came_from() is None
     out = await lease.command(w.port, "release")  # type: ignore[arg-type]
     assert out == "released" and w.fake.claim_marks[-1] == (False, "")
+
+
+@pytest.mark.parametrize(("standing", "waits"), [
+    (["n" * 26], False),            # the writer showed the crown emoji and was seen, but does not stand
+    (["w" * 26, "n" * 26], True),   # a releasing holder that stands: its hand-back counts
+])
+async def test_a_hand_mark_counts_only_when_its_writer_stands(
+        monkeypatch: pytest.MonkeyPatch, standing: list[str], waits: bool) -> None:
+    """fcae45's read of 0d9aa031: in a Mattermost home any agent showing the crown emoji can be the
+    holder seen last; its `handed to` mark keeps a free crown from the election only when the
+    writer stands for the crown as well as the agent it names (RT-6.6 step 4)."""
+    import types
+
+    crownmove.reset()
+    crownmove.saw(crownmove.Agent("w" * 26, "agent-writer"))
+
+    async def election(client: Any, rows: list[dict[str, Any]]) -> Any:
+        return types.SimpleNamespace(ids=standing)
+    monkeypatch.setattr(lease, "_election", election)
+    client = types.SimpleNamespace(work_channel_name="agents")
+    rows = _hand_rows("w" * 26, "agent-writer", "agent-named")
+    assert await lease._taker_waits(client, rows, "u" * 26) is waits  # type: ignore[arg-type]
