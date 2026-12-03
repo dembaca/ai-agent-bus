@@ -19,6 +19,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/dembaca/ai-agent-bus/services/bridge/internal/registrar/core"
@@ -40,7 +41,11 @@ type Handler struct {
 // authorized_keys form, one key per line (the registrar's parser and limits);
 // withdrawn is CB_BRIDGE_RELEASE_WITHDRAWN as set (core.ParseReleaseWithdrawn).
 func New(signersText, version, withdrawn string, attest *core.Attestor, setAt time.Time) (*Handler, error) {
+	listed := strings.TrimSpace(withdrawn) != ""
 	signers, err := core.ParseReleaseSigners(signersText, false)
+	if err != nil && listed {
+		return nil, fmt.Errorf("CB_BRIDGE_RELEASE_WITHDRAWN needs CB_BRIDGE_RELEASE_SIGNERS_FILE with at least one key: %w", err)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +53,13 @@ func New(signersText, version, withdrawn string, attest *core.Attestor, setAt ti
 		return nil, errors.New("release signers: at least one ssh-ed25519 key")
 	}
 	if version != "" && !core.ValidReleaseVersion(version) {
-		return nil, errors.New("release version: v<x.y.z> (no leading zeros), latest, or empty")
+		return nil, errors.New("release version: v<x.y.z> (no leading zeros, at most six digits a number), latest, or empty")
+	}
+	// latest or keys only names no version a host compares, so a list beside
+	// it would be signed and served, and reach no host's notice (RT-6.30 step 3).
+	if listed && !core.ConcreteReleaseVersion(version) {
+		return nil, errors.New("CB_BRIDGE_RELEASE_WITHDRAWN needs CB_BRIDGE_RELEASE_VERSION set to v<x.y.z>: " +
+			"beside latest or no version the list reaches no host")
 	}
 	gone, err := core.ParseReleaseWithdrawn(withdrawn, version)
 	if err != nil {

@@ -298,9 +298,8 @@ func Load(env *Env) (Config, error) {
 			return Config{}, err
 		}
 	}
-	if c.ReleaseOn() && c.SigningKeyFile == "" {
-		return Config{}, fmt.Errorf("CB_BRIDGE_RELEASE_SIGNERS_FILE, CB_BRIDGE_RELEASE_VERSION and CB_BRIDGE_RELEASE_WITHDRAWN need " +
-			"CB_BRIDGE_SIGNING_KEY_FILE: the release record is signed with the bridge's own key")
+	if err := c.checkRelease(); err != nil {
+		return Config{}, err
 	}
 	return c, nil
 }
@@ -309,6 +308,28 @@ func Load(env *Env) (Config, error) {
 // the release record, or does not start when the settings are refused.
 func (c Config) ReleaseOn() bool {
 	return c.ReleaseSignersFile != "" || c.ReleaseVersion != "" || c.ReleaseWithdrawn != ""
+}
+
+// checkRelease refuses release settings the record cannot be made from: every
+// one needs the bridge's own key, and the withdrawn list also the release
+// signers, the record it belongs to; the reason names what is missing.
+func (c Config) checkRelease() error {
+	var missing []string
+	if c.ReleaseWithdrawn != "" && c.ReleaseSignersFile == "" {
+		missing = append(missing, "CB_BRIDGE_RELEASE_SIGNERS_FILE")
+	}
+	if c.ReleaseOn() && c.SigningKeyFile == "" {
+		missing = append(missing, "CB_BRIDGE_SIGNING_KEY_FILE")
+	}
+	switch {
+	case len(missing) == 0:
+		return nil
+	case c.ReleaseWithdrawn != "":
+		return fmt.Errorf("CB_BRIDGE_RELEASE_WITHDRAWN needs %s: the withdrawn list is a claim of the release "+
+			"record, which names the release signers and is signed with the bridge's own key", strings.Join(missing, " and "))
+	}
+	return fmt.Errorf("CB_BRIDGE_RELEASE_SIGNERS_FILE, CB_BRIDGE_RELEASE_VERSION and CB_BRIDGE_RELEASE_WITHDRAWN need " +
+		"CB_BRIDGE_SIGNING_KEY_FILE: the release record is signed with the bridge's own key")
 }
 
 // checkCommands validates the slash commands' settings and reads their token

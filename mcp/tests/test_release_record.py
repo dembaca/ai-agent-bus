@@ -10,13 +10,14 @@ RT-6.30 step 2), which the hosts of 0.108.0 and 0.109.0 read as they are.
 
 from __future__ import annotations
 
-import ast
 import base64
 import hashlib
 import importlib.util
 import json
+import os
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from types import ModuleType
 
@@ -83,27 +84,60 @@ def test_a_withdrawn_claim_added_after_signing_is_refused() -> None:
         assert rec is None and why == "bad signature"
 
 
-# The older hosts' reader. With the tags at hand (a full clone) their own code is
-# loaded from git; a checkout without them (CI's shallow one) uses this code only
-# while the reader's functions are still those of the tags, by their digest
-# below (sha256 over the functions' source, joined by newlines, as at both tags).
+# The older hosts' readers. With the tags at hand (a full clone) their own code
+# is loaded from git and runs. A checkout without them (CI's shallow one) cannot
+# run it, so it relies on the last run that could: PROVEN holds the sha256 of
+# today's reader files and of the bridge's fixtures as they were when the older
+# readers last passed with the tags. While every file still has its digest that
+# proof stands and today's code stands in; when one changed, the proof must be
+# made again with the tags, and CI fails until it is (outside CI: a skip).
 OLDER_HOSTS = ("v0.108.0", "v0.109.0")
 PKG = "mattermost_ai_agent_bus"
-READER = {
-    "attest": (("_release_versions", "_release_needs", "_release_record", "verify_release", "_verify_jws"),
-               "23687ebfb17289942cb46cf429668cb53f7293f5c87c6afd75fab477b66765d7"),
-    "release": (("record_state", "record_notice", "record_line", "_release_parts", "_between", "_step",
-                 "_key", "older"),
-                "93c836042202fd1fa169ac94269eb37257079601e246f4ace1f775e5cd8a2620"),
+SRC = Path(__file__).resolve().parents[1] / "src" / PKG
+PROVEN = {
+    "attest.py": "05bd34a1d6683fc9c57ad9172fad19d2dfca0f3a21d68e49c51a67b260da6ce0",
+    "release.py": "5e457de29088a4d8d00e280b8a391fa89ff0ef4c3173d96818f9146b5a3105b1",
+    "release_record.txt": "ff63346d2a4439ed08d430d58cf3e69ee8af642cfbff5f533bd91111629b8950",
+    "release_record_withdrawn.txt": "41a5222600f780ed095452f5a5b5ebe496855dd3d4e8e72f6abe4895c308dfa2",
 }
+REPROVE = ("the older readers' proof is out of date: run tests/test_release_record.py locally with the "
+           "tags (git fetch origin tag v0.108.0 tag v0.109.0 --no-tags) and, once the older readers pass, "
+           "update PROVEN to the digests it names")
 URL = "https://bridge.example/register/v1"
 
 
-def _digest(source: str, names: tuple[str, ...]) -> str:
-    tree = ast.parse(source)
-    seg = {n.name: ast.get_source_segment(source, n) or "" for n in tree.body
-           if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)}
-    return hashlib.sha256("\n".join(seg.get(n, "") for n in names).encode()).hexdigest()
+def _digests() -> dict[str, str]:
+    """sha256 of the whole text of each file PROVEN names, as it is now."""
+    def path(name: str) -> Path:
+        return SRC / name if name.endswith(".py") else TESTDATA / name
+    return {name: hashlib.sha256(path(name).read_bytes()).hexdigest() for name in PROVEN}
+
+
+def older_source(have_tags: bool, proven: bool, environ: Mapping[str, str]) -> str:
+    """Where the older readers come from: `tag` (the tags' own code), `current`
+    (today's code, the files unchanged since the older readers last passed),
+    else `fail` in CI and `skip` outside it: the guard never goes quiet in CI."""
+    if have_tags:
+        return "tag"
+    if proven:
+        return "current"
+    return "fail" if environ.get("CI", "").strip().lower() not in ("", "0", "false") else "skip"
+
+
+@pytest.mark.parametrize("have_tags, proven, ci, want", [
+    (True, False, "true", "tag"),
+    (True, True, "", "tag"),
+    (False, True, "true", "current"),
+    (False, False, "true", "fail"),
+    (False, False, "1", "fail"),
+    (False, False, "", "skip"),
+    (False, False, "false", "skip"),
+])
+def test_the_older_readers_guard_fails_in_ci_when_it_cannot_prove(
+        have_tags: bool, proven: bool, ci: str, want: str) -> None:
+    """RT-6.30 step 2: without the tags and with a reader file or a fixture
+    changed since the last proof, CI fails rather than skipping."""
+    assert older_source(have_tags, proven, {"CI": ci} if ci else {}) == want
 
 
 def _tag_source(tag: str, name: str) -> str | None:
@@ -115,16 +149,8 @@ def _tag_source(tag: str, name: str) -> str | None:
     return out.stdout if out.returncode == 0 and out.stdout else None
 
 
-def _older(tag: str, name: str, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
-    """The tag's module, loaded beside today's package; or today's while its
-    reader is the tag's; else the test cannot prove it here and skips."""
-    source = _tag_source(tag, name)
-    if source is None:
-        names, digest = READER[name]
-        current = sys.modules[f"{PKG}.{name}"]
-        if _digest(Path(current.__file__ or "").read_text(), names) != digest:
-            pytest.skip(f"{tag} is not in this checkout and {name}.py's reader changed since")
-        return current
+def _load(tag: str, name: str, source: str, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    """The tag's module, loaded beside today's package."""
     modname = f"{PKG}._at_{tag.replace('.', '_')}_{name}"
     spec = importlib.util.spec_from_loader(modname, loader=None)
     assert spec is not None
@@ -136,6 +162,24 @@ def _older(tag: str, name: str, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     return mod
 
 
+def _older(tag: str, monkeypatch: pytest.MonkeyPatch) -> tuple[ModuleType, ModuleType, bool]:
+    """The older host's attest and release modules, and whether they are the
+    tag's own code (older_source decides)."""
+    sources = {name: _tag_source(tag, name) for name in ("attest", "release")}
+    have = all(sources.values())
+    how = older_source(have, _digests() == PROVEN, os.environ)
+    if how == "fail":
+        pytest.fail(f"{tag} is not in this checkout; {REPROVE}")
+    if how == "skip":
+        pytest.skip(f"{tag} is not in this checkout; {REPROVE}")
+    if how == "current":
+        return attest, release, False
+    old_attest = _load(tag, "attest", sources["attest"] or "", monkeypatch)
+    old_release = _load(tag, "release", sources["release"] or "", monkeypatch)
+    monkeypatch.setattr(old_release, "attest", old_attest)
+    return old_attest, old_release, True
+
+
 @pytest.mark.parametrize("tag", OLDER_HOSTS)
 def test_hosts_of_0_108_and_0_109_verify_and_show_the_withdrawn_claim(
         tag: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -143,10 +187,7 @@ def test_hosts_of_0_108_and_0_109_verify_and_show_the_withdrawn_claim(
     and 0.109.0 verify the Go bridge's record carrying `withdrawn`, show the
     line for a withdrawn version and none for another, and refuse a forged
     addition. It informs only: the line names the release, nothing stops."""
-    old_attest = _older(tag, "attest", monkeypatch)
-    old_release = _older(tag, "release", monkeypatch)
-    if old_release is not release:
-        monkeypatch.setattr(old_release, "attest", old_attest)
+    old_attest, old_release, from_tag = _older(tag, monkeypatch)
     keys = old_attest.pinned(PUB_B64)
     rec, why = old_attest.verify_release(WITHDRAWN, keys, now=NOW)
     assert rec is not None, why
@@ -168,3 +209,7 @@ def test_hosts_of_0_108_and_0_109_verify_and_show_the_withdrawn_claim(
     notice = old_release.record_notice("0.108.0", state)
     assert notice["withdrawn"] is True and notice["note"] == release.RECORD_NOTE
     assert "withdrawn" not in old_release.record_notice("0.109.0", state)
+    # The tags' readers passed: the files they were proven with must be PROVEN's,
+    # or a checkout without the tags (CI) could not rely on this run.
+    if from_tag and _digests() != PROVEN:
+        pytest.fail(f"the older readers pass with the tags; set PROVEN to {_digests()}")

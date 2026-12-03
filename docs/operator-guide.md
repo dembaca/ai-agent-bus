@@ -628,10 +628,17 @@ only, and stops, installs and blocks nothing
 
    At most 16 versions; a version named twice counts once, and the order does not
    matter (the bridge signs them in version order). Never `latest`, never the version
-   the record names or a newer one. Unset, the record carries no withdrawn list.
-3. **Restart the bridge.** Its log says `the release record is served` with the list.
-   A list it refuses stops the start, and the log's `bridge: stopped` line names the
-   setting and the entry (`CB_BRIDGE_RELEASE_WITHDRAWN: entry 2 is empty`).
+   the record names or a newer one. The list needs the rest of the release record: the
+   release signers (`CB_BRIDGE_RELEASE_SIGNERS_FILE`), the bridge's signing key
+   (`CB_BRIDGE_SIGNING_KEY_FILE`) and a concrete `CB_BRIDGE_RELEASE_VERSION`
+   (`v<x.y.z>`; beside `latest` or none no host would show it). Unset, the record
+   carries no withdrawn list.
+3. **Restart the bridge, and watch it start.** Its log says
+   `the release record is served` with the list. A list it refuses stops the start: the
+   log's `bridge: stopped` line names the setting and the entry
+   (`CB_BRIDGE_RELEASE_WITHDRAWN: entry 2 is empty`) or what the list misses. A stopped
+   bridge relays nothing to Mattermost, and serves no record, until the list is fixed:
+   correct it and restart at once.
 4. **Move the console's pin too** when it names a withdrawn release: the console does
    not read the bridge's list and serves a verified pin as it is
    ([RT-6.48 step 5](arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)).
@@ -655,3 +662,7 @@ its release record). A rotation keeps the pin verified at every step:
 6. **Only then drop the old key** from both files and restart both. Dropped while the
    pin still names a tag the old key signed, the pin reads `pin: not verified: unknown
    signer` and is not served.
+
+A compromised key is dropped at once from both files, without waiting for a new tag:
+accept `pin: not verified: unknown signer`, with no pin served, until the owner signs a
+new tag with the new key and you pin it.

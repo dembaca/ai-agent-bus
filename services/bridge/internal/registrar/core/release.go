@@ -32,15 +32,23 @@ const (
 // releaseSignerTypes are the SSH key types a release signer may have.
 var releaseSignerTypes = []string{"ssh-ed25519", "sk-ssh-ed25519@openssh.com"}
 
-var releaseVersionRE = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+// releaseVersionRE is a concrete release as the hosts read one in a record
+// (attest._RELEASE_VERSION, served.PIN_TAG_RE): no leading zeros, at most six
+// digits a number. A longer number would make every host refuse the whole
+// record ("bad version", "bad withdrawn").
+var releaseVersionRE = regexp.MustCompile(`^v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$`)
 
 // ReleaseLatest is the release setting that lets hosts follow the newest
 // signed tag instead of a fixed version.
 const ReleaseLatest = "latest"
 
 // ValidReleaseVersion says whether v is a release setting: v<x.y.z>, no
-// leading zeros, or exactly "latest".
-func ValidReleaseVersion(v string) bool { return v == ReleaseLatest || releaseVersionRE.MatchString(v) }
+// leading zeros and at most six digits a number, or exactly "latest".
+func ValidReleaseVersion(v string) bool { return v == ReleaseLatest || ConcreteReleaseVersion(v) }
+
+// ConcreteReleaseVersion says whether v names one release, v<x.y.z>: not
+// latest, not empty.
+func ConcreteReleaseVersion(v string) bool { return releaseVersionRE.MatchString(v) }
 
 // ReleaseClaims is the payload of a release record. Field order is the wire
 // order.
@@ -60,8 +68,6 @@ type ReleaseClaims struct {
 type Release struct {
 	Signers []string // "<type> <base64>", never empty
 	Version string   // "" or v<x.y.z> or latest
-	// Withdrawn is ParseReleaseWithdrawn's list: nil, or v<x.y.z> in version order.
-	Withdrawn []string
 	// SetAt is the registrar's start time: the config is read only then, and
 	// every restart moves it, the same config or not. Consumers must not order
 	// or key anything by it.
@@ -101,10 +107,9 @@ func (s *Service) ReleaseRecord() (string, error) {
 		return "", ErrNoRelease
 	}
 	return s.Attestor.SignRelease(ReleaseClaims{
-		Signers:   slices.Clone(s.Release.Signers),
-		Version:   s.Release.Version,
-		Withdrawn: slices.Clone(s.Release.Withdrawn),
-		SetAtMs:   s.Release.SetAt.UnixMilli(),
+		Signers: slices.Clone(s.Release.Signers),
+		Version: s.Release.Version,
+		SetAtMs: s.Release.SetAt.UnixMilli(),
 	}, s.now())
 }
 
@@ -165,19 +170,15 @@ func ParseReleaseSigners(text string, commas bool) ([]string, error) {
 // MaxReleaseWithdrawn is the most withdrawn releases a record names.
 const MaxReleaseWithdrawn = 16
 
-// withdrawnRE is a concrete release, as the hosts read one in a record
-// (attest._RELEASE_VERSION, served.PIN_TAG_RE): no leading zeros, at most six
-// digits a number. A longer number would make every host refuse the whole
-// record ("bad withdrawn").
-var withdrawnRE = regexp.MustCompile(`^v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$`)
-
 // ParseReleaseWithdrawn reads CB_BRIDGE_RELEASE_WITHDRAWN (RT-6.30 step 2): a
 // comma-separated list of v<x.y.z>, blanks around an entry trimmed; blank
 // text is no claim (nil). A version named twice counts once, and the list
 // comes back in version order, so two spellings of one set sign the same
 // bytes. Refused: an empty entry, one not v<x.y.z> (latest included), more
 // than MaxReleaseWithdrawn versions, and, when the record names a concrete
-// version (own), that version itself or one newer than it.
+// version (own), that version itself or one newer than it. Whether a list may
+// stand beside latest or no version at all is the caller's rule (release.New
+// refuses it: such a record reaches no host's notice).
 func ParseReleaseWithdrawn(text, own string) ([]string, error) {
 	if strings.TrimSpace(text) == "" {
 		return nil, nil
@@ -188,7 +189,7 @@ func ParseReleaseWithdrawn(text, own string) ([]string, error) {
 		if v == "" {
 			return nil, fmt.Errorf("entry %d is empty", i+1)
 		}
-		if !withdrawnRE.MatchString(v) {
+		if !ConcreteReleaseVersion(v) {
 			return nil, fmt.Errorf("entry %d is not v<x.y.z> (no leading zeros, at most six digits a number)", i+1)
 		}
 		if !slices.Contains(out, v) {
@@ -209,7 +210,7 @@ func ParseReleaseWithdrawn(text, own string) ([]string, error) {
 // concrete version or a newer one: a record cannot name as newest a release
 // it withdraws. With latest or no version there is nothing to compare.
 func withdrawnAgainst(withdrawn []string, own string) error {
-	if !withdrawnRE.MatchString(own) {
+	if !ConcreteReleaseVersion(own) {
 		return nil
 	}
 	for _, v := range withdrawn {
@@ -229,7 +230,7 @@ func compareRelease(a, b string) int {
 	return slices.Compare(ka[:], kb[:])
 }
 
-// releaseNumbers are a v<x.y.z>'s three numbers; withdrawnRE bounds them.
+// releaseNumbers are a v<x.y.z>'s three numbers; releaseVersionRE bounds them.
 func releaseNumbers(v string) [3]int {
 	var out [3]int
 	for i, part := range strings.SplitN(strings.TrimPrefix(v, "v"), ".", 3) {

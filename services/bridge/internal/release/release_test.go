@@ -267,15 +267,27 @@ func TestAWithdrawnListIsRefusedAtTheStart(t *testing.T) {
 		{"v1.0.0", strings.Join(seventeen, ",")}, // 17 versions
 		{"v1.0.0", "v0.9.0,v1.0.0"},              // the record's own version
 		{"v1.0.0", "v1.0.1"},                     // newer than the record's
-		{"latest", "v0.1.0,v0.1"},                // the form, also beside latest
 	} {
 		_, err := New(testKey+"\n", tc.version, tc.withdrawn, a, setAt)
 		if err == nil || !strings.HasPrefix(err.Error(), "CB_BRIDGE_RELEASE_WITHDRAWN: ") {
 			t.Errorf("%q beside %q: %v", tc.withdrawn, tc.version, err)
 		}
 	}
-	// Without the release signers the start is refused as before.
-	if _, err := New("", "", "v0.1.0", a, setAt); err == nil {
-		t.Error("a withdrawn list without signers was accepted")
+	// Beside latest or no version the list would reach no host: refused,
+	// naming both settings.
+	for _, version := range []string{"latest", ""} {
+		_, err := New(testKey+"\n", version, "v0.1.0", a, setAt)
+		if err == nil || !strings.HasPrefix(err.Error(),
+			"CB_BRIDGE_RELEASE_WITHDRAWN needs CB_BRIDGE_RELEASE_VERSION set to v<x.y.z>") {
+			t.Errorf("beside %q: %v", version, err)
+		}
+	}
+	// Without the release signers the reason names the setting and the signers.
+	for _, signers := range []string{"", "# no key\n"} {
+		_, err := New(signers, "v1.0.0", "v0.1.0", a, setAt)
+		if err == nil || !strings.HasPrefix(err.Error(),
+			"CB_BRIDGE_RELEASE_WITHDRAWN needs CB_BRIDGE_RELEASE_SIGNERS_FILE") {
+			t.Errorf("signers %q: %v", signers, err)
+		}
 	}
 }

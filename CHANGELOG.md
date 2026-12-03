@@ -27,9 +27,12 @@ before 0.5.0 are described in the git history.
   operator sets `CB_BRIDGE_RELEASE_WITHDRAWN` to the versions of the CHANGELOG's `Withdrawn:`
   lines, comma-separated `v<x.y.z>`, and the bridge signs them as the record's `withdrawn` claim:
   in version order, a version named twice counted once, at most 16, never `latest`, never the
-  record's own version or a newer one. A list it refuses (an empty entry, another form, 17
-  versions, its own or a newer version) stops the bridge's start with the reason in its log; unset,
-  the record is byte for byte as before. A host on a listed version shows `this host's <version>
+  record's own version or a newer one, and only beside a concrete `CB_BRIDGE_RELEASE_VERSION` with
+  the release signers and the signing key. A list it refuses (an empty entry, another form, 17
+  versions, its own or a newer version, `latest` or no version, the signers or the key missing)
+  stops the bridge's start with the reason in its log, and the bridge relays nothing until it is
+  fixed; unset, the record is byte for byte as before. `CB_BRIDGE_RELEASE_VERSION` is now bounded
+  as the hosts read it too, at most six digits a number. A host on a listed version shows `this host's <version>
   is withdrawn` in `bus_info` and the turn-end banner and does nothing else: no stop, no install,
   no gate. Hosts of 0.108.0 and 0.109.0 read the claim already, so it needs nothing first. The
   console's version pin does not read the list: withdrawing a release means moving the pin too.

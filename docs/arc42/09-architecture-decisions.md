@@ -7635,11 +7635,23 @@ the build and its security read decided:
   so two spellings of one set sign the same bytes. A repeat is taken, not refused:
   gathering the `Withdrawn:` lines of several CHANGELOG entries names a version twice
   in good faith.
-- **Never the record's own version or a newer one** while the record names a concrete
-  version: a record cannot name as newest a release it withdraws. With `latest` or keys
-  only there is nothing to compare.
-- **A refused list stops the start,** as a wrong release version or signers file does
-  today: the reason is the log's `bridge: stopped` line, and no record is served.
+- **Only beside a concrete version, never the record's own or a newer one.** With
+  `latest` or keys only a host compares nothing and shows no line (RT-6.30 step 3), so a
+  list there would be signed, served and logged as served while it reaches no host: it
+  is refused. Beside a concrete version, a record cannot name as newest a release it
+  withdraws.
+- **It belongs to the record:** the list alone needs the release signers and the
+  bridge's signing key, and the refusal names the list and what it misses.
+- **A refused list stops the start.** The plan had "only the record is not served". The
+  build stops the bridge instead, for three reasons: one failure mode, as for a wrong
+  release version or signers file today; the typo shows at a restart the operator
+  watches, in the log's `bridge: stopped` line; and a record quietly not served would
+  fail silently, every host reading "no release set" while `/healthz` stays green. The
+  cost is the bridge's whole work: it relays nothing to Mattermost until the list is
+  fixed.
+- **The version setting is bounded too.** `CB_BRIDGE_RELEASE_VERSION` now takes at most
+  six digits a number, the hosts' rule; a longer number made every host refuse the
+  whole record ("bad version").
 - **No `Needs:` line.** The hosts of 0.108.0 and 0.109.0 read `withdrawn` as one of
   the optional claims of plan B piece 14b; a test loads their reader from the tags and
   verifies the Go bridge's record with it. A host informs only: no stop, no install,

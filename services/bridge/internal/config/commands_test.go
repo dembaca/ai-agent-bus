@@ -149,12 +149,27 @@ func TestTheReleaseWithdrawnSetting(t *testing.T) {
 	if err != nil || c.ReleaseWithdrawn != "" || c.ReleaseOn() {
 		t.Fatalf("blank: %+v %v", c, err)
 	}
-	_, err = load(map[string]string{"CB_BRIDGE_RELEASE_WITHDRAWN": "v0.108.0"})
-	if err == nil || !strings.Contains(err.Error(), "CB_BRIDGE_SIGNING_KEY_FILE") {
-		t.Fatalf("without the signing key: %v", err)
+	// The list alone: the reason names the setting and what it misses.
+	for _, tc := range []struct {
+		extra map[string]string
+		want  string
+	}{
+		{map[string]string{}, "CB_BRIDGE_RELEASE_WITHDRAWN needs CB_BRIDGE_RELEASE_SIGNERS_FILE and CB_BRIDGE_SIGNING_KEY_FILE:"},
+		{map[string]string{"CB_BRIDGE_SIGNING_KEY_FILE": "/run/key"}, "CB_BRIDGE_RELEASE_WITHDRAWN needs CB_BRIDGE_RELEASE_SIGNERS_FILE:"},
+		{map[string]string{"CB_BRIDGE_RELEASE_SIGNERS_FILE": "/run/signers"}, "CB_BRIDGE_RELEASE_WITHDRAWN needs CB_BRIDGE_SIGNING_KEY_FILE:"},
+	} {
+		tc.extra["CB_BRIDGE_RELEASE_WITHDRAWN"] = "v0.108.0"
+		if _, err := load(tc.extra); err == nil || !strings.HasPrefix(err.Error(), tc.want) {
+			t.Errorf("%v: %v, want %q", tc.extra, err, tc.want)
+		}
+	}
+	// Without the list the old reason stays.
+	if _, err := load(map[string]string{"CB_BRIDGE_RELEASE_VERSION": "v0.110.0"}); err == nil ||
+		!strings.Contains(err.Error(), "need CB_BRIDGE_SIGNING_KEY_FILE") {
+		t.Errorf("a version without the signing key: %v", err)
 	}
 	c, err = load(map[string]string{"CB_BRIDGE_RELEASE_WITHDRAWN": " v0.108.0 ",
-		"CB_BRIDGE_SIGNING_KEY_FILE": "/run/key"})
+		"CB_BRIDGE_SIGNING_KEY_FILE": "/run/key", "CB_BRIDGE_RELEASE_SIGNERS_FILE": "/run/signers"})
 	if err != nil || c.ReleaseWithdrawn != "v0.108.0" || !c.ReleaseOn() {
 		t.Fatalf("set: %+v %v", c, err)
 	}

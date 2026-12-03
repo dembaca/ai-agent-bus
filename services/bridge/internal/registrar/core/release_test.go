@@ -107,15 +107,6 @@ func TestReleaseRecordFromService(t *testing.T) {
 		SetAtMs: now.Add(-time.Minute).UnixMilli(), Iat: now.Unix(), Exp: now.Unix() + 3600}) {
 		t.Fatalf("record: %+v %v", c, err)
 	}
-	// RT-6.30 step 2: the withdrawn claim goes into the service's record too.
-	s.Release.Withdrawn = []string{"v1.0.0", "v1.2.0"}
-	tok, err = s.ReleaseRecord()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c, err := VerifyRelease(tok, vectorPub(), now); err != nil || !reflect.DeepEqual(c.Withdrawn, []string{"v1.0.0", "v1.2.0"}) {
-		t.Fatalf("withdrawn: %+v %v", c, err)
-	}
 	s.Attestor = nil
 	if _, err := s.ReleaseRecord(); err != ErrNoRelease {
 		t.Fatalf("no attestor: %v", err)
@@ -189,15 +180,20 @@ func TestParseReleaseSigners(t *testing.T) {
 }
 
 func TestReleaseVersionAndFingerprint(t *testing.T) {
-	for _, v := range []string{"v0.86.0", "v1.2.3", "v10.20.300", "v0.0.0", "latest"} {
+	for _, v := range []string{"v0.86.0", "v1.2.3", "v10.20.300", "v0.0.0", "v999999.999999.999999", "latest"} {
 		if !ValidReleaseVersion(v) {
 			t.Errorf("%q refused", v)
 		}
 	}
-	for _, v := range []string{"", "0.86.0", "v0.86", "v0.86.0-rc1", "V0.86.0", "v0.86.0 ", "v01.2.3", "v1.02.3", "v1.2.03", "v00.1.0", "Latest", "LATEST", "latest ", " latest", "v-latest", "vlatest", "latest\n"} {
-		if ValidReleaseVersion(v) {
+	for _, v := range []string{"", "0.86.0", "v0.86", "v0.86.0-rc1", "V0.86.0", "v0.86.0 ", "v01.2.3", "v1.02.3", "v1.2.03", "v00.1.0", "v1234567.0.0", "v1.1234567.0", "v1.2.1234567", "Latest", "LATEST", "latest ", " latest", "v-latest", "vlatest", "latest\n"} {
+		if ValidReleaseVersion(v) || ConcreteReleaseVersion(v) {
 			t.Errorf("%q accepted", v)
 		}
+	}
+	// RT-6.30 step 2: the hosts' bound, six digits a number, holds for the
+	// version setting too; latest is a setting, never a concrete release.
+	if ConcreteReleaseVersion("latest") || ConcreteReleaseVersion("") || !ConcreteReleaseVersion("v0.110.0") {
+		t.Error("ConcreteReleaseVersion")
 	}
 	k := sshKey("ssh-ed25519", ed25519.NewKeyFromSeed(vectorSeed()).Public().(ed25519.PublicKey), "")
 	blob, _ := base64.StdEncoding.DecodeString(strings.SplitN(k, " ", 2)[1])
