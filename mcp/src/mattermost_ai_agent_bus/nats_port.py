@@ -4671,6 +4671,12 @@ class NatsPort:
         # plan B piece 4: the names of this session's own attestation, no Mattermost lookup
         self._names, _ = await owners.names_in_doubt(self if self._piece4() else self.inner)
 
+    def own_echo_age(self) -> float:
+        """Seconds since this agent's own presence last came back over NATS (monotonic): the last
+        proof the connection carried (lease._note_view, #539); infinite without a bus."""
+        bus = self._bus
+        return bus.own_echo_age() if bus is not None else float("inf")
+
     def crown_view(self, home: str) -> lease.CrownView | None:
         """The crown of the NATS home `home` as the bus says it (RT-6.38 step 2): the claimants
         with a fresh presence that are members of the channel, in claim order, of which those

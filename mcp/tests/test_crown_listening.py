@@ -318,17 +318,60 @@ async def test_a_release_followed_by_an_unknown_view_keeps_nothing(
     assert not lease.crown_held(BOT)
 
 
-async def test_a_holder_in_a_turn_keeps_the_crown_through_a_short_unknown_view(
+async def test_a_holder_in_a_turn_keeps_the_rule_of_rt_6_38_through_an_unknown_view(
         clock: list[float], monkeypatch: pytest.MonkeyPatch) -> None:
-    """fcae45's read of 6bf1cb90: the bound holds for a holder in a turn too (reachable by its
-    turn, not silent): the reconnect's unknown beat writes no `lapsed` for a busy coordinator."""
+    """fcae45's read of 6bf1cb90, answered: the exception is the decided one, for a holder idle as a
+    confirmed channel only. A holder in a turn behaves as before (RT-6.38 step 2: unknown is
+    neither free nor mine): its crown is not held while the view is unknown."""
     w = await _holder(monkeypatch)
     life.turn(True)
     await lease.set_status(w.port, "working")  # type: ignore[arg-type]
-    switch = _unknown(w, monkeypatch, "unsynced")
-    seen = await _run(w, clock, monkeypatch, 15 * 60, at=lambda t: switch(600 <= t < 700))
-    assert all(held for _, held in seen)
-    assert _log() == [("gained", "nats")]
+    assert lease.crown_held(BOT)
+    _unknown(w, monkeypatch, "unsynced")(True)
+    assert not lease.crown_held(BOT)
+
+
+async def test_a_clock_set_back_during_an_unknown_view_keeps_nothing(
+        clock: list[float], monkeypatch: pytest.MonkeyPatch) -> None:
+    """The crown's read of 6bf1cb90: the bound runs on the wall clock (it must count a sleep); a
+    clock set back makes the age negative, which counts as expired, not as young."""
+    w = await _holder(monkeypatch)
+    assert lease.crown_held(BOT)
+    _unknown(w, monkeypatch, "unsynced")(True)
+    assert lease.crown_held(BOT)  # within the lease, kept
+    clock[0] -= 3600
+    assert not lease.crown_held(BOT)
+
+
+async def test_a_half_open_connection_believes_at_most_one_lease_after_its_own_last_echo(
+        clock: list[float], monkeypatch: pytest.MonkeyPatch) -> None:
+    """The crown's read of 6bf1cb90 (two believers): on a half-open connection the view still says
+    mine until the own echo is OWN_ECHO_SEC old; the bound counts from that echo, the last proof
+    the connection carried, so the holder believes at most one crown lease after it, as the
+    others drop it after PRESENCE_FRESH_SEC."""
+    w = await _holder(monkeypatch)
+    w.fake.echo_age = 70.0  # the view still known and mine, the echo 70 s old
+    assert lease.crown_held(BOT)
+    w.fake.echo_age = natsbus.OWN_ECHO_SEC + 5  # now unknown
+    clock[0] += 70  # 140 s after the last echo
+    assert lease.crown_held(BOT)
+    clock[0] += 20  # 160 s after it: past one lease
+    assert not lease.crown_held(BOT)
+
+
+async def test_a_peer_holding_the_crown_between_two_wakes_is_logged_as_a_loss_and_a_gain(
+        clock: list[float], monkeypatch: pytest.MonkeyPatch) -> None:
+    """The crown's read of 6bf1cb90: a quiet re-arm is only for a crown nobody else held between;
+    when a known view named agent-a meanwhile, the late re-arm writes the loss and the gain."""
+    w = await _holder(monkeypatch)
+    clock[0] += LEASE + 10  # a late wake: the mirror ran out
+    claimant(w.fake, NAME_A, 1, bot_id=BOT_A, owner="alice")  # agent-a ahead for a while
+    await w.tick()  # the tick reads the view, known, naming agent-a
+    assert not lease.crown_held(BOT) and w.view().holder == NAME_A  # type: ignore[union-attr]
+    del w.fake.claims[HOME][NAME_A]  # agent-a's claim gone: this agent first again
+    await w.tick()
+    assert lease.crown_held(BOT)
+    assert _log() == [("gained", "nats"), ("lost", "nats"), ("gained", "nats")]
 
 
 async def test_a_listening_holder_that_takes_up_no_push_still_drops_the_crown_as_silent(

@@ -120,6 +120,7 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     monkeypatch.setattr(_lease, "_nats_warned", set())
     monkeypatch.setattr(_lease, "_nats_yielded", False)
     monkeypatch.setattr(_lease, "_nats_mine_at", 0.0)  # the bound of an unknown view (#539)
+    monkeypatch.setattr(_lease, "_nats_other_seen", False)
     from mattermost_ai_agent_bus import crownlog as _crownlog
 
     monkeypatch.setattr(_crownlog, "_explained", True)  # no crown held in the log at a test's start

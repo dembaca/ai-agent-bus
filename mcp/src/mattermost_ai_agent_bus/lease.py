@@ -300,6 +300,10 @@ class NatsSource(Protocol):
 
     async def claim(self, home: str, take: bool = False, to: str = "") -> None: ...
 
+    def own_echo_age(self) -> float:
+        """Seconds since this agent's own presence last came back over NATS (#539)."""
+        ...
+
     def named(self, to: str) -> str:
         """The one fresh NATS name `to` names by a name only that session owns, '' for none."""
         ...
@@ -551,24 +555,42 @@ def _view_known(state: NatsState) -> bool:
 
 
 def _note_view(state: NatsState) -> bool:
-    """A known view's word on this agent's crown, remembered for _unknown_kept."""
-    global _nats_mine_at
-    mine = bool(state.view is not None and state.view.mine)
-    _nats_mine_at = time.time() if mine else 0.0
+    """A known view's word on this agent's crown, remembered for _unknown_kept: the time is the own
+    presence's last echo, the last proof the connection carried, not this read's, so a half-open
+    connection's believing (up to OWN_ECHO_SEC before the view turns unknown) counts against the
+    lease (the crown's read of 6bf1cb90)."""
+    global _nats_mine_at, _nats_other_seen
+    view = state.view
+    mine = bool(view is not None and view.mine)
+    _nats_mine_at = time.time() - _echo_age() if mine else 0.0
+    if view is not None and not mine and view.holder:
+        _nats_other_seen = True
     return mine
+
+
+def _echo_age() -> float:
+    """The own presence echo's age (s, not negative); a lease and more when it is not known."""
+    try:
+        age = float(_nats_source.own_echo_age()) if _nats_source is not None else 0.0
+    except Exception:  # noqa: BLE001 — a source without it: the read's own time
+        age = 0.0
+    return age if 0.0 <= age < float("inf") else crown_lease_sec() + 1.0
 
 
 def _unknown_kept(user_id: str) -> bool:
     """ADR-007 amendment 2 point 1 (#539): an unknown NATS view (a reconnect, the replay after it,
-    an own echo older than 75 s, a claimant without its login record) keeps a reachable holder's
-    crown for at most one crown lease after the last known view that said it holds it: one in a
-    turn, or idle as a confirmed channel session, whose confirmation stands only while its push
-    works (a failed push ends it, server._channel_lost); never a silent one, never one 💤 idle.
+    an own echo older than 75 s, a claimant without its login record) keeps the crown of a holder
+    idle as a confirmed channel session (👂) for at most one crown lease after its own presence
+    last came back while a known view said it holds it; the confirmation stands only while the
+    push works (a failed push or an ended connection ends it, Pusher._lost). Never a silent one,
+    never one 💤 idle; a holder in a turn keeps the rule of RT-6.38 (unknown is neither free nor
+    mine), as amendment 2 point 1 decided it for the listening holder only.
     Past that the mirror lapses as before: a server cut off from NATS never keeps a crown the
     claims may have given to another agent meanwhile. A yield, a release or a step aside ends it
     at once (_claim_again)."""
-    return (bool(_nats_mine_at) and time.time() - _nats_mine_at <= crown_lease_sec()
-            and _judged(user_id)[0] and not _silent(user_id))
+    age = time.time() - _nats_mine_at  # wall time, which runs on through a sleep; a clock set
+    return (bool(_nats_mine_at) and 0.0 <= age <= crown_lease_sec()  # back counts as expired
+            and _judged(user_id)[1] and not _silent(user_id))
 
 
 async def _claim_again(source: NatsSource, name: str, *, to: str = "") -> None:
@@ -1605,9 +1627,13 @@ async def _command(client: ChatPort, action: str, passed: list[bool] | None = No
 _nats_yielded = False
 # The view said this agent holds the crown at the last look: a hold begins when it turns true.
 _nats_hold = False
-# When a known NATS view last said this agent holds the crown (epoch s); 0 when the last known
-# view said another or nobody. Bounds how long an unknown view keeps a listening holder's crown.
+# When the connection last proved itself (the own presence's echo, epoch s) while a known NATS view
+# said this agent holds the crown; 0 when the last known view said another or nobody. Bounds how
+# long an unknown view keeps a holder's crown (#539).
 _nats_mine_at = 0.0
+# A known view named another holder since this agent's mirror was armed: a late re-arm then logs
+# the loss and the gain (#539, the crown's read of 6bf1cb90).
+_nats_other_seen = False
 # Set by receipt.py: forget the posts owed a receipt (those of an earlier hold).
 hold_began: Callable[[], None] = lambda: None  # noqa: E731
 
@@ -1724,6 +1750,7 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
         return {"take": f"pending: the NATS crown cannot be read now{why}",
                 "release": f"not released: the NATS crown cannot be read now{why}"}.get(action, "")
     view = state.view
+    _note_view(state)  # the tick's read counts too: a peer seen holding it between (#539)
     rows = _at_home(await _rows(client, cid, client.work_channel_name), client.work_channel_name)
     links = await _linked_owned(client, source, rows)
     _nats_hold_track(view)
@@ -1740,8 +1767,12 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
         _crown_since = now
         await _render(client)
         if before <= now:
+            global _nats_other_seen
+            if crownlog.holding() and _nats_other_seen:
+                crownlog.note("lost", "nats")  # another held it between: a real loss, then a gain
             if not crownlog.holding():  # a mirror armed again for a crown still held: no gain (#539)
                 crownlog.note("gained", "nats")
+            _nats_other_seen = False
             if passed is not None:
                 passed.append(True)
             await _header(client, cid, uid)

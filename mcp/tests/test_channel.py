@@ -146,6 +146,8 @@ async def test_handshake_era_channel_pushes_events():
     low = MCPServer("t")._lowlevel_server
     opts = low.create_initialization_options(experimental_capabilities={channel.CAPABILITY: {}})
     pusher = channel.Pusher()
+    lost: list[int] = []
+    pusher.on_lost = lambda: lost.append(1)
     queued = [MENTION]
 
     async def wait(timeout):
@@ -184,7 +186,12 @@ async def test_handshake_era_channel_pushes_events():
             assert pusher.confirm(pusher.code)
             pushed = await _recv(c_read)
             assert pushed["params"] == channel.notification(MENTION)
+            confirmed_code = pusher.code
             tg.cancel_scope.cancel()
+    # the crown's read of 6bf1cb90 (#539): the connection's end ends the confirmation too, and
+    # its code confirms nothing any more
+    assert lost == [1] and not pusher.confirmed.is_set() and pusher.connection is None
+    assert not pusher.confirm(confirmed_code)
 
 
 class Conn:
@@ -664,3 +671,21 @@ async def test_a_failed_push_ends_the_confirmation_and_the_channel_is_checked_ag
     # the run's own check, then after the failure a second one with a new code, then the push
     assert len(codes) == 2 and first not in codes and codes[0] != codes[1] and pusher.confirmed.is_set()
     assert conn.sent == [channel.check(codes[0]), channel.check(codes[1]), channel.notification(MENTION)]
+
+
+@pytest.mark.anyio
+async def test_a_failed_push_retires_the_old_code_at_once():
+    """The crown's read of 6bf1cb90 (#539): between a failed push and the next check the old code
+    must confirm nothing, or a late channel_ok would write the confirmation file again."""
+    pusher = _pusher()
+    lost: list[int] = []
+    pusher.on_lost = lambda: lost.append(1)
+    pusher.confirm(pusher.code)
+    old = pusher.code
+
+    async def broken(method, params):
+        raise ConnectionError("dropped")
+    pusher.connection.notify = broken
+    assert not await pusher.send(channel.notification(MENTION))
+    assert lost == [1] and not pusher.confirmed.is_set()
+    assert pusher.code != old and not pusher.confirm(old)

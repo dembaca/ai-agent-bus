@@ -388,8 +388,11 @@ class Pusher:
         self.on_lost: Callable[[], None] = lambda: None
 
     def _lost(self) -> None:
+        """The confirmation ends (a failed push, the connection gone, #539): the old code confirms
+        nothing from here; the run checks the channel again with a new one."""
         if self.confirmed.is_set():
             self.confirmed.clear()
+            self.code = secrets.token_hex(4)
             self.on_lost()
 
     def confirm(self, code: str) -> bool:
@@ -641,6 +644,7 @@ async def serve_handshake_only(
             await dispatcher.run(on_request, on_notify)
             tg.cancel_scope.cancel()
     finally:
+        pusher._lost()  # a connection that ends without a failed push ends the confirmation too (#539)
         pusher.connection = None
         await aclose_shielded(connection)
         await write_stream.aclose()
