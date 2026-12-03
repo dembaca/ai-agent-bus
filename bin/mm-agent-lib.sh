@@ -825,6 +825,16 @@ mm_state_key() {
   printf '%s' "$key"
 }
 
+# The agent's readable name as the login service's record states it (#413, RT-6.41
+# step 3): read from the session's endpoint file, "" without one. Never a key of
+# anything — the status line shows it beside the NATS name.
+mm_agent_alias() {
+  local f
+  if f="$(mm_bus_file 2>/dev/null)" && ! mm_pid_gone "$(mm_kv "$f" CB_BUS_PID)"; then
+    mm_kv "$f" MM_AGENT_ALIAS CB_AGENT_ALIAS
+  fi
+}
+
 # Per-turn state of the Stop hook (which checks already ran, the listen window),
 # keyed on the session's state key (mm_state_key) so concurrent sessions never
 # share one. The UserPromptSubmit hook removes it: every new turn starts from

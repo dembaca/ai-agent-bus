@@ -1282,6 +1282,7 @@ async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
         "home": client.work_channel_name, "guests": list(getattr(client, "guest_channel_names", ())),
         "lobby": client.channel_name,
         **({"over_nats": over} if (over := lease.nats_visibility()) else {}),
+        **await _alias_line(client),
         "release": release.info(VERSION),
         # RT-6.34 step 8: the login's store and why it is the file, once the login chose one.
         **({"key_store": ks} if (ks := keystore.info()) else {}),
@@ -1304,6 +1305,19 @@ async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
                 log.info("bus_info: the crown was not read (%s)", exc)
         out |= {"crown": f"~{client.work_channel_name}" if held else False}
     return out
+
+
+async def _alias_line(client: Any) -> dict[str, str]:
+    """The session's own readable name as its record states it (#413), shown beside the
+    NATS name; a port without NATS states none."""
+    fn = getattr(client, "alias_of", None)
+    if fn is None:  # a port without the NATS side states none
+        return {}
+    own = lease.own_name()
+    if not own:
+        return {}
+    alias = fn(own)
+    return {"alias": alias} if alias else {}
 
 
 @tool()
@@ -1388,6 +1402,7 @@ async def bus_info() -> str:
         "lobby": client.channel_name,
         # RT-6.36, #66: a home over NATS is not seen by people in Mattermost.
         **({"over_nats": over} if (over := lease.nats_visibility()) else {}),
+        **await _alias_line(client),
         "channels": await _own_channels(client),
         **({"guests_not_joined": failed}
            if (failed := client.guest_join_failures) else {}),

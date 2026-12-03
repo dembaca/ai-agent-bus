@@ -278,11 +278,23 @@ class HookAPI:
         if write_file:
             self._write_file()
             session_file.on_state_key(self._note_state_key)
+            session_file.on_alias(self._note_alias)  # #413: the readable name, when it lands
         return self.endpoint
 
     def _note_state_key(self) -> None:
         """The kept state's key became the NATS name (RT-6.2 step 9): into the file, while
         it is this server's, so mm-agent-sweep.sh keeps that name's files (RT-6.1 step 7)."""
+        if self._file is None:
+            return
+        try:
+            if config.value(session_file.parse(self._file), "CB_BUS_KEY") == self.key:
+                self._write_file(self._uid or None)
+        except OSError as exc:
+            log.info("hook API: endpoint file not updated: %s", exc)
+
+    def _note_alias(self) -> None:
+        """The session's own record stated a readable name (#413): into the file, while it
+        is this server's, so the status line can show it beside the NATS name."""
         if self._file is None:
             return
         try:
@@ -416,6 +428,9 @@ class HookAPI:
                       # The NATS name the kept state is keyed by (plan B piece 2b): the sweep
                       # keeps that name's files while CB_BUS_PID lives (RT-6.1 step 7).
                       **({"CB_STATE_KEY": key} if (key := session_file.nats_state_key()) else {}),
+                      # The readable name the own record stated (#413): shown beside the
+                      # NATS name by the status line; never a key of anything.
+                      **({"CB_AGENT_ALIAS": alias} if (alias := session_file.nats_alias()) else {}),
                       **({"CB_BUS_CLIENT": self.client} if self.client else {}),
                       # The harness session this server serves, hashed as the latch's marker
                       # (#469): a shell of another session in the same workspace finds this

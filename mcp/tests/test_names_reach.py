@@ -9,6 +9,8 @@ agent by all of them (RT-6.37 step 6, RT-6.21). Never by a name a presence state
 
 from __future__ import annotations
 
+import json
+
 from typing import Any
 
 import pytest
@@ -365,3 +367,56 @@ async def test_a_bot_no_bridge_record_names_still_gets_its_dm(monkeypatch: pytes
     port, bus, inner = await _world(monkeypatch)
     inner.bots["nats-plain"] = ChannelUser(id="d" * 26, username="nats-plain")
     assert await port.direct_channel_with_bot("nats-plain") == await inner.direct_channel_with("d" * 26)
+
+
+def _attest_body(agent: str, alias: str, **over: Any) -> bytes:
+    """The login service's record of `agent` (#413) with the readable name `alias`."""
+    rec: dict[str, Any] = {"v": 1, "agent": agent, "home": "home", "alias": alias,
+                           "owner": {"anchor": "alice", "name": "alice"}, "trusted": [],
+                           "cut": False, "iat": int(T0), "exp": int(T0) + 900}
+    rec.update(over)
+    return json.dumps(rec).encode()
+
+
+async def test_the_readable_name_reaches_the_agent_from_its_record_alone(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """#413: the bare readable name and the bridge's bot of it reach the agent, both only from
+    the login service's record — never a name a presence states of itself. Two records naming
+    one (never honestly) leave it unnamed: no guess."""
+    port, bus, inner = await _world(monkeypatch)
+    await _msg(bus, f"presence.attest.{AGENT_A}.v1", _attest_body(AGENT_A, "alice-shop-a1b2"))
+    assert port.named("alice-shop-a1b2") == AGENT_A
+    assert port.names_of(AGENT_A)[-1] == "alice-shop-a1b2"  # the record's, beside its others
+    # the bridge's bot that carries the readable name: the link accepts it
+    await _msg(bus, f"presence.bot.{AGENT_A}.v1", _bot_body(username="bb-alice-shop-a1b2"))
+    assert port.named("bb-alice-shop-a1b2") == AGENT_A
+    assert port.bridge_name(AGENT_A) == "bb-alice-shop-a1b2"
+    # a presence stating the readable name of another agent claims nothing
+    await _msg(bus, f"presence.alice.{AGENT_B}", encode_presence("online", "", "alice-shop-a1b2"))
+    assert port.named("alice-shop-a1b2") == AGENT_A  # the record alone decides
+    # a record without the field: no alias, the name reaches nobody
+    await _msg(bus, f"presence.attest.{AGENT_B}.v1", _attest_body(AGENT_B, ""))
+    assert port.names_of(AGENT_B) == [AGENT_B]
+    # two records naming one: it names neither (never honestly, but no guess)
+    await _msg(bus, f"presence.attest.{AGENT_B}.v1", _attest_body(AGENT_B, "alice-shop-a1b2"))
+    assert port.named("alice-shop-a1b2") == ""
+    # a malformed alias is ignored, the record stands: the agent keeps its owner and home
+    await _msg(bus, f"presence.attest.{AGENT_B}.v1", _attest_body(AGENT_B, "Not A Name"))
+    assert port.alias_of(AGENT_B) == "" and bus.attestation_of(AGENT_B) is not None
+
+
+async def test_bus_info_shows_the_own_readable_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#413: bus_info carries `alias` — the session's own record's readable name —
+    beside the NATS name; absent when no record states one."""
+    from mattermost_ai_agent_bus import server
+    from test_planb_piece2 import AGENT_B
+
+    port, bus, inner = await _world(monkeypatch)
+    lease.use_nats("home", port)  # type: ignore[arg-type]
+    bus._name = AGENT_A  # this session is agent-a
+    assert await server._alias_line(port) == {}  # no record states one yet
+    await _msg(bus, f"presence.attest.{AGENT_A}.v1", _attest_body(AGENT_A, "alice-shop-a1b2"))
+    assert await server._alias_line(port) == {"alias": "alice-shop-a1b2"}
+    # a port without the NATS side states none
+    assert await server._alias_line(inner) == {}
+    _ = AGENT_B

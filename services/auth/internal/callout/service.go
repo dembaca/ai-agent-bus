@@ -107,6 +107,11 @@ type Hello struct {
 	// valid; a present one that does not fit refuses the login, since ignoring
 	// it would put two sessions back on one name.
 	Session string `json:"session,omitempty"`
+	// Project is the host's project word of its readable name (#413): one
+	// lower-case word, at most 24 characters, dropped when it does not fit —
+	// it names a repository and proves nothing (the alias counts only from
+	// the service's record, the owner's decision 6).
+	Project string `json:"project,omitempty"`
 	// Trusted are the host's MM_TRUSTED_HUMANS names; the attestation
 	// vouches for them (attest.go).
 	Trusted []string `json:"trusted,omitempty"`
@@ -408,6 +413,7 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 	if hello.Session != "" && !sessionRE.MatchString(hello.Session) {
 		return "", nil, ErrRequest
 	}
+	hello.Project = projectWord(hello.Project)
 	host, err := hostKey(opts.Nkey, opts.SignedNonce, req.ClientInformation.Nonce)
 	if err != nil {
 		return "", nil, err
@@ -498,7 +504,9 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 		return "", who, err
 	}
 	if at, tr := s.attestHooks(); at != nil {
-		att, err := s.attest(ctx, at, tr, agent, home, directory.Trusted{Anchor: anchor, Name: id.Owner},
+		att, err := s.attest(ctx, at, tr, agent, home,
+			s.readableName(ctx, at, id.Owner, hello.Project, agent),
+			directory.Trusted{Anchor: anchor, Name: id.Owner},
 			hello.Trusted, hello.TrustedCut, now.Unix(), uc.Expires)
 		if err != nil {
 			return "", who, fmt.Errorf("attestation: %w", err)

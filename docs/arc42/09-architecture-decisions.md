@@ -7554,3 +7554,70 @@ context. Such a line carries the split without `tok.bus`; the share by
 cause counts only lines that have it, so a missing measure never reads as
 0 %. The harnesses report one cache write: it counts as 5 min.
 
+## ADR-018: The login service issues an agent's readable name
+
+**Status:** Decided 2026-12-02 by the owner, his six answers on [#413](https://github.com/dembaca/ai-agent-bus/issues/413)
+(the ask of n1:ai-agent-bus-dev:6417's thread, one at a time); built
+(#413, RT-6.37 step 6, RT-6.41 step 3).
+
+**Context:** A session without a Mattermost bot has two reachable names:
+its NATS name — 25 base32 characters of a hash, issued and pinned by the
+login service, unforgeable but unreadable — and the bridge's per-agent
+bot `<prefix><NATS name>` (#402, RT-6.37 step 6). The readable name of the
+old registrar (`agent-<host>-<project>-<short>`) belongs to nobody since
+a bot-less session registers nothing (#413): every agent runs under a hash
+that neither a person nor another agent can hold in mind.
+
+**Decision, the owner's six answers:**
+
+1. **The login service issues the readable name** at every credential
+   (#413, decision 1), in the form of the old registrar's scheme
+   (decision 2): `<owner>-<project>-<short>` — the owner's name from the
+   record, a project word the host states in its hello (`project`, one
+   lower-case word, dropped when it does not fit, never a refusal), and
+   the short part the first 4 characters of the agent's NATS name. The
+   alias is a pure function of the binding (owner, host key, session
+   part) plus the live records, so a resumed session keeps it
+   (decision 3): the service first takes the agent's own previous
+   record's alias verbatim, and only a newcomer lengthens.
+2. **Unique among the fresh names** (decision 1): while another live
+   agent's alias or a known chat account's name holds the formed one,
+   the short part lengthens (4, then 6, then 8 characters); nothing that
+   fits issues no alias — **the alias is an improvement, never a gate**.
+   The live set is read through an ephemeral consumer with the
+   last-per-subject policy over the attest and account subjects: the
+   PRESENCE stream keeps `allow_direct` off (turning it on would put the
+   account and proof records behind a second door), and the consumer
+   deletes itself once its deliver subscription goes. A read that fails
+   issues no alias and fails no login.
+3. **The record carries it** (RT-6.41 step 3): the attest record's
+   `alias`, beside `home` — unknown to an older reader, absent states
+   none. The MCP decodes it strictly but a malformed alias is ignored,
+   never a reason to drop the record: it decides nothing of trust, and
+   dropping a whole record over a cosmetic field would un-peer an agent.
+4. **It counts only from the record** (decision 6): mentions and DMs
+   resolve the bare alias and the bridge's bot of it (`<prefix><alias>`)
+   only from fresh agents' attest records (RT-6.37 step 6), never from a
+   name a presence states of itself; two records naming one (never
+   honestly) resolve to nobody — no guess. A bot record whose username
+   ends with the agent's readable name is the agent's link like the hash
+   form (RT-6.44 step 3).
+5. **The bridge's new bots carry it** (decision 4): with the release a
+   bot the bridge makes gets the readable name; today's hash-named bots
+   stay until their agent reconnects and the sweep disables them after
+   the keep. No rename sweep — the owner's word: what needs less effort
+   is perfectly fine. People mention `@<prefix><readable name>`, the bot
+   that exists (decision 5); the roster, `bus_info` and the status line
+   show the bare readable name beside the NATS name, which stays
+   addressable.
+6. **The form is checked** (decision 2): lower-case, a letter first, at
+   most 32 characters (any bridge prefix plus it fits Mattermost's
+   username form), always with a hyphen (the owner and the short part),
+   so it can never read as a 25-character NATS name; refused are a
+   reserved subject token, the bridge bot form, the console's person
+   prefix and a trailing separator.
+
+**The limit, said plainly:** the alias names an agent, it proves nothing
+— only the login service's record makes it addressable, and a name a
+presence states of itself counts as little as before. Nothing of the
+trust rules changes with it.

@@ -304,6 +304,41 @@ def on_state_key(listener: Callable[[], None] | None) -> None:
     _key_listener = listener
 
 
+# The agent's readable name from the login service's record (#413): latched once per
+# process when the session's own attestation states one, so the endpoint file and the
+# status line can show it without reading the record again.
+_alias: list[str] = []
+_alias_listener: Callable[[], None] | None = None
+
+
+def on_alias(listener: Callable[[], None] | None = None) -> None:
+    """Call `listener` when use_alias latches a readable name (once per process)."""
+    global _alias_listener
+    _alias_listener = listener
+
+
+def use_alias(alias: str) -> None:
+    """The session's own record states the readable name `alias` (#413): shown beside the
+    NATS name, never a key of anything. A form check first: a malformed record fields
+    nothing."""
+    if _alias or not isinstance(alias, str) or not _ALIAS_RE.fullmatch(alias):
+        return
+    _alias.append(alias)
+    if _alias_listener is not None:
+        try:
+            _alias_listener()
+        except Exception as exc:  # noqa: BLE001 — bookkeeping (the endpoint file)
+            logging.getLogger(__name__).debug("readable name not announced: %s", type(exc).__name__)
+
+
+def nats_alias() -> str:
+    """The readable name the own record stated (#413), "" without one."""
+    return _alias[0] if _alias else ""
+
+
+_ALIAS_RE = re.compile(r"[a-z][a-z0-9._-]{1,31}")
+
+
 def nats_state_key() -> str:
     """The NATS name the kept state is keyed by (RT-6.2 step 9), "" while that is the bot id."""
     return _nats_name[0] if _nats_name else ""

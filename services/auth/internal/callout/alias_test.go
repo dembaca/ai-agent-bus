@@ -1,0 +1,261 @@
+package callout
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nats-io/nats.go"
+
+	"github.com/dembaca/ai-agent-bus/services/auth/internal/consumers"
+	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
+)
+
+// fakeAlias is the attester with the reads the alias needs (#413): a map of
+// what the records hold. The zero one holds nothing.
+type fakeAlias struct {
+	fakeAttester
+	prev    string // LastAlias's answer
+	lastErr error
+	taken   map[string]string
+	acc     map[string]bool
+	err     error
+}
+
+func (f *fakeAlias) LastAlias(context.Context, string) (string, error) {
+	return f.prev, f.lastErr
+}
+
+func (f *fakeAlias) Taken(context.Context, string, string) (map[string]string, map[string]bool, error) {
+	return f.taken, f.acc, f.err
+}
+
+// TestTheAliasIsFormedOwnerProjectShort
+func TestTheAliasIsFormedOwnerProjectShort(t *testing.T) {
+	l := newLab(t)
+	f := &fakeAlias{}
+	l.svc.SetAttester(f)
+	a, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home", Project: "ai-agent-bus"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, got := f.last(t)
+	if got.Alias != "alice-ai-agent-bus-"+a.name[:4] {
+		t.Errorf("alias %q, want alice-ai-agent-bus-%s", got.Alias, a.name[:4])
+	}
+	if !strings.Contains(string(f.got[0].body), `"alias":"`+got.Alias+`"`) {
+		t.Errorf("the record carries no alias: %s", f.got[0].body)
+	}
+}
+
+// TestTheAliasDropsTheProjectWordBeforeTheWholeName: without a project word
+// the alias is owner-short; a too-long one first drops the project, then,
+// when even that does not fit, is not issued at all.
+func TestTheAliasDropsTheProjectWordBeforeTheWholeName(t *testing.T) {
+	l := newLab(t)
+	f := &fakeAlias{}
+	l.svc.SetAttester(f)
+	l.chat.Users["bob"] = token.User{Username: "bob", AuthKnown: true,
+		AuthService: token.OpenIDService, AuthData: "sub-bob"}
+	a, err := l.connect("bob", l.realm.Token("bob", nil), Hello{Home: "home"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, got := f.last(t)
+	if got.Alias != "bob-"+a.name[:4] {
+		t.Errorf("alias %q, want bob-%s", got.Alias, a.name[:4])
+	}
+	// a long owner and a project word that do not fit: the project goes first
+	l2 := newLab(t)
+	f2 := &fakeAlias{}
+	l2.svc.SetAttester(f2)
+	l2.chat.Users["bob"] = token.User{Username: "bob", AuthKnown: true,
+		AuthService: token.OpenIDService, AuthData: "sub-bob"}
+	long := "verylongownername-" + strings.Repeat("x", 20)
+	l2.chat.Users[long] = token.User{Username: long, AuthKnown: true,
+		AuthService: token.OpenIDService, AuthData: "sub-" + long}
+	if _, err := l2.connect(long, l2.realm.Token(long, nil), Hello{Home: "home", Project: "p"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, got2 := f2.last(t)
+	if got2.Alias != "" { // even owner-short does not fit 32: none
+		t.Errorf("alias %q, want none", got2.Alias)
+	}
+}
+
+// TestTheAliasIsSticky: the agent's own last alias stays as it is, whatever
+// the collision picture around it changed to (the owner's decision 3: a
+// resumed session keeps it; only a newcomer lengthens).
+func TestTheAliasIsSticky(t *testing.T) {
+	l := newLab(t)
+	f := &fakeAlias{}
+	l.svc.SetAttester(f)
+	l.chat.Users["bob"] = token.User{Username: "bob", AuthKnown: true,
+		AuthService: token.OpenIDService, AuthData: "sub-bob"}
+	// A renewed session with a previous alias and a colliding newcomer:
+	// the previous one wins verbatim, not recomputed.
+	f.prev = "alice-a1b2"
+	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home", Project: "bus"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, got := f.last(t)
+	if got.Alias != "alice-a1b2" {
+		t.Errorf("alias %q, want the sticky alice-a1b2", got.Alias)
+	}
+	// a sticky one that no longer passes checkAlias is re-formed, not kept
+	f.prev = "attest"
+	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, got = f.last(t)
+	if got.Alias == "attest" || got.Alias == "" {
+		t.Errorf("alias %q: a reserved sticky one is re-formed", got.Alias)
+	}
+}
+
+// TestTheAliasLengthensOnCollision: another fresh agent's alias or a known
+// chat account's name lengthens the short part (4, then 6, then 8), and
+// when nothing fits the record carries none — the login never fails over it.
+// A direct unit of the service's own formation (each connect mints a fresh
+// host key, so two connects are two agents, never one colliding with itself).
+func TestTheAliasLengthensOnCollision(t *testing.T) {
+	l := newLab(t)
+	ctx := context.Background()
+	agent := "abcdefghijklmnopqrstuvwxyz23456"[:25] // a NATS name's form
+	f := &fakeAlias{taken: map[string]string{}, acc: map[string]bool{}}
+	// nothing taken: four characters, readable above all
+	if a := l.svc.alias(ctx, f, "bob", "", agent); a != "bob-"+agent[:4] {
+		t.Errorf("alias %q, want bob-%s", a, agent[:4])
+	}
+	// another agent holds the 4-char one: six
+	f.taken["bob-"+agent[:4]] = "somebody"
+	if a := l.svc.alias(ctx, f, "bob", "", agent); a != "bob-"+agent[:6] {
+		t.Errorf("alias %q, want bob-%s", a, agent[:6])
+	}
+	// a known chat account holds the 6-char one: eight
+	f.acc["bob-"+agent[:6]] = true
+	if a := l.svc.alias(ctx, f, "bob", "", agent); a != "bob-"+agent[:8] {
+		t.Errorf("alias %q, want bob-%s", a, agent[:8])
+	}
+	// every length taken: none — and a login with that record still works
+	f.taken["bob-"+agent[:8]] = "somebody"
+	if a := l.svc.alias(ctx, f, "bob", "", agent); a != "" {
+		t.Errorf("alias %q, want none", a)
+	}
+	// a read that fails issues no alias
+	f.err = errors.New("the stream is away")
+	if a := l.svc.alias(ctx, f, "bob", "", agent); a != "" {
+		t.Errorf("alias %q on a failed read, want none", a)
+	}
+}
+
+// TestTheAliasRefusesReservedAndBotForms: a readable name a subject or the
+// bridge could read as another token is not issued (checkAlias).
+func TestTheAliasRefusesReservedAndBotForms(t *testing.T) {
+	if err := newLab(t).svc.cfg.checkAlias("attest"); err == nil {
+		t.Error("attest is a reserved token")
+	}
+	if err := newLab(t).svc.cfg.checkAlias("nats-" + strings.Repeat("a", 0) + strings.Repeat("q", 25)); err == nil {
+		t.Error("a bridge bot's username form is refused")
+	}
+	for _, bad := range []string{"", "a", "Alices", "-alice", "alice-", "a b", "alice_x!",
+		strings.Repeat("a", 33)} {
+		if err := newLab(t).svc.cfg.checkAlias(bad); err == nil {
+			t.Errorf("%q passed the form check", bad)
+		}
+	}
+	for _, good := range []string{"alice-a1b2", "alice-ai-agent-bus-a1b2", "a.x-y1", "nats-abc"} {
+		if err := newLab(t).svc.cfg.checkAlias(good); err != nil {
+			t.Errorf("%q was refused: %v", good, err)
+		}
+	}
+}
+
+// TestTheProjectsWordIsDroppedNotRefused: a project word that is not one
+// lower-case word is dropped; the login proceeds with owner-short.
+func TestTheProjectsWordIsDroppedNotRefused(t *testing.T) {
+	for _, in := range []string{"a b", "x/y", strings.Repeat("y", 25), "ok-2", "BUS"} {
+		got := projectWord(in)
+		want := ""
+		if in == "ok-2" {
+			want = "ok-2"
+		}
+		if in == "BUS" {
+			want = "bus" // lowered, not dropped: the word is the host's, the form is ours
+		}
+		if got != want {
+			t.Errorf("projectWord(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// a bad one never refuses the login
+	l := newLab(t)
+	f := &fakeAlias{}
+	l.svc.SetAttester(f)
+	if _, err := l.connect("alice", l.realm.Token("alice", nil),
+		Hello{Home: "home", Project: "a b"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, got := f.last(t); got.Alias == "" || strings.Contains(got.Alias, "a b") {
+		t.Errorf("alias %q: a dropped project word still shaped it", got.Alias)
+	}
+}
+
+// With the real stream: LastAlias reads the agent's own previous record, and
+// Taken sees every fresh agent's alias and every known account's name.
+func TestTheAliasReadsTheRealStream(t *testing.T) {
+	l := newLabCfg(t, nil, 2800*time.Millisecond, nil)
+	adm, js := l.admin()
+	for name, cfg := range map[string]string{"BUS": busStreamCfg, "PRESENCE": presenceStreamCfg,
+		"GOALS": goalsStreamCfg} {
+		if r, err := adm.Request("$JS.API.STREAM.CREATE."+name, []byte(cfg), 3*time.Second); err != nil || strings.Contains(string(r.Data), `"error"`) {
+			t.Fatalf("stream %s: %v", name, err)
+		}
+	}
+	svcNC, err := nats.Connect(l.url, nats.UserInfo("jsmin", "pwd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(svcNC.Close)
+	mgr, err := consumers.New(svcNC, consumers.Config{Bus: "bus", Presence: "presence", Log: slogTo(l.logs)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.svc.SetConsumers(mgr)
+	n := NATSAttester{NC: svcNC, Stream: "PRESENCE"}
+	// a previous record with an alias, another agent's, and an account's name
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	publish := func(subject string, body string) {
+		t.Helper()
+		if err := n.Publish(ctx, subject, []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	own := `{"v":1,"agent":"a1","home":"home","alias":"alice-bus-ab12","owner":{"anchor":"alice","name":"alice"},"trusted":[],"cut":false,"iat":0,"exp":9}`
+	publish("presence.attest.a1.v1", own)
+	publish("presence.attest.a2.v1", `{"v":1,"agent":"a2","home":"","alias":"bob-cd34","owner":{"anchor":"bob","name":"bob"},"trusted":[],"cut":false,"iat":0,"exp":9}`)
+	publish("presence.account.mattermost.u1.v1", `{"v":1,"account":"u1","anchor":"carol","name":"carol","approver":false,"token_iat":0,"iat":0,"exp":9}`)
+	got, err := n.LastAlias(ctx, "presence.attest.a1.v1")
+	if err != nil || got != "alice-bus-ab12" {
+		t.Errorf("LastAlias: %q, %v", got, err)
+	}
+	aliases, accounts, err := n.Taken(ctx,
+		"presence.attest.*.v1", "presence.account.mattermost.*.v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if aliases["alice-bus-ab12"] != "a1" || aliases["bob-cd34"] != "a2" || len(aliases) != 2 {
+		t.Errorf("aliases: %v", aliases)
+	}
+	if !accounts["carol"] || len(accounts) != 1 {
+		t.Errorf("accounts: %v", accounts)
+	}
+	// nothing stored: no alias, no error
+	got, err = n.LastAlias(ctx, "presence.attest.nobody.v1")
+	if err != nil || got != "" {
+		t.Errorf("LastAlias of none: %q, %v", got, err)
+	}
+	_ = js
+}

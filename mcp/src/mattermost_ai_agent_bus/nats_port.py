@@ -1456,9 +1456,25 @@ class NatsPort:
         rec = bus.bot_record(name)
         prefix = bus.bridge_prefix(home)
         anchor = bus.anchor_of(name)
-        if rec is None or not prefix or rec.username != prefix + name or not anchor:
+        if rec is None or not prefix or not anchor:
             return None
+        # #413: the bridge's new bots carry the readable name, so the link is
+        # either form — both only the service's record and the bot record say.
+        if rec.username != prefix + name:
+            alias = self.alias_of(name)
+            if not alias or rec.username != prefix + alias:
+                return None
         return rec if bus.accounts_of(anchor) == [rec.owner_account] else None
+
+    def alias_of(self, name: str) -> str:
+        """The agent's readable name as its fresh attest record states it (#413),
+        '' without one — never a name a presence states of itself. The record is
+        the login service's alone, so an addressable name stays unforgeable."""
+        bus = self._live()
+        if bus is None:
+            return ""
+        rec = bus.attestation_of(name)
+        return str(rec.alias) if rec is not None and rec.alias else ""
 
     def bridge_name(self, name: str) -> str:
         """The username of the bridge's bot of the NATS name `name` while its record is the
@@ -1478,8 +1494,17 @@ class NatsPort:
             return ""
         for home in self._homes:
             prefix = bus.bridge_prefix(home).lower()
-            if prefix and low.startswith(prefix) and is_nats_user(low[len(prefix):]):
-                return low[len(prefix):]
+            if not prefix or not low.startswith(prefix):
+                continue
+            part = low[len(prefix):]
+            if is_nats_user(part):
+                return part
+            # #413: a bot of the readable name is the agent whose fresh record
+            # states it — the same only-the-record rule as the hash form.
+            match = [n for n in bus.presence_snapshot()
+                     if bus.presence_of(n) != "offline" and self.alias_of(n).lower() == part]
+            if len(match) == 1:
+                return match[0]
         return ""
 
     def named(self, to: str) -> str:
@@ -1493,15 +1518,19 @@ class NatsPort:
             return ""
         fresh = [n for n in bus.presence_snapshot() if bus.presence_of(n) != "offline"]
         found = {n for n in fresh if n.lower() == want and is_nats_user(n)}
+        # #413: the bare readable name, only from the fresh records — two agents'
+        # records naming one (never honestly) leave it unnamed, no guess.
+        found |= {n for n in fresh if self.alias_of(n).lower() == want}
         part = self.bridge_part(want)
         found |= {n for n in fresh if part and n.lower() == part and self.bridge_name(n).lower() == want}
         return next(iter(found)) if len(found) == 1 else ""
 
     def names_of(self, name: str) -> list[str]:
-        """The names a NATS name is reached by that only its session owns (#402): the name and
-        the bridge's bot of it (bridge_name). Its own Mattermost bot needs the one test of a link
-        on Mattermost (bot_rows, lease.own_bots)."""
-        return list(dict.fromkeys(n for n in (name, self.bridge_name(name)) if n))
+        """The names a NATS name is reached by that only its session owns (#402, #413): the
+        name, the bridge's bot of it (bridge_name, the hash or the readable form) and the
+        bare readable name (alias_of, the login service's record alone). Its own Mattermost
+        bot needs the one test of a link on Mattermost (bot_rows, lease.own_bots)."""
+        return list(dict.fromkeys(n for n in (name, self.bridge_name(name), self.alias_of(name)) if n))
 
     async def bot_rows(self, names: Iterable[str]) -> list[dict[str, Any]]:
         """For the fresh NATS names among `names` whose presence names a bot: that bot as
