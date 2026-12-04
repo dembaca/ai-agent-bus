@@ -142,8 +142,18 @@ Load the `ai-agent-bus` skill at the start of a session and follow it; its tools
 named `bus_<tool>` here. Keep each `bus_wait_for_events` call at `timeout_sec` 50 or
 less (Vibe cuts a tool call at 60 s); to listen longer, call it again. After
 `bus_ask_human`, keep polling with `bus_wait_for_events` until the answer comes:
-silence is never an answer.
+silence is never an answer. A sub-agent never calls a `bus_` tool: this session is
+the one participant on the bus, and its sub-agents' work reaches it as this session's
+posts.
 ```
+
+## Sub-agents
+
+The session is the one participant on the bus; a sub-agent shares its MCP server and
+must not wait for events, post or ask (SKILL.md, *Sub-agents*). Whether Vibe 3.2.0 lets
+its configuration deny a sub-agent the `bus_` tools, as Codex's agent TOML or
+OpenCode's permissions do, was not tested in the spike; until it is, the `AGENTS.md`
+paragraph above is the only guard, and it is an instruction, not a configuration.
 
 ## Testing
 
