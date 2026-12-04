@@ -31,7 +31,26 @@ def _at(path: Path, text: str, mtime: int) -> Path:
 
 def test_the_scripts_write_the_old_folder_and_list_both(tmp_path):
     r = _lib("mm_state_dir; echo; mm_state_dirs", tmp_path)
-    assert r.stdout.splitlines() == [f"{tmp_path}/s/mm-agent-bus", f"{tmp_path}/s/choirbus", f"{tmp_path}/s/mm-agent-bus"]
+    assert r.stdout.splitlines() == [f"{tmp_path}/s/mm-agent-bus", f"{tmp_path}/s/mm-agent-bus"]
+    (tmp_path / "s" / "choirbus").mkdir(parents=True, mode=0o700)
+    r = _lib("mm_state_dirs", tmp_path)
+    assert r.stdout.splitlines() == [f"{tmp_path}/s/choirbus", f"{tmp_path}/s/mm-agent-bus"]
+
+
+def test_another_folder_open_to_others_or_a_link_is_not_read(tmp_path):
+    """session_file.other_state_dirs' rule: a folder this release does not write counts only
+    as this user's real directory that group and others cannot write."""
+    s = tmp_path / "s"
+    f = _at(s / "choirbus" / f"endpoint-sid-{KEY}.env", "CB_BUS_KEY=new\n", 2000)
+    find = lambda: _lib("mm_bus_file", tmp_path, CLAUDE_CODE_SESSION_ID=SID)  # noqa: E731
+    assert find().stdout == str(f)
+    for mode in (0o777, 0o775, 0o757):
+        os.chmod(s / "choirbus", mode)
+        assert find().returncode == 1, oct(mode)
+    os.chmod(s / "choirbus", 0o755)
+    (s / "choirbus").rename(tmp_path / "real")
+    (s / "choirbus").symlink_to(tmp_path / "real")
+    assert find().returncode == 1
 
 
 def test_the_endpoint_file_is_found_in_either_folder_the_newer_one_first(tmp_path):

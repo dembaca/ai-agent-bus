@@ -346,24 +346,34 @@ mm_state_dir() {
   printf '%s' "${XDG_STATE_HOME:-$HOME/.local/state}/$mm_state_name"
 }
 
-# Every state folder, one per line, newest name first (mm_state_names): where a file of another
-# process may lie, a server of a release that writes the other folder included (#356).
+# Every state folder a reader trusts, one per line, newest name first (mm_state_names, #356):
+# the one this release writes, as before, and each other one that is a real directory (not a
+# link) of this user that group and others cannot write (session_file.other_state_dirs, the
+# same rule): where a file of another process may lie, a server of a release that writes the
+# other folder included.
 mm_state_dirs() {
-  local n
+  local n d
   for n in $mm_state_names; do
-    printf '%s\n' "${XDG_STATE_HOME:-$HOME/.local/state}/$n"
+    d="${XDG_STATE_HOME:-$HOME/.local/state}/$n"
+    if [[ "$n" != "$mm_state_name" ]]; then
+      [[ -d "$d" && ! -L "$d" && -O "$d" ]] || continue
+      [[ -z "$(find "$d" -maxdepth 0 \( -perm -020 -o -perm -002 \) 2>/dev/null)" ]] || continue
+    fi
+    printf '%s\n' "$d"
   done
 }
 
-# mm_state_pick NAME: the file NAME of another process in the state folders, the newest by
-# mtime where several folders hold it (a tie goes to the newer folder name, #356, as
-# session_file.newest_state_file); fails without one.
+# mm_state_pick NAME: the file NAME of another process in the state folders (mm_state_dirs),
+# the newest by mtime in whole seconds where several hold it, a tie going to the newer folder
+# name (#356; busFile in the OpenCode and pi plugins keeps the same rule); fails without one.
 mm_state_pick() {
-  local d f best=""
+  local d f t best="" at=-1
   while IFS= read -r d; do
     f="$d/$1"
     [[ -f "$f" ]] || continue
-    [[ -z "$best" || "$f" -nt "$best" ]] && best="$f"
+    t="$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null)" || continue
+    [[ "$t" =~ ^[0-9]+$ ]] || continue
+    if (( t > at )); then best="$f" at="$t"; fi
   done < <(mm_state_dirs)
   [[ -n "$best" ]] || return 1
   printf '%s' "$best"

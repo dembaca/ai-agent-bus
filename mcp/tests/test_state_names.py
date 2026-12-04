@@ -22,8 +22,11 @@ def base(tmp_path, monkeypatch) -> Path:
 
 
 def _at(path: Path, text: str, mtime: int) -> Path:
+    """A private file (0600) in a private directory (0700), as the stores keep them."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(path.parent, 0o700)
     path.write_text(text)
+    os.chmod(path, 0o600)
     os.utime(path, (mtime, mtime))
     return path
 
@@ -45,24 +48,41 @@ def test_after_the_flip_the_old_folder_is_the_older_one(base, monkeypatch):
 
 def test_a_file_s_twin_lies_in_the_other_folder_only(base, tmp_path):
     own = session_file.state_dir() / "endpoint-sid-0123456789abcdef.env"
+    assert session_file.elsewhere(own) == []  # no other folder yet
+    (base / "choirbus").mkdir(parents=True, mode=0o700)
     assert session_file.elsewhere(own) == [base / "choirbus" / own.name]
     assert session_file.elsewhere(tmp_path / "x" / own.name) == []  # not in a state folder
 
 
-def test_the_newer_file_wins_and_an_old_only_host_still_finds_its_own(base):
-    name = "endpoint-0123456789abcdef.env"
-    assert session_file.newest_state_file(name) is None
-    old = _at(base / "mm-agent-bus" / name, "old", 1000)
-    assert session_file.newest_state_file(name) == old
-    new = _at(base / "choirbus" / name, "new", 2000)
-    assert session_file.newest_state_file(name) == new
-    os.utime(old, (3000, 3000))
-    assert session_file.newest_state_file(name) == old
-    os.utime(new, (3000, 3000))  # a tie: the newer name
-    assert session_file.newest_state_file(name) == new
-    new.unlink()
-    new.symlink_to(old)  # a link is no file of another process
-    assert session_file.newest_state_file(name) == old
+@pytest.mark.parametrize("mode", [0o777, 0o775, 0o757])
+def test_another_folder_open_to_group_or_world_is_not_trusted(base, mode):
+    own = session_file.state_dir() / "endpoint-sid-0123456789abcdef.env"
+    (base / "choirbus").mkdir(parents=True)
+    os.chmod(base / "choirbus", mode)
+    assert session_file.other_state_dirs() == [] and session_file.elsewhere(own) == []
+    os.chmod(base / "choirbus", 0o755)  # readable is fine, writable is not
+    assert session_file.other_state_dirs() == [base / "choirbus"]
+
+
+def test_another_folder_that_is_a_link_or_another_user_s_is_not_trusted(base, tmp_path, monkeypatch):
+    (tmp_path / "real").mkdir(mode=0o700)
+    base.mkdir()
+    (base / "choirbus").symlink_to(tmp_path / "real")
+    assert session_file.other_state_dirs() == []
+    (base / "choirbus").unlink()
+    (base / "choirbus").mkdir(mode=0o700)
+    assert session_file.other_state_dirs() == [base / "choirbus"]
+    monkeypatch.setattr(os, "geteuid", lambda: os.getuid() + 1)  # someone else's folder
+    assert session_file.other_state_dirs() == []
+
+
+def test_after_the_flip_the_old_folder_is_judged_and_the_new_one_is_not(base, monkeypatch):
+    monkeypatch.setattr(session_file, "STATE_DIR_NAME", "choirbus")
+    (base / "mm-agent-bus").mkdir(parents=True)
+    os.chmod(base / "mm-agent-bus", 0o777)
+    assert session_file.other_state_dirs() == []
+    os.chmod(base / "mm-agent-bus", 0o700)
+    assert session_file.other_state_dirs() == [base / "mm-agent-bus"]
 
 
 # --- the copy, once ------------------------------------------------------------------------
@@ -123,10 +143,54 @@ def test_symlinks_are_refused(tmp_path):
     assert session_file.copy_dir_once(src, dst) == [] and not (tmp_path / "target" / "planted").exists()
 
 
+@pytest.mark.parametrize("bad", ["dir", "file", "link"])
+def test_a_source_the_store_would_refuse_is_not_copied(tmp_path, bad):
+    src, dst = tmp_path / "old", tmp_path / "new"
+    f = _at(src / "nkey_seed", "SEED", 1000)
+    if bad == "dir":
+        os.chmod(src, 0o777)
+    elif bad == "file":
+        os.chmod(f, 0o666)
+    else:
+        f.unlink()
+        f.symlink_to(_at(tmp_path / "elsewhere" / "s", "S", 1000))
+    assert session_file.copy_dir_once(src, dst) == [] and not (dst / "nkey_seed").exists()
+
+
+def test_another_user_s_source_is_not_copied(tmp_path, monkeypatch):
+    src, dst = tmp_path / "old", tmp_path / "new"
+    _at(src / "nkey_seed", "SEED", 1000)
+    monkeypatch.setattr(os, "geteuid", lambda: os.getuid() + 1)
+    assert session_file.copy_dir_once(src, dst) == []
+
+
+def test_a_target_open_to_others_takes_nothing(tmp_path):
+    src, dst = tmp_path / "old", tmp_path / "new"
+    _at(src / "nkey_seed", "SEED", 1000)
+    dst.mkdir()
+    os.chmod(dst, 0o777)
+    assert session_file.copy_dir_once(src, dst) == [] and not (dst / "nkey_seed").exists()
+
+
+def test_a_linked_target_login_takes_neither_the_store_nor_its_overflow(base, tmp_path, monkeypatch):
+    old = base / "mm-agent-bus" / "login"
+    _at(old / "nkey_seed", "SEED", 1000)
+    _at(old / "overflow" / "refresh_a", "LONG", 1000)
+    os.chmod(old, 0o700)
+    behind = tmp_path / "behind"
+    behind.mkdir(mode=0o700)
+    (base / "choirbus").mkdir(mode=0o700)
+    (base / "choirbus" / "login").symlink_to(behind)
+    monkeypatch.setattr(session_file, "STATE_DIR_NAME", "choirbus")
+    assert keystore.carry_login({}) == []
+    assert list(behind.iterdir()) == []
+
+
 def test_the_login_store_is_carried_over_only_once_the_folder_changes(base, monkeypatch):
     old = base / "mm-agent-bus" / "login"
     _at(old / "nkey_seed", "SEED", 1000)
     _at(old / "overflow" / "refresh_a", "LONG", 1000)
+    os.chmod(old, 0o700)
     assert keystore.carry_login({}) == []  # this release writes the old folder: nothing
     assert not (base / "choirbus").exists()
     monkeypatch.setattr(session_file, "STATE_DIR_NAME", "choirbus")  # what the rename flips
@@ -180,6 +244,30 @@ def test_after_the_flip_a_save_leaves_the_old_service_alone(tmp_path, monkeypatc
     s.save("refresh_a", "new")
     assert cli.items[("mm-agent-bus-login", "refresh_a")] == _encoded("old").encode()
     assert s.load("refresh_a") == "new"
+
+
+def _failing_deletes(cli, service):
+    def runner(argv, stdin, timeout):
+        argv = list(argv)
+        if service in argv and argv[1] in ("delete-generic-password", "clear"):
+            cli.calls.append((argv, stdin, timeout))
+            return keystore.Ran(1, b"", b"denied")
+        return cli(argv, stdin, timeout)
+    return runner
+
+
+def test_a_failed_removal_of_the_newer_entry_leaves_the_save_standing(tmp_path, caplog):
+    cli = FakeCli()
+    cli.items[("choirbus-login", "refresh_a")] = _encoded("stale").encode()
+    s = _mac(tmp_path, _failing_deletes(cli, "choirbus-login"))
+    s.save("refresh_a", "fresh-secret")
+    assert cli.items[("mm-agent-bus-login", "refresh_a")] == _encoded("fresh-secret").encode()
+    assert "refresh_a saved, its entry under the newer service not removed" in caplog.text
+    assert "fresh-secret" not in caplog.text and "stale" not in caplog.text
+    t = keystore.SecretTool(tmp_path / "locks2", runner=_failing_deletes(cli, "choirbus-login"))
+    cli.items[("choirbus-login", "nkey_seed")] = b"OLD\n"
+    t.save("nkey_seed", "SAVED")
+    assert cli.items[("mm-agent-bus-login", "nkey_seed")] == b"SAVED"
 
 
 def test_another_service_is_read_alone(tmp_path):

@@ -51,7 +51,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, delimiter, dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -195,10 +195,24 @@ function real(dir: string): string | null {
 // step 2; the name as mm_bus_file in bin/mm-agent-lib.sh writes it). No session id, no other
 // variable, no walk-up: inherited from a Claude Code shell, or a parent
 // directory's file, they may name another session's server.
-// The state folder's names, newest first (#356, session_file.STATE_DIR_NAMES): a server of a
-// release that writes `choirbus` is found as well as one that writes `mm-agent-bus`, which is
-// read until 0.113.0. Where both hold the file, the newer one by mtime (a tie: the newer name).
+// The state folder's names, newest first (#356, session_file.STATE_DIR_NAMES), and the one this
+// release writes (STATE_DIR_NAME): a server of a release that writes `choirbus` is found as well
+// as one that writes `mm-agent-bus`, which is read until 0.113.0. A folder other than the one
+// this release writes counts only as a real directory of this user that group and others cannot
+// write (session_file.other_state_dirs). Where several hold the file, the newer by mtime in
+// whole seconds, a tie going to the newer name (mm_state_pick, the same rule).
 export const STATE_NAMES = ["choirbus", "mm-agent-bus"]
+export const STATE_NAME = "mm-agent-bus"
+
+const trustedDir = (dir: string): boolean => {
+  try {
+    const st = lstatSync(dir)
+    const uid = typeof process.geteuid === "function" ? process.geteuid() : st.uid
+    return st.isDirectory() && st.uid === uid && (st.mode & 0o022) === 0
+  } catch {
+    return false
+  }
+}
 
 export function busFile(env: Env, directory: string, prefix = "endpoint"): string | null {
   const base = env.XDG_STATE_HOME || join(env.HOME || homedir(), ".local", "state")
@@ -207,10 +221,11 @@ export function busFile(env: Env, directory: string, prefix = "endpoint"): strin
   let best: string | null = null
   let bestAt = -1
   for (const name of STATE_NAMES) {
+    if (name !== STATE_NAME && !trustedDir(join(base, name))) continue
     const f = join(base, name, `${prefix}-${sha16(dir)}.env`)
     let at: number
     try {
-      at = statSync(f).mtimeMs
+      at = Math.floor(statSync(f).mtimeMs / 1000)
     } catch {
       continue
     }

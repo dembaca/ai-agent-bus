@@ -149,49 +149,100 @@ def older_state_names() -> tuple[str, ...]:
     return STATE_DIR_NAMES[STATE_DIR_NAMES.index(STATE_DIR_NAME) + 1:]
 
 
+def dir_problem(st: os.stat_result, mask: int) -> str:
+    """Why a directory with this lstat result is not this user's own, '' when it is: a real
+    directory (not a link), owned by this user, with none of `mask`'s mode bits. The one rule
+    for the state folders a reader trusts (0o022), the login store (0o077, keystore.HostFile)
+    and the copy of it (copy_dir_once)."""
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        return "is a link or not a directory"
+    if st.st_uid != os.geteuid():
+        return "is not owned by this user"
+    if st.st_mode & mask:
+        return "is open to group or world"
+    return ""
+
+
+def file_problem(st: os.stat_result) -> str:
+    """Why a stored file (fstat of the descriptor opened with O_NOFOLLOW) is refused, ''
+    when it is not: a regular file of this user, nothing for group or world. The login
+    store's rule (keystore.HostFile.load), and the copy's (copy_dir_once)."""
+    if not stat.S_ISREG(st.st_mode):
+        return "not a regular file"
+    if st.st_uid != os.geteuid():
+        return "not owned by this user"
+    if st.st_mode & 0o077:
+        return "readable by group or world"
+    return ""
+
+
+def trusted_dir(path: Path, mask: int = 0o022) -> bool:
+    """Whether `path` is this user's own directory by dir_problem's rule."""
+    try:
+        return not dir_problem(os.lstat(path), mask)
+    except OSError:
+        return False
+
+
+def other_state_dirs() -> list[Path]:
+    """The state folders of the names this release does not write that a reader may trust,
+    newest name first (#356): a real directory of this user that group and others cannot
+    write. The folder this release writes is not judged here: it is its own, as before."""
+    base = state_base()
+    return [base / n for n in STATE_DIR_NAMES if n != STATE_DIR_NAME and trusted_dir(base / n)]
+
+
 def elsewhere(path: Path) -> list[Path]:
-    """The file of `path`'s name in every other state folder, newest name first: where a
-    server of a release that writes another folder keeps its twin (#356). [] for a path
-    outside the state folders (a test's own directory)."""
-    dirs = state_dirs()
-    if path.parent not in dirs:
+    """The file of `path`'s name in every other state folder a reader trusts
+    (other_state_dirs), newest name first: where a server of a release that writes another
+    folder keeps its twin (#356). [] for a path outside this release's state folder (a
+    test's own directory)."""
+    if path.parent != host_state_dir():
         return []
-    return [d / path.name for d in dirs if d != path.parent]
+    return [d / path.name for d in other_state_dirs()]
 
 
-def newest_state_file(name: str) -> Path | None:
-    """The file `name` of the state folders with the newest mtime (a tie goes to the newer
-    folder name), None where none is a regular file. For readers of another process's file."""
-    best: tuple[int, Path] | None = None
-    for d in state_dirs():
-        f = d / name
-        try:
-            st = os.lstat(f)
-        except OSError:
-            continue
-        if stat.S_ISREG(st.st_mode) and (best is None or st.st_mtime_ns > best[0]):
-            best = (st.st_mtime_ns, f)
-    return best[1] if best else None
+def read_private(path: Path) -> tuple[bytes, os.stat_result] | None:
+    """A stored file's bytes and its fstat, read as keystore.HostFile.load reads one: opened
+    with O_NOFOLLOW, judged on the descriptor (file_problem), so nothing can be swapped in
+    between; None for a file it refuses or cannot open."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if file_problem(st):
+            return None
+        with os.fdopen(fd, "rb", closefd=False) as fh:
+            return fh.read(1 << 20), st
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
 
 
 COPIED_MARK = ".copied-from"
 
 
 def copy_dir_once(src: Path, dst: Path) -> list[str]:
-    """Copy the regular files directly in `src` into `dst` (0700, made if missing), once
-    (#356: the login store, when the state folder's name changes; modelled on
-    copy_state_once). The source stays where it is, so a release that still reads it finds
-    it. A missing target file is made from its source, unless the marker `dst/.copied-from`
-    says it was copied and the source is not newer than then (the store deleted it since);
-    an existing one is replaced only by a source with a newer mtime. Symlinks are refused:
-    `src` or `dst` itself, a source file, a target file. Hidden files (the locks) are not
-    copied. The marker holds the source and, per copied file, the source's mtime. Returns
-    the names copied; [] when `src` is no real directory."""
+    """Copy the files directly in `src` into `dst` (0700, made if missing), once (#356: the
+    login store, when the state folder's name changes; modelled on copy_state_once). The
+    source stays where it is, so a release that still reads it finds it. Only what the
+    store itself would read is copied: `src` passes dir_problem with 0o077 (the store's
+    _check_dir), each source file read_private (O_NOFOLLOW, regular, this user's, nothing
+    for group or world); a target `dst` that exists must be this user's real directory
+    that nobody else can write, a target file must not be a link. A missing target file is
+    made from its source, unless the marker `dst/.copied-from` says it was copied and the
+    source is not newer than then (the store deleted it since); an existing one is replaced
+    only by a source with a newer mtime. Hidden files (the locks) are not copied. The marker
+    holds the source and, per copied file, the source's mtime. The names copied."""
     try:
-        st = os.lstat(src)
+        if dir_problem(os.lstat(src), 0o077):
+            return []
     except OSError:
         return []
-    if not stat.S_ISDIR(st.st_mode) or os.path.islink(dst):
+    if os.path.lexists(dst) and not trusted_dir(dst):
         return []
     marker = dst / COPIED_MARK
     seen = _copied_marks(marker)
@@ -213,16 +264,16 @@ def copy_dir_once(src: Path, dst: Path) -> list[str]:
 
 def _copy_one(f: Path, dst: Path, seen: dict[str, int]) -> bool:
     """copy_dir_once for one file `f`: whether it was copied; `seen` gets its source mtime."""
-    fst = os.lstat(f)
-    if not stat.S_ISREG(fst.st_mode):
+    got = read_private(f)
+    if got is None:
         return False
+    data, fst = got
     target = dst / f.name
     if os.path.lexists(target):
         if target.is_symlink() or fst.st_mtime_ns <= os.lstat(target).st_mtime_ns:
             return False
     elif f.name in seen and fst.st_mtime_ns <= seen[f.name]:
         return False
-    data = f.read_bytes()
     dst.mkdir(parents=True, exist_ok=True, mode=0o700)
     ensure_private_dir(dst)
     _write_bytes(target, data)

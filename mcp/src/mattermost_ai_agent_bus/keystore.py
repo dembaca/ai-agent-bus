@@ -37,7 +37,6 @@ import logging
 import os
 import re
 import secrets
-import stat
 import subprocess
 import sys
 import tempfile
@@ -165,10 +164,8 @@ class HostFile:
             st = os.lstat(d)
         except FileNotFoundError:
             return False
-        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
-            raise KeyStoreError("the login directory is a link or not a directory")
-        if st.st_uid != os.geteuid():
-            raise KeyStoreError("the login directory is not owned by this user")
+        if why := session_file.dir_problem(st, 0):  # a link, not a directory, another user's
+            raise KeyStoreError(f"the login directory {why}")
         if st.st_mode & 0o077:
             if not create:
                 raise KeyStoreError("the login directory is readable by group or world")
@@ -186,13 +183,8 @@ class HostFile:
         except OSError:  # ELOOP for a symlink, among others
             raise KeyStoreError(f"{name}: not readable (a symlink?)") from None
         try:
-            st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode):
-                raise KeyStoreError(f"{name}: not a regular file")
-            if st.st_uid != os.geteuid():
-                raise KeyStoreError(f"{name}: not owned by this user")
-            if st.st_mode & 0o077:
-                raise KeyStoreError(f"{name}: readable by group or world")
+            if why := session_file.file_problem(os.fstat(fd)):  # the copy's rule too (#356)
+                raise KeyStoreError(f"{name}: {why}")
             with os.fdopen(fd, "r", encoding="utf-8", closefd=False) as fh:
                 return fh.read(65536).strip() or None
         finally:
@@ -449,13 +441,22 @@ class MacKeychain(_Keychain):
             raise KeyStoreError(f"{name}: keychain write failed")  # a long value kept stays
         self._overflow.delete(name)
         for store in self._shadows():
-            store._delete_item(name)
+            _lift(name, store._delete_item)
 
     def delete(self, name: str) -> None:
         self._check(name)
         self._overflow.delete(name)
         for store in self._readers():
             store._delete_item(name)
+
+
+def _lift(name: str, delete: Callable[[str], None]) -> None:
+    """Remove a saved entry's older twin under a service read before the written one (#356).
+    A failure leaves the save standing: a warning names the entry, never a value."""
+    try:
+        delete(name)
+    except KeyStoreError as exc:
+        log.warning("key store: %s saved, its entry under the newer service not removed (%s)", name, exc)
 
 
 class SecretTool(_Keychain):
@@ -500,7 +501,7 @@ class SecretTool(_Keychain):
         if r.code != 0:
             raise KeyStoreError(f"{name}: secret service write failed (exit {r.code})")
         for store in self._shadows():
-            store._clear(name)
+            _lift(name, store._clear)
 
     def delete(self, name: str) -> None:
         for store in self._readers():
@@ -548,13 +549,31 @@ def carry_login(environ: Mapping[str, str] | None = None) -> list[str]:
     release that still reads it, only a newer source replaces a file); its long values
     (`overflow/`) too. Nothing while this release writes the oldest name, as it does until
     the rename flips session_file.STATE_DIR_NAME. The entries copied."""
+    # The flip's PR must take each entry's lock (try_lock) around its copy.
     new = store_directory(environ)
     done: list[str] = []
     for old in session_file.older_state_names():
         src = store_directory(environ, old)
+        if not src.is_dir() or not _login_target(new):
+            continue
         done += session_file.copy_dir_once(src, new)
         done += session_file.copy_dir_once(src / "overflow", new / "overflow")
     return done
+
+
+def _login_target(new: Path) -> bool:
+    """The target `login/` and its state folder exist (0700, made if missing) and both are
+    this user's real directories that nobody else can write, checked before anything is
+    written: a link there would take the refresh token behind it."""
+    try:
+        new.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        new.mkdir(exist_ok=True, mode=0o700)
+    except OSError:
+        return False
+    if all(session_file.trusted_dir(d) for d in (new.parent, new)):
+        return True
+    log.warning("key store: %s is not this user's own directory: the older login store is not copied", new)
+    return False
 
 
 def _find_tool(name: str) -> str | None:
