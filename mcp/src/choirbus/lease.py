@@ -302,7 +302,8 @@ HINT_NATS_DOWN = "crown over NATS not reachable"
 @dataclass(frozen=True)
 class CrownView:
     """What the NATS bus says about the crown of this session's home (RT-6.38). me: this
-    session's NATS name; holder: the NATS name that holds it ('' none); candidates: the
+    session's NATS name; holder: the NATS name that holds it ('' none; while a handover counts,
+    its taker, #588); candidates: the
     names that may hold it, in claim order (fresh presence, a member, a standing peer);
     member: this session announced its membership of the home; claim_age: how old its own
     claim is by the server's clock, None without one; claimants: the claims with a fresh
@@ -1857,25 +1858,7 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
         holder = next((r for r in rows if links.get(str(r["id"])) == view.holder), None) if view.holder else None
         return str(holder["username"]) if holder else ""
     if action == "take":
-        if view.mine:
-            await arm()
-            return "taken"
-        holder = next((r for r in rows if links.get(str(r["id"])) == view.holder), None) if view.holder else None
-        if not view.holder:
-            if not view.member:
-                return ("no claim: this session is not a member of the home yet; its tick claims "
-                        "the crown once it is")
-            return f"no holder: nobody stands ({view.why or 'no reason known'})"
-        who = (f"@{holder['username']} holds the crown over NATS" if holder
-               else f"a NATS agent without a linked bot holds it ({view.holder})")
-        if not view.member:
-            return f"pending: {who}; the claim order decides, so take waits for it to pass"
-        if not view.take_pending:
-            # step 12: a claim marked take (it moves behind); the others step aside for this
-            # agent once the holder's release names it
-            await source.claim(name, take=True)
-        return (f"pending: {who}; your take is marked: the crown comes to you once the holder releases "
-                "naming you in its HANDOVER, otherwise the claim order decides")
+        return await _take_nats(source, name, view, rows, links, arm)
     if action == "release":
         return await _release_nats(client, source, uid, view, rows, links, now, to)
 
@@ -2238,6 +2221,47 @@ def _mm_named(fits: list[dict[str, Any]], to: str, back: crownmove.Agent | None,
             else _TAIL_BACK if back is not None and back.key == str(got["id"])
             else "it holds the crown once it takes it, otherwise the election decides")
     return got, tail, ""
+
+
+async def _take_nats(source: NatsSource, name: str, view: CrownView, rows: list[dict[str, Any]],
+                     links: Mapping[str, str], arm: Callable[[], Awaitable[None]]) -> str:
+    """`take` in a home over NATS (RT-6.38 step 12, RT-6.6): `taken` (the 👑 mirror armed) when the
+    view says this agent holds the crown, also when its take, marked here, makes it the taker of a
+    handover a release already named it in (#588); pending otherwise: the claim order cannot be
+    overtaken. While a handover to another agent counts, that taker holds the view (#588): the
+    answer names it as the one the crown is being handed to, and no 👑 is set."""
+    if view.mine:
+        await arm()
+        return "taken"
+    holder = next((r for r in rows if links.get(str(r["id"])) == view.holder), None) if view.holder else None
+    if not view.holder:
+        if not view.member:
+            return ("no claim: this session is not a member of the home yet; its tick claims "
+                    "the crown once it is")
+        return f"no holder: nobody stands ({view.why or 'no reason known'})"
+    who = _take_who(view, holder)
+    if not view.member:
+        return f"pending: {who}; the claim order decides, so take waits for it to pass"
+    if not view.take_pending:
+        # step 12: a claim marked take (it moves behind); the others step aside for this
+        # agent once the holder's release names it
+        await source.claim(name, take=True)
+        now = nats_state()
+        if now.kind == "ok" and now.view is not None and now.view.mine:  # a release named it before
+            await arm()
+            return "taken"
+    return (f"pending: {who}; your take is marked: the crown comes to you once the holder releases "
+            "naming you in its HANDOVER, otherwise the claim order decides")
+
+
+def _take_who(view: CrownView, holder: Mapping[str, Any] | None) -> str:
+    """Who `take` waits for: the view's holder (its linked bot `holder`, None without one), or,
+    while a handover to another agent counts, its taker, which the view names as the holder (#588)."""
+    shown = f"@{holder['username']}" if holder else ""
+    if view.handover is not None and view.handover[1] != view.me:
+        return f"the crown is being handed to {shown or view.holder} over NATS"
+    return (f"{shown} holds the crown over NATS" if shown
+            else f"a NATS agent without a linked bot holds it ({view.holder})")
 
 
 async def _release_nats(client: ChatPort, source: NatsSource, uid: str, view: CrownView,

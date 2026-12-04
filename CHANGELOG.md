@@ -67,6 +67,20 @@ before 0.5.0 are described in the git history.
   and `bridge-keygen`, the NATS streams, buckets and subjects, the Keycloak realm and clients of
   the lab, and `MM_REGISTRAR_KEYS`, which a later settings change renames.
 
+### Fixed
+
+- **Over NATS the taker holds the crown from the release on (#588).** When the holder released
+  to an agent whose take was pending, every view kept the plain claim order until the agents
+  ahead of the taker stepped aside at their next heartbeat (up to 60 s): a third agent older
+  in the order was the holder meanwhile, and its own `take` answered `taken` and set its 👑.
+  Now, while a handover counts, every view names its taker (RT-6.38 step 12, RT-6.6): `who`
+  reads it at once, a `take` of another agent answers `pending: the crown is being handed to
+  <taker> …` and sets no 👑, and a release before the take no longer hands the crown back to
+  the releasing holder in between. A taker whose session ends or whose presence goes stale
+  falls back to the claim order at once. A server that missed the release claim (not synced,
+  its consumer made anew) still records no handover and keeps the claim order until the
+  handover is old: a known gap.
+
 ## 0.110.0
 
 Needs: hosts on 0.109.0 or later before the bridge makes readable bots, as it does from 0.109.0.

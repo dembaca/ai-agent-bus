@@ -217,6 +217,19 @@ def _handover_of(got: tuple[str, str, float] | None, now: float, me: str, standi
     handed_by = got[0] if got[1] == me else ""
     return (got if got[1] in standing and pending(got[1]) else None), handed_by
 
+
+def _view_holder(standing: Sequence[str], handover: tuple[str, str, float] | None) -> str:
+    """RT-6.38 step 12, RT-6.6 (#588): the view's holder. While a handover counts (_handover_of: young,
+    its holder and its taker stand, the taker's take is pending) it is the taker, from the release on,
+    before the claims ahead of it step aside; otherwise the first of the claim order. The taker's take
+    stays live by the claim order's own rule for a holder: standing needs a presence younger than
+    PRESENCE_FRESH_SEC (not bye or offline), pending a take claim younger than TAKE_PENDING_SEC; a
+    taker past either falls back to the claim order in the next view, not after HANDOVER_SEC."""
+    if handover is not None:
+        return handover[1]
+    return standing[0] if standing else ""
+
+
 class NatsPortError(Exception):
     """A NATS operation of the port failed. The text never holds content, a token
     or a seed."""
@@ -4699,7 +4712,8 @@ class NatsPort:
         """The crown of the NATS home `home` as the bus says it (RT-6.38 step 2): the claimants
         with a fresh presence that are members of the channel, in claim order, of which those
         that stand by the Mattermost election's rule (lease.standing, owners from the
-        presence subjects) may hold it; the holder is the first. None, which is neither free
+        presence subjects) may hold it; the holder is the first, or the taker of a handover that
+        counts (_view_holder, #588). None, which is neither free
         nor mine, while the bus is not attached, failed, not connected or not synced, or the
         trusted humans were not read yet, or the echo of this agent's own presence (published
         every 30 s) has not come back for more than OWN_ECHO_SEC by the monotonic clock: a
@@ -4765,7 +4779,7 @@ class NatsPort:
                     and bus.server_now - got[1] < natsbus.TAKE_PENDING_SEC)
 
         handover, handed_by = _handover_of(bus.handover(home), bus.server_now, me, standing, pending)
-        return lease.CrownView(me=me, holder=standing[0] if standing else "", candidates=tuple(standing),
+        return lease.CrownView(me=me, holder=_view_holder(standing, handover), candidates=tuple(standing),
                                member=bus.is_member(home, me),
                                claim_age=bus.server_now - mine[1] if mine is not None else None,
                                claimants=tuple(order), members=tuple(sorted(a for a in seen if bus.is_member(home, a))),
