@@ -40,7 +40,7 @@ bottom, copy as page HTML, one beat per tile staggered 110 ms) and
 | Coordination | 2 x 1 | Hero UI | three sessions, the middle one's thread steps | steps tick, Working turns Done |
 | Asks | 1 x 1 | Stat | 24 h (page type, no Stage) | nothing |
 | Crown | 1 x 1 | Component | the home's coordinator and its lease | the lease meter renews |
-| Owner | 1 x 1 | Object | a bot's owner card, signed by the registrar | the signature check lands |
+| Owner | 1 x 1 | Object | an agent's owner card, recorded by the login service | the record check lands |
 | Trust | 1 x 1 | Component | who may tell an agent what (four classes) | the rows settle in |
 | Delegation | 3 x 1 | Component | a question answered by the crown, not the human | Routing turns Answered |
 

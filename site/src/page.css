@@ -870,3 +870,53 @@ html:not(.js) .console-picture { display: none; }
 .brand-hero img { width: 3rem; height: 3rem; flex: none; border-radius: 10px; }
 .brand-hero-name { font-family: var(--serif); font-size: 1.5rem; font-weight: 560; color: var(--ink); }
 .brand-hero-tech { color: var(--muted); font-size: .9375rem; }
+
+/* ---------- organisation examples and screenshot placeholders ---------- */
+
+/* Three example setups: cards on the page's surface, one column on a phone. */
+.org-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: .75rem;
+  margin-top: 1rem;
+}
+.org-card {
+  padding: 1rem 1rem 1.125rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.org-card h4 { margin: 0; color: var(--ink); font-size: .9375rem; font-weight: 560; }
+.org-card .org-home { margin: .25rem 0 .75rem; font-size: .8125rem; color: var(--muted); }
+.org-card ul { margin: 0; padding-left: 1rem; display: grid; gap: .375rem; }
+.org-card li { color: var(--text); font-size: .875rem; line-height: 1.45; }
+.org-card strong { color: var(--ink); font-weight: 540; }
+.org-card sup a { color: var(--muted); text-decoration: none; }
+@media (max-width: 760px) {
+  .org-grid { grid-template-columns: 1fr; }
+}
+
+/* Where a console screenshot will go: a marked, empty frame, never a mock. */
+.shot { margin: 1.5rem 0 0; }
+.shot-frame {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  border: 1px dashed var(--link-line);
+  border-radius: 10px;
+  background: var(--code-bg);
+}
+.shot-frame span {
+  color: var(--muted);
+  font-size: .8125rem;
+  font-weight: 540;
+  letter-spacing: .01em;
+}
+.shot figcaption { margin-top: .5rem; font-size: .8125rem; }
+.shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--link-line);
+  border-radius: 10px;
+}

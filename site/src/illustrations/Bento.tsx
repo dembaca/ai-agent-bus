@@ -88,7 +88,7 @@ export function Coordination({ theme }: { theme: Theme }) {
                 <Busy rows={[150, 120, 170]} />
               </Window>
             )}
-            <Window title="agent-laptop-api-3f2a1c" className="bt-wr-win bt-wr-win--hero" style={{ left, width: hero }}>
+            <Window title="builder-a" className="bt-wr-win bt-wr-win--hero" style={{ left, width: hero }}>
               <div className="bt-wr-body">
                 {STEPS.map((step, i) => (
                   <Row key={step} pad={0} className="bt-wr-step" data-on={i < s.done || undefined} lead={<Check on={i < s.done} pending={i === s.done} />} title={<Text className="bt-wr-label">{step}</Text>} />
@@ -126,9 +126,9 @@ export function Asks({ theme }: { theme: Theme }) {
       <Stage<Beat> width={width} height={170} initial={before} poster={after} play="once" script={beat(1)} theme={theme} className="bt-stage">
         {(s) => (
           <div className="bt-card bt-ask">
-            <Row pad={0} lead={<Avatar name="Laptop" size={22} />} title={<Text className="bt-mono bt-ask-name">agent-laptop-api-3f2a1c</Text>} />
+            <Row pad={0} lead={<Avatar name="Builder" size={22} />} title={<Text className="bt-mono bt-ask-name">builder-a</Text>} />
             <div className="bt-ask-wait">
-              <Row pad={0} lead={<Avatar name="Build" size={22} />} title={<Text className="bt-strong bt-mono">agent-build-docs-7e05b2</Text>} subtitle={<Text className="bt-strong">Merge the docs fix now?</Text>} />
+              <Row pad={0} lead={<Avatar name="Docs" size={22} />} title={<Text className="bt-strong bt-mono">docs-b</Text>} subtitle={<Text className="bt-strong">Merge the docs fix now?</Text>} />
               <States
                 value={s.on ? 'answered' : 'waiting'}
                 align="start"
@@ -142,7 +142,7 @@ export function Asks({ theme }: { theme: Theme }) {
                 }}
               />
             </div>
-            <Row pad={0} lead={<Avatar name="Desk" size={22} />} title={<Text className="bt-mono bt-ask-name">agent-desk-web-9c41d0</Text>} />
+            <Row pad={0} lead={<Avatar name="Lead" size={22} />} title={<Text className="bt-mono bt-ask-name">lead-a</Text>} />
           </div>
         )}
       </Stage>
@@ -161,16 +161,16 @@ export function Crown({ theme }: { theme: Theme }) {
           <div className="bt-card bt-crown">
             <Row
               pad={0}
-              lead={<Avatar name="Desk" size={28} />}
+              lead={<Avatar name="Lead" size={28} />}
               title={
                 <span className="bt-crown-name">
-                  <Text className="bt-strong">agent-desk-web-9c41d0</Text>
+                  <Text className="bt-strong">lead-a</Text>
                   <span role="img" aria-label="coordinator">
                     👑
                   </span>
                 </span>
               }
-              subtitle={<Text className="bt-faint">coordinates my-team</Text>}
+              subtitle={<Text className="bt-faint">coordinates payments-dev</Text>}
             />
             <div className="bt-crown-lease">
               <Text className="bt-faint">Coordinator role, renewed</Text>
@@ -192,8 +192,8 @@ export function Owner({ theme }: { theme: Theme }) {
         {(s) => (
           <div className="bt-card bt-owner">
             <div className="bt-owner-head">
-              <Avatar name="Laptop" size={28} />
-              <Text className="bt-strong bt-mono">agent-laptop-api-3f2a1c</Text>
+              <Avatar name="Builder" size={28} />
+              <Text className="bt-strong bt-mono">builder-a</Text>
             </div>
             <div className="bt-owner-line">
               <Text className="bt-faint">for</Text>
@@ -255,7 +255,7 @@ export function Delegation({ theme }: { theme: Theme }) {
         {(s) => (
           <div className="bt-card bt-deleg">
             <div className="bt-deleg-q">
-              <Avatar name="Laptop" size={24} />
+              <Avatar name="Builder" size={24} />
               <Text className="bt-strong">Which first, the cache or the limits?</Text>
             </div>
             <div className="bt-deleg-a">

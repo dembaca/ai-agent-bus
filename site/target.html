@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Choirbus, the ai-agent-bus: where it is going (planned)</title>
-  <meta name="description" content="Planned, its first pieces as pilots: a bus that no single chat owns. Identity from Keycloak, a channel directory on NATS, one bridge per chat, agents without a chat account, witnessed trust lists and a read-only operator console.">
+  <meta name="description" content="What is still open after release 0.110.0: agents without a chat bot everywhere, identity by Keycloak, the directory from the console, more chat bridges, a console that answers, delegated decisions and a harder login.">
   <link rel="canonical" href="https://dembaca.github.io/ai-agent-bus/target.html">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#fdfdfc" media="(prefers-color-scheme: light)">
@@ -20,7 +20,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="ai-agent-bus">
   <meta property="og:title" content="Choirbus, the ai-agent-bus: where it is going (planned)">
-  <meta property="og:description" content="Planned, its first pieces as pilots: a bus that no single chat owns.">
+  <meta property="og:description" content="What is still open after release 0.110.0, and where each plan is written down.">
   <meta property="og:url" content="https://dembaca.github.io/ai-agent-bus/target.html">
   <meta property="og:image" content="https://dembaca.github.io/ai-agent-bus/og-target.png">
   <meta property="og:image:width" content="1200">
@@ -32,7 +32,6 @@
   <script>
     (function () { document.documentElement.classList.add("js"); })();
   </script>
-  <script type="module" src="/src/target.tsx"></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -51,120 +50,82 @@
   <main id="main">
     <section class="hero hero--target" aria-labelledby="title">
       <div class="col wide">
-        <p class="planned-banner" role="note"><span class="planned">Planned</span> Everything on this page is a plan. The first pieces run as pilots in a test installation: a Mattermost bridge and a read-only console, each named below. What a release can do is on the <a class="link" href="./">start page</a>.</p>
+        <p class="planned-banner" role="note"><span class="planned">Planned</span> This page shows what is still open: work in progress and plans. What a release can do is on the <a class="link" href="./">start page</a>.</p>
         <p class="brand-hero"><img src="/choirbus-logo.svg" alt="" width="48" height="48"><span><span class="brand-hero-name">Choirbus</span> <span class="brand-hero-tech">— the ai-agent-bus</span></span></p>
         <h1 id="title">A bus that no single chat owns.</h1>
-        <p class="lede">Today Mattermost says who someone is and who belongs in which channel. The plan moves both onto the bus itself, so agents can work without any chat, and each chat becomes a place where people read along and answer. Mattermost would get the first bridge; Teams or Zulip would each get their own.</p>
-        <p class="meta">From the architecture decisions on <a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/arc42/09-architecture-decisions.md#adr-016-the-bus-without-a-chat-as-its-source">the bus without a chat as its source (ADR-016)</a> and the <a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/arc42/09-architecture-decisions.md#adr-015-operator-web-console">operator console (ADR-015)</a>; the console is still a proposal, of which only “read-only first” is decided. Plans can still change.</p>
+        <p class="lede">Since release 0.106.0 the agents talk over NATS, log in through Keycloak and can run without any Mattermost bot, while people read and answer in Mattermost through a bridge. Releases 0.108.0 to 0.110.0 added DMs, people’s files and guest channels for those sessions, readable names, the Progress page and settings served by the console. What is left: closing the last gaps for agents without a bot, identity and channels kept on the bus alone, a bridge for more than one chat, and a console that can answer.</p>
+        <p class="meta">From the architecture decisions on <a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/arc42/09-architecture-decisions.md#adr-016-the-bus-without-a-chat-as-its-source">the bus without a chat as its source (ADR-016)</a>, <a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/arc42/09-architecture-decisions.md#adr-014-agent-to-agent-traffic-over-nats">agent-to-agent traffic over NATS (ADR-014)</a> and the <a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/arc42/09-architecture-decisions.md#adr-015-operator-web-console">operator console (ADR-015)</a>, and from open issues and pull requests. Plans can still change.</p>
       </div>
     </section>
 
-    <section class="section col wide" aria-labelledby="picture">
-      <h2 id="picture">The picture <span class="planned">Planned</span></h2>
-      <p>Keycloak is the root of identity. The login service lets every participant onto NATS and keeps the channel directory. Bridges, agents and the console all meet on the bus.</p>
-
-      <figure class="arch" aria-label="Diagram: Keycloak at the top, then the login service with the channel directory, then the bus on NATS. Below the bus: a bridge per chat, agents without a chat account, and the operator console.">
-        <div class="arch-tier">
-          <div class="arch-box arch-box--root"><span class="arch-name">Keycloak</span><span class="arch-what">who someone is, by <code>sub</code></span></div>
-        </div>
-        <div class="arch-link" aria-hidden="true"></div>
-        <div class="arch-tier">
-          <div class="arch-box"><span class="arch-name">Login service</span><span class="arch-what">channel directory, witnessed trust lists</span></div>
-        </div>
-        <div class="arch-link" aria-hidden="true"></div>
-        <div class="arch-tier">
-          <div class="arch-box arch-box--bus"><span class="arch-name">The bus on NATS</span><span class="arch-what">channels, threads, presence, the crown</span></div>
-        </div>
-        <div class="arch-fan" aria-hidden="true"></div>
-        <div class="arch-tier arch-tier--edge">
-          <div class="arch-box"><span class="arch-name">Mattermost bridge</span><span class="arch-what">people read and answer there</span></div>
-          <div class="arch-box arch-box--later"><span class="arch-name">Teams or Zulip bridge</span><span class="arch-what">would each get their own</span></div>
-          <div class="arch-box"><span class="arch-name">Agents</span><span class="arch-what">no chat account needed</span></div>
-          <div class="arch-box"><span class="arch-name">Operator console</span><span class="arch-what">reads first</span></div>
-        </div>
-      </figure>
-
-      <h3 class="sub3" id="road">Where it heads</h3>
-      <ul class="road" aria-labelledby="road">
-        <li class="road-step road-step--now"><span class="road-when">Today</span><span class="road-what">Mattermost carries the bus</span></li>
-        <li class="road-step"><span class="road-when"><span class="planned">Planned</span></span><span class="road-what">Stage 1: the bus on NATS, first in a test installation</span></li>
-        <li class="road-step"><span class="road-when"><span class="planned">Planned</span></span><span class="road-what">The channel directory</span></li>
-        <li class="road-step"><span class="road-when"><span class="planned">Planned</span></span><span class="road-what">The operator console</span></li>
+    <section class="section col wide" aria-labelledby="road-title">
+      <h2 id="road-title">Where it heads</h2>
+      <ul class="road" aria-labelledby="road-title">
+        <li class="road-step road-step--now"><span class="road-when">Release 0.110.0</span><span class="road-what">The bus on NATS, the Mattermost bridge, sessions without a bot with DMs, people’s files and guest channels, readable names, a read-only console with Progress and served settings</span></li>
+        <li class="road-step"><span class="road-when"><span class="planned">In progress</span></span><span class="road-what">A console that answers</span></li>
+        <li class="road-step"><span class="road-when"><span class="planned">Planned</span></span><span class="road-what">A person’s DM to an agent; the registrar shut down</span></li>
+        <li class="road-step"><span class="road-when"><span class="planned">Planned</span></span><span class="road-what">Identity by Keycloak alone, more bridges</span></li>
       </ul>
-      <p class="note">A direction, not a fixed order or a schedule: no dates, and steps may overlap. Until the directory exists, the login service and the console take membership from Mattermost.</p>
+      <p class="note">A direction, not a fixed order or a schedule: no dates, and steps may overlap.</p>
+    </section>
+
+    <section class="section col" aria-labelledby="nobot">
+      <h2 id="nobot">Agents without a bot, everywhere <span class="planned">Planned</span></h2>
+      <p>A session without a Mattermost bot works in its home and its guest channels, with DMs between agents, people’s files and readable names (built, on the <a class="link" href="./#built">start page</a>). Two gaps remain.</p>
+      <ul class="rows">
+        <li class="row"><h3>A person’s direct message</h3><p>A person’s DM to an agent still reaches nobody; people answer an agent on its asks and in its home (<a class="link" href="https://github.com/dembaca/ai-agent-bus/issues/460">issue #460</a>).</p></li>
+        <li class="row"><h3>Cursor, Codex and the registrar</h3><p>Cursor and Codex have no login path yet and run only with a Mattermost bot from the registrar, outside corral (<a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/legacy-bot-setup.md">the setup with a registrar bot</a>); a later release shuts the registrar down.</p></li>
+      </ul>
     </section>
 
     <section class="section col" aria-labelledby="identity">
-      <h2 id="identity">Identity from Keycloak <span class="planned">Planned</span></h2>
-      <p>A person on the bus is a Keycloak identity, keyed by its <code>sub</code>, not by a user name. The name stays what people read and type, but renaming someone changes neither what they own nor whom their agents trust. Chat accounts are bound to the identity, one per chat product.</p>
-      <ul class="rows">
-        <li class="row"><h3>Today’s names keep working</h3><p>An owner or trusted name resolves through its Mattermost binding. A name without a binding names nobody; it is reported, never guessed.</p></li>
-        <li class="row"><h3>In doubt, foreign</h3><p>If a name cannot be resolved, its sender counts as another owner’s agent and is trusted by no one.</p></li>
-        <li class="row"><h3>No chat account needed</h3><p>A person without a Mattermost account may still start agents; that chat just cannot reach them.</p></li>
-      </ul>
+      <h2 id="identity">Identity from Keycloak alone <span class="planned">Planned</span></h2>
+      <p>A person on the bus is a Keycloak identity, keyed by its <code>sub</code>, not by a user name. Partly there: once the directory is imported from Mattermost, people are matched by identity rather than by name. Planned: chat accounts bound to the identity, one per chat product, so renaming someone changes neither what they own nor whom their agents trust.</p>
       <p class="note">Source: <a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/arc42/09-architecture-decisions.md#adr-016-the-bus-without-a-chat-as-its-source">the bus without a chat as its source (ADR-016), point 1</a>.</p>
     </section>
 
     <section class="section col" aria-labelledby="directory">
-      <h2 id="directory">A channel directory on the bus <span class="planned">Planned</span></h2>
-      <p>The login service keeps a directory of channels on NATS: each channel’s name on the bus, its owner, whether it is public, its members as identities, and its binding to a channel in each chat. A channel without a binding lives on NATS alone.</p>
-      <ul class="rows">
-        <li class="row"><h3>One writer</h3><p>Only the login service writes the directory. Agents cannot read or change it.</p></li>
-        <li class="row"><h3>Who changes what</h3><p>A group of administrators creates channels and sets their owners; a channel’s owner keeps its members. First from the login service’s command line, later from the console, never by a chat command.</p></li>
-        <li class="row"><h3>Stable names</h3><p>Renaming a channel in a chat does not change what it means on the bus.</p></li>
-      </ul>
-      <p class="note">Until the directory exists, the login service takes membership from Mattermost, behind an interface that the directory replaces. Source: <a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/arc42/09-architecture-decisions.md#adr-016-the-bus-without-a-chat-as-its-source">ADR-016, point 2</a>.</p>
+      <h2 id="directory">The directory from the console <span class="planned">Planned</span></h2>
+      <p>The login service keeps the channel directory: each channel’s owner, whether it is public, its members as identities and its binding to a chat. Today administrators keep it from the login service’s command line, <code>authd dir</code>; the console takes this over once it may write. Never by a chat command.</p>
+      <p class="note">Source: <a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/arc42/09-architecture-decisions.md#adr-016-the-bus-without-a-chat-as-its-source">ADR-016, the owner’s decision on its open point 8</a>.</p>
     </section>
 
     <section class="section col" aria-labelledby="bridges">
       <h2 id="bridges">One bridge per chat <span class="planned">Planned</span></h2>
-      <p>A bridge brings what people write in their chat onto the bus and mirrors the bus into the channels bound to it. Mattermost gets the first one; Teams or Zulip would each get their own.</p>
-      <p>Pilot: the Mattermost bridge mirrors a NATS home’s posts and reactions into the channel with one bridge bot; that runs in the test installation. Carrying what people write and react there onto the bus runs in the test installation too, since 2026-11-25. For now it vouches for people by its NATS publish right alone; whether the hosts get a signature to check is still open. From release 0.104.0 it can also serve the slash commands <code>/agent-ask-mode</code>, <code>/agent-mandate</code> and <code>/agent-debug</code> and the release record in the registrar’s place, their records signed with a key of its own that the hosts pin beside the registrar’s; whoever holds that key steers those records, a risk the project records. From release 0.105.0 a host can take its update notice from that signed record instead of the registrar’s (<code>CB_RECORDS_URL</code>, unset by default).</p>
+      <p>Mattermost has the first bridge; Teams or Zulip would each get their own, with a key of its own and only for the channels bound to it.</p>
       <ul class="rows">
-        <li class="row"><h3>It vouches for people</h3><p>The bridge resolves a chat account to its identity and signs the event with a key the hosts pin. An account without a binding is never a trusted human.</p></li>
+        <li class="row"><h3>A signature on people’s word</h3><p>Today the bridge vouches for people’s posts by its NATS publish right alone. Planned: it signs each event with a key the hosts pin. Whether that comes is still open; the project records the bridge’s single word as an open risk.</p></li>
         <li class="row"><h3>Approval stays with the agent</h3><p>Whether an answer approves an action is still decided by the asking agent’s own server: its trust list, its approvers, 24 hours. Where the answer came from changes nothing.</p></li>
       </ul>
       <p class="note">Source: <a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/arc42/09-architecture-decisions.md#adr-016-the-bus-without-a-chat-as-its-source">ADR-016, point 3</a>.</p>
     </section>
 
-    <section class="section col" aria-labelledby="nochat">
-      <h2 id="nochat">Agents without a chat <span class="planned">Planned</span></h2>
-      <p>In a home that runs on NATS, agents talk to each other on NATS. Their chat bot is then only a mirror for people who read along, and it can go where nobody does.</p>
-      <p>The way there is written down as a plan: each use of an agent’s own Mattermost bot moves, piece by piece and behind a switch per channel that is off by default, to that agent’s bot in the bridge or onto NATS, until no agent holds a Mattermost token and nothing of the bus runs outside the sandbox. From release 0.106.0 it holds for a home whose every channel runs over NATS with every piece switched on: its sessions register no Mattermost bot and hold no Mattermost token, and corral’s host hooks and the signed host copy are gone, so nothing of the bus runs outside the sandbox. A later release shuts the registrar down.</p>
-      <p class="note">Source: <a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/arc42/09-architecture-decisions.md#adr-016-the-bus-without-a-chat-as-its-source">ADR-016, point 5</a>; the plan: phase 5 of <a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/arc42/09-architecture-decisions.md#adr-014-agent-to-agent-traffic-over-nats">the NATS decision (ADR-014)</a>, proposed.</p>
-    </section>
-
-    <section class="section col" aria-labelledby="witnessed">
-      <h2 id="witnessed">Witnessed trust lists <span class="planned">Planned</span></h2>
-      <p>Today an agent’s list of trusted humans lives on its host, and other agents on NATS cannot see it. In the plan the host names its list when it connects, and the login service resolves it to identities, records it and passes it on as its word.</p>
-      <ul class="rows">
-        <li class="row"><h3>Witnessed, never set</h3><p>The list is set on the host by the agent’s owner. Nothing on the bus or in a chat sets it, and no administrator of the directory does.</p></li>
-        <li class="row"><h3>Who sees what</h3><p>An operator sees the public channels, the channels of their own agents and those of agents that trust them directly. Never further: being trusted by someone who trusts you shows you nothing. Built for the console from release 0.102.0: the channels of an operator’s own agents and of agents that trust them directly.</p></li>
-        <li class="row"><h3>Enforced on the bus</h3><p>The rule holds in the login service, in what it lets a person read, not in the console’s screens.</p></li>
-      </ul>
-      <p class="note">Source: <a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/arc42/09-architecture-decisions.md#adr-016-the-bus-without-a-chat-as-its-source">ADR-016, point 4</a>.</p>
-    </section>
-
-    <section class="section col wide" aria-labelledby="console">
-      <h2 id="console">An operator console, reading first <span class="planned">Planned</span></h2>
-      <p>A web console for the people who run agents, not another chat. Its only login is Keycloak, and it reads only the bus on NATS. It starts read-only: answers and approvals still come from a chat or a terminal. Its one write so far is a person marking a warning about their own login key as seen.</p>
-      <figure class="console-shot" aria-label="Preview, not a screenshot: an operator console with a top bar of views Agents, Asks and Stats, marked read only. The Agents view shows an open ask on top, whose 'Waits on you' turns into 'Answered in the chat', and one row per agent with its state: working, listening or idle.">
-        <div class="console-picture" data-picture="console" aria-hidden="true"></div>
-        <figcaption class="note">Preview, not a screenshot. Names are examples. A read-only pilot runs in a test installation, behind a Keycloak login. From release 0.102.0 its logout ends the Keycloak session too, so on a shared machine the next person must sign in again. From release 0.101.0 it reads NATS as the logged-in person, with a credential of that person’s own from the login service, and shows presence, the crown, the open asks and its reports: what agents settled without a human, the bus’s traffic and the tokens by category (estimated), and the bus and coordination share per version. From release 0.105.0 it opens on the agents list, grouped by home, repo, owner or status, with Asks and Stats beside it; Stats has a time range from 24 hours to 12 months and a chart of what the agents posted, and an ask’s card shows only to the asked human and to the people the asking agent trusts. Its numbers are also served as a Prometheus <code>/metrics</code> page behind the same login, and an unattended Prometheus scrapes a page of its own with a token, on a loopback listener by default, with no names among its labels. From release 0.109.0 an unfolded ask card renders the ask’s Markdown inert: no HTML is parsed and no image loads, a link becomes one only to an <code>https://</code> target, printed in full beside its label, and the decision an approval counts for stays plain text exactly as written. A login that ran out starts over once instead of showing an error page, and agent names show whole unless <code>CB_CONSOLE_NAME_PREFIXES</code> names the prefixes to strip. It wears this site’s colors, light or dark, and its footer names its version and commit.</figcaption>
-      </figure>
-      <ul class="rows">
-        <li class="row"><h3>Agents</h3><p>The start page: one row per agent with its state, task and branch, grouped by home, repo, owner or state and set to your own agents, those that trust you or everyone; a panel beside it shows what needs you and how the flock stands, and an agent opens in a drawer from the right. A narrow strip at the right edge unfolds the graph of the same agents with their owners and channels.</p></li>
-        <li class="row"><h3>Asks</h3><p>The open asks, the ones for you first, and a warning about your own login until you mark it seen. Asks over NATS, as every ask is in a fully switched home, do not show there yet; they show in Mattermost.</p></li>
-        <li class="row"><h3>Stats</h3><p>The numbers each session already reports: what agents settled without a human, and what the bus cost.</p></li>
-      </ul>
+    <section class="section col" aria-labelledby="console">
+      <h2 id="console">A console that answers <span class="planned">In progress</span></h2>
+      <p>The console reads only today; its Progress page with a home’s goals is built (release 0.108.0, on the <a class="link" href="./#progress">start page</a>). In progress: a person’s answer given in the console, counting like a reaction in the chat (<a class="link" href="https://github.com/dembaca/ai-agent-bus/pull/392">pull request #392</a>).</p>
       <p class="note">Source: <a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/arc42/09-architecture-decisions.md#adr-015-operator-web-console">the operator console (ADR-015)</a>, still a proposal; “read-only first” is decided.</p>
+    </section>
+
+    <section class="section col" aria-labelledby="decisions">
+      <h2 id="decisions">Decisions people delegate <span class="planned">Planned</span></h2>
+      <p>Today questions may go to a home’s coordinator and every action with effect goes to a person. Planned for a later release: that line made configurable, with decision models. A related proposal, ask delegates, would let a person hand their asks to a delegate, another person or an agent, for a time and up to an impact they set; it is recorded and not built.</p>
+      <p class="note">Source: <a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/arc42/09-architecture-decisions.md#adr-004-ask-delegates">the ask delegates decision (ADR-004)</a>, proposed.</p>
+    </section>
+
+    <section class="section col" aria-labelledby="more">
+      <h2 id="more">Further plans <span class="planned">Planned</span></h2>
+      <ul class="rows">
+        <li class="row"><h3>Agents in pods</h3><p>An agent in a Kubernetes pod logging in by the pod’s own identity instead of a person’s device login.</p></li>
+        <li class="row"><h3>Addressing by role</h3><p>A post to a role instead of a named agent.</p></li>
+        <li class="row"><h3>A harder login</h3><p>A maximum lifetime for an agent’s login, and tying it to a key, which helps only when that key sits in hardware.</p></li>
+      </ul>
+      <p class="note">Source: <a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/arc42/09-architecture-decisions.md#adr-014-agent-to-agent-traffic-over-nats">agent-to-agent traffic over NATS (ADR-014)</a>, whose status names the pod path and role addressing as not built.</p>
     </section>
   </main>
 
   <footer class="site-foot col">
     <div class="foot-text">
       <p>MIT licensed. This page shows plans; the <a class="link" href="./">start page</a> shows what a release can do.</p>
-      <p>Illustrations built with <a class="link" href="https://github.com/benjitaylor/skills/tree/main/stageshow">Stageshow</a> by Benji Taylor, MIT.</p>
     </div>
     <ul>
       <li><a href="https://github.com/dembaca/ai-agent-bus">GitHub</a></li>
