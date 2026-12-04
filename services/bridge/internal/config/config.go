@@ -27,6 +27,7 @@ type Config struct {
 	MMPlainHTTP bool     // derived: http to a host that is not loopback, allowed by MMAllowHTTP; the token goes in clear text
 	MMToken     string   // CB_BRIDGE_MM_TOKEN_FILE
 	MMTeam      string   // CB_BRIDGE_MM_TEAM
+	ConsoleURL  string   // CB_BRIDGE_CONSOLE_URL as its origin (netloc.ConsoleOrigin): the header's link (RT-6.6 step 7); "" none
 	Homes       []string // CB_BRIDGE_HOMES, the home channel names to mirror
 	Prefix      string   // CB_BRIDGE_PROPS_PREFIX, the homes' MM_PROPS_PREFIX (CB_PROPS_PREFIX from 0.103.0)
 	KVBucket    string   // CB_BRIDGE_KV_BUCKET, default BUS_BRIDGE
@@ -117,6 +118,7 @@ func Load(env *Env) (Config, error) {
 	releaseWithdrawn := strings.TrimSpace(get("CB_BRIDGE_RELEASE_WITHDRAWN", ""))
 	// new in #151 step 2: no old spelling
 	botKeep := strings.TrimSpace(get("CB_BRIDGE_MM_BOT_KEEP", ""))
+	consoleURL := strings.TrimSpace(get("CB_BRIDGE_CONSOLE_URL", ""))
 	c := Config{
 		NATSURL:     strings.TrimSpace(get("CB_BRIDGE_NATS_URL", "BRIDGE_NATS_URL")),
 		SeedFile:    strings.TrimSpace(get("CB_BRIDGE_NATS_SEED_FILE", "BRIDGE_NATS_SEED_FILE")),
@@ -298,10 +300,28 @@ func Load(env *Env) (Config, error) {
 			return Config{}, err
 		}
 	}
-	if err := c.checkRelease(); err != nil {
+	if err := c.checkLast(consoleURL); err != nil {
 		return Config{}, err
 	}
 	return c, nil
+}
+
+// checkLast checks the release settings (checkRelease) and sets ConsoleURL from
+// CB_BRIDGE_CONSOLE_URL as set: its origin by netloc.ConsoleOrigin, or a start
+// error that names the setting and the rule, never the address.
+func (c *Config) checkLast(consoleURL string) error {
+	if err := c.checkRelease(); err != nil {
+		return err
+	}
+	if consoleURL == "" {
+		return nil
+	}
+	origin, err := netloc.ConsoleOrigin(consoleURL)
+	if err != nil {
+		return fmt.Errorf("CB_BRIDGE_CONSOLE_URL is no console address for the header's link: %w", err)
+	}
+	c.ConsoleURL = origin
+	return nil
 }
 
 // ReleaseOn says whether any release setting is set: the bridge then serves

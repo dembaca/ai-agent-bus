@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import hashlib
+import ipaddress
 import json
 import re
 import time
@@ -31,7 +32,7 @@ import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote_plus, urlsplit
 
 import httpx
 
@@ -130,6 +131,49 @@ def given_fingerprint(text: str) -> str:
     if len(value) != 64 or any(c not in "0123456789abcdef" for c in value):
         raise Refused("a fingerprint is 64 hex characters")
     return value
+
+
+# The console's address in the channel header's link (RT-6.6 step 7, #541): the
+# same rule as the bridge's CB_BRIDGE_CONSOLE_URL (netloc.ConsoleOrigin), both
+# pinned by services/bridge/internal/header/testdata/console_urls.json. An absolute
+# https:// address, http:// only to 127.0.0.1, [::1] or localhost; an ASCII host
+# name of letters, digits and hyphens (no trailing dot) or an IPv6 literal; an
+# optional port; the path empty or "/"; nothing else: no user, query, fragment,
+# percent sign, blank, bracket outside the IPv6 literal, quote or other mark.
+CONSOLE_URL_MAX = 200
+CONSOLE_LOOPBACK = frozenset({"localhost", "127.0.0.1", "[::1]"})
+_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+_CONSOLE = re.compile(rf"(https?)://(\[[0-9A-Fa-f:.]+\]|{_LABEL}(?:\.{_LABEL})*)(?::([0-9]{{1,5}}))?/?",
+                      re.ASCII)
+# The console's Agents page grouped by home with one home unfolded (console/web nav.ts).
+CONSOLE_LINK_QUERY = "/?group=home&open="
+
+
+def console_origin(raw: str) -> str | None:
+    """The console's origin (`<scheme>://<host>[:<port>]`, the host lowercased)
+    when `raw` keeps the rule above, else None."""
+    if len(raw) > CONSOLE_URL_MAX:
+        return None
+    m = _CONSOLE.fullmatch(raw)
+    if m is None:
+        return None
+    scheme, host, port = m.group(1), m.group(2).lower(), m.group(3)
+    if host.startswith("["):
+        try:
+            ipaddress.IPv6Address(host[1:-1])
+        except ValueError:
+            return None
+    if port is not None and not 0 < int(port) < 65536:
+        return None
+    if scheme == "http" and host not in CONSOLE_LOOPBACK:
+        return None
+    return f"{scheme}://{host}" + (f":{port}" if port is not None else "")
+
+
+def console_link(origin: str, home: str) -> str:
+    """The deep link to a home on the console's Agents page: the origin (one
+    console_origin gave), the fixed path and query, the home URL-encoded."""
+    return f"{origin}{CONSOLE_LINK_QUERY}{quote_plus(home)}"
 
 
 def settings_url(console: str) -> str:

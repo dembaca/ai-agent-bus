@@ -16,6 +16,35 @@ before 0.5.0 are described in the git history.
   the form again. Without one, from an older login service or console server, every view
   shows the agent as before ([RT-6.43 step 11](docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
 
+- **The channel header since #541: `:choirbus:`, the ask mode, the delegation and a console
+  link (RT-6.6 step 7).** The owner's own request on the bus of 2026-12-03 10:51: the words
+  "Choirbus enabled Channel" and the custom emoji `:choirbus:` are his. The bus line is now
+  `:choirbus: [Choirbus enabled Channel](<console link>). Ask mode: <direct|coordinator>,
+  Delegation: <none | 👑 of ~<home> until YYYY-MM-DD HH:MMZ>`, both facts always shown; the
+  rule text (`plain post → 👑 routes it · …`) is gone. The link leads to the console's Agents
+  page grouped by home with this home unfolded (`<console>/?group=home&open=<home>`; the
+  console reads both parameters). The agent never sends a link: over the bridge (plan B
+  piece 9) the MCP server sends the line without one and the bridge, which accepts only that
+  exact form (a link, brackets, parentheses, the words twice or any other text are refused as
+  `not_a_bus_line`), inserts the link from its new setting `CB_BRIDGE_CONSOLE_URL`; on the
+  direct path the MCP server builds it from its own `CB_SETTINGS_URL`. One address rule on both
+  sides, pinned by a shared vector file (`https://`, `http://` only to loopback, the origin
+  only); the bridge refuses a bad address at its start, the MCP server logs once and writes no
+  link. Each writer looks up the custom emoji (`GET /api/v4/emoji/name/choirbus`) once and then
+  at most hourly, found or missing, and writes 🚌 in its place while it is missing; over the
+  bridge the holder's server sends its unchanged line again at most hourly so the bridge's mark
+  shows. The console applies a header's deep link for that page load only and never stores it.
+  The mark proves nothing: the operator uploads the emoji before the bridge starts, or lets
+  only admins create emoji. The operator uploads
+  the emoji once per Mattermost server (operator guide, chapter 5; a placeholder image is
+  `docs/assets/choirbus.png`, the owner may replace it). Both writers replace every older form
+  of the line, and a header with an old and a new line gets one.
+- **Mixed versions for this release only.** The bridge also accepts the line before #541 and
+  writes it unchanged; a bridge before #541 refuses the new line, and the MCP server then sends
+  the old form for the same facts, once per change of the line. A holder of 0.108.0 or 0.109.0
+  adds its old line beside the new one until the next holder of this version removes both. The
+  next release drops the old forms (the bridge's old pattern and the MCP server's fallback).
+
 - **A channel's owner adds a person by username (#527 row 14, the owner's decision 7;
   RT-6.40 step 5).** `authd dir members add|rm <channel> <name>…` takes Mattermost
   usernames; `--sub` makes the words after it Keycloak ids, and the two mix in one call. The

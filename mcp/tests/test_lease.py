@@ -29,6 +29,8 @@ class FakeMattermost:
         self.fail = False
         self.header: str | None = None   # the work channel's header; None: no permission
         self.patches: list[str] = []
+        self.emoji: int | None = None  # GET /api/v4/emoji/name/choirbus answers this status
+        self.emoji_asked = 0
 
     def agent(self, uid, username, create_at, emoji="", expires_in=600, presence="online"):
         """A bot in the work channel; expires_in=None: a status without expiry."""
@@ -60,6 +62,11 @@ class FakeMattermost:
         if p == "/api/v4/users/status/ids":
             return httpx.Response(200, json=[{"user_id": u, "status": self.presence.get(u, "offline")}
                                              for u in body])
+        if p == "/api/v4/emoji/name/choirbus" and req.method == "GET":
+            self.emoji_asked += 1
+            if self.emoji is None:
+                return httpx.Response(404, json={})
+            return httpx.Response(self.emoji, json={"id": "e" * 26, "name": "choirbus"})
         if p == f"/api/v4/channels/{CHANNEL}" and req.method == "GET":
             return httpx.Response(200, json={"id": CHANNEL, "name": "agents", "header": self.header or ""})
         if p == f"/api/v4/channels/{CHANNEL}/patch" and req.method == "PUT":
@@ -857,7 +864,8 @@ async def test_a_silent_member_is_written_once_by_the_heartbeat(monkeypatch):
 
 # --- the work channel's header (RT-6.6 step 7) ---------------------------------------
 
-BUS = "\U0001F68C agent bus · plain post → \U0001F451 routes it · @agent → that agent · \U0001F64B = a question for you"
+# the bus line since #541, the mock Mattermost has no custom emoji: the bus symbol stands in
+BUS = "\U0001F68C Choirbus enabled Channel. Ask mode: direct, Delegation: none"
 
 
 def _old_bus(name: str, at: str) -> str:
@@ -879,7 +887,7 @@ async def test_the_header_bus_part_is_static(mm, client):
     the work channel's header, after what people wrote there; it names no
     holder. Every change posts a system message, so a renewal and a crown
     change write nothing once the header says it."""
-    assert lease.BUS_HEADER == BUS
+    assert lease.bus_line(custom=False) == BUS
     mm.header = "Release on Fridays"
     me(mm)
     await lease.command(client, "tick")
@@ -923,9 +931,22 @@ async def test_a_holder_checks_the_header_once_after_it_starts(mm, client, tmp_p
     assert holds() and mm.header == BUS and len(mm.patches) == 1
 
 
+@pytest.mark.parametrize(("status", "mark"), [(200, ":choirbus:"), (403, "\U0001F68C"), (404, "\U0001F68C"),
+                                              (500, "\U0001F68C"), (503, "\U0001F68C")])
+async def test_the_custom_emoji_is_the_mark_where_mattermost_has_it(mm, client, status, mark):
+    """RT-6.6 step 7 (#541): the writer asks Mattermost for `:choirbus:` with its bot;
+    only a found emoji is the mark, a 403, 404 or 5xx shows the bus symbol."""
+    mm.emoji = status if status != 404 else None
+    mm.header = ""
+    me(mm)
+    await lease.command(client, "tick")
+    assert holds() and mm.header == f"{mark} Choirbus enabled Channel. Ask mode: direct, Delegation: none"
+    assert mm.emoji_asked == 1
+
+
 def test_the_header_stays_within_mattermosts_limit():
     """RT-6.6 step 7: past 1024 characters people's text is cut, never the bus part."""
-    bus = lease.BUS_HEADER
+    bus = lease.bus_line()
     out = lease.with_bus_header("x" * 2000, bus)
     assert len(out) == lease.HEADER_MAX and out.endswith(bus) and "…\n\n" in out
     assert lease.with_bus_header("", bus) == bus

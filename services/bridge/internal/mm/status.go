@@ -51,3 +51,14 @@ func (c *Client) SetChannelHeader(ctx context.Context, channelID, header string)
 	return refuse(c.do(ctx, "PUT", "/api/v4/channels/"+url.PathEscape(channelID)+"/patch",
 		map[string]any{"header": header}, nil))
 }
+
+// EmojiExists says whether the server has a custom emoji of that name (GET
+// /api/v4/emoji/name/<name>; the channel header's mark, RT-6.6 step 7): a
+// refusal (403, 404), a 5xx or any failure is false.
+func (c *Client) EmojiExists(ctx context.Context, name string) bool {
+	var e struct {
+		Name string `json:"name"`
+	}
+	err := c.do(ctx, "GET", "/api/v4/emoji/name/"+url.PathEscape(name), nil, &e)
+	return err == nil && e.Name == name
+}

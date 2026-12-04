@@ -174,3 +174,31 @@ func TestTheReleaseWithdrawnSetting(t *testing.T) {
 		t.Fatalf("set: %+v %v", c, err)
 	}
 }
+
+// CB_BRIDGE_CONSOLE_URL (RT-6.6 step 7, #541): unset no link; set, its origin by
+// netloc.ConsoleOrigin; refused, the bridge does not start, and the error does
+// not repeat the address (it may hold a password).
+func TestTheConsoleURLSetting(t *testing.T) {
+	load := func(v string) (Config, error) {
+		env := loadable()
+		env["CB_BRIDGE_CONSOLE_URL"] = v
+		return Load(mapEnv(env, nil))
+	}
+	if c, err := Load(mapEnv(loadable(), nil)); err != nil || c.ConsoleURL != "" {
+		t.Fatalf("unset: %q %v", c.ConsoleURL, err)
+	}
+	if c, err := load("  "); err != nil || c.ConsoleURL != "" {
+		t.Fatalf("blank: %q %v", c.ConsoleURL, err)
+	}
+	if c, err := load(" https://Console.example.com:8443/ "); err != nil || c.ConsoleURL != "https://console.example.com:8443" {
+		t.Fatalf("set: %q %v", c.ConsoleURL, err)
+	}
+	for _, bad := range []string{"http://console.example.com", "https://user:<EMAIL_ADDRESS>",
+		"https://console.example.com/x)[y](https://evil.example", "https://console.example.com/?a=b"} {
+		_, err := load(bad)
+		if err == nil || !strings.Contains(err.Error(), "CB_BRIDGE_CONSOLE_URL") || strings.Contains(err.Error(), bad) ||
+			strings.Contains(err.Error(), "secret") {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}

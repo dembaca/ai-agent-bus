@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { DEFAULT_PREFS, isFolded, loadPrefs, savePrefs } from "./prefs"
-import { agentOf, asPlace, neighbour, placeOfSearch, searchOf } from "./nav"
+import { DEFAULT_PREFS, isFolded, linkedPrefs, loadPrefs, picked, savePrefs, type Prefs } from "./prefs"
+import { foldPatch } from "./ui/AgentList"
+import { agentOf, asPlace, deepLinkOf, neighbour, placeOfSearch, searchOf } from "./nav"
 
 function fakeStorage(): Storage {
   const data = new Map<string, string>()
@@ -122,5 +123,96 @@ describe("the address and the places (#283)", () => {
     expect(neighbour(order, "folded-away", 1)).toBe("a")   // not in the list: the first
     expect(neighbour(order, null, -1)).toBe("c")
     expect(neighbour([], "a", 1)).toBeNull()
+  })
+})
+
+describe("the channel header's deep link (RT-6.6 step 7, #541)", () => {
+  // the link the bridge and the MCP server write: <console origin>/?group=home&open=<home>
+  const header = "?group=home&open=team-a_2"
+
+  it("groups the Agents page by home and unfolds that home", () => {
+    expect(deepLinkOf(header)).toEqual({ group: "home", open: "team-a_2" })
+    expect(placeOfSearch(header)).toEqual({ view: "agents" })  // the Agents page
+    const prefs = linkedPrefs({ ...DEFAULT_PREFS, by: "repo", scope: "everyone",
+      folded: { "home:team-a_2": true, "home:other": true } }, deepLinkOf(header))
+    expect(prefs.by).toBe("home")
+    expect(isFolded(prefs, "team-a_2", false)).toBe(false)   // unfolded, also in "Everyone"
+    expect(isFolded(prefs, "other", false)).toBe(true)       // the others as they were
+  })
+
+  it("reads the home URL-encoded, as the writers encode it", () => {
+    expect(deepLinkOf("?group=home&open=a+b%2B%C3%BC")).toEqual({ group: "home", open: "a b+\u00fc" })
+  })
+
+  it("an unknown home just shows the page; no link changes nothing", () => {
+    const prefs = linkedPrefs(DEFAULT_PREFS, deepLinkOf("?group=home&open=nobody"))
+    expect(prefs.by).toBe("home")
+    expect(isFolded(prefs, "team-a_2", false)).toBe(false)
+    for (const search of ["", "?agent=a", "?group=nonsense&open=x", "?open=x", "?group=Home"]) {
+      expect(deepLinkOf(search)).toBeNull()
+      expect(linkedPrefs(DEFAULT_PREFS, deepLinkOf(search))).toBe(DEFAULT_PREFS)
+    }
+    expect(deepLinkOf("?group=home")).toEqual({ group: "home" })
+    expect(deepLinkOf(`?group=home&open=${"x".repeat(65)}`)).toEqual({ group: "home" })
+    expect(deepLinkOf("?group=home&open=a%0Ab")).toEqual({ group: "home" })
+  })
+
+  it("the next move drops the link from the address", () => {
+    expect(searchOf(placeOfSearch(header))).toBe("")
+    expect(searchOf({ ...placeOfSearch(header), agent: "agent-a" })).toBe("?agent=agent-a")
+  })
+})
+
+describe("a deep link is never stored (RT-6.6 step 7, #541)", () => {
+  // anyone who may edit a channel header can write such a link: the stored prefs stay
+  // the operator's own picks, the link shows for this page load only
+  let storage: Storage
+  beforeEach(() => { storage = fakeStorage(); vi.stubGlobal("window", { localStorage: storage }) })
+  afterEach(() => { vi.unstubAllGlobals() })
+  const own: Prefs = { ...DEFAULT_PREFS, by: "repo", folded: { "repo:bus": true } }
+  const link = deepLinkOf("?group=home&open=team-a_2")
+
+  // what App does with a pick: store picked(...).stored
+  const pick = (stored: Prefs, l: typeof link, patch: Partial<Prefs>) => {
+    const next = picked(stored, l, patch)
+    savePrefs("dion", next.stored)
+    return next
+  }
+
+  it("leaves the stored prefs as they were after a deep-linked load", () => {
+    savePrefs("dion", own)
+    const before = storage.getItem("choirbus.console.dion")
+    const shown = linkedPrefs(loadPrefs("dion"), link)
+    expect(shown.by).toBe("home")
+    expect(isFolded(shown, "team-a_2", false)).toBe(false)
+    expect(storage.getItem("choirbus.console.dion")).toBe(before)
+    expect(loadPrefs("dion")).toEqual(own)
+  })
+
+  it("stores a later fold of another group without the link's unfold", () => {
+    const shown = linkedPrefs(own, link)
+    const next = pick(own, link, foldPatch(shown, "other", true, false) ?? {})
+    expect(loadPrefs("dion")).toEqual({ ...own, folded: { "repo:bus": true, "home:other": true } })
+    expect(next.link).toEqual(link)  // the link still shows its home unfolded
+    expect(isFolded(linkedPrefs(next.stored, next.link), "team-a_2", false)).toBe(false)
+  })
+
+  it("keeps an earlier own pick for the linked group when the link's unfold is not touched", () => {
+    const mine: Prefs = { ...own, folded: { "home:team-a_2": true } }
+    const shown = linkedPrefs(mine, link)
+    pick(mine, link, foldPatch(shown, "other", true, false) ?? {})
+    expect(loadPrefs("dion").folded).toEqual({ "home:team-a_2": true, "home:other": true })
+  })
+
+  it("stores an explicit pick as before: a grouping ends the link, folding its home is the operator's", () => {
+    let next = pick(own, link, foldPatch(linkedPrefs(own, link), "team-a_2", true, false) ?? {})
+    expect(loadPrefs("dion").folded["home:team-a_2"]).toBe(true)
+    expect(next.link).toEqual({ group: "home" })
+    next = pick(next.stored, next.link, { by: "owner" })
+    expect(loadPrefs("dion").by).toBe("owner")
+    expect(next.link).toBeNull()
+    expect(linkedPrefs(next.stored, next.link).by).toBe("owner")
+    // without a link a pick is stored whole, as always
+    expect(picked(own, null, { scope: "everyone" })).toEqual({ stored: { ...own, scope: "everyone" }, link: null })
   })
 })

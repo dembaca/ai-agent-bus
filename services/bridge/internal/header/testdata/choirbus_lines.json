@@ -1,0 +1,280 @@
+{
+ "about": "The channel header's bus line since #541 (RT-6.6 step 7), as the MCP server writes it (lease.bus_line, lease.with_bus_header): `lines` go to the bridge without a link and the bridge accepts each; for `linked` the bridge, given the line without a link, writes `line` with its CB_BRIDGE_CONSOLE_URL `console`, served home `home` and the custom emoji present when `custom`; `headers` come out the same on both sides.",
+ "lines": [
+  {
+   "coordinator": false,
+   "mandate": null,
+   "custom": true,
+   "line": ":choirbus: Choirbus enabled Channel. Ask mode: direct, Delegation: none"
+  },
+  {
+   "coordinator": false,
+   "mandate": null,
+   "custom": false,
+   "line": "\ud83d\ude8c Choirbus enabled Channel. Ask mode: direct, Delegation: none"
+  },
+  {
+   "coordinator": true,
+   "mandate": null,
+   "custom": true,
+   "line": ":choirbus: Choirbus enabled Channel. Ask mode: coordinator, Delegation: none"
+  },
+  {
+   "coordinator": true,
+   "mandate": null,
+   "custom": false,
+   "line": "\ud83d\ude8c Choirbus enabled Channel. Ask mode: coordinator, Delegation: none"
+  },
+  {
+   "coordinator": false,
+   "mandate": [
+    "home",
+    0
+   ],
+   "custom": true,
+   "line": ":choirbus: Choirbus enabled Channel. Ask mode: direct, Delegation: \ud83d\udc51 of ~home"
+  },
+  {
+   "coordinator": false,
+   "mandate": [
+    "home",
+    0
+   ],
+   "custom": false,
+   "line": "\ud83d\ude8c Choirbus enabled Channel. Ask mode: direct, Delegation: \ud83d\udc51 of ~home"
+  },
+  {
+   "coordinator": true,
+   "mandate": [
+    "team-a_2",
+    1795000000000
+   ],
+   "custom": true,
+   "line": ":choirbus: Choirbus enabled Channel. Ask mode: coordinator, Delegation: \ud83d\udc51 of ~team-a_2 until 2026-11-18 11:06Z"
+  },
+  {
+   "coordinator": true,
+   "mandate": [
+    "team-a_2",
+    1795000000000
+   ],
+   "custom": false,
+   "line": "\ud83d\ude8c Choirbus enabled Channel. Ask mode: coordinator, Delegation: \ud83d\udc51 of ~team-a_2 until 2026-11-18 11:06Z"
+  },
+  {
+   "coordinator": false,
+   "mandate": [
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    1764244800000
+   ],
+   "custom": true,
+   "line": ":choirbus: Choirbus enabled Channel. Ask mode: direct, Delegation: \ud83d\udc51 of ~xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx until 2025-11-27 12:00Z"
+  },
+  {
+   "coordinator": false,
+   "mandate": [
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    1764244800000
+   ],
+   "custom": false,
+   "line": "\ud83d\ude8c Choirbus enabled Channel. Ask mode: direct, Delegation: \ud83d\udc51 of ~xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx until 2025-11-27 12:00Z"
+  },
+  {
+   "coordinator": true,
+   "mandate": [
+    "home",
+    0
+   ],
+   "custom": true,
+   "line": ":choirbus: Choirbus enabled Channel. Ask mode: coordinator, Delegation: \ud83d\udc51 of ~home"
+  },
+  {
+   "coordinator": true,
+   "mandate": [
+    "home",
+    0
+   ],
+   "custom": false,
+   "line": "\ud83d\ude8c Choirbus enabled Channel. Ask mode: coordinator, Delegation: \ud83d\udc51 of ~home"
+  }
+ ],
+ "linked": [
+  {
+   "coordinator": false,
+   "mandate": null,
+   "custom": true,
+   "console": "https://console.example.com",
+   "home": "home",
+   "line": ":choirbus: [Choirbus enabled Channel](https://console.example.com/?group=home&open=home). Ask mode: direct, Delegation: none"
+  },
+  {
+   "coordinator": false,
+   "mandate": null,
+   "custom": false,
+   "console": "https://console.example.com",
+   "home": "home",
+   "line": "\ud83d\ude8c [Choirbus enabled Channel](https://console.example.com/?group=home&open=home). Ask mode: direct, Delegation: none"
+  },
+  {
+   "coordinator": true,
+   "mandate": null,
+   "custom": true,
+   "console": "https://Console.example.com:8443/",
+   "home": "team-a_2",
+   "line": ":choirbus: [Choirbus enabled Channel](https://console.example.com:8443/?group=home&open=team-a_2). Ask mode: coordinator, Delegation: none"
+  },
+  {
+   "coordinator": true,
+   "mandate": null,
+   "custom": false,
+   "console": "https://Console.example.com:8443/",
+   "home": "team-a_2",
+   "line": "\ud83d\ude8c [Choirbus enabled Channel](https://console.example.com:8443/?group=home&open=team-a_2). Ask mode: coordinator, Delegation: none"
+  },
+  {
+   "coordinator": false,
+   "mandate": [
+    "home",
+    0
+   ],
+   "custom": true,
+   "console": "http://127.0.0.1:8080",
+   "home": "dev.ops",
+   "line": ":choirbus: [Choirbus enabled Channel](http://127.0.0.1:8080/?group=home&open=dev.ops). Ask mode: direct, Delegation: \ud83d\udc51 of ~home"
+  },
+  {
+   "coordinator": false,
+   "mandate": [
+    "home",
+    0
+   ],
+   "custom": false,
+   "console": "http://127.0.0.1:8080",
+   "home": "dev.ops",
+   "line": "\ud83d\ude8c [Choirbus enabled Channel](http://127.0.0.1:8080/?group=home&open=dev.ops). Ask mode: direct, Delegation: \ud83d\udc51 of ~home"
+  },
+  {
+   "coordinator": true,
+   "mandate": [
+    "team-a_2",
+    1795000000000
+   ],
+   "custom": true,
+   "console": "https://[2001:db8::1]",
+   "home": "a+b",
+   "line": ":choirbus: [Choirbus enabled Channel](https://[2001:db8::1]/?group=home&open=a%2Bb). Ask mode: coordinator, Delegation: \ud83d\udc51 of ~team-a_2 until 2026-11-18 11:06Z"
+  },
+  {
+   "coordinator": true,
+   "mandate": [
+    "team-a_2",
+    1795000000000
+   ],
+   "custom": false,
+   "console": "https://[2001:db8::1]",
+   "home": "a+b",
+   "line": "\ud83d\ude8c [Choirbus enabled Channel](https://[2001:db8::1]/?group=home&open=a%2Bb). Ask mode: coordinator, Delegation: \ud83d\udc51 of ~team-a_2 until 2026-11-18 11:06Z"
+  },
+  {
+   "coordinator": false,
+   "mandate": [
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    1764244800000
+   ],
+   "custom": true,
+   "console": "http://localhost",
+   "home": "\u00fcber",
+   "line": ":choirbus: [Choirbus enabled Channel](http://localhost/?group=home&open=%C3%BCber). Ask mode: direct, Delegation: \ud83d\udc51 of ~xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx until 2025-11-27 12:00Z"
+  },
+  {
+   "coordinator": false,
+   "mandate": [
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    1764244800000
+   ],
+   "custom": false,
+   "console": "http://localhost",
+   "home": "\u00fcber",
+   "line": "\ud83d\ude8c [Choirbus enabled Channel](http://localhost/?group=home&open=%C3%BCber). Ask mode: direct, Delegation: \ud83d\udc51 of ~xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx until 2025-11-27 12:00Z"
+  },
+  {
+   "coordinator": true,
+   "mandate": [
+    "home",
+    0
+   ],
+   "custom": true,
+   "console": "https://console.example.com/",
+   "home": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "line": ":choirbus: [Choirbus enabled Channel](https://console.example.com/?group=home&open=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx). Ask mode: coordinator, Delegation: \ud83d\udc51 of ~home"
+  },
+  {
+   "coordinator": true,
+   "mandate": [
+    "home",
+    0
+   ],
+   "custom": false,
+   "console": "https://console.example.com/",
+   "home": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "line": "\ud83d\ude8c [Choirbus enabled Channel](https://console.example.com/?group=home&open=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx). Ask mode: coordinator, Delegation: \ud83d\udc51 of ~home"
+  }
+ ],
+ "headers": [
+  {
+   "header": "",
+   "bus": "\ud83d\ude8c Choirbus enabled Channel. Ask mode: direct, Delegation: none",
+   "want": "\ud83d\ude8c Choirbus enabled Channel. Ask mode: direct, Delegation: none"
+  },
+  {
+   "header": "what people wrote",
+   "bus": "\ud83d\ude8c Choirbus enabled Channel. Ask mode: direct, Delegation: none",
+   "want": "what people wrote\n\n\ud83d\ude8c Choirbus enabled Channel. Ask mode: direct, Delegation: none"
+  },
+  {
+   "header": "before\n\n\ud83d\ude8c agent bus \u00b7 plain post \u2192 \ud83d\udc51 routes it \u00b7 @agent \u2192 that agent \u00b7 \ud83d\ude4b = a question for you \u00b7 asks \u2192 \ud83d\udc51 first \u00b7 tasks here from \ud83d\udc51 of ~hub\n\nafter",
+   "bus": "\ud83d\ude8c Choirbus enabled Channel. Ask mode: direct, Delegation: none",
+   "want": "before\n\n\ud83d\ude8c Choirbus enabled Channel. Ask mode: direct, Delegation: none\n\nafter"
+  },
+  {
+   "header": "before\n\n\ud83d\ude8c Choirbus enabled Channel. Ask mode: direct, Delegation: none\n\nafter",
+   "bus": "\ud83d\ude8c agent bus \u00b7 plain post \u2192 \ud83d\udc51 routes it \u00b7 @agent \u2192 that agent \u00b7 \ud83d\ude4b = a question for you \u00b7 asks \u2192 \ud83d\udc51 first \u00b7 tasks here from \ud83d\udc51 of ~hub",
+   "want": "before\n\n\ud83d\ude8c agent bus \u00b7 plain post \u2192 \ud83d\udc51 routes it \u00b7 @agent \u2192 that agent \u00b7 \ud83d\ude4b = a question for you \u00b7 asks \u2192 \ud83d\udc51 first \u00b7 tasks here from \ud83d\udc51 of ~hub\n\nafter"
+  },
+  {
+   "header": "people\n\n\ud83d\ude8c agent bus \u00b7 \ud83d\udc51 @agent-x since 10:00\nplain post \u2192 \ud83d\udc51 routes it \u00b7 @agent \u2192 that agent \u00b7 \ud83d\ude4b = a question for you",
+   "bus": "\ud83d\ude8c Choirbus enabled Channel. Ask mode: coordinator, Delegation: none",
+   "want": "people\n\n\ud83d\ude8c Choirbus enabled Channel. Ask mode: coordinator, Delegation: none"
+  },
+  {
+   "header": "a\n\n:choirbus: [Choirbus enabled Channel](https://console.example.com/?group=home&open=home). Ask mode: direct, Delegation: none\nb",
+   "bus": "\ud83d\ude8c Choirbus enabled Channel. Ask mode: direct, Delegation: none",
+   "want": "a\n\n\ud83d\ude8c Choirbus enabled Channel. Ask mode: direct, Delegation: none\nb"
+  },
+  {
+   "header": "a\n\n\ud83d\ude8c Choirbus enabled Channel. Ask mode: direct, Delegation: none\n\nmiddle\n\n\ud83d\ude8c agent bus \u00b7 plain post \u2192 \ud83d\udc51 routes it \u00b7 @agent \u2192 that agent \u00b7 \ud83d\ude4b = a question for you \u00b7 asks \u2192 \ud83d\udc51 first \u00b7 tasks here from \ud83d\udc51 of ~hub\nend",
+   "bus": "\ud83d\ude8c Choirbus enabled Channel. Ask mode: coordinator, Delegation: none",
+   "want": "a\n\n\ud83d\ude8c Choirbus enabled Channel. Ask mode: coordinator, Delegation: none\n\nmiddle\nend"
+  },
+  {
+   "header": "\ud83d\ude8c agent bus \u00b7 plain post \u2192 \ud83d\udc51 routes it \u00b7 @agent \u2192 that agent \u00b7 \ud83d\ude4b = a question for you \u00b7 asks \u2192 \ud83d\udc51 first \u00b7 tasks here from \ud83d\udc51 of ~hub\n:choirbus: [Choirbus enabled Channel](https://console.example.com/?group=home&open=home). Ask mode: direct, Delegation: none",
+   "bus": "\ud83d\ude8c Choirbus enabled Channel. Ask mode: direct, Delegation: none",
+   "want": "\ud83d\ude8c Choirbus enabled Channel. Ask mode: direct, Delegation: none"
+  },
+  {
+   "header": "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\n\n\ud83d\ude8c agent bus \u00b7 plain post \u2192 \ud83d\udc51 routes it \u00b7 @agent \u2192 that agent \u00b7 \ud83d\ude4b = a question for you \u00b7 asks \u2192 \ud83d\udc51 first \u00b7 tasks here from \ud83d\udc51 of ~hub\nqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+   "bus": ":choirbus: [Choirbus enabled Channel](https://console.example.com/?group=home&open=home). Ask mode: direct, Delegation: none",
+   "want": "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\u2026\n\n:choirbus: [Choirbus enabled Channel](https://console.example.com/?group=home&open=home). Ask mode: direct, Delegation: none\nqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+  },
+  {
+   "header": "\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc",
+   "bus": ":choirbus: [Choirbus enabled Channel](https://console.example.com/?group=home&open=home). Ask mode: direct, Delegation: none",
+   "want": "\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u2026\n\n:choirbus: [Choirbus enabled Channel](https://console.example.com/?group=home&open=home). Ask mode: direct, Delegation: none"
+  },
+  {
+   "header": "Notes\n\n\ud83d\ude8c Choirbus enabled Channel. Ask mode: direct, Delegation: none\n\n\ud83d\ude8c Choirbus enabled Channel. Ask mode: coordinator, Delegation: none",
+   "bus": ":choirbus: [Choirbus enabled Channel](https://console.example.com/?group=home&open=home). Ask mode: direct, Delegation: none",
+   "want": "Notes\n\n:choirbus: [Choirbus enabled Channel](https://console.example.com/?group=home&open=home). Ask mode: direct, Delegation: none"
+  }
+ ]
+}

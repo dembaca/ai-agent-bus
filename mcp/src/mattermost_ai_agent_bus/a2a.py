@@ -92,6 +92,8 @@ QUIET = (USAGE, CROWN_TAKEN, CROWN_MOVED)
 # (model.Mark, Answer, StatusMark) and what they look like in Mattermost
 # (symbols.py, the one place that knows the characters and shortcodes).
 symbol = _symbols.symbol
+custom_emoji = _symbols.custom_emoji
+custom_symbol = _symbols.custom_symbol
 answer_symbol = _symbols.answer_symbol
 strip_crown = _symbols.strip_crown
 with_crown = _symbols.with_crown

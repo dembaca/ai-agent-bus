@@ -1,3 +1,4 @@
+import type { GroupBy } from "./api/types"
 import type { View } from "./ui/TopBar"
 
 // Where the console stands, as the browser's history and the address keep it:
@@ -38,6 +39,26 @@ export function placeOfSearch(search: string): Place {
   return place
 }
 
+/** The deep link a channel header gives (RT-6.6 step 7, #541):
+ * `/?group=home&open=<home>` opens the Agents page grouped by home with that home
+ * unfolded. `group` is a grouping of the list, `open` a group's key (at most 64
+ * characters); a link without a known grouping is none, and an `open` that names
+ * no group just shows the page. Only read when the page loads: the next move
+ * drops both from the address (searchOf). */
+export type DeepLink = { group: GroupBy; open?: string }
+
+const GROUPINGS: readonly string[] = ["home", "repo", "owner", "status", "none"]
+
+export function deepLinkOf(search: string): DeepLink | null {
+  const q = new URLSearchParams(search)
+  const group = q.get("group")
+  if (group === null || !GROUPINGS.includes(group)) return null
+  const link: DeepLink = { group: group as GroupBy }
+  const open = q.get("open")
+  if (open && open.length <= 64 && !/[\u0000-\u001f\u007f]/.test(open)) link.open = open
+  return link
+}
+
 /** The query string of a place: empty for the start page alone. */
 export function searchOf(place: Place): string {
   const q = new URLSearchParams()
@@ -75,6 +96,15 @@ function write(how: "pushState" | "replaceState", place: Place): void {
 
 export function pushPlace(place: Place): void { write("pushState", place) }
 export function replacePlace(place: Place): void { write("replaceState", place) }
+
+/** The deep link the page was loaded with, or null. */
+export function loadedDeepLink(): DeepLink | null {
+  try {
+    return deepLinkOf(window.location.search)
+  } catch {
+    return null
+  }
+}
 
 /** The place the page was loaded with. */
 export function loadedPlace(): Place {

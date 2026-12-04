@@ -166,6 +166,12 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     # The bus line each home's header was last checked for (RT-6.6 step 7), and
     # what the ask-mode reader keeps per process (RT-6.25).
     monkeypatch.setattr(lease, "_header_line", {})
+    # the custom emoji's lookup, the console link's and the old bridge's logged once (#541)
+    for name, value in (("_emoji_found", False), ("_emoji_looked", 0.0), ("_link_logged", ""),
+                        ("_old_bridge_logged", False)):
+        monkeypatch.setattr(lease, name, value)
+    monkeypatch.setattr(lease, "_bridge_took", {})
+    monkeypatch.delenv("CB_SETTINGS_URL", raising=False)
     # The home crown_held compares CROWN_HOME with (ADR-002, #258).
     monkeypatch.setattr(lease, "_home", [""])
     askroute._looked.clear()
