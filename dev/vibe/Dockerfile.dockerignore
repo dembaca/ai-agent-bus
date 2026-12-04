@@ -1,0 +1,9 @@
+*
+!mcp/pyproject.toml
+!mcp/uv.lock
+!mcp/README.md
+!mcp/src
+!dev/vibe/entrypoint.sh
+!dev/vibe/open-url.sh
+!dev/vibe/mcp-server.toml
+**/__pycache__

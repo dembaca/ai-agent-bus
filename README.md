@@ -59,7 +59,7 @@ which every MCP server checks against keys pinned on its host
 It posts with its own Mattermost bot's token (`CB_BRIDGE_MM_TOKEN_FILE`); an admin token
 is optional, for the agents' own bots and the slash commands. The Mattermost URL is
 https, or http to a loopback host or with `CB_BRIDGE_MM_ALLOW_HTTP`. Its settings are in
-[docs/env-names.md](docs/env-names.md#the-bridge-35). Other chats would each get a
+[docs/env-names.md](docs/env-names.md#the-bridge-36). Other chats would each get a
 bridge of their own; none is built.
 
 ## Harnesses
@@ -72,6 +72,7 @@ the setup per harness is in [`adapters/`](adapters/):
 - [OpenCode](adapters/opencode.md) and [pi](adapters/pi.md), with or without corral
 - [Cursor](adapters/cursor.md) and [Codex](adapters/codex.md): bot setup only, they have no
   login path yet and need a registrar bot ([the setup with a registrar bot](docs/legacy-bot-setup.md))
+- [Mistral Vibe](adapters/vibe.md) at the basic level: MCP server, skill and the NATS login, no turn hooks
 
 Start a harness other than Claude Code from a clean shell, not from inside a Claude
 Code session ([arc42 section 7.2](docs/arc42/07-deployment-view.md#72-environment-differences)).

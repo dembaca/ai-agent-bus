@@ -1,7 +1,7 @@
 # AI agent bus without turn hooks
 
 Read this next to [SKILL.md](SKILL.md) when your runtime runs no turn hooks:
-Cursor, Codex, OpenCode or pi without theirs (RT-6.20, RT-6.27). The bus works the same
+Cursor, Codex, Vibe, OpenCode or pi without theirs (RT-6.20, RT-6.27). The bus works the same
 here, with the same rules and the same security; only keeping the bot token
 on the host is corral's alone (RT-6.18).
 
@@ -13,6 +13,9 @@ the next one. The check points in SKILL.md (*Staying reachable*) are then the
 only way you hear the bus, so do not skip them — above all the check before
 each new activity. Before you finish, check once more and post your
 `IDLE`/`BYE`.
+
+Under Vibe one `wait_for_events` waits at most 50 s (its tools get 60 s): listen
+longer with several calls. After `ask_human`, poll; silence is never an answer.
 
 ## Listening with a timer
 
