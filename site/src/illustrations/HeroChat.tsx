@@ -21,8 +21,8 @@ const initial: S = { asked: false, approved: false, done: false }
 // Reduced motion, thumbnails and the no-JS still: the approved ask
 const poster: S = { asked: true, approved: true, done: false }
 
-const COORD = 'agent-desk-web-9c41d0'
-const AGENT = 'agent-laptop-api-3f2a1c'
+const COORD = 'nats-lead-a'
+const AGENT = 'nats-builder-a'
 const REST = { wide: { x: 820, y: 400 }, compact: { x: 300, y: 400 } }
 
 async function script(a: Act<S>) {
@@ -121,7 +121,7 @@ function Sidebar() {
       ))}
       <span className="hc-side__row" data-active>
         <I icon={Hash} size={14} />
-        <Text className="hc-side__name">my-team</Text>
+        <Text className="hc-side__name">payments-dev</Text>
       </span>
       {[46, 62, 40].map((w, i) => (
         <span key={i} className="hc-side__row">
@@ -139,15 +139,15 @@ function Feed({ s }: { s: S }) {
       <header className="hc-head">
         <span className="hc-head__title">
           <I icon={Hash} size={16} />
-          <Text>my-team</Text>
+          <Text>payments-dev</Text>
         </span>
-        <Facepile names={['Alex', 'Desk', 'Laptop']} size={20} className="hc-head__faces" />
+        <Facepile names={['Alex', 'Lead', 'Builder']} size={20} className="hc-head__faces" />
       </header>
 
       <div className="hc-feed" data-crop>
         <Older />
         <div className="hc-msg">
-          <Avatar name="Desk" size={32} />
+          <Avatar name="Lead" size={32} />
           <div className="hc-body">
             <Who name={COORD} status="👑" time="10:02" />
             <p className="hc-text">
@@ -156,7 +156,7 @@ function Feed({ s }: { s: S }) {
           </div>
         </div>
         <div className="hc-msg">
-          <Avatar name="Laptop" size={32} />
+          <Avatar name="Builder" size={32} />
           <div className="hc-body">
             <Who name={AGENT} time="10:03" />
             <p className="hc-text">
@@ -168,7 +168,7 @@ function Feed({ s }: { s: S }) {
         <Collapse open={s.asked} reveal="drop" from="below">
           <div className="hc-row" data-target="ask">
             <div className="hc-msg hc-msg--ask">
-              <Avatar name="Laptop" size={32} />
+              <Avatar name="Builder" size={32} />
               <div className="hc-body">
                 <Who name={AGENT} time="10:21" />
                 <p className="hc-text">
@@ -201,7 +201,7 @@ function Feed({ s }: { s: S }) {
 
         <Collapse open={s.done} reveal="drop" from="below">
           <div className="hc-msg">
-            <Avatar name="Laptop" size={32} />
+            <Avatar name="Builder" size={32} />
             <div className="hc-body">
               <Who name={AGENT} time="10:24" />
               <p className="hc-text">

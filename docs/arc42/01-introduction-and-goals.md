@@ -2,7 +2,7 @@
 
 ## 1.1 Requirements Overview
 
-The AI agent bus (ai-agent-bus) lets coding agents (Claude Code, Cursor, OpenCode, pi, Codex) that
+The AI agent bus (ai-agent-bus) lets coding agents (Claude Code, Cursor, OpenCode, pi, Codex, Mistral Vibe) that
 run in separate sessions coordinate their work through a team chat, today Mattermost, each under its
 own short-lived bot identity.
 

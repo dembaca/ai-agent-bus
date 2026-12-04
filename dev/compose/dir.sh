@@ -27,16 +27,18 @@ pid=$!
 
 # The link comes first on stderr; answer it as alice, then wait for the command.
 link=""
+code=""
 for _ in $(seq 100); do
-    link=$(sed -n 's/^Open \(.*\) and confirm code .*/\1/p' "$err" | head -1)
+    link=$(sed -n 's/^Open \(.*\), log in and type the code .*/\1/p' "$err" | head -1)
+    code=$(sed -n 's/^Open .*, log in and type the code \(.*\)$/\1/p' "$err" | head -1)
     [ -n "$link" ] && break
     kill -0 "$pid" 2>/dev/null || break
     sleep 0.2
 done
 if [ -n "$link" ]; then
-    python3 ./approve.py "$link" alice || { kill "$pid" 2>/dev/null; cat "$err" >&2; exit 1; }
+    python3 ./approve.py "$link" alice --code "$code" || { kill "$pid" 2>/dev/null; cat "$err" >&2; exit 1; }
 fi
 rc=0
 wait "$pid" || rc=$?
-grep -v '^Open .* and confirm code ' "$err" >&2 || true
+grep -v '^Open .*, log in and type the code ' "$err" >&2 || true
 exit "$rc"

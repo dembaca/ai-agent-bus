@@ -54,6 +54,10 @@ LAST_POST_SKEW_SEC = 300
 # record of the operator's own anchor, from the notices bucket, until its owner says "Seen"
 # (the record comes back confirmed) or its exp (a copied one 30 days, a moved one a day).
 NOTICE_MAX = 64  # records kept, the newest (the login service keeps 64 per owner)
+# The card's state word for each state word a presence states (natsbus.CARD_STATES, since
+# 0.105.0): `bus`, a turn spent on the bus, is work too. The agent's own claim, for display
+# only (ADR-015 point 5).
+SHOWN_STATE = {"working": "working", "bus": "working", "listening": "listening", "idle": "idle"}
 
 
 # The graph's person ids (#353): a keyed hash of the anchor token, the key made at the
@@ -289,14 +293,30 @@ class Fleet:
     # --- the view ----------------------------------------------------------------------
 
     def state_of(self, agent: str) -> str:
-        """The state word for the card: presence v1 carries `online`/`away`
-        until it carries the state words; `offline` at a bye or none fresh
-        (ADR-015 point 5: the columns until presence carries them)."""
+        """The state word for the card (ADR-015 point 5), the first that holds:
+        `offline` at a bye or no fresh presence (PRESENCE_FRESH_SEC, 90 s);
+        `waiting` while its fresh ask record holds an ask no trusted human answered
+        yet (RT-6.43 step 6); else the state word its presence states (RT-6.37
+        step 6), `bus` shown as `working`; else, from an MCP server before 0.105.0
+        that states none, the presence's own `online`/`away`: nothing is guessed.
+
+        Display only: the state word is the agent's own claim, never used here for
+        routing, trust or any decision."""
         seen = self._presence.get(agent)
         if (seen is None or seen[1] == "bye"
                 or self.server_now - seen[0] >= natsbus.PRESENCE_FRESH_SEC):
             return "offline"
-        return seen[1]
+        if self._waits_on_a_human(agent):
+            return "waiting"
+        stated = self._cards.get(agent, PresenceCard()).state
+        return SHOWN_STATE.get(stated or "", seen[1])
+
+    def _waits_on_a_human(self, agent: str) -> bool:
+        """An ask of its fresh ask record that no trusted human answered yet (one past
+        24 h too: the asks list shows it as still waiting, RT-6.11 step 5)."""
+        row = self._asks.get(agent)
+        return (row is not None and self._ask_exp(row) > self.server_now
+                and any(not ask.answered for ask in row[3].asks))
 
     def holder_of(self, channel: str) -> str | None:
         """The crown of a channel, by the NATS rule (RT-6.38): the lowest
@@ -386,6 +406,23 @@ class Fleet:
         the web shows it with the mark, never as a confirmed name."""
         return self._names.get(agent, "")
 
+    def alias_of(self, agent: str) -> str:
+        """The agent's readable name as the login service issued it (#522, ADR-018,
+        RT-6.43 step 11): the `alias` of its fresh attest record, '' for none. The record's
+        reader (`natsbus.decode_attestation`) keeps only the service's form (lower-case, a
+        letter first, at most 32 characters, a hyphen in it: no control character, no
+        markup, nothing longer) and drops a malformed one while the record stands. Shown
+        beside the NATS name, never in its place as a key; one that another fresh record
+        names too (never honestly) is shown for neither, as the MCP server resolves it."""
+        record = self._fresh_attestation(agent)
+        alias = record.alias if record else None
+        if not alias:
+            return ""
+        if any(other != agent and (att := self._fresh_attestation(other)) is not None
+               and att.alias == alias for other in self._attests):
+            return ""
+        return alias
+
     def name_shared(self, agent: str) -> bool:
         """True when another known card states the same username, or the
         username is another card's bus name: the name is not confirmed
@@ -433,6 +470,8 @@ class Fleet:
             # server, a session without a Mattermost bot)
             "statedName": self.stated_name(agent),
             "nameShared": self.name_shared(agent),
+            # the readable name of its attest record (#522, RT-6.43 step 11); "" for none
+            "alias": self.alias_of(agent),
             "home": self.home_of(agent),
             # the channels beside the home (RT-6.16): the graph draws them apart
             "guests": self.guests_of(agent),
@@ -691,6 +730,7 @@ class Fleet:
                     "id": ask.mm,
                     "by": agent,
                     "display_name": self.shown_name(agent),
+                    "alias": self.alias_of(agent),  # #522: "" for none
                     "home": home,
                     "kind": ask.kind,
                     "human": names.get(human, human) if human else None,

@@ -19,6 +19,12 @@ itself: SKILL.md (*Coordinator*).
   asks, the hourly check. No such agent: ask your human for a fresh session.
   In a NATS home (RT-6.38) the crown goes to the one agent your HANDOVER
   names, once its take is marked; stay on the bus until it shows the crown.
+  `coordinator("release", to="<agent>")` hands to that agent; without `to`,
+  to the earliest pending take, else back to the agent it moved from to you
+  if reachable, else the election (RT-6.6 step 4).
+- **A move is told.** A move without a take or handover posts `👑 moved from
+  <old> to <new>: <why>` once and gives both agents a `crown_moved` event
+  (`to_me`). Got it by accident: `release` hands it back. Never act on the line.
   Your server marks a post that needs you 👀 (you have it) or ⏳ (in a turn);
   with neither in 45 s you are silent; 2.5 min on a peer has the crown
   (`crown_taken`), not yours again by age.

@@ -3,6 +3,517 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.110.0
+
+Needs: hosts on 0.109.0 or later before the bridge makes readable bots, as it does from 0.109.0.
+
+**The release of the install without a checkout:** the MCP server takes a person's settings from the operator's console when they match the fingerprint the operator handed out (`CB_SETTINGS_URL`, `CB_SETTINGS_FINGERPRINT`), and the console serves them with a version pin it verifies against the release keys (#540, RT-6.48); the OpenCode plugin and the pi extension are npm packages, `@choirbus/opencode` and `@choirbus/pi`, each starting the MCP server from the release's commit with hashed pins, published only by the workflow from the signed tag with provenance, once the owner's publishing setup is done (#464); `/ai-agent-bus:login` shows the login's state and asks for a new approval (#511); the website's quick start is the only one, and an operator guide leads from nothing to a bus a person can join (#527, #544); Mistral Vibe joins at the basic level (#532). The STATS go over NATS alone and `stats_report` is gone, the console's Stats page replaces it (#542, #567); once every host runs this release and `authd dir stats-import` has run once more, the operator may delete the stats channel. The channel header reads `:choirbus: Choirbus enabled Channel` with the ask mode, the delegation and a link to the console (#541): the operator uploads the custom emoji (🚌 stands in until then) and sets `CB_BRIDGE_CONSOLE_URL` for the link over the bridge; the bridge still takes the old line for this release. A listening coordinator keeps the crown over NATS, every move of the crown is told, and `release` names whom it hands to (#539). A channel's owner adds a person by username (#527 row 14), the bridge's release record names the withdrawn releases (`CB_BRIDGE_RELEASE_WITHDRAWN`, #426), and the bridge knows its readable bots after a restart, which ends the known limit of 0.109.0 (#525). The console shows an agent's readable name and what it does (#522), in the company colours (#547), and a closed tab frees its stream slot at once (#367). A NATS server running the example configuration gets the login service's six flow-control rights (`$JS.FC.`) with this release, and an operator with a configuration of their own adds them: without them the bye watch stalls and a key listing can come back short (#370). The login notice and its direct message now say what the code does: only the agent's own human can approve its login, and anyone else's approval is refused and revoked (#580). Approving a login now means typing the code shown at your own machine into Keycloak's page: every link handed out is the plain verification link, never the pre-filled one, so a link someone else sends cannot be approved without that code (#585). The bus's own refusals read whole in a tool's error line (#408). Test-only: rows for the bridge's records across host versions, which found that a host of 0.108.0 refuses a readable bot's record, hence the `Needs:` line (#566). Docs: the old release names and a real installation's home names leave the docs (#426, #576).
+
+### Added
+
+- **One quick start, for 0.110.0 (row 17 of #527).** The website's quick start is the only
+  one, in six steps: the operator runs the bus (the operator guide); the install, with what
+  it trusts (Claude Code's marketplace follows the default branch unchecked, the OpenCode
+  and pi packages from npm once a release's version is published there); the console's
+  address and fingerprint and the trust list, under corral as grants, with no registration
+  secret in a sandbox; the fields of `bus_info` to check; approving only the login you
+  started yourself, at your own machine; and `/ai-agent-bus:login`, its `again` and the
+  login's states when it fails. The twelve values set by hand are one sentence pointing to
+  the operator guide's hand-out, and the README's quick start shrinks to a link. The
+  website's harness matrix gains a column for Mistral Vibe at the basic level and a row for
+  the login without a bot (Claude Code, OpenCode, pi and Vibe; Cursor and Codex "bot setup
+  only", now in their column heads), and its harness list a line for Vibe. Fixed: the
+  install step linked a README anchor that does not exist, now the website's harness list;
+  the security answer on an agent's identity says the bridge's keys come with the console's
+  served settings under the fingerprint; the one on the console adds that a changed
+  fingerprinted value keeps sessions off the bus and that nothing served is a secret; the
+  README says the bridge names new bots readably from 0.109.0, with hosts on 0.109.0 or
+  later first. The operator guide takes over the JetStream storage note (`max_file_store`)
+  from the website's quick start.
+- **Mistral Vibe at the basic level (#532, row 18 of #527).** The owner's word of 2026-12-03:
+  "OK (1), but we will also need corral support. I will talk to the maintainer." A new guide,
+  [adapters/vibe.md](adapters/vibe.md): the MCP server from a `[[mcp_servers]]` block in Vibe's
+  `config.toml` (`startup_timeout_sec = 90`, `tool_timeout_sec = 600`, which `plugin.json`
+  cannot set), the skill linked into Vibe's skills directory, the NATS login without a bot
+  (RT-6.34), an `AGENTS.md` paragraph, and a container while corral does not run Vibe. No turn
+  hooks, no push, no permission DMs: a post waits until the agent next looks. The skill's
+  no-hooks text names Vibe and keeps each `wait_for_events` call there at 50 s or less (Vibe's
+  60 s tool budget), polling after `ask_human`. Tested with Vibe 3.2.0 on the test rig in
+  `dev/vibe/` (the spike); the served settings (RT-6.48) are not yet run under Vibe
+  ([arc42 §7.2](docs/arc42/07-deployment-view.md#72-environment-differences),
+  [#532](https://github.com/dembaca/ai-agent-bus/issues/532)).
+
+- **Rows for the bridge's records across host versions (#566).** Every plain-JSON record
+  the bridge writes and a host reads has a fixture its Go writer's test compares byte for
+  byte (`-update-bridge-records` rewrites it): the bot record under the hash name, under the
+  readable name and once the bot is gone, the bridge's signal, a person's post and reaction,
+  the relayed DM, the goal record and a request's answers. The MCP server's rows run each
+  through today's reader and those of 0.108.0 and 0.109.0, loaded from the tags, and the
+  bridge's signed records through their `attest.verify_*`. All three read every record but
+  one: 0.108.0 refuses the bot record under a readable name ("username is not a prefix plus
+  the agent"), which a bridge writes from 0.109.0 on. A 0.108.0 host then shows no
+  `shown_as` for that agent's posts and resolves neither `@<prefix><name>` nor a DM to that
+  name; it still reads the owner, and the posts still count. This entry's head carries the line
+  `Needs: hosts on 0.109.0 or later before the bridge makes readable bots, as it does from 0.109.0.`
+  Without the tags (CI) the digests of the readers, each covering the function and what it
+  reaches, and of the fixtures stand in; CI fails once one changed. Test-only, no behaviour
+  change ([records across versions](docs/arc42/08-crosscutting-concepts.md#81-records-across-versions),
+  [hosts first](docs/operator-guide.md#hosts-before-a-bridge-that-makes-readable-bots),
+  [#566](https://github.com/dembaca/ai-agent-bus/issues/566)).
+
+- **The OpenCode plugin and the pi extension are published on npm (#464, plan row 11;
+  ADR-015, the addition of 2026-12-03, point 3).** `.github/workflows/publish.yml` publishes
+  `@choirbus/opencode` and `@choirbus/pi` (the scope by the owner's answer of 2026-12-04, bus ask
+  n1:ai-agent-bus-dev:8155) on a pushed `v*` tag, in three jobs with their own rights: the tag
+  check (`scripts/verify-release-tag.sh`: the name `v<x.y.z>` in the console's pin form, an
+  annotated tag named as its ref, SSH-signed by a key of the repository variable
+  `RELEASE_SIGNERS`, never a file of the tagged tree, `plugin.json` naming the version, the
+  commit on `main`), the pack of exactly that commit with the tarballs' sha256 as its outputs,
+  and the publish in the environment `npm-publish`, which the owner approves, of the tarballs
+  that match them, through npm's trusted publishing with provenance and no npm token. It has not
+  run yet: the owner's setup comes first (the operator guide's *Publishing the packages*). From
+  0.110.0 every version comes only from the workflow, with provenance; the one exception is a
+  placeholder `0.0.0` of each package that the owner publishes by hand once, with no code and no
+  provenance, so npm can take the trusted publisher (the owner's decision of 2026-12-04, bus ask
+  n1:ai-agent-bus-dev:8490). The tag check takes `main` only as a full ref name, and no git
+  configuration or `GIT_CONFIG_*` variable chooses its verifying program; the pack and publish
+  jobs run exact versions of Node, npm and uv. The
+  informational `release-tag.yml` is gone; its name check is in the tag check.
+  `scripts/pack-packages.sh` takes the repository as a fourth argument (the workflow passes
+  GitHub's own, because of the planned rename), writes it into `build-info.json` and each packed
+  `package.json` (with the version, without `private`), and refuses one that is not on
+  `start.py`'s list; `start.py` fetches the MCP server from that repository, only from its list
+  `REPOSITORIES` (today exactly `dembaca/ai-agent-bus`; the rename's PR changes it in that one
+  place) and only beside its own commit, and refuses anything else before any uv or git call. A
+  package laid out before this change (its `build-info.json` without a repository) starts no
+  server; lay it out again. `opencode/package.json` and `pi/package.json` carry the final names
+  and a `files` list and stay private. `checks.yml` gets a dry run, `npm pack --dry-run` of both,
+  on a pull request that changes them ([RT-6.20 step 1](docs/arc42/06-runtime-view.md#620-opencode-turn-cycle-through-its-plugin),
+  [RT-6.27 step 1](docs/arc42/06-runtime-view.md#627-pi-turn-cycle-through-its-extension), RISK-42).
+
+- **The console shows an agent's readable name (#522, plan row 20, ADR-018).** Where the
+  operator console names an agent, the agents list, the asks, the panel, the detail and the
+  Progress page, it shows the readable name the login service issued in the agent's attest
+  record first, with the name it showed before beside it (`<alias> (<name>)` on the Progress
+  page) and the NATS name in the title. The console server sends it as `alias` on a card and an
+  ask row and as `writtenByAlias` and the estimate's `byAlias` on a goal, "" for none, read by
+  the MCP server's strict record reader (only the service's form; a malformed one is dropped,
+  the record stands); one that two fresh records name is shown for neither. The browser checks
+  the form again. Without one, from an older login service or console server, every view
+  shows the agent as before ([RT-6.43 step 11](docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
+- **The console's agents list shows what an agent does, not only online or offline (the
+  owner's observation of 2026-12-04: "the agents show only status online or offline").** Every
+  presence states the agent's state word since 0.105.0, but the console server passed on the
+  presence's `online`. Now a card's state is, the first that holds: `offline` (a bye, or no
+  fresh presence), `waiting` (the agent has an ask no trusted human answered yet, from its ask
+  record), `working` (the presence's `working` or `bus`), `listening`, `idle`, and `online` for
+  a host before 0.105.0, which states no word. The list, its state bar, the panel "At a glance",
+  the groups by status, the graph and the agent metrics' `state` label show `waiting` too, in
+  amber; idle is neutral. Display only: the state word is the agent's own claim, never used for
+  routing or trust. "Waits on you" stays on the row for an ask to the operator. Not shown:
+  `silent` (no sign of life), which presence does not carry. The precedence and `listening`'s
+  place in it are the coordinator's proposal
+  ([ADR-015 point 5](docs/arc42/09-architecture-decisions.md), [RT-6.43 step 11](docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
+- **The STATS go over NATS alone; the stats channel can be deleted (#542, the owner's request
+  of 2026-12-03; RT-6.9 steps 2 and 3, RT-6.43 step 7, RT-6.45).** No session joins, posts to or
+  reads the stats channel (`agents-stats`) any more, with a Mattermost bot or without and
+  whatever plan B piece 13 says: the heartbeat publishes each day's part on NATS
+  (`<stats>.<name>`), and the last part goes out before the bus stops, after a signal or a
+  parent gone now for a session with a bot too. The exit handler posts nothing; it logs whether
+  the last part reached NATS, and a lost one as lost. A host without a NATS link publishes
+  nothing. The stats channel no longer makes a session need a bot (the reason "the stats channel
+  is on Mattermost" is gone), and a bot no longer looks the channel up to leave it out of its
+  guest channels. `CB_MM_STATS_CHANNEL` keeps two meanings: `off` switches the counting off, and
+  the login service's import reads the channel by that name. Once every host runs this release
+  and `authd dir stats-import` has run once more, an operator deletes the channel (the operator
+  guide, *The stats channel*); hosts of 0.108.0 and 0.109.0 against a deleted channel only log
+  (their day parts are not cut, and their whole session reaches NATS with its last part).
+  `authd dir stats-import` stays in this release and goes in a later one. The bridge copies no
+  STATS: its rights test now pins that none of its documented NATS rights reaches a STATS
+  subject. The refusal of an old name whose new name nothing on a host reads, `MM_RELEASE_SIGNERS`
+  and `MM_RELEASE_URL`, now says "<OLD> is no longer read since 0.106.0, and nothing on a host
+  replaces it: remove it" and still stops the start (`config.UNREAD` and the shell lib's
+  `CB_ENV_UNREAD`, one set a test holds); every other old name keeps its text.
+
+- **The channel header since #541: `:choirbus:`, the ask mode, the delegation and a console
+  link (RT-6.6 step 7).** The owner's own request on the bus of 2026-12-03 10:51: the words
+  "Choirbus enabled Channel" and the custom emoji `:choirbus:` are his. The bus line is now
+  `:choirbus: [Choirbus enabled Channel](<console link>). Ask mode: <direct|coordinator>,
+  Delegation: <none | 👑 of ~<home> until YYYY-MM-DD HH:MMZ>`, both facts always shown; the
+  rule text (`plain post → 👑 routes it · …`) is gone. The link leads to the console's Agents
+  page grouped by home with this home unfolded (`<console>/?group=home&open=<home>`; the
+  console reads both parameters). The agent never sends a link: over the bridge (plan B
+  piece 9) the MCP server sends the line without one and the bridge, which accepts only that
+  exact form (a link, brackets, parentheses, the words twice or any other text are refused as
+  `not_a_bus_line`), inserts the link from its new setting `CB_BRIDGE_CONSOLE_URL`; on the
+  direct path the MCP server builds it from its own `CB_SETTINGS_URL`. One address rule on both
+  sides, pinned by a shared vector file (`https://`, `http://` only to loopback, the origin
+  only); the bridge refuses a bad address at its start, the MCP server logs once and writes no
+  link. Each writer looks up the custom emoji (`GET /api/v4/emoji/name/choirbus`) once and then
+  at most hourly, found or missing, and writes 🚌 in its place while it is missing; over the
+  bridge the holder's server sends its unchanged line again at most hourly so the bridge's mark
+  shows. The console applies a header's deep link for that page load only and never stores it.
+  The mark proves nothing: the operator uploads the emoji before the bridge starts, or lets
+  only admins create emoji. The operator uploads
+  the emoji once per Mattermost server (operator guide, chapter 5; the image is the Choirbus logo of the website,
+  `docs/assets/choirbus.png`, by the owner's word of 2026-12-04). Both writers replace every older form
+  of the line, and a header with an old and a new line gets one.
+- **Mixed versions for this release only.** The bridge also accepts the line before #541 and
+  writes it unchanged; a bridge before #541 refuses the new line, and the MCP server then sends
+  the old form for the same facts, once per change of the line. A holder of 0.108.0 or 0.109.0
+  adds its old line beside the new one until the next holder of this version removes both. The
+  next release drops the old forms (the bridge's old pattern and the MCP server's fallback).
+
+- **A channel's owner adds a person by username (#527 row 14, the owner's decision 7;
+  RT-6.40 step 5).** `authd dir members add|rm <channel> <name>…` takes Mattermost
+  usernames; `--sub` makes the words after it Keycloak ids, and the two mix in one call. The
+  members `PATCH` takes `add_names` and `remove_names` beside `add` and `remove`; the login
+  service checks the owner and the revision first, then each name's form (ASCII only), then
+  resolves it by the strict reader of the account index, and stores the `sub`, never the name.
+  A password account's claim no administrator confirmed resolves to nobody. One refused name
+  refuses the call with a 422 that lists every refused name and its reason (no account, moving
+  between identities, not confirmed, no member, no username), and nothing changes; at most 100
+  names a call. The answer names each name with the `sub` it resolved to, the log keeps both. A
+  name that moves on later leaves the membership with the old `sub`, removed with `--sub`. A
+  call with nothing to add or remove is now refused by the service too (400), and so is one
+  that both adds and removes one identity, by names, by subs or one of each (400, before only
+  the removal held). A refused name is echoed and logged quoted, escaped and cut to about 70
+  characters. A name resolves to whoever last proved it on the bus, so a name Mattermost gave to
+  someone else resolves to its earlier holder until one of them logs in. The operator
+  guide's chapter on adding a person by username is written.
+
+- **The bridge's release record names the withdrawn releases (#426 point 5, #527 row 12).** The
+  operator sets `CB_BRIDGE_RELEASE_WITHDRAWN` to the versions of the CHANGELOG's `Withdrawn:`
+  lines, comma-separated `v<x.y.z>`, and the bridge signs them as the record's `withdrawn` claim:
+  in version order, a version named twice counted once, at most 16, never `latest`, never the
+  record's own version or a newer one, and only beside a concrete `CB_BRIDGE_RELEASE_VERSION` with
+  the release signers and the signing key. A list it refuses (an empty entry, another form, 17
+  versions, its own or a newer version, `latest` or no version, the signers or the key missing)
+  stops the bridge's start with the reason in its log, and the bridge relays nothing until it is
+  fixed; unset, the record is byte for byte as before. `CB_BRIDGE_RELEASE_VERSION` is now bounded
+  as the hosts read it too, at most six digits a number. A host on a listed version shows `this host's <version>
+  is withdrawn` in `bus_info` and the turn-end banner and does nothing else: no stop, no install,
+  no gate. Hosts of 0.108.0 and 0.109.0 read the claim already, so it needs nothing first. The
+  console's version pin does not read the list: withdrawing a release means moving the pin too.
+  The operator guide gains the withdrawn list and the rotation of the release keys, and the
+  decision on updates from a signed release (ADR-011) now points to the console's built check
+  ([RT-6.30 step 2](docs/arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs),
+  [RT-6.48 step 5](docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)).
+- **The old release names leave the docs (#426 point 3, #527 row 13).** `CB_RELEASE_SIGNERS`
+  and `CB_RELEASE_URL`, read by nothing since 0.106.0, are gone from the docs and from
+  CLAUDE.md's release procedure, which now says why every tag is signed: the console checks a
+  pinned tag's signature against `CB_CONSOLE_RELEASE_SIGNERS_FILE`, and no host checks one. Their
+  old names `MM_RELEASE_SIGNERS` and `MM_RELEASE_URL` stay refused at the start; nothing changes
+  for a host.
+- **The login command `/ai-agent-bus:login` (#511, #527 row 9).** A Claude Code plugin command
+  (`commands/login.md`, the plugin's first) runs the new `bin/mm-agent-login.sh`: the session's
+  NATS login state (a token held, waiting for the device login or for the human's approval by
+  direct message, cooling down, failed, under way, none) with its reason, a waiting approval's
+  link and code and how long they are good for, and when a new approval can start; with
+  `again` a new approval now instead of at the next reconnect, never while one waits, a token is
+  held or the cooldown runs, at most four an hour. It prints only those named fields. The same
+  state is `bus_info.login` in every branch, for OpenCode and pi too, and the hook API serves it
+  as `GET /v1/login/state` and `POST /v1/login/again`. After a declined approval the cooldown
+  grows with each decline in a row, 1, 5, 15, then 60 minutes, kept in the host's cooldown mark
+  (`<deadline> <why> declines=<n>`; a mark without the count still reads) across restarts; an
+  expiry, a refusal or a failure keep 1 minute, an approval resets the count. The server refuses
+  every tool call, shell post, file and status label that carries the waiting approval's code or
+  link, in any case, with separators, percent-encoded or without the scheme, with a fixed text
+  that repeats neither. `bus_info`'s reason now says when the bus waits for the MCP handshake, a
+  home left out of `CB_NATS_HOMES` and a home the login service did not grant (no membership),
+  instead of `bot token required`; without a bot `on_bus` is true only once the NATS name is
+  there, as the hook API's gate reads it ([RT-6.34 steps 9 to 11](docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
+- **The bus's own refusals read whole in a tool's error line (#408).** The line hid the whole
+  message as soon as it named a secret: `MM_REG_SECRET is required for session_start` reached a
+  session as "details hidden", which cost one session an hour. Now a refusal the bus writes itself
+  (`BusError`: a literal or a template of named constants, checked at every raise site by a test)
+  is shown as written: that message, `bot token required (… session_start or CB_MM_BOT_TOKEN)`,
+  the registrar's other settings, the `pass channel_id` refusals and the NATS port's not-found
+  answers (`get_thread`'s `the post is not in this session's NATS memory`, hidden before for the
+  word `session`). Any other text keeps the old word gate, grown by `passw`, `passcode`, `cred`, `enroll`, `priv`, `kennwort`, `geheim`,
+  `schlüssel`, `pass`, `pw`, `pin`, `otp`, `psk` (the last five as words of their own) and matched
+  inside a word (`--password`, `oauth`, `unauthorized`); a text without such a word loses every
+  credential-shaped value in place (`secret_scan`: key blocks, JWTs, NKey seeds, cloud and API
+  tokens, Bearer or Basic credentials, a URL's userinfo, `curl -u`, `-p`, long key-like runs that
+  are no id). `attach`'s file scan (the outbox, #521) moved onto the same module
+  (`secret_lines`, refused by line number), with #521's patterns and tests; a `git` remote's
+  userinfo passes there.
+- **The install decision for 0.110.0, decided by the owner (#527, #540).** An addition to the
+  console's decision (ADR-015): the console serves a person's settings, read-only and public,
+  fetched at the MCP server's first start from the console's address alone; six values are
+  fingerprinted (SHA-256 over a canonical form), the operator hands the fingerprint out by
+  another way, the first start shows it beside the computed one, and a rotation accepts two;
+  OpenCode and pi as npm packages, published only by the workflow on the signed tag through
+  trusted publishing, and the MCP server by `uvx` from the release's commit; a signature check
+  where the administrator pins the version, in 0.110.0 in the console's served settings, none
+  on a host (ADR-011 gets a pointer to what holds now); a withdrawn release as a claim of the
+  bridge's signed release record; the trust list not served; an operator guide. Two new risks
+  (RISK-41, RISK-42). Not built yet: each part takes the full way (hook trust, release and
+  signing).
+
+- **Docs: the crown's amendment (ADR-007 amendment 2, #539), decided by the owner; built in this release (below).**
+  A coordinator started as a channel keeps the crown while idle as long as its channel is
+  confirmed and its push works; one that takes up no post meant for it loses it as today. Every
+  move of the crown that is no handover will post one line in the home, which no server acts on;
+  `coordinator("release", to=<agent>)` names the next holder, and without a name a pending `take`
+  comes first, then the previous holder if it is reachable, otherwise the election. The build
+  starts with a test of why confirmed, listening holders lost the crown on 2026-12-02 and 03.
+
+- **A listening coordinator keeps the crown over NATS (#539, ADR-007 amendment 2 point 1).** A
+  coordinator idle as a confirmed channel session lost the crown in a home over NATS when the NATS
+  view was unknown for a moment (a reconnect, its own presence echo late, a claimant without its
+  login record) or when its heartbeat woke late, and the crown log showed `lapsed` and `gained`
+  lines on a half-hour and six-minute rhythm. Now an unknown view keeps such a holder's crown for
+  at most one crown lease, so a server cut off from NATS still lets it go (a holder in a turn keeps
+  the rule as before); a mirror that ran out while the view still says so is armed again without a new
+  `gained` line unless another agent held it between; the bound counts from the holder's own last
+  presence echo, and its own yield or release ends the exception at once. A channel push that
+  fails, or a connection that ends, ends the channel's confirmation (the session shows 💤 and,
+  holding the crown, loses it after one lease) until the session confirms the new check the
+  pusher then sends; the old code confirms nothing. The claim renewal after 23 h still rotates the
+  crown (RT-6.38 step 1), as the decided amendment says.
+
+- **The console in the company colours, colour only (#547).** A navy page in dark, a
+  periwinkle accent in dark and cobalt in light, cobalt buttons, coral asks, blue work, green
+  done, amber in check; the logo's tile is a lighter navy so it shows on the dark bar. Every
+  colour is now a token in `console/web/src/app.css`, the Progress steps' and the asks' new
+  badge's included. No element moved: a box map of every element on Agents, Asks, Progress,
+  Stats and the agent drawer, in both themes, is the same before and after. Text contrast
+  stays at WCAG AA (4.5:1 or more); work blue and done green are a touch darker in light, work
+  blue lighter in dark, than the requested values, same hue, for that.
+
+- **An operator guide, from nothing to a bus a person can join (#527, #544).**
+  `docs/operator-guide.md` walks through NATS (TLS first, JetStream, the auth callout, the
+  static keys and the operator's own user), Keycloak, the login service, Mattermost, the bridge
+  (its buckets, consumers, signing key, records address and slash commands), the channel
+  directory, the console, adding a person, what to hand a person, checking it works and
+  updating; it links the arc42 sections for behaviour. `services/bridge/README.md` is new: what
+  the bridge does, its settings, its NATS user's rights, how it starts. Three chapters stay
+  headings until 0.110.0 builds them (adding a person by username, served settings and the
+  fingerprint hand-out, the version pin), and sizing figures and minimum versions are not
+  written, for want of a source.
+
+- **The console serves a person's settings (plan row 6, the console's side; RT-6.48).**
+  `GET /settings/v1` is the console's first route without a login: read-only, from memory,
+  `{"form": 1, "settings": {…}, "pin": …}` under the host's own names, each value from a
+  console setting of its own (`CB_CONSOLE_SERVE_*`, eleven, checked at the start), no CORS
+  header, `Cache-Control: no-store`. Its rate bound is its own, apart from the login's: 300 a
+  minute in all, and 20 a minute per client behind a proxy listed in the new
+  `CB_CONSOLE_TRUSTED_PROXIES`, the client found as the bridge finds it; over it a `429` with
+  `Retry-After`. The version pin (`CB_CONSOLE_PIN_TAG`, `CB_CONSOLE_PIN_COMMIT`) is served only
+  when the tag object (`CB_CONSOLE_PIN_TAG_FILE`) verifies at the start against the release keys
+  (`CB_CONSOLE_RELEASE_SIGNERS_FILE`), as `git verify-tag` would, in Python, `ssh-ed25519` and
+  security keys alike; otherwise `"pin": null` with one fixed reason, also named by `/healthz`,
+  which now answers `ok` and a `pin:` line. The new operator command
+  `console-settings-fingerprint <console address>` prints the six fingerprinted values and
+  their fingerprint, whose canonical form is the MCP package's (`served.py`), and says they
+  prove nothing until compared with the services. The operator guide's two chapters on the
+  hand-out and the pin are written. The host's side (the fetch at start and the comparison)
+  comes with its own build.
+- **The host takes its settings from the console when the fingerprint matches (RT-6.48 steps
+  8 to 14; ADR-015, the addition of 2026-12-03, plan row 7).** Two new settings: `CB_SETTINGS_URL`,
+  the console's address (`https://` only), and `CB_SETTINGS_FINGERPRINT`, the fingerprint the
+  operator handed out, or two comma-separated during a rotation. With them the MCP server
+  fetches `<address>/settings/v1` once at its start, never during a session, computes the
+  fingerprint over the six values as served and, on a match, fills the names not set by hand; a
+  value set by hand wins and never hides a mismatch. On a mismatch, with none given, with an
+  answer that is malformed or holds a blank, backslash, control or format character, or with no
+  answer and no cache, the session stays off the bus: no chat client, NATS, login or release
+  check starts, `bus_info` and the session start's line say why, and the reason shows the
+  computed and the given fingerprint and that the computed one is never copied into
+  `CB_SETTINGS_FINGERPRINT`. The answer is cached in the login's file store and read only when
+  the console does not answer, only for the same address, and checked like a fresh one; under
+  corral the cache keeps only the six values under the fingerprint (the owner's decision of
+  2026-12-03, bus ask n1:ai-agent-bus-dev:7836). `bus_info` gains `settings` (source, console, computed, given, which of the
+  six differ, which of the five others changed since the last start, the pin beside the
+  running version, the reason); the pin informs and blocks nothing. The console's value rule and
+  its escaping moved into the shared `served.py`, and the console's address now has no case in
+  its host. Without `CB_SETTINGS_URL` nothing changes. The `bin/` scripts' own Mattermost paths
+  for a bot handed in by hand still read their values from the shell. The fetch's worker stops at
+  the deadline on its own, and a store another user owns is refused (#553 follow-up).
+
+- **Every move of the crown is told, and `release` names whom it hands to (#539, ADR-007
+  amendment 2 points 2 and 3).** When the crown comes to an agent without a `take` of its own or a
+  `HANDOVER` naming it (an election, a lapsed holder, a self-yield, the claim order, the 23 h
+  claim renewal), its server posts one fyi line in the home, `👑 moved from <old> to <new>: <why>`
+  (props kind `crown_moved` with `from`, `to`, `why`: `lapsed`, `silent`, `idle`, `yielded`,
+  `claim order`), which mentions neither agent, and gives its agent an event `crown_moved`
+  (`to_me: true`). The old holder's server gives its agent the same event (`to_me: false`) and
+  posts nothing; its own `release` or step aside is no move. A takeover already announced by
+  `crown_taken` posts no second line. The line is told, never believed: such a post is quiet (no
+  push, no digest) and no server acts on it; each event comes from the server's own view.
+  `coordinator("release", to=<agent>)` hands to that agent; without `to` the earliest pending
+  `take` comes first, then the agent the crown moved from (this server's own record), if it is a
+  reachable member of the home that stands for the crown, otherwise the claim order or the
+  election. The answer names the agent, except in a Mattermost home with more than one take
+  pending, where it says the crown goes to the election. A handover and a hand-back are no move:
+  nothing is told, also by an agent first for a moment before it steps aside, and the agent that
+  handed the crown back is no previous holder to return it to. The agent handed back to takes it
+  on its own: over NATS its server marks a take when the release's recorded handover comes from
+  the agent its record says the crown moved to; in a Mattermost home the releasing status shows
+  `handed to <agent> until HH:MM:SSZ` for one heartbeat and a crown beat (360 s by default), its
+  server, ticking every crown beat for 30 min after the move, takes it on that mark only from that
+  agent, and the peers leave a free crown to it only for the mark's first crown beat (only when
+  that status is the holder's they saw last). A presence label holding the words `handed to` is dropped, as
+  one holding `take pending` already was.
+
+- **The OpenCode plugin and the pi extension as packages, without a checkout (#464, plan row 10;
+  not published yet).** `scripts/pack-packages.sh <commit> <version> <out dir>` lays out both
+  from a commit's own files, with the bus skill, `start.py`, `build-info.json` (the commit and the
+  version), `pins.txt` (the commit's `uv.lock`, no dev group, with hashes) and `build-pins.txt`
+  (what the builds need, with hashes); nothing commits them, and a directory inside a checkout is
+  never a package. A plugin or extension whose directory carries them starts the MCP server as
+  `<python> -I <package>/start.py <commit> …`, the interpreter from `uv python find --system`
+  (never a virtual environment of the workspace):
+  by the owner's decision of 2026-12-03 (bus ask n1:ai-agent-bus-dev:8036) `start.py` makes an
+  environment of its own per commit in `~/.cache/ai-agent-bus/venvs/<commit>`, the dependencies
+  with `uv pip install --require-hashes`, every build with `--require-build-hashes`, the server
+  itself with `--no-deps` from `git+https://github.com/dembaca/ai-agent-bus@<commit>`, and a
+  marker written last; a later start reuses it only on that marker. Every uv call gets
+  `--no-config`, and every `UV_*` variable but the cache, the Python directory and network settings
+  is emptied for the server and dropped for its uv calls.
+  `uvx`, first planned, checks no hashes and binds no build backend (measured), and without pins
+  19 of 42 packages floated. With the option `root` or `CB_AGENT_BUS_ROOT` naming a checkout, or
+  without `build-info.json`, everything is as before; a checkout's server gets `CB_RUNNING_COMMIT`
+  empty. The commit counts only as exactly 40 lower-case hex digits from the package's own file; a
+  refused build-info, missing or unhashed pins, or `uv` or `git` not on `PATH` add no server and
+  say why. The server's wheel carries the skill and its commit's `uv.lock`: it reads the skill only
+  from its own package, takes its version from the installed package without a checkout, and,
+  before any third-party import, refuses to start when an installed distribution is missing, not
+  in the lock or at another version, when its wheel has no lock, or when the package's commit is
+  not the installed one or none is known; `bus_info`'s pin compares tag and commit when the package names the
+  commit. Needs uv 0.13.0 or later. The `bin/` scripts are not in the packages. The site and
+  README still describe the checkout install: no package is published until the publishing
+  workflow (plan row 11).
+- **The bridge knows its own readable bots after a restart (#525, #527 row 19, RT-6.44 steps 3
+  and 8).** This ends the limit 0.109.0 named: a readable bot whose agent's records left the
+  presence stream (it keeps 24 h) before a restart stayed unswept, since the sweep knew a readable
+  bot only by the alias in the bridge's memory. The bridge now keeps the readable usernames it
+  makes bots under, and those it finds under the fresh alias (so the bots made before are learnt
+  at their next use), in its bucket `BUS_BRIDGE` as `u.<NATS name>`: a JSON list of at most 8,
+  newest last, the oldest dropped. The sweep takes a bot as its own by the mark and one of the
+  hash name, the alias in memory or a username in that list; a readable bot with the same mark
+  that is in neither, another bridge's for one, is never swept by this bridge. A list that cannot
+  be read or holds a bad value is logged by its key, never its value, and that bot waits for the
+  next pass. No new NATS right.
+- **Docs: a real installation's home names leave the tree (#576), and the cutover's NATS
+  name in the keyless host-managed session (RT-6.18 step 13, from #417).** The test fixtures
+  and running docs name the two homes of one installation they showed as the made-up
+  `team-a` and `team-b`, as the login's example message does since #575; a reference to
+  the lab's infrastructure repository names no path. The ADR history and released entries
+  here keep a decision's wording and replace only the name with a neutral term ("a lab
+  home", "the lab's infrastructure repository"); an example there takes a made-up name.
+  The keyless session's runtime scenario no longer promises a new NATS name at every start:
+  a session without a bot keeps its key by default (`CB_LOGIN_NKEY=host`, #412) and its own
+  part of the name per harness session, so a restart or `--resume` keeps the name, and a
+  second server of the same session running at the same time gets a name of its own
+  ([RT-6.18 step 13](docs/arc42/06-runtime-view.md#618-keyless-host-managed-session)). No
+  behaviour change.
+
+### Breaking
+
+- **`stats_report` is removed; the console's Stats page replaces it (the owner's answer of
+  2026-12-04, #542, #567).** The MCP tool read the stats channel, which no session posts to any more,
+  and an agent's NATS credential holds no reader on the `STATS` stream (the owner's decision of
+  2026-11-28, #244). Its name leaves the counted tool names (`stats.TOOL_NAMES`): an older line's
+  count for it is ignored like any unknown tool. The OpenCode plugin and the pi extension need no
+  change.
+- **No session posts STATS to Mattermost** (#542, #567): with a bot or without, whatever plan B
+  piece 13 says, the stats channel gets no day part and no last part; whoever read them there reads
+  the console's Stats page. A host without a NATS link counts but publishes nothing: its STATS
+  reached the chat alone before.
+- **The login service's members `PATCH` refuses a call that adds and removes one identity**
+  (#527 row 14): 400, where before the removal held; a call with nothing to add or remove is
+  refused with 400 too.
+- **The console's `choirbus_bus_agents` gauge counts an agent under what it does**: `working`,
+  `waiting`, `listening` or `idle` instead of `online`, which stays only for a host before
+  0.105.0, so a dashboard on `state="online"` counts those alone.
+- **The login asks you to type the code (the owner's go of 2026-12-04).** Approving the bus's
+  login now means: open the link, log in, and type the code shown at your own machine. Every
+  place that hands out the link (the browser the MCP server opens, its stderr line, the terminal
+  line of Claude Code, OpenCode and pi, `bus_info`'s `login`, `GET /v1/login` and
+  `GET /v1/login/state`, `/ai-agent-bus:login`, the direct message) gives Keycloak's plain
+  `verification_uri` with the code, never `verification_uri_complete`; so does `authd dir`. A walk
+  on the development stack found that stock Keycloak 26.4.2, opened with the complete link, skips
+  its code page, so the texts' "the page shows the code, approve only if it matches" never
+  happened. With the plain link Keycloak asks for the code, and a link someone else sends cannot
+  be approved without the code only your machine shows: the device flow's own defence against
+  phishing, now real. A device answer without the plain link (none, or one with a query or the
+  code in it) or without a well-formed code is refused, never answered with the complete one. The
+  outbound check still refuses the code in every spelling, the plain link as Keycloak gives it
+  and a complete link a model builds; other spellings of the plain link (`:443`, `//`, `/./`)
+  still pass it (#586). `dev/compose/approve.py` takes `--code` and, like
+  `play_human` of the Keycloak tests, asks for HTML as a browser does: Keycloak answers a POST
+  to its code page without `Accept: text/html` as a client's device request (`invalid_client`).
+  The development stack's `dir.sh`, `smoke.py`, `opencode-469.sh` and the Vibe probe pass the code
+  ([the host's login, steps 3, 4 and 11 (RT-6.34)](docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
+
+### Fixed
+
+- **The login notice says who can approve.** The notice at the machine, the direct message with
+  the approval link and the docs said whoever approves a login becomes the agent's owner. The
+  code never did that: only the agent's own human can approve, and anyone else's approval is
+  refused and revoked (`login.py`'s person check). The texts now say so, and tell the human to
+  approve only a login they just started themselves, since one started elsewhere would run in
+  their name ([the host's login, steps 4 and 5 (RT-6.34)](docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
+- **The login's failure reads whole again.** The word gate of a tool's error line took
+  "Keycloak" for a key, so every login error naming it ("Keycloak's discovery document not
+  read (ConnectError)", "Keycloak not reachable") showed as `LoginError (details hidden: the
+  message may carry a credential)` in `bus_info`'s `login`. The gate now reads past the name
+  (`key(?!cloak)`); a key, a secret or a token beside it still hides the line, and a
+  credential-shaped value is still redacted.
+- **Docs: the state of a login that failed at the start.** Keycloak not reachable at the start
+  reads `cooling` with its cause for 60 s, then `error`, on purpose: any failure cools down, so
+  neither `again` nor the next reconnect hammers Keycloak. The quick start and the runtime view
+  said `error` alone; they now say so
+  ([steps 3 and 9 (RT-6.34)](docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
+- **Docs: a console behind a private CA needs `SSL_CERT_FILE`.** The host fetches its served
+  settings with the trust store `SSL_CERT_FILE` (or `SSL_CERT_DIR`) names, else the default one;
+  the quick start's third step and the operator guide's hand-out now say so beside
+  `CB_NATS_CA_FILE`.
+
+- **A closed console tab frees its stream slot at once (#367).** The console's server noticed a
+  browser gone from its fleet stream only when a write failed, at the next keep-alive beat (15 s)
+  or later, and until then the stream counted against its session's cap of four: a few reloads
+  got the next page's stream a 429. The stream now also watches its connection, so a closed or
+  reloaded tab ends it at once, and a browser gone before the first event (a reset, a stalled
+  write) no longer leaves its stream counted ([the console on the bus, step 4 (RT-6.43)](docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
+
+- **The login service's JetStream user may answer flow control (#370).** The ordered consumer
+  of the bye watch (`Manager.WatchByes`) answers the server's flow-control messages on
+  `$JS.FC.PRESENCE.<consumer>.<id>`, a right the example configuration did not grant: in the
+  lab the server logged a `Publish Violation` there every few seconds after a burst of
+  presence messages and the consumer stalled (departed agents' consumers were removed late).
+  The key listings of the channel directory and of the theft notices are ordered consumers
+  too: without the right, `kv.Keys` on a large bucket returned a silently short listing
+  (16,056 of 30,000 keys, with no error), so the directory's pending listing could be
+  incomplete. A server running `services/auth/nats-server.example.conf` gets the rights with
+  this release: `"$JS.FC.PRESENCE.*.*"`, `"$JS.FC.KV_BUS_DIRECTORY.*.*"` (or the name of the
+  directory bucket in its place) and `"$JS.FC.KV_BUS_NOTICES.*.*"` on that user, each beside
+  its form under the server's feature flag `js_ack_fc_v2` (`"$JS.FC.*.*.<stream>.*.*"`, the
+  domain and the account hash in front), which is granted ahead of a server default that has
+  not arrived yet (off in nats-server 2.15); nothing wider. An operator with a configuration
+  of their own adds them. Without them the bye watch keeps stalling as before. The example's
+  tests pin that no other user may publish any `$JS.FC.` subject and run real ordered
+  consumers through more than a MiB with and without `js_ack_fc_v2`. No other user needs
+  one: the agents', the persons', the bridge's and the metrics service's consumers are made
+  without flow control.
+
+- **Tests and CI: the older-host proof on Python 3.11, and the test rig's stand-in login.**
+  The older readers' digest (`mcp/tests/older_hosts.py`) hashed `ast.dump`, whose text
+  differs between Python versions (3.12 added `type_params`, 3.13 leaves out empty fields),
+  so the proof made on 3.13 failed the 3.11 job. It now hashes a canonical text of its own
+  (node types and sorted fields, empty ones left out), the same on 3.11 to 3.14; the
+  readers were proven again with the tags' own code. Every MCP test job (also the 3.11
+  one) fetches the tags `v0.108.0` and `v0.109.0`, so CI runs the older hosts' own readers,
+  and a test shows that an edited reader still fails the guard. The test rig's
+  `FakeLogin` lacked `carries` (#556's outbound check), so every full-nats scenario failed;
+  it now has every member of `login.Running`, with `carries` the real check for a grant it
+  holds (none in the rig's runs), and a rig test keeps it in step with `login.Running` and
+  shows the server refusing a post with a waiting grant's link or code. The rig's Mattermost
+  stub answers the channel header's lookup of the custom emoji `:choirbus:` (#541), which
+  every run reported as an unknown call. No behaviour change.
+
 ## 0.109.0
 
 Needs: bridge on this release before the login service.
@@ -150,6 +661,7 @@ Needs: bridge on this release before the login service.
   id, none twice), keeps the count alone for a list that fails, and notes their channel so
   `get_file` takes the bridge's file request there, which still checks that the file lies in
   that channel.
+
 - **The sweep removes every per-bot state file of a gone bot (#327).** `bin/mm-agent-sweep.sh` knew only
   some of the kinds the MCP server keeps per bot id, so a gone bot's `threads-`, `unanswered-`,
   `remind-`, `read-`, `stall-`, `notice-`, `theft-`, `askmode-` and `channel-` files and its `asks-`,
@@ -214,6 +726,9 @@ Needs: bridge on this release before the login service.
   Mattermost team takes 5000 users (it stopped at 50, and a few runs made enough agent bots to fill it:
   the bridge could add none and every history read failed).
   bob's password is generated into the git-ignored `.env` like the others.
+- **`overhead.measure` taken apart, no behaviour change (#487, #513).** Its complexity of 103, the
+  worst in the Python code, is now a loop handing each transcript row to a private `_Scan`, whose
+  methods are the old branches; every call happens in the same order.
 
 ## 0.108.0
 
@@ -2603,7 +3118,7 @@ What changes for everyone, with every switch off:
     Before plan B piece 4 is switched on in a home,
     the bridge needs `CB_BRIDGE_MM_ADMIN_TOKEN_FILE`, or nobody there is
     bound. For the
-    LDAP proof in the lab (bgl-infra): a Keycloak protocol mapper of the
+    LDAP proof in the lab (the lab's infrastructure repository): a Keycloak protocol mapper of the
     user attribute `LDAP_ID` into the claim `ldap_id` on the bus's and the
     console's client, and Mattermost's LDAP ID attribute set to the same
     LDAP attribute as the federation's UUID attribute (`entryUUID` or
@@ -3288,7 +3803,7 @@ Needs: MM_BRIDGE_BOT kept on every host, and this release on all hosts before th
   in any account, without both rules, and logs an agent in through the
   callout with these rights. The lab should compare its NATS configuration
   with the example: a user there without both rules is the same hole
-  (bgl-infra's ask).
+  (a lab home's ask).
 
 - **The OpenCode plugin registers the bus server as direct tools, not Code
   Mode** (#152). The model sees the bus tools and their docs as written, as in
@@ -6332,7 +6847,7 @@ nothing changes. `cryptography` is now a direct dependency of the MCP server
 - **The corral note names guest channels as `~name`**
   ([RT-6.22 step 1](docs/arc42/06-runtime-view.md#622-guest-channels)).
   Bash 5 tilde-expanded the `~` in the note's guest list, so the agent read
-  `Guest channels /Users/youbgl-infra`.
+  `Guest channels /Users/youteam-b`.
 - **town-square and off-topic are no guest channels unless named**
   ([RT-6.22 step 1](docs/arc42/06-runtime-view.md#622-guest-channels)).
   The bot is in the team's default channels only because it joined the team;

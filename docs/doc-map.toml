@@ -29,6 +29,11 @@ docs = [
 ]
 
 [[rule]]
+name = "plugin commands: what a person runs in Claude Code"
+paths = ["commands/*"]
+docs = ["docs/arc42/06-runtime-view.md"]
+
+[[rule]]
 name = "MCP server: tools, inbox, instructions"
 paths = ["mcp/src/*"]
 docs = [
@@ -84,6 +89,19 @@ paths = ["testrig/src/*", "testrig/scripts/*", "testrig/measurands.toml"]
 # business (the README describes the rig and changes with it).
 exclude = ["testrig/tests/*", "testrig/README.md"]
 docs = ["docs/arc42/09-architecture-decisions.md"]
+
+[[rule]]
+name = "release: the tag check, the packages and their publishing"
+paths = [
+  "scripts/verify-release-tag.sh",
+  "scripts/pack-packages.sh",
+  "scripts/package-start.py",
+  ".github/workflows/publish.yml",
+]
+docs = [
+  "docs/arc42/09-architecture-decisions.md",
+  "docs/operator-guide.md",
+]
 
 [[rule]]
 name = "version bump"

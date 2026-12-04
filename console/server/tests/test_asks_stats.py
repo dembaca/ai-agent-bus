@@ -66,7 +66,8 @@ def test_the_asks_list_marks_nothing_without_the_operators_own_anchor() -> None:
     f = fleet_with((A, "dev", rec_a, NOW), (B, "ops", rec_b, NOW))
     rows = f.asks()
     assert [r["id"] for r in rows] == [mm(1), mm(2), mm(3)]  # oldest first
-    assert rows[0] == {"id": mm(1), "by": A, "display_name": "agent-a", "home": "dev", "kind": "approval",
+    assert rows[0] == {"id": mm(1), "by": A, "display_name": "agent-a", "alias": "", "home": "dev",
+                       "kind": "approval",
                        "human": "carol", "need": "Merge PR 118?", "at": (int(NOW) - 60) * 1000,
                        "end": "open", "for_me": None, "may_answer": None, "agent_gone": False,
                        "thread_id": mm(1)}
@@ -330,7 +331,7 @@ def fields(report: dict) -> dict:
 
 def test_the_two_reports_are_stats_reports_numbers() -> None:
     """RT-6.43 step 8: the share per version over 7 days and the asks over 24 h and 7 days,
-    computed with stats.py; the same numbers stats_report gives on the same lines."""
+    computed with stats.py; the same numbers stats.report() gives on the same lines."""
     older = LINE | {"sid": "aaaaaaaaaaaa", "v": "0.100.0", "asks": 5, "asks_answered": 5,
                     "ask_wait_sec": 50, "ask_wait_max_sec": 20, "tok": LINE["tok"] | SPLIT}
     book = book_with((A, older, NOW - 3 * 86400), (B, LINE, NOW - 600))
@@ -361,7 +362,7 @@ def test_the_two_reports_are_stats_reports_numbers() -> None:
 
 def test_the_traffic_report_is_stats_reports_numbers() -> None:
     """RT-6.9 step 3, RT-6.43 step 8: the bus traffic by category over 7 days equals what
-    stats_report gives on the same strictly decoded lines; a line without the counts (an
+    stats.report() gives on the same strictly decoded lines; a line without the counts (an
     older publisher) counts in the coverage, never as 0; without any such line: n/a."""
     traffic = {"post_words": {"HELLO": [1, 40], "DONE": [2, 200], "plain": [1, 30], "evil": [9, 9]},
                "inbound": {"agent": [2, 500], "event": [1, 20], "envelope": [3, 600]},
@@ -385,7 +386,7 @@ def test_the_traffic_report_is_stats_reports_numbers() -> None:
 
 def test_the_tokens_by_category_are_stats_reports_numbers() -> None:
     """RT-6.9 step 3, RT-6.43 step 8: the tokens by category over 7 days, one stacked bar
-    for the fleet, per version, per role and per harness, each the split stats_report gives
+    for the fleet, per version, per role and per harness, each the split stats.report() gives
     on the same strictly decoded lines, marked estimated, in input-token equivalents and
     raw tokens; a line without the split counts in the coverage only, never as 0."""
     new = LINE | {"sid": "bbbbbbbbbbbb", "v": "0.102.0", "crown_sec": 0, "tok": LINE["tok"] | SPLIT}
@@ -673,7 +674,9 @@ def test_groups_count_per_group_and_scope() -> None:
     assert sorted(a for g in trusting["groups"] for a in g["agents"]) == sorted([A, B])
     everyone = _groups(f, "carol~x", "home", "everyone")
     assert everyone["glance"]["flock"]["total"] == 2
-    assert everyone["glance"]["flock"]["states"]["listening"] == 2  # presence v1 "online"
+    # A's ask is open: A waits; B states no state word, so its presence's "online" counts
+    assert everyone["glance"]["flock"]["states"]["listening"] == 1
+    assert everyone["glance"]["flock"]["states"]["waiting"] == 1
     assert everyone["glance"]["mine"]["total"] == 1
     # the agent A asked carol's human? no: the ask is for "dion", so none is for her
     assert everyone["glance"]["flock"]["asksForYou"] == 0
@@ -824,6 +827,12 @@ def test_groups_by_status_use_the_status_groups_and_never_guess_an_unknown_state
     from console_server import groups
     assert groups.status_of("bus") == "working" and groups.status_of("away") == "idle"
     assert groups.status_of("dreaming") == "other"
+    # the card's own words (Fleet.state_of): waiting first, then the precedence's order
+    assert groups.status_of("waiting") == "waiting" and groups.status_of("online") == "listening"
+    assert groups.STATUS_ORDER[:2] == ("waiting", "working")
+    cards = [{"state": s} for s in ("waiting", "working", "bus", "idle", "offline")]
+    assert groups._counts(cards) == {"waiting": 1, "working": 2, "listening": 0, "idle": 1,
+                                     "offline": 1, "other": 0}
 
 def test_the_hourly_buckets_change_no_report_and_old_lines_have_none(monkeypatch) -> None:
     """#290, RT-6.43 step 8: a line with `post_hours` gives every report the numbers the same

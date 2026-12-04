@@ -44,12 +44,12 @@ def fleet_scenario():
     agent = agent_name("dion", NKEY_PUBLIC)
     assert agent == FIXTURE["card"]["name"]
     rows = [
-        # presence: online, the owner token names the owner, the body the bot
+        # presence: online, the owner token names the owner, the body the bot and its state word
         (f"presence.{owner_token('dion')}.{agent}",
          encode_presence("online", BOT_ID, FIXTURE["card"]["displayName"], PresenceCard(
              harness=FIXTURE["card"]["harness"], model=FIXTURE["card"]["model"],
              task=FIXTURE["card"]["task"], branch=FIXTURE["card"]["branch"],
-             asks=FIXTURE["card"]["openAsks"],
+             asks=FIXTURE["card"]["openAsks"], state=FIXTURE["card"]["state"],
              last_post=FIXTURE["card"]["lastPostAt"] // 1000)),
          ack(1, 1, 1763980760.0)),
         # membership of the channel dev
@@ -65,7 +65,8 @@ def fleet_scenario():
         # the login service's attestation of owner and trust, as the Go service
         # writes it (services/auth/internal/callout/attest.go, the record type)
         (f"presence.attest.{agent}.v1",
-         json.dumps({"v": 1, "agent": agent, "home": "dev",
+         # with the readable name it issued (#522, RT-6.43 step 11)
+         json.dumps({"v": 1, "agent": agent, "home": "dev", "alias": FIXTURE["card"]["alias"],
                      "owner": {"anchor": "dion", "name": "dion"},
                      "trusted": [{"anchor": "dion", "name": "dion"}],
                      "cut": False, "iat": 1, "exp": 1763990000}).encode(),

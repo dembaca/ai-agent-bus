@@ -122,7 +122,7 @@ OCENV=(
   "CB_MM_CHAT_URL=http://localhost:8065" "CB_MM_TEAM=agents" "CB_MM_CHANNEL=agents"
   "CB_MM_PROJECT_CHANNEL=web-app,core-infra" "CB_MM_BRIDGE_BOT=agent-bus-bridge"
   "CB_NATS_URL=tls://localhost:4222" "CB_NATS_CA_FILE=$HERE/secrets/ca.pem"
-  "CB_NATS_HOMES=web-app,core-infra,agents,agents-stats"
+  "CB_NATS_HOMES=web-app,core-infra,agents"
   "CB_LOGIN_ISSUER=$ISSUER" "CB_LOGIN_CLIENT_ID=agent-bus" "CB_TRUSTED_HUMANS=alice"
 )
 for name in ${OC_PASS_ENV:-}; do
@@ -163,15 +163,18 @@ for _ in $(seq 60); do [[ "$(kv "$ENDPOINT" CB_TIE)" == "$TIE" ]] && break; slee
 # Its server logs in to the stack: alice approves the waiting device login, but only a link
 # of the local Keycloak.
 LINK=""
+CODE=""
 for _ in $(seq 60); do
-  LINK="$(api "$ONE" GET /v1/login 2>/dev/null | sed '$d' | jq -r '.link // empty' 2>/dev/null)"
-  [[ -n "$LINK" ]] && break
+  LOGIN="$(api "$ONE" GET /v1/login 2>/dev/null | sed '$d')"
+  LINK="$(jq -r '.link // empty' <<<"$LOGIN" 2>/dev/null)"
+  CODE="$(jq -r '.user_code // empty' <<<"$LOGIN" 2>/dev/null)"
+  [[ -n "$LINK" && -n "$CODE" ]] && break
   sleep 1
 done
 if [[ -n "$LINK" ]]; then
   [[ "$LINK" == "$ISSUER"/* || "$LINK" == http://127.0.0.1:8081/* || "$LINK" == http://localhost:8081/* ]] ||
     die "the login link is not the local Keycloak's, so it is not approved: ${LINK%%\?*}"
-  python3 "$HERE/approve.py" "$LINK" alice >"$WORK/approve.out" 2>&1
+  python3 "$HERE/approve.py" "$LINK" alice --code "$CODE" >"$WORK/approve.out" 2>&1
 fi
 ME=""
 for _ in $(seq 90); do

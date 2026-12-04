@@ -50,7 +50,9 @@ function raws(): Raw[] {
       id: "console-redesign", home: "dev", repo: "acme/agent-bus", owner: "dion",
       title: "Console redesign", state: "active", start: "2026-11-25",
       estimate: { percent: 72, end: "2026-12-04", agoMin: 190 },
-      writtenBy: "q1w2e3r4t5y6u7i8o9p0a1s2d3", writtenByName: COORD, writtenAgoMin: 190,
+      // the writer's readable name from its attest record (#522); the other goals' have none
+      writtenBy: "q1w2e3r4t5y6u7i8o9p0a1s2d3", writtenByName: COORD, writtenByAlias: "dion-agent-bus-q1w2",
+      writtenAgoMin: 190,
       waitsOnYou: 1, scopes: ["mine", "trusting", "everyone"],
       pace: { steps: 1, sinceH: 24 },
       trend: [[60, 10, "2026-12-01"], [48, 35, "2026-12-01"], [30, 41, "2026-12-03"], [20, 60, "2026-12-03"],
@@ -99,7 +101,8 @@ function goalOf(r: Raw, at: number): Goal {
     ownerKey: r.owner,
     foreign: !r.scopes.includes("mine"),   // an agent of an owner the mock's operator is not
     estimate: estimate === null ? null : {
-      percent: estimate.percent, end: estimate.end, by: r.writtenBy, byName: r.writtenByName, at: estAt as number,
+      percent: estimate.percent, end: estimate.end, by: r.writtenBy, byName: r.writtenByName,
+      byAlias: r.writtenByAlias ?? "", at: estAt as number,
     },
     writtenAt: at - writtenAgoMin * minute,
     stale: at - (estAt ?? at - writtenAgoMin * minute) > 2 * hour,

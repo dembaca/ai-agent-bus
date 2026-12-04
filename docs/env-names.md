@@ -25,18 +25,18 @@ The renames, in 0.103.0:
 
 - the login service and `authd` ([#175](https://github.com/dembaca/ai-agent-bus/pull/175)),
   in `services/auth`, package `internal/envname`; the names of
-  [their table](#the-login-service-and-authd-48);
+  [their table](#the-login-service-and-authd-49);
 - the MCP server (`mcp/src/mattermost_ai_agent_bus/config.py`), the hooks,
   the shell scripts (`bin/mm-agent-lib.sh`), the host installer and the `Needs:`
   grammar ([#180](https://github.com/dembaca/ai-agent-bus/pull/180));
 - the central bridge ([#176](https://github.com/dembaca/ai-agent-bus/pull/176)),
   in `services/bridge`, `internal/config/env.go`; the names of
-  [its table](#the-bridge-33);
+  [its table](#the-bridge-36);
 - the OpenCode and pi plugins ([#181](https://github.com/dembaca/ai-agent-bus/pull/181)),
   `envFirst`/`fileFirst` in both files;
 - the console ([#188](https://github.com/dembaca/ai-agent-bus/pull/188)),
   `console/server/src/console_server/config.py`; the names of
-  [its table](#the-console-20).
+  [its table](#the-console-37).
 
 The removal, in 0.106.0, by component (what each one shows:
 [After the fallbacks go](#after-the-fallbacks-go-refuse-never-ignore)):
@@ -243,7 +243,11 @@ reason for the rule and its tests name each of them:
 
 - `MM_RELEASE_SIGNERS`: up to 0.105.0, without it and without a pinned signers
   file an update installed without a signature check; since 0.106.0 nothing
-  reads it (the installer went), but its old name still refuses.
+  reads it (the installer went), but its old name still refuses. Since nothing on
+  a host reads `CB_RELEASE_SIGNERS` or `CB_RELEASE_URL` either (`config.UNREAD`,
+  `CB_ENV_UNREAD` in the shell lib, one set), the refusal for `MM_RELEASE_SIGNERS`
+  and `MM_RELEASE_URL` reads `<OLD> is no longer read since 0.106.0, and nothing
+  on a host replaces it: remove it` instead of naming the new name.
 - `MM_TRUSTED_HUMANS`, `MM_TRUSTED_HUMAN_USER_IDS`, `MM_OWNER`,
   `MM_OWNER_USER_ID`, `MM_RESPONSIBLE_HUMAN`: who may approve; without them
   other rules decide who is trusted.
@@ -373,7 +377,7 @@ directory in the first two tables are in `mcp/src/mattermost_ai_agent_bus/`.
 A name read by several components appears in each component's table, since
 each component's pull request renames its own reads.
 
-### The MCP server and the plugin (54)
+### The MCP server and the plugin (57)
 
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
@@ -420,7 +424,7 @@ each component's pull request renames its own reads.
 | `MM_RESPONSIBLE_HUMAN` | `CB_RESPONSIBLE_HUMAN` | no | `attest.py`, `login.py`, `owners.py`, `profile.py`, `server.py`; `bin/mm-agent-lib.sh` | |
 | `MM_SESSION_KEEP_SEC` | `CB_SESSION_KEEP_SEC` | no | `client.py`, `server.py`, `session_file.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-sweep.sh` | |
 | `MM_STALL_SEC` | `CB_STALL_SEC` | no | `stall.py` | |
-| `MM_STATS_CHANNEL` | `CB_MM_STATS_CHANNEL` | yes | `server.py`, `stats.py`; `bin/mm-agent-lib.sh`; `services/auth` (`internal/app/callout.go`) | the Mattermost channel; over NATS the login service's stats prefix counts; the login service's STATS import reads this channel (RT-6.45) |
+| `MM_STATS_CHANNEL` | `CB_MM_STATS_CHANNEL` | yes | `server.py`, `stats.py`; `bin/mm-agent-lib.sh`; `services/auth` (`internal/app/callout.go`) | the switch: `off` (also `none`, `0`, `false` or empty) counts nothing; the parts go on NATS under the login service's stats prefix. Since 0.110.0 no host posts to or reads the channel it names (#542): the name is only the channel the login service's STATS import reads (RT-6.45) |
 | `MM_TEAM` | `CB_MM_TEAM` | yes | `client.py`, `session_file.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-poll.sh`, `testrig/src/bus_testrig/bus.py` | |
 | `MM_TRUSTED_HUMAN_USER_IDS` | `CB_MM_TRUSTED_HUMAN_USER_IDS` | yes | `client.py`, `owners.py`, `permission.py`; | Mattermost user ids |
 | `MM_TRUSTED_HUMANS` | `CB_TRUSTED_HUMANS` | no | `attest.py`, `client.py`, `compose.py`, `login.py`, `natsbus.py`, `owners.py`, `permission.py`, `profile.py`, `server.py`; `bin/mm-agent-lib.sh`, `services/auth/internal/callout/service.go`, `services/auth/internal/directory/directory.go` | human names; the NATS side reads them too |
@@ -431,6 +435,9 @@ each component's pull request renames its own reads.
 | `MM_RELEASE_URL` | `CB_RELEASE_URL` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `bin/mm-agent-lib.sh`) | also in the hooks table |
 | `CB_RECORDS_URL` | `CB_RECORDS_URL` | no | `release.py` | new with plan B piece 14b (#244): no old spelling; the bridge's address for the signed records, where the release notice reads `GET …/register/v1/release` and checks the bridge's signature; unset: off, the host's release check as before. Since plan B gate 6 also where the ask mode, mandate and debug records are read (`…/register/v1/{modes,mandates,debug}/<channel id>`, RT-6.25 step 8, RT-6.26 step 8, RT-6.31 step 2; unset: the registrar's as before; set but refused: none read). The attestations stay the registrar's |
 | `CB_PLANB_TEST` | `CB_PLANB_TEST` | no | `planb.py` | new with #244: no old spelling; plan B pieces switched on for tests, read only while pytest runs a test |
+| `CB_SETTINGS_URL` | `CB_SETTINGS_URL` | no | `hostsettings.py`, `server.py`, `lease.py` (the header's console link, RT-6.6 step 7) | new with release 0.110.0 (RT-6.48 step 8): no old spelling; the operator console's address, `https://` only; the MCP server fetches `<address>/settings/v1` once at its start and fills the names not set by hand when the fingerprint matches. Unset: nothing is fetched, everything as before |
+| `CB_SETTINGS_FINGERPRINT` | `CB_SETTINGS_FINGERPRINT` | no | `hostsettings.py`, `server.py` | new with release 0.110.0 (RT-6.48 step 9): no old spelling; the fingerprint the operator handed out by another way than the console, 64 hex characters, or two comma-separated (the current and the next) during a rotation; anything else refuses. Never the computed value `bus_info` shows |
+| `CB_RUNNING_COMMIT` | `CB_RUNNING_COMMIT` | no | `pins.py`, `release.py`, `hostsettings.py` | new with release 0.110.0 (RT-6.20 and RT-6.27 step 1): no old spelling; set by an OpenCode or pi package, never by a person: the commit it started the MCP server from, from the package's own `build-info.json`; a checkout's entry sets it empty. Only exactly 40 lower-case hex digits count, another form is ignored with a log line. `bus_info.settings.pin` then compares tag and commit (RT-6.48 step 13), and the start check (`pins.check`) refuses a server whose installed commit is another and treats a server without an install record as a package |
 
 #### Why the channel names get `CB_MM_` and `BRIDGE_HOMES` does not
 
@@ -525,7 +532,7 @@ name with `MM_` for `CB_`):
   from fd; it reaches the server as `CB_BUS_KEY`);
 - new with the rename, the reading rule's own state in `bin/mm-agent-lib.sh`:
   `CB_ENV_DEFER`, `CB_ENV_ERR`, `CB_ENV_HOOK_WRITTEN`, `CB_ENV_INTERNAL`, `CB_ENV_NAMES`,
-  `CB_ENV_QUIET`, `CB_ENV_WARNED`;
+  `CB_ENV_QUIET`, `CB_ENV_UNREAD` (#542), `CB_ENV_WARNED`;
 - not renamed, they go with the registrar: `MM_UNREG_HTTP`,
   `MM_UNREG_TOKEN_HTTP`, `MM_UNREG_WHY` (unregistering a bot) and
   `MM_RR_KEYS`, `MM_RR_KID`, `MM_RR_STATUS`, `MM_RR_VERSION`, `MM_RR_WHY`
@@ -598,7 +605,7 @@ same rule for its STATS import (RT-6.45).
 `services/auth/nats-server.example.conf` names several of them in comments;
 it changes with the service.
 
-### The bridge (34)
+### The bridge (36)
 
 All in `services/bridge/`, read in `internal/config/config.go`. The last
 three renames come with the bridge's agent bots
@@ -643,13 +650,15 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 | `CB_BRIDGE_SIGNING_KEY_FILE` | `CB_BRIDGE_SIGNING_KEY_FILE` | no | `internal/config/config.go`, `cmd/bridged/main.go` | base64 or base64url of a 32-byte seed, 0600 |
 | `CB_BRIDGE_TRUSTED_PROXIES` | `CB_BRIDGE_TRUSTED_PROXIES` | no | `internal/config/config.go`, `internal/commands` | IPs or CIDRs, comma-separated; only their `X-Forwarded-For` counts for the read buckets, empty: the peer's address |
 | `CB_BRIDGE_RELEASE_SIGNERS_FILE` | `CB_BRIDGE_RELEASE_SIGNERS_FILE` | no | `internal/config/config.go`, `cmd/bridged/main.go` | the release record's signers in authorized_keys form; unset: the registrar's exact 404 |
-| `CB_BRIDGE_RELEASE_VERSION` | `CB_BRIDGE_RELEASE_VERSION` | no | same | `v<x.y.z>`, `latest`, or empty (keys only) |
+| `CB_BRIDGE_RELEASE_VERSION` | `CB_BRIDGE_RELEASE_VERSION` | no | same | `v<x.y.z>` (each number at most six digits since 0.110.0), `latest`, or empty (keys only) |
+| `CB_BRIDGE_RELEASE_WITHDRAWN` | `CB_BRIDGE_RELEASE_WITHDRAWN` | no | same | new with 0.110.0: the withdrawn releases, comma-separated `v<x.y.z>`, at most 16, none the record's own version or newer; only beside a concrete `CB_BRIDGE_RELEASE_VERSION` (`v<x.y.z>`, not `latest` or unset), with `CB_BRIDGE_RELEASE_SIGNERS_FILE` and `CB_BRIDGE_SIGNING_KEY_FILE`, else the bridge does not start; signed as the record's `withdrawn` claim; unset: no claim |
+| `CB_BRIDGE_CONSOLE_URL` | `CB_BRIDGE_CONSOLE_URL` | no | `internal/config/config.go`, `internal/netloc`, `internal/header` | new with 0.110.0 (#541): the console's address, the origin only (`https://`, `http://` only to `127.0.0.1`, `[::1]` or `localhost`; path empty or `/`; no user, query or fragment; the rule of RT-6.6 step 7); the channel header's words link to its Agents page with the home unfolded; unset: no link; refused: the bridge does not start |
 
 `BRIDGE_BOT_PREFIX` and `BRIDGE_HIDE_BOT_DM` (#166) are about Mattermost but
 have no `MM` in their names; the rename gives them one, as the rule says:
 `CB_BRIDGE_MM_BOT_PREFIX` and `CB_BRIDGE_MM_HIDE_BOT_DM`.
 
-### The console (21)
+### The console (37)
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
 | `CONSOLE_ADDR` | `CB_CONSOLE_ADDR` | no | `console/server/src/console_server/config.py` | |
@@ -671,9 +680,25 @@ have no `MM` in their names; the rename gives them one, as the rule says:
 | `CONSOLE_STATS_SUBJECT` | `CB_CONSOLE_STATS_SUBJECT` | no | same | |
 | `CB_CONSOLE_NAME_PREFIXES` | `CB_CONSOLE_NAME_PREFIXES` | no | same, `fleet.py` | new with #467: no old spelling; the bot username prefixes the agent list strips |
 | `CONSOLE_TOKEN_ALGS` | `CB_CONSOLE_TOKEN_ALGS` | no | same | |
+| `CB_CONSOLE_SERVE_LOGIN_ISSUER` | `CB_CONSOLE_SERVE_LOGIN_ISSUER` | no | `console/server/src/console_server/config.py` | new with 0.110.0 (RT-6.48): no old spelling; served as `CB_LOGIN_ISSUER`; `https://` with a host, no user, query or fragment; never the console's own issuer, client or NATS address, no blank, backslash, control, format (a bidi mark, a zero-width space) or lone surrogate character in any served value |
+| `CB_CONSOLE_SERVE_LOGIN_CLIENT_ID` | `CB_CONSOLE_SERVE_LOGIN_CLIENT_ID` | no | same | served as `CB_LOGIN_CLIENT_ID` |
+| `CB_CONSOLE_SERVE_NATS_URL` | `CB_CONSOLE_SERVE_NATS_URL` | no | same | served as `CB_NATS_URL`; one or more `tls://` URLs, comma-separated, no empty item |
+| `CB_CONSOLE_SERVE_RECORDS_URL` | `CB_CONSOLE_SERVE_RECORDS_URL` | no | same | served as `CB_RECORDS_URL`; `https://`, as the issuer |
+| `CB_CONSOLE_SERVE_REGISTRAR_KEYS` | `CB_CONSOLE_SERVE_REGISTRAR_KEYS` | no | same | served as `MM_REGISTRAR_KEYS`; every entry a key, parsed as the hosts parse `MM_REGISTRAR_KEYS` |
+| `CB_CONSOLE_SERVE_MM_CHAT_URL` | `CB_CONSOLE_SERVE_MM_CHAT_URL` | yes | same | served as `CB_MM_CHAT_URL`; `https://`, as the issuer |
+| `CB_CONSOLE_SERVE_MM_TEAM` | `CB_CONSOLE_SERVE_MM_TEAM` | yes | same | served as `CB_MM_TEAM` |
+| `CB_CONSOLE_SERVE_MM_CHANNEL` | `CB_CONSOLE_SERVE_MM_CHANNEL` | yes | same | served as `CB_MM_CHANNEL` |
+| `CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL` | `CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL` | yes | same | served as `CB_MM_PROJECT_CHANNEL` |
+| `CB_CONSOLE_SERVE_NATS_HOMES` | `CB_CONSOLE_SERVE_NATS_HOMES` | no | same | served as `CB_NATS_HOMES` |
+| `CB_CONSOLE_SERVE_MM_BRIDGE_BOT` | `CB_CONSOLE_SERVE_MM_BRIDGE_BOT` | yes | same | served as `CB_MM_BRIDGE_BOT` |
+| `CB_CONSOLE_TRUSTED_PROXIES` | `CB_CONSOLE_TRUSTED_PROXIES` | no | same, `served.py` | new with 0.110.0: IPs or CIDRs, comma-separated, as `CB_BRIDGE_TRUSTED_PROXIES`; only their `X-Forwarded-For` gives `/settings/v1` a per-client bucket, empty: the global bucket alone |
+| `CB_CONSOLE_PIN_TAG` | `CB_CONSOLE_PIN_TAG` | no | same, `pin.py` | new with 0.110.0: the pinned release, `v<x.y.z>`; with `CB_CONSOLE_PIN_COMMIT`, both or neither |
+| `CB_CONSOLE_PIN_COMMIT` | `CB_CONSOLE_PIN_COMMIT` | no | same | new with 0.110.0: the pinned tag's commit, 40 hex |
+| `CB_CONSOLE_PIN_TAG_FILE` | `CB_CONSOLE_PIN_TAG_FILE` | no | same | new with 0.110.0: the tag object's bytes (`git cat-file tag v<x.y.z>`), checked at the start |
+| `CB_CONSOLE_RELEASE_SIGNERS_FILE` | `CB_CONSOLE_RELEASE_SIGNERS_FILE` | no | same | new with 0.110.0: the release keys in authorized_keys form, no options; unset: the pin is `unknown signer` |
 | `CONSOLE_WEB_DIR` | `CB_CONSOLE_WEB_DIR` | no | same, `app.py`; `console/server/Dockerfile` | |
 | `VITE_CONSOLE_API` | `VITE_CB_CONSOLE_API` | no | `console/web/src/main.tsx`, `console/web/src/api/http.ts`, `console/web/vite.config.ts`; `console/server/Dockerfile` | build time only; Vite passes only `VITE_` names to the page, so `VITE_` stays in front; since 0.106.0 the app reads the new name only, and `vite.config.ts` refuses the build when the old name is set alone or to a different value, and warns when both are equal (0.103.0 to 0.105.0: the new name first, else the old one) |
-### The OpenCode plugin (6)
+### The OpenCode plugin (7)
 
 Read in `opencode/plugin/mattermost-agent-bus.ts`, or handed by it to the MCP
 server it starts.
@@ -686,8 +711,9 @@ server it starts.
 | `MM_BUS_MCP_ENDPOINT` | `CB_BUS_MCP_ENDPOINT` | no | same | internal: the old name alone still read |
 | `MM_CHANNEL_PUSH` | `CB_CHANNEL_PUSH` | no | same | handed to the server, under the new name only since 0.106.0; in a user's `environment` the old name alone or differing: reported, no server |
 | `MM_WORKSPACE` | `CB_WORKSPACE` | no | same | handed to the server, under the new name only since 0.106.0; in a user's `environment` the old name alone or differing: reported, no server |
+| `CB_RUNNING_COMMIT` | `CB_RUNNING_COMMIT` | no | same | new with release 0.110.0: no old spelling; handed to the server in package mode, the commit of the package's `build-info.json`, over one in the user's `environment`; empty in checkout mode, so an inherited one never reaches a checkout's server (RT-6.20 step 1) |
 
-### The pi extension (6)
+### The pi extension (7)
 
 Read in `pi/mattermost-agent-bus.ts`, or handed by it to the MCP server it
 starts.
@@ -700,6 +726,7 @@ starts.
 | `MM_BUS_MCP_ENDPOINT` | `CB_BUS_MCP_ENDPOINT` | no | same | internal: the old name alone still read |
 | `MM_CHANNEL_PUSH` | `CB_CHANNEL_PUSH` | no | same | handed to the server, under the new name only since 0.106.0 |
 | `MM_WORKSPACE` | `CB_WORKSPACE` | no | same | handed to the server, under the new name only since 0.106.0 |
+| `CB_RUNNING_COMMIT` | `CB_RUNNING_COMMIT` | no | same | new with release 0.110.0: no old spelling; handed to the server in package mode, the commit of the package's `build-info.json`; empty in checkout mode, so an inherited one never reaches a checkout's server (RT-6.27 step 1) |
 
 ### Tests and CI (6)
 
@@ -863,7 +890,7 @@ the grammar takes `CB_*` and `MM_*` names.
 
 Each component's pull request also updates:
 
-- **The lab:** the manifests in bgl-infra set the old names. They change
+- **The lab:** the manifests in the lab's infrastructure repository set the old names. They change
   through their own ask to the owner, after 0.103.0 is out, while the
   fallbacks still read the old names.
 - **`.envrc` and configuration examples:** `.env.example`, the examples in

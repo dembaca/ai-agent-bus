@@ -26,12 +26,14 @@ from pydantic import ValidationError
 
 from . import config
 from . import (
-    __version__, a2a, askroute, asks, attach, attest, channel, compose, debug, departed, files, gate, hookapi,
-    keystore, lease, life, login, mandate, overhead,
+    __version__, a2a, askroute, asks, attach, attest, channel, compose, crownmove, debug, departed, files, gate,
+    hookapi,
+    hostsettings, keystore, lease, life, login, mandate, overhead,
     owners, ownpost, permission,
     identity, natsbus, nobot, profile, receipt, release, remind, session_file, slim, stall, stats, tasks, unanswered, unread, usage,
 )
 from .a2a import attachment_props, props_view, with_debug
+from .buserror import BusError
 from .compose import BusClient
 from .homes import guest_ids
 from .ids import InvalidId, dm_seq, mm_id, mm_name, post_id_arg
@@ -40,7 +42,7 @@ from .nats_port import NatsPortError
 from .natsbus import NatsBusError
 from .port import ChatPort
 from .registration import RegistrationPort
-from . import sandbox
+from . import sandbox, secret_scan
 from .sandbox import corral_sandbox, sandbox_refusal
 from .websocket_inbox import FYI_EVENTS, OWN_EVENTS, WebSocketInbox, channel_type
 
@@ -50,13 +52,14 @@ CROWN = a2a.symbol(Mark.CROWN)
 
 
 def _plugin_version() -> str:
-    """The plugin's version: the MCP server ships inside the plugin, so they match."""
+    """The plugin's version: the MCP server ships inside the plugin, so they match;
+    without a checkout (a harness's package, ADR-015 point 3) the installed package's."""
     root = Path(__file__).resolve().parents[3]
     try:
         version: str = json.loads((root / ".claude-plugin" / "plugin.json").read_text())["version"]
         return version
     except (OSError, ValueError, KeyError):
-        return "unknown"
+        return release.dist_version() or "unknown"
 
 
 VERSION = _plugin_version()
@@ -262,15 +265,20 @@ async def _lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
 async def _nats_start() -> None:
     """The NATS bus of a home that runs over NATS (RT-6.36); never raises (a
     cancellation, which ends it on exit, is not an error)."""
+    global _nats_phase
     try:
         client = await _bus_client()
         port = compose.nats_port_of(client)
         if port is not None:
             wire_nats(port)
+            _nats_phase = "handshake"  # #527 row 9: bus_info says what the bus waits for
+            try:
+                settled = await _settle_session()
+            finally:
+                _nats_phase = ""
             # In a thread: the kept part waits for a predecessor's exit work to free its lock
             # (session_file.NONCE_LOCK_WAIT_SEC, RT-6.2 step 9); the event loop must not sleep.
-            await asyncio.to_thread(port.settle_session, await _settle_session(),
-                                    session_file.NONCE_LOCK_WAIT_SEC)
+            await asyncio.to_thread(port.settle_session, settled, session_file.NONCE_LOCK_WAIT_SEC)
         await compose.start_nats(client)
         # Plan B piece 14d (RT-6.18 step 13): the server decides at its start, since nobody calls
         # session_start for a corral session; session_start still decides when it comes first.
@@ -290,6 +298,11 @@ async def _nats_start() -> None:
 # How long the bus's start waits for the handshake to name the session (_settle_session); the
 # roots wait up to 10 s of it (_key_on_roots).
 SETTLE_SEC = 15.0
+# "handshake" while the NATS bus's start waits for it (_nats_start), so that bus_info says so and
+# not "bot token required" (#426 point 7, #527 row 9); "" otherwise.
+_nats_phase = ""
+HANDSHAKE_REASON = ("the bus is not up yet: waiting for the MCP handshake (the client's name and "
+                    "its roots name the session)")
 
 
 async def _settle_session(timeout: float = SETTLE_SEC) -> bool:
@@ -308,10 +321,12 @@ async def _settle_session(timeout: float = SETTLE_SEC) -> bool:
 
 
 async def _final_stats_on_nats(timeout: float = 5.0) -> None:
-    """RT-6.43 step 7: the session's last STATS part on NATS too, while the bus still runs; the
-    exit handler posts the same object to the chat (stats.final). Nothing for a bot kept for
-    `--continue`, which posts no last part either. Never raises."""
-    if stats.nats_publish is None or _client is None or _exit_handled or _client.keeps_bot_on_exit:
+    """RT-6.43 step 7: the session's last STATS part on NATS, while the bus still runs, with a
+    bot or without; nothing goes to the chat (#542), the exit handler only says what became of
+    it (stats.end). Once it went out, not again. Nothing for a bot kept for `--continue`, which
+    sends no last part. Never raises."""
+    if (stats.nats_publish is None or _client is None or _exit_handled or _client.keeps_bot_on_exit
+            or stats.final_nats == "published"):
         return
     try:
         stats.final_nats = await asyncio.wait_for(stats.publish_nats(stats.final(VERSION, _fixed())), timeout)
@@ -429,7 +444,9 @@ async def _start_hook_api() -> hookapi.HookAPI | None:
     """The turn hooks' and the listener's way to the bus (RT-6.17): they hold
     no token and ask this server. None without a bus configured."""
     global _hook_api
-    if await _bus_client() is None and not STALE:  # a stale copy answers 503, as before a bus session
+    # A stale copy, and a session the served settings keep off the bus (RT-6.48), answer 503,
+    # as before a bus session: the session start's line then says why.
+    if await _bus_client() is None and not STALE and not hostsettings.gate():
         return None
     api = hookapi.HookAPI(_bus_client)
     # Set before start(): start() writes the endpoint file, and the exit work
@@ -478,6 +495,10 @@ def _instructions() -> str:
            "(MM_REG_SECRET in this server's environment) and session_end when done; "
            "without it, stay off the bus unless your human asks. After "
            "`--resume <id>` your bot is taken over automatically: try get_me first. ")
+        # RT-6.48 step 10: only where a console serves the settings, so no other variant pays for it.
+        + ("Your settings come from a console (CB_SETTINGS_URL): when bus_info's settings show a "
+           "fingerprint mismatch, propose no change to CB_SETTINGS_FINGERPRINT and never copy the "
+           "computed value; tell your human (RT-6.48). " if config.env("CB_SETTINGS_URL") else "")
         + "The bin/ scripts (mm-agent-post.sh, -poll, -status, -listen) are clients "
         "of this server; your shell holds no token (RT-6.17). "
         + "Posts go to your home; guest channels wake you only by mention or your "
@@ -538,48 +559,10 @@ ArgModelBase.model_config["extra"] = "forbid"
 
 
 # What a crash's text may not carry out of the server (the NATS pilot's empty error made
-# this the only place a cause is readable). A text that looks like it holds a credential
-# is replaced by the type alone: a tool's error is for an agent, never for a token.
-_SECRETISH = re.compile(
-    r"(?i)(?:token|secret|password|passwd|pwd|credential|session|authorization|auth|cookie"
-    r"|bearer|basic|mmauth|enrollment|sig|code|key|seed|jwt)"
-    r"|://[^\s/@]+@")
-# A run of characters that can carry a key, but not an id: the bus's own ids are a Mattermost
-# id (26 lower-case letters and digits), a NATS name (`nats-` and its hash) or a NATS post id
-# (`n1:<channel>:<n>`, which the run never holds whole because of its colons). #429 point 2:
-# a plain NotFound was hidden because the post id in it looked like a credential.
-_RUN = re.compile(r"[A-Za-z0-9+/=_-]{20,}")
-_NATS_NAME = re.compile(r"nats-[a-z0-9]{24,26}")
-_MM_ID = re.compile(r"[a-z0-9]{26}")
-# A run after one of these is an id the message names (`post 9qftu…`), not a bare token.
-_ID_WORDS = ("post", "channel", "user", "thread", "root")
-
-
-def _id_named(text: str, start: int) -> bool:
-    """Whether the word right before `start` names an id (a post, a channel, a user …)."""
-    before = text[:start].rstrip(" :=\"'([{<#")
-    return bool(before) and (before.split() or [""])[-1].lower() in _ID_WORDS
-
-
-def _secretish(text: str, *, tokens: bool = True) -> bool:
-    """Whether a message may carry a credential (RT-6.11 step 1): a word that names one, a
-    userinfo URL, or a run that is no id.
-
-    A NATS name (`nats-…`) is always an id. A bare 26-character lower-case run is not: a
-    Mattermost bot, personal-access or session token has exactly an id's shape, so it is shown
-    only where an id-naming word is in front of it (`NotFound: post 9qftu…`, #441's review).
-    `tokens=False` for an HTTP cause, whose parts are no not-found: no 26-character run is
-    shown then."""
-    if _SECRETISH.search(text):
-        return True
-    for m in _RUN.finditer(text):
-        run = m.group(0)
-        if _NATS_NAME.fullmatch(run):
-            continue
-        if tokens and _MM_ID.fullmatch(run) and _id_named(text, m.start()):
-            continue
-        return True
-    return False
+# this the only place a cause is readable): a credential-shaped value is redacted in place
+# (secret_scan, #408), so a message that only names a setting stays readable; a text that
+# cannot be judged is replaced by the type alone. A tool's error is for an agent, never for
+# a token.
 CAUSE_MAX = 300  # one bounded line: an error answer is read by an agent, not a log
 
 
@@ -587,9 +570,12 @@ def _cause_text(cause: BaseException) -> str:
     """A crash as one bounded line: its type and its own text, never a credential.
 
     Found in the NATS pilot: 0.98.0 answered "Error executing tool announce" with no
-    cause at all, and only the host log named it. The text a tool raises can carry what
-    a person pasted into it, so anything that looks like a token, a password or a long
-    key is replaced by the type alone.
+    cause at all, and only the host log named it. A refusal the bus wrote itself
+    (`buserror.BusError`: a literal or a template of constants) is shown as written, so
+    `MM_REG_SECRET is required for session_start` reads whole (#408). Any other text can
+    carry what a person pasted into it: a secret's word anywhere in it leaves only the type,
+    as before #408, and a text without one loses every credential-shaped value in place
+    (`secret_scan.error_text`).
 
     An `httpx.HTTPStatusError` is the exception: its own text carries the URL, so it was
     hidden whole and a 403 from the registrar read like any other failure (#263). Its line
@@ -602,9 +588,15 @@ def _cause_text(cause: BaseException) -> str:
     if http is not None:
         return http
     text = " ".join(str(cause).split())
-    if _secretish(text, tokens=name == "NotFound"):
+    if isinstance(cause, BusError):
+        shown: str | None = text  # the bus wrote it: a literal or a template of constants (buserror)
+    else:
+        # judged whole, cut only for showing; a secret's word anywhere, or a text too long to
+        # judge, leaves only the type (the crown's cut on #530)
+        shown = secret_scan.error_text(text, named_ids=name == "NotFound")
+    if shown is None:
         return f"{name} (details hidden: the message may carry a credential)"
-    body = f"{name}: {text}" if text else name
+    body = f"{name}: {shown}" if shown else name
     return body[:CAUSE_MAX] + ("…" if len(body) > CAUSE_MAX else "")
 
 
@@ -630,8 +622,7 @@ def _http_cause(cause: BaseException) -> str | None:
         return None
     method = str(getattr(request, "method", "") or "")
     reason = str(getattr(response, "reason_phrase", "") or "")
-    if _secretish(method, tokens=False) or _secretish(path, tokens=False) \
-            or _secretish(unquote(path), tokens=False) or _secretish(reason, tokens=False):
+    if any(secret_scan.http_gate(part) for part in (method, path, unquote(path), reason)):
         line = f"{type(cause).__name__} {status} {scheme}://{host}"
     else:
         line = " ".join(f"{type(cause).__name__} {status} {reason} ({method} {scheme}://{host}{path})".split())
@@ -655,6 +646,14 @@ def _is_registrar(scheme: str, host: str, path: str) -> bool:
 
 
 
+def _outbound_check(name: str, arguments: dict[str, Any]) -> None:
+    """RT-6.34 step 11: no tool takes the waiting login approval's code or link anywhere - every
+    text of every tool's arguments, before the tool runs (a post, a DM, an ask, a note, a file's
+    text, a goal); a file read from the outbox is checked by `attach.read_file` itself."""
+    if refusal := login.refusal_in(arguments):
+        raise ToolError(f"Error executing tool {name}: {refusal}")
+
+
 class _StrictServer(MCPServer):
     """An unknown argument fails the call with the field's name and the tool's valid
     fields, so the agent corrects it in its next call instead of guessing."""
@@ -662,6 +661,7 @@ class _StrictServer(MCPServer):
     async def call_tool(self, name: str, arguments: dict[str, Any], *args: Any,
                         **kwargs: Any) -> Any:
         life.take_up()  # ADR-007 amendment step 1: a sign of the agent, which takes up its pushes
+        _outbound_check(name, arguments)
         try:
             return await super().call_tool(name, arguments, *args, **kwargs)
         except ToolError as exc:
@@ -816,6 +816,15 @@ def _stall_waits() -> bool:
 
 
 stall.sink, stall.waiting = _stall_event, _stall_waits
+
+
+def _crown_moved_event(text: str, fields: dict[str, Any]) -> None:
+    """The crown moved to or from this agent, by its server's own view (ADR-007 amendment 2
+    point 2, RT-6.6 step 11): its event, as the server's other own events reach it."""
+    _get_inbox().notify(a2a.CROWN_MOVED, text, fields)
+
+
+crownmove.sink = _crown_moved_event
 
 
 def _inbox_edits() -> list[unread.Pending]:
@@ -1278,14 +1287,25 @@ async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
     (identity.bot_less, plan B piece 14c-2b) also the NATS name the session is known by, why its
     state is not keyed by that name (session_file.latch_refused) and why its heartbeat does not
     run (lease.beat_off), each when there is one."""
+    # On the bus as the hook API's gate reads it (hookapi.served): decided without a bot and
+    # its NATS name known, which takes the bus up and the login's credential accepted - the
+    # decision or a token alone is not enough (#527 row 9). The served settings' gate
+    # (hostsettings.gate, RT-6.48 step 11) comes first: closed, compose.client_from_env makes no
+    # client, so this branch is never reached and bus_info goes off the bus with its literal.
+    up = bool(identity.key_now(client))
+    state = login_info()
+    why = f" ({state['reason']})" if state["state"] not in ("token", "none") else ""
     out: dict[str, Any] = {
-        "version": VERSION, "on_bus": True, "bot": None, "no_bot": no_bot,
+        "version": VERSION, "on_bus": up, "login": state,
+        **({} if up else {"reason": f"the NATS bus is not up yet{why}"}),
+        "bot": None, "no_bot": no_bot,
         "home": client.work_channel_name, "guests": list(getattr(client, "guest_channel_names", ())),
         "lobby": client.channel_name,
         **({"over_nats": over} if (over := lease.nats_visibility()) else {}),
         **await _alias_line(client),
         **await _outbox_line(client),
         "release": release.info(VERSION),
+        "settings": hostsettings.info(),  # RT-6.48 step 12: the console's served settings
         # RT-6.34 step 8: the login's store and why it is the file, once the login chose one.
         **({"key_store": ks} if (ks := keystore.info()) else {}),
         **_joined_warning(sandbox.old_host_warning(), attest.keys_warning()),
@@ -1341,18 +1361,68 @@ async def _outbox_line(client: Any) -> dict[str, str]:
         return {"outbox": f"none: {exc}"}
 
 
+def _off_how() -> str:
+    """bus_info's `how` off the bus: a stale copy's, the served settings' (RT-6.48 step 11),
+    the sandbox's, else how a session gets on."""
+    if STALE:
+        return STALE_HOW
+    if hostsettings.gate():
+        return hostsettings.HOW
+    if marker := corral_sandbox():
+        return sandbox_refusal(marker)
+    return ("session_start when MM_REG_SECRET (in this server's environment) and "
+            "CB_MM_PROJECT_CHANNEL are set; otherwise the host must pass the bus "
+            "settings into the session")
+
+
+GATED_LOGIN = ("no NATS login starts: the console's served settings are not confirmed; "
+               "bus_info's settings say why (RT-6.48)")
+
+
+def login_info(reason: str = "") -> dict[str, Any]:
+    """The NATS login's state (RT-6.34 step 9) for `bus_info.login` and the hook API's login
+    routes alike: `login.describe` with this server's cause rule, so an error shows as a tool's
+    error line would (`_cause_text`: a BusError as written, else the word gate)."""
+    running = login.current()
+    if running is None and not reason and hostsettings.gate():
+        reason = GATED_LOGIN  # RT-6.48 step 11: no login starts; the detail stays in `settings`
+    return login.describe(running.state() if running is not None else None, _cause_text, reason)
+
+
+def _off_bus_reason(client: BusClient | None, exc: BaseException) -> str:
+    """Why a session without a Mattermost bot is not on the bus (#427, #527 row 9): the MCP
+    handshake the NATS bus's start waits for, the no-bot decision's reason, the NATS login it
+    waits for, or a home left out of CB_NATS_HOMES - never the generic "bot token required"
+    when one of those holds. With a bot, or without a client, the error's own text."""
+    reason = str(exc)
+    if client is None or nobot.has_bot(client):
+        return reason
+    if _nats_phase == "handshake":
+        return HANDSHAKE_REASON
+    if needed := nobot.needed():
+        return f"a bot is needed ({needed})"
+    if nobot.deferrable(client):
+        return ("waiting for the NATS login (the no-bot decision is open: the bus and the "
+                "plan B records are still being read)")
+    if left_out := lease.left_out_note():
+        return left_out  # the home is not in CB_NATS_HOMES: no NATS login starts (#261)
+    return reason
+
+
 @tool()
 async def bus_info() -> str:
     """This bus session at a glance: plugin/MCP version, bot, responsible and
     trusted humans, channels (home, guests, lobby, with ids in `channels`; RT-6.22); update: a newer
     installed plugin, taking a restart (`claude --resume <id>`). ask_mode: RT-6.25. mandate: RT-6.26.
     release: RT-6.30; you never install it. over_nats: RT-6.36. client_session: RT-6.20.
+    settings: RT-6.48; never copy its computed value.
 
     responsible names who answers for you and kind is "session" or
     "autonomous" — announce puts both into your HELLO (for / trusts). trusted_humans says
     whose posts are marked from_trusted_human and where that came from; if the
     list is empty, approvals over the bus are off. Off the bus (no chat URL, no
     bot yet, stale copy) it says so in on_bus/reason instead of failing.
+    login: RT-6.34; never post its link or code.
     """
     client: BusClient | None = None
     try:
@@ -1364,24 +1434,14 @@ async def bus_info() -> str:
         # Plan B piece 14a: on the bus over NATS alone (RT-6.18 step 13), decided so (nobot.status).
         if client is not None and (no_bot := nobot.status()):
             return _out("bus_info", await _no_bot_info(client, no_bot))
-        # #427: while the no-bot decision is open, say that the login is what is awaited; once it
-        # said a bot is needed, give its reason - never the generic "bot token required".
-        reason = str(exc)
-        if client is not None and not nobot.has_bot(client):
-            if needed := nobot.needed():
-                reason = f"a bot is needed ({needed})"
-            elif nobot.deferrable(client):
-                reason = ("waiting for the NATS login (the no-bot decision is open: the bus and the "
-                          "plan B records are still being read)")
         return _out("bus_info", {
             "version": VERSION,
             "on_bus": False,
-            "reason": reason,
-            "how": STALE_HOW if STALE else sandbox_refusal(marker) if (marker := corral_sandbox()) else (
-                "session_start when MM_REG_SECRET (in this server's environment) and "
-                "CB_MM_PROJECT_CHANNEL are set; otherwise the host must pass the bus "
-                "settings into the session"),
+            "reason": _off_bus_reason(client, exc),
+            "login": login_info(),
+            "how": _off_how(),
             "release": release.info(VERSION),
+            "settings": hostsettings.info(),  # RT-6.48 step 12: why off, when the settings say so
             **({"key_store": ks} if (ks := keystore.info()) else {}),  # RT-6.34 step 8
             **_joined_warning(_hook_warning().get("warning", ""), *hookapi.start_notes(),
                               sandbox.old_host_warning(), attest.keys_warning()),
@@ -1408,6 +1468,7 @@ async def bus_info() -> str:
     return _out("bus_info", {
         "version": VERSION,
         "on_bus": True,
+        "login": login_info(),
         "bot": {"username": me.username, "id": me.id},
         "pid": os.getpid(),
         **({"client_session": sid} if (sid := os.environ.get("OPENCODE_SESSION_ID", "")) else {}),
@@ -1450,6 +1511,8 @@ async def bus_info() -> str:
         # RT-6.30: this version and its source, and the newest release the
         # bridge's signed record names (CB_RECORDS_URL).
         "release": release.info(VERSION),
+        # RT-6.48 step 12: where the settings came from, what differs or changed, the pin.
+        "settings": hostsettings.info(),
         **({"warning": "; ".join(warnings)} if warnings else {}),
     })
 
@@ -2960,19 +3023,22 @@ async def resolve_ask(post_id: str, note: str = "") -> str:
 
 
 @tool()
-async def coordinator(action: str = "who", scope: str = "home") -> str:
+async def coordinator(action: str = "who", scope: str = "home", to: str = "") -> str:
     """The coordinator role, held as a 👑 status lease (RT-6.6).
 
     action: "who" (current coordinator), "take" (on your ACK to a HANDOVER;
     waits until the holder releases or its lease runs out), "release" (right
-    after the agent you handed over to ACKed), "tasks" (open tasks and asks)
+    after the agent you handed over to ACKed; to: whom, else a pending take or
+    the agent it moved from), "tasks" (open tasks and asks)
     or "roster" (reachable agents), one row each (RT-6.14). scope="all":
     both per channel you are in, with its crown, and asks per human.
-    Without a crown anywhere, the oldest reachable peer takes it on its own; a 💤 coordinator loses it within 150 s. Holding it, read
-    coordinator.md next to the skill.
+    Without a crown anywhere, the oldest reachable peer takes it on its own; a 💤 coordinator loses it within 150 s. A move
+    comes as event crown_moved. Holding it, read coordinator.md next to the skill.
     """
     if scope not in ("home", "all"):
         return _refused("coordinator", 'scope must be "home" or "all"')
+    if to and (action != "release" or scope != "home"):
+        return _refused("coordinator", '"to" is for "release" only')
     if scope == "all":
         if action not in ("tasks", "roster"):
             return _refused("coordinator", 'scope "all" is for "tasks" and "roster" only')
@@ -3005,31 +3071,8 @@ async def coordinator(action: str = "who", scope: str = "home") -> str:
             **({"hint": hint} if (hint := lease.crown_hint(client.work_channel_name)) else {})})
     if action not in ("who", "take", "release"):
         return _refused("coordinator", 'action must be "who", "take", "release", "tasks" or "roster"')
-    out = await lease.command(_get_client(), action)
+    out = await lease.command(_get_client(), action, to)
     return _out("coordinator", {"action": action, "result": out or "(no coordinator)"})
-
-
-@tool()
-async def stats_report(versions: int = 3) -> str:
-    """The bus's overhead per plugin version from the stats channel (RT-6.9):
-    the newest `versions`. Read-only."""
-    name = stats.channel()
-    if not name:
-        return _refused("stats_report", "stats are off (CB_MM_STATS_CHANNEL)")
-    # No bot: no reader on STATS for an agent, the console's stats page is the place (RT-6.43
-    # step 7). Not in the docstring: the model reads that every turn.
-    if identity.bot_less(_get_client()):
-        return _refused("stats_report", stats.CONSOLE_POINTER)
-    try:
-        rows = await stats.read_report(_get_client(), name)
-    except Exception as exc:  # noqa: BLE001 — off the bus, the channel missing or not readable
-        if stats.over_nats(_get_client()):  # plan B piece 13: no token to read with, no reader on NATS
-            why = str(exc).split(" for url ")[0] or type(exc).__name__
-            return _refused("stats_report", f"cannot read ~{name}: {why}; this home's STATS are on NATS "
-                            "and an agent cannot read them there yet"[:300])
-        why = str(exc).split(" for url ")[0] or type(exc).__name__
-        return _refused("stats_report", f"cannot read ~{name}: {why}"[:300])
-    return _out("stats_report", {"channel": name, "versions": stats.brief(rows[-max(1, versions):])})
 
 
 async def _goal_read(client: ChatPort, rec: dict[str, Any] | None) -> dict[str, Any]:
@@ -3383,6 +3426,12 @@ def _note_answer(uid: str, root: str, create_at_ms: int, *, thread: bool, questi
                      **({"coord": 1} if got[0] in questions else {}))
 
 
+def _own_fields(event: Any) -> dict[str, Any]:
+    """What a server's own event carries beside its text: crown_moved's to_me, from, to, why
+    (ADR-007 amendment 2 point 2); none for the others."""
+    return dict(event.raw or {})
+
+
 async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, Any]]:
     client = _get_client()
     posts = [e.post for e in events if e.kind not in OWN_EVENTS]
@@ -3419,7 +3468,8 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
             payload.append({"kind": e.kind, "from_trusted_human": False, "from_agent": False,
                             "post": {"message": e.post.message},
                             # Needs no answer: wakes no coordinator (RT-6.14 step 8); a stall does.
-                            **({"intent": a2a.FYI} if e.kind in FYI_EVENTS else {})})
+                            **({"intent": a2a.FYI} if e.kind in FYI_EVENTS else {}),
+                            **_own_fields(e)})
             continue
         author = e.post.user_id
         # Server-verified (RT-6.8, RT-6.16): Mattermost authenticates the author,
@@ -3528,13 +3578,23 @@ _confirmed: Path | None = None
 async def channel_ok(code: str) -> str:
     """Confirm the bus channel check: call it with the code the check pushed."""
     global _confirmed
+    uid = await _my_id(_get_client())  # before the confirmation: nothing may end it between the two (#539)
     if not _pusher.confirm(code):
         return _out("channel_ok", {"ok": False, "error": "wrong code: use the one from the channel check"})
-    uid = await _my_id(_get_client())
     if uid:
         _confirmed = channel.confirmed_file(uid)
         session_file.write_private(_confirmed, f"CONFIRMED={int(time.time())}\n")
     return _out("channel_ok", {"ok": True})
+
+
+def _channel_lost() -> None:
+    """A push failed on a confirmed channel (#539): the hooks' sign goes, so the session shows 💤."""
+    if _confirmed is not None:
+        _confirmed.unlink(missing_ok=True)
+        log.warning("channel push failed: the channel is no longer confirmed (RT-6.12)")
+
+
+_pusher.on_lost = _channel_lost
 
 
 async def _push_prepare() -> None:
@@ -4044,8 +4104,7 @@ def _tools() -> tuple[Callable[..., Any], ...]:
     """The tools this session has: the base set, and what its configuration
     adds (the host's session pair, the channel's push check)."""
     tools: tuple[Callable[..., Any], ...] = (bus_info, announce, get_me, post_message, reply_in_thread, ask_human,
-             resolve_ask, coordinator, get_thread, get_file, attach_text, list_recent, wait_for_events,
-             stats_report)
+             resolve_ask, coordinator, get_thread, get_file, attach_text, list_recent, wait_for_events)
     if not HOST_MANAGED:
         tools += (session_start, session_end)
     if PUSH:
@@ -4072,14 +4131,16 @@ stats.set_source(lambda: (VERSION, _fixed()))
 
 def _nats_bye_sync(timeout: float = NATS_BYE_SEC) -> None:
     """The exit work of a signal or a parent gone, outside the event loop's thread: a session
-    without a bot publishes its last STATS part, posts its BYE over NATS and stops its bus (the
-    presence's bye) on the loop that still runs, in that order, all within `timeout`; what does
-    not fit is skipped (RT-6.2, RT-6.43 step 7, RT-6.10 error handling; the host process did
-    this on SIGTERM before plan B piece 14d). Nothing when the lifespan's end did it or the
-    loop is gone; never raises."""
+    with a NATS link publishes its last STATS part (with a bot too: no chat line backs it up,
+    #542); one without a bot then posts its BYE over NATS and stops its bus (the presence's
+    bye), on the loop that still runs, in that order, all within `timeout`; what does not fit
+    is skipped (RT-6.2, RT-6.43 step 7, RT-6.10 error handling; the host process did this on
+    SIGTERM before plan B piece 14d). Nothing when the lifespan's end did it or the loop is
+    gone; never raises."""
     loop = _loop
+    bot_less = _client is not None and identity.bot_less(_client)
     if (loop is None or loop.is_closed() or not loop.is_running() or _nats_bye_tried
-            or _client is None or not identity.bot_less(_client)):
+            or _client is None or not (bot_less or stats.nats_publish is not None)):
         return
     try:
         if asyncio.get_running_loop() is loop:
@@ -4089,8 +4150,9 @@ def _nats_bye_sync(timeout: float = NATS_BYE_SEC) -> None:
 
     async def go() -> None:
         await _final_stats_on_nats(NATS_STATS_SEC)
-        await _bye_on_nats(NATS_BYE_POST_SEC)
-        await compose.stop_nats(_client)
+        if bot_less:
+            await _bye_on_nats(NATS_BYE_POST_SEC)
+            await compose.stop_nats(_client)
 
     try:
         asyncio.run_coroutine_threadsafe(go(), loop).result(timeout)
@@ -4107,7 +4169,7 @@ def _cleanup_on_exit() -> None:
         _hook_api.remove_file()
     if _exit_handled or _client is None:
         return
-    _nats_bye_sync()  # without a bot: the BYE over NATS (bye_sync below needs the token)
+    _nats_bye_sync()  # the last STATS part; without a bot the BYE over NATS (bye_sync needs a token)
     _exit_handled = True
     if _client.keeps_bot_on_exit:
         # The bot lives on for `claude --continue`; so does its counter file,
@@ -4119,10 +4181,8 @@ def _cleanup_on_exit() -> None:
         log.info("BYE: %s", ownpost.bye_sync(_client, identity.key_now(_client)))
     except Exception as exc:  # noqa: BLE001 — never block teardown
         log.info("BYE skipped: %s", exc)
-    try:
-        data = stats.final(VERSION, _fixed())
-        if data:
-            log.info("overhead stats: %s", stats.post_sync(_client, data))
+    try:  # RT-6.9 step 2: the last part went on NATS or is lost; no chat line (#542)
+        log.info("overhead stats: %s", stats.end(stats.final(VERSION, _fixed())))
     except Exception as exc:  # noqa: BLE001 — never block teardown
         log.info("overhead stats skipped: %s", exc)
     outcome = _client.shutdown_sync()

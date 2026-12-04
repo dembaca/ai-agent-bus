@@ -211,14 +211,14 @@ memory only, so a restarted session takes whatever the bridge serves.
   its main commit, with the NATS rights the newer images' `Needs:` lines name.
 - **(c) The lab switched on.** The login service's directory admin API on
   (`CB_AUTH_ADMIN_LISTEN_ADDR` with its certificate, `CB_AUTH_ADMIN_TLS_CERT_FILE` and
-  `CB_AUTH_ADMIN_TLS_KEY_FILE`; through `~bgl-infra`, dembaca/bgl-infra#463),
+  `CB_AUTH_ADMIN_TLS_KEY_FILE`; through the lab's infrastructure home and repository),
   reachable from the VPN as well as the management networks (the owner's answer of
   2026-11-28 17:02, ask `w6f64z5qc38p5ehdkmhzsmgitw`). Then the one-time import
   (`POST /v1/directory/import`, RT-6.40 step 6), run once on the new login-service
   image, and `CB_AUTH_DIRECTORY_IMPORTED=true` set, before `authd dir planb`. The
   owner decided on 2026-11-28 (ask `6fybr8iemffcibp53j7oh7rfqy`) that the lab's
   import may run with the emergency brake by name: the rename procedure goes into the
-  lab runbook (dembaca/bgl-infra#476), and the brake by anchor (#336) comes before the
+  lab runbook (in the lab's infrastructure repository), and the brake by anchor (#336) comes before the
   bus leaves the lab. Then
   every plan B piece, 1 to 13, switched on in every home's directory record
   (`authd dir planb`, RT-6.40 step 5), with gate 10's rights and config. A session
@@ -437,4 +437,4 @@ The registrar retires one day after the owner switched every agent (the cutover,
 checklist steps g and h), not after #151's two weeks without a registration, which
 the cutover supersedes. #151's other conditions stand: every home over NATS, the
 bridge serving each of its routes, and the owner's approval of the list of old bots
-and tokens; then the steps #151 lists, through `~bgl-infra`.
+and tokens; then the steps #151 lists, through the lab's infrastructure home.

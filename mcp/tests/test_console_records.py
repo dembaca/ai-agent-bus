@@ -514,7 +514,8 @@ def test_a_failed_publish_waits_for_the_next_part(monkeypatch) -> None:
 
 
 def test_the_console_reports_match_stats_report_on_the_same_lines() -> None:
-    """RT-6.43 step 8: the asks the console sums are the asks stats_report gives per harness."""
+    """RT-6.43 step 8: the asks the console sums are the asks stats.report() gives per harness
+    (the MCP tool stats_report went in 0.110.0, #542; the console is the one reader)."""
     lines = [LINE, LINE | {"sid": "aaaaaaaaaaaa", "asks": 4, "asks_answered": 1, "ask_wait_sec": 60}]
     per = stats.report(lines)[0]["harness"][0]["asks"]
     assert stats.asks_summary(lines) == per

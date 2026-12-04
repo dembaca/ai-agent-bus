@@ -44,20 +44,38 @@ say what the version does. Fix what is off in that PR, before the owner is
 asked to sign.
 
 A version reaches hosts as a release tag (ADR-011); every tag is signed,
-since hosts that pin the release keys install nothing else. After the
-merge the owner, and only the owner, creates the annotated SSH-signed tag
+since the operator console checks a pinned release tag's SSH signature against
+its release keys (`CB_CONSOLE_RELEASE_SIGNERS_FILE`) and serves no pin that
+does not verify ([the version pin and its signature check](docs/operator-guide.md#the-version-pin-and-its-signature-check),
+step 5 of [the console serves a person's settings (RT-6.48)](docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)).
+The publishing workflow checks the tag too, before it publishes (below); those
+two are the only checks: no host verifies a tag, and Claude Code's
+marketplace follows the default branch unchecked
+([the packages as a second release path (RISK-42)](docs/arc42/11-risks-and-technical-debt.md#111-risk-register)).
+After the merge the owner, and only the owner, creates the annotated SSH-signed tag
 `v<version>` (the version in `.claude-plugin/plugin.json`) on the merge commit
 and pushes it: `git tag -s v<version> -m v<version> <merge commit>`
 (`gpg.format=ssh`, the owner's release key), checks it with
 `git verify-tag v<version>` (`gpg.ssh.allowedSignersFile` with the pinned keys),
 then `git push origin v<version>`. Never `-f`: a tag is never moved or re-signed
-(hosts refuse a moved tag). Agents never sign and never create or push version
-tags. `CB_RELEASE_URL` as a local path is for a mirror and the tests.
+(where a console pins the tag, a moved one fails its pin check, since the pin
+names the commit; a host checks no tag). Agents never sign and never create or
+push version tags.
+
+Once the owner's signed tag is pushed, `.github/workflows/publish.yml` verifies it
+(`scripts/verify-release-tag.sh`) against the repository variable `RELEASE_SIGNERS`,
+packs exactly its commit and, after the owner approves the `npm-publish` environment,
+publishes `@choirbus/opencode` and `@choirbus/pi` with npm's provenance
+([publishing the packages](docs/operator-guide.md#publishing-the-packages-the-repositorys-owner)).
+Agents never publish and never approve that environment.
 
 With the key on a YubiKey (FIDO2, `sk-ssh-ed25519`), macOS's own `ssh-keygen`
 cannot sign ("No FIDO SecurityKeyProvider specified"); Homebrew's can
-(`brew install openssh`). `CB_RELEASE_SIGNERS` holds bare keys, `verify-tag`
-needs the principal in front:
+(`brew install openssh`). The release keys are listed in the console's
+`CB_CONSOLE_RELEASE_SIGNERS_FILE` and the bridge's `CB_BRIDGE_RELEASE_SIGNERS_FILE`,
+in authorized_keys form without a principal
+([rotating the release keys](docs/operator-guide.md#rotating-the-release-keys));
+`verify-tag` needs an allowed-signers file with the principal in front:
 
 ```bash
 echo "mm-release $(cat ~/.ssh/id_ed25519_sk.pub)" > "$TMPDIR/allowed"
@@ -77,7 +95,13 @@ most 120 characters, since every agent's notice shows it (RT-6.30). A host befor
 release that removes the old-name fallbacks name no `CB_*` name: old `MM_*` names,
 versions and words only, the new names go into the entry's text
 ([docs/env-names.md](docs/env-names.md#the-needs-rule)). A release with a known bad predecessor says
-`Withdrawn: v<x.y.z>[, v<x.y.z>]`. doc-check enforces both forms.
+`Withdrawn: v<x.y.z>[, v<x.y.z>]`, and the bridge's `CB_BRIDGE_RELEASE_WITHDRAWN`
+follows those lines ([withdrawn releases](docs/operator-guide.md#withdrawn-releases)).
+doc-check enforces both forms.
+
+For every record the bridge writes and hosts read, the older readers' rows
+(`mcp/tests/older_hosts.py`) pass, or the entry's `Needs:` line names the host version
+they need.
 
 ## Release branches
 
@@ -124,7 +148,7 @@ own gate under *Release branches*). A PR whose CI went green on an older `main` 
 merge without a new run when all of these hold:
 
 - the areas `changes`' script sets for `main`'s commits since the PR's base and those it
-  sets for the PR (its outputs `py`, `opencode`, `pi`, `site`, `console`, not
+  sets for the PR (its outputs `py`, `opencode`, `pi`, `site`, `console`, `pkg`, not
   directories: `mcp/` sets four) share none, and neither side touches a path that runs everything
   (`checks.yml`, an unclaimed path, a deletion or a rename);
 - `main`'s commits touch none of `docs/doc-map.toml`, `scripts/`, `ruff.toml` and

@@ -51,7 +51,7 @@ def test_the_line_is_printed_and_the_grant_marked(tmp_path):
 
     class Stub(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802 - http.server's name
-            body = json.dumps({"link": "https://kc.example/device?user_code=ABCD-EFGH",
+            body = json.dumps({"link": "https://kc.example/device",
                                "user_code": "ABCD-EFGH", "expires_in": 600}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -83,7 +83,11 @@ def test_the_line_is_printed_and_the_grant_marked(tmp_path):
         srv.shutdown()
     assert p.stdout.strip(), f"no output: {p.returncode}, {p.stderr[:300]!r}, {seen}"
     out = json.loads(p.stdout)
-    assert "kc.example/device?user_code=ABCD-EFGH" in out["systemMessage"]
+    # An older server's answer without `line`: the hook's own wording, the plain link and the code
+    # to type there (the owner's go of 2026-12-04).
+    assert "Bus login: open https://kc.example/device, log in and type the code ABCD-EFGH shown here." \
+        in out["systemMessage"]
+    assert "matches" not in out["systemMessage"]
     assert "ABCD-EFGH" in out["systemMessage"] and "token" not in out["systemMessage"].lower()
     assert "/v1/login/shown" in seen
 
@@ -98,7 +102,7 @@ def test_the_settings_notes_are_shown_without_a_login(tmp_path):
 
     seen: list[str] = []
     notes = ["unknown setting CB_PROJECT_CHANNEL (did you mean CB_MM_PROJECT_CHANNEL?)",
-             "home ~agents is not in CB_NATS_HOMES (vtpm-mds, bgl-infra): this session stays on "
+             "home ~agents is not in CB_NATS_HOMES (team-a, team-b): this session stays on "
              "Mattermost and starts no NATS login"]
 
     class Stub(BaseHTTPRequestHandler):

@@ -5,6 +5,7 @@ real Keycloak is in test_login_keycloak.py."""
 import asyncio
 import base64
 import errno
+import io
 import json
 import logging
 
@@ -340,7 +341,7 @@ async def test_without_a_responsible_human_there_is_no_approval():
 async def test_a_link_that_cannot_be_delivered_ends_the_approval():
     class Down(Note):
         async def waiting(self, grant):
-            raise RuntimeError(f"cannot reach chat {grant.verification_uri_complete}")
+            raise RuntimeError(f"cannot reach chat {grant.verification_uri}?user_code={grant.user_code}")
 
     lg = mk(transport=httpx.MockTransport(Script()), notifier=Down())
     with pytest.raises(login.NotifyError) as err:
@@ -369,7 +370,8 @@ async def test_the_link_goes_to_the_human_by_dm_and_the_home_only_gets_the_ask(s
     await note.waiting(grant)
     dm, home = chat.posted
     assert dm["channel_id"] == "dmu1"
-    assert "https://kc/device?user_code=ABCD-EFGH" in dm["message"] and "ABCD-EFGH" in dm["message"]
+    assert "open https://kc/device, " in dm["message"] and "ABCD-EFGH" in dm["message"]
+    assert "user_code" not in dm["message"]  # the plain link: the person types the code
     assert home["channel_id"] is None
     assert "kc/device" not in home["message"] and "ABCD" not in home["message"]
     assert "@alice" in home["message"] and "direct messages" in home["message"]
@@ -392,6 +394,54 @@ async def test_a_refusal_goes_to_the_dm_without_a_name_or_token(state):
     await login_notice.DMNotifier(lambda: asyncio.sleep(0, chat), lambda: "alice").refused()
     (dm,) = chat.posted
     assert dm["channel_id"] == "dmu1" and "not you" in dm["message"]
+
+
+# What a person reads (RT-6.34 steps 4 and 5): only the agent's own human can approve; the
+# old "whoever approves becomes this agent's owner" was never what the code does.
+OWN_HUMAN_ONLY = ("Only the agent's own human can approve its login; anyone else's approval is "
+                  "refused and revoked. So approve only a login you just started yourself: one "
+                  "started elsewhere would run in your name.")
+# The owner's go of 2026-12-04: the plain link, and the person types the code shown at their own
+# machine; Keycloak opened with the complete link skips its code page (RISK-29).
+TYPE_THE_CODE = "open https://kc/device, log in and type the code ABCD-EFGH shown here."
+
+
+async def test_the_dm_says_only_the_own_human_can_approve(state):
+    chat = FakeChat(people={"u1": "alice"}, post_id="ask1")
+    note = login_notice.DMNotifier(lambda: asyncio.sleep(0, chat), lambda: "alice")
+    await note.waiting(login.DeviceGrant("https://kc/device", "https://kc/device?user_code=ABCD-EFGH",
+                                         "ABCD-EFGH", 600))
+    dm = chat.posted[0]["message"]
+    assert OWN_HUMAN_ONLY in dm and "Do not forward or share the link or the code" in dm
+    assert TYPE_THE_CODE in dm and "user_code" not in dm and "matches" not in dm
+    assert "becomes this agent's owner" not in dm and "Whoever" not in dm
+
+
+async def test_the_machine_notice_says_only_the_own_human_can_approve():
+    err = io.StringIO()
+    shown = login_notice.Shown("https://kc", opener=lambda link: False, err=err)
+    await shown.waiting(login.DeviceGrant("https://kc/device", "https://kc/device?user_code=ABCD-EFGH",
+                                          "ABCD-EFGH", 600))
+    line = err.getvalue()
+    assert OWN_HUMAN_ONLY in line and "ABCD-EFGH" in line
+    assert TYPE_THE_CODE.replace("log in", "log in as yourself") in line
+    assert "user_code" not in line and "matches" not in line
+    assert "becomes this agent's owner" not in line and "Whoever" not in line
+    for text in (login_notice.STDERR_TEXT, login_notice.DM_TEXT):
+        assert "becomes this agent's owner" not in text and "Whoever approves" not in text
+        assert "type the code {code} shown here" in text and "matches" not in text
+
+
+async def test_the_browser_opens_the_plain_link_never_the_complete_one():
+    """The owner's go of 2026-12-04: Keycloak opened with the complete link skips its code page,
+    so the browser gets the plain link, where the person types the code (RISK-29)."""
+    opened: list[str] = []
+    err = io.StringIO()
+    shown = login_notice.Shown("https://kc", opener=lambda link: opened.append(link) or True, err=err)
+    await shown.waiting(login.DeviceGrant("https://kc/device", "https://kc/device?user_code=ABCD-EFGH",
+                                          "ABCD-EFGH", 600))
+    assert opened == ["https://kc/device"] and "user_code" not in err.getvalue()
+    assert "a browser was opened for it; otherwise open https://kc/device," in err.getvalue()
 
 
 # --- sessions of one OS user: one lock, one token per (issuer, client, human) ----
@@ -567,7 +617,15 @@ async def test_a_failing_revocation_does_not_hide_the_refusal(caplog):
     {"verification_uri": "https://evil.example.test/device",
      "verification_uri_complete": f"{ISSUER}/device?c=1"},
     {"verification_uri": f"{ISSUER}/device",
-     "verification_uri_complete": "https://evil.example.test/device?c=1"}])
+     "verification_uri_complete": "https://evil.example.test/device?c=1"},
+    # no plain link: never the complete one instead, the person must type the code (RISK-29)
+    {"verification_uri_complete": f"{ISSUER}/device?c=1"},
+    {"verification_uri": "", "verification_uri_complete": f"{ISSUER}/device?c=1"},
+    # a "plain" link with a query, or with the code in it, is a complete one in disguise
+    {"verification_uri": f"{ISSUER}/device?user_code=ABCD"},
+    {"verification_uri": f"{ISSUER}/device?"},
+    {"verification_uri": f"{ISSUER}/device/abcd"},
+    {"verification_uri": f"{ISSUER}/device/%41BCD"}])
 async def test_a_verification_link_off_the_issuer_is_not_sent(links):
     class Phish(Script):
         def __call__(self, request):
@@ -579,6 +637,23 @@ async def test_a_verification_link_off_the_issuer_is_not_sent(links):
     note = Note()
     with pytest.raises(login.LoginError):
         await mk(transport=httpx.MockTransport(Phish()), notifier=note).access_token()
+    assert note.events == []
+
+
+@pytest.mark.parametrize("code", ["", "AB", "ABCD EFGH", "ABCD-EFGH\n", "ABCD-EFGH-IJKL", "ABCD\u202eEFGH", 7])
+async def test_a_device_answer_without_a_usable_code_is_refused(code):
+    """The texts read "type the code {code} shown here": an empty or ill-formed code ends the
+    login before anything is shown, never a line without a code to type."""
+    class Codeless(Script):
+        def __call__(self, request):
+            if request.url.path.endswith("/device"):
+                return httpx.Response(200, json={"device_code": "dc", "user_code": code, "expires_in": 600,
+                                                 "verification_uri": f"{ISSUER}/device"})
+            return super().__call__(request)
+
+    note = Note()
+    with pytest.raises(login.LoginError, match="no usable user_code"):
+        await mk(transport=httpx.MockTransport(Codeless()), notifier=note).access_token()
     assert note.events == []
 
 
@@ -1527,7 +1602,7 @@ def test_the_terminal_line_is_the_issuers_own_link_and_a_clean_code():
     assert lg.pending_line() is None  # nothing waits
     _waiting(lg)
     link, code, expires = lg.pending_line()
-    assert link == ISSUER + "/device?user_code=ABCD-EFGH" and code == "ABCD-EFGH" and expires == 600
+    assert link == ISSUER + "/device" and code == "ABCD-EFGH" and expires == 600  # never the complete one
     lg.shown()
     assert lg.pending_line() is None  # one line per login
 
@@ -1542,8 +1617,10 @@ def test_a_foreign_link_or_a_bad_code_is_never_shown():
     assert line is not None and "\n" not in line[1]  # no control character reaches the TUI
     _waiting(lg, user_code="not a code")
     assert lg.pending_line() is None
-    _waiting(lg, verification_uri_complete="http://kc.example.test/realms/bus/x")
+    _waiting(lg, verification_uri="http://kc.example.test/realms/bus/x")
     assert lg.pending_line() is None  # plain http is not the issuer's
+    _waiting(lg, verification_uri_complete="https://evil.example/device?user_code=ABCD-EFGH")
+    assert lg.pending_line()[0] == ISSUER + "/device"  # the complete link is never what is shown
 
 
 def test_the_line_counts_the_time_down_and_ends_with_it():

@@ -1,6 +1,6 @@
 # pi adapter
 
-The MCP server is required: it holds the bot, and the shell scripts in `bin/` are its
+The MCP server is required: it holds the session's login, and the shell scripts in `bin/` are its
 clients ([arc42 §6.17](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 
 **pi-coding-agent 1.3** (`@earendil-works/pi-coding-agent`; built and type-checked locally
@@ -43,6 +43,54 @@ A copied file (not linked) needs `CB_AGENT_BUS_ROOT=/ABS/PATH/ai-agent-bus` (`MM
 in pi's environment. It needs no `npm install`: its only import from pi is types.
 `/reload` loads a changed file (after a `git pull` here).
 
+### As a package (package mode)
+
+Without a checkout the extension runs as a package
+([RT-6.27 step 1](../docs/arc42/06-runtime-view.md#627-pi-turn-cycle-through-its-extension)):
+`scripts/pack-packages.sh <commit> <version> <out dir> <repository>` lays out `<out dir>/pi` with
+the extension of that commit, the bus skill, `start.py`, `build-info.json`
+(`{"commit": "<40 hex>", "version": "x.y.z", "repository": "<owner>/<name>"}`), `pins.txt` (the MCP server's
+dependencies at that commit's `uv.lock`, with hashes) and `build-pins.txt` (what their
+builds need, with hashes). From 0.110.0 the publishing workflow publishes it on npm as
+`@choirbus/pi`, from the owner's signed tag only and with npm's provenance
+([operator guide](../docs/operator-guide.md#publishing-the-packages-the-repositorys-owner)).
+Once the release's version is there, install it from npm into a directory of your own
+(`npm install --prefix ~/.pi/agent/choirbus @choirbus/pi@<version>`) and link or name its
+`node_modules/@choirbus/pi/mattermost-agent-bus.ts` as above; a directory laid out by hand
+is linked or named as `<out dir>/pi/mattermost-agent-bus.ts`. An
+extension whose directory carries `build-info.json` and no `CB_AGENT_BUS_ROOT` naming a
+checkout registers the MCP server as `<python> -I <package>/start.py <commit> <package>
+<environment> mattermost-ai-agent-bus-mcp`, with the interpreter found as for OpenCode, the start OpenCode's plugin uses
+([adapters/opencode.md](opencode.md#as-a-package-package-mode)), hands it
+`CB_RUNNING_COMMIT` and adds the package's skill directory.
+
+The package's start needs **uv 0.13.0 or later** (older ones lack `uv pip install
+--require-build-hashes`; `start.py` says so), **git** on `PATH` (uv fetches the commit
+with it), a Python 3.11 or later that `uv python find --system` finds outside a virtual
+environment (`uv python install 3.13` installs one), network to
+github.com and PyPI at the first start of each commit, and a writable cache: the
+environment lies in `${XDG_CACHE_HOME:-~/.cache}/ai-agent-bus/venvs/<commit>`, safe to
+delete (the next start makes it again). Without `uv` or `git` on `PATH`, or with a
+`build-info.json` whose commit is not exactly 40 lower-case hex digits, or a `pins.txt`
+or `build-pins.txt` that is missing or holds no hashed pin, the extension adds no server and
+says why in pi's UI; it never starts one without its pins. A `build-info.json` without a
+repository, or with one that is not on `start.py`'s list (today `dembaca/ai-agent-bus`), or
+naming another commit, is refused by `start.py` before any uv or git call, with the reason in `/mcp`. A directory inside a checkout
+(`mcp/pyproject.toml` beside it) is never a package: a `build-info.json` there is
+ignored. A first start that cannot fetch (no network, github.com or PyPI unreachable, a
+slow clone) or a hash that does not match ends within 180 s (the server's `timeout`) with uv's reason in `/mcp`;
+git never prompts for a password and gives up below 1 kB/s for 30 s. What is
+hash-checked: every dependency (`--require-hashes`) and every build dependency
+(`--require-build-hashes`: the project's build backend and those of the dependencies
+that come only as source); not hash-checked: the MCP server itself, fetched by git at
+the commit (a git URL takes no hash), and the Python interpreter. As a second line the
+server refuses to start when an installed distribution is missing, not in its commit's
+`uv.lock` or at another version. The pins are the owner's decision of 2026-12-03 (bus
+ask n1:ai-agent-bus-dev:8036): an environment of its own with hashes; `uvx` checked
+none. Every uv call gets `--no-config`, and every `UV_*` variable but the cache, the Python
+directory and network settings is emptied for the server and dropped for its uv calls. The shell scripts in `bin/` are not in
+the package: they need a checkout; the bus tools do the same work.
+
 Before every run the extension puts the server's instructions into the system
 prompt as a section of its own, asked for lazily while they are missing
 (`GET /v1/instructions`, which needs no bus session): pi passes an MCP
@@ -66,28 +114,40 @@ directory), an empty `CLAUDE_CODE_SESSION_ID` and `CLAUDE_PROJECT_DIR`, and
 checkout, which may be read-only. Under `corral run pi`, `~` is the corral home, so
 there is one environment per corral home and checkout. It is a cache: delete
 `~/.cache/mm-agent-bus/venv-*` at any time, the next start builds it again. Its tools are declared to the model (`exposure: direct`)
-and may take 180 s. Put the `CB_*` and registrar `MM_*` settings (`CB_MM_CHAT_URL`, `MM_REGISTER_URL`, `CB_MM_TEAM`,
-`CB_MM_CHANNEL`, `CB_MM_PROJECT_CHANNEL`, `CB_TRUSTED_HUMANS`, [README](../README.md#configuration))
-into the environment pi starts with. Remove a copy of the skill you installed yourself
+and may take 180 s. Put the `CB_*` settings ([below](#settings-from-the-console),
+[README](../README.md#configuration)) into the environment pi starts with; a registrar's
+settings: [legacy page](../docs/legacy-bot-setup.md#pi). Remove a copy of the skill you installed yourself
 (`~/.pi/agent/skills/`, `.agents/skills/`): pi keeps the first skill of a name and warns.
 
-### The registration secret
+## Settings from the console
 
-pi's MCP servers inherit pi's environment, and so does the agent's shell: an exported
-`MM_REG_SECRET` is readable there. Name where it comes from instead, and the extension
-hands the server only the command, which pi runs for that server's environment alone:
+Where your operator runs a console that serves the settings, the server needs two values
+from your operator, `CB_SETTINGS_URL` (the console's address) and
+`CB_SETTINGS_FINGERPRINT`, beside your trust list `CB_TRUSTED_HUMANS`, in the environment
+pi starts with; under corral as grants into the sandbox
+([the corral guide](corral.md#a-worked-corralyml)). The values and the case without a
+console are in the operator guide ([what you hand to a person](../docs/operator-guide.md#10-what-you-hand-to-a-person)); what
+the server does with them:
+[the console serves a person's settings (RT-6.48)](../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings).
 
-```bash
-export MM_REG_SECRET_GOPASS=bus/registrar          # gopass show -o <path>, as the corral hooks read it
-# or: export MM_REG_SECRET_CMD='pass show bus/registrar'   # any command that prints it
-```
+## Login
 
-The server's entry then carries `MM_REG_SECRET` = `!gopass show -o 'bus/registrar'`
-(or `!<command>`), never the secret. If the command fails, pi starts no server and
-shows it in `/mcp`. Under corral neither is used (below).
+The MCP server logs in through Keycloak in your name. The first time, approve the login
+in the browser at that machine: open the link, log in and type the code the extension
+shows in pi's terminal (above)
+([a host logs in to Keycloak (RT-6.34)](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
+`bus_info`'s `login` carries the login's state with its reason, as the Claude Code
+command `/ai-agent-bus:login` shows it. With every channel on NATS the session registers
+no Mattermost bot and holds no Mattermost token.
+
+## The registration secret
+
+With a registrar bot: [legacy page](../docs/legacy-bot-setup.md#pi).
+
+## A server in `mcp.json`
 
 Fallback: a server of the same name in `~/.pi/agent/mcp.json` takes precedence over the
-extension's, e.g. for a setup the two variables cannot express:
+extension's, e.g. for a setup the extension cannot express:
 
 ```json
 {
@@ -96,7 +156,6 @@ extension's, e.g. for a setup the two variables cannot express:
       "command": "uv",
       "args": ["run", "--locked", "--project", "/ABS/PATH/ai-agent-bus/mcp", "mattermost-ai-agent-bus-mcp"],
       "env": {
-        "MM_REG_SECRET": "!gopass show -o bus/registrar",
         "CLAUDE_CODE_SESSION_ID": "",
         "CLAUDE_PROJECT_DIR": "",
         "CB_CHANNEL_PUSH": "0"
@@ -113,24 +172,23 @@ extension's, e.g. for a setup the two variables cannot express:
   extension looks. The two empty `CLAUDE_*` variables matter: inherited from a Claude Code
   shell, they would key the server's files on that session.
 - `--project`, not `--directory`: `uv run --project` keeps that working directory.
-- The secret never as a literal in a file. The bot token never enters the shell either
-  way: the agent registers with the MCP tool `session_start`, and the token stays in the
-  server and its 0600 session file
-  ([RT-6.10](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent)).
+- A registrar's secret in this entry: [legacy page](../docs/legacy-bot-setup.md#pi).
 
 ## corral
 
 `corral run pi` runs the extension like any sandbox: the host session hooks, the relay
 and the host copy's read grant went with plan B piece 14d (step 3 for the host
-process, step 4a for the hooks). The extension's server in the sandbox
-registers the bot and keeps its token
-([RT-6.10](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent)); the
-corral config needs no `paths.ro` entry for the bus.
+process, step 4a for the hooks). The extension's server runs in the sandbox as without
+corral, with its login store in the sandbox's home, and registers no bot there
+([the keyless host-managed session (RT-6.18), step 13](../docs/arc42/06-runtime-view.md#618-keyless-host-managed-session)).
+The corral config needs no `paths.ro` entry for the bus
+([the corral guide](corral.md#a-worked-corralyml)).
 
 Link the extension from the plugin the marketplace installed, inside the corral home's
 `.pi/agent/extensions/` (the sandbox's `~`; `echo "$HOME"` in the agent's shell names
-it), and leave out the `mcp.json` entry above. Taking over a kept bot (`--continue`,
-`--resume`) is Claude Code's only: a pi session registers a new one.
+it), and leave out the `mcp.json` entry above. A kept registrar bot:
+[legacy page](../docs/legacy-bot-setup.md#pi).
+
 ### Shell scripts
 
 The extension's server serves the pi session (`PI_SESSION_ID`), and since 0.108.0 its

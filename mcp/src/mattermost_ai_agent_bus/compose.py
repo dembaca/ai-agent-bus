@@ -15,6 +15,7 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from . import a2a, identity, lease, ownpost, unanswered
+from .buserror import BusRuntimeError
 from .config import env
 from .port import ChatPort
 from .registration import RegistrationPort
@@ -124,9 +125,16 @@ def client_from_env() -> BusClient:
     the bus's own (#255). A home named in CB_NATS_HOMES runs its agents' posts,
     threads and reactions over NATS (nats_port.py, RT-6.36): the adapter is then
     wrapped in a NatsPort first, inside the wrapper. Raises RuntimeError without
-    a chat URL."""
+    a chat URL, and while the served settings keep the session off the bus (RT-6.48)."""
+    from . import hostsettings
     from .client import MattermostAdapter
 
+    if hostsettings.gate():  # the one gate where the bus client is made (RT-6.48 step 11)
+        # A fixed text a tool's error shows whole (#408): the reason itself names the
+        # console and the computed fingerprint, so it stays in bus_info, the start line and
+        # the log, never in a tool's error
+        raise BusRuntimeError("the console's served settings are not confirmed, so this agent"
+                              " stays off the bus; bus_info's settings say why (RT-6.48)")
     adapter = MattermostAdapter.from_env()
     return Remembered(_with_nats(adapter))
 
@@ -242,10 +250,10 @@ async def start_nats(client: object) -> None:
     server's lifespan calls it after login.start; it waits for
     the login's approval). Never raises: a failure is logged and kept in the port,
     whose sends then raise. Nothing for a client without a NATS home."""
-    from . import login
+    from . import hostsettings, login
 
     port = nats_port_of(client)
-    if port is None:
+    if port is None or hostsettings.gate():  # RT-6.48 step 11
         return
     current = login.current()
     if current is None:

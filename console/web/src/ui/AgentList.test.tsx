@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import type { AgentCard, Ask, GroupBy, GroupsAnswer, Scope } from "../api/types"
 import { mockApi, mockGroups } from "../api/mock"
 import { DEFAULT_PREFS, type Prefs } from "../prefs"
-import { AgentList, EMPTY, foldPatch, matches } from "./AgentList"
+import { AgentList, EMPTY, STATE_ORDER, StateBar, foldPatch, matches } from "./AgentList"
 import { NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, statsByAgent } from "./agents"
 import { Detail } from "./Detail"
 
@@ -49,6 +49,28 @@ describe("the agents list (#283)", () => {
     expect(html).toContain(">agent-same</button>")
     expect(html).toContain("shared name")
     expect(html).toContain('title="lt4o2y33mef6cbqsc5gf6qgcc · another agent states this name too: not confirmed"')
+  })
+
+  it("shows the readable name with the server's name beside it, none without one (#522, RT-6.43 step 11)", async () => {
+    const { cards } = await fleet()
+    const named = cards.find((c) => c.alias)!
+    const plain = cards.find((c) => !c.alias)!
+    const prefs = { folded: { [`home:${named.home}`]: false, [`home:${plain.home}`]: false } }
+    const html = await list({ cards: [named, plain], asks: [], prefs })
+    expect(html).toContain(`>${named.alias}</button><span class="mono muted small" title="${named.name}">${named.displayName}</span>`)
+    expect(html).toContain(`>${plain.statedName}</button>`)
+    expect(html).not.toContain(`>${plain.statedName}</button><span class="mono muted small"`)
+    expect(matches(named, named.alias!)).toBe(true)
+    // a malformed one never shows, as markup or as text
+    const bad = await list({ cards: [{ ...named, alias: "<b>x-y</b>" }], asks: [], prefs })
+    expect(bad).not.toContain("x-y")
+    expect(bad).toContain(`>${named.statedName}</button>`)
+    // the ask detail names the agent the same way
+    const asks = (await fleet()).asks
+    const ask = asks.find((a) => a.alias)!
+    const detail = renderToStaticMarkup(
+      <Detail api={mockApi()} card={null} ask={ask} asks={asks} onClose={noop} onFail={noop} />)
+    expect(detail).toContain(`>${ask.alias}</h1><span class="mono muted small" title="${ask.by}">${ask.displayName}</span>`)
   })
 
   it("searches the home, the agent and the person", async () => {
@@ -269,5 +291,28 @@ describe("the detail", () => {
       <Detail api={mockApi()} card={carols} ask={null} asks={asks} onClose={noop} onFail={noop} />)
     expect(detail).toContain(`<dt>last post</dt><dd><span class="muted small">${NO_LAST_POST}</span></dd>`)
     expect(detail).not.toContain("silent")
+  })
+})
+
+describe("the state bar and the waiting pill (ADR-015 point 5)", () => {
+  it("draws waiting first, in the server's order of the status groups", () => {
+    expect(STATE_ORDER).toEqual(["waiting", "working", "listening", "idle", "offline", "other"])
+    const html = renderToStaticMarkup(
+      <StateBar states={{ offline: 1, working: 2, waiting: 1, idle: 1 }} total={5} />)
+    const at = (k: string) => html.indexOf(`statebar__seg--${k}`)
+    expect(at("waiting")).toBeGreaterThan(-1)
+    expect(at("waiting")).toBeLessThan(at("working"))
+    expect(at("working")).toBeLessThan(at("idle"))
+    expect(at("idle")).toBeLessThan(at("offline"))
+    expect(html).toContain('title="1 waiting, 2 working, 1 idle, 1 offline"')
+  })
+
+  it("shows a waiting agent's row with the waiting pill", async () => {
+    const { cards } = await fleet()
+    const waiting = cards.find((c) => c.state === "waiting")!
+    expect(waiting).toBeDefined()
+    const html = await list({ by: "home", scope: "everyone",
+      prefs: { folded: { [`home:${waiting.home}`]: false } } })
+    expect(html).toContain('class="pill pill--waiting"')
   })
 })

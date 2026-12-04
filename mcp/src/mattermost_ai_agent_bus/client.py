@@ -15,12 +15,13 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import quote, urlparse, urlunparse
 
 import httpx
 
-from . import a2a, asks, attest, links, owners, ownpost, profile, release, session_file, stats, unanswered
+from . import a2a, asks, attest, links, owners, ownpost, profile, release, session_file, unanswered
 from . import watermark
+from .buserror import BusRuntimeError
 # Neutral helpers that lived here, re-exported: client.X is the moved X.
 from .a2a import DEBUG_TITLE as DEBUG_TITLE, JWS_MIN as JWS_MIN, PROP_VALUE_MAX as PROP_VALUE_MAX
 from .a2a import attachment_props as attachment_props, props_view as props_view, with_debug as with_debug
@@ -554,7 +555,9 @@ class MattermostAdapter:
     def _auth_headers(self, bearer: str | None = None) -> dict[str, str]:
         tok = bearer if bearer is not None else self.token
         if not tok:
-            raise RuntimeError(self.no_bot or "bot token required (outside a corral sandbox: session_start or CB_MM_BOT_TOKEN)")
+            if self.no_bot:
+                raise RuntimeError(self.no_bot)
+            raise BusRuntimeError("bot token required (outside a corral sandbox: session_start or CB_MM_BOT_TOKEN)")
         return {"Authorization": f"Bearer {tok}"}
 
     async def _api(
@@ -592,9 +595,9 @@ class MattermostAdapter:
         if self.no_bot:  # plan B piece 14a: decided at the start, kept (nobot.py)
             raise RuntimeError(self.no_bot)
         if not self.reg_secret:
-            raise RuntimeError("MM_REG_SECRET is required for session_start")
+            raise BusRuntimeError("MM_REG_SECRET is required for session_start")
         if not self.register_url:
-            raise RuntimeError("MM_REGISTER_URL is required for session_start")
+            raise BusRuntimeError("MM_REGISTER_URL is required for session_start")
         # Already this session's bot (taken over after `claude --continue`, or a
         # second call): registering again would abandon it (RT-6.10).
         if self.session is not None and self.token:
@@ -1107,14 +1110,14 @@ class MattermostAdapter:
             raise RuntimeError(self.no_bot)
         short = name or (self.session.name if self.session else os.environ.get("MM_REG_BOT_NAME"))
         if not short:
-            raise RuntimeError("no agent name; pass name or call session_start first")
+            raise BusRuntimeError("no agent name; pass name or call session_start first")
         short = mm_name(short.removeprefix(session_file.agent_prefix()), "agent")
         uid = self.bot_id
         if not self.register_url:
-            raise RuntimeError("MM_REGISTER_URL is required for session_end")
+            raise BusRuntimeError("MM_REGISTER_URL is required for session_end")
         bearer = self.reg_secret or self.token
         if not bearer:
-            raise RuntimeError("MM_REG_SECRET or bot token required for session_end")
+            raise BusRuntimeError("MM_REG_SECRET or bot token required for session_end")
         resp = await self._http().delete(
             f"{self.register_url}/{short}",
             headers={"Authorization": f"Bearer {bearer}"},
@@ -1355,6 +1358,16 @@ class MattermostAdapter:
             raise _refused(exc, "header change") from exc
         if isinstance(raw, Mapping) and raw.get("id"):
             self._channels[channel_id] = channel_of(raw)
+
+    async def custom_emoji(self, name: str) -> bool:
+        """Whether Mattermost has a custom emoji of that name (`GET
+        /api/v4/emoji/name/<name>`, RT-6.6 step 7): a 403, a 404, a 5xx or a failure
+        is False."""
+        try:
+            raw = await self._api("GET", f"/api/v4/emoji/name/{quote(name, safe='')}")
+        except httpx.HTTPError:
+            return False
+        return isinstance(raw, Mapping) and raw.get("name") == name
 
     async def usernames(self, user_ids: set[str]) -> dict[str, str]:
         """{user_id: username}, cached; one request for all unknown ids."""
@@ -1820,7 +1833,7 @@ class MattermostAdapter:
     async def guest_channel_ids(self) -> set[str]:
         """The bot's guest channels (ADR-002, RT-6.22): every team channel it
         is a member of (open or private) other than its home, the lobby
-        (CB_MM_CHANNEL, lobby_ids) and the stats channel, and other than the
+        (CB_MM_CHANNEL, lobby_ids), and other than the
         team's default channels (TEAM_DEFAULT_CHANNELS) unless CB_MM_PROJECT_CHANNEL
         names them. The CB_MM_PROJECT_CHANNEL entries 2..n are among them once joined. Kept GUEST_TTL_SEC and
         forgotten on a membership event (forget_guests); raises when the
@@ -1834,17 +1847,12 @@ class MattermostAdapter:
                 and (c.name not in TEAM_DEFAULT_CHANNELS or c.name in named)}
         if team:
             team.discard(await self.work_channel_id())
-            for other in (self.lobby_lookup or self.lobby_channel_id, self._stats_channel_id):
-                try:
-                    team.discard(await other())
-                except Exception as exc:  # noqa: BLE001 — not there: nothing to leave out
-                    log.debug("channel left out of the guests: %s", exc)
+            try:  # #542: no bot joins the stats channel any more, so it needs no exception here
+                team.discard(await (self.lobby_lookup or self.lobby_channel_id)())
+            except Exception as exc:  # noqa: BLE001 — not there: nothing to leave out
+                log.debug("channel left out of the guests: %s", exc)
         self._guests = (now, frozenset(team))
         return set(team)
-
-    async def _stats_channel_id(self) -> str:
-        name = stats.channel()
-        return await self.get_channel_id(name) if name else ""
 
     async def join_channel(self, channel_name: str) -> str:
         cid = mm_id(await self.get_channel_id(channel_name), "channel")

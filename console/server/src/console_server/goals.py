@@ -379,7 +379,7 @@ def _waits(waits: list[dict[str, Any]], anchor: str | None, foreign: bool | None
 
 def _goal(home: str, rec: dict[str, Any], g: dict[str, Any], points: list[_Point],
           now: float, anchor: str | None, owners: Mapping[str, tuple[str, str]],
-          name: Callable[[str], str]) -> dict[str, Any]:
+          name: Callable[[str], str], alias: Callable[[str], str]) -> dict[str, Any]:
     est = g["estimate"]
     seen_at = est["at"] if est else rec["at"]
     waits = [s for s in g["steps"] if s["state"] == "waits-human"]
@@ -402,9 +402,12 @@ def _goal(home: str, rec: dict[str, Any], g: dict[str, Any], points: list[_Point
         # the coordinator's estimate, never the console's: null is n/a
         "estimate": None if est is None else {
             "percent": est["percent"], "end": est["end"],
-            "by": est["by"], "byName": name(est["by"]), "at": _ms(est["at"])},
+            "by": est["by"], "byName": name(est["by"]), "byAlias": alias(est["by"]),
+            "at": _ms(est["at"])},
         "writtenBy": rec["by"],
         "writtenByName": name(rec["by"]),
+        # the writer's readable name from its attest record (#522, RT-6.43 step 13), "" for none
+        "writtenByAlias": alias(rec["by"]),
         "writtenAt": _ms(rec["at"]),
         "stale": now - seen_at > STALE_SEC,
         # the writer's owner is not the operator: "written by an agent of <owner>" (RT-6.43
@@ -435,12 +438,14 @@ _STATE_ORDER = {"active": 0, "proposed": 1}
 def answer(book: GoalBook, *, visible: Collection[str],
            scope_homes: Mapping[str, Collection[str] | None], by: str, scope: str,
            anchor: str | None, owners: Mapping[str, tuple[str, str]],
-           name: Callable[[str], str], now: float, reading: str = "reading") -> dict[str, Any]:
+           name: Callable[[str], str], now: float, reading: str = "reading",
+           alias: Callable[[str], str] = lambda _agent: "") -> dict[str, Any]:
     """`/v1/goals`: the goals of the homes in view, grouped by `by` over the homes of
     `scope` (each scope's homes, None for every home in view), the finished ones apart.
     `visible`: the homes this login may see (Fleet.channels); a record of any other is left
     out. `owners`: agent -> (owner's anchor token, owner's name). `reading`: the state of
-    the session's reader (View.bus). The browser groups and computes nothing."""
+    the session's reader (View.bus). `name` and `alias`: an agent's shown and readable
+    name (Fleet.shown_name, Fleet.alias_of). The browser groups and computes nothing."""
     if by not in BY:
         raise ValueError(f"by is one of {', '.join(BY)}")
     if scope not in scope_homes:
@@ -453,7 +458,7 @@ def answer(book: GoalBook, *, visible: Collection[str],
         records += book.updates(home)
         points = book.points(home)
         rec = book.newest(home)
-        shown.extend(_goal(home, rec, g, points, now, anchor, owners, name) for g in rec["goals"])
+        shown.extend(_goal(home, rec, g, points, now, anchor, owners, name, alias) for g in rec["goals"])
 
     def within(s: str) -> list[dict[str, Any]]:
         homes = scope_homes[s]

@@ -116,7 +116,7 @@ async def test_two_homes_keep_two_crowns(home):
     await lease.command(home, "tick")
     assert lease.crown_held(BOT)
     assert await lease.command(home, "who") == "agent-me"
-    assert home.header == lease.BUS_HEADER
+    assert home.header == lease.bus_line(custom=False)
 
 
 async def test_a_member_whose_home_is_elsewhere_never_claims_the_crown(home):

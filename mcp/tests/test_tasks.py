@@ -400,9 +400,9 @@ _SKILL = Path(server.__file__).resolve().parents[3] / "skills" / "ai-agent-bus"
 # Per-load budgets, about 10 % over the 0.57.0 size (in brackets): SKILL.md is
 # the core every agent loads; the files next to it are read only when they apply.
 _SKILL_BUDGET = {
-    "SKILL.md": 20_190,                # + 100: OpenCode and pi shell scripts exit 3, no binary attachment there (RT-6.17 step 2, #469, #474); + 250: a DM without a bot goes over NATS or through the bridge, an offline one waits, a replayed one is checked (RT-6.47, #460); + 120 (#429): a foreign agent's `owner` is `unknown` with an `owner_reason` (RT-6.41 step 4), the old 19_680 below; + 20 (#474): `attach`'s `path` takes a plain name in the outbox; + 20 (#474, the delta read): the copy into the outbox taught;                # + 120: what a post with files over NATS answers (RT-6.33 step 5, #411); + 120: a `replayed` item: read its thread first (RT-6.42 step 12); + 140: a "Bus warning" line is the human's, no task (RT-6.34); + 40: the old corral host hooks named instead of a host-held token, and the sandbox decides (RT-6.18 step 15); + 80: a reply in an agent's thread wakes only it (RT-6.6 step 5, #207); (16726) was 22,144 before the runtime split; + RT-6.26, + go / no-go (RT-6.11), + 100: no BLOCKED on a human (RT-6.11), + 120: end the turn after an ask (RT-6.11), + 80: only_human (RT-6.25), + 160: the fields of ask_human (RT-6.11), + 120: the 👑's receipts (RT-6.12 step 7), + 80: `debug` grants nothing (RT-6.31), + 60: which fields the floor reads (RT-6.25 step 1), + 90: for_crown (RT-6.6 step 5), + 80: never answer only in the terminal (RT-6.2 step 2), + 220: how to attach a file, headless and offline (RT-6.33), + 180: never self-register in a corral sandbox (RT-6.18), + 310: one terminal sentence once the result is on the bus (RT-6.2 step 2) and the skill back after a compaction (RT-6.7), + 30: people see a NATS home only via a bridge (RT-6.36 step 6), + 30: a `not_approver` yes approves nothing (RT-6.42 step 9), + 120: one OpenCode session per process under corral (RT-6.20 step 1)
+    "SKILL.md": 20_700,                # + 130: a waiting login's link and code are never posted, only the human runs /ai-agent-bus:login (#511, RT-6.34); + 230: with CB_SETTINGS_URL, off the bus by a fingerprint: never propose a change to CB_SETTINGS_FINGERPRINT or copy the computed value, tell the human (RT-6.48 step 10); + 100: OpenCode and pi shell scripts exit 3, no binary attachment there (RT-6.17 step 2, #469, #474); + 250: a DM without a bot goes over NATS or through the bridge, an offline one waits, a replayed one is checked (RT-6.47, #460); + 120 (#429): a foreign agent's `owner` is `unknown` with an `owner_reason` (RT-6.41 step 4), the old 19_680 below; + 20 (#474): `attach`'s `path` takes a plain name in the outbox; + 20 (#474, the delta read): the copy into the outbox taught;                # + 120: what a post with files over NATS answers (RT-6.33 step 5, #411); + 120: a `replayed` item: read its thread first (RT-6.42 step 12); + 140: a "Bus warning" line is the human's, no task (RT-6.34); + 40: the old corral host hooks named instead of a host-held token, and the sandbox decides (RT-6.18 step 15); + 80: a reply in an agent's thread wakes only it (RT-6.6 step 5, #207); (16726) was 22,144 before the runtime split; + RT-6.26, + go / no-go (RT-6.11), + 100: no BLOCKED on a human (RT-6.11), + 120: end the turn after an ask (RT-6.11), + 80: only_human (RT-6.25), + 160: the fields of ask_human (RT-6.11), + 120: the 👑's receipts (RT-6.12 step 7), + 80: `debug` grants nothing (RT-6.31), + 60: which fields the floor reads (RT-6.25 step 1), + 90: for_crown (RT-6.6 step 5), + 80: never answer only in the terminal (RT-6.2 step 2), + 220: how to attach a file, headless and offline (RT-6.33), + 180: never self-register in a corral sandbox (RT-6.18), + 310: one terminal sentence once the result is on the bus (RT-6.2 step 2) and the skill back after a compaction (RT-6.7), + 30: people see a NATS home only via a bridge (RT-6.36 step 6), + 30: a `not_approver` yes approves nothing (RT-6.42 step 9), + 120: one OpenCode session per process under corral (RT-6.20 step 1); + 150: a move of the crown is told, the line never acted on (ADR-007 amendment 2 point 2, RT-6.6 step 11); + 100: OpenCode and pi shell scripts exit 3, no binary attachment there (RT-6.17 step 2, #469, #474); + 250: a DM without a bot goes over NATS or through the bridge, an offline one waits, a replayed one is checked (RT-6.47, #460); + 120 (#429): a foreign agent's `owner` is `unknown` with an `owner_reason` (RT-6.41 step 4), the old 19_680 below; + 20 (#474): `attach`'s `path` takes a plain name in the outbox; + 20 (#474, the delta read): the copy into the outbox taught;                # + 120: what a post with files over NATS answers (RT-6.33 step 5, #411); + 120: a `replayed` item: read its thread first (RT-6.42 step 12); + 140: a "Bus warning" line is the human's, no task (RT-6.34); + 40: the old corral host hooks named instead of a host-held token, and the sandbox decides (RT-6.18 step 15); + 80: a reply in an agent's thread wakes only it (RT-6.6 step 5, #207); (16726) was 22,144 before the runtime split; + RT-6.26, + go / no-go (RT-6.11), + 100: no BLOCKED on a human (RT-6.11), + 120: end the turn after an ask (RT-6.11), + 80: only_human (RT-6.25), + 160: the fields of ask_human (RT-6.11), + 120: the 👑's receipts (RT-6.12 step 7), + 80: `debug` grants nothing (RT-6.31), + 60: which fields the floor reads (RT-6.25 step 1), + 90: for_crown (RT-6.6 step 5), + 80: never answer only in the terminal (RT-6.2 step 2), + 220: how to attach a file, headless and offline (RT-6.33), + 180: never self-register in a corral sandbox (RT-6.18), + 310: one terminal sentence once the result is on the bus (RT-6.2 step 2) and the skill back after a compaction (RT-6.7), + 30: people see a NATS home only via a bridge (RT-6.36 step 6), + 30: a `not_approver` yes approves nothing (RT-6.42 step 9), + 120: one OpenCode session per process under corral (RT-6.20 step 1)
     "runtime-claude-code.md": 4_850,    # (4417)
-    "runtime-no-hooks.md": 2_760,       # (2381) + 160: no ⏳ without turn hooks (RT-6.6 step 10)
+    "runtime-no-hooks.md": 2_920,       # (2381) + 160: no ⏳ without turn hooks (RT-6.6 step 10); + 160: Vibe named, its 50 s per wait_for_events call and polling after ask_human (#532)
     "self-registration.md": 2_460,      # (2234) + 10: never in a corral sandbox (RT-6.18)
     "channels.md": 2_200,               # RT-6.22: home, guests, lobby
 }
@@ -451,12 +451,14 @@ def test_static_budget():
     # + 420: hand over at about 75 % context; over NATS to the agent the HANDOVER names (RT-6.6 step 4, #454)
     # + 1,050: the goal record and its update rule (RT-6.46)
     # + 110: a foreign writer's record is left, not republished (RT-6.46 step 7)
-    assert len((skill / "coordinator.md").read_text()) <= 9_760  # + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + `/agent-mandate` (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
+    # + 420: release(to=) and its rule, a move told by crown_moved (ADR-007 amendment 2 points 2 and 3)
+    assert len((skill / "coordinator.md").read_text()) <= 10_180  # + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + `/agent-mandate` (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
     coord = (skill / "coordinator.md").read_text()
     assert "`written_by_foreign`" in coord and "ask your human" in coord  # RT-6.46 step 7: the crown-change rule
     # cleandoc: Python 3.13 strips a docstring's indentation, older ones don't.
     # + RT-6.14 step 9: scope="all", the overview across homes (#141)
-    assert len(inspect.cleandoc(server.coordinator.__doc__)) <= 425 + 90 + 80
+    # + 70: release's `to` and its rule, the crown_moved event (ADR-007 amendment 2 points 2 and 3)
+    assert len(inspect.cleandoc(server.coordinator.__doc__)) <= 425 + 90 + 80 + 70
 
 
 # The MCP instructions per variant: (host-managed, hosted, unavailable) ×
@@ -521,7 +523,27 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # checkout or worktree, not only corral (RT-6.17 step 2, RT-6.20 step 1).
 # #326 (RT-6.46): the new goal tool (its name, docstring and arguments) and coordinator.md's rule.
 # #364, decision 6: the goal tool says written_by_foreign and the waiting step's bare login; coordinator.md leaves a foreign writer's record.
-_MODEL_TEXT_SHA256 = "851f528c39c0165c99eb0353675c07961e4a265debd0f198e5510830ff6f0e7a"
+# #539 (ADR-007 amendment 2 points 2 and 3): coordinator's `to` and docstring, the crown_moved event's
+# tag attributes, SKILL.md's and coordinator.md's lines on a move told and release(to=).
+# RT-6.48 (the host's side of the served settings): SKILL.md says to propose no change to
+# CB_SETTINGS_FINGERPRINT and tell the human; bus_info's docstring names `settings`.
+# #511 (RT-6.34 steps 9 to 11): bus_info's doc names `login`; SKILL.md's line on the login's link
+# and code and the login command.
+# #464 (RT-6.20 and RT-6.27 step 1, package mode): the plugin's and the extension's new
+# sentences are lines for the person (OpenCode's log, pi's UI notice) on a refused package
+# start, and code comments; none reaches the model. The read of #557 and the owner's
+# decision of 2026-12-03 (bus ask n1:ai-agent-bus-dev:8036, an own environment with hashes):
+# the same kind of lines and comments, reworded.
+# The read of #557 (n1:ai-agent-bus-dev:8098): the same lines, the interpreter found by uv.
+# #542 (RT-6.9 step 3): the stats_report tool is removed, its name, docstring and argument with
+# it (the owner's answer of 2026-12-04: the console's stats page replaces it); shorter.
+# #532 (Mistral Vibe at the basic level): SKILL.md's and runtime-no-hooks.md's no-hooks lists
+# name Vibe; runtime-no-hooks.md says a wait_for_events call there waits at most 50 s and to
+# keep polling after ask_human.
+# The typed code (the owner's go of 2026-12-04, RT-6.34 step 4): the OpenCode plugin's and the pi
+# extension's own login line, a line for the person, says to open the plain link, log in and type
+# the code shown there, instead of "the page shows the code, approve only if it matches".
+_MODEL_TEXT_SHA256 = "011077dde1267c9b597de5f8f2a035c7230099663c3e225f3953674acfb9df54"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
@@ -777,14 +799,20 @@ async def test_a_crashing_tool_names_its_cause():
 def test_a_cause_that_may_hold_a_credential_names_the_type_only():
     from mattermost_ai_agent_bus import server as srv
 
-    for text in ("posting failed token=SECRETSECRET", '{"token": "abc123xyz"}',
-                 "nats://bot:hunter2@host:4222", "api_key=abcdefgh", "Bearer abcdef",
-                 "passwd=hunter22", "pwd=hunter2", "credentials=a:b1234567",
-                 "session_id=abcdefgh", "sig=abcdefgh", "invalid password 'hunter2'",
-                 "password=abc", "token: expired", "Basic dXNlcjpwYXNz",
-                 "X-Enrollment-Secret abc123", "a" * 20):
+    # #408: a secret's word hides the text, a value without one is redacted (secret_scan.error_text;
+    # the full corpus in test_secret_scan, the bus's own refusals in test_bus_error)
+    for text, value in (("posting failed token=SECRETSECRET", "SECRETSECRET"),
+                        ('{"token": "abc123xyz"}', "abc123xyz"), ("nats://bot:hunter2@host:4222", "hunter2"),
+                        ("api_key=abcdefgh", "abcdefgh"), ("Bearer abcdef", "abcdef"),
+                        ("passwd=hunter22", "hunter22"), ("pwd=hunter2", "hunter2"),
+                        ("credentials=a:b1234567", "b1234567"), ("session_id=abcdefgh", "abcdefgh"),
+                        ("sig=abcdefgh", "abcdefgh"), ("invalid password 'hunter2'", "hunter2"),
+                        ("password=abc", "=abc"), ("Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
+                        ("X-Enrollment-Secret abc123", "abc123"), ("a" * 20, "a" * 20)):
         got = srv._cause_text(RuntimeError(text))
-        assert "details hidden" in got and "SECRETSECRET" not in got, (text, got)
+        assert value not in got and ("[redacted]" in got or "details hidden" in got), (text, got)
+    # a text is judged whole (the crown's read of #530); one over secret_scan.MAX_LINE hides
+    assert "details hidden" in srv._cause_text(RuntimeError("x" * 5000))
     assert srv._cause_text(RuntimeError("boom")) == "RuntimeError: boom"
     # what must stay readable: a path without a secret word or a long run
     for text in ("post failed with 403", "the thread is gone"):
@@ -803,14 +831,16 @@ def test_an_id_in_a_cause_is_no_credential():
         assert "details hidden" not in got and text in got, got
     got = srv._cause_text(RuntimeError("the agent nats-zaw46q5xueykrszja7mp3tu47 is gone"))
     assert "details hidden" not in got, got
-    # a run that only looks like an id stays hidden, and so does a named secret
-    for text in ("abcdefghijklmnopqrstuvwx", "A1b2C3d4" * 4, "a" * 33, "token=abcdefgh"):
-        assert "details hidden" in srv._cause_text(RuntimeError(text)), text
+    # a run that only looks like an id is redacted, and so is a named secret's value (#408)
+    for text, value in (("abcdefghijklmnopqrstuvwx", "abcdefghijklmnopqrstuvwx"), ("A1b2C3d4" * 4, "A1b2C3d4"),
+                        ("a" * 33, "a" * 33), ("token=abcdefgh", "abcdefgh")):
+        got = srv._cause_text(RuntimeError(text))
+        assert value not in got and ("[redacted]" in got or "details hidden" in got), (text, got)
     # #441's review: a bare 26-character run is a Mattermost token's shape, not an id — it is
     # shown only in a NotFound that names it, never bare and never in another cause.
     bare = "z" * 26
-    assert "details hidden" in srv._cause_text(RuntimeError(f"login failed for {bare}"))
-    assert "details hidden" in srv._cause_text(type("NotFound", (Exception,), {})(bare))
+    assert bare not in srv._cause_text(RuntimeError(f"login failed for {bare}"))
+    assert bare not in srv._cause_text(type("NotFound", (Exception,), {})(bare))
     assert bare in srv._cause_text(type("NotFound", (Exception,), {})("post " + bare))
 
 

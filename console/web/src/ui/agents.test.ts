@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
-import type { AgentCard, AgentState, Ask } from "../api/types"
-import { agentName, askerName, openAsksFirst, tokenCount } from "./agents"
+import { AGENT_STATES, type AgentCard, type AgentState, type Ask } from "../api/types"
+import { sourceText } from "../sourceText"
+import { agentName, aliasText, askerName, openAsksFirst, readableName, stateClass, tokenCount } from "./agents"
 
 describe("tokenCount (#201)", () => {
   it("shortens for a dense cell and says n/a for null, never 0", () => {
@@ -51,6 +52,43 @@ describe("an agent's name (#199)", () => {
   })
 })
 
+describe("an agent's readable name (#522, RT-6.43 step 11)", () => {
+  const nats = "lt4o2y33mef6cbqsc5gf6qgcc"
+
+  it("shows the attest record's alias first, the server's name beside it, the bus id in the title", () => {
+    const c = card(nats, "working", { displayName: nats, alias: "dion-agent-bus-lt4o" })
+    expect(agentName(c)).toEqual({ text: "dion-agent-bus-lt4o", shared: false, id: nats, sub: nats })
+    // beside it the server's name, never a stated name another card states too
+    const shared = card(nats, "working", { displayName: nats, statedName: "agent-same", nameShared: true,
+      alias: "dion-agent-bus-lt4o" })
+    expect(agentName(shared)).toEqual({ text: "dion-agent-bus-lt4o", shared: false, id: nats, sub: nats })
+  })
+
+  it("keeps the hash as the whole display without one, or with one not in the service's form", () => {
+    const plain = { text: nats, shared: false, id: nats }
+    for (const alias of [undefined, "", "nodash", "Dion-agent", `dion-${"x".repeat(40)}`, "dion-agent\u0007",
+      "dion-agent\u202e", "<b>dion-x</b>", "dion agent-x"]) {
+      expect(agentName(card(nats, "working", { displayName: nats, alias }))).toEqual(plain)
+    }
+    expect(readableName(42)).toBe("")
+    expect(readableName(null)).toBe("")
+    expect(readableName("dion-agent-bus-lt4o")).toBe("dion-agent-bus-lt4o")
+  })
+
+  it("names an ask's agent by the ask row's alias when the console holds no card", () => {
+    expect(askerName({ by: nats, displayName: nats, alias: "dion-agent-bus-lt4o" }, []))
+      .toEqual({ text: "dion-agent-bus-lt4o", shared: false, id: nats, sub: nats })
+    expect(askerName({ by: nats, displayName: nats, alias: "<i>x-y</i>" }, []))
+      .toEqual({ text: nats, shared: false, id: nats })
+  })
+
+  it("puts it in a sentence with the name in brackets, else the name alone", () => {
+    expect(aliasText("dion-agent-bus-lt4o", "lt4o2y33")).toBe("dion-agent-bus-lt4o (lt4o2y33)")
+    expect(aliasText("", "lt4o2y33")).toBe("lt4o2y33")
+    expect(aliasText("bad\u0000-alias", "lt4o2y33")).toBe("lt4o2y33")
+  })
+})
+
 describe("the open asks on top", () => {
   const ask = (id: string, at: number, extra: Partial<Ask> = {}): Ask => ({
     id, by: "agent-a", displayName: "agent-a", home: "~bus-dev", kind: "approval",
@@ -64,5 +102,30 @@ describe("the open asks on top", () => {
       ask("may", 4, { mayAnswer: true }), ask("expired", 2, { end: "expired" }),
     ])
     expect(rows.map((a) => a.id)).toEqual(["mine", "may", "old", "expired"])
+  })
+})
+
+describe("the state pill (ADR-015 point 5, the console server's state_of)", () => {
+  const css = sourceText("app.css")
+
+  it("has a pill of its own for every state word the server sends", () => {
+    for (const state of ["waiting", "working", "listening", "idle", "online", "offline"]) {
+      expect(stateClass(state)).toBe(state)
+      expect(css).toMatch(new RegExp(`\\.pill--${state}\\b[^{]*\\{`))
+    }
+    expect(stateClass("dreaming")).toBe("other")
+  })
+
+  it("colours waiting amber and idle neutral, from the tokens", () => {
+    expect(css).toContain("--state-waiting: var(--step-check);")
+    expect(css).toContain(".pill--waiting { color: var(--state-waiting);")
+    expect(css).toMatch(/\.pill--idle[^{]*\{ color: var\(--muted\); background: var\(--idle-bg\); \}/)
+  })
+
+  it("orders the list by the server's precedence, offline last", () => {
+    const shown = AGENT_STATES.filter((s) => ["waiting", "working", "listening", "idle", "online", "offline"].includes(s))
+    expect(shown).toEqual(["waiting", "working", "listening", "idle", "online", "offline"])
+    // the older words sit beside the word they stand for
+    expect(AGENT_STATES.indexOf("bus")).toBe(AGENT_STATES.indexOf("working") + 1)
   })
 })

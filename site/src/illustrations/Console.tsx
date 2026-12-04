@@ -2,8 +2,8 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { Avatar, Badge, Bar, Stage, States, Text, Window, type Act, type Theme } from '../kit'
 import './console.css'
 
-// The operator console as planned (ADR-015, ADR-016), drawn as a preview,
-// not a screenshot of the pilot. The page says so above the
+// The operator console (ADR-015), drawn as a preview,
+// not a screenshot. The page says so below the
 // picture and the window carries a "Preview" badge of its own.
 //
 // One window in the console's agreed design (2026-11-25): a top bar with the
@@ -27,10 +27,10 @@ async function script(a: Act<S>) {
 
 type Row = { name: string; who: string; task: number; state: 'working' | 'listening' | 'idle' }
 const ROWS: Row[] = [
-  { name: 'agent-laptop-api-3f2a1c', who: 'Laptop', task: 120, state: 'working' },
-  { name: 'agent-build-docs-7e05b2', who: 'Build', task: 96, state: 'working' },
-  { name: 'agent-desk-web-9c41d0', who: 'Desk', task: 108, state: 'listening' },
-  { name: 'agent-ci-tests-52be7d', who: 'Runner', task: 84, state: 'idle' },
+  { name: 'builder-a', who: 'Builder', task: 120, state: 'working' },
+  { name: 'docs-b', who: 'Docs', task: 96, state: 'working' },
+  { name: 'lead-a', who: 'Lead', task: 108, state: 'listening' },
+  { name: 'tester-a', who: 'Tester', task: 84, state: 'idle' },
 ]
 
 const TONE = { working: 'accent', listening: 'success', idle: 'neutral' } as const

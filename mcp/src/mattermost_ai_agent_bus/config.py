@@ -88,6 +88,13 @@ RENAMED: dict[str, tuple[str, ...]] = {
     # Plan B piece 14b: new, no old spelling (ADR-014, the owner's decision of
     # 2026-11-27; docs/env-names.md, "Goes with the registrar"). Unset: off.
     "CB_RECORDS_URL": (),
+    # Release 0.110.0, the settings a console serves (ADR-015, the addition of
+    # 2026-12-03; RT-6.48 steps 8 onward): new, no old spelling. Unset: as before.
+    "CB_SETTINGS_URL": (),
+    "CB_SETTINGS_FINGERPRINT": (),
+    # Release 0.110.0, set by an OpenCode or pi package (RT-6.20 and RT-6.27 step 1):
+    # the commit it started this server from; informs only. New, no old spelling.
+    "CB_RUNNING_COMMIT": (),
     # Hooks and scripts (the ones this package reads or passes on).
     "CB_AGENT_SESSION_FILE": ("MM_AGENT_SESSION_FILE",),
     "CB_MM_BOT_TOKEN_FD": ("MM_BOT_TOKEN_FD",),
@@ -240,9 +247,16 @@ HOOK_WRITTEN = frozenset({
 })
 
 
+# New names nothing on a host reads any more (the host installer went in 0.106.0): their old
+# names set alone still refuse, but the refusal says to remove them, not to set the new name.
+# CB_ENV_UNREAD in bin/mm-agent-lib.sh is the same set; a test holds both to it.
+UNREAD = frozenset({"CB_RELEASE_SIGNERS", "CB_RELEASE_URL"})
+
+
 def refusal(old: str, new: str, environ: Mapping[str, str] | None = None) -> str:
     """The reason an old name set alone refuses the start (names only)."""
-    why = f"{old} is no longer read since {REMOVED_IN}; set {new} instead"
+    why = (f"{old} is no longer read since {REMOVED_IN}, and nothing on a host replaces it: remove it" if new in UNREAD
+           else f"{old} is no longer read since {REMOVED_IN}; set {new} instead")
     if old in HOOK_WRITTEN and keyless_sandbox(environ):
         why += (" (an old corral host hook wrote it here, from a release before 0.103.0: remove"
                 " the mm-bus entries under preStart and postEnd in ~/.config/corral/config.yml)")

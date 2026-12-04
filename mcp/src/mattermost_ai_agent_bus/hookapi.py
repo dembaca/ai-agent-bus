@@ -553,10 +553,10 @@ class HookAPI:
             log.warning("hook API %s %s refused: %s", method, url.path, why)
             return 403, {"error": why, "client_session": "refused"}
         query = {k: v[-1] for k, v in parse_qs(url.query).items()}
-        payload: Any = {"data": raw} if route is files_route else json.loads(raw) if raw else {}
-        if not isinstance(payload, dict):
-            return 400, {"error": "body must be a JSON object"}
-        if route in (instructions, login_link, login_shown, notice_shown):
+        payload, refused = _body(route, method, raw, query)
+        if refused is not None:
+            return refused
+        if route in _NO_CLIENT_ROUTES:
             # Need no chat client: a session asks before its server is up or a bot is
             # registered, and gets the answer whatever the bus session's state (#153,
             # #155, #198), the theft warning likewise (RT-6.34).
@@ -704,6 +704,23 @@ class _Poll:
         """Empty; reason "replaced" when a newer request took over, so a
         client can back off instead of asking again at once."""
         return {**turnend.no_wake(), "reason": REPLACED} if self.replaced else turnend.no_wake()
+
+
+def _body(route: Route, method: str, raw: bytes,
+          query: Mapping[str, str] | None = None) -> tuple[dict[str, Any], Reply | None]:
+    """The request's body as its route takes it (a file's bytes as `data`, else a JSON object),
+    or the reply that refuses it: no JSON object (400), or a body or query the shell posts - a
+    post, a reply, a file and its name, a status label - that carries the waiting login
+    approval's code or link (RT-6.34 step 11, 422; the login's own routes carry none)."""
+    from . import login as login_mod
+
+    payload: Any = {"data": raw} if route is files_route else json.loads(raw) if raw else {}
+    if not isinstance(payload, dict):
+        return {}, (400, {"error": "body must be a JSON object"})
+    if method == "POST" and route not in _LOGIN_ROUTES and (
+            refusal := login_mod.refusal_in(payload, dict(query or {}))):
+        return payload, (422, {"error": refusal})
+    return payload, None
 
 
 async def _give_up(check: asyncio.Future[Reply]) -> None:
@@ -1312,8 +1329,8 @@ def _line_text(link: str, code: str, expires_in: int) -> str:
     """The one wording of the terminal line (#198), for the turn end and for the
     start hooks that ask `/v1/login`."""
     minutes = max(1, expires_in // 60)
-    return (f"Bus login: open {link} — the page shows the code {code}. "
-            f"Approve only if it matches; the code is good for {minutes} min.")
+    return (f"Bus login: open {link}, log in and type the code {code} shown here; "
+            f"the code is good for {minutes} min.")
 
 
 async def turn_end(client: ChatPort, query: Mapping[str, str],
@@ -1467,10 +1484,12 @@ async def instructions(client: ChatPort, query: Mapping[str, str], body: Mapping
 
 def start_notes() -> list[str]:
     """What a session's start line says besides the login (#261): every unknown `CB_` name
-    and why no NATS login starts. Names, never values."""
-    from . import config, lease
+    and why no NATS login starts; that the served settings keep the bus off (RT-6.48).
+    Names, never values."""
+    from . import config, hostsettings, lease
 
-    return [*config.unknown_names(), *([n] if (n := lease.left_out_note()) else [])]
+    return [*config.unknown_names(), *([n] if (n := lease.left_out_note()) else []),
+            *([n] if (n := hostsettings.note()) else [])]
 
 
 async def login_link(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
@@ -1499,6 +1518,28 @@ async def login_shown(client: ChatPort, query: Mapping[str, str], body: Mapping[
     if running is not None:
         running.shown()
     return 200, {}
+
+
+async def login_state(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
+    """The NATS login's state for the login command (RT-6.34 step 10): what `bus_info.login`
+    says, the same keys and values; `state` "none" without a login. Never a token."""
+    from . import server  # the cause rule is the server's; imported here, not at load, against a cycle
+
+    return 200, server.login_info()
+
+
+async def login_again(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
+    """A new approval now, for the login command's `again` (RT-6.34 step 10): started in the
+    background unless a grant waits, a cooldown runs or a token is held, never more than
+    `login.AGAIN_MAX` an hour; the answer is the state after it, as `GET /v1/login/state`.
+    503 when no login runs in this session."""
+    from . import login as login_mod
+    from . import server
+
+    running = login_mod.current()
+    if running is None:
+        return 503, {"error": "no NATS login in this session", **server.login_info()}
+    return 200, server.login_info(running.again())
 
 
 async def notice_shown(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
@@ -1541,9 +1582,17 @@ _ROUTES: dict[tuple[str, str], Route] = {
     ("GET", "/v1/instructions"): instructions,
     ("GET", "/v1/login"): login_link,
     ("POST", "/v1/login/shown"): login_shown,
+    ("GET", "/v1/login/state"): login_state,
+    ("POST", "/v1/login/again"): login_again,
     ("POST", "/v1/notice/shown"): notice_shown,
     ("POST", "/v1/waiting"): waiting,
 }
+# Routes that need no chat client: a session asks before its server is up or a bot is registered,
+# and gets the answer whatever the bus session's state (#153, #155, #198, RT-6.34).
+_NO_CLIENT_ROUTES = frozenset({instructions, login_link, login_shown, notice_shown, login_state,
+                               login_again})
+# The login's own routes, which the outbound check of RT-6.34 step 11 leaves alone.
+_LOGIN_ROUTES = frozenset({login_link, login_shown, login_state, login_again})
 # Routes that make several Mattermost calls: at most MAX_HEAVY_RUNS at once.
 _HEAVY_ROUTES = frozenset({pending, presence, post_route, reply_route, files_route, turn_end, wake,
                            handoff})

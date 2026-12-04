@@ -82,6 +82,7 @@ class FakeNats:
         self.server_now = 0.0  # the newest server time seen (RT-6.38)
         self.claims: dict[str, dict[str, tuple[int, float]]] = {}  # channel -> agent -> (sequence, server time)
         self.echo_age = 0.0  # monotonic seconds since the own presence came back (RT-6.38 step 2)
+        self.echo_wall_age: float | None = None  # its wall-clock age when a test sets one (#539)
         # People over NATS (RT-6.42): the bridge's signals, the login service's account records.
         self.switched: set[str] = set()
         self.prefixes: dict[str, str] = {}  # channel -> the bot prefix its signal named (RT-6.36 step 4)
@@ -119,6 +120,11 @@ class FakeNats:
 
     def own_echo_age(self) -> float:
         return self.echo_age
+
+    def own_echo_proof_age(self) -> float:
+        """The monotonic age, or the wall age when a test sets one (a sleep, a clock set back)."""
+        wall = self.echo_wall_age if self.echo_wall_age is not None else self.echo_age
+        return float("inf") if wall < 0 else max(self.echo_age, wall)
 
     def claim_flags(self, channel: str) -> dict[str, tuple[bool, str]]:
         return {a: self.flags.get(channel, {}).get(a, (False, "")) for a in self.claims.get(channel, {})}
@@ -663,14 +669,18 @@ async def test_threads_and_reads_come_from_the_memory() -> None:
     r = (await port.reactions("n1:home:10"))[0]
     assert (r.user_id, r.post_id, r.emoji_name) == (BOB, "n1:home:10", "eyes")
     assert await port.reactions("n1:home:99") == []
-    with pytest.raises(NotFound):
+    with pytest.raises(NotFound) as missing:
         await port.thread("n1:home:99")
+    # #408: the bus wrote it, so the error line reads whole (0.108.0's gate hid it for "session")
+    from mattermost_ai_agent_bus.server import _cause_text
+    assert _cause_text(missing.value) == "BusNotFound: the post is not in this session's NATS memory"
     # the unread count sees the newest NATS post, which Mattermost does not know
     (home,) = [c for c in await port.member_channels() if c.channel_id == WORK]
     assert home.nats and home.nats_last_post_at == (await port.channel_posts(WORK))[0].create_at
     assert await port.post_channel_id("n1:home:10") == WORK
-    with pytest.raises(NotFound):
+    with pytest.raises(NotFound) as missing:
         await port.post_channel_id("n1:nothome:10")
+    assert "details hidden" not in _cause_text(missing.value)
 
 
 async def test_the_memory_is_bounded_per_channel_and_the_oldest_go() -> None:

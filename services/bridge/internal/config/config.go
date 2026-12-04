@@ -27,6 +27,7 @@ type Config struct {
 	MMPlainHTTP bool     // derived: http to a host that is not loopback, allowed by MMAllowHTTP; the token goes in clear text
 	MMToken     string   // CB_BRIDGE_MM_TOKEN_FILE
 	MMTeam      string   // CB_BRIDGE_MM_TEAM
+	ConsoleURL  string   // CB_BRIDGE_CONSOLE_URL as its origin (netloc.ConsoleOrigin): the header's link (RT-6.6 step 7); "" none
 	Homes       []string // CB_BRIDGE_HOMES, the home channel names to mirror
 	Prefix      string   // CB_BRIDGE_PROPS_PREFIX, the homes' MM_PROPS_PREFIX (CB_PROPS_PREFIX from 0.103.0)
 	KVBucket    string   // CB_BRIDGE_KV_BUCKET, default BUS_BRIDGE
@@ -68,6 +69,9 @@ type Config struct {
 	// serves the record signed with the same key.
 	ReleaseSignersFile string // CB_BRIDGE_RELEASE_SIGNERS_FILE
 	ReleaseVersion     string // CB_BRIDGE_RELEASE_VERSION: v<x.y.z>, latest, or empty (keys only)
+	// ReleaseWithdrawn is CB_BRIDGE_RELEASE_WITHDRAWN as set: comma-separated
+	// v<x.y.z>, checked by release.New at the start; empty: no claim.
+	ReleaseWithdrawn string
 
 	// BotKeep is CB_BRIDGE_MM_BOT_KEEP, default 24h, at least 1h: the sweep
 	// disables a bot the bridge made once its agent showed no presence for
@@ -111,8 +115,10 @@ func Load(env *Env) (Config, error) {
 	trustedProxies := strings.TrimSpace(get("CB_BRIDGE_TRUSTED_PROXIES", ""))
 	releaseSigners := strings.TrimSpace(get("CB_BRIDGE_RELEASE_SIGNERS_FILE", ""))
 	releaseVersion := strings.TrimSpace(get("CB_BRIDGE_RELEASE_VERSION", ""))
+	releaseWithdrawn := strings.TrimSpace(get("CB_BRIDGE_RELEASE_WITHDRAWN", ""))
 	// new in #151 step 2: no old spelling
 	botKeep := strings.TrimSpace(get("CB_BRIDGE_MM_BOT_KEEP", ""))
+	consoleURL := strings.TrimSpace(get("CB_BRIDGE_CONSOLE_URL", ""))
 	c := Config{
 		NATSURL:     strings.TrimSpace(get("CB_BRIDGE_NATS_URL", "BRIDGE_NATS_URL")),
 		SeedFile:    strings.TrimSpace(get("CB_BRIDGE_NATS_SEED_FILE", "BRIDGE_NATS_SEED_FILE")),
@@ -141,6 +147,7 @@ func Load(env *Env) (Config, error) {
 		RecordsBucket:       recordsBucket,
 		ReleaseSignersFile:  releaseSigners,
 		ReleaseVersion:      releaseVersion,
+		ReleaseWithdrawn:    releaseWithdrawn,
 	}
 	if bad != nil {
 		return Config{}, bad
@@ -293,11 +300,56 @@ func Load(env *Env) (Config, error) {
 			return Config{}, err
 		}
 	}
-	if (c.ReleaseSignersFile != "" || c.ReleaseVersion != "") && c.SigningKeyFile == "" {
-		return Config{}, fmt.Errorf("CB_BRIDGE_RELEASE_SIGNERS_FILE and CB_BRIDGE_RELEASE_VERSION need " +
-			"CB_BRIDGE_SIGNING_KEY_FILE: the release record is signed with the bridge's own key")
+	if err := c.checkLast(consoleURL); err != nil {
+		return Config{}, err
 	}
 	return c, nil
+}
+
+// checkLast checks the release settings (checkRelease) and sets ConsoleURL from
+// CB_BRIDGE_CONSOLE_URL as set: its origin by netloc.ConsoleOrigin, or a start
+// error that names the setting and the rule, never the address.
+func (c *Config) checkLast(consoleURL string) error {
+	if err := c.checkRelease(); err != nil {
+		return err
+	}
+	if consoleURL == "" {
+		return nil
+	}
+	origin, err := netloc.ConsoleOrigin(consoleURL)
+	if err != nil {
+		return fmt.Errorf("CB_BRIDGE_CONSOLE_URL is no console address for the header's link: %w", err)
+	}
+	c.ConsoleURL = origin
+	return nil
+}
+
+// ReleaseOn says whether any release setting is set: the bridge then serves
+// the release record, or does not start when the settings are refused.
+func (c Config) ReleaseOn() bool {
+	return c.ReleaseSignersFile != "" || c.ReleaseVersion != "" || c.ReleaseWithdrawn != ""
+}
+
+// checkRelease refuses release settings the record cannot be made from: every
+// one needs the bridge's own key, and the withdrawn list also the release
+// signers, the record it belongs to; the reason names what is missing.
+func (c Config) checkRelease() error {
+	var missing []string
+	if c.ReleaseWithdrawn != "" && c.ReleaseSignersFile == "" {
+		missing = append(missing, "CB_BRIDGE_RELEASE_SIGNERS_FILE")
+	}
+	if c.ReleaseOn() && c.SigningKeyFile == "" {
+		missing = append(missing, "CB_BRIDGE_SIGNING_KEY_FILE")
+	}
+	switch {
+	case len(missing) == 0:
+		return nil
+	case c.ReleaseWithdrawn != "":
+		return fmt.Errorf("CB_BRIDGE_RELEASE_WITHDRAWN needs %s: the withdrawn list is a claim of the release "+
+			"record, which names the release signers and is signed with the bridge's own key", strings.Join(missing, " and "))
+	}
+	return fmt.Errorf("CB_BRIDGE_RELEASE_SIGNERS_FILE, CB_BRIDGE_RELEASE_VERSION and CB_BRIDGE_RELEASE_WITHDRAWN need " +
+		"CB_BRIDGE_SIGNING_KEY_FILE: the release record is signed with the bridge's own key")
 }
 
 // checkCommands validates the slash commands' settings and reads their token

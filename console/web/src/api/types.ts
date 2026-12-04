@@ -9,19 +9,23 @@
 // `display_name`); `http.ts` maps the wire to the app's camelCase types —
 // the mock speaks the app's shapes directly.
 
-/** An agent's state, as the presence lease keeps it (ADR-015 point 5,
- * quoting lease.py): `offline` when the lease ran out, no fresh presence.
- * Until presence carries the state words it carries format v1's
- * `online`/`away` instead — so both spellings are heard, and a state the
- * console does not know lands in the Kanban's catch-all (point 6).
- * WAITING, BLOCKED and BYE are words of posts, not states. */
+/** An agent's state as the console server reads it (ADR-015 point 5,
+ * `Fleet.state_of`), the first that holds: `offline` at a bye or no fresh
+ * presence; `waiting` while one of its asks waits on a human; the state word
+ * its presence states (`bus` shown as `working`), `listening`, `idle`; else
+ * `online` (or `away`) from an MCP server before 0.105.0, which states no word.
+ * The agent's own claim, display only. `bus` and `silent` are older words of
+ * the Mattermost status text; a state the console does not know shows as
+ * "other". WAITING, BLOCKED and BYE are also words of posts; `waiting` here is
+ * an open ask, not a post. */
 export type AgentState =
-  | "working" | "listening" | "bus" | "idle" | "silent" | "offline"
-  | "online" | "away"
+  | "waiting" | "working" | "listening" | "idle" | "online" | "offline"
+  | "bus" | "away" | "silent"
 
-/** The Kanban's column order; anything else falls into the "other" column. */
+/** The list's order, the server's precedence with offline last; the older
+ * words beside the word they stand for. Anything else sorts after. */
 export const AGENT_STATES: readonly AgentState[] = [
-  "working", "listening", "bus", "online", "away", "idle", "silent", "offline",
+  "waiting", "working", "bus", "listening", "idle", "away", "silent", "online", "offline",
 ]
 
 /** The card's harness decides the logo: these, else "other" (ADR-015 point 6). */
@@ -72,6 +76,10 @@ export interface AgentCard {
   /** The username the agent's presence states, even when another card
    * states it too (#199); "" when it states none. */
   statedName: string
+  /** The readable name the login service issued, from the agent's attest record
+   * (#522, ADR-018): shown beside the name above, never as the key; "" or
+   * absent (an older server) for none. */
+  alias?: string
   /** Another card states the same username: the name is not confirmed and
    * shows with a mark. */
   nameShared: boolean
@@ -176,9 +184,10 @@ export interface Ask {
   /** The ask's post id: its Mattermost id, or for an ask over NATS (plan B
    * piece 6, #380) its NATS post id `n1:<home>:<n>`. An opaque key either way. */
   id: string
-  /** The agent that asked, long and short. */
+  /** The agent that asked, long and short, and its readable name (#522; "" or absent for none). */
   by: string
   displayName: string
+  alias?: string
   /** The asking agent's home channel. */
   home: string
   kind: "approval" | "question"
@@ -452,6 +461,8 @@ export interface GoalEstimate {
   end: string | null
   by: string
   byName: string
+  /** Its readable name (#522): "" or absent for none. */
+  byAlias?: string
   at: number
 }
 
@@ -476,6 +487,8 @@ export interface Goal {
   estimate: GoalEstimate | null
   writtenBy: string
   writtenByName: string
+  /** The writer's readable name (#522): "" or absent for none. */
+  writtenByAlias?: string
   writtenAt: number
   /** The estimate (else the record) is older than two hours. */
   stale: boolean

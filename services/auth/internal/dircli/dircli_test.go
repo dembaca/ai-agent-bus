@@ -153,6 +153,16 @@ func (r *rig) serveAPI(w http.ResponseWriter, req *http.Request) {
 		}
 		w.WriteHeader(http.StatusConflict)
 		_, _ = io.WriteString(w, `{"error":"changed meanwhile; read again"}`)
+	case strings.HasPrefix(p, "/v1/directory/channels/refuse"): // RT-6.40 step 5: names refused
+		w.Header().Set("ETag", `"5"`)
+		if req.Method == "GET" {
+			_, _ = io.WriteString(w, chJSON)
+			return
+		}
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = io.WriteString(w, `{"error":"names refused, nothing changed: no account holds zed; bob is moving","refused":[`+
+			`{"name":"zed","code":"no_account","reason":"no account holds zed"},`+
+			`{"name":"bob","code":"moving","reason":"bob is moving between identities; try again after its next login, or use --sub"}]}`)
 	case strings.HasPrefix(p, "/v1/directory/channels/missing"):
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = io.WriteString(w, `{"error":"no such channel"}`)
@@ -233,7 +243,7 @@ func TestDeviceFlowPollsWithInterval(t *testing.T) {
 	if !reflect.DeepEqual(r.sleeps, want) {
 		t.Fatalf("sleeps %v, want %v", r.sleeps, want)
 	}
-	if !strings.Contains(errs, "Open "+r.kc.URL+"/activate?c=ABCD-EFGH and confirm code ABCD-EFGH") {
+	if !strings.Contains(errs, "Open "+r.kc.URL+"/activate, log in and type the code ABCD-EFGH\n") || strings.Contains(errs, "c=ABCD-EFGH") {
 		t.Fatalf("stderr: %q", errs)
 	}
 	if !strings.Contains(out, "dev team\tprivate\tu1\t2 members") {
@@ -270,16 +280,59 @@ func TestDeviceFlowExpiresByClock(t *testing.T) {
 }
 
 func TestVerificationURIOnOtherHostRefused(t *testing.T) {
-	for _, key := range []string{"verification_uri", "verification_uri_complete"} {
-		r := newRig(t)
-		r.dev = map[string]any{key: "http://evil.example/activate"}
-		code, _, errs := r.do("ls")
-		if code != 1 || !strings.Contains(errs, "not on the issuer's host") {
-			t.Fatalf("%s: exit %d, %q", key, code, errs)
-		}
-		if len(r.sleeps) != 0 {
-			t.Fatal("polled after a refused link")
-		}
+	r := newRig(t)
+	r.dev = map[string]any{"verification_uri": "http://evil.example/activate"}
+	code, _, errs := r.do("ls")
+	if code != 1 || !strings.Contains(errs, "not on the issuer's host") {
+		t.Fatalf("exit %d, %q", code, errs)
+	}
+	if len(r.sleeps) != 0 {
+		t.Fatal("polled after a refused link")
+	}
+}
+
+// The complete link is never shown, whatever it holds: the person opens the plain link and types
+// the code there, so a link someone else sends cannot be approved without it.
+func TestCompleteVerificationURIIsNeverShown(t *testing.T) {
+	r := newRig(t)
+	r.dev = map[string]any{"verification_uri_complete": "http://evil.example/activate?c=ABCD-EFGH"}
+	code, _, errs := r.do("ls")
+	if code != 0 || strings.Contains(errs, "evil.example") || !strings.Contains(errs, "Open "+r.kc.URL+"/activate, log in and type the code ABCD-EFGH\n") {
+		t.Fatalf("exit %d, %q", code, errs)
+	}
+}
+
+// No plain link or no code to type: refused before anything is shown or polled. A "plain" link
+// with a query, or with the code in it, is a complete one in disguise.
+func TestNoPlainVerificationURIOrCodeRefused(t *testing.T) {
+	for name, tc := range map[string]struct {
+		dev  map[string]any
+		want string
+	}{
+		"no link":          {map[string]any{"verification_uri": ""}, "no plain verification URI"},
+		"query":            {map[string]any{"verification_uri": "{kc}/activate?c=1"}, "no plain verification URI"},
+		"empty query":      {map[string]any{"verification_uri": "{kc}/activate?"}, "no plain verification URI"},
+		"code in the path": {map[string]any{"verification_uri": "{kc}/activate/abcd-efgh"}, "no plain verification URI"},
+		"code encoded":     {map[string]any{"verification_uri": "{kc}/activate/%41BCDEFGH"}, "no plain verification URI"},
+		"no code":          {map[string]any{"user_code": ""}, "no usable user code"},
+		"short code":       {map[string]any{"user_code": "AB"}, "no usable user code"},
+		"code with blank":  {map[string]any{"user_code": "ABCD EFGH"}, "no usable user code"},
+		"three groups":     {map[string]any{"user_code": "ABCD-EFGH-IJKL"}, "no usable user code"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.dev = map[string]any{}
+			for k, v := range tc.dev {
+				if s, ok := v.(string); ok {
+					v = strings.ReplaceAll(s, "{kc}", r.kc.URL)
+				}
+				r.dev[k] = v
+			}
+			code, _, errs := r.do("ls")
+			if code != 1 || !strings.Contains(errs, tc.want) || strings.Contains(errs, "Open ") || len(r.sleeps) != 0 {
+				t.Fatalf("exit %d, %q, sleeps %v", code, errs, r.sleeps)
+			}
+		})
 	}
 }
 
@@ -301,8 +354,13 @@ func TestCommands(t *testing.T) {
 		// plan B's switches (RT-6.39 step 5): the list sorted, "-" all off
 		{"planb", []string{"planb", "dev team", "6, 1,15"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"u1","public":false,"bindings":{"mattermost":"dev"},"planb":[1,6,15],"chat_ids":{"mattermost":"cccccccccccccccccccccccccc"}}`},
 		{"planb off", []string{"planb", "dev team", "-"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"u1","public":false,"bindings":{"mattermost":"dev"},"planb":[],"chat_ids":{"mattermost":"cccccccccccccccccccccccccc"}}`},
-		{"members add", []string{"members", "add", "dev team", "s1", "s2"}, "PATCH", "/v1/directory/channels/dev%20team/members", `"5"`, "", `{"add":["s1","s2"],"remove":[]}`},
-		{"members rm", []string{"members", "rm", "dev team", "m1"}, "PATCH", "/v1/directory/channels/dev%20team/members", `"5"`, "", `{"add":[],"remove":["m1"]}`},
+		// RT-6.40 step 5: words are usernames, resolved by the service; after --sub Keycloak ids
+		{"members add", []string{"members", "add", "dev team", "bob", "carol.x"}, "PATCH", "/v1/directory/channels/dev%20team/members", `"5"`, "", `{"add":[],"remove":[],"add_names":["bob","carol.x"]}`},
+		{"members add a uuid-shaped name", []string{"members", "add", "dev team", "0b5e0f3c-1d2e-4f5a-8b9c-0d1e2f3a4b5c"}, "PATCH", "/v1/directory/channels/dev%20team/members", `"5"`, "", `{"add":[],"remove":[],"add_names":["0b5e0f3c-1d2e-4f5a-8b9c-0d1e2f3a4b5c"]}`},
+		{"members add --sub", []string{"members", "add", "dev team", "--sub", "s1", "S-2"}, "PATCH", "/v1/directory/channels/dev%20team/members", `"5"`, "", `{"add":["s1","S-2"],"remove":[]}`},
+		{"members add mixed", []string{"members", "add", "dev team", "bob", "--sub", "s1"}, "PATCH", "/v1/directory/channels/dev%20team/members", `"5"`, "", `{"add":["s1"],"remove":[],"add_names":["bob"]}`},
+		{"members rm", []string{"members", "rm", "dev team", "bob"}, "PATCH", "/v1/directory/channels/dev%20team/members", `"5"`, "", `{"add":[],"remove":[],"remove_names":["bob"]}`},
+		{"members rm --sub", []string{"members", "rm", "dev team", "--sub", "m1"}, "PATCH", "/v1/directory/channels/dev%20team/members", `"5"`, "", `{"add":[],"remove":["m1"]}`},
 		{"chat-id", []string{"chat-id", "dev team", "mattermost", "abcdefghijklmnopqrstuvwxyz"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"u1","public":false,"bindings":{"mattermost":"dev"},"chat_ids":{"mattermost":"abcdefghijklmnopqrstuvwxyz"}}`},
 		// removing the last chat id sends an empty map, which clears them; leaving the key out would keep them
 		{"chat-id remove", []string{"chat-id", "dev team", "mattermost", "-"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"u1","public":false,"bindings":{"mattermost":"dev"},"chat_ids":{}}`},
@@ -347,6 +405,42 @@ func TestCommands(t *testing.T) {
 	}
 }
 
+// RT-6.40 step 5: the answer names each name with the sub it resolved to,
+// and the subs given with --sub as given.
+func TestMembersPrintsEachNameWithItsSub(t *testing.T) {
+	r := newRig(t)
+	r.body = map[string]string{"/v1/directory/channels/dev%20team/members": `{"name":"dev team","owner":"u1","public":false,` +
+		`"members":["m1","sub-bob","s9"],"added_names":[{"name":"bob","sub":"sub-bob"}]}`}
+	code, out, errs := r.do("members", "add", "dev team", "bob", "--sub", "s9")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errs)
+	}
+	for _, s := range []string{"3 members: m1,sub-bob,s9", "added bob → sub-bob\n", "added s9\n"} {
+		if !strings.Contains(out, s) {
+			t.Fatalf("output lacks %q: %q", s, out)
+		}
+	}
+}
+
+// RT-6.40 step 5: a 422 lists every refused name; one no account holds gets
+// the hint to add by Keycloak id, the others not.
+func TestMembersRefusalsNameEachName(t *testing.T) {
+	r := newRig(t)
+	code, _, errs := r.do("members", "add", "refuse", "zed", "bob")
+	if code != 1 {
+		t.Fatalf("exit %d: %q", code, errs)
+	}
+	for _, s := range []string{"names refused, nothing changed (HTTP 422)", "no account holds zed; to add by Keycloak id, use --sub",
+		"bob is moving between identities; try again after its next login, or use --sub\n"} {
+		if !strings.Contains(errs, s) {
+			t.Fatalf("stderr lacks %q: %q", s, errs)
+		}
+	}
+	if code, _, errs = r.do("members", "rm", "refuse", "zed"); code != 1 || strings.Contains(errs, "to add by Keycloak id") {
+		t.Fatalf("rm: exit %d: %q", code, errs)
+	}
+}
+
 func TestJSONOutput(t *testing.T) {
 	r := newRig(t)
 	code, out, _ := r.do("--json", "pending")
@@ -380,10 +474,20 @@ func TestConflictAndErrors(t *testing.T) {
 
 func TestUsageErrors(t *testing.T) {
 	r := newRig(t)
-	for _, args := range [][]string{{}, {"nope"}, {"show"}, {"public", "x", "maybe"}, {"planb", "x"}, {"planb", "x", "0"}, {"planb", "x", "16"}, {"planb", "x", "1,1"}, {"planb", "x", "a"}, {"planb", "x", ""}, {"members", "add", "x"}, {"ls", "--public"}, {"--bogus", "ls"}, {"stats-import", "x"}} {
+	for _, args := range [][]string{{}, {"nope"}, {"show"}, {"public", "x", "maybe"}, {"planb", "x"}, {"planb", "x", "0"}, {"planb", "x", "16"}, {"planb", "x", "1,1"}, {"planb", "x", "a"}, {"planb", "x", ""}, {"members", "add", "x"},
+		// RT-6.40 step 5: a name breaks the lowercase ASCII rule (upper case, blank, empty, a control
+		// character, a Cyrillic look-alike); --sub without ids, twice, before the channel or elsewhere
+		{"members", "add", "x", "Bob"}, {"members", "add", "x", "bo b"}, {"members", "add", "x", ""}, {"members", "rm", "x", "bo\x01b"},
+		{"members", "add", "x", "\u0430lice"}, {"members", "add", "x", "--sub"}, {"members", "add", "x", "bob", "--sub"},
+		{"members", "add", "x", "--sub", "a", "--sub", "b"}, {"members", "add", "--sub", "a"}, {"members", "add", "x", "--sub", ""},
+		{"show", "x", "--sub"}, {"ls", "--public"}, {"--bogus", "ls"}, {"stats-import", "x"}} {
 		if code, _, _ := r.do(args...); code != 2 {
 			t.Fatalf("%v: exit %d", args, code)
 		}
+	}
+	// RT-6.40 step 5: the usage error names the rule and where a Keycloak id goes
+	if _, _, errs := r.do("members", "add", "x", "Bob"); !strings.Contains(errs, `"Bob" is no bus username: lower case a-z`) || !strings.Contains(errs, "after --sub") {
+		t.Fatalf("upper case: %q", errs)
 	}
 	if code, out, _ := r.do("-h"); code != 0 || !strings.Contains(out, "usage: authd dir") || !strings.Contains(out, "stats-import ") {
 		t.Fatalf("-h: exit %d %q", code, out)
@@ -535,17 +639,15 @@ func TestLoginRefusesOtherSites(t *testing.T) {
 		disc map[string]string
 		dev  map[string]any
 	}{
-		"verification uri other port":    {dev: map[string]any{"verification_uri": "http://127.0.0.1:1/activate", "verification_uri_complete": ""}},
-		"verification uri complete port": {dev: map[string]any{"verification_uri_complete": "http://127.0.0.1:1/activate?c=1"}},
-		"verification uri userinfo":      {dev: map[string]any{"verification_uri": "http://login.evil.example@" + host + "/activate"}},
-		"complete userinfo":              {dev: map[string]any{"verification_uri_complete": "http://login.evil.example@" + host + "/a"}},
-		"verification uri scheme":        {dev: map[string]any{"verification_uri": "https://" + host + "/activate"}},
-		"token endpoint other port":      {disc: map[string]string{"token_endpoint": "http://127.0.0.1:1/token"}},
-		"token endpoint scheme":          {disc: map[string]string{"token_endpoint": "https://" + host + "/token"}},
-		"token endpoint userinfo":        {disc: map[string]string{"token_endpoint": "http://x@" + host + "/token"}},
-		"device endpoint other port":     {disc: map[string]string{"device_authorization_endpoint": "http://127.0.0.1:1/device"}},
-		"device endpoint other host":     {disc: map[string]string{"device_authorization_endpoint": "http://localhost:" + strings.Split(host, ":")[1] + "/device"}},
-		"issuer differs":                 {disc: map[string]string{"issuer": "http://127.0.0.1:1"}},
+		"verification uri other port": {dev: map[string]any{"verification_uri": "http://127.0.0.1:1/activate", "verification_uri_complete": ""}},
+		"verification uri userinfo":   {dev: map[string]any{"verification_uri": "http://login.evil.example@" + host + "/activate"}},
+		"verification uri scheme":     {dev: map[string]any{"verification_uri": "https://" + host + "/activate"}},
+		"token endpoint other port":   {disc: map[string]string{"token_endpoint": "http://127.0.0.1:1/token"}},
+		"token endpoint scheme":       {disc: map[string]string{"token_endpoint": "https://" + host + "/token"}},
+		"token endpoint userinfo":     {disc: map[string]string{"token_endpoint": "http://x@" + host + "/token"}},
+		"device endpoint other port":  {disc: map[string]string{"device_authorization_endpoint": "http://127.0.0.1:1/device"}},
+		"device endpoint other host":  {disc: map[string]string{"device_authorization_endpoint": "http://localhost:" + strings.Split(host, ":")[1] + "/device"}},
+		"issuer differs":              {disc: map[string]string{"issuer": "http://127.0.0.1:1"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r.disc, r.dev, r.sleeps = tc.disc, tc.dev, nil
@@ -639,15 +741,14 @@ func TestCleanDropsCategories(t *testing.T) {
 
 func TestUserCodeAndAPIErrorCleaned(t *testing.T) {
 	r := newRig(t)
+	// A code with controls is no code to type: refused, and none of it reaches the terminal.
 	r.dev = map[string]any{"user_code": "AB\x1b[2JCD\u202e"}
 	code, _, errs := r.do("ls")
-	if code != 0 {
-		t.Fatalf("exit %d %s", code, errs)
+	if code != 1 || !strings.Contains(errs, "no usable user code") || strings.Contains(errs, "AB") {
+		t.Fatalf("exit %d %q", code, errs)
 	}
 	noDirt(t, "stderr", errs)
-	if !strings.Contains(errs, "confirm code AB[2JCD\n") {
-		t.Fatalf("stderr: %q", errs)
-	}
+	r.dev = nil // a good device answer from here on
 	// API error text
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
@@ -778,7 +879,7 @@ func TestPollBackoffCapped(t *testing.T) {
 // passes url.Parse and the same-site check, and must not reach the terminal.
 func TestVerificationURIIsCleanedWhenPrinted(t *testing.T) {
 	r := newRig(t)
-	r.dev = map[string]any{"verification_uri_complete": r.kc.URL + "/activate/a\u202eb\u0085c"}
+	r.dev = map[string]any{"verification_uri": r.kc.URL + "/activate/a\u202eb\u0085c"}
 	code, _, errs := r.do("ls")
 	if code != 0 {
 		t.Fatalf("exit %d: %q", code, errs)

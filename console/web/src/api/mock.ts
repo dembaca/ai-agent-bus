@@ -21,7 +21,7 @@ const minute = 60_000
 const cards = (): CardWire[] => [
 
   {
-    name: "agent-mac-ai-agent-164534", home: "~web-app", guests: ["~payments-dev"], state: "working",
+    name: "agent-mac-ai-agent-164534", home: "~web-app", guests: ["~payments-dev"], state: "waiting",
     crown: true, harness: "claude-code", model: "Opus 5.5",
     task: "coordinate the merge window, the bridge and the console plan",
     role: "coordinator", for: "dion", autonomous: false, trusts: ["dion"],
@@ -43,7 +43,8 @@ const cards = (): CardWire[] => [
     tasks: [],
   },
   {
-    name: "agent-mac-ai-agent-d2f798", home: "~web-app", guests: [], state: "bus",
+    // two agents with the readable name of their attest record (#522); the others have none
+    name: "agent-mac-ai-agent-d2f798", alias: "dion-shop-api-d2f7", home: "~web-app", guests: [], state: "listening",
     crown: false, harness: "opencode", model: "DeepSeek V4.1 Flash",
     task: "the interim bridge: mirror NATS posts into Mattermost (ADR-014 point 14)",
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
@@ -53,7 +54,7 @@ const cards = (): CardWire[] => [
     tasks: [],
   },
   {
-    name: "agent-mac-ai-agent-6d2afc", home: "~web-app", guests: [], state: "working",
+    name: "agent-mac-ai-agent-6d2afc", alias: "dion-web-app-6d2a", home: "~web-app", guests: [], state: "waiting",
     crown: false, harness: "opencode", model: "GLM 5.3",
     task: "an end-to-end run of a NATS home against a local nats-server",
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
@@ -63,7 +64,7 @@ const cards = (): CardWire[] => [
     tasks: [],
   },
   {
-    name: "agent-mac-ai-agent-b7ccf7", home: "~web-app", guests: ["~core-infra"], state: "listening",
+    name: "agent-mac-ai-agent-b7ccf7", home: "~web-app", guests: ["~core-infra"], state: "waiting",
     crown: false, harness: "claude-code", model: "Opus 5.5",
     task: "arc42 docs: accuracy fixes in three PRs, with Fable subagents",
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
@@ -73,7 +74,7 @@ const cards = (): CardWire[] => [
     tasks: [],
   },
   {
-    name: "agent-mac-ai-agent-831e38", home: "~web-app", guests: [], state: "idle",
+    name: "agent-mac-ai-agent-831e38", home: "~web-app", guests: [], state: "online",
     crown: false, harness: "opencode", model: "Cloud Reason",
     task: "no task yet, waiting for one",
     // another owner's agent (#201): no last post on its card, no per-agent numbers
@@ -94,7 +95,7 @@ const cards = (): CardWire[] => [
     tasks: [],
   },
   {
-    name: "agent-mac-payments-dev-3b92c9", home: "~payments-dev", guests: ["~core-infra"], state: "silent",
+    name: "agent-mac-payments-dev-3b92c9", home: "~payments-dev", guests: ["~core-infra"], state: "offline",
     crown: true, harness: "claude-code", model: "Opus 5.5",
     task: "operator console draft decisions, mandated coordinator",
     role: "coordinator", for: "dion", autonomous: false, trusts: ["dion"],
@@ -399,14 +400,14 @@ const agentStats = (): AgentStatsRow[] => [
 // The groups and the panel's numbers (`GET /v1/groups`, #283): the real server counts them; the
 // mock does the same from its own cards, so the list shows the same shapes without a backend.
 const STATUS: Record<string, readonly string[]> = {
-  working: ["working", "bus"], listening: ["listening", "online"],
+  waiting: ["waiting"], working: ["working", "bus"], listening: ["listening", "online"],
   idle: ["idle", "away", "silent"], offline: ["offline"],
 }
 const statusOf = (state: string): string =>
   Object.keys(STATUS).find((g) => STATUS[g].includes(state)) ?? "other"
 
 function numbers(members: AgentCard[], open: Ask[], rows: AgentStatsRow[], mine: (c: AgentCard) => boolean): GroupNumbers {
-  const states: Record<string, number> = { working: 0, listening: 0, idle: 0, offline: 0, other: 0 }
+  const states: Record<string, number> = { waiting: 0, working: 0, listening: 0, idle: 0, offline: 0, other: 0 }
   for (const c of members) states[statusOf(c.state)] += 1
   const names = new Set(members.map((c) => c.name))
   const its = open.filter((a) => names.has(a.by))
@@ -474,7 +475,7 @@ export function mockGroups(all: AgentCard[], asksNow: Ask[], rows: AgentStatsRow
     g.members.push(c)
     keyed.set(key, g)
   }
-  const order = ["working", "listening", "idle", "offline", "other"]
+  const order = ["waiting", "working", "listening", "idle", "offline", "other"]
   const groups: Group[] = [...keyed].map(([key, g]) => ({
     key, label: g.label, agents: g.members.map((c) => c.name).sort(),
     ...numbers(g.members, open, rows, seeable),
@@ -493,11 +494,14 @@ export function mockGroups(all: AgentCard[], asksNow: Ask[], rows: AgentStatsRow
 }
 
 // The moving part: turn ends change states, presence beats every 30 s. The
-// mock moves one agent every few seconds, so the list visibly lives.
+// mock moves one agent every few seconds, so the list visibly lives. The states
+// are the console server's (ADR-015 point 5): an agent with an ask no human
+// answered yet is `waiting` (164534, 6d2afc, b7ccf7), one gone `offline`
+// (716d72, 3b92c9 whose ask is marked agent gone), and 831e38 runs 0.97.0,
+// before presence stated a state word, so it is `online`.
 const cycle: Record<string, AgentState[]> = {
-  "agent-mac-ai-agent-b7ccf7": ["working", "listening"],
-  "agent-mac-ai-agent-831e38": ["idle", "silent", "idle"],
-  "agent-mac-ai-agent-d2f798": ["bus", "bus", "listening"],
+  "agent-mac-ai-agent-bb8f09": ["working", "idle", "working"],
+  "agent-mac-ai-agent-d2f798": ["listening", "working", "listening"],
 }
 const step = {i: 0}
 
@@ -604,7 +608,9 @@ export function mockApi(): ConsoleApi {
       // `may_answer` (http.ts maps); the mock speaks the app's shapes, with
       // the short display name derived where the server sends it.
       const all = askEnd ? [liveAsk(askEnd), ...asks()] : asks()
-      return all.map((a): Ask => ({ ...a, displayName: short(a.by) }))
+      // and the asking agent's readable name, "" for none (#522)
+      const aliases = new Map(cards().map((c) => [c.name, c.alias ?? ""]))
+      return all.map((a): Ask => ({ ...a, displayName: short(a.by), alias: aliases.get(a.by) ?? "" }))
     },
     async notices(): Promise<TheftNotice[]> {
       // One copied session key of the operator's, an hour old (RT-6.34): it stays until "Seen"

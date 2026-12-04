@@ -1,9 +1,9 @@
 """Registration ends, all or nothing: the decision (plan B piece 14a, ADR-014; RT-6.18 step 13,
 RT-6.10 step 8).
 
-A session whose every channel - the home, each guest channel, the lobby and the stats channel -
-runs over NATS with every plan B piece on registers no Mattermost bot and holds no Mattermost
-token. With any channel or piece off it registers as before. The answer comes from the login
+A session whose every channel - the home, each guest channel and the lobby - runs over NATS
+with every plan B piece on registers no Mattermost bot and holds no Mattermost token (its STATS
+go on NATS alone, #542). With any channel or piece off it registers as before. The answer comes from the login
 service's records alone, as this session's NATS bus read them (`NatsPort.bot_needed`): never
 from the environment, CB_PLANB_TEST included.
 

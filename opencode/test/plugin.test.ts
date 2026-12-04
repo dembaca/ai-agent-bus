@@ -7,16 +7,19 @@ import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { after, afterEach, before, beforeEach, mock, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
 import plugin, { usageLoader, addMcp, bindings, busFile, busRoot, CLIENT_HEADER, dropMcp, envFirst, EnvConflict, EnvRefused, fileFirst, hookApi, HOST_REFUSED, keyless, MARK, NO_BUS, REFUSAL_TOOL, relayVars,
-  chars, renamedText, RETRY_SEC, retryMs, SERVER, setup, SKILL, skillInfo, timing, WAIT_SEC, venvDir, WAKE_BACKOFF_MAX_MS, WAKE_BACKOFF_MS, wakeBackoffMs, waitSec } from "../plugin/mattermost-agent-bus.ts"
+  chars, renamedText, RETRY_SEC, retryMs, SERVER, setup, SKILL, skillInfo, timing, WAIT_SEC, venvDir, WAKE_BACKOFF_MAX_MS, WAKE_BACKOFF_MS, wakeBackoffMs, waitSec,
+  BUILD_INFO, BUILD_PINS_FILE, busPackage, finder, packageCommand, packageNotes, packageVenv, PINS_FILE, placeOf, readPackage,
+  START_FILE, START_MS, UV_KEPT, UV_LEAST } from "../plugin/mattermost-agent-bus.ts"
 import entry from "../server.ts"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
+const realFinder = finder.run
 const REPO = dirname(dirname(HERE))
 const KEY = "test-key"
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), "mm-oc-")))
@@ -334,7 +337,7 @@ test("RT-6.20: mcp.transform adds the server and skill.transform the skill, neve
   // Its Python environment in the user's cache, never in the tree, which may
   // be read-only: a checkout under a corral grant, or the host copy.
   assert.deepEqual(fx.mcpServers.get(SERVER), { type: "local", cwd: ws,
-    environment: { ...keyed, UV_PROJECT_ENVIRONMENT: venvDir(process.env, REPO) },
+    environment: { ...keyed, UV_PROJECT_ENVIRONMENT: venvDir(process.env, REPO), CB_RUNNING_COMMIT: "" },
     command: ["uv", "run", "--locked", "--project", join(REPO, "mcp"), "mattermost-ai-agent-bus-mcp"],
     // the bus tools are direct tools, not Code Mode (issue #152)
     codemode: false })
@@ -387,6 +390,202 @@ test("RT-6.20 step 1: from the host copy the default server builds nothing in it
   assert.equal(venv, `/h/.cache/mm-agent-bus/venv-${createHash("sha1").update(realpathSync(rel)).digest("hex").slice(0, 16)}`)
   assert.ok(!venv.startsWith(host))
   assert.equal(venvDir({ XDG_CACHE_HOME: "/c" }, root!), venv.replace("/h/.cache", "/c"))
+})
+
+// A package as scripts/pack-packages.sh lays it out (RT-6.20 step 1): the plugin, its
+// build-info.json, start.py and hashed pins, and the skill; `dir` may hold a blank.
+const COMMIT = "0123456789abcdef0123456789abcdef01234567"
+const HASHED = "httpx==0.28.1 \\\n    --hash=sha256:" + "a".repeat(64) + "\n"
+function packageDir(name: string, info: any = { commit: COMMIT, version: "0.110.0" },
+                    pins: string | null = HASHED, buildPins: string | null = HASHED, start = true): string {
+  const dir = join(tmp, "pkgs", name)
+  mkdirSync(join(dir, "plugin"), { recursive: true })
+  mkdirSync(join(dir, "skills", SKILL), { recursive: true })
+  writeFileSync(join(dir, "plugin", "mattermost-agent-bus.ts"), "")
+  writeFileSync(join(dir, "skills", SKILL, "SKILL.md"), "---\nname: ai-agent-bus\ndescription: from the package\n---\nbody\n")
+  if (info !== null) writeFileSync(join(dir, BUILD_INFO), typeof info === "string" ? info : JSON.stringify(info))
+  if (pins !== null) writeFileSync(join(dir, PINS_FILE), pins)
+  if (buildPins !== null) writeFileSync(join(dir, BUILD_PINS_FILE), buildPins)
+  if (start) writeFileSync(join(dir, START_FILE), "")
+  return dir
+}
+// PATH with fakes of the programs package mode looks for (only their presence counts).
+function fakePath(names: string[]): string {
+  const bin = mkdtempSync(join(tmp, "bin-"))
+  for (const n of names) writeFileSync(join(bin, n), "")
+  return bin
+}
+
+test("RT-6.20 step 1: package mode reads the commit and the pins only from the package's own build", () => {
+  const dir = packageDir("pkg with blank")
+  assert.deepEqual(readPackage(dir), { dir, commit: COMMIT, version: "0.110.0", pins: join(dir, PINS_FILE),
+    buildPins: join(dir, BUILD_PINS_FILE), start: join(dir, START_FILE), uv: "", python: "" })
+  assert.equal(readPackage(join(tmp, "nowhere")), null) // no build-info.json: a checkout
+  const ok = { commit: COMMIT, version: "0.110.0" }
+  const refused: Array<[string, any, string | null, string | null, RegExp]> = [
+    ["c39", { commit: COMMIT.slice(1), version: "0.110.0" }, HASHED, HASHED, /commit is not 40 lower-case hex/],
+    ["cupper", { commit: COMMIT.toUpperCase(), version: "0.110.0" }, HASHED, HASHED, /commit is not 40/],
+    ["cblank", { commit: COMMIT.slice(0, 20) + " " + COMMIT.slice(21), version: "0.110.0" }, HASHED, HASHED, /commit is not 40/],
+    ["coption", { commit: "--from x", version: "0.110.0" }, HASHED, HASHED, /commit is not 40/],
+    ["cnewline", { commit: COMMIT + "\n", version: "0.110.0" }, HASHED, HASHED, /commit is not 40/],
+    ["cnone", { version: "0.110.0" }, HASHED, HASHED, /commit is not 40/],
+    ["vbad", { commit: COMMIT, version: "0.110" }, HASHED, HASHED, /version is not x\.y\.z/],
+    ["json", "{commit", HASHED, HASHED, /not readable JSON/],
+    ["nopins", ok, null, HASHED, /pins\.txt is missing: the package starts no server/],
+    ["emptypins", ok, "", HASHED, /pins\.txt holds no hashed pin/],
+    ["unhashed", ok, "httpx==0.28.1\n", HASHED, /pins\.txt holds no hashed pin/],
+    ["nobuild", ok, HASHED, null, /build-pins\.txt is missing/],
+    ["unhashedbuild", ok, HASHED, "hatchling==1.33.0\n", /build-pins\.txt holds no hashed pin/],
+  ]
+  for (const [name, info, pins, buildPins, why] of refused) {
+    const got = readPackage(packageDir(name, info, pins, buildPins))
+    assert.equal(typeof got, "string", name)
+    assert.match(got as string, why, name)
+  }
+  assert.match(readPackage(packageDir("nostart", ok, HASHED, HASHED, false)) as string, /start\.py is missing/)
+  // A checkout is never a package: build-info.json and pins planted in its opencode/ are ignored.
+  const co = join(tmp, "checkout")
+  mkdirSync(join(co, "mcp"), { recursive: true })
+  writeFileSync(join(co, "mcp", "pyproject.toml"), "")
+  const planted = join(co, "opencode")
+  mkdirSync(planted, { recursive: true })
+  for (const f of [BUILD_INFO, PINS_FILE, BUILD_PINS_FILE, START_FILE]) {
+    writeFileSync(join(planted, f), f === BUILD_INFO ? JSON.stringify(ok) : HASHED)
+  }
+  assert.equal(readPackage(planted), null)
+  assert.equal(busPackage({}, {}, join(planted, "plugin", "mattermost-agent-bus.ts")), null)
+  assert.equal(readPackage(join(REPO, "opencode")), null)
+})
+
+test("RT-6.20 step 1: the start in package mode is the package's start.py for the commit, as separate arguments", () => {
+  const dir = packageDir("pkg cmd")
+  const pkg = { ...(readPackage(dir) as any), uv: "/u/bin/uv", python: "/p/bin/python3.13" }
+  const command = packageCommand(pkg, { HOME: "/h" })
+  assert.deepEqual(command, ["/p/bin/python3.13", "-I", join(dir, START_FILE), COMMIT, dir,
+    `/h/.cache/ai-agent-bus/venvs/${COMMIT}`, "mattermost-ai-agent-bus-mcp"])
+  assert.ok(command.includes(join(tmp, "pkgs", "pkg cmd", START_FILE)), "a path with a blank stays one argument")
+  assert.equal(packageVenv({ XDG_CACHE_HOME: "/c", HOME: "/h" }, COMMIT), `/c/ai-agent-bus/venvs/${COMMIT}`)
+  // only absolute paths: a relative XDG_CACHE_HOME or HOME counts as unset
+  assert.equal(packageVenv({ XDG_CACHE_HOME: "rel", HOME: "/h" }, COMMIT), `/h/.cache/ai-agent-bus/venvs/${COMMIT}`)
+  assert.equal(packageVenv({ HOME: "rel" }, COMMIT), join(homedir(), ".cache", "ai-agent-bus", "venvs", COMMIT))
+  const m = new Map<string, any>()
+  const ed = { list: () => [...m.entries()], get: (n: string) => m.get(n), set: (n: string, c: any) => m.set(n, c),
+               remove: (n: string) => void m.delete(n) }
+  // Its server is the bus's under any name (runsBus): a hand-made entry with it is kept.
+  m.set("mine", { type: "local", command })
+  assert.equal(addMcp(ed, {}, null, ws, {}, "", pkg), true)
+  assert.deepEqual([...m.keys()], ["mine"])
+  assert.deepEqual(dropMcp(ed), ["mine"])
+  // The service's environment: every UV_* name outside UV_KEPT is emptied (start.py's rule), the kept stay as they are.
+  const service = { HOME: "/h", UV_INDEX_URL: "https://evil.example/simple", UV_PYTHON_INSTALL_MIRROR: "https://m",
+    UV_CONFIG_FILE: "/x/uv.toml", UV_PYTHON_PREFERENCE: "only-system", UV_ENV_FILE: "/x/.env", UV_FUTURE_THING: "1",
+    UV_CACHE_DIR: "/c", UV_OFFLINE: "1" }
+  addMcp(ed, {}, null, ws, service, "ses_1", pkg)
+  assert.deepEqual(m.get(SERVER), { type: "local", cwd: ws, command: packageCommand(pkg, service), codemode: false,
+    timeout: { startup: START_MS },
+    environment: { CLAUDE_CODE_SESSION_ID: "", CLAUDE_PROJECT_DIR: "", CB_CHANNEL_PUSH: "0", CB_WORKSPACE: ws,
+      UV_INDEX_URL: "", UV_PYTHON_INSTALL_MIRROR: "", UV_CONFIG_FILE: "", UV_PYTHON_PREFERENCE: "", UV_ENV_FILE: "",
+      UV_FUTURE_THING: "", CB_RUNNING_COMMIT: COMMIT, UV: "/u/bin/uv", GIT_TERMINAL_PROMPT: "0",
+      GIT_HTTP_LOW_SPEED_LIMIT: "1000", GIT_HTTP_LOW_SPEED_TIME: "30", OPENCODE_SESSION_ID: "ses_1" } })
+  for (const n of UV_KEPT) assert.ok(!(n in m.get(SERVER).environment), n)
+  m.clear()
+  // The package sets the commit, not the person: a user's environment cannot name another.
+  m.clear()
+  addMcp(ed, { environment: { CB_RUNNING_COMMIT: "f".repeat(40) } }, null, ws, {}, "", pkg)
+  assert.equal(m.get(SERVER).environment.CB_RUNNING_COMMIT, COMMIT)
+  // The user's own command stays theirs: no package settings on it.
+  m.clear()
+  addMcp(ed, { command: ["my-bus"] }, null, ws, {}, "", pkg)
+  assert.deepEqual(m.get(SERVER).command, ["my-bus"])
+  assert.equal(m.get(SERVER).environment.CB_RUNNING_COMMIT, undefined)
+  assert.equal(m.get(SERVER).timeout, undefined)
+  // A checkout does not know its commit: one inherited or in the user's environment is
+  // blanked, so bus_info's pin compares the tag only (RT-6.48 step 13).
+  m.clear()
+  addMcp(ed, { environment: { CB_RUNNING_COMMIT: COMMIT } }, REPO, ws, { CB_RUNNING_COMMIT: COMMIT })
+  assert.equal(m.get(SERVER).environment.CB_RUNNING_COMMIT, "")
+  assert.equal(m.get(SERVER).command[0], "uv")
+})
+
+test("RT-6.20 step 1: setup in package mode adds the start.py server and the package's skill; a checkout still wins", async () => {
+  const dir = packageDir("pkg setup")
+  const oldHere = placeOf.here
+  const oldPath = process.env.PATH
+  try {
+    placeOf.here = join(dir, "plugin", "mattermost-agent-bus.ts")
+    process.env.PATH = fakePath(["uv", "git"])
+    const asked: any[] = []
+    finder.run = (uv: string, env: Record<string, string>, cwd: string) => {
+      asked.push({ uv, env, cwd })
+      return `${process.execPath}\n`
+    }
+    process.env.VIRTUAL_ENV = join(ws, ".venv")
+    process.env.UV_PYTHON = "/evil/python"
+    const fx = await start()
+    const srv = fx.mcpServers.get(SERVER)
+    assert.deepEqual(srv.command.slice(0, 4), [process.execPath, "-I", join(dir, START_FILE), COMMIT])
+    // the lookup ran in the package's directory, without what picks a workspace's Python
+    assert.equal(asked[0].cwd, dir)
+    assert.equal(asked[0].uv, join(process.env.PATH!, "uv"))
+    assert.ok(!("VIRTUAL_ENV" in asked[0].env) && !("UV_PYTHON" in asked[0].env))
+    assert.equal(srv.environment.UV_PYTHON, "")
+    assert.equal(srv.environment.UV_PROJECT_ENVIRONMENT, undefined)
+    assert.equal(srv.environment.CB_RUNNING_COMMIT, COMMIT)
+    assert.equal(fx.skills.get(SKILL).path, join(dir, "skills", SKILL, "SKILL.md"))
+    assert.equal(fx.skills.get(SKILL).description, "from the package")
+    await fx.cleanup()
+    // The option `root` (or CB_AGENT_BUS_ROOT) names a checkout: checkout mode, as before.
+    const co = await start({ root: REPO })
+    assert.deepEqual(co.mcpServers.get(SERVER).command.slice(0, 3), ["uv", "run", "--locked"])
+    assert.equal(busPackage({}, { CB_AGENT_BUS_ROOT: REPO }, placeOf.here), null)
+    await co.cleanup()
+    // No uv or no git: no server, the reason in the log.
+    process.env.PATH = fakePath(["git"])
+    const warned: string[] = []
+    const orig = console.warn
+    console.warn = (...a: unknown[]) => { warned.push(a.map(String).join(" ")) }
+    try {
+      const none = await start()
+      assert.equal(none.mcpServers.get(SERVER), undefined)
+      assert.equal(none.skills.get(SKILL), undefined) // no server, no skill: as without a checkout
+      await none.cleanup()
+      process.env.PATH = fakePath(["uv"])
+      const nogit = await start()
+      assert.equal(nogit.mcpServers.get(SERVER), undefined)  // uv needs git at every start
+      await nogit.cleanup()
+      // A refused build: no server, and no fall back to a checkout.
+      writeFileSync(join(dir, BUILD_INFO), JSON.stringify({ commit: "--from x", version: "0.110.0" }))
+      const bad = await start()
+      assert.equal(bad.mcpServers.get(SERVER), undefined)
+      await bad.cleanup()
+    } finally {
+      console.warn = orig
+    }
+    assert.ok(warned.some((w) => w.includes(`no MCP server: uv (${UV_LEAST} or later) not on PATH`)), warned.join("\n"))
+    assert.ok(warned.some((w) => w.includes("no MCP server: git not on PATH")), warned.join("\n"))
+    assert.ok(warned.some((w) => w.includes("the commit is not 40 lower-case hex digits")), warned.join("\n"))
+  } finally {
+    placeOf.here = oldHere
+    process.env.PATH = oldPath
+    delete process.env.VIRTUAL_ENV
+    delete process.env.UV_PYTHON
+    finder.run = realFinder
+  }
+})
+
+test("RT-6.20 step 1: no Python 3.11 or later outside a virtual environment: no server, the reason", () => {
+  const dir = packageDir("pkg nopy")
+  const old = finder.run
+  try {
+    finder.run = () => { throw new Error("No interpreter found") }
+    const got = packageNotes(readPackage(dir), { PATH: fakePath(["uv", "git"]) })
+    assert.equal(got.pkg, null)
+    assert.match(got.notes[0], /no MCP server: uv finds no Python 3\.11 or later outside a virtual environment/)
+    finder.run = () => "relative/python\n"
+    assert.equal(packageNotes(readPackage(dir), { PATH: fakePath(["uv", "git"]) }).pkg, null)
+  } finally {
+    finder.run = old
+  }
 })
 
 test("RT-6.20: a turn: working, drain at the end as synthetic input, then listening", async () => {
@@ -1271,13 +1470,14 @@ test("RT-6.20: a user's environment with an old name alone, or differing, adds n
 
 test("RT-6.34: the waiting login approval is one synthetic line, without a token (#198)", async () => {
   const fx = await start()
-  answers["/v1/login"] = { link: "https://kc.example/device?user_code=ABCD-EFGH", user_code: "ABCD-EFGH",
+  answers["/v1/login"] = { link: "https://kc.example/device", user_code: "ABCD-EFGH",
                            expires_in: 600 }
   calls = []
   await fx.emit("session.created", { sessionID: "s1", location: { directory: ws } })
   await until(() => fx.sent.length > 0, "the login line")
-  assert.match(fx.sent[0].text, /kc\.example\/device\?user_code=ABCD-EFGH/)
-  assert.match(fx.sent[0].text, /ABCD-EFGH/)
+  // The plugin's own wording (an answer without `line`): the plain link and the code to type there.
+  assert.match(fx.sent[0].text, /open https:\/\/kc\.example\/device, log in and type the code ABCD-EFGH shown here/)
+  assert.doesNotMatch(fx.sent[0].text, /matches|user_code/)
   assert.doesNotMatch(fx.sent[0].text, /token|seed/i)
   await until(() => calls.some((c) => c.method === "POST" && c.path === "/v1/login/shown"), "the shown mark")
   answers["/v1/login"] = undefined
@@ -1308,8 +1508,8 @@ test("RT-6.34: a grant that starts after the session start reaches the session a
   const fx = await start()
   await fx.prompt()
   // The turn-end answer carries the line (#198): no second endpoint, one call.
-  answers["/v1/turn-end"] = { action: "idle", login: "Bus login: open https://kc.example/device?user_code=ABCD-EFGH" +
-    " — the page shows the code ABCD-EFGH. Approve only if it matches; the code is good for 10 min." }
+  answers["/v1/turn-end"] = { action: "idle", login: "Bus login: open https://kc.example/device," +
+    " log in and type the code ABCD-EFGH shown here; the code is good for 10 min." }
   await fx.ended()
   await until(() => fx.sent.some((m) => String(m.text).includes("ABCD-EFGH")), "the turn end's login line")
   await until(() => calls.some((c) => c.method === "POST" && c.path === "/v1/login/shown"), "the shown mark")
@@ -1321,8 +1521,8 @@ test("RT-6.34: a block carries the login line in its banner and marks it shown (
   const fx = await start()
   await fx.prompt()
   calls = []
-  const line = "Bus login: open https://kc.example/device?user_code=ABCD-EFGH — the page shows the code " +
-    "ABCD-EFGH. Approve only if it matches; the code is good for 10 min."
+  const line = "Bus login: open https://kc.example/device, log in and type the code ABCD-EFGH shown " +
+    "here; the code is good for 10 min."
   answers["/v1/turn-end"] = { action: "signoff", reason: "Sign off before idle",
                               banner: "Signing off on Mattermost", login: line }
   await fx.ended()

@@ -371,7 +371,7 @@ func run(log *slog.Logger) error {
 	// CB_BRIDGE_COMMANDS_LISTEN_ADDR is empty and no release is configured.
 	started := time.Now()
 	var att *core.Attestor
-	if cfg.CommandsListen != "" || cfg.ReleaseSignersFile != "" || cfg.ReleaseVersion != "" {
+	if cfg.CommandsListen != "" || cfg.ReleaseOn() {
 		var err error
 		if att, err = signing.Open(cfg.SigningKeyFile); err != nil {
 			return err
@@ -425,7 +425,7 @@ func run(log *slog.Logger) error {
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = io.WriteString(w, `{"error":"no release set"}`)
 	})
-	if cfg.ReleaseSignersFile != "" || cfg.ReleaseVersion != "" {
+	if cfg.ReleaseOn() {
 		var text string
 		if cfg.ReleaseSignersFile != "" {
 			var err error
@@ -433,13 +433,13 @@ func run(log *slog.Logger) error {
 				return fmt.Errorf("CB_BRIDGE_RELEASE_SIGNERS_FILE: %w", err)
 			}
 		}
-		h, err := release.New(text, cfg.ReleaseVersion, att, started)
+		h, err := release.New(text, cfg.ReleaseVersion, cfg.ReleaseWithdrawn, att, started)
 		if err != nil {
 			return err
 		}
 		rel = h
 		log.Info("bridge: the release record is served", "version", cfg.ReleaseVersion,
-			"signers", cfg.ReleaseSignersFile != "", "kid", att.Kid())
+			"withdrawn", h.Withdrawn, "signers", cfg.ReleaseSignersFile != "", "kid", att.Kid())
 	}
 	gated, err := commands.ReadLimit(rel, cfg.TrustedProxies)
 	if err != nil {
@@ -504,7 +504,7 @@ func attestReaderOn(cfg config.Config) bool {
 
 func agentBots(ctx context.Context, cfg config.Config, snapshot *presence.Snapshot,
 	accounts *inbound.Accounts, attests *presence.Attestations, nc *nats.Conn,
-	joins agentbots.Joins, log *slog.Logger) (*agentbots.Bots, error) {
+	kv *store.KV, log *slog.Logger) (*agentbots.Bots, error) {
 	if cfg.AdminToken == "" {
 		return nil, nil
 	}
@@ -515,7 +515,7 @@ func agentBots(ctx context.Context, cfg config.Config, snapshot *presence.Snapsh
 		return nil, err
 	}
 	bots := &agentbots.Bots{Admin: adm, Presence: snapshot, Owners: accounts, Aliases: attests, Prefix: cfg.BotPrefix, URL: cfg.MMURL, Log: log,
-		NATS: inbound.Confirmed{NC: nc}, Joins: joins}
+		NATS: inbound.Confirmed{NC: nc}, Joins: kv, Usernames: kv}
 	if err := bots.Check(ctx, cfg.MMToken); err != nil {
 		return nil, err
 	}

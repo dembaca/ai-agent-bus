@@ -134,9 +134,10 @@ from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from . import a2a, config, files, identity, lease, natsbus, natsfiles, owners, planb, session_file
 from . import requests as bridge_requests
+from .buserror import BusError
 from .events import ChatEvent, EventSource, EventStream, MembershipEvent, PostEvent, ReactionEvent
 from .ids import _ID, NATS_POST, dm_seq
-from .model import Channel, FileInfo, NotFound, Post, Reaction, Thread, UnreadChannel
+from .model import BusNotFound, Channel, FileInfo, Post, Reaction, Thread, UnreadChannel
 from .natsbus import BOT_RE, DM_SINCE, Attestation, Event, NameMismatch, NatsBus, NatsBusError, NatsSettings
 from .port import AttestedCircle
 
@@ -201,9 +202,28 @@ REPLAY_SEEN_MAX = 5000  # people's events the replay remembers by count, not tim
 MM_CHANNEL_MAX = 10_000  # Mattermost post ids whose channel is kept for thread and reactions
 
 
+
+def _handover_of(got: tuple[str, str, float] | None, now: float, me: str, standing: Sequence[str],
+                 pending: Callable[[str], bool]) -> tuple[tuple[str, str, float] | None, str]:
+    """RT-6.38 step 12: (the handover that counts, the holder that handed back to this session).
+    A recorded handover younger than HANDOVER_SEC counts when its holder and its taker stand and
+    the taker's take is pending; the holder that named the taker must stand too, as any holder
+    does (a peer by its login record, step 2): the bus recorded it by the raw claim order alone
+    (#478's read). handed_by (ADR-007 amendment 2 point 3): the holder of a young one naming this
+    session, standing, whether or not its take is pending: its server takes a hand-back only from
+    the agent its own record says the crown moved to (crownmove.went_to), '' otherwise."""
+    if got is None or not (now - got[2] < natsbus.HANDOVER_SEC and got[0] in standing):
+        return None, ""
+    handed_by = got[0] if got[1] == me else ""
+    return (got if got[1] in standing and pending(got[1]) else None), handed_by
+
 class NatsPortError(Exception):
     """A NATS operation of the port failed. The text never holds content, a token
     or a seed."""
+
+
+class NatsPortRefusal(NatsPortError, BusError):
+    """A refusal of the port whose text the bus wrote (`buserror`): shown as written (#408)."""
 
 
 class _EchoLost(NatsPortError):
@@ -332,6 +352,8 @@ class BusLike(Protocol):
     def handover(self, channel: str) -> tuple[str, str, float] | None: ...
 
     def own_echo_age(self) -> float: ...
+
+    def own_echo_proof_age(self) -> float: ...
 
     @property
     def server_now(self) -> float: ...
@@ -957,12 +979,11 @@ class NatsPort:
         Mattermost bot, else why it does. None is needed only when every channel of the session -
         the home, each guest, the lobby - runs over NATS on this bus with every piece of the
         flip on (1 to 13, `nobot.ALL_PIECES`; later switches such as 15, the file ids, do not
-        count) in its record, and the stats channel is off or its STATS go over NATS (piece
-        13 of the home, plan B question 2). Read from the login service's records as this bus
+        count) in its record. The STATS never need a bot: they go on NATS alone (#542). Read from the login service's records as this bus
         holds them (`planb_pieces`: a stale record reads as none), never from the environment;
         only once the bus is up, connected and has read the presence replay (synced), else
         NOT_READ. Never raises for a missing reading: that answers a reason."""
-        from . import nobot, stats
+        from . import nobot
 
         bus = self._live()
         if not self._up or bus is None or not bus.connected or not getattr(bus, "synced", False):
@@ -987,12 +1008,13 @@ class NatsPort:
                 if lobby and ch == lobby:
                     return (f"~{ch} was not granted: the login service's CB_AUTH_LOBBY is unset "
                             "or names another channel")
-                return f"~{ch} was not granted by the login service"
+                # #527 row 9: the missing membership by the session's own channel alone, never
+                # who else is or is not a member.
+                return (f"~{ch} was not granted by the login service: this session's person is "
+                        "no member of it in its directory")
             missing = nobot.ALL_PIECES - pieces_of(ch)
             if missing:
                 return f"plan B piece {min(missing)} is off in ~{ch}"
-        if stats.channel() and 13 not in pieces_of(chans[0]):
-            return "the stats channel is on Mattermost"
         return ""
 
     def link_bot(self, bot_id: str, username: str = "") -> None:
@@ -1290,8 +1312,8 @@ class NatsPort:
             known = {} if team_name else await self.resolve()
             if n in known:
                 return known[n]
-            raise NotFound(f"~{n} is no channel of this session over NATS, and without a "
-                           "Mattermost bot no other channel is looked up")
+            raise BusNotFound("the channel is no channel of this session over NATS, and without a "
+                              "Mattermost bot no other channel is looked up")
         return await self.inner.get_channel_id(channel_name, team_name)
 
     async def join_channel(self, channel_name: str) -> str:
@@ -2189,7 +2211,7 @@ class NatsPort:
             if where is None:
                 # Neither the id nor a word like "session" in the text: either hides a tool's
                 # error whole as a possible credential (server._cause_text).
-                raise NatsPortError(
+                raise NatsPortRefusal(
                     "the channel of the root post is not known here (the post was seen in none of "
                     "your channels that take replies, and the bridge's read found it in none of "
                     "them): pass channel_id, the "
@@ -2554,7 +2576,7 @@ class NatsPort:
             return ""
         ch = await self._mm_root_channel(post_id, self._s.home)
         if ch is None:
-            raise NatsPortError(
+            raise NatsPortRefusal(
                 "the channel of that post is not known here (it was seen in none of your channels "
                 "that take reactions, and the bridge's read found it in none of them): react to a "
                 "post you have read in its channel; nothing sent")
@@ -2605,7 +2627,7 @@ class NatsPort:
         except TimeoutError:
             log.warning("nats: the bridge did not answer the root's channel lookup within %.0f s",
                         bridge_requests.HISTORY_SEC)
-            raise NatsPortError(
+            raise NatsPortRefusal(
                 "the bridge did not answer the lookup of the root post's channel within "
                 f"{bridge_requests.HISTORY_SEC:.0f} s: ask again, or pass channel_id") from None
 
@@ -3978,7 +4000,7 @@ class NatsPort:
         except TimeoutError:
             log.warning("nats: the bridge did not answer the thread lookup within %.0f s",
                         bridge_requests.HISTORY_SEC)
-            raise NatsPortError(
+            raise NatsPortRefusal(
                 "the bridge did not answer the lookup of that post's thread within "
                 f"{bridge_requests.HISTORY_SEC:.0f} s: ask again, or pass the channel it is in") from None
 
@@ -4004,7 +4026,7 @@ class NatsPort:
         except TimeoutError:
             log.warning("nats: the bridge did not answer the thread lookup within %.0f s",
                         bridge_requests.HISTORY_SEC)
-            raise NatsPortError(
+            raise NatsPortRefusal(
                 "the bridge did not answer the lookup of that post's thread within "
                 f"{bridge_requests.HISTORY_SEC:.0f} s: ask again, or pass the channel it is in") from None
 
@@ -4047,11 +4069,11 @@ class NatsPort:
         self._home(ch)
         known = self._posts[ch].get(seq) if ch in self._posts else None
         if known is None:
-            raise NotFound(f"post {post_id} is not in this session's NATS memory")
+            raise BusNotFound("the post is not in this session's NATS memory")
         root = known.root_id or known.id
         posts = [p for p in self._channel_posts(ch) if root in (p.id, p.root_id)]
         if not any(p.id == root for p in posts):
-            raise NotFound(f"the root of thread {post_id} is no longer in this session's NATS memory")
+            raise BusNotFound("the thread's root is no longer in this session's NATS memory")
         people = [p for p in self._person_replies.values() if p.root_id == root]  # plan B piece 6
         if people:
             posts = sorted([*posts, *people], key=lambda p: p.create_at)
@@ -4063,7 +4085,7 @@ class NatsPort:
             return await self.inner.post_channel_id(post_id)
         ids = await self.resolve()
         if got[0] not in ids:
-            raise NotFound(f"~{got[0]} is no NATS home of this session")
+            raise BusNotFound("the post's channel is no NATS home of this session")
         return ids[got[0]]
 
     def _merged(self, name: str, others: Iterable[Post], keep: Callable[[Post], bool]) -> list[Post]:
@@ -4666,6 +4688,13 @@ class NatsPort:
         # plan B piece 4: the names of this session's own attestation, no Mattermost lookup
         self._names, _ = await owners.names_in_doubt(self if self._piece4() else self.inner)
 
+    def own_echo_age(self) -> float:
+        """Seconds since this agent's own presence last came back over NATS, the larger of the
+        monotonic and the wall-clock age (a sleep counts): the last proof the connection carried
+        (lease._note_view, #539); infinite without a bus or with a wall clock set back."""
+        bus = self._bus
+        return bus.own_echo_proof_age() if bus is not None else float("inf")
+
     def crown_view(self, home: str) -> lease.CrownView | None:
         """The crown of the NATS home `home` as the bus says it (RT-6.38 step 2): the claimants
         with a fresh presence that are members of the channel, in claim order, of which those
@@ -4735,18 +4764,13 @@ class NatsPort:
             return (got is not None and flags.get(agent, (False, ""))[0]
                     and bus.server_now - got[1] < natsbus.TAKE_PENDING_SEC)
 
-        handover = bus.handover(home)
-        # The holder that named the taker must stand too, as any holder does (a peer by its login
-        # record, step 2): the bus recorded it by the raw claim order alone (#478's read).
-        if handover is not None and not (bus.server_now - handover[2] < natsbus.HANDOVER_SEC
-                                         and handover[0] in standing and handover[1] in standing
-                                         and pending(handover[1])):
-            handover = None
+        handover, handed_by = _handover_of(bus.handover(home), bus.server_now, me, standing, pending)
         return lease.CrownView(me=me, holder=standing[0] if standing else "", candidates=tuple(standing),
                                member=bus.is_member(home, me),
                                claim_age=bus.server_now - mine[1] if mine is not None else None,
                                claimants=tuple(order), members=tuple(sorted(a for a in seen if bus.is_member(home, a))),
-                               why=why, take_pending=pending(me), handover=handover)
+                               why=why, take_pending=pending(me), handover=handover,
+                               takers=tuple(a for a in standing if a != me and pending(a)), handed_by=handed_by)
 
     def crown_unknown_why(self, home: str) -> str:
         """Why the last crown_view of a home was unknown for the login records (#397): '' when

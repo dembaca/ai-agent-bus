@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type {
   AgentCard, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, GroupsAnswer, Operator, TheftNotice,
 } from "./api/types"
@@ -17,8 +17,8 @@ import { GraphStrip, graphPatch, listedMark } from "./ui/GraphStrip"
 import { Stats } from "./ui/Stats"
 import { Progress } from "./ui/Progress"
 import { isOpen, statsByAgent } from "./ui/agents"
-import { agentOf, asPlace, loadedPlace, neighbour, pushPlace, replacePlace, type Place } from "./nav"
-import { DEFAULT_PREFS, loadPrefs, savePrefs, type Prefs } from "./prefs"
+import { agentOf, asPlace, loadedDeepLink, loadedPlace, neighbour, pushPlace, replacePlace, type Place } from "./nav"
+import { DEFAULT_PREFS, linkedPrefs, loadPrefs, picked, savePrefs, type Linked, type Prefs } from "./prefs"
 import { useTheme } from "./theme"
 
 /** The whole console (the agreed design, 2026-11-25; #283): a top bar with the
@@ -288,12 +288,17 @@ export function App({ api }: { api: ConsoleApi }) {
   const person = me?.username ?? null
   const personNow = useRef(person)
   personNow.current = person
-  const [prefs, setPrefsState] = useState<Prefs>(DEFAULT_PREFS)
-  useEffect(() => { setPrefsState(loadPrefs(person)) }, [person])
+  // A channel header's deep link (`?group=home&open=<home>`, RT-6.6 step 7) shows the
+  // list grouped by home with that home unfolded, for this page load only: the stored
+  // prefs stay the operator's own picks (prefs.picked), never the link's.
+  const [held, setHeld] = useState<{ stored: Prefs; link: Linked | null }>(
+    () => ({ stored: DEFAULT_PREFS, link: loadedDeepLink() }))
+  useEffect(() => { setHeld((was) => ({ stored: loadPrefs(person), link: was.link })) }, [person])
+  const prefs = useMemo(() => linkedPrefs(held.stored, held.link), [held])
   const setPrefs = useCallback((patch: Partial<Prefs>) => {
-    setPrefsState((was) => {
-      const next = { ...was, ...patch }
-      savePrefs(personNow.current, next)
+    setHeld((was) => {
+      const next = picked(was.stored, was.link, patch)
+      savePrefs(personNow.current, next.stored)
       return next
     })
   }, [])
@@ -433,8 +438,8 @@ export function App({ api }: { api: ConsoleApi }) {
   )
 }
 
-/** The list's order = the state words, in the order the docs list them, the
- * presence v1 words among them; unknown states sort after. */
+/** The list's order = the state words in AGENT_STATES' order (the server's
+ * precedence, offline last); unknown states sort after. */
 function inColumnOrder(all: AgentCard[]): AgentCard[] {
   const rank = new Map(AGENT_STATES.map((s, i) => [s, i]))
   return [...all].sort((a, b) =>

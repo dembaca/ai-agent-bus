@@ -176,7 +176,7 @@ test("RT-6.9 step 2: OpenCode usage: which tool goes where", () => {
   assert.equal(toolCategory("reply_in_thread", { kind: "ACK", message: "HELLO" }), COORDINATION)
   for (const t of ["ask_human", "resolve_ask", "coordinator", "get_file", "attach", "get_thread", "list_recent"])
     assert.equal(toolCategory(t, {}), COORDINATION, t)
-  for (const t of ["wait_for_events", "announce", "bus_info", "channel_ok", "get_me", "stats_report", "later_tool"])
+  for (const t of ["wait_for_events", "announce", "bus_info", "channel_ok", "get_me", "later_tool"])
     assert.equal(toolCategory(t, {}), OVERHEAD, t)
   // A tool that is not the bus's: call and result are task work.
   const tr = new Tracker()

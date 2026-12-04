@@ -134,12 +134,12 @@ async def test_the_whole_server_runs_on_stand_ins(wired):
     finally:
         await api.close()
 
-    # 6. The exit (RT-6.10): BYE in the HELLO thread, the stats, then the bot
-    # unregistered through the registration port.
+    # 6. The exit (RT-6.10): BYE in the HELLO thread, then the bot unregistered
+    # through the registration port. No STATS line goes to the chat (#542, RT-6.9
+    # step 2): the last part goes on NATS alone.
     server._cleanup_on_exit()
-    bye, stats_post = bus.sent_sync
+    [bye] = bus.sent_sync
     assert bye["message"].startswith("`BYE`") and bye["root_id"] == hello["id"]
     assert bye["channel_id"] == WORK and bye["props"]["a2a"]["kind"] == "bye"
-    assert stats_post["message"].startswith("STATS ")
     assert bus.registrar.calls[-1] == "shutdown_sync" and bus.session is None
     assert ownpost.read(BOT)["MSG"] == bye["message"]

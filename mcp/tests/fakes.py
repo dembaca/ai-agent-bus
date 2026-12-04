@@ -107,6 +107,8 @@ class FakeChat:
         self.bots: dict[str, ChannelUser] = {}
         self.status: dict[str, str] | None = None
         self.header = ""
+        self.emojis: set[str] = set()  # the custom emoji the chat has (RT-6.6 step 7)
+        self.emoji_asked: list[str] = []
         self.dms: set[str] = set()
         self.missing_channels: set[str] = set()
         self.viewed: list[str] = []
@@ -283,6 +285,10 @@ class FakeChat:
 
     async def set_channel_header(self, channel_id: str, header: str) -> None:
         self.header = header
+
+    async def custom_emoji(self, name: str) -> bool:
+        self.emoji_asked.append(name)
+        return name in self.emojis
 
     async def channel_users(self, channel_id: str) -> list[ChannelUser]:
         return list(self.members)

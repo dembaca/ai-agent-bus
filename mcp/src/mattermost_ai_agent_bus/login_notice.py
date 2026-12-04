@@ -1,9 +1,17 @@
 """What the login tells the responsible human (RT-6.34, ADR-014 point 9, #154).
 
-The approval reaches the human two ways, never a channel: whoever opens the
-link and logs in becomes the owner.
+The approval reaches the human two ways, never a channel. Only the agent's own
+human (the responsible human) can approve its login; anyone else's approval is
+refused and revoked (`login.Login._accept`), so the texts tell the human to
+approve only a login they just started themselves.
 
-* At this machine (`Shown`): the MCP server opens the verification link in the
+Every text gives the plain verification link and the code together: the human
+opens the link, logs in and types the code shown at their own machine (the
+owner's go of 2026-12-04). Never the complete link, which carries the code and
+makes Keycloak skip its code page: the typed code is what stops a link someone
+else sends (RISK-29).
+
+* At this machine (`Shown`): the MCP server opens the plain verification link in the
   desktop's browser (only an https link on the issuer's scheme, host and port,
   without a shell, never a console browser that would take its stdio) and
   writes the address and the code to its stderr, which the harness keeps in
@@ -49,9 +57,9 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 STDERR_TEXT = (
-    "ai-agent-bus: login approval for this agent: {opened}open {link} and log in as yourself; "
-    "the page shows the code {code}, approve only if it matches. Whoever approves becomes this "
-    "agent's owner. Valid for {minutes} min."
+    "ai-agent-bus: login approval for this agent: {opened}open {link}, log in as yourself and "
+    "type the code {code} shown here. Only the agent's own human can approve its login; anyone else's approval is refused and revoked. So approve only a login you "
+    "just started yourself: one started elsewhere would run in your name. Valid for {minutes} min."
 )
 OPENED = "a browser was opened for it; otherwise "
 STDERR_REFUSED = ("ai-agent-bus: login refused: the person who approved is not the responsible "
@@ -87,7 +95,7 @@ def open_browser(url: str) -> bool:
 class _Notifier(Protocol):
     async def start(self) -> None: ...
 
-    async def waiting(self, grant: DeviceGrant) -> None: ...
+    async def waiting(self, grant: DeviceGrant) -> str | None: ...
 
     async def settled(self, outcome: str) -> None: ...
 
@@ -121,7 +129,7 @@ class Shown:
 
     async def waiting(self, grant: DeviceGrant) -> None:
         from .login import NotifyError
-        link = grant.verification_uri_complete or grant.verification_uri
+        link = grant.verification_uri  # the plain link: the person types the code there
         opened = False
         if self._browsable(link):
             try:
@@ -159,12 +167,15 @@ class Combined:
             except Exception as exc:  # noqa: BLE001
                 log.warning("login: an earlier ask was not settled (%s)", type(exc).__name__)
 
-    async def waiting(self, grant: DeviceGrant) -> None:
+    async def waiting(self, grant: DeviceGrant) -> str | None:
+        """"approval" when one way asked the responsible human by DM (RT-6.34 step 9)."""
         from .login import NoBot, NotifyError
         reached = 0
+        by: str | None = None
         for part in self._parts:
             try:
-                await part.waiting(grant)
+                if await part.waiting(grant) == "approval":
+                    by = "approval"
                 reached += 1
             except NoBot:
                 # A way that does not exist now (no bot): not reached, and no warning (#427).
@@ -174,6 +185,7 @@ class Combined:
                             type(part).__name__, type(exc).__name__)
         if not reached:
             raise NotifyError("the approval link reached no one")
+        return by
 
     async def settled(self, outcome: str) -> None:
         for part in self._parts:
@@ -190,9 +202,11 @@ class Combined:
                 log.warning("login: the human was not told (%s)", type(exc).__name__)
 
 DM_TEXT = (
-    "Login approval for your agent {bot}: open {link} and log in. The page shows the code {code}; "
-    "approve only if it matches this one. Whoever approves becomes this agent's owner, so do not "
-    "forward the link. It is valid for {minutes} min."
+    "Login approval for your agent {bot}: open {link}, log in and type the code {code} shown here. "
+    "Only the agent's own human can approve its login; anyone else's approval is refused and "
+    "revoked. So approve only a login you just started yourself: one started elsewhere would run in "
+    "your name. Do not forward or share the link or the code: no one else can approve it. It is "
+    "valid for {minutes} min."
 )
 ASK_TEXT = "@{human} A login approval for this agent waits in your direct messages."
 ASK_TITLE = "A login approval waits in your direct messages"
@@ -266,7 +280,8 @@ class DMNotifier:
             return None
         return client
 
-    async def waiting(self, grant: DeviceGrant) -> None:
+    async def waiting(self, grant: DeviceGrant) -> str | None:
+        """The DM with link and code, then the ask in the home: "approval" (RT-6.34 step 9)."""
         from .login import NoBot
         client = await self._with_bot()
         if client is None:
@@ -278,7 +293,7 @@ class DMNotifier:
             await self.settled("replaced")
         client, human, dm = await self._target()
         me = await client.get_me()
-        link = grant.verification_uri_complete or grant.verification_uri
+        link = grant.verification_uri  # the plain link: the person types the code there
         text = DM_TEXT.format(bot=me.username, link=link, code=grant.user_code,
                               minutes=max(1, grant.expires_in // 60))
         stats.record("post", chars=len(text), w="other")  # RT-6.9: the host's own post, not the agent's
@@ -293,6 +308,7 @@ class DMNotifier:
             self._ask = post.id
         except Exception as exc:  # noqa: BLE001
             log.warning("login: the ask in the home was not posted (%s)", type(exc).__name__)
+        return "approval"
 
     async def start(self) -> None:
         """An ask left open by a session that ended mid-approval is settled."""

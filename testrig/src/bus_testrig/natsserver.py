@@ -42,8 +42,17 @@ def _token(owner: str) -> str:
 
 
 class FakeLogin:
-    """The `login.Running` the NATS port needs: a token and the nkey. As
-    `mcp/tests/test_natsbus.py` `FakeLogin`, with a seed given rather than made."""
+    """The `login.Running` the server needs: a token and the nkey for the NATS port,
+    and the approval members the server and the hook API call on the running login
+    (`login.current()`). As `mcp/tests/test_natsbus.py` `FakeLogin` for the token
+    and the nkey, with a seed given rather than made.
+
+    Its token needs no approval, so in the rig's runs nothing waits: `grant` is
+    None, the state is `token`, `carries` is false. A test may set `grant` to a
+    waiting approval; then the fake answers as `login.Login` does for it, and
+    `carries` is the real check (`login.grant_in`): the outbound refusal of
+    RT-6.34 step 11 is the product's, not a stub that says no to everything.
+    `tests/test_natsserver.py` keeps it in step with `login.Running`."""
 
     def __init__(self, seed: str, owner: str) -> None:
         import nkeys
@@ -54,6 +63,8 @@ class FakeLogin:
         self._kp = nkeys.from_seed(seed.encode())
         self._token = _token(owner)
         self.calls = 0
+        self.grant: Any = None  # a login.DeviceGrant that waits, or None
+        self._shown = False
 
     async def access_token(self) -> str:
         self.calls += 1
@@ -67,6 +78,33 @@ class FakeLogin:
 
     async def run(self) -> None:
         await asyncio.Event().wait()  # nothing to renew: it lives as long as the server
+
+    def pending(self) -> Any:
+        return None if self._shown else self.grant
+
+    def pending_line(self) -> tuple[str, str, int] | None:
+        g = self.pending()
+        return None if g is None else (g.verification_uri, g.user_code, g.expires_in)
+
+    def shown(self) -> None:
+        self._shown = True
+
+    def state(self) -> Any:
+        from mattermost_ai_agent_bus.login import LoginState
+
+        g = self.grant
+        if g is None:
+            return LoginState("token")
+        return LoginState("waiting", by="link", left=g.expires_in,
+                          link=g.verification_uri, code=g.user_code)
+
+    def again(self) -> str:
+        return ""  # as `Login.again` while a grant waits or a token is held: refused by the state
+
+    def carries(self, text: str) -> bool:
+        from mattermost_ai_agent_bus.login import grant_in
+
+        return bool(text) and self.grant is not None and grant_in(self.grant, text)
 
 
 def install() -> FakeLogin:

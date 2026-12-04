@@ -4,7 +4,8 @@ import { ChevronDown, ChevronRight } from "lucide-react"
 import { since } from "../clock"
 import { DEFAULT_PREFS, isFolded, type Prefs } from "../prefs"
 import {
-  NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, agentName, harnessLabel, stateClass, tokenCount,
+  NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, agentName, harnessLabel, readableName, stateClass, tokenCount,
+  type ShownName,
 } from "./agents"
 import { CrownIcon, SearchIcon } from "./icons"
 import "./AgentList.css"
@@ -44,7 +45,7 @@ export const SCOPE_LABEL: Record<Scope, string> = {
  * channels, the person it is for, the repo, branch, task, harness, model and PR. */
 function haystack(card: AgentCard): string {
   return [
-    card.name, card.displayName, card.statedName ?? "", card.home, ...card.guests, card.for,
+    card.name, card.displayName, card.statedName ?? "", readableName(card.alias), card.home, ...card.guests, card.for,
     card.project, card.branch ?? "", card.task, harnessLabel(card.harness), card.model,
     card.pr ? `#${card.pr.number}` : "",
   ].join(" ").toLowerCase()
@@ -203,7 +204,8 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
   )
 }
 
-const STATE_ORDER = ["working", "listening", "idle", "offline", "other"] as const
+/** The status groups in the server's order (groups.STATUS_ORDER): waiting on a human first. */
+export const STATE_ORDER = ["waiting", "working", "listening", "idle", "offline", "other"] as const
 
 /** The small stacked bar of a group's states, with its numbers in the title. */
 export function StateBar({ states, total }: { states: Record<string, number>; total: number }) {
@@ -293,6 +295,7 @@ function AgentRow({ card, by, stats, waits, panelFolded, selected, onOpen }: {
             onClick={(e) => { e.stopPropagation(); onOpen(card) }}>
             {name.text}
           </button>
+          <NameSub name={name} />
           {name.shared && <SharedMark />}
           {card.crown && <span className="crown"><CrownIcon label="coordinator" /></span>}
           {waits && <span className="chip chip--for-me">waits on you</span>}
@@ -341,7 +344,7 @@ function AgentRow({ card, by, stats, waits, panelFolded, selected, onOpen }: {
 
 /** The title of an agent's name: the technical id on the bus, and why a
  * shared name is not confirmed. */
-export function nameTitle(card: Pick<AgentCard, "name" | "displayName" | "statedName" | "nameShared">): string {
+export function nameTitle(card: Pick<AgentCard, "name" | "displayName" | "statedName" | "nameShared" | "alias">): string {
   const n = agentName(card)
   return n.shared
     ? `${n.id} · another agent states this name too: not confirmed`
@@ -353,7 +356,7 @@ export function nameTitle(card: Pick<AgentCard, "name" | "displayName" | "stated
  * the detail's ask) uses it, so an impostor's ask never reads as another
  * agent's (#199). */
 export function AgentLabel({ name, className = "mono" }: {
-  name: { text: string; shared: boolean; id: string }
+  name: ShownName
   className?: string
 }) {
   return (
@@ -361,9 +364,17 @@ export function AgentLabel({ name, className = "mono" }: {
       <span className={className} title={name.shared
         ? `${name.id} · another agent states this name too: not confirmed`
         : name.id}>{name.text}</span>
+      {name.sub && <> <NameSub name={name} /></>}
       {name.shared && <> <SharedMark /></>}
     </>
   )
+}
+
+/** The server's name beside a readable name (#522, RT-6.43 step 11), the bus id in
+ * its title: the name on the bus is the identity, so it stays in sight. Nothing
+ * without a readable name. */
+export function NameSub({ name }: { name: ShownName | null }) {
+  return name?.sub ? <span className="mono muted small" title={name.id}>{name.sub}</span> : null
 }
 
 /** The mark beside a name another agent states too (#199). */

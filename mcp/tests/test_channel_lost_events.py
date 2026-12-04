@@ -53,11 +53,16 @@ def _pusher(conn):
 
 
 async def _answered(pusher, conn, *args, **kw):
-    """run() with the session confirming the check at once (every connection checks)."""
+    """run() with the session confirming every check at once, as a live Claude Code does (every
+    connection checks, and a failed push checks again with a new code, #539)."""
     async def confirm():
-        while not conn.sent:
+        answered = 0
+        while True:
+            checks = sum(1 for p in conn.sent if p.get("meta", {}).get("kind") == "channel_check")
+            if checks > answered:
+                answered = checks
+                pusher.confirm(pusher.code)
             await asyncio.sleep(0.005)
-        pusher.confirm(pusher.code)
 
     async with anyio.create_task_group() as tg:
         tg.start_soon(confirm)

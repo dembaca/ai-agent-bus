@@ -218,7 +218,9 @@ def test_the_card_names_who_estimated_and_marks_stale_and_waits_on_you() -> None
     [group] = doc["groups"]
     plan, proposed = group["goals"]
     assert plan["estimate"] == {"percent": 64, "end": "2026-12-02", "by": A,
-                                "byName": "agent-a", "at": int(old) * 1000}
+                                "byName": "agent-a", "byAlias": "", "at": int(old) * 1000}
+    # #522: no readable name in the writer's attest record: none beside the hash
+    assert plan["writtenByAlias"] == ""
     assert plan["stale"] is True and plan["waitsOnYou"] == 1
     assert (plan["owner"], plan["ownerKey"]) == ("dion", "dion")
     assert proposed["state"] == "proposed" and proposed["estimate"] is None

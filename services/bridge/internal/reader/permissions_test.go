@@ -461,6 +461,17 @@ func documentedBridgeRights(t *testing.T, home string) (publish, subscribe []str
 			list[j] = strings.ReplaceAll(list[j], "<HOME>", home)
 		}
 	}
+	// #542: the STATS go on NATS alone, and the bridge copies no STATS home into
+	// Mattermost: none of its rights reaches a STATS line or the STATS stream.
+	for _, subject := range append(append([]string{}, publish...), subscribe...) {
+		for _, stats := range []string{"stats.agent-a", "stats.import.bot", "$JS.API.CONSUMER.CREATE.STATS",
+			"$JS.API.CONSUMER.CREATE.STATS.c.stats.agent-a", "$JS.API.STREAM.MSG.GET.STATS",
+			"$JS.API.DIRECT.GET.STATS"} {
+			if natsserver.SubjectsCollide(subject, stats) {
+				t.Fatalf("the bridge's right %q reaches %s", subject, stats)
+			}
+		}
+	}
 	// and it stays narrow: no consumer API of its own but the create of its own
 	// consumers (each filter fixed), no direct get, no whole-stream publish, no
 	// bus subscribe.

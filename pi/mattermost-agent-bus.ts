@@ -49,10 +49,11 @@
 // where no relative import of the checkout resolves; pi/test/ compares the two.
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
+import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
-import { basename, dirname, join } from "node:path"
+import { basename, delimiter, dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 export const SERVER = "ai-agent-bus"
@@ -290,6 +291,152 @@ export function presenceQueue(send: (state: string) => Promise<unknown>): (state
 export function venvDir(env: Env, root: string): string {
   const cache = env.XDG_CACHE_HOME || join(env.HOME || homedir(), ".cache")
   return join(cache, "mm-agent-bus", `venv-${sha16(real(root) || root)}`)
+}
+
+// Package mode (ADR-015 point 3; RT-6.20 step 1, RT-6.27 step 1): the package's
+// directory carries build-info.json ({"commit", "version"}), which only
+// scripts/pack-packages.sh writes and nothing commits, its start.py and its pins
+// (pins.txt, build-pins.txt, both with hashes). start.py makes an environment of its
+// own per commit (the owner's decision of 2026-12-03, bus ask n1:ai-agent-bus-dev:8036):
+// the dependencies with --require-hashes, the project from the repository at that
+// commit, never from a checkout: a tag's name can be pointed elsewhere, a commit cannot.
+export const BUILD_INFO = "build-info.json"
+export const PINS_FILE = "pins.txt"
+export const BUILD_PINS_FILE = "build-pins.txt"
+export const START_FILE = "start.py"
+// The least uv with every flag start.py and its start use (measured for #464:
+// `uv pip install --require-build-hashes` came with 0.13.0).
+export const UV_LEAST = "0.13.0"
+// The bound of a start in package mode (ms): a first one clones, builds and downloads.
+export const START_MS = 180_000
+const PKG_COMMIT = /^[0-9a-f]{40}$/
+const PKG_VERSION = /^[0-9]+\.[0-9]+\.[0-9]+$/
+// uv and python: the programs found for this start (packageNotes), "" in readPackage.
+export type Pkg = { dir: string; commit: string; version: string; pins: string; buildPins: string; start: string;
+  uv: string; python: string }
+
+// A pins file that holds hashed pins; the reason when it does not.
+function hashedPins(path: string): string {
+  let text: string
+  try {
+    text = readFileSync(path, "utf8")
+  } catch {
+    return `${path} is missing: the package starts no server without its pins`
+  }
+  return text.includes("--hash=sha256:") ? "" : `${path} holds no hashed pin: the package starts no server without them`
+}
+
+// The package's build in `dir`: null without build-info.json or inside a checkout (a
+// checkout is never a package: mcp/pyproject.toml beside the directory), the reason
+// when it is refused (no server then: never a start without its commit or its pins).
+export function readPackage(dir: string): Pkg | string | null {
+  const info = join(dir, BUILD_INFO)
+  if (!existsSync(info) || existsSync(join(dirname(dir), "mcp", "pyproject.toml"))) return null
+  let data: any
+  try {
+    data = JSON.parse(readFileSync(info, "utf8"))
+  } catch {
+    return `${info} is not readable JSON`
+  }
+  const commit = data?.commit
+  const version = data?.version
+  if (typeof commit !== "string" || !PKG_COMMIT.test(commit)) return `${info}: the commit is not 40 lower-case hex digits`
+  if (typeof version !== "string" || !PKG_VERSION.test(version)) return `${info}: the version is not x.y.z`
+  const pins = join(dir, PINS_FILE)
+  const buildPins = join(dir, BUILD_PINS_FILE)
+  const start = join(dir, START_FILE)
+  const why = hashedPins(pins) || hashedPins(buildPins)
+  if (why) return why
+  if (!existsSync(start)) return `${start} is missing`
+  return { dir, commit, version, pins, buildPins, start, uv: "", python: "" }
+}
+
+// The commit's own environment in the user's cache, made by start.py once; an absolute
+// path only (a relative XDG_CACHE_HOME or HOME counts as unset).
+export function packageVenv(env: Env, commit: string): string {
+  const abs = (p: string | undefined) => (p && isAbsolute(p) ? p : "")
+  const cache = abs(env.XDG_CACHE_HOME) || join(abs(env.HOME) || homedir(), ".cache")
+  return join(cache, "ai-agent-bus", "venvs", commit)
+}
+
+// The UV_* variables a uv call of the package keeps, the same set as start.py's
+// UV_KEPT: where uv keeps its cache and its Pythons, how it talks to the network.
+// Every other one (an index, pins, overrides, no hash checks, a config file, a Python
+// preference, an env file, …) is emptied for the server and left out of the lookup.
+export const UV_KEPT = ["UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR", "UV_HTTP_TIMEOUT", "UV_HTTP_RETRIES",
+  "UV_NATIVE_TLS", "UV_OFFLINE", "UV_NO_PROGRESS"]
+const dropsUv = (name: string) => name.startsWith("UV_") && !UV_KEPT.includes(name)
+// Variables that pick a Python environment, never inherited by the lookup.
+const PY_SELECT = ["VIRTUAL_ENV", "CONDA_PREFIX", "PYTHONHOME", "PYTHONPATH"]
+
+// The program on PATH (an absolute path), "" when none.
+export function onPath(env: Env, name: string): string {
+  for (const d of (env.PATH ?? "").split(delimiter).filter((x) => isAbsolute(x))) {
+    if (existsSync(join(d, name))) return join(d, name)
+  }
+  return ""
+}
+
+// The interpreter start.py runs under: `uv python find --system`, never a virtual
+// environment of the workspace or one VIRTUAL_ENV names; with no config, run in the
+// package's directory, without the UV_* variables outside UV_KEPT (UV_PYTHON,
+// UV_PYTHON_PREFERENCE, UV_ENV_FILE, …) and the Python-selecting ones. `finder` is the
+// tests' to replace.
+export const finder = {
+  run: (uv: string, env: Record<string, string>, cwd: string): string =>
+    execFileSync(uv, ["python", "find", "--no-config", "--no-project", "--system", ">=3.11"],
+                 { env, cwd, encoding: "utf8", timeout: 20_000, stdio: ["ignore", "pipe", "pipe"] }),
+}
+export function findPython(uv: string, env: Env, cwd: string): string {
+  const clean: Record<string, string> = {}
+  for (const [k, v] of Object.entries(env)) {
+    if (v !== undefined && !dropsUv(k) && !PY_SELECT.includes(k)) clean[k] = v
+  }
+  try {
+    const found = finder.run(uv, clean, cwd).trim().split(/\r?\n/).pop() ?? ""
+    return isAbsolute(found) && existsSync(found) ? found : ""
+  } catch {
+    return ""
+  }
+}
+
+// The start in package mode: start.py under that interpreter with -I (the workspace,
+// the cwd, off its path, no PYTHON* variable), separate arguments, never through a
+// shell. The last argument names what start.py runs, so the entry reads as the bus's
+// server (runsBus).
+export function packageCommand(pkg: Pkg, env: Env): string[] {
+  return [pkg.python, "-I", pkg.start, pkg.commit, pkg.dir, packageVenv(env, pkg.commit), "mattermost-ai-agent-bus-mcp"]
+}
+
+// What the package hands its server: the commit (bus_info's pin compares it, the
+// server's start check holds it to the installed one); the uv it found (start.py's);
+// git bounded, so a start without network ends with a reason, never a hang (no
+// credential prompt, an abort below 1 kB/s for 30 s); and every UV_* variable of the
+// session's environment outside UV_KEPT emptied, the rule start.py applies to its uv
+// calls, which drop them.
+export function packageEnv(pkg: Pkg, env: Env = {}): Record<string, string> {
+  const emptied = Object.fromEntries(Object.keys(env).filter(dropsUv).map((n) => [n, ""]))
+  return { ...emptied, CB_RUNNING_COMMIT: pkg.commit, UV: pkg.uv, GIT_TERMINAL_PROMPT: "0",
+           GIT_HTTP_LOW_SPEED_LIMIT: "1000", GIT_HTTP_LOW_SPEED_TIME: "30" }
+}
+
+// The package's line for the person when it adds no server: a refused build, a
+// program missing that every start needs, or no Python 3.11 or later. Checkout mode
+// (null) has none.
+export function packageNotes(found: Pkg | string | null, env: Env): { pkg: Pkg | null; notes: string[] } {
+  if (found === null) return { pkg: null, notes: [] }
+  if (typeof found === "string") return { pkg: null, notes: [`${SERVER}: no MCP server: ${found}`] }
+  const uv = onPath(env, "uv")
+  const missing = [...(uv ? [] : [`uv (${UV_LEAST} or later)`]), ...(onPath(env, "git") ? [] : ["git"])]
+  if (missing.length) {
+    return { pkg: null, notes: [`${SERVER}: no MCP server: ${missing.join(" and ")} not on PATH, which the package's start needs`] }
+  }
+  const python = findPython(uv, env, found.dir)
+  if (!python) {
+    return { pkg: null, notes: [`${SERVER}: no MCP server: uv finds no Python 3.11 or later outside a virtual ` +
+      "environment (`uv python install 3.13` installs one)"] }
+  }
+  return { pkg: { ...found, uv, python }, notes: [] }
 }
 // keep-in-step: end
 
@@ -673,6 +820,22 @@ export function busRoot(env: Env, here: string): string | null {
   return null
 }
 
+// Package mode (RT-6.27 step 1): CB_AGENT_BUS_ROOT names no checkout and the
+// package's directory (the extension file's own) carries build-info.json. null:
+// checkout mode, as before.
+export function busPackage(env: Env, here: string): Pkg | string | null {
+  let configured = ""
+  try {
+    configured = envFirst(env, ["CB_AGENT_BUS_ROOT", "MM_AGENT_BUS_ROOT"])
+  } catch (e) {
+    if (!(e instanceof EnvConflict)) throw e
+    reportConflict(e)
+    if (e instanceof EnvRefused) return null
+  }
+  if (configured && existsSync(join(configured, "mcp", "pyproject.toml"))) return null
+  return readPackage(dirname(real(here) || here))
+}
+
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 
 // The registration secret for the server alone: pi runs an env value that
@@ -707,15 +870,23 @@ export function secretCommand(env: Env): string | null {
 // session: the pi session's id (ctx.sessionManager.getSessionId()), as PI_SESSION_ID: the
 // server ties its kept state to it across a restart (RT-6.2 step 9); blank without one, so
 // an inherited value never names another session. It keys no file (RT-6.27 step 1).
-export function mcpConfig(root: string, workspace: string, env: Env = {}, session = "") {
+// Package mode (root a Pkg): the package's start.py, which makes the commit's own
+// environment with hashes once, the commit handed on, no project environment; pi's
+// timeout bounds the first start too, and a failed one shows the reason in /mcp.
+export function mcpConfig(root: string | Pkg, workspace: string, env: Env = {}, session = "") {
   const secret = secretCommand(env)
+  const start = typeof root === "string"
+    ? { args: ["run", "--locked", "--project", join(root, "mcp"), "mattermost-ai-agent-bus-mcp"],
+        // a checkout does not know its commit: an inherited one is blanked
+        env: { UV_PROJECT_ENVIRONMENT: venvDir(env, root), CB_RUNNING_COMMIT: "" } }
+    : { args: packageCommand(root, env).slice(1), env: packageEnv(root, env) }
   return {
-    command: "uv",
-    args: ["run", "--locked", "--project", join(root, "mcp"), "mattermost-ai-agent-bus-mcp"],
+    command: typeof root === "string" ? "uv" : root.python,
+    args: start.args,
     // The two settings under their new names only (#169).
     env: { CLAUDE_CODE_SESSION_ID: "", CLAUDE_PROJECT_DIR: "", PI_SESSION_ID: session,
            CB_CHANNEL_PUSH: "0", CB_WORKSPACE: workspace,
-           UV_PROJECT_ENVIRONMENT: venvDir(env, root), ...(secret ? { MM_REG_SECRET: secret } : {}) },
+           ...start.env, ...(secret ? { MM_REG_SECRET: secret } : {}) },
     cwd: workspace,
     exposure: "direct" as const,
     timeout: MCP_TIMEOUT_SEC,
@@ -754,7 +925,10 @@ type Turn = {
 
 export function create(pi: ExtensionAPI, deps: Deps = {}) {
   const env = deps.env ?? (process.env as Env)
-  const root = busRoot(env, deps.here ?? fileURLToPath(import.meta.url))
+  const here = deps.here ?? fileURLToPath(import.meta.url)
+  // Package mode (build-info.json beside the extension) or a checkout (RT-6.27 step 1).
+  const { pkg, notes: pkgNotes } = packageNotes(busPackage(env, here), env)
+  const root = pkg || pkgNotes.length ? null : busRoot(env, here)
   const WAIT = waitSec(deps.waitSec)
   const RETRY = retryMs(deps.retrySec)
   const t: Turn = { running: false, working: false, drains: 0, signoffAsked: false, byBus: false, aborted: false,
@@ -828,10 +1002,9 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
         return
       }
       const link = typeof r?.link === "string" ? r.link : ""
-      if (!link) return
       const code = typeof r?.user_code === "string" ? r.user_code : ""
-      await showLogin(`Bus login: open ${link}${code ? ` — the page shows the code ${code}` : ""}. ` +
-                      "Approve only if it matches.")
+      if (!link || !code) return // the link and the code together: the person types the code there
+      await showLogin(`Bus login: open ${link}, log in and type the code ${code} shown here.`)
     } catch {
       // no server yet: a later turn shows the same line
     }
@@ -1014,9 +1187,11 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
     // A new session reads the served text again: a reload may meet another mode (RT-6.12),
     // and before_agent_start asks lazily, so a server that is not up yet still counts.
     instructions = ""
-    if (root) {
+    for (const note of pkgNotes) notify(`${note} (adapters/pi.md)`)
+    const source = pkg ?? root
+    if (source) {
       try {
-        pi.registerMcpServer(SERVER, mcpConfig(root, dir, env, sessionId(c)))
+        pi.registerMcpServer(SERVER, mcpConfig(source, dir, env, sessionId(c)))
       } catch (e) {
         notify(`${SERVER}: MCP server not registered: ${e instanceof Error ? e.message : String(e)}`)
       }
@@ -1028,7 +1203,9 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
     void listen(ac.signal)
   })
 
-  pi.on("resources_discover", () => (root ? { skillPaths: [join(root, "skills", SKILL)] } : undefined))
+  // The package carries the skill in its own directory (scripts/pack-packages.sh).
+  const skillRoot = root ?? pkg?.dir
+  pi.on("resources_discover", () => (skillRoot ? { skillPaths: [join(skillRoot, "skills", SKILL)] } : undefined))
 
   // The instructions as a system prompt section, tagged with the server's name (RT-6.27,
   // #153): every run of the session carries them, as an MCP client that passes an MCP

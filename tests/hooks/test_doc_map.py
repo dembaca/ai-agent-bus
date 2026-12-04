@@ -273,6 +273,16 @@ def test_the_other_rules_keep_their_meaning():
                 "mcp/src/mattermost_ai_agent_bus/server.py")
 
 
+def test_the_plugin_commands_map_to_the_runtime_view():
+    """RT-6.34 step 10: the login command is product text a person runs; its behaviour is in the
+    runtime view, and the script it runs is the shell CLI's."""
+    by_name = rules()
+    rule = by_name["plugin commands: what a person runs in Claude Code"]
+    assert rule["docs"] == ["docs/arc42/06-runtime-view.md"] and "exclude" not in rule
+    assert hits(rule, "commands/login.md") == ["commands/login.md"]
+    assert hits(by_name["shell CLI"], "bin/mm-agent-login.sh") == ["bin/mm-agent-login.sh"]
+
+
 def test_the_version_rule_answers_for_the_plugin_json():
     rule = rules()["version bump"]
     assert hits(rule, ".claude-plugin/plugin.json") == [".claude-plugin/plugin.json"]
@@ -288,3 +298,14 @@ def test_the_testrig_rule_points_at_adr_014():
     assert hits(rule, "testrig/measurands.toml") == ["testrig/measurands.toml"]
     assert hits(rule, "testrig/tests/test_natsrig.py") == []
     assert hits(rule, "testrig/README.md") == []
+
+
+def test_the_release_rule_claims_the_tag_check_the_packages_and_their_publishing():
+    """Plan row 11: the tag check, the packing, the package's start and the publishing
+    workflow ask for the decision's note or the owner's setup in the operator guide."""
+    rule = rules()["release: the tag check, the packages and their publishing"]
+    changed = ("scripts/verify-release-tag.sh", "scripts/pack-packages.sh", "scripts/package-start.py",
+               ".github/workflows/publish.yml")
+    assert hits(rule, *changed) == sorted(changed)
+    assert hits(rule, "scripts/doc-check.py", ".github/workflows/checks.yml") == []
+    assert rule["docs"] == ["docs/arc42/09-architecture-decisions.md", "docs/operator-guide.md"]

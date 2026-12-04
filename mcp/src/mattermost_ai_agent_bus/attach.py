@@ -37,6 +37,8 @@ from pathlib import Path
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Iterator
 
+from . import secret_scan
+
 if TYPE_CHECKING:
     from .port import ChatPort
 
@@ -158,56 +160,12 @@ def _denied_dirs() -> list[Path]:
     return [d.resolve() for d in dirs if d]
 
 
-# A private key block: PEM or OPENSSH (the server's error-line detector has
-# no need of it; a file's content does — #508's review, point 6).
-# A private or PGP key block and an NKey seed (#508's third read, 3).
-_KEY_BLOCK = re.compile(r"-----BEGIN (?:[A-Z0-9 ]*PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----")
-_NKEY_SEED = re.compile(r"^SU[A-Za-z0-9]{54}")
-# Credentials a word need not name: a JWT, an AWS key id, a GitHub token,
-# a Slack token, a bearer, an `sk-` key, a `.netrc` line.
-# The JWT with a left boundary (the crown's delta read, 1): without it the
-# pattern restarts at every `ey` and 10 MiB of 4 KiB lines costs a minute.
-_JWT = re.compile(r"(?<![A-Za-z0-9_-])ey[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
-_AWS_KEY = re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}")
-_GH_TOKEN = re.compile(r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,}")
-_SLACK = re.compile(r"xox[abprs]-[A-Za-z0-9-]{10,}"
-                      r"|(?<![A-Za-z0-9])sk-[A-Za-z0-9][A-Za-z0-9-]{19,}")
-_BEARER = re.compile(r"(?i)bearer\s+[A-Za-z0-9._~+/-]{16,}")
-# A .netrc line on its own is exactly two tokens (fcae45's read: a plain
-# sentence beginning with one of the words is no credential); inline, the
-# machine/account/macdef/default context carries the password word.
-_NETRC = re.compile(r"(?i)^\s*(?:password|login)\s+\S+\s*$"
-                     r"|^\s*(?:machine|account|macdef|default)\b.*\b(?:password|login)\s+\S")
-# The word half of the server's own detector (`_SECRETISH`), tuned to
-# `key=value` shapes for a file's content (#508's third read, 3): prose
-# that merely names a concept ("the design of the page") passes; a line
-# that assigns one does not, and a JSON key is an assignment too.
-_ASSIGNED = re.compile(r"(?i)(?:token|secret|secret_key|refresh_token|password|passwd|"
-                      r"pwd|credential|authorization|api_key|apikey|access_key|"
-                      r"private_key|client_secret|mm_auth|enrollment)\s*[:=]\s*[\x21-\x7e]"
-                      r"|\"(?:password|secret|token|refresh_token|credential|api_key|"
-                      r"client_secret|access_key|secret_key)\"\s*:\s*\"")
-# A userinfo URL (a password in a URL), anchored on `://` alone with a
-# bounded run: the crown's delta read measured the case-insensitive scheme
-# match restarting at every character — 85 s for 10 MiB of plain lines —
-# where this form is one pass, and `://` catches the upper-case
-# HTTPS://user:pw@ exactly as the lower-case one (1).
-_USERINFO = re.compile(r"://[^\s/@]{1,256}@")
-# Each line is scanned at this many bytes: a longer line is refused as
-# unscannable rather than passed or ground the scan to a halt (2).
-_SCAN_LINE_MAX = 4096
-
-
 def _looks_secret(data: bytes) -> int | None:
-    """The first line of a text file that holds what looks like a credential
-    (#508's reviews, 3): a `key=value` shape (the server's own keyword list,
-    tuned to assignments — prose like "the design of the page uses a token
-    bucket" passes), a JSON key, a userinfo URL, a private or PGP key block,
-    an NKey seed, a bare JWT, an AWS key id, a GitHub token, a Slack token,
-    a bearer, a `.netrc` line; each line is scanned at `SCAN_LINE_MAX` bytes
-    and a longer line is refused as unscannable, never passed. Binary types
-    are not scanned: only their magic bytes decide them (check). The refusal
-    names the line, never the content."""
+    """The first line of a text file that holds what looks like a credential: the server's one
+    detector (secret_scan.secret_lines, #408), which judges an error line too. A line longer than
+    secret_scan.MAX_LINE bytes is refused as unscannable, never passed. Binary types are not
+    scanned: only their magic bytes decide them (check). The refusal names the line, never the
+    content."""
     if sniff(data) != "text":
         return None
     try:
@@ -216,22 +174,8 @@ def _looks_secret(data: bytes) -> int | None:
         return None
     if text.startswith("\ufeff"):
         text = text[1:]  # a BOM is an editor's mark, never a credential's shield
-    for no, line in enumerate(text.splitlines(), start=1):
-        if len(line.encode("utf-8", "ignore")) > _SCAN_LINE_MAX:
-            return no  # too long to scan: refused, never passed
-        if _secret_in_line(line):
-            return no
-    return None
-
-
-def _secret_in_line(line: str) -> bool:
-    """Whether one scanned line holds what looks like a credential (the
-    pattern half of _looks_secret, split for the ratchet's gate)."""
-    return bool(_ASSIGNED.search(line) or _KEY_BLOCK.search(line) or _JWT.search(line)
-                or _AWS_KEY.search(line) or _GH_TOKEN.search(line)
-                or _SLACK.search(line) or _BEARER.search(line)
-                or _NETRC.match(line) or _NKEY_SEED.match(line)
-                or _USERINFO.search(line))
+    lines = secret_scan.secret_lines(text)
+    return lines[0] if lines else None
 
 
 def _denied_identities(d: Path, depth: int = 0) -> "Iterator[os.stat_result]":
@@ -336,6 +280,12 @@ async def read_file(session: str, name: str) -> tuple[str, bytes, str]:
         data, where = await anyio.to_thread.run_sync(_read)
     except outbox.NotAllowed as exc:  # hold's refusal, or the open's
         raise NotAllowed(str(exc)) from exc
+    from . import login
+
+    # RT-6.34 step 11: a file's own content, as every tool's text, never carries the waiting
+    # login approval's code or link (it was removed from the outbox above, as every refusal is).
+    if refusal := login.outbound_refusal(data.decode("utf-8", errors="replace")):
+        raise NotAllowed(refusal)
     return name, data, where
 
 

@@ -1,0 +1,343 @@
+"""The settings a console serves, on the host's side (RT-6.48 steps 8 onward;
+ADR-015, the addition of 2026-12-03, points 1, 2 and 4).
+
+With ``CB_SETTINGS_URL`` set, the MCP server fetches the console's settings
+once at its start (``entry.main``, before the server module is imported and
+reads any setting), never during a session. It computes the fingerprint over
+the six values as served, before a value set by hand replaces one, and compares
+it with the one or two the person gave (``CB_SETTINGS_FINGERPRINT``). On a
+match the served values fill the names not set by hand; on a mismatch, with
+none given, with an answer refused or with no answer and no cache, none is
+used and the gate stays closed: no bus client, no NATS, no login and no release
+check start (``gate``). Without ``CB_SETTINGS_URL`` nothing here runs.
+
+The cache (``served_answer``) and the confirmed set (``served_confirmed``) lie
+in the login's file store (``keystore.store_directory``), under corral in the
+sandbox's home. The cache is read only when the console does not answer, only
+for the same address, and checked against the given fingerprint like a fresh
+answer. Under corral it keeps only what ``_cacheable`` names.
+"""
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+import logging
+import os
+import time
+from collections.abc import Mapping, MutableMapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from . import config, keystore, release, served
+
+log = logging.getLogger(__name__)
+
+URL_ENV = "CB_SETTINGS_URL"
+FINGERPRINT_ENV = "CB_SETTINGS_FINGERPRINT"
+ANSWER_ENTRY = "served_answer"
+CONFIRMED_ENTRY = "served_confirmed"
+# the five served values outside the fingerprint: followed at the next start, named in `changed`
+OTHERS = tuple(n for n in served.SERVED if n not in served.FINGERPRINTED)
+# where a fingerprint comes from, in every reason that shows one (RT-6.48 step 10)
+WHERE = ("A fingerprint comes only from your operator, by another way than the console (the "
+         "hand-out, a message); the computed value is what this console serves and must never be "
+         f"copied into {FINGERPRINT_ENV}. Until the operator's value matches, this session stays "
+         "off the bus (RT-6.48).")
+HOW = (f"put the fingerprint your operator handed out, by another way than the console, into "
+       f"{FINGERPRINT_ENV} (two, comma-separated, during a rotation) and restart; never the "
+       "computed value. An agent proposes no such change: it tells its human")
+
+
+@dataclass
+class State:
+    """This start's served settings: where they came from and why the gate is closed."""
+
+    source: str = "hand"          # hand (no CB_SETTINGS_URL), console, cache, none
+    console: str = ""             # the URL fetched (served.settings_url)
+    computed: str = ""
+    given: tuple[str, ...] = ()
+    differs: tuple[str, ...] | None = None   # None: no confirmed set yet
+    changed: tuple[str, ...] = ()
+    pin: dict[str, Any] = field(default_factory=dict)
+    cached_at: int = 0
+    unanswered: str = ""          # why the console did not answer (the cache was read)
+    reason: str = ""              # not empty: the gate is closed
+
+
+_state = State()
+
+
+def gate() -> str:
+    """Why this session stays off the bus by its served settings; '' when it may go on.
+    Checked where the bus client is made (compose.client_from_env), where NATS starts
+    (compose.start_nats), by login.start and by release.check_loop (RT-6.48 step 11)."""
+    return _state.reason
+
+
+def _cacheable(corral: bool) -> tuple[str, ...]:
+    """The served names the cache keeps and restores. Under corral option (a), the owner's
+    decision of 2026-12-03 (bus ask n1:ai-agent-bus-dev:7836): only the six under the fingerprint, since a steered agent can
+    rewrite the cache in the sandbox's home and the five others are under no fingerprint.
+    Option (b), no cache under corral, is ``()``; option (c), the whole answer, is
+    ``served.SERVED``."""
+    return served.FINGERPRINTED if corral else served.SERVED
+
+
+@dataclass(frozen=True)
+class _Got:
+    answer: served.Answer
+    source: str                   # console or cache
+    body: bytes
+    at: int = 0
+    unanswered: str = ""
+
+
+def given_fingerprints(text: str) -> tuple[str, ...]:
+    """CB_SETTINGS_FINGERPRINT: one fingerprint, or two comma-separated (the current and
+    the next) during a rotation; each as served.given_fingerprint takes it. () when unset."""
+    if not text.strip():
+        return ()
+    items = text.split(",")
+    if len(items) > 2:
+        raise served.Refused(f"{FINGERPRINT_ENV}: one fingerprint, or two separated by a comma "
+                             "during a rotation (the current and the next)")
+    try:
+        return tuple(served.given_fingerprint(item) for item in items)
+    except served.Refused:
+        raise served.Refused(f"{FINGERPRINT_ENV}: a fingerprint is 64 hex characters") from None
+
+
+def _read(body: bytes, what: str) -> served.Answer:
+    """An answer, fresh or cached: form 1 (served.parse_answer) and no value with a blank,
+    backslash, control or format character (served.check_values): else all of it refused."""
+    try:
+        answer = served.parse_answer(body)
+        served.check_values(answer.settings)
+    except served.Refused as exc:
+        raise served.Refused(f"{what} is refused: {served.shown(str(exc))}") from None
+    return answer
+
+
+def _load_json(store: keystore.HostFile, name: str) -> dict[str, Any] | None:
+    """A store entry as a JSON object; None when absent. A file the store refuses (a
+    symlink, another owner, readable by others) or one that is no object refuses."""
+    try:
+        raw = store.load(name)
+    except keystore.KeyStoreError as exc:
+        raise served.Refused(f"the store's {name} is refused: {exc}") from None
+    if raw is None:
+        return None
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        raise served.Refused(f"the store's {name} is not readable: remove it")
+    return data
+
+
+def _restrict(answer: served.Answer, names: tuple[str, ...]) -> served.Answer:
+    return served.Answer({k: v for k, v in answer.settings.items() if k in names},
+                         answer.pin_tag, answer.pin_commit, answer.pin_status)
+
+
+def _from_cache(url: str, store: keystore.HostFile, corral: bool, why: str) -> _Got:
+    """The cached answer when the console did not answer: only for the same address."""
+    names = _cacheable(corral)
+    entry = _load_json(store, ANSWER_ENTRY) if names else None
+    if entry is None or entry.get("console") != url:
+        raise served.Refused(f"the console at {served.shown(url)} did not answer ({why}) and "
+                             "no cache holds its settings")
+    try:
+        body = base64.b64decode(str(entry.get("answer", "")), validate=True)
+        at = int(entry.get("at", 0))
+    except (binascii.Error, ValueError):
+        raise served.Refused(f"the store's {ANSWER_ENTRY} is not readable: remove it") from None
+    answer = _restrict(_read(body, "the cached answer"), names)
+    return _Got(answer, "cache", body, at, why)
+
+
+def _obtain(url: str, env: Mapping[str, str], store: keystore.HostFile, corral: bool,
+            transport: Any) -> _Got:
+    """A fresh answer; the cache only when none came (no connection, a timeout, a status
+    not 200, over the size). A malformed answer is an answer: refused, no cache read."""
+    try:
+        body = served.fetch(url, timeout=served.TIMEOUT, transport=transport, environ=env)
+    except served.Refused as exc:
+        return _from_cache(url, store, corral, served.shown(str(exc)))
+    return _Got(_read(body, "the console's answer"), "console", body)
+
+
+def _canon(name: str, value: str) -> str:
+    return served.canonical_keys(value) if name == served.KEYS else value
+
+
+def _differs(values: Mapping[str, str], confirmed: Mapping[str, Any]) -> tuple[str, ...] | None:
+    """Which of the six differ from the last confirmed set; None without one."""
+    kept = confirmed.get("settings")
+    if not isinstance(kept, dict):
+        return None
+    return tuple(n for n in served.FINGERPRINTED
+                 if _canon(n, values.get(n, "")) != _canon(n, str(kept.get(n, ""))))
+
+
+def _pin(answer: served.Answer, env: Mapping[str, str]) -> dict[str, Any]:
+    """The pin beside the running version: it informs, nothing runs, installs or blocks by
+    it. The tag is compared, and the commit too when a harness's package names the one it
+    started this server from (`CB_RUNNING_COMMIT`); a checkout does not know its own."""
+    running = f"v{release.VERSION}"
+    commit = release.running_commit(env)
+    if answer.pin_tag and commit:
+        return {"tag": answer.pin_tag, "commit": answer.pin_commit, "running": running,
+                "running_commit": commit, "compared": "tag and commit",
+                "differs": answer.pin_tag != running or answer.pin_commit != commit}
+    if answer.pin_tag:
+        return {"tag": answer.pin_tag, "commit": answer.pin_commit, "running": running,
+                "differs": answer.pin_tag != running, "compared": "tag"}
+    return {"status": answer.pin_status, "running": running,
+            **({"running_commit": commit} if commit else {})}
+
+
+def _mismatch(state: State) -> str:
+    """The reason on a mismatch or with none given: computed and given side by side."""
+    console = served.shown(state.console)
+    if state.given:
+        head = (f"the settings {console} serves do not match the fingerprint given in "
+                f"{FINGERPRINT_ENV}: computed {state.computed}, given {', '.join(state.given)}")
+    else:
+        head = (f"no fingerprint is given ({FINGERPRINT_ENV}), so nothing {console} serves is "
+                f"used: computed {state.computed}, given none")
+    if state.differs:
+        head += f"; differs from the last confirmed set: {', '.join(state.differs)}"
+    return f"{head}. {WHERE}"
+
+
+def _apply(values: Mapping[str, str], env: MutableMapping[str, str]) -> None:
+    """The served values fill only the names not set by hand: a value set by hand wins."""
+    for name in served.SERVED:
+        value = values.get(name, "")
+        if value and not config.env(name, environ=env):
+            config.put(name, value, env)
+
+
+def _followed(got: _Got, corral: bool) -> tuple[str, ...]:
+    """The five others this answer speaks for: from a cache only those it keeps."""
+    if got.source == "cache":
+        return tuple(n for n in OTHERS if n in _cacheable(corral))
+    return OTHERS
+
+
+def _changed(values: Mapping[str, str], before: Any, names: tuple[str, ...]) -> tuple[str, ...]:
+    """Which of the five others changed since the last start; none without a record."""
+    if not isinstance(before, dict):
+        return ()
+    return tuple(n for n in names if values.get(n, "") != str(before.get(n, "")))
+
+
+def _save(store: keystore.HostFile, state: State, got: _Got, others: dict[str, str],
+          corral: bool) -> None:
+    """The confirmed set, and the cache from a fresh answer; a failure is logged, the
+    values were confirmed all the same."""
+    values = got.answer.settings
+    names = _cacheable(corral)
+    try:
+        if got.source == "console" and names:
+            body = got.body if set(values) <= set(names) else _reduced(got.answer, names)
+            store.save(ANSWER_ENTRY, json.dumps({
+                "console": state.console, "at": int(time.time()),
+                "answer": base64.b64encode(body).decode("ascii")}))
+        store.save(CONFIRMED_ENTRY, json.dumps({
+            "console": state.console, "fingerprint": state.computed,
+            "settings": {n: values.get(n, "") for n in served.FINGERPRINTED}, "others": others}))
+    except (OSError, keystore.KeyStoreError) as exc:
+        log.warning("the served settings were not kept for the next start: %s", exc)
+
+
+def _reduced(answer: served.Answer, names: tuple[str, ...]) -> bytes:
+    """An answer of form 1 holding only `names` (the cache under corral, _cacheable)."""
+    pin: dict[str, Any] = ({"pin": {"tag": answer.pin_tag, "commit": answer.pin_commit}}
+                           if answer.pin_tag else {"pin": None, "pin_status": answer.pin_status})
+    settings = {k: v for k, v in answer.settings.items() if k in names}
+    return json.dumps({"form": served.FORM, "settings": settings, **pin}).encode()
+
+
+def _compare(state: State, got: _Got, store: keystore.HostFile, env: MutableMapping[str, str],
+             corral: bool) -> None:
+    """The fingerprint over the six as served, before a hand-set value replaces one;
+    on a match the values go into the environment, else Refused with the reason."""
+    values = got.answer.settings
+    state.computed = served.fingerprint(values)
+    state.pin = _pin(got.answer, env)
+    confirmed = _load_json(store, CONFIRMED_ENTRY) or {}
+    state.differs = _differs(values, confirmed)
+    if state.computed not in state.given:
+        raise served.Refused(_mismatch(state))
+    _apply(values, env)
+    names = _followed(got, corral)
+    before = confirmed.get("others")
+    state.changed = _changed(values, before, names)
+    others = {str(k): str(v) for k, v in before.items()} if isinstance(before, dict) else {}
+    others.update({n: values.get(n, "") for n in names})
+    _save(store, state, got, others, corral)
+
+
+def _start(env: MutableMapping[str, str], store: keystore.HostFile | None,
+           transport: Any) -> State:
+    raw = config.env(URL_ENV, environ=env)
+    if not raw:
+        return State()
+    try:
+        url = served.settings_url(raw)
+    except served.Refused as exc:
+        return State(source="none", reason=f"{URL_ENV}: {exc}")
+    state = State(source="none", console=url)
+    try:
+        state.given = given_fingerprints(config.env(FINGERPRINT_ENV, environ=env))
+        store = store if store is not None else keystore.HostFile(keystore.store_directory(env))
+        corral = keystore.under_corral(env)
+        got = _obtain(url, env, store, corral, transport)
+        state.source, state.cached_at, state.unanswered = got.source, got.at, got.unanswered
+        _compare(state, got, store, env, corral)
+    except served.Refused as exc:
+        state.reason = str(exc)
+    except Exception as exc:  # noqa: BLE001 — fail closed, never a traceback at the start
+        state.reason = f"the console's settings were not read ({type(exc).__name__})"
+    return state
+
+
+def start(environ: MutableMapping[str, str] | None = None, *, store: keystore.HostFile | None = None,
+          transport: Any = None) -> State:
+    """Once per process start, before the server module is imported (entry.main); never
+    during a session. Returns this start's state; its reason, when set, closes the gate."""
+    global _state
+    _state = _start(os.environ if environ is None else environ, store, transport)
+    if _state.reason:
+        log.warning("served settings: %s", _state.reason)
+    return _state
+
+
+def info() -> dict[str, Any]:
+    """bus_info's `settings` (RT-6.48 step 12): where the values came from, the console,
+    the computed and given fingerprints, which of the six differ from the confirmed set,
+    which of the five others changed since the last start, the pin, and the reason."""
+    s = _state
+    if s.source == "hand":
+        return {"source": "hand"}
+    out: dict[str, Any] = {"source": s.source, "console": served.shown(s.console),
+                           "computed": s.computed or None, "given": list(s.given),
+                           "differs": None if s.differs is None else list(s.differs),
+                           "changed": list(s.changed), "pin": s.pin or None}
+    if s.source == "cache":
+        out |= {"cached_at": s.cached_at, "unanswered": s.unanswered}
+    if s.reason:
+        out["reason"] = s.reason
+    return out
+
+
+def note() -> str:
+    """The session start's line while the gate is closed (hookapi.start_notes); no value."""
+    if not _state.reason:
+        return ""
+    return ("the AI agent bus is off in this session: the console's settings are not confirmed "
+            "(bus_info's settings say why); tell your human")

@@ -1,6 +1,6 @@
 # OpenCode adapter
 
-The MCP server is required: it holds the bot, and the shell scripts in `bin/` are its
+The MCP server is required: it holds the session's login, and the shell scripts in `bin/` are its
 clients ([arc42 §6.17](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 There is no shell-only mode any more (0.40.0).
 
@@ -39,12 +39,17 @@ refused (`configured plugin path must be a directory`):
     {
       "package": "file:///ABS/PATH/ai-agent-bus/opencode",
       "options": {
-        "command": ["sh", "-c", "MM_REG_SECRET=\"$(gopass show -o bus/registrar)\" exec uv run --locked --project /ABS/PATH/ai-agent-bus/mcp mattermost-ai-agent-bus-mcp"]
+        "environment": {
+          "CB_SETTINGS_URL": "https://console.example.com",
+          "CB_SETTINGS_FINGERPRINT": "…"
+        }
       }
     }
   ]
 }
 ```
+
+The registrar's command with its secret in place of these options: [legacy page](../docs/legacy-bot-setup.md#opencode).
 
 Without options, per project, a symlink (it finds this checkout, its `mcp/` and
 `skills/`, by itself):
@@ -59,11 +64,64 @@ ln -s /ABS/PATH/ai-agent-bus/opencode/plugin/mattermost-agent-bus.ts \
 directory of the checkout, so add the entry by hand. It needs no `npm install`: its only
 import from `@opencode/plugin` is types.
 
+### As a package (package mode)
+
+Without a checkout the plugin runs as a package
+([RT-6.20 step 1](../docs/arc42/06-runtime-view.md#620-opencode-turn-cycle-through-its-plugin)):
+`scripts/pack-packages.sh <commit> <version> <out dir> <repository>` lays out `<out dir>/opencode`
+with the plugin's files of that commit, the bus skill, `start.py`, `build-info.json`
+(`{"commit": "<40 hex>", "version": "x.y.z", "repository": "<owner>/<name>"}`), `pins.txt` (the MCP server's
+dependencies at that commit's `uv.lock`, with hashes) and `build-pins.txt` (what their
+builds need, with hashes). From 0.110.0 the publishing workflow publishes it on npm as
+`@choirbus/opencode`, from the owner's signed tag only and with npm's provenance
+([operator guide](../docs/operator-guide.md#publishing-the-packages-the-repositorys-owner)).
+Once the release's version is there, install it from npm, `opencode plugin add
+@choirbus/opencode`, or name `@choirbus/opencode` in a `plugins` entry as above, with the
+options; a directory laid out by hand is named as `file:///…/out/opencode`.
+A plugin whose directory carries `build-info.json` and no option `root` or
+`CB_AGENT_BUS_ROOT` naming a checkout starts the MCP server as `<python> -I <package>/start.py <commit>
+<package> <environment> mattermost-ai-agent-bus-mcp`, where `<python>` is what
+`uv python find --no-config --no-project --system '>=3.11'` names (never a virtual
+environment of the workspace): `start.py` makes the commit's own
+environment once (`uv venv`; the dependencies with `uv pip install --require-hashes`;
+the MCP server itself with `--no-deps` from
+`git+https://github.com/<repository>@<commit>#subdirectory=mcp`, the repository
+`build-info.json` names and only one of `start.py`'s list, today `dembaca/ai-agent-bus`; a marker
+written last) and then runs the server from it. The plugin hands the server
+`CB_RUNNING_COMMIT` (the commit, which `bus_info`'s pin compares and the server's start
+check holds to the installed one) and takes the skill from the package.
+
+The package's start needs **uv 0.13.0 or later** (older ones lack `uv pip install
+--require-build-hashes`; `start.py` says so), **git** on `PATH` (uv fetches the commit
+with it), a Python 3.11 or later that `uv python find --system` finds outside a virtual
+environment (`uv python install 3.13` installs one), network to
+github.com and PyPI at the first start of each commit, and a writable cache: the
+environment lies in `${XDG_CACHE_HOME:-~/.cache}/ai-agent-bus/venvs/<commit>`, safe to
+delete (the next start makes it again). Without `uv` or `git` on `PATH`, or with a
+`build-info.json` whose commit is not exactly 40 lower-case hex digits, or a `pins.txt`
+or `build-pins.txt` that is missing or holds no hashed pin, the plugin adds no server and
+says why once in OpenCode's log; it never starts one without its pins. A `build-info.json`
+without a repository, or with one that is not on `start.py`'s list, or naming another commit,
+is refused by `start.py` before any uv or git call, with the reason in OpenCode's MCP status. A directory inside a checkout
+(`mcp/pyproject.toml` beside it) is never a package: a `build-info.json` there is
+ignored. A first start that cannot fetch (no network, github.com or PyPI unreachable, a
+slow clone) or a hash that does not match ends within 180 s (the server's `timeout.startup` in OpenCode's MCP schema; that OpenCode applies it to a server a plugin adds is not tested yet) with uv's reason in OpenCode's MCP status;
+git never prompts for a password and gives up below 1 kB/s for 30 s. What is
+hash-checked: every dependency (`--require-hashes`) and every build dependency
+(`--require-build-hashes`: the project's build backend and those of the dependencies
+that come only as source); not hash-checked: the MCP server itself, fetched by git at
+the commit (a git URL takes no hash), and the Python interpreter. As a second line the
+server refuses to start when an installed distribution is missing, not in its commit's
+`uv.lock` or at another version. The pins are the owner's decision of 2026-12-03 (bus
+ask n1:ai-agent-bus-dev:8036): an environment of its own with hashes; `uvx` checked
+none. Every uv call gets `--no-config`, and every `UV_*` variable but the cache, the Python
+directory and network settings is emptied for the server and dropped for its uv calls. The shell scripts in `bin/` are not in
+the package: they need a checkout; the bus tools do the same work.
+
 Options: `root` (the checkout, when the file is copied, not linked; or
 `CB_AGENT_BUS_ROOT`; the old `MM_AGENT_BUS_ROOT` set alone is refused since 0.106.0: no server, no bus, also
 when `root` is set, since a refused name is never ignored), `mcp: false` (add no MCP server), `command` and `environment`
-(the server's command and extra variables, e.g. the `sh -c` command above that fetches
-the secret), `waitSec` (how long the server holds the plugin's long poll, 10 to 55, default
+(the server's command and extra variables, e.g. the console's two values above), `waitSec` (how long the server holds the plugin's long poll, 10 to 55, default
 50), `retrySec` (the pause after a failed poll, default 15; `replaced` doubles it).
 `pollSec` and `CB_LISTEN_POLL_SEC` are gone: there is no timer to set.
 
@@ -82,11 +140,31 @@ same (below), else the plugin may not find it and says so once in OpenCode's log
 
 When OpenCode reloads the plugin (its file changed, e.g. after a `git pull` here) or
 unloads the project (the service does so after an hour without use), it restarts the MCP
-server: the old one keeps the bot and the new one takes it over, same name, without a
-`session_start` (within 24 h; a `BYE` or `session_end` ends the bot at once,
-[RT-6.10](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent)).
+server. What happens to a registrar bot then: [legacy page](../docs/legacy-bot-setup.md#opencode).
 
-### Token usage
+## Settings from the console
+
+Where your operator runs a console that serves the settings, the server needs two values
+from your operator, `CB_SETTINGS_URL` (the console's address) and
+`CB_SETTINGS_FINGERPRINT`, beside your trust list `CB_TRUSTED_HUMANS`: in the plugin's
+`environment` option (above) or in the environment of the OpenCode process that serves
+the project ([below](#the-environment-is-the-services)); under corral as grants into the
+sandbox ([the corral guide](corral.md#a-worked-corralyml)). The values and the case
+without a console are in the operator guide
+([what you hand to a person](../docs/operator-guide.md#10-what-you-hand-to-a-person)); what the server does with them:
+[the console serves a person's settings (RT-6.48)](../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings).
+
+## Login
+
+The MCP server logs in through Keycloak in your name. The first time, approve the login
+in the browser at that machine: open the link, log in and type the code the plugin shows
+in the session (above)
+([a host logs in to Keycloak (RT-6.34)](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
+`bus_info`'s `login` carries the login's state with its reason, as the Claude Code
+command `/ai-agent-bus:login` shows it. With every channel on NATS the session registers
+no Mattermost bot and holds no Mattermost token.
+
+## Token usage
 
 The plugin splits its session's tokens into task work, bus overhead and coordination
 in process ([`opencode/plugin/usage.ts`](../opencode/plugin/usage.ts); the rules:
@@ -115,17 +193,17 @@ POST that fails (server gone, timeout) is not repeated: that turn's numbers are 
 The split is kept in memory: after a reload of the plugin it starts afresh, and what
 it has not seen counts as task work.
 
-### The environment is the service's
+## The environment is the service's
 
 OpenCode 2 runs sessions in a long-running background service. The MCP servers and the
 agent's shell get **the service's environment**, not that of the shell you start
 `opencode` from: `env -u CLAUDE_CODE_SESSION_ID opencode` changes nothing there, and
 whatever the service was started with (a Claude Code session's variables, an exported
-`MM_REG_SECRET`) reaches every agent's shell. Start the service from a clean shell
+secret) reaches every agent's shell. Start the service from a clean shell
 (`opencode service stop`, then `opencode service start` there), or run OpenCode with its
 own private server, which gets the environment you start it with: `opencode --standalone`,
-`opencode run --standalone`. Put the `CB_*` and registrar `MM_*` settings where that process gets them, and
-the secret only into the server's command (above).
+`opencode run --standalone`. Put the `CB_*` settings where that process gets them, or into
+the plugin's `environment` option. A registrar's secret: [legacy page](../docs/legacy-bot-setup.md#opencode).
 
 In scripts, `opencode run` waits for input on a stdin that is not a terminal: give it
 `</dev/null`. A wake-up needs a process that keeps running (the service, the TUI or
@@ -135,14 +213,17 @@ In scripts, `opencode run` waits for input on a stdin that is not a terminal: gi
 
 Under `corral run opencode` nothing host-side runs any more: corral's host session
 hooks, the relay they started and the host copy's read grant went with plan B piece
-14d (step 3 for the host process, step 4a for the hooks). The plugin's MCP
-server in the sandbox registers the bot and keeps its token, as without corral
-([RT-6.10](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent)), and
-the corral config needs no `paths.ro` entry for the bus.
+14d (step 3 for the host process, step 4a for the hooks). The plugin's MCP server runs in
+the sandbox as without corral, with its login store in the sandbox's home, and registers
+no bot there
+([the keyless host-managed session (RT-6.18), step 13](../docs/arc42/06-runtime-view.md#618-keyless-host-managed-session)).
+The corral config needs no `paths.ro` entry for the bus
+([the corral guide](corral.md#a-worked-corralyml)).
 
 Point the plugin entry at the plugin the marketplace installed, at a path in the
 sandbox's own home (`~/.config/opencode/...` or wherever `opencode` keeps it), not at
 a host copy: no release of the host copy runs a session any more.
+
 ## Skill / instructions
 
 With the plugin the skill is added. Without it, point OpenCode at the whole skill
@@ -150,13 +231,14 @@ directory, [`skills/ai-agent-bus/`](../skills/ai-agent-bus/), not
 only `SKILL.md`: it points to the files next to it, such as
 [`runtime-no-hooks.md`](../skills/ai-agent-bus/runtime-no-hooks.md) (`skills` paths in
 `opencode.json`; OpenCode also reads `.opencode/skills/`, `.claude/skills/` and
-`.agents/skills/`) or paste the contract into the agent system prompt: register with
-`session_start` → work in `CB_MM_TEAM`/`CB_MM_CHANNEL` threads → `session_end`.
+`.agents/skills/`) or paste the skill's contract into the agent's system prompt. With a
+registrar bot it starts with `session_start` and ends with `session_end`
+([legacy page](../docs/legacy-bot-setup.md#opencode)).
 
 ## MCP
 
-One server per project directory, shared by its sessions, so one bot per workspace
-(under corral one bus session per OpenCode process, above).
+One server per project directory, shared by its sessions, so one bus session per
+workspace (under corral one bus session per OpenCode process, above).
 By hand (without the plugin's, or with `mcp: false`), in the project's `opencode.json`:
 
 ```json
@@ -167,16 +249,13 @@ By hand (without the plugin's, or with `mcp: false`), in the project's `opencode
       "ai-agent-bus": {
         "type": "local",
         "command": [
-          "sh", "-c",
-          "MM_REG_SECRET=\"$(gopass show -o bus/registrar)\" exec uv run --locked --project /ABS/PATH/ai-agent-bus/mcp mattermost-ai-agent-bus-mcp"
+          "uv", "run", "--locked", "--project", "/ABS/PATH/ai-agent-bus/mcp",
+          "mattermost-ai-agent-bus-mcp"
         ],
         "codemode": false,
         "environment": {
-          "CB_MM_CHAT_URL": "https://chat.example.com",
-          "MM_REGISTER_URL": "https://chat.example.com/register/v1/agents",
-          "CB_MM_TEAM": "yourteam",
-          "CB_MM_CHANNEL": "agents",
-          "CB_MM_PROJECT_CHANNEL": "proj-foo",
+          "CB_SETTINGS_URL": "https://console.example.com",
+          "CB_SETTINGS_FINGERPRINT": "…",
           "CB_TRUSTED_HUMANS": "you",
           "CB_WORKSPACE": "/ABS/PATH/your-project",
           "CB_CHANNEL_PUSH": "0",
@@ -190,7 +269,7 @@ By hand (without the plugin's, or with `mcp: false`), in the project's `opencode
 }
 ```
 
-- `opencode mcp add ai-agent-bus --env K=V … -- sh -c '…'` writes this entry, but
+- `opencode mcp add ai-agent-bus --env K=V … -- uv run …` writes this entry, but
   refuses an empty `--env` value: add the two empty `CLAUDE_*` variables by hand.
 - `codemode: false`: the bus tools are direct tools, not Code Mode (`execute`), so the
   model sees them and their docs as written, as in Claude Code and pi, and the token
@@ -206,14 +285,7 @@ By hand (without the plugin's, or with `mcp: false`), in the project's `opencode
   elsewhere.
 - `--project`, not `--directory` (nor `cd …/mcp`): `uv run --project` keeps the working
   directory OpenCode starts the server in.
-- The registration secret: never a literal in a committed file. The server command
-  fetches it itself (any secret store; `gopass` here), so it is only in the MCP server's
-  environment. A reference (`{env:MM_REG_SECRET}`) reads it from the service's
-  environment, which the agent's shell inherits: there the agent can read it. The bot
-  token never enters the shell either way: the agent registers with the MCP tool
-  `session_start` and ends with `session_end` (a restarted server takes the bot over,
-  [RT-6.10](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent)), and
-  the token stays in the server and its 0600 session file.
+- The registrar's URL and secret in this entry: [legacy page](../docs/legacy-bot-setup.md#opencode).
 
 ## Shell scripts
 

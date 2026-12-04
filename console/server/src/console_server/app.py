@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
-from . import auth, build, config, fleet, httpd, notices, stats_view, telemetry
+from . import auth, build, config, fleet, httpd, notices, pin, served, stats_view, telemetry
 from .metrics_service import MetricsService
 from .auth import Endpoints
 from .fleet import Fleet
@@ -127,6 +127,16 @@ class Console:
         self._discovery: asyncio.Task | None = None  # type: ignore[type-arg]
         self._streams: dict[str, int] = {}  # session token → open streams
         self._reach: tuple[float, bool] | None = None  # (when asked, answer)
+        # the served settings (RT-6.48): the pin checked once, here at the
+        # start (a changed pin is a changed configuration, so a restart), the
+        # answer built once, and the endpoint's own rate bound
+        self.pin = pin.load(settings.pin_tag, settings.pin_commit,
+                            settings.pin_tag_file, settings.release_signers_file)
+        self._served = served.body(settings, self.pin)
+        self.bound = served.Bound.of(settings.trusted_proxies)
+        self._own: dict[str, Callable[[dict[str, str], dict[str, str]],
+                                      Awaitable[httpd.Response]]] = {
+            "/v1/notices/confirm": self._confirm_notice, served.PATH: self._settings}
 
     @property
     def fleet(self) -> Fleet:
@@ -443,16 +453,21 @@ class Console:
                                   content_type="text/plain",
                                   headers=(("Allow", "POST" if path in POST_PATHS
                                             else "GET"),))
-        if path == "/v1/notices/confirm":
-            return await self._confirm_notice(query, headers)
+        if path in self._own:
+            # the routes with a handler of their own: the owner's "Seen" on a
+            # theft notice (RT-6.34) and the served settings (RT-6.48)
+            return await self._own[path](query, headers)
         if path == s.health_path:
             # readiness: the settings held at the start, and the NATS server
             # answers (a TLS handshake for tls://). There is no reader before
             # a login (RT-6.43), so no fleet to wait for: each operator's
-            # connection is that session's, renewed and retried on its own
+            # connection is that session's, renewed and retried on its own.
+            # The pin's state is named, never the reason's detail (RT-6.48);
+            # a pin that does not verify makes the console no less ready
             if self.settings.nats_url and not await self._nats_reachable():
-                return httpd.Response.text("the NATS server does not answer", 503)
-            return httpd.Response.text("ok")
+                return httpd.Response.text("the NATS server does not answer\n"
+                                           + self.pin.health(), 503)
+            return httpd.Response.text("ok\n" + self.pin.health())
         if path == "/livez":
             # liveness: the process serves; every reader retries on its own
             return httpd.Response.text("ok")
@@ -592,6 +607,17 @@ class Console:
         if data is not None or path in ("/", "") or path.startswith("/assets/"):
             return self._static(path)
         return httpd.Response.text("not found", 404)
+
+    async def _settings(self, query: dict[str, str], headers: dict[str, str]) -> httpd.Response:
+        """RT-6.48: the served settings, public and from memory, under the
+        endpoint's own rate bound; no CORS header, so no other site's page
+        reads them in a browser."""
+        wait = self.bound.admit(headers.get(":peer", ""), headers.get("x-forwarded-for", ""))
+        if wait:
+            return httpd.Response.json({"error": "too many requests"}, 429,
+                                       API_HEADERS + (("Retry-After", served.retry_after(wait)),))
+        return httpd.Response(status=200, body=self._served,
+                              content_type="application/json", headers=API_HEADERS)
 
     # --- the login flow -------------------------------------------------------------------
 

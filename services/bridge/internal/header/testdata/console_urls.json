@@ -1,0 +1,355 @@
+{
+ "about": "The console address rule of the channel header's link (RT-6.6 step 7, #541): served.console_origin (MCP server) and netloc.ConsoleOrigin (bridge) both give `want` for `in`; null is refused.",
+ "cases": [
+  {
+   "in": "https://console.example.com",
+   "want": "https://console.example.com",
+   "why": "https, no path"
+  },
+  {
+   "in": "https://console.example.com/",
+   "want": "https://console.example.com",
+   "why": "the path / only"
+  },
+  {
+   "in": "https://Console.Example.COM:8443/",
+   "want": "https://console.example.com:8443",
+   "why": "the host lowercased, a port"
+  },
+  {
+   "in": "https://console-1.example.com",
+   "want": "https://console-1.example.com",
+   "why": "a hyphen inside a label"
+  },
+  {
+   "in": "https://10.0.0.5",
+   "want": "https://10.0.0.5",
+   "why": "an IPv4 address over https"
+  },
+  {
+   "in": "https://[2001:db8::1]:8443",
+   "want": "https://[2001:db8::1]:8443",
+   "why": "an IPv6 literal over https"
+  },
+  {
+   "in": "http://127.0.0.1:8080",
+   "want": "http://127.0.0.1:8080",
+   "why": "http to loopback"
+  },
+  {
+   "in": "http://localhost:8080/",
+   "want": "http://localhost:8080",
+   "why": "http to localhost"
+  },
+  {
+   "in": "http://LOCALHOST",
+   "want": "http://localhost",
+   "why": "http to localhost in capitals"
+  },
+  {
+   "in": "http://[::1]:8080",
+   "want": "http://[::1]:8080",
+   "why": "http to the IPv6 loopback"
+  },
+  {
+   "in": "https://xn--bcher-kva.example",
+   "want": "https://xn--bcher-kva.example",
+   "why": "an A-label is ASCII"
+  },
+  {
+   "in": "http://console.example.com",
+   "want": null,
+   "why": "http to a host that is not loopback"
+  },
+  {
+   "in": "http://127.0.0.2",
+   "want": null,
+   "why": "http only to 127.0.0.1, ::1, localhost"
+  },
+  {
+   "in": "http://[0:0:0:0:0:0:0:1]",
+   "want": null,
+   "why": "http to ::1 only in its short form"
+  },
+  {
+   "in": "http://10.0.0.5",
+   "want": null,
+   "why": "http to a private address"
+  },
+  {
+   "in": "ftp://console.example.com",
+   "want": null,
+   "why": "another scheme"
+  },
+  {
+   "in": "HTTPS://console.example.com",
+   "want": null,
+   "why": "the scheme in capitals"
+  },
+  {
+   "in": "//console.example.com",
+   "want": null,
+   "why": "no scheme"
+  },
+  {
+   "in": "console.example.com",
+   "want": null,
+   "why": "not absolute"
+  },
+  {
+   "in": "",
+   "want": null,
+   "why": "empty"
+  },
+  {
+   "in": "https://",
+   "want": null,
+   "why": "no host"
+  },
+  {
+   "in": "https://user@console.example.com",
+   "want": null,
+   "why": "userinfo"
+  },
+  {
+   "in": "https://user:pw@console.example.com",
+   "want": null,
+   "why": "userinfo with a password"
+  },
+  {
+   "in": "https://console.example.com/?a=b",
+   "want": null,
+   "why": "a query"
+  },
+  {
+   "in": "https://console.example.com?",
+   "want": null,
+   "why": "an empty query"
+  },
+  {
+   "in": "https://console.example.com/#x",
+   "want": null,
+   "why": "a fragment"
+  },
+  {
+   "in": "https://console.example.com#",
+   "want": null,
+   "why": "an empty fragment"
+  },
+  {
+   "in": "https://console.example.com/console",
+   "want": null,
+   "why": "a path other than /"
+  },
+  {
+   "in": "https://console.example.com//",
+   "want": null,
+   "why": "two slashes"
+  },
+  {
+   "in": "https://console.example.com.",
+   "want": null,
+   "why": "a trailing dot in the host"
+  },
+  {
+   "in": "https://console.example.com./",
+   "want": null,
+   "why": "a trailing dot before the path"
+  },
+  {
+   "in": "https://.example.com",
+   "want": null,
+   "why": "an empty label"
+  },
+  {
+   "in": "https://console..example.com",
+   "want": null,
+   "why": "two dots"
+  },
+  {
+   "in": "https://-console.example.com",
+   "want": null,
+   "why": "a label starting with a hyphen"
+  },
+  {
+   "in": "https://console-.example.com",
+   "want": null,
+   "why": "a label ending with a hyphen"
+  },
+  {
+   "in": "https://b\u00fccher.example",
+   "want": null,
+   "why": "a non-ASCII host"
+  },
+  {
+   "in": "https://console.example\u3002com",
+   "want": null,
+   "why": "a non-ASCII dot"
+  },
+  {
+   "in": "https://console.examp\u217ce.com",
+   "want": null,
+   "why": "a non-ASCII letter that folds to ASCII"
+  },
+  {
+   "in": " https://console.example.com",
+   "want": null,
+   "why": "a leading blank"
+  },
+  {
+   "in": "https://console.example.com ",
+   "want": null,
+   "why": "a trailing blank"
+  },
+  {
+   "in": "https://console.example.com\n",
+   "want": null,
+   "why": "a trailing line feed"
+  },
+  {
+   "in": "https://console.example.com\t/",
+   "want": null,
+   "why": "a tab"
+  },
+  {
+   "in": "https://console exa.com",
+   "want": null,
+   "why": "a blank in the host"
+  },
+  {
+   "in": "https://console.example.com\\",
+   "want": null,
+   "why": "a backslash"
+  },
+  {
+   "in": "https://console.example.com\\@evil.example",
+   "want": null,
+   "why": "a backslash before an at sign"
+  },
+  {
+   "in": "https://console.example.com|",
+   "want": null,
+   "why": "a pipe"
+  },
+  {
+   "in": "https://console.example.com`",
+   "want": null,
+   "why": "a backtick"
+  },
+  {
+   "in": "https://console.example.com\"",
+   "want": null,
+   "why": "a double quote"
+  },
+  {
+   "in": "https://console.example.com'",
+   "want": null,
+   "why": "a single quote"
+  },
+  {
+   "in": "https://console.example.com)",
+   "want": null,
+   "why": "a closing parenthesis"
+  },
+  {
+   "in": "https://console.example.com(",
+   "want": null,
+   "why": "an opening parenthesis"
+  },
+  {
+   "in": "https://console.example.com/)[x](https://evil.example",
+   "want": null,
+   "why": "a Markdown break-out"
+  },
+  {
+   "in": "https://console.example.com]",
+   "want": null,
+   "why": "a closing bracket"
+  },
+  {
+   "in": "https://console.example.com[",
+   "want": null,
+   "why": "an opening bracket"
+  },
+  {
+   "in": "https://console.example.com<",
+   "want": null,
+   "why": "a less-than sign"
+  },
+  {
+   "in": "https://console.example.com>",
+   "want": null,
+   "why": "a greater-than sign"
+  },
+  {
+   "in": "https://console.example.com/%29",
+   "want": null,
+   "why": "a percent-encoded parenthesis"
+  },
+  {
+   "in": "https://console.example.com/%5D",
+   "want": null,
+   "why": "a percent-encoded bracket"
+  },
+  {
+   "in": "https://console.example.com/%20",
+   "want": null,
+   "why": "a percent-encoded blank"
+  },
+  {
+   "in": "https://console%2eexample.com",
+   "want": null,
+   "why": "percent-encoding in the host"
+  },
+  {
+   "in": "https://[::1",
+   "want": null,
+   "why": "an IPv6 literal not closed"
+  },
+  {
+   "in": "https://[zz::1]",
+   "want": null,
+   "why": "an IPv6 literal that is none"
+  },
+  {
+   "in": "https://[fe80::1%25en0]",
+   "want": null,
+   "why": "an IPv6 zone"
+  },
+  {
+   "in": "https://console.example.com:0",
+   "want": null,
+   "why": "port 0"
+  },
+  {
+   "in": "https://console.example.com:65536",
+   "want": null,
+   "why": "a port past 65535"
+  },
+  {
+   "in": "https://console.example.com:123456",
+   "want": null,
+   "why": "a port of six digits"
+  },
+  {
+   "in": "https://console.example.com:",
+   "want": null,
+   "why": "an empty port"
+  },
+  {
+   "in": "https://console.example.com:80a",
+   "want": null,
+   "why": "a port with a letter"
+  },
+  {
+   "in": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example.com",
+   "want": null,
+   "why": "a label of 64 characters"
+  },
+  {
+   "in": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example.com",
+   "want": null,
+   "why": "longer than 200 characters"
+  }
+ ]
+}

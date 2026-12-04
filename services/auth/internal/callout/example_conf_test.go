@@ -5,9 +5,11 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fmt"
 	"math/big"
 	"net"
 	"os"
@@ -222,6 +224,388 @@ func TestEveryExampleUserHasPublishAndSubscribeRules(t *testing.T) {
 	}
 }
 
+// mayPublish says whether a user with these permissions may publish on
+// subj, as the server decides it: an allow list (none: every subject) less
+// the deny list.
+func mayPublish(p *server.Permissions, subj string) bool {
+	if p == nil || p.Publish == nil {
+		return true
+	}
+	match := func(filter string) bool { return server.SubjectMatchesFilter(subj, filter) }
+	return (p.Publish.Allow == nil || slices.ContainsFunc(p.Publish.Allow, match)) &&
+		!slices.ContainsFunc(p.Publish.Deny, match)
+}
+
+// A flow-control reply as nats-server 2.15 names it, $JS.FC.<stream>.<consumer>.<id>,
+// and under its feature flag js_ack_fc_v2
+// $JS.FC.<domain>.<account hash>.<stream>.<consumer>.<id>: the domain is "_"
+// when the server sets none, the account hash eight characters of the
+// account name's SHA-256 (accountHash). The two leading wildcards of the
+// example's v2 grant stand for those two.
+func fcV1(stream string) string { return "$JS.FC." + stream + ".c.Ab3x" }
+func fcV2(stream string) string {
+	return "$JS.FC._." + accountHash("BUS") + "." + stream + ".c.Ab3x"
+}
+
+// accountHash is the server's account hash (getHash in its events.go): the
+// first eight bytes of the name's SHA-256, each in base 62.
+func accountHash(name string) string {
+	const digits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+	b := sha256.Sum256([]byte(name))
+	out := make([]byte, 8)
+	for i := range out {
+		out[i] = digits[int(b[i]%62)]
+	}
+	return string(out)
+}
+
+// startExample starts a server from the example's options and connects the
+// login service's JetStream user; denied gets every asynchronous error.
+func startExample(t *testing.T, opts *server.Options, k exampleKeys) (*nats.Conn, chan error) {
+	t.Helper()
+	opts.Host, opts.Port = "127.0.0.1", -1
+	opts.NoLog, opts.NoSigs = true, true
+	srv, err := server.NewServer(opts)
+	if err != nil {
+		t.Fatalf("the server refuses the example: %v", err)
+	}
+	go srv.Start()
+	if !srv.ReadyForConnections(5 * time.Second) {
+		t.Fatal("nats-server not ready")
+	}
+	t.Cleanup(srv.Shutdown)
+	denied := make(chan error, 64)
+	nc, err := nats.Connect(srv.ClientURL(), nats.RootCAs(k.certFile), nats.TLSHandshakeFirst(),
+		nats.Nkey(k.jsPub, func(nonce []byte) ([]byte, error) { return k.jsUser.Sign(nonce) }),
+		nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) { denied <- err }))
+	if err != nil {
+		t.Fatalf("the JetStream user cannot connect: %v", err)
+	}
+	t.Cleanup(nc.Close)
+	return nc, denied
+}
+
+// noViolation fails when the server refused a publish of nc within wait.
+func noViolation(t *testing.T, nc *nats.Conn, denied chan error, wait time.Duration) {
+	t.Helper()
+	if err := nc.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-denied:
+		t.Fatalf("the server refused the JetStream user: %v", err)
+	case <-time.After(wait):
+	}
+}
+
+// The login service's JetStream user may answer the flow control of its
+// ordered consumers (RT-6.35 step 6: the bye watch on PRESENCE, the key
+// listings of the channel directory and of the theft notices), in both of
+// the server's forms, and of no other consumer; no other user of the example
+// may publish any $JS.FC. subject, no right is wider ($JS.FC.>, $JS.>, >),
+// and neither form reaches outside $JS.FC. or another stream. A server
+// started from the example refuses a reply on another stream's consumer in
+// either form.
+func TestOnlyTheLoginServicesJetStreamUserAnswersFlowControl(t *testing.T) {
+	opts, k := exampleConfig(t)
+	streams := []string{consumers.PresenceStream, "KV_" + directory.DefaultBucket, notices.Stream}
+	var want, answered []string
+	for _, s := range streams {
+		want = append(want, "$JS.FC."+s+".*.*", "$JS.FC.*.*."+s+".*.*")
+		answered = append(answered, fcV1(s), fcV2(s))
+	}
+	// a server with a JetStream domain names it in place of "_"
+	answered = append(answered, "$JS.FC.hub."+accountHash("BUS")+".PRESENCE.c.Ab3x")
+	refused := []string{"$JS.FC.PRESENCE.bye.Ab3x.more", "$JS.FC.PRESENCE.bye", "$JS.FC.x",
+		"$JS.FC._." + accountHash("BUS") + ".PRESENCE.c", "$JS.FC._.PRESENCE.c.Ab3x",
+		"$JS.FC._." + accountHash("BUS") + ".PRESENCE.c.Ab3x.more",
+		"$JS.ACK.PRESENCE.bye.1.1.1.1.0", "$JS.ACK._." + accountHash("BUS") + ".PRESENCE.bye.1.1.1.1.0",
+		"$JS.API._." + accountHash("BUS") + ".PRESENCE.c.Ab3x", "$KV._." + accountHash("BUS") + ".PRESENCE.c.Ab3x"}
+	for _, s := range []string{consumers.BusStream, consumers.StatsStream, consumers.GoalsStream, "KV_OTHER"} {
+		refused = append(refused, fcV1(s), fcV2(s))
+	}
+	for _, p := range want {
+		for _, outside := range []string{"$JS.ACK.>", "$JS.API.>", "$KV.>", "_INBOX.>"} {
+			if server.SubjectsCollide(p, outside) {
+				t.Errorf("%s reaches %s", p, outside)
+			}
+		}
+	}
+	if len(opts.Users) != 0 {
+		t.Errorf("the example has password users, which this test does not read: %d", len(opts.Users))
+	}
+	for _, u := range opts.Nkeys {
+		var fc []string
+		if u.Permissions != nil && u.Permissions.Publish != nil {
+			for _, a := range u.Permissions.Publish.Allow {
+				if server.SubjectsCollide(a, "$JS.FC.>") {
+					fc = append(fc, a)
+				}
+			}
+		}
+		js := u.Nkey == k.jsPub
+		if js && !slices.Equal(fc, want) {
+			t.Errorf("the JetStream user's flow-control rights %v, want exactly %v", fc, want)
+		}
+		if !js && (len(fc) != 0 || slices.ContainsFunc(answered, func(s string) bool { return mayPublish(u.Permissions, s) })) {
+			t.Errorf("user %s may answer flow control: %v", u.Nkey, fc)
+		}
+		for _, s := range answered {
+			if js && !mayPublish(u.Permissions, s) {
+				t.Errorf("the JetStream user may not publish %s", s)
+			}
+		}
+		for _, s := range refused {
+			if mayPublish(u.Permissions, s) {
+				t.Errorf("user %s (JetStream user: %v) may publish %s", u.Nkey, js, s)
+			}
+		}
+	}
+
+	// The server agrees: the JetStream user's replies on the three go
+	// through in both forms, one on another stream's consumer is a
+	// permissions violation in either.
+	nc, denied := startExample(t, opts, k)
+	for _, s := range answered {
+		if err := nc.Publish(s, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	noViolation(t, nc, denied, 300*time.Millisecond)
+	for _, s := range []string{fcV1(consumers.BusStream), fcV2(consumers.BusStream)} {
+		if err := nc.Publish(s, nil); err != nil {
+			t.Fatal(err)
+		}
+		_ = nc.Flush()
+		select {
+		case err := <-denied:
+			if !strings.Contains(err.Error(), "Permissions Violation") || !strings.Contains(err.Error(), s) {
+				t.Errorf("refused with %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Errorf("a flow-control reply on BUS went through: %s", s)
+		}
+	}
+}
+
+// The v2 grant's wildcard in place of the account hash answers no consumer
+// of another account: an account is a subject space of its own, and a
+// publish reaches only subscriptions of the publisher's account (none of the
+// example's accounts exports or imports $JS.FC.). A listener in BUS sees the
+// JetStream user's replies, one in another account sees none, also not those
+// that name that account's hash.
+func TestAFlowControlReplyStaysInItsAccount(t *testing.T) {
+	opts, k := exampleConfig(t)
+	var bus *server.Account
+	for _, a := range opts.Accounts {
+		if a.Name == "BUS" {
+			bus = a
+		}
+	}
+	if bus == nil {
+		t.Fatal("the example has no account BUS")
+	}
+	other := server.NewAccount("OTHER")
+	opts.Accounts = append(opts.Accounts, other)
+	listen := func(name string, acc *server.Account) {
+		opts.Users = append(opts.Users, &server.User{Username: name, Password: "pwd", Account: acc,
+			Permissions: &server.Permissions{Publish: &server.SubjectPermission{Deny: []string{">"}},
+				Subscribe: &server.SubjectPermission{Allow: []string{">"}}}})
+		opts.AuthCallout.AuthUsers = append(opts.AuthCallout.AuthUsers, name)
+	}
+	listen("buslisten", bus)
+	listen("otherlisten", other)
+	nc, denied := startExample(t, opts, k)
+	seen := map[string]chan string{}
+	for _, name := range []string{"buslisten", "otherlisten"} {
+		c, err := nats.Connect(nc.ConnectedUrl(), nats.RootCAs(k.certFile), nats.TLSHandshakeFirst(), nats.UserInfo(name, "pwd"))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		t.Cleanup(c.Close)
+		ch := make(chan string, 16)
+		if _, err := c.Subscribe("$JS.FC.>", func(m *nats.Msg) { ch <- m.Subject }); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		seen[name] = ch
+	}
+	sent := []string{fcV1(consumers.PresenceStream), fcV2(consumers.PresenceStream),
+		"$JS.FC._." + accountHash("OTHER") + ".PRESENCE.c.Ab3x"}
+	for _, s := range sent {
+		if err := nc.Publish(s, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	noViolation(t, nc, denied, 300*time.Millisecond)
+	for range sent {
+		select {
+		case <-seen["buslisten"]:
+		case <-time.After(3 * time.Second):
+			t.Fatal("the listener in BUS missed a reply")
+		}
+	}
+	select {
+	case s := <-seen["otherlisten"]:
+		t.Errorf("a reply of BUS reached the account OTHER: %s", s)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// The login service's ordered consumers run through a server started from
+// the example as its JetStream user (RT-6.35 step 6): one like the bye
+// watch's on PRESENCE over 1.5 MiB, and the channel directory's key listing
+// over 30,000 keys, each delivered whole and without a permissions
+// violation; once in the flow-control form nats-server 2.15 uses and once
+// with its feature flag js_ack_fc_v2. Without the rights the server asks for
+// flow control, refuses the reply, and the consumer stalls (the listing
+// comes back short with no error).
+func TestTheLoginServicesOrderedConsumersRunWithTheExamplesRights(t *testing.T) {
+	for _, v2 := range []bool{false, true} {
+		t.Run(fmt.Sprintf("js_ack_fc_v2=%v", v2), func(t *testing.T) {
+			opts, k := exampleConfig(t)
+			opts.FeatureFlags = map[string]bool{server.FeatureFlagJsAckFormatV2: v2}
+			nc, denied := startExample(t, opts, k)
+			mgr, err := consumers.New(nc, consumers.Config{Bus: "bus", Presence: "presence", Log: slogTo(&syncBuffer{})})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := mgr.EnsureStreams(ctx5(t)); err != nil {
+				t.Fatalf("EnsureStreams: %v", err)
+			}
+			orderedOnPresence(t, nc, denied)
+			keysOfTheDirectory(t, nc, denied)
+		})
+	}
+}
+
+// orderedOnPresence reads 1.5 MiB of presence records through an ordered
+// consumer, as the bye watch (Manager.WatchByes) reads PRESENCE, and is slow
+// at the first message so the server's window fills and it asks for flow
+// control.
+func orderedOnPresence(t *testing.T, nc *nats.Conn, denied chan error) {
+	t.Helper()
+	const records = 1536
+	js, err := nc.JetStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// PRESENCE is made with no_ack: plain publishes, then its count.
+	payload := []byte(strings.Repeat("x", 1024))
+	for i := range records {
+		if err := nc.Publish(fmt.Sprintf("presence.person.p%d.v1", i), payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := nc.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	for wait := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		si, err := js.StreamInfo(consumers.PresenceStream)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if si.State.Msgs >= records {
+			break
+		}
+		if time.Now().After(wait) {
+			t.Fatalf("PRESENCE holds %d of %d records", si.State.Msgs, records)
+		}
+	}
+	got := make(chan struct{}, records)
+	first := true
+	sub, err := js.Subscribe("presence.person.*.v1", func(*nats.Msg) {
+		if first {
+			first = false
+			time.Sleep(500 * time.Millisecond)
+		}
+		got <- struct{}{}
+	}, nats.BindStream(consumers.PresenceStream), nats.OrderedConsumer(), nats.DeliverAll())
+	if err != nil {
+		t.Fatalf("the ordered consumer: %v", err)
+	}
+	defer func() { _ = sub.Unsubscribe() }()
+	deadline := time.After(60 * time.Second)
+	for n := 0; n < records; n++ {
+		select {
+		case <-got:
+		case err := <-denied:
+			t.Fatalf("after %d of %d records: %v", n, records, err)
+		case <-deadline:
+			t.Fatalf("the ordered consumer stalled after %d of %d records", n, records)
+		}
+	}
+	noViolation(t, nc, denied, 100*time.Millisecond)
+}
+
+// storeAll publishes n messages to JetStream in batches of 256 and waits
+// for every acknowledgement.
+func storeAll(t *testing.T, js nats.JetStreamContext, n int, msg func(int) (string, []byte)) {
+	t.Helper()
+	for i := 0; i < n; {
+		for end := min(i+256, n); i < end; i++ {
+			subj, data := msg(i)
+			if _, err := js.PublishAsync(subj, data); err != nil {
+				t.Fatal(err)
+			}
+		}
+		select {
+		case <-js.PublishAsyncComplete():
+		case <-time.After(30 * time.Second):
+			t.Fatalf("not stored after %d of %d messages", i, n)
+		}
+	}
+}
+
+// keysOfTheDirectory lists 30,000 keys of the channel directory's bucket
+// with kv.Keys, an ordered consumer, as the directory's pending listing does.
+func keysOfTheDirectory(t *testing.T, nc *nats.Conn, denied chan error) {
+	t.Helper()
+	const keys = 30000
+	njs, err := jetstream.New(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := directory.Open(ctx5(t), njs, "", false); err != nil {
+		t.Fatalf("directory: %v", err)
+	}
+	js, err := nc.JetStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	storeAll(t, js, keys, func(i int) (string, []byte) {
+		return fmt.Sprintf("$KV.%s.k%d", directory.DefaultBucket, i), []byte("1")
+	})
+	kv, err := njs.KeyValue(ctx5(t), directory.DefaultBucket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Without the right the listing stalls until its context ends and then
+	// comes back short with no error; the refused reply shows first.
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	type listing struct {
+		keys []string
+		err  error
+	}
+	done := make(chan listing, 1)
+	go func() { l, err := kv.Keys(ctx); done <- listing{l, err} }()
+	select {
+	case err := <-denied:
+		t.Fatalf("the directory's key listing: %v", err)
+	case l := <-done:
+		if l.err != nil {
+			t.Fatalf("Keys: %v", l.err)
+		}
+		if len(l.keys) != keys {
+			t.Fatalf("Keys listed %d of %d", len(l.keys), keys)
+		}
+	}
+	noViolation(t, nc, denied, 100*time.Millisecond)
+}
+
 // The example configuration in services/auth carries no key, and with its
 // placeholders filled a server starts from it: the callout is set as the
 // README says, and the JetStream user has exactly the documented minimal
@@ -412,6 +796,10 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 			for _, s := range []string{consumers.BusStream, consumers.PresenceStream} {
 				pub = append(pub, "$JS.API.STREAM.CREATE."+s, "$JS.API.STREAM.INFO."+s,
 					"$JS.API.CONSUMER.*."+s, "$JS.API.CONSUMER.*."+s+".>")
+				if s == consumers.PresenceStream {
+					// the bye watch's ordered consumer answers flow control
+					pub = append(pub, "$JS.FC."+s+".*.*", "$JS.FC.*.*."+s+".*.*")
+				}
 			}
 			pub = append(pub, "$JS.API.STREAM.CREATE."+consumers.StatsStream, "$JS.API.STREAM.INFO."+consumers.StatsStream,
 				// the STATS history (RT-6.45): the in-place update and the import
@@ -427,7 +815,7 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 			pub = append(pub, "$JS.API.INFO", "$JS.API.STREAM.CREATE."+kv, "$JS.API.STREAM.INFO."+kv,
 				"$JS.API.DIRECT.GET."+kv+".>", "$KV."+directory.DefaultBucket+".>",
 				// the directory's key listings: an ordered consumer, made and removed
-				"$JS.API.CONSUMER.CREATE."+kv+".>", "$JS.API.CONSUMER.DELETE."+kv+".*",
+				"$JS.API.CONSUMER.CREATE."+kv+".>", "$JS.API.CONSUMER.DELETE."+kv+".*", "$JS.FC."+kv+".*.*", "$JS.FC.*.*."+kv+".*.*",
 				"$JS.API.STREAM.MSG.GET.PRESENCE", "presence.attest.*.v1", "presence.notice.*.*.v1",
 				"presence.account.mattermost.*.v1", "presence.account.mattermost.*.auth.v1",
 				// plan B's switches per channel (RT-6.39 step 5)
@@ -438,7 +826,9 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 				// each console login's consumer on it
 				"$JS.API.STREAM.CREATE."+notices.Stream, "$JS.API.STREAM.INFO."+notices.Stream,
 				"$JS.API.DIRECT.GET."+notices.Stream+".>", "$KV."+notices.Bucket+".>",
-				"$JS.API.CONSUMER.*."+notices.Stream, "$JS.API.CONSUMER.*."+notices.Stream+".>")
+				"$JS.API.CONSUMER.*."+notices.Stream, "$JS.API.CONSUMER.*."+notices.Stream+".>",
+				// the listing that keeps an owner under the cap, an ordered consumer
+				"$JS.FC."+notices.Stream+".*.*", "$JS.FC.*.*."+notices.Stream+".*.*")
 			p := u.Permissions
 			if p == nil || p.Publish == nil || p.Subscribe == nil {
 				t.Fatalf("the JetStream user has no permissions: %+v", p)

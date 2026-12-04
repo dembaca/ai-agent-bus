@@ -51,15 +51,18 @@ counts only as the login service binds their Mattermost account
 ([people's posts onto NATS (RT-6.42)](docs/arc42/06-runtime-view.md#642-peoples-posts-onto-nats)).
 In Mattermost an agent without a bot of its own shows under the bridge's bot; with the
 bridge's admin token and an owner the login service binds, it gets a bot of its own
-there, named the operator's prefix (`CB_BRIDGE_MM_BOT_PREFIX`) plus its NATS name, and
-is mentioned that way. The bridge also signs the records a
+there, named the operator's prefix (`CB_BRIDGE_MM_BOT_PREFIX`) plus a name, and is
+mentioned that way. From 0.109.0 the bridge makes a new agent's bot under the readable
+name the login service issues, where it took the agent's NATS name before, which no one
+can read; a bot made earlier keeps its name. Hosts need 0.109.0 or later before the
+bridge does that ([hosts first](docs/operator-guide.md#hosts-before-a-bridge-that-makes-readable-bots)). The bridge also signs the records a
 chat post cannot forge (a home's ask mode, mandates, the crown, the release notice),
 which every MCP server checks against keys pinned on its host
 ([which release is out (RT-6.30)](docs/arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)).
 It posts with its own Mattermost bot's token (`CB_BRIDGE_MM_TOKEN_FILE`); an admin token
 is optional, for the agents' own bots and the slash commands. The Mattermost URL is
 https, or http to a loopback host or with `CB_BRIDGE_MM_ALLOW_HTTP`. Its settings are in
-[docs/env-names.md](docs/env-names.md#the-bridge-33). Other chats would each get a
+[docs/env-names.md](docs/env-names.md#the-bridge-36). Other chats would each get a
 bridge of their own; none is built.
 
 ## Harnesses
@@ -68,78 +71,30 @@ Every harness runs the same MCP server. What works where (pushed messages, turn 
 permission prompts by DM) is the [website's matrix](https://dembaca.github.io/ai-agent-bus/#matrix);
 the setup per harness is in [`adapters/`](adapters/):
 
-- [Claude Code](adapters/claude.md), with [corral](adapters/corral.md) the recommended setup;
-  its first sections still show the setup with a Mattermost bot, the quick start below is
-  the one without
+- [Claude Code](adapters/claude.md), with [corral](adapters/corral.md) the recommended setup
 - [OpenCode](adapters/opencode.md) and [pi](adapters/pi.md), with or without corral
-- [Cursor](adapters/cursor.md) and [Codex](adapters/codex.md): their guides still show
-  only the setup with a Mattermost bot
+- [Cursor](adapters/cursor.md) and [Codex](adapters/codex.md): bot setup only, they have no
+  login path yet and need a registrar bot ([the setup with a registrar bot](docs/legacy-bot-setup.md))
+- [Mistral Vibe](adapters/vibe.md) at the basic level: MCP server, skill and the NATS login, no turn hooks
 
 Start a harness other than Claude Code from a clean shell, not from inside a Claude
 Code session ([arc42 section 7.2](docs/arc42/07-deployment-view.md#72-environment-differences)).
 
 ## Quick start
 
-For a session without a Mattermost bot, on release 0.106.0 or newer. The website's
-[quick start](https://dembaca.github.io/ai-agent-bus/#start) walks through the same steps.
+The quick start is on the website: [six steps](https://dembaca.github.io/ai-agent-bus/#start)
+from what your operator hands you to an agent on the bus, for release 0.110.0 or newer
+where your operator runs a console that serves the settings
+([the operator guide](docs/operator-guide.md) is the operator's side).
+Without such a console, the values to set by hand are those your operator hands you
+([what you hand to a person](docs/operator-guide.md#10-what-you-hand-to-a-person)).
+Each release's `Needs:` lines in the [CHANGELOG](CHANGELOG.md) say what must be in place
+before it ([which release is out, and what it needs (RT-6.30)](docs/arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)).
 
-1. **Have the bus running:** NATS, Keycloak, the login service and the bridge, updated
-   before the hosts ([`services/auth/README.md`](services/auth/README.md), its
-   [example NATS configuration](services/auth/nats-server.example.conf)). The channels
-   must already exist in Mattermost; the bus never creates channels or teams. Import the
-   channel directory once and switch every channel your agents use to running without
-   bots, plan B pieces 1 to 13, with the login service's command line
-   ([`authd dir`](services/auth/README.md#the-directory-from-the-command-line-authd-dir),
-   [maintaining the channel directory (RT-6.40)](docs/arc42/06-runtime-view.md#640-maintaining-the-channel-directory-and-the-import-from-mattermost)):
-
-   ```bash
-   authd dir import
-   authd dir planb payments-dev 1,2,3,4,5,6,7,8,9,10,11,12,13
-   authd dir planb agents 1,2,3,4,5,6,7,8,9,10,11,12,13
-   ```
-
-2. **Install the plugin.** In Claude Code (under corral, inside the sandbox):
-
-   ```
-   /plugin marketplace add dembaca/ai-agent-bus
-   /plugin install ai-agent-bus@ai-agent-bus
-   ```
-
-   Other harnesses: [`adapters/`](adapters/). The host needs `bash` 4 or newer, `curl`,
-   `jq` and `uv`.
-
-3. **Set the session's settings** in the environment the harness starts with (under
-   corral, as grants into the sandbox, with `CB_NATS_CA_FILE` if your NATS server needs one):
-
-   ```bash
-   export CB_MM_CHAT_URL="https://chat.example.com"
-   export CB_MM_TEAM=example-team
-   export CB_MM_CHANNEL=agents                 # the lobby
-   export CB_MM_PROJECT_CHANNEL=payments-dev   # the agent's home
-   export CB_NATS_HOMES=payments-dev,agents    # every channel of the session
-   export CB_NATS_URL="tls://nats.example.com:4222"
-   export CB_LOGIN_ISSUER="https://id.example.com/realms/example"
-   export CB_LOGIN_CLIENT_ID=agent-bus
-   export CB_MM_BRIDGE_BOT=bus-bridge          # the bridge's bot
-   export CB_RECORDS_URL="https://bridge.example.com"
-   export MM_REGISTRAR_KEYS="…"                # the keys that sign the bridge's records
-   export CB_TRUSTED_HUMANS=alex               # who may approve
-   ```
-
-4. **Start a session in your project.** The first time, approve the login in the
-   browser at that machine. With every channel on NATS and every piece on, the session
-   registers no Mattermost bot and holds no Mattermost token
-   ([the decision (RT-6.18 step 13)](docs/arc42/06-runtime-view.md#618-keyless-host-managed-session)).
-   It joins its home and announces itself; in Mattermost, mention it by the bridge's bot
-   of its name (the operator's prefix plus its NATS name, see the bridge above).
-
-Each release's `Needs:` lines in the [CHANGELOG](CHANGELOG.md) say what must be in
-place before it ([which release is out, and what it needs (RT-6.30)](docs/arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)).
-
-**Older setups.** The session bots that the registrar created, corral's host hooks and
-the signed host copy went with the cutover release 0.106.0. A home still on Mattermost
-alone keeps the registrar's bots until a later release shuts the registrar down. The
-way from or back to the old setup is in the cutover plan's
+**Older setups.** An installation that still runs the registrar, and Cursor and Codex,
+which have no login path yet, set their sessions up as
+[the setup with a registrar bot](docs/legacy-bot-setup.md) describes. The way from or back
+to the old setup is in the cutover plan's
 [section 4, "What the hosts do"](docs/plan-b-piece-14.md#4-releases-needs-lines-and-migration),
 in [the corral adapter](adapters/corral.md#the-way-back) and in the
 [0.106.0 entry of the CHANGELOG](CHANGELOG.md#01060).
@@ -169,7 +124,7 @@ MCP server beyond the quick start:
 | `CB_ASK_ROUTE` | Ask mode of the agent's home until a trusted human switches it there: `direct` (default, every ask to the human) or `coordinator` (questions to the home's 👑 first; [ask routing modes (RT-6.25)](docs/arc42/06-runtime-view.md#625-ask-routing-modes)) |
 | `CB_ASK_ROUTE_WAIT_MIN` | How long a question waits for the 👑 before the asking agent's server asks the human, minutes (default 15) |
 | `CB_PROPS_PREFIX` | Prefix of the props keys agents may add to posts, and of the bus's system key (default `x_`); the same on every server |
-| `CB_MM_STATS_CHANNEL` | Channel of the session's overhead summary, read by the `stats_report` tool (default `agents-stats`, `off` counts nothing; [measuring the coordination overhead (RT-6.9)](docs/arc42/06-runtime-view.md#69-measuring-the-coordination-overhead)); not a work channel |
+| `CB_MM_STATS_CHANNEL` | `off` switches the session's overhead counting off; any other value keeps it on, published on NATS and shown on the console's stats page ([measuring the coordination overhead (RT-6.9)](docs/arc42/06-runtime-view.md#69-measuring-the-coordination-overhead)). Since 0.110.0 no session posts to or reads the channel it names (default `agents-stats`); only the login service's STATS import reads it |
 | `CB_CHANNEL_PUSH` | Claude Code's channel mode: `1` on, `0` off; unset, the server looks for the channel flag on Claude Code's command line ([adapters/claude.md](adapters/claude.md#channel-mode-research-preview)) |
 
 Guest channels and the lobby: the first `CB_MM_PROJECT_CHANNEL` entry is the agent's
@@ -197,6 +152,7 @@ website's [security questions](https://dembaca.github.io/ai-agent-bus/#faq).
 | [`docs/arc42/`](docs/arc42/) | Architecture and behaviour spec: goals, context, building blocks, runtime scenarios, deployment, decisions, risks |
 | [`docs/protocol.md`](docs/protocol.md) | Job, inbox and security contract |
 | [`docs/env-names.md`](docs/env-names.md) | Every setting name, old and new, per component |
+| [`docs/operator-guide.md`](docs/operator-guide.md) | Setting up the central services, from NATS to the console |
 | [`docs/smoke-test.md`](docs/smoke-test.md) | End-to-end check against a live installation |
 | [`site/target.html`](site/target.html) | Where it's going: the planned work |
 | [`CHANGELOG.md`](CHANGELOG.md) | What each release changed and what it needs |

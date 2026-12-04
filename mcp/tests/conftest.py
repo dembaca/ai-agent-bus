@@ -109,6 +109,10 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     monkeypatch.setattr(_keystore, "_chosen", _keystore.HostFile(tmp_path / "login-store"))
     monkeypatch.setattr(_keystore, "_chosen_info", None)
     monkeypatch.setattr(_keystore, "_file_warned", False)
+    # The served settings of this start (RT-6.48): none, the gate open, in every test.
+    from mattermost_ai_agent_bus import hostsettings as _hostsettings
+
+    monkeypatch.setattr(_hostsettings, "_state", _hostsettings.State())
     # The NATS link tag a started port registers for the status (RT-6.37).
     from mattermost_ai_agent_bus import lease as _lease
 
@@ -119,6 +123,24 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     monkeypatch.setattr(_lease, "_nats_why", "")
     monkeypatch.setattr(_lease, "_nats_warned", set())
     monkeypatch.setattr(_lease, "_nats_yielded", False)
+    monkeypatch.setattr(_lease, "_nats_mine_at", 0.0)  # the bound of an unknown view (#539)
+    monkeypatch.setattr(_lease, "_nats_mine_mono", 0.0)
+    monkeypatch.setattr(_lease, "_nats_other_seen", False)
+    from mattermost_ai_agent_bus import crownlog as _crownlog
+
+    monkeypatch.setattr(_crownlog, "_explained", True)  # no crown held in the log at a test's start
+    monkeypatch.setattr(_crownlog, "_last_lost", "")
+    # ADR-007 amendment 2 points 2 and 3 (#539): the moves this server saw and has to tell.
+    from mattermost_ai_agent_bus import crownmove as _crownmove
+
+    for _name in ("_seen", "_came_from", "_went_to"):
+        monkeypatch.setattr(_crownmove, _name, None)
+    monkeypatch.setattr(_crownmove, "_left", False)
+    monkeypatch.setattr(_crownmove, "sink", lambda text, fields: None)
+    monkeypatch.setattr(_lease, "_to_tell", [])
+    monkeypatch.setattr(_lease, "_hand", None)
+    monkeypatch.setattr(_lease, "_hand_watched", 0.0)
+    monkeypatch.setattr(_crownmove, "_went_at", 0.0)
     # The crown's handover over NATS (RT-6.38 step 12): the named agent, the step-asides done.
     monkeypatch.setattr(_lease, "_handover_to", None)
     monkeypatch.setattr(_lease, "_stepped_aside", set())
@@ -144,6 +166,12 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     # The bus line each home's header was last checked for (RT-6.6 step 7), and
     # what the ask-mode reader keeps per process (RT-6.25).
     monkeypatch.setattr(lease, "_header_line", {})
+    # the custom emoji's lookup, the console link's and the old bridge's logged once (#541)
+    for name, value in (("_emoji_found", False), ("_emoji_looked", 0.0), ("_link_logged", ""),
+                        ("_old_bridge_logged", False)):
+        monkeypatch.setattr(lease, name, value)
+    monkeypatch.setattr(lease, "_bridge_took", {})
+    monkeypatch.delenv("CB_SETTINGS_URL", raising=False)
     # The home crown_held compares CROWN_HOME with (ADR-002, #258).
     monkeypatch.setattr(lease, "_home", [""])
     askroute._looked.clear()
@@ -168,6 +196,13 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     from mattermost_ai_agent_bus import login_notice as _login_notice
 
     _login_notice.theft_reset()
+    # The running login and the phase of the NATS bus's start (RT-6.34 steps 9-11, #527 row 9):
+    # a test's waiting grant must not refuse the next test's posts.
+    from mattermost_ai_agent_bus import login as _login, server as _server
+
+    monkeypatch.setattr(_login, "_current", None)
+    monkeypatch.setattr(_login, "_task", None)
+    monkeypatch.setattr(_server, "_nats_phase", "")
     yield
     # monkeypatch restores the real environment itself; session_start also writes
     # into os.environ, so make sure nothing leaks into the next test.

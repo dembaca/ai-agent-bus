@@ -448,6 +448,29 @@ async def test_the_echo_of_the_own_presence_is_timed_by_the_monotonic_clock(monk
     assert bus.own_echo_age() == 30
 
 
+async def test_the_own_echo_proof_age_is_the_larger_of_the_monotonic_and_the_wall_age(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.38 step 2 (#539, ADR-007 amendment 2 point 1): the crown's bound counts the echo's age
+    as the larger of its monotonic and its wall-clock age, so a sleep (the monotonic clock stopped)
+    counts; a wall clock set back past the echo gives infinity: expired, it keeps nothing."""
+    mono, wall = [100.0], [5_000.0]
+    monkeypatch.setattr(time, "monotonic", lambda: mono[0])
+    monkeypatch.setattr(time, "time", lambda: wall[0])
+    bus, _ = _unit_bus()
+    await _presence(bus, bus.name, 1, T0)
+    assert bus.own_echo_proof_age() == 0
+    mono[0] += 30
+    wall[0] += 30
+    assert bus.own_echo_proof_age() == 30
+    wall[0] += 600  # a sleep: the wall clock ran on, the monotonic one stood still
+    assert bus.own_echo_age() == 30 and bus.own_echo_proof_age() == 630
+    mono[0] += 1000  # a wall clock set back by less than the monotonic age: the monotonic age
+    wall[0] -= 600
+    assert bus.own_echo_proof_age() == 1030
+    wall[0] -= 100  # set back past the echo: a negative wall age
+    assert bus.own_echo_proof_age() == float("inf")
+
+
 async def test_a_missing_own_echo_triggers_one_reconnect(monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.38 step 2: no echo of the own presence past OWN_ECHO_SEC while connected: one
     reconnect, not more within the gap interval; a normal echo: none."""

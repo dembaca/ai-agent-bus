@@ -151,7 +151,8 @@ def test_a_channel_the_credential_does_not_grant_says_so() -> None:
     bus = Bus()
     bus.granted = {"home": "h" * 26, "lobby": "l" * 26}
     port, _, _ = _port(bus)
-    assert port.bot_needed() == "~guest was not granted by the login service"
+    assert port.bot_needed() == ("~guest was not granted by the login service: this session's "
+                                 "person is no member of it in its directory")
 
 
 def test_an_ungranted_lobby_names_the_setting_that_decides_it() -> None:
@@ -195,15 +196,16 @@ def test_the_environment_switch_never_counts(monkeypatch: pytest.MonkeyPatch) ->
     assert port.bot_needed() == "plan B piece 1 is off in ~guest"
 
 
-def test_a_stats_channel_on_mattermost_needs_a_bot(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The stats channel counts as over NATS through the home's piece 13 (STATS written to NATS
-    alone); bot_needed checks the home's pieces first, so it names that piece."""
+def test_the_stats_never_keep_a_session_on_a_bot(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#542 (RT-6.10 step 8, RT-6.18 step 13): the STATS go on NATS alone, so the stats channel
+    is no reason for a bot: with stats on and every channel and piece on, none is needed; a
+    piece off is named by its channel, never as the stats channel."""
     monkeypatch.setenv("CB_MM_STATS_CHANNEL", "agents-stats")
     bus = Bus()
-    bus.pieces["home"] = ALL - {13}
     port, _, _ = _port(bus)
+    assert stats.channel() == "agents-stats" and port.bot_needed() == ""
+    bus.pieces["home"] = ALL - {13}
     assert port.bot_needed() == "plan B piece 13 is off in ~home"
-    assert stats.channel() == "agents-stats"
 
 
 # --- who may wait for the decision -----------------------------------------------------------
@@ -310,7 +312,7 @@ def mcp(monkeypatch: pytest.MonkeyPatch) -> Any:
 
 async def test_session_start_registers_no_bot_when_all_is_on(
         mcp: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    port, inner, _ = _port()
+    port, inner, bus = _port()
     mcp(port)
     out = json.loads(await server.session_start("x"))
     assert out["registered"] is False and "no Mattermost bot" in out["no_bot"]
@@ -323,8 +325,15 @@ async def test_session_start_registers_no_bot_when_all_is_on(
         raise RuntimeError(nobot.reason())
 
     inner.get_me = no_token  # type: ignore[method-assign]
+    # #527 row 9: on the bus as the hook API's gate reads it - without its NATS name the bus is
+    # not up, and the decision alone does not say otherwise.
+    info = json.loads(await server.bus_info())
+    assert info["on_bus"] is False and info["reason"] == "the NATS bus is not up yet"
+    assert info["login"] == {"state": "none", "reason": "no NATS login runs in this session"}
+    bus.name = "a" * 25  # type: ignore[attr-defined]  # the NATS name the credential gave
     info = json.loads(await server.bus_info())
     assert info["on_bus"] is True and info["bot"] is None and info["home"] == "home"
+    assert "reason" not in info
     # #429 point 6: the runbook's "Crown election" row reads bus_info.crown, also without a bot.
     assert info["crown"] is False
 

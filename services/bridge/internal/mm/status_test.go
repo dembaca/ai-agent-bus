@@ -102,3 +102,29 @@ func TestStatusCallsReturnAnErrorOn404(t *testing.T) {
 		t.Fatal("a 404 gave no error")
 	}
 }
+
+// EmojiExists (RT-6.6 step 7, #541): only a 200 naming the emoji is found; a
+// 403, 404 or 5xx, or another name, is missing.
+func TestEmojiExists(t *testing.T) {
+	for _, c := range []struct {
+		code   int
+		answer string
+		want   bool
+	}{
+		{200, `{"id":"e1","name":"choirbus"}`, true},
+		{200, `{"id":"e1","name":"other"}`, false},
+		{200, `not json`, false},
+		{403, `{}`, false},
+		{404, `{}`, false},
+		{500, `{}`, false},
+		{503, `{}`, false},
+	} {
+		cl, got := statusServer(t, c.code, c.answer)
+		if have := cl.EmojiExists(context.Background(), "choirbus"); have != c.want {
+			t.Errorf("%d %s: %v", c.code, c.answer, have)
+		}
+		if len(*got) != 1 || (*got)[0].method != "GET" || (*got)[0].path != "/api/v4/emoji/name/choirbus" {
+			t.Errorf("asked %+v", *got)
+		}
+	}
+}

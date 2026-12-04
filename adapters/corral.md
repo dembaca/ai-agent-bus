@@ -3,9 +3,11 @@
 [corral](https://github.com/go-corral/corral) sandboxes Claude Code, pi and OpenCode.
 The bus runs **inside** it, like in any other sandbox: with every plan B piece on, a
 session registers no bot and reaches the bus over NATS and the login service; with a
-piece off it registers one through the plugin's MCP server, whose 0600 session file
-holds the token ([arc42 §6.10](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent),
-the cutover release's `Needs:`).
+piece off it gets no bus, since in a sandbox the MCP server registers no bot and
+`session_start` refuses
+([the keyless host-managed session (RT-6.18), step 13](../docs/arc42/06-runtime-view.md#618-keyless-host-managed-session), the cutover release's
+`Needs:`). A registrar bot is for sessions outside a sandbox
+([the setup with a registrar bot](../docs/legacy-bot-setup.md)).
 
 ## No hooks any more
 
@@ -27,8 +29,7 @@ hooks:
 ```
 
 RT-6.18 still describes that model as it was; the installer, the release check and the
-scenarios that belonged to them went with step 4b, the registration scripts follow in
-step 4c.
+scenarios that belonged to them went with step 4b.
 
 ## The day the hook entries stay
 
@@ -49,28 +50,86 @@ What a corral user sees when the entries are still in `~/.config/corral/config.y
   `CORRAL_AGENT`, not from what the session is, and the message's "the plugin is missing"
   is wrong for a session that had no relay on purpose (#429). Removing the block stops it;
   the relay notice itself went with plan B piece 14d step 3.
-- **The sandbox has no `CB_NATS_HOMES` or no `CB_LOGIN_*` grant:** the session runs on
-  Mattermost as before, `bus_info` shows no `over_nats`, and unless its home's record
-  says every piece is on it registers a bot — the flip is then not what the session
-  tests. With the grants and every piece on, it registers none (the cutover release's
-  `Needs:`).
+- **The sandbox gets neither the console's settings nor `CB_NATS_HOMES` and the
+  `CB_LOGIN_*` values:** `bus_info` shows no `over_nats`, and the session gets no bus: in
+  a sandbox the server registers no bot, and `session_start` refuses (RT-6.18 step 13).
+  With the settings and every piece on, it runs over NATS without a bot (the cutover
+  release's `Needs:`).
 
 ## What a corral session needs
 
 - The plugin (or `opencode.json` / the pi extension) installed **in the sandbox**, from
   the marketplace: no read grant into a host copy, no `paths.ro` entry for the bus.
 - A login store in the sandbox's private home, written once by the browser flow
-  ([RT-6.34](../docs/arc42/06-runtime-view.md#634-login-and-the-local-approval)),
+  ([RT-6.34](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)),
   since a sandbox's `~` is not the host's.
+- **Where a console serves the settings** (release 0.110.0): the grants
+  `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT` instead of the eleven values it
+  serves, `CB_NATS_CA_FILE` read-only where the bus uses a private CA, and the
+  console's host reachable from the sandbox. The cache of the console's answer and the
+  confirmed set lie beside the login store in the sandbox's home; under corral the
+  cache keeps only the six values under the fingerprint, so when the console does not
+  answer the team, lobby, default home, homes over NATS and bridge bot come only by
+  hand ([the console serves a person's settings (RT-6.48 steps 8 to
+  14)](../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)).
+- **The OpenCode or pi package without a checkout** (package mode, release 0.110.0):
+  the npm registry to install it, github.com (uv's git fetch of the release's commit,
+  with `git` in the sandbox) and PyPI for the server's dependencies, uv 0.13.0 or later,
+  and a writable cache in the sandbox's home (uv's, and the commit's own environment in
+  `~/.cache/ai-agent-bus/venvs/<commit>`); no grant of a checkout's path. As with the
+  plugin tree, an agent in the sandbox can write that environment, the cache and the
+  package's own directory, which the next start runs from (RISK-37); the hashes guard
+  the download, not a file changed afterwards; package mode does not widen that.
 - Network to the login service and NATS. Deliberately **not** needed: the registration
   secret or a bot token set by hand — a session with every plan B piece on registers
   none, and one with a piece off gets no bus at all (the cutover release's `Needs:`).
 
+## A worked `.corral.yml`
+
+What a session needs for the bus under corral, and nothing more, checked against corral
+0.26.0's configuration reference. It goes into the project's `.corral.yml`, into
+`.corral.local.yml`, or as the same keys into `~/.config/corral/config.yml`; corral asks
+you to approve a repository file before it uses it.
+
+```yaml
+providers:
+  env:
+    passthrough:
+      - CB_SETTINGS_URL          # the console's address, from your operator
+      - CB_SETTINGS_FINGERPRINT  # from your operator, never from the console or bus_info
+      - CB_TRUSTED_HUMANS        # who may approve
+      - CB_NATS_CA_FILE          # only where the bus uses a private CA
+  paths:
+    ro:
+      - ~/.config/ai-agent-bus/nats-ca.pem   # the file CB_NATS_CA_FILE names
+```
+
+Grant by grant:
+
+- **The plugin** needs no grant. It is installed inside the sandbox, in its private home:
+  from the marketplace (Claude Code) or as the OpenCode or pi package. No `paths` entry
+  names a checkout or a host copy of the bus.
+- **The login store** needs none either. It lies in the sandbox's private home
+  (corral's home provider, on by default) under `~/.local/state/mm-agent-bus/login/`,
+  beside the console's cached answer and the confirmed set. An agent in the sandbox can
+  read and write all of it: it can copy the login
+  ([the risks](../docs/arc42/11-risks-and-technical-debt.md), RISK-26) and change what
+  its neighbouring sessions in the same home start with (RISK-37). Do not share that
+  home beyond the sessions that already share it.
+- **The settings** come in by name from the environment `corral run` starts in
+  (`passthrough`), only when set there. The sandbox gets a copy and cannot change the
+  host's value. Without a console, pass the values your operator hands you through instead
+  ([what you hand to a person](../docs/operator-guide.md#10-what-you-hand-to-a-person)).
+- **The CA file** is read-only (`paths.ro`). Name the file your `CB_NATS_CA_FILE` names;
+  without a private CA leave out both its lines.
+- **The network** needs no entry: corral's `net: open`, its default and only accepted
+  value, reaches the console, Keycloak, the login service and NATS, and for a package the
+  npm registry, github.com and PyPI.
+- **Not in it: `MM_REG_SECRET`**, in no `passthrough`, no `set` and no `paths` entry. The
+  registration secret never goes into a sandbox: there the server registers no bot
+  (RT-6.18 step 13), so the secret would only be one more thing the agent can read. The
+  same holds for a bot token (`CB_MM_BOT_TOKEN`).
+
 ## The way back
 
-Before the cutover release, a host could run a session under corral with the host copy
-(`releases/`), its pinned signers, `MM_REG_SECRET` and the hooks of the release it had
-installed; those host copies stay for the registrar's day after the cutover
-([the cutover's way back](../docs/plan-b-piece-14.md)). An older release's hooks are
-still there, so going back with the plugin version before works as it did before this
-step.
+Moved to [the setup with a registrar bot](../docs/legacy-bot-setup.md#the-way-back-under-corral).

@@ -969,7 +969,7 @@ class WaitingLogin:
     """A running login with one waiting grant; `shown` is the hook's mark (RT-6.34)."""
 
     def __init__(self) -> None:
-        self.link = "https://kc.example.test/device?user_code=ABCD-EFGH"
+        self.link = "https://kc.example.test/device"
         self.code = "ABCD-EFGH"
         self.shown_calls = 0
 
@@ -978,6 +978,13 @@ class WaitingLogin:
 
     def shown(self) -> None:
         self.shown_calls += 1
+
+    def carries(self, text: str) -> bool:
+        """The outbound check reads `_current` too (RT-6.34 step 11): the real one for this grant."""
+        grant = login_mod.DeviceGrant(verification_uri=self.link,
+                                      verification_uri_complete=f"{self.link}?user_code={self.code}",
+                                      user_code=self.code, expires_in=600)
+        return bool(text) and login_mod.grant_in(grant, text)
 
 
 def test_the_line_rides_on_a_block_and_is_marked(mm, run, monkeypatch):
@@ -1001,8 +1008,9 @@ def test_an_idle_end_prints_the_line_alone(run, monkeypatch):
     monkeypatch.setattr(login_mod, "_current", waiting)
     r = run(STOP)
     assert r.passed
-    assert r.banner.startswith(f"Bus login: open {waiting.link} — the page shows the code {waiting.code}.")
-    assert "Approve only if it matches" in r.banner and "10 min" in r.banner
+    assert r.banner.startswith(f"Bus login: open {waiting.link}, log in and type the code {waiting.code} "
+                               "shown here;")
+    assert "matches" not in r.banner and "user_code" not in r.banner and "10 min" in r.banner
     assert waiting.shown_calls == 1
 
 

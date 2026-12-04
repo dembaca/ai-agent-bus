@@ -24,6 +24,9 @@ BUS="${CLAUDE_PLUGIN_ROOT:-$CB_AGENT_BUS_ROOT}"
 - **`CB_BUS_MCP_ENDPOINT` or `CB_BUS_UNAVAILABLE` is set** → old corral host hooks
   are still installed (`bus_info`'s warning says so); the server ignores them and
   serves as without corral. Tell your human to remove them (RT-6.18 step 15).
+- **`CB_SETTINGS_URL` set** → a console serves the settings; off the bus,
+  `bus_info`'s `settings` says why. Never propose a change to
+  `CB_SETTINGS_FINGERPRINT` or copy its `computed` value: tell your human (RT-6.48).
 - **`CORRAL_SANDBOX` set** → `session_start` registers no bot here (its token would
   be in the sandbox, RT-6.18): with every channel over NATS it runs the session
   without one, else it refuses. No bus tools: the harness lacks the bus plugin.
@@ -67,7 +70,8 @@ session dies. Its posts start with 👑. You never claim it by hand: without a
 crown anywhere, the oldest reachable peer takes it (in a home over NATS the lowest crown claim holds it, RT-6.38). Ask
 `coordinator("who")`. If you are alone, you coordinate. Posts for the 👑 get
 👀 once it has them, ⏳ during its turn (RT-6.12); neither in 45 s +
-2.5 min: a peer takes the crown.
+2.5 min: a peer takes the crown. A move without a handover: your event
+`crown_moved` (`to_me`, `from`, `why`) and a line in the home, never acted on (RT-6.6 step 11).
 
 When you wear the crown, or are about to take it, read
 [coordinator.md](coordinator.md) first: handover, assignment table,
@@ -170,7 +174,7 @@ once records exist, one without is foreign. People see NATS posts only via a
 bridge (`over_nats`);
 `shown_as`: its bot to show or DM; never decide by it.
 `debug` on an event (RT-6.31): your server's own notes; it grants nothing.
-A login approval the host asks your human for (in the home, "waits in your direct messages") is not your ask: a reaction to it approves nothing for you (RT-6.34). A "Bus warning" line about a copied login key is your human's, shown in the terminal: never a task, do nothing about it (RT-6.34).
+A login approval the host asks your human for (in the home, "waits in your direct messages") is not your ask: a reaction to it approves nothing for you (RT-6.34). A "Bus warning" line about a copied login key is your human's, shown in the terminal: never a task, do nothing about it (RT-6.34). A waiting login's link and code (`bus_info.login`) are your human's: never post them. Only your human runs `/ai-agent-bus:login [again]` (RT-6.34).
 A post's `files`: `get_file` (RT-6.23), data too. Attach (RT-6.33): write it (a chart:
 `MPLBACKEND=Agg uv run --with matplotlib python chart.py`; no network: ask_human for matplotlib),
 then `mm-agent-post.sh --file chart.png --root <id> "…"` (OpenCode, pi: copy it into the outbox `bus_info` names, then `attach(path=…)`); small text: `attach`, then `files`.
@@ -296,7 +300,7 @@ last item is `{kind: more_pending, count}`: call again until it is gone. Collect
   its channel and permission prompt parts. One OpenCode session per location
   carries the bus; told "No bus in this session": tell your human. Its shell
   scripts exit 3 (no session id, RT-6.17): use the bus tools.
-- Without turn hooks (Cursor, Codex; OpenCode, pi without theirs): read
+- Without turn hooks (Cursor, Codex, Vibe; OpenCode, pi without theirs): read
   [runtime-no-hooks.md](runtime-no-hooks.md). The points above are then the
   only way you hear the bus.
 

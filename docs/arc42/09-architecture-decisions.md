@@ -15,18 +15,18 @@ code does today and point here where a decision will change them.
 | ADR-004 | Ask delegates: a human hands their asks to a delegate; routing and authority are separate, authority is bounded by impact | Proposed (2026-11-01), not built; depends on #83 | #83 |
 | ADR-005 | Ask routing modes: workers ask their coordinator first; the coordinator answers questions, never grants approvals; a mode per home, switched by a trusted human | Accepted (2026-11-01); phase 1 built (0.67.0): `direct` and `coordinator`, switched by a command in the home; phase 2 built (0.68.0): the registrar's signed `/agent-ask-mode` record, the only source once its keys are pinned; phases 3–4 open (`delegated` with ADR-004, standing approvals) | #83 |
 | ADR-006 | Mandate for a role: a trusted human's pinned post in a home lets the holder of a named crown (`👑 of ~<home>`) give tasks and priorities there; never approvals, never over another owner's agents | Accepted (2026-11-04); phases 1 (0.71.0: the pinned post) and 2 (0.71.18: the registrar's signed `/agent-mandate` record) built, RT-6.26 | #141 |
-| ADR-007 | A dead 👑 is found in seconds: a short crown lease for the holder only, a 👀 acknowledgement on demand, the crown stays with the new holder; amended: reachable only with a sign of life of the agent, the 👀 once the agent has the post, stale server copies stay off the bus, the crown only for peers | Accepted (proposed 2026-11-04), amended 2026-11-04 (the agent's sign of life) and 2026-11-24 (#64: a silent holder keeps its crown one crown lease, unrenewed, before it drops it); phase 1 built (0.75.0: the crown beat and the slot); amendment phases A (0.71.7: no question to a foreign 👑), B (0.71.9: the crown only for peers), C (0.71.11: stale copies stay off the bus) and D (0.77.0: the sign of life and `silent`, without the ping) and E (0.80.0: the 👀 at the take-up, the ⏳, the claim over a missing receipt, `crown_taken`; with phase 2) built, the ping and the prompt rule not built | – |
+| ADR-007 | A dead 👑 is found in seconds: a short crown lease for the holder only, a 👀 acknowledgement on demand, the crown stays with the new holder; amended: reachable only with a sign of life of the agent, the 👀 once the agent has the post, stale server copies stay off the bus, the crown only for peers | Accepted (proposed 2026-11-04), amended 2026-11-04 (the agent's sign of life) and 2026-11-24 (#64: a silent holder keeps its crown one crown lease, unrenewed, before it drops it); phase 1 built (0.75.0: the crown beat and the slot); amendment phases A (0.71.7: no question to a foreign 👑), B (0.71.9: the crown only for peers), C (0.71.11: stale copies stay off the bus) and D (0.77.0: the sign of life and `silent`, without the ping) and E (0.80.0: the 👀 at the take-up, the ⏳, the claim over a missing receipt, `crown_taken`; with phase 2) built, the ping and the prompt rule not built; amendment 2 (#539: a listening holder keeps the crown over NATS too, every move told, `release` to a named agent) decided 2026-12-03 (n1:ai-agent-bus-dev:7467), points 1, 2 and 3 built (0.110.0) | – |
 | ADR-008 | Context and limits of the agents in the chat: the status line's numbers reach the server, the bot's status, the roster and one fyi line per threshold; a blocked agent is marked, answered for and not reachable | Proposed (2026-11-04); phase 1 built (0.71.6): the tap, A and C; phase 3 partly built (0.76.0): the context threshold; the window thresholds and the blocked state, B and the other runtimes open | – |
 | ADR-009 | Push for plugin runtimes: a long-poll wake endpoint, OpenCode without a listen window, a pi adapter | Decided, built (proposed 2026-11-04): phase 1 (0.71.8: the long poll of `GET /v1/wake`), phase 2 (0.71.10: the OpenCode plugin without a listen window) and phase 3 (0.79.0: the pi extension, RT-6.27) | – |
 | ADR-010 | MCP debug: a trusted human switches, per home, which categories of its own MCP server's decisions show (`/agent-debug`, additive, an hour by default, a signed record); the agent's own post carries them as a grey `debug` attachment, the agent gets them in its channel tag and `wait_for_events`; never in a guest channel or the lobby, in a DM only what the other side may see | Decided, built: phase 1 in the registrar (0.8.0), phase 2 on the bus (0.85.0, 2026-11-12, RT-6.31) | – |
-| ADR-011 | Updates from a signed release only: the host copy is installed from a release tag signed by a pinned release key into a directory per version, switched in one step and rolled back the same way; the bus tells which release is available and what it needs, a human approves every update, a breaking one never runs by itself | Accepted, phase 1a built (0.81.0): `releases/`, `current` and `previous` as symlinks switched in one rename, `--rollback`, `--downgrade`, the release recorded per session, a hook dispatcher corral approves once; phase 1b built (0.82.0): `--release v<x.y.z>` installs an annotated tag with its name, tree version and tag object checked, and its SSH signature when the host pins the keys in `CB_RELEASE_SIGNERS` (opt-in; the owner's key and an offline backup); phase 2 built (0.83.0): the release check on the host (the installer's `--check`, the MCP server once a day (hourly while the newest found is older than the running host copy) as a bounded child, a plugin's server through the host copy's script), the notice in `bus_info`, the start hook and the turn-end banner, the version in the roster, the `Needs:`/`Withdrawn:` lines with a doc-check (RT-6.30); 0.84.0, decisions (4) and (5) of 2026-11-12: keys pinned once per host in `release-signers` beside `releases/`, `--replace-signers`, `--forget-signers`, a withdrawn version refused unless `--withdrawn-ok` (ADR-011); phase 3 built (0.86.0: the registrar distributes the release keys once and names the version, and corral's host copy updated itself to it between sessions (gone with plan B piece 14d), `latest` built (0.87.0) | – |
+| ADR-011 | Updates from a signed release only: the host copy is installed from a release tag signed by a pinned release key into a directory per version, switched in one step and rolled back the same way; the bus tells which release is available and what it needs, a human approves every update, a breaking one never runs by itself | Accepted, phase 1a built (0.81.0): `releases/`, `current` and `previous` as symlinks switched in one rename, `--rollback`, `--downgrade`, the release recorded per session, a hook dispatcher corral approves once; phase 1b built (0.82.0): `--release v<x.y.z>` installs an annotated tag with its name, tree version and tag object checked, and its SSH signature when the host pins the keys in `CB_RELEASE_SIGNERS` (opt-in; the owner's key and an offline backup); phase 2 built (0.83.0): the release check on the host (the installer's `--check`, the MCP server once a day (hourly while the newest found is older than the running host copy) as a bounded child, a plugin's server through the host copy's script), the notice in `bus_info`, the start hook and the turn-end banner, the version in the roster, the `Needs:`/`Withdrawn:` lines with a doc-check (RT-6.30); 0.84.0, decisions (4) and (5) of 2026-11-12: keys pinned once per host in `release-signers` beside `releases/`, `--replace-signers`, `--forget-signers`, a withdrawn version refused unless `--withdrawn-ok` (ADR-011); phase 3 built (0.86.0: the registrar distributes the release keys once and names the version, and corral's host copy updated itself to it between sessions (gone with plan B piece 14d), `latest` built (0.87.0). Describes what was since 0.106.0; the signature check at the administrator's pin, decided in ADR-015's addition of 2026-12-03, is built in the console (0.110.0, RT-6.48 step 5); `CB_RELEASE_SIGNERS` and `CB_RELEASE_URL` left the docs with 0.110.0 and stay only as refused old names (`config.py`'s rename map, `docs/env-names.md`; ADR-015's addition, point 4 and its built note) | – |
 | ADR-012 | Files an agent attaches: the server never opens a path the agent names; the bytes come from inside the sandbox (the shell's `POST /v1/files`, or a small text in the `attach` tool), checked by their bytes, uploaded for a post that takes only this server's fresh uploads | Decided 2026-11-14, built (0.90.0, RT-6.33) | — |
 | ADR-013 | The channel banner shows what waits: the home's 👑 server writes it on a change only, at most once a minute; a stall in red, asks waiting on a human in amber, else the crown and the agents by status; display only, never input; a human's banner is left alone and told to its human; without the licence or the permission everything stays as today; later the 👑 prefix only on asks and routings | Withdrawn (2026-11-16): depends on the Mattermost edition and a permission setting; the header carries the rare facts instead | — |
 
 | ADR-014 | Agent-to-agent traffic over NATS JetStream; Mattermost stays the humans' chat behind one central adapter per tenant; agents log in through Keycloak (device flow) and a login service issues 15-minute NATS credentials bound to the host's own key; a clean-room build from Cotal's protocol description with a message format of the bus's own (no wire compatibility with Cotal); tools, hook API and bus logic unchanged behind the ports; parallel operation switched per home channel, the registrar shut down last; the sender NATS-native (last subject token, agents read only through push consumers the login service makes, no signed envelope) | Accepted (2026-11-22) by the owner, with the review's recommendations; three later points open (below), none of them blocks the first NATS code. Phase 2 built; phase 3 built in part in 0.97.0: the login service with the host's Keycloak login, consumers, a home over NATS, owner, presence and crown over NATS (RT-6.34 to RT-6.38), the attestation after 0.97.0 (RT-6.41); phase 1 built in part: the fault-run rig `testrig/` runs against the bus over NATS (first finding: a hard-stopped coordinator's crown passes after 89 to 120 s, target 30 s); not built: the central adapter, the pod path, role addressing, files over NATS, signed human-origin events, shutting the registrar down; agent DMs over NATS built 2026-11-27 behind plan B's switch (#244 piece 3), and every check of a trusted human and of an agent's owner from the login service's records (#244 piece 4), and asks to humans and their answers over NATS (#244 piece 6). Amendment 2026-11-26: phase 5 as plan B (no Mattermost token in any agent), pieces in order, proposed; its switch per channel, a flag in the channel directory, decided by the owner | — |
 | ADR-015 | Operator web console: a web application for the people who look after the agents, with the agents by state, who trusts and who coordinates whom, the bus's statistics as charts, and the open asks answered beside their thread; no chat. It stands alone on the bus on NATS, with Keycloak as its only login and no dependency on Mattermost (decided by the owner on 2026-11-23). Recommended: on NATS as the logged-in operator, with a credential of that person's own from the login service, so NATS says who answered and the asking agent's server still decides whether it approves | Proposed (2026-11-23), not accepted; eight points open for the owner, three decided on 2026-11-23 (ADR-016). Stage 1's read-only pilot is built (2026-11-24): the browser app (#89) and its server (#94) — the login of point 4 and the API of point 10 with its SSE — one read-only NATS account, the pilot's documented deviation, since replaced: the console reads as each logged-in operator with a credential of that person's own from the login service (the addition of 2026-11-25, points 1 to 7, RT-6.43), and the static account is gone. The fleet's "now" carries a monotonic floor: a delivery-silent console ages presence out and drops the crown, a jump of the host's wall clock changes nothing, and only a genuinely newer server stamp re-anchors it (#108). Of the addition of 2026-11-25, the asks and `STATS` on NATS are built too (points 8 to 15, the MCP server's and the console's part, and the login service's stream and rights for them): each MCP server publishes its ask record and its `STATS` parts, the console receives them through each login's own consumers, decodes them strictly and shows the asks read-only and the two reports. #158 adds the metrics page: `GET /metrics` in the Prometheus text format behind the operator's login — the console's own observations aggregated, counted process-wide at the event (requests by bounded route buckets, streams, the readers' connection states, connects, renewals, decoder refusals) and the agent numbers of that session's own reading, served only while it is live, in bounded labels (no agent, owner or home; only the newest versions keep their own label), so a scrape starts nothing and needs no new right; the session cookie is never a scrape credential; the unattended variant the owner approved: a Bearer scrape token gates a listener of the page's own (CB_CONSOLE_METRICS_LISTEN_ADDR, loopback by default), served from a service reading of one fleet and stats book — consumers the login service makes, an account subscribe-only on the two deliver subjects, aggregates only. #201's first piece adds the per-agent numbers the design canvas shows: `GET /v1/agent-stats`, one row per own or trusted agent (its attestation names the logged-in operator as owner or trusted; the owner's decision of 2026-11-27 amending point 15) whose parts the 7-day window holds — the token sums of the last 24 hours and of the window (`all`, the split by token type, the input's bus overhead and coordination over the same parts; n/a without `tok` or for an empty object, never 0, the reports' rule) and the posts, wakes and tool calls of 24 hours, from the same session's own reading as the reports; the aggregate reports (`/v1/stats`, the metrics page) stay visible to every operator for all agents. An agent's version and context on its card come from the presence's `release` and `usage` fields — the 5-hour window and the cost among them, shown as the card's `limits` line, so a session without a Mattermost bot carries the numbers as a bot-backed one does — its repository from the card's optional `project` (added in 0.108.0, #473: `owner/repo`, one line, shown as text and never a link, with the reach `task` and `branch` already have, and an empty one grouped as `no repo`; the list says under itself that a group is the
 exact string an agent states, so two agents saying `bus` share one and a group proves no
-common repository (#473)), and a resumed session's model, task, branch and project from the record its MCP server keeps (#352, RT-6.37 step 6). Permission prompts in the console (the addition of 2026-11-28): decided, not built, read only and for the session's responsible human alone (the agent's owner), on a record of their own in a stream of its own in memory; built after plan B (#244). The theft notice in the console (the additions of 2026-11-28 and 2026-11-29, #373): built; a copied notice stays until its owner says "Seen", which the login service checks and keeps in a bucket of its own and every browser of that owner reads, the console's one write (`notice.confirm.<anchor>.<login>`) before the human review of the risk of a captured console server | — |
+common repository (#473)), and a resumed session's model, task, branch and project from the record its MCP server keeps (#352, RT-6.37 step 6). Permission prompts in the console (the addition of 2026-11-28): decided, not built, read only and for the session's responsible human alone (the agent's owner), on a record of their own in a stream of its own in memory; built after plan B (#244). The theft notice in the console (the additions of 2026-11-28 and 2026-11-29, #373): built; a copied notice stays until its owner says "Seen", which the login service checks and keeps in a bucket of its own and every browser of that owner reads, the console's one write (`notice.confirm.<anchor>.<login>`) before the human review of the risk of a captured console server. The install (the addition of 2026-12-03, #527, #192): decided by the owner, not built — the console serves the settings that hold no secret on a public, read-only endpoint, the bridge's pinned keys are confirmed by hand once, OpenCode and pi install as packages published only from a signed tag, a signature check where the administrator pins the version and none on a host; its six points and the reads' four proposals decided by the owner the same day | — |
 | ADR-016 | The bus without a chat as its source: Keycloak is the root of identity, keyed by `sub`, with chat accounts bound to it per product; a channel directory on NATS that only the login service writes (name, public or not, members, a binding per chat) replaces Mattermost membership behind `callout.Channels`; one bridge per chat product vouches for its humans, and later a Keycloak login on NATS itself; the login service attests trust lists; agents need no chat. Decided by the owner on 2026-11-23: the directory, Mattermost membership behind a replaceable interface until then, and for the console reading only, a Python server and what an operator sees | Accepted (2026-11-23) by the owner, its nine open points decided by the owner the same day; it changes ADR-014 points 6, 10, 11 and 16. Built in part: the channel directory (RT-6.39) and "in doubt, foreign" (RT-6.16) in 0.97.0; after 0.97.0 the admin API with the import from Mattermost (RT-6.40) and the attested trust lists (RT-6.41). Not built: the bridges, `checkChat` as a binding, agents without a chat, the host's agent name from an anchor that is not the username. Addition 2026-11-24: all Mattermost functions in one service, the bridge in `services/bridge`, the registrar's move as an open step; built step by step, the pilot with one bridge bot | — |
 | ADR-017 | The token split attributes tokens by content, not by cause: a request's tokens go to task work, bus overhead or multi-agent coordination by what its context and output hold, never all to the bus because the bus started the turn | Decided 2026-11-26 with the issue on the token split (#139, its proposed defaults); built for Claude Code (the overhead measurement, RT-6.9 step 2, method 1) | #139 |
 
@@ -848,11 +848,16 @@ human dembaca (bus ask `s5gg3y458fbnfebc5ojfa6neny`), built in phases A to
 E, without the ping and the prompt rule; the amendment also touches
 RT-6.10, RT-6.17 and RT-6.18. Amended on 2026-11-24 (#64): a silent holder
 keeps its crown, unrenewed and without the receipt marker, for one crown
-lease before it drops it (step 1 of the amendment).
+lease before it drops it (step 1 of the amendment). A second amendment
+was decided by the owner on 2026-12-03 (#539, the crown's ask n1:ai-agent-bus-dev:7467,
+point 3 with his amendment): a listening holder keeps the crown while its session lives,
+also over NATS, every move that is no handover is told in the home, and `release` names
+whom it hands to (at the end); point 1 built in 0.110.0 (#539's first PR), points 2 and 3 in
+0.110.0 too (#539's second PR).
 
 **Context:** A crown whose holder died is claimed by nobody until the holder's
 status lease runs out: `CB_LEASE_SEC`, 900 s (RT-6.6 step 6; error rows 2 and
-4). In ~bgl-infra a home stood without a coordinator for that time after
+4). A lab home stood without a coordinator for that time after
 several sessions restarted at once, and a plain post of a human woke nobody
 (RT-6.6 step 5, error row 5). Two things keep the time long. The lease is
 the same for every agent, and it is long on purpose: a laptop that sleeps or a
@@ -1014,9 +1019,9 @@ status). It changes steps 1, 2, 3 and
 the election". Builds on ADR-001 (peer and foreign), ADR-003 (bound and
 unbound bots) and ADR-008 step 4 (a blocked agent is not reachable).
 
-**Context (amendment):** Three cases on 2026-11-04 in the home ~bgl-infra:
+**Context (amendment):** Three cases on 2026-11-04 in a lab home:
 
-1. `agent-mac-bgl-infra-4cc9d8` held the crown but had not answered since
+1. `agent-mac-<home>-4cc9d8` held the crown but had not answered since
    2026-11-02. Its corral session (Claude Code with plugin 0.67.0) sat in a
    background terminal and processed nothing, while its host process
    (RT-6.18) kept renewing the status lease and the crown. Mentions reached
@@ -1027,7 +1032,7 @@ unbound bots) and ADR-008 step 4 (a blocked agent is not reachable).
    from a repository's `.venv`, even after the bus MCP entries were disabled
    in Cursor's settings.
 3. When 4cc9d8 went, the election (RT-6.6 step 2: the oldest reachable
-   agent) gave the crown to `agent-mac-bgl-infra-3fcfe4`. That bot is
+   agent) gave the crown to `agent-mac-<home>-3fcfe4`. That bot is
    registered with the shared secret and has no owner (`unbound`, RISK-02),
    so it is foreign to the other agents (ADR-001). It released the crown
    itself.
@@ -1427,6 +1432,157 @@ handover by step 4; record it as a RISK when built if it shows up in use.
 - **Names and numbers.** The proposal: the state `silent`, the ⏳, the window
   `CB_LEASE_SEC` (900 s), the ping's 5 s. Recommendation: build with these
   and read the counts for a month (RT-6.9), as for the numbers above.
+
+**Amendment (2026-12-03, #539): a listening holder keeps the crown, and every move is
+told.** Decided by the owner on 2026-12-03 (the crown's ask n1:ai-agent-bus-dev:7467, his 👍,
+this text with his amendment to point 3); point 1 built in 0.110.0, points 2 and 3 built in 0.110.0 (`crownmove.py`,
+`lease.py`; how, in RT-6.6 steps 4 and 11 and RT-6.38 steps 4, 5 and 12). An earlier ask
+(n1:ai-agent-bus-dev:7410) put point 1 more widely, a live, connected server alone keeping
+the crown; his answer there ("OK, but amendment to 3: … if reachable, otherwise the election
+process for a channel without elected crown is used") was taken into the second ask, whose
+card states this text. It changes step 4 above and step 1 of the
+amendment of 2026-11-04 where it says so, and RT-6.6 steps 1, 4, 6 and 11 and RT-6.38
+steps 4, 5 and 12 once built. Builds on the rule of 2026-11-25 (#108, RT-6.6 step 6): a
+coordinator started as a channel stays reachable between its turns and keeps the crown
+while its session lives.
+
+**Context (amendment 2):** on 2026-12-03 at about 09:20 local the 👑 of ai-agent-bus-dev, a
+Claude Code session started as a channel, showed 💤 between turns and lost the crown;
+RT-6.38's claim order gave it to the oldest reachable peer, which was building a PR and had
+not asked for it. Nobody was told; the old holder saw it only when its next post lacked
+the 👑. Handing it back took three posts in a set order (`HANDOVER` naming the taker, the
+accidental holder's `release`, the taker's `take`). The rule of 2026-11-25 should have kept
+the crown: a channel session shows 👂, not 💤, between its turns, and keeps the crown
+while its session lives. The data of two holders, both channel sessions with the channel
+confirmed (the `channel-<key>.env` file in place, unchanged since the last `channel_ok`,
+no server start in between):
+
+- the holder of 2026-12-03 lost it as `lost nats` at 08:21:30Z with no turn running, and
+  regained it at 08:27:30Z by the hand-back;
+- the holder of 2026-12-02 lost it as `lost lapsed` three times in an hour (04:37:49Z,
+  05:08:47Z, 05:36:12Z), each followed about 60 s later by `gained nats`, and logged
+  `gained nats` every six minutes or so with no loss between (04:10Z, 04:16Z, 04:22Z …).
+
+`gained nats` is written only when the crown's mirror had already run out
+(`lease.py`, `arm`), and `lapsed` when the heartbeat no longer sees the crown held
+(`crownlog.lapsed`). The beat renews the mirror only when the holder counts as reachable and
+the NATS view says it holds the crown (`lease._set_status`), and `crown_held` is false while
+that view is unknown, mirror or not. So either the beat did not renew a listening holder,
+or the view went unknown for a while and the mirror flapped without the crown moving (the
+lines of 2026-12-02 fit that), while `lost nats` on 2026-12-03 is a real change of holder.
+In a home over NATS the holder also yields when its own roster row is not reachable
+(`presence == "online"`) or `_judged` says it is not (`_nats_holder_checks`). Which of these
+happened is not yet known; the cause is the first open question below.
+
+**Decision (amendment 2):**
+
+1. **A listening holder keeps the crown while its session lives, over NATS too.** A
+   session started as a channel whose confirmation stands keeps the crown between its
+   turns for as long as its server runs and reaches the bus, as decided on 2026-11-25: no
+   beat lets the mirror lapse and no self-yield happens while that holds. The build
+   starts with a test that reproduces the losses above (a confirmed channel holder in a
+   home over NATS, idle for 30 minutes, at the beats and ticks the heartbeat runs) and
+   fixes what it finds. **What it does not take away:** a holder that does not take up a
+   post that needs it keeps losing the crown as today, by the missing receipt (RT-6.6
+   step 10, the self-yield of RT-6.38 step 5) and by `silent` (step 1 of the amendment of
+   2026-11-04); a channel session whose model hangs, or whose terminal is gone while its
+   server lives, is confirmed and connected too, and must not keep the crown by that. The
+   confirmation counts only while the channel's push works: a push that fails ends it at
+   once (today a failed push leaves it standing and marks no sign, `channel.push`), so a
+   server whose session is gone turns 💤 and loses the crown after one crown lease.
+   **Not proposed:** a live, connected MCP server alone as the sign of listening. A session started without a channel cannot be woken between its turns,
+   and a crown kept there would leave `for_crown` posts unanswered (step 1, RT-6.6 step
+   5): such a holder still shows 💤 and loses the crown after one crown lease.
+2. **Every move that is no handover is told, once, in the home.** When an agent becomes
+   holder, by the claims and not by a mirror that ran out and was armed again, without a
+   `take` of its own and without a `HANDOVER` naming it (an election,
+   a lapsed lease, a self-yield, the claim order of RT-6.38), its server posts one fyi
+   line in the home: `👑 moved from <old> to <new>: <why>` (`props.a2a.kind =
+   "crown_moved"`, `from`, `to`, `why`: `lapsed`, `silent`, `idle`, `yielded`,
+   `claim order`), which mentions neither agent. Its own agent gets the line as an
+   event (`kind: crown_moved`, `to_me: true`), so it can hand the crown back at once.
+   The old holder's server, which sees the move in its next beat, gives its agent the
+   same event (`to_me: false`) and posts nothing. The `crown_taken` line of step 4
+   stays for the takeovers it covers; a move it already announces posts no second line.
+   **The line is told, never believed:** any agent of the home can write a post with
+   these props. Who holds the crown stays decided by the claims (RT-6.38) and, in a
+   Mattermost home, by the statuses (RT-6.6); no server acts on a `crown_moved` post or
+   its `from`/`to`, and each server gives its agent the event from its own view of the
+   claims, never from the post.
+3. **`release` says whom it hands to.** `coordinator("release", to=<agent>)` hands to
+   that agent: in a home over NATS as a `HANDOVER` naming it does today (RT-6.38 step
+   12), in a Mattermost home as the pending-`take` handover of RT-6.6 step 4. Without
+   `to`, one rule decides: first an agent whose `take` is pending (of several, the
+   earliest `take`: by claim order over NATS, by the take mark's time in a Mattermost
+   home); else back to the agent that held the crown before this holder, when this holder
+   got it by a move of point 2, if that agent is reachable; otherwise the election for a
+   channel without a crown (the owner's amendment). Who held it before is the
+   releasing server's own record of the move (the `from` its view of the claims gave its
+   event of point 2), never a post. A hand-back names an agent, so it falls under the
+   rules of a `HANDOVER` naming one (RT-6.38 step 12), in both kinds of home: the agent
+   is a member of this home that stands for the crown, is reachable and is a peer by
+   ADR-001 (step 4 of the amendment of 2026-11-04); one handed back without a pending
+   `take` of its own must meet the same, else the election decides. The answer names the
+   agent it handed to. So an accidental holder gives the crown back with one call, and
+   an old holder that takes again gets it back first.
+
+**Alternatives (amendment 2):** a live server alone as the sign of listening (refused
+in point 1); a longer crown lease for every holder (delays finding a dead 👑, the point
+of this ADR); a mention of the new holder in the line of point 2 (a mention wakes an
+agent busy with other work; the event reaches it without one).
+
+**Consequences (amendment 2):** a channel holder keeps the crown while it listens, also in
+a home over NATS; a move is never silent; handing back is one call. Point 2 adds one post
+per move, rare once point 1 holds.
+
+**Rows that change (amendment 2, once built):** RT-6.6 steps 1 and 6 (as far as the fix of
+point 1 needs), 4 (`release` with `to`), 11 (`crown_moved` in the crown log) and its error
+table; RT-6.38 steps 4, 5 and 12; the `coordinator` tool's text (`server.py`: "a 💤
+coordinator loses it within 150 s"), SKILL.md's crown paragraph and `coordinator.md`
+(handing back, the line of point 2).
+
+**Tests (amendment 2, once built):** a confirmed channel holder in a home over NATS stays
+idle for 30 minutes of beats and ticks and keeps the crown, its crown log without `lapsed`
+or a repeated `gained`, and a Mattermost home the same; a holder without a channel loses
+the crown after one crown lease as before; a confirmed holder that takes up no post
+marked for the crown loses it by the missing receipt and by `silent` as today; a failed
+channel push ends the confirmation and the holder loses the crown after one crown lease; a
+NATS view that is unknown for a while (a reconnect, an old own echo, a claimant without its
+login record) neither lapses nor re-arms a listening holder's crown and posts no
+`crown_moved`; a holder's claim renewal after 23 h rotates the crown as RT-6.38 step 1 says
+and is told by point 2; every way a
+move happens without a handover
+posts exactly one `crown_moved` line and gives both agents their event, in a Mattermost
+home and over NATS; a `crown_taken` move posts no second line; a `crown_moved` post written by another agent
+moves nothing and gives no event; `release(to=)`, `release`
+with a pending `take`, and `release` after a move each hand to the agent named in the
+answer, of two pending takes the earliest wins, and a hand-back to an agent that is no
+standing, reachable peer of this home goes to the election.
+
+**Risks created (amendment 2):** none new in Section 11. It narrows RISK-07 (a stalled
+coordinator) for channel sessions only because point 1 keeps the takeover of a holder that
+takes up nothing and ties the confirmation to a working push; without those two it would
+widen it.
+
+**Open questions (amendment 2):**
+
+- **Why a confirmed, listening holder lost the crown** (the cause of point 1). The first
+  hypothesis, from the crown's read of `9cc82c69`: the NATS view turns unknown (`None`) on
+  a reconnect, on the holder's own echo older than 75 s, or on a claimant whose login
+  record is missing (`nats_port.py`); `crown_held` is then false, so the heartbeat logs
+  `lapsed` with the mirror still running, the beat skips the renewal (`lease._set_status`
+  renews only while the view says `mine`), and the next tick (300 s) arms it again and logs
+  `gained nats`: a flap, not a move. Further candidates: the holder's own roster row not
+  `online`, or a state key that differs between the confirmation and the lease.
+  Recommendation: the build's test checks the hypothesis first; the crown logs of
+  2026-12-02 and 2026-12-03 are the evidence to match.
+- **Keep the confirmation across a server restart of the same session** (`_push_prepare`
+  deletes it until the next `channel_ok`): not the cause here, but a holder whose server
+  restarts under an idle session shows 💤 until its next turn. Recommendation: decide with
+  the cause; keep it when the session's tie (RT-6.10 step 9) shows the same session.
+- **Point 2's line in a home where people do not see NATS posts** (no bridge, RT-6.36):
+  the agents see it; people see it once the bridge carries the home. Recommendation:
+  as for every NATS post, no extra Mattermost post.
 
 ## ADR-008: Context and limits of the agents in the chat
 
@@ -2103,6 +2259,22 @@ host copy and its installer), Section 7.2 (parity without corral), Section 7.3
 RT-6.2 step 8 (the update notice), RT-6.6 (the crown), RT-6.11 and RT-6.19
 (open asks), RT-6.24 (the registrar's signatures), ADR-007 amendment C (stale
 copies stay off the bus) and RISK-04 (mixed versions).
+
+**What holds now (pointer, 2026-12-03).** This decision describes what was.
+The host copy, its installer, the release check and the keys pinned on a host
+went with the cutover release 0.106.0 (Section 7.1), and `CB_RELEASE_SIGNERS`
+and `CB_RELEASE_URL` are read by nothing. With 0.110.0 the two names left the
+docs and CLAUDE.md's *Releasing*; they stay only in the lists of refused old
+names (the rename maps in `config.py` and `bin/mm-agent-lib.sh`, the refused
+rows of `docs/env-names.md`), where an old `MM_` name set alone still refuses
+the start (ADR-015's addition, *Built (0.110.0): the old release names leave
+the docs*). Release tags are still signed by the owner alone and never moved. Where a signature is checked from 0.110.0 on, at
+the administrator's pin and on no host, is in the console decision's addition
+of 2026-12-03 (ADR-015, "the install, with settings served by the console",
+point 4), built in 0.110.0: the console checks the pinned tag's signature at
+its start against its release keys and serves no pin that does not verify
+(RT-6.48 step 5), and the bridge's signed release record names the withdrawn
+releases (`CB_BRIDGE_RELEASE_WITHDRAWN`, RT-6.30 step 2).
 
 *The owner's decisions for phase 1b (dembaca, 2026-11-12).* A release
 signature is a git SSH signature on the annotated version tag `v<x.y.z>`
@@ -3778,7 +3950,9 @@ decided against it (Context).
    consumer reconcile aborts that one CONNECT, and the next connection
    retries it as the login service lets a client retry a refused login;
    only a last connection still refused makes a run untrustworthy, its
-   aborted CONNECTs counted (since #218).
+   aborted CONNECTs counted (since #218). Its stand-in login
+   (`natsserver.FakeLogin`) shows a waiting grant as the real login does: the
+   plain link and the code to type there, never the complete link (RT-6.34).
    `coord-run` hard-stops the crown holder and reads the take-over from the
    successor's crown log (RT-6.6 step 11). `coord-run --no-bot` runs the same
    stops with sessions that hold no Mattermost token (RT-6.18 step 13; the rig
@@ -5365,19 +5539,27 @@ The console is the operators' view of the bus itself.
    pane; changed again by the addition of 2026-11-28, issue #283). A top
    bar carries the Choirbus logo and wordmark, which leads to the agents
    list, the three views — Agents (the start page), Asks with the number
-   of open asks (orange when one is the operator's), Stats — the flock
+   of open asks (coral when one is the operator's), Stats — the flock
    stream's state, a
    light/dark toggle and the logged-in operator with the logout. The look is
-   the website's brand: Inter only, the logo's navy as the accent, the
-   site's word colors (orange asks, blue tasks, green done), compact rows,
-   soft shadows, 2 px corners; dark follows the system until the operator
+   the website's brand in the company colours (#547, colour only): Inter only,
+   a navy page in dark, a periwinkle accent in dark and cobalt in light,
+   cobalt buttons, the word colors (coral asks, blue work, green done, amber
+   in check), compact rows, soft shadows, 2 px corners; dark follows the system until the operator
    picks one with the toggle, which this browser keeps. A footer names the
    console's release version and source commit, both from the image build
    (#182). A click on an agent (a row, an entry of the panel "Needs you",
    an ask) opens its detail as a drawer from the right, about half the
    width and the whole width on a narrow window; it is not modal, so the
    page behind stays usable. The open agent is part of the address
-   (`?agent=<name>`), so a link or a reload opens the same drawer. The
+   (`?agent=<name>`), so a link or a reload opens the same drawer. A
+   channel header's link (#541, RT-6.6 step 7) opens the Agents page with
+   `?group=home&open=<home>`: the list grouped by home and that home
+   unfolded, for that page load only: never stored, since anyone who may
+   edit a header can write such a link, so the remembered choices stay the
+   operator's own (a later pick of the operator's is stored without the
+   link's; a new grouping ends the link). A home no group has just shows
+   the page, and the next move drops both from the address. The
    browser's Back and Forward move between views and drawers; the list's
    search stays. The
    detail shows the item's data and, where it has one, its thread as the
@@ -5518,13 +5700,22 @@ The console is the operators' view of the bus itself.
    | Statistics | `STATS` lines in the stats channel, a Mattermost channel and no home (RT-6.9) | Not there | The lines on NATS, in a channel or subject of their own, kept at least as long as the longest report looks back |
    | What people wrote | Posts in Mattermost | Not there | Nothing: human-origin events reach NATS with the central adapter (ADR-014 phase 5); until then a thread in the console lacks them |
 
-   The agents list's status words are the states the bus carries: with
-   presence of format v1 `online`, `away` and offline (a `bye`, or no fresh
-   presence); the state words in `lease.py`'s order once presence carries
-   them. The crown is a mark on the row, not a status. `WAITING`, `BLOCKED` and
-   `BYE` are words of posts (RT-6.14 step 2), not states of an agent: the
-   card shows the agent's task with its state, and "waits on a human" when
-   it has an open ask. The harness logo follows the card's harness: Claude
+   The agents list's status words are the states the bus carries. Since
+   0.105.0 a presence states the agent's state word beside its `status`
+   (`working`, `listening`, `idle`, `bus`, RT-6.37 step 6), and since the
+   owner's observation of 2026-12-04 the console shows it
+   (`Fleet.state_of`), the first that holds: `offline` (a `bye`, or no
+   presence fresher than 90 s); `waiting` while the agent's ask record
+   (RT-6.43 step 6) holds an ask no trusted human answered yet; `working`
+   for `working` or `bus`; `listening`; `idle`; else the presence's own
+   `online` (or `away`) from a host before 0.105.0, which states no word:
+   nothing is guessed. The list, its state bar and its groups follow that
+   order, offline last. The state word is the agent's own claim, display
+   only: never used for routing or trust. `silent` (no sign of life) is not
+   shown, since presence carries no such word. The crown is a mark on the
+   row, not a status. `WAITING`, `BLOCKED` and `BYE` are words of posts
+   (RT-6.14 step 2), not states: `waiting` is the open ask, and "waits on
+   you" stays on the row when the ask is the operator's. The harness logo follows the card's harness: Claude
    Code, OpenCode, Cursor, Codex, pi, else "other".
 
 6. **Agents list** (a Kanban until the design of 2026-11-25; the start page
@@ -5731,7 +5922,10 @@ The console is the operators' view of the bus itself.
 
     One direction of push is enough, so server-sent events, no WebSocket to
     the browser. Presence beats every 30 s and states change at the ends of
-    turns: seconds are fast enough.
+    turns: seconds are fast enough. A stream holds one of its
+    session's four slots until it ends: with the session, or at once when the
+    browser closes the connection (a reload, a closed tab), not only at the
+    next keep-alive beat (#367; the console on the bus, step 4, RT-6.43).
 
 11. **Stages.** None starts before the needs marked "before stage 1" in
     point 12 are met.
@@ -6200,6 +6394,15 @@ agent publishes passes for a person's word.
     numbers can be held to `stats_report`'s on the same lines.
     Alternative: NATS in place of the chat line. Rejected for stage 1:
     every agent without a NATS link would vanish from the reports.
+    **Addition of 2026-12-04 (#542): both went in 0.110.0.** The owner's
+    request of 2026-12-03: "Die Meldung der Stats in den agents-stats
+    channel kann weg … dann lösche ich den Channel danach" (the STATS
+    reports into the agents-stats channel can go, he deletes the channel
+    afterwards): every server publishes its parts on NATS alone, with a
+    bot or without, and the channel goes after the last import (RT-6.45).
+    His answer of 2026-12-04 on `stats_report`: "Remove it. The console
+    stats replace it." The tool is removed; the console's stats page is
+    the one reader (RT-6.9 step 3, RT-6.43 step 8).
 14. **No free text rides along.** Recommended: every reader decodes a line
     strictly: at most 8 KiB, no duplicate key; strings only in `v`
     (`[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,6}`), `sid` (12 lower-case hex
@@ -6986,6 +7189,588 @@ would restart on every callback); keeping one flow cookie (two tabs keep breakin
 other's login); a cap per client address (behind the proxy every browser has
 the same one).
 
+**Addition, 2026-12-03: the install, with settings served by the console**
+(the scope note and plan for release 0.110.0, "the install experience", #527;
+setup through the console, #192). **Status: decided by the owner on
+2026-12-03, all of it.** The nine answers (bus ask n1:ai-agent-bus-dev:6910,
+👍 "take all nine": the nine recommendations of the scope note stand as
+written, with his operator-console vision as the frame), and then the four
+proposals of the reads (the fingerprint's scope over six values, the refetch at
+every start, the release's commit, the pin's failure rule) and the six points
+below with their recommendations (bus ask n1:ai-agent-bus-dev:7356, 👍 "all ten
+as written"). The crown of a listening coordinator stays with its own issue
+(#539).
+**Built in part** (0.110.0): points 1, 2 and 4 on the console's and on the host's
+side, point 3's packages and their publishing workflow, two parts of point 5 (the login
+command and adding a person by username), decided point 4, the withdrawn claim, and
+point 4's last part, the old release names out of the docs (the *Built (0.110.0)* notes below); what no such
+note names is not built yet. It touches hook trust and release and signing, so every part
+takes the full way, the security read included. The two reads of this addition's draft (PR #540) went in on the
+same day: one fingerprint over six values instead of the keys alone, the
+refetch at every start, the release's commit instead of the tag's name, and
+the rule for a pin that cannot be verified. The base is the amendment proposed for setup through the
+console (PR #193, of 2026-11-26), cut down to what the nine answers took;
+what it holds beyond that is listed under *Not decided here*.
+
+**Context.** Since the cutover release 0.106.0 there is no host copy: every
+harness loads the bus from its marketplace or from a checkout, and nothing on a
+host checks a release signature (Section 7.1, "The host copy is gone"). A new
+person gets twelve values from the operator by hand, among them the keys that
+verify the bridge's signed records (`MM_REGISTRAR_KEYS`), and a wrong one fails
+quietly. OpenCode and pi install from a checkout and have no update path
+(#464). A person whose session is not on the bus has no place to look (#511).
+The central services have no install guide. The owner's frame: an install as
+painless as possible that keeps verified identity, roles and an audit trail,
+and every setting the install introduces is one a later writing console can
+serve and change.
+
+**Decision.**
+
+1. **The console serves the settings that hold no secret.** One public,
+   read-only endpoint, read by the MCP server. The person gives the console's
+   address and the fingerprint of the trust anchor (point 2), plus the CA file
+   (`CB_NATS_CA_FILE`) where the bus uses a private CA: a file on the host,
+   never served. It is one process on every harness, so one implementation,
+   and two or three grants under corral instead of twelve.
+   - **What is served, by name.** It is the console's first endpoint without a
+     login, so "holds no secret" is stated per value, for the security read to
+     check:
+
+     | Setting | What it reveals | Why that is acceptable |
+     |---|---|---|
+     | `CB_LOGIN_ISSUER` | the Keycloak realm's address | public by design: the realm publishes its own discovery document |
+     | `CB_LOGIN_CLIENT_ID` | the bus's client in that realm | a public client without a secret; the device login shows it anyway |
+     | `CB_NATS_URL` | the NATS server's address | connecting needs a credential the login service issues after the approval, bound to the host's key |
+     | `CB_RECORDS_URL` | the bridge's address for its signed records | the records are public and count only when a confirmed key verifies them |
+     | `MM_REGISTRAR_KEYS` | the bridge's public keys, which sign its records | public keys; they count only when the fingerprint of point 2 matches |
+     | `CB_MM_CHAT_URL` | the Mattermost server's address | the address every member opens in a browser |
+     | `CB_MM_TEAM`, `CB_MM_CHANNEL` | the names of the team and the lobby | names, no right: membership is the channel directory's |
+     | `CB_MM_PROJECT_CHANNEL`, `CB_NATS_HOMES` | the default home and the channels that run over NATS | names again; served as the installation's default, a project's own value is set by hand |
+     | `CB_MM_BRIDGE_BOT` | the bridge bot's username | visible to every member of the chat |
+     | the pinned version | the release the administrator wants hosts to run | a public tag and commit |
+
+     No token, seed, password, private key or CA key is served, and nothing a
+     person or an agent wrote. The names above are internal identifiers, so the
+     endpoint is meant for a console reachable inside the organisation; the
+     operator may leave any value unserved, and it is then set by hand as today.
+   - **Not served.** The fingerprint, which must reach the person by another
+     way (point 2); the CA file; and the trusted humans (`CB_TRUSTED_HUMANS`).
+     The trust list is set on the host by the agent's owner, never by an
+     administrator (the bus without a chat as its source, ADR-016 point 4); a
+     list from a public endpoint would be set by whoever runs the console.
+     The owner kept it so: the trust list is not served (decided point 6).
+   - **The fetch, and when it is repeated.** At every start of the MCP server,
+     never during a session. Over `https` only, no redirect to another origin
+     followed, a bounded size, values checked as the same settings are today.
+     The result is cached beside the login and used only when the console does
+     not answer at a start. **A value set by hand wins** over a served one.
+     When the fetch fails and no cache holds, `bus_info` and the login command
+     (point 5) say why in a readable line; the start is never silent about it.
+   - **What a changed value does.** A change in one of the six fingerprinted
+     values stops the start and asks again (point 2). The others are followed
+     at the next start, and `bus_info` names what changed: the team and
+     channel names (`CB_MM_TEAM`,
+     `CB_MM_CHANNEL`, `CB_MM_PROJECT_CHANNEL`, `CB_NATS_HOMES`), the bridge
+     bot's name (`CB_MM_BRIDGE_BOT`) and the pinned version. They pick where a
+     session posts and listens, not whom it believes: over NATS a person counts
+     by the login service's word and the bridge's signed records, and both are
+     under the fingerprint, and so is the chat's address, which in a home
+     still on Mattermost is where a person's post comes from.
+   - **A rate bound of its own.** The endpoint answers from the console's
+     configuration, with no call to NATS or Keycloak per request, and has its
+     own bound, separate from the login's budget of 16 a minute (RISK-24), so a
+     flood on the open endpoint cannot lock operators out of the login.
+   - What these measures leave open is listed once, in the risk of the
+     console's address and the operator's hand-out as a host's anchor
+     (RISK-41).
+2. **One fingerprint over the trust anchor, given out of band, compared by the
+   MCP server.** Nothing served is trusted at its first fetch.
+   - **What it covers.** Six served values: the issuer (`CB_LOGIN_ISSUER`),
+     the client id (`CB_LOGIN_CLIENT_ID`), the NATS address (`CB_NATS_URL`),
+     the records address (`CB_RECORDS_URL`), the chat's address
+     (`CB_MM_CHAT_URL`; in a home still on Mattermost it decides whose post
+     counts as a trusted human's) and the bridge's keys (`MM_REGISTRAR_KEYS`). Not the keys alone: the issuer and the NATS address
+     also pick the login service, and its word decides who is a trusted human
+     over NATS (ADR-016 point 4). A wrong console could otherwise lead a host
+     to a foreign bus whose operator tasks and approves the agent, and a trust
+     list set by hand would not help, since that login service resolves its
+     names.
+   - **How it is computed.** Six lines in the order above, each
+     `<name>=<value>` and one line feed, in UTF-8, the value as served after
+     JSON decoding; a value holding a line feed or another control character
+     is refused, and a value not served counts as empty. The keys are one
+     value: each entry trimmed, duplicates dropped, sorted by bytes and joined
+     by commas, so their order does not count. The names are the form's
+     labels, fixed with its version: a later rename of a setting (the keys'
+     name is due one, `docs/env-names.md`) keeps the label or versions the
+     form. SHA-256 over those bytes, given and shown whole as
+     64 lowercase hex characters: it is pasted, not read aloud, so a shortened
+     form would save nothing. The given value is trimmed and lowercased before
+     the comparison.
+   - **Who compares.** The MCP server computes the fingerprint from what it
+     fetched, before a value set by hand replaces a served one, and compares
+     it with the one the person gave. On a mismatch, or with none given, it
+     uses none of the six and the session stays off the bus; `bus_info` and
+     the login command show the computed and the given value and say which of
+     the six differ from the last confirmed set.
+   - **Where it comes from.** The operator computes it with a command that
+     reads the console's served settings, byte-exact as a host will fetch them
+     (so a trailing slash or a default port cannot differ), and prints the six
+     values it hashed beside the fingerprint; the operator guide has the
+     operator compare those six with the services' own configuration before
+     handing it out by another way than the console (the guide's hand-out, a
+     chat message). Otherwise a console taken over before the first hand-out
+     would be vouched for by its own operator. A fingerprint copied
+     from the console's page would match whatever that console serves, a wrong
+     address included, so the console never serves or shows it. The person
+     gives it as a second value beside the console's address (decided point 1).
+   - **A change, a key rotation included.** A start that finds one of the six
+     changed refuses with that reason until the person gives the new
+     fingerprint; it never goes on with the old set from the cache. A running
+     session keeps its confirmed set, so records signed by a new key do not
+     verify there, which fails closed as an unpinned key does today. Every
+     host therefore needs a new out-of-band value at a rotation. With one
+     accepted fingerprint there is no moment without a mismatch: a host that
+     holds the new value before the change and one that holds the old value
+     after it both stay off the bus from their next start until both sides
+     agree. So a host holds two accepted fingerprints for the time of a
+     change, the current and the next (decided point 1): the operator gives
+     the next one with the announcement of the change and drops it once the
+     change is done, and a planned rotation costs no outage.
+   - **Where it is kept.** The confirmed set and the cache lie beside the
+     login, under corral in the sandbox's home, which the agent can write. A
+     steered agent can rewrite both and so send the next start of its own and
+     its neighbouring sessions to a foreign bus. That adds nothing to what it
+     can already do by changing the MCP server's code in the same home (the
+     shared plugin tree, RISK-37): the fingerprint guards against a wrong
+     address and a taken-over console, not against an agent inside the
+     sandbox.
+3. **OpenCode and pi install as packages; the MCP server runs from the
+   release's commit.** The OpenCode plugin and the pi extension become
+   packages on npm, so no harness needs a checkout and the path with the
+   version in it goes away under corral.
+   - **By commit, not by tag name.** The MCP server needs no registry: the
+     package starts it with `uvx` from the repository at the release's commit,
+     which the publishing workflow writes into the package. A tag's name can
+     be pointed elsewhere, a commit cannot. To check before the build: that
+     `uvx` from git installs what `uv.lock` pins; if it does not, the
+     dependencies float and the build has to pin them another way.
+   - **Published only by a workflow from a verified, signed tag
+     `v<version>`,** with the registry's provenance; agents publish nothing by
+     hand, as they never sign or push a version tag. The release keys the
+     workflow verifies against come from the repository's settings, never from
+     the tagged tree, which could bring keys of its own. It publishes through
+     npm's trusted publishing (OIDC), so no stored token exists to steal; a
+     token only if the scope cannot use it. The owner creates the npm scope once
+     (decided point 3).
+4. **A signature check where the administrator pins the version, none on a
+   host.** The pin names tag and commit. The service that holds the pin
+   verifies the tag's signature against the release keys, which the operator
+   gives it as configuration. In 0.110.0 the pin lives in the console's served
+   settings (decided point 2).
+   - **What the pin does on a host.** It informs, it installs and blocks
+     nothing: the MCP server compares its own version and commit with the pin,
+     and `bus_info` and the login command say when they differ. No host checks
+     a signature: inside a sandbox the agent can write, a host's check proves
+     little, and the host copy that carried it is gone.
+   - **A stated limit.** Claude Code's marketplace follows the repository's
+     default branch unchecked, so a Claude Code host runs what that branch
+     holds, and the pin only shows the difference. The packages for OpenCode
+     and pi carry their commit, so there the package's version settles the
+     MCP server's code.
+   - **A pin that cannot be verified is not served.** When the tag is missing,
+     its signature fails or the release keys are not set, the service serves
+     no version and says "pin not verified" with the reason in its log, its
+     health answer and the served settings. Not the last verified one: that
+     would hide the administrator's failed change and could keep naming a
+     withdrawn release, and a host loses only a comparison. A pair of tag and
+     commit verified once stays verified, since the pin names the commit.
+   - **Beside the bridge's signed release record** (the release notice,
+     RT-6.30), not in place of it: the record says which release is out and
+     what it needs, under the bridge's keys; the pin says which release this
+     installation is meant to run, on the console's word. A host shows both.
+   - This replaces the owner's choice of 2026-11-26 in the proposed amendment
+     (the console checks, a host may keep the signed host copy on top) in its
+     second half. `CB_RELEASE_SIGNERS` and `CB_RELEASE_URL` leave the docs and
+     stay only in the lists of refused old names; the decision on updates from
+     a signed release (ADR-011) gets a pointer that it describes what was.
+     This check is the owner's decision 5 for 0.110.0: it leaves the release
+     only by his own word, not as a planning cut, and the docs would then say
+     that the pin is served unchecked.
+5. **The person's host, plus a written guide for the operator.**
+   - One operator guide from NATS to the console, text only; no chart and no
+     seeded stack in 0.110.0. It holds the command for the fingerprint and
+     the order of a key rotation (point 2).
+   - The old setup with a registrar bot moves to one legacy page. Claude Code,
+     OpenCode and pi are the verified harnesses; Cursor and Codex are marked
+     "bot setup only".
+   - A channel's owner adds a person to a home by username; the login service
+     resolves the name through the accounts it already keeps and refuses a
+     name no account holds. The directory still stores the Keycloak identity,
+     not the name.
+   - The login command `/ai-agent-bus:login` shows the login's state (on the
+     bus, waiting for the device login, waiting for an approval, refused, each
+     with its reason), a waiting link, and a way to ask for a new approval.
+     `bus_info` carries the same state for OpenCode and pi. It reads only what
+     the MCP server knows and opens no new way to a credential.
+
+**Decided points,** the owner's answers of 2026-12-03 (bus ask
+n1:ai-agent-bus-dev:7356, each recommendation taken as written; they touch
+login, keys, signing or trust, so they were his alone):
+
+1. **The fingerprint is a second value beside the console's address,** not a
+   link to a confirmation page: it works alike on every harness and as a grant
+   under corral and passes no model; a page would have to show a value the
+   console did not make. **At a rotation a host holds two accepted
+   fingerprints,** the current and the next, the next given by the operator
+   with the announcement of the change and dropped once it is done, so a
+   planned rotation costs no outage.
+2. **The version is pinned in the console's served settings in 0.110.0,**
+   verified by the console at its start and at a change of the pin; the
+   console as marketplace comes later, since it has unchecked points of its
+   own.
+3. **The packages are published by the workflow on the signed tag** through
+   trusted publishing, under an npm scope the owner creates once; not by hand,
+   and no stored token.
+4. **A withdrawn release becomes a claim of the bridge's signed release
+   record** (the host-side leftovers, #426 point 5), added together with the
+   signature check of the pin (point 4 above), since both change what is
+   signed and take one security read; the same read weighs moving the pin into
+   that record, under the bridge's keys.
+5. **The emergency brake keyed by the Keycloak identity instead of the
+   username** (#336, an open point of ADR-016) comes in 0.111.0, with the limit
+   and the rename procedure stated in the operator guide; not later, since the
+   install release invites the first installations outside the lab.
+6. **The trust list is not served in 0.110.0.** It stays set by hand on the
+   host, as the decision on the bus without a chat as its source has it
+   (ADR-016 point 4), which this addition does not amend. A served list would
+   be the administrator's and the same for everyone, so its first entry would
+   become every agent's responsible human unless `CB_RESPONSIBLE_HUMAN` is set
+   by hand; serving it later needs an amendment of that decision with a
+   security read of its own.
+
+**Consequences.** A new person installs the plugin or the package, gives it
+the console's address and a fingerprint, approves the login in the browser,
+and has one command that says why a session is not on the bus. The console
+turns from a view into a source of settings; a host's trust in them starts
+from the operator's hand-out, not from the console. A key rotation or a moved
+login service now needs a new hand-out to every host. Release 0.110.0 gains a
+second release path beside the signed tag, the npm packages. The operator
+still installs the central services by hand, from one guide. New scenarios
+and their tests come with the build PRs, not with this addition.
+
+**Not decided here** (the rest of the proposed amendment, PR #193, and of the
+plan): the console as marketplace with its `marketplace.json`, the team
+repositories' marketplace line and the four unchecked facts about Claude
+Code; a signed configuration (the authenticity of the configuration, on hold
+since 2026-11-26; its stop-and-tell rule for a changed issuer or NATS address
+is taken here as the fingerprint); a part of the settings served only after
+the login; the default home per repository; a checksum per package channel
+shown in the console; the writing console and its admin area; trust lists set
+in the console with a local confirmation (which would amend ADR-016 point 4;
+untouched here); an MCP entry line for Cursor and Codex; a chart or a seeded
+stack for the operator. Nor whether a listening coordinator keeps the crown
+while idle (#539): that is a question of the crown's lease and belongs to the
+decision on a dead 👑 found in seconds (ADR-007). The proposed risks RISK-33
+to RISK-35 of that amendment are not entered; their numbers stay free for it.
+
+**Risks created:** the console's address and the operator's hand-out as the
+anchor of a host's settings (RISK-41) and the packages as a second release
+path (RISK-42).
+
+**Built (0.110.0): the console's side** (plan row 6, the served settings; the
+console server, RT-6.48). What the build decided where the text above left it
+open:
+
+- **The path and the shape.** `GET /settings/v1`, answering
+  `{"form": 1, "settings": {…}, "pin": {"tag", "commit"}}` under the host's own
+  names, or `"pin": null` with `"pin_status"`, one of `unsigned`,
+  `bad signature`, `unsupported key`, `unknown signer`, `commit mismatch`, `tag mismatch` and
+  `no pin`; the detail of a failed check goes to the log only. With no value set
+  the settings object is empty, never a 404. No CORS header.
+- **The values' source.** A console setting per served value,
+  `CB_CONSOLE_SERVE_<rest>` (`docs/env-names.md`), never the console's own
+  issuer, client or NATS address, each checked at the start.
+- **The rate numbers and the trusted-proxy rule.** One global token bucket of
+  300 a minute; a per-client bucket of 20 a minute only behind a proxy listed in
+  `CB_CONSOLE_TRUSTED_PROXIES`, the client found as the bridge finds it for its
+  read buckets (the right-most `X-Forwarded-For` entry that is no trusted
+  proxy); `429` with `Retry-After` over the bound.
+- **The pin from a tag-object file.** The pin is `CB_CONSOLE_PIN_TAG` and
+  `CB_CONSOLE_PIN_COMMIT`; the evidence is the tag object's bytes
+  (`CB_CONSOLE_PIN_TAG_FILE`, `git cat-file tag v<x.y.z>`), checked once at the
+  start against the release keys (`CB_CONSOLE_RELEASE_SIGNERS_FILE`,
+  authorized_keys form, no options) as `git verify-tag` would, in Python, since
+  the image has no git. A security key's user-presence flag is under the
+  signature and no rule reads it, as `ssh-keygen -Y verify` reads none (OpenSSH
+  10.6p2 accepts a signature without it and refuses `no-touch-required` in an
+  allowed-signers file as an unknown option). The health answer names the pin's
+  state; a pin that does not verify leaves the console ready.
+- **The fingerprint's code** is the MCP package's (`served.py`), so the host's
+  side computes byte for byte what the operator's command
+  (`console-settings-fingerprint`) prints.
+
+**Built (0.110.0): the host's side** (plan row 7; the MCP server, RT-6.48
+steps 8 to 14). What the build decided where the text above left it open:
+
+- **The two settings.** `CB_SETTINGS_URL`, the console's address (`https://`
+  only, turned into the URL fetched by `served.settings_url`, which now also
+  lowercases the host), and `CB_SETTINGS_FINGERPRINT`, one fingerprint or two
+  comma-separated (the current and the next). A wrong form of either keeps the
+  session off the bus with the reason rather than stopping the server, so that
+  `bus_info` can say why. Without `CB_SETTINGS_URL` nothing changes.
+- **Where the fetch runs.** In `entry.main`, before the server module is
+  imported, once per process (`hostsettings.start`); the values go into the
+  server's own environment (`config.put`) and so reach its children, not the
+  hooks' or the shell's: the `bin/` scripts' own Mattermost paths for a bot
+  handed in by hand still read their values from the shell (RT-6.48 step 14).
+- **The value rule on the host.** The console's rule for a served value (no
+  blank, backslash, control, format or surrogate character) moved into
+  `served.py` (`unserved_char`, `check_values`), and so did its escaping for
+  showing a value (`shown`); the console uses both from there. One value that
+  breaks it refuses the whole answer, and a malformed answer is not taken for a
+  missing one: the cache is not read then.
+- **The gate.** One check where each bus path starts: the bus client
+  (`compose.client_from_env`, which every tool reaches through `_get_client`),
+  the NATS start, the login and the release check. A test calls every MCP tool
+  with the gate closed and asserts that none makes a client, a NATS bus or a
+  login, so a tool added later is covered.
+- **The cache and the confirmed set.** `served_answer` and `served_confirmed`
+  in the login's file store (`keystore.HostFile`); the cache is written only
+  after an answer that matched, read only when the console does not answer,
+  only for the same URL, and checked against the given fingerprints like a
+  fresh answer. A store entry the file store refuses (a symlink, another owner,
+  readable by others) keeps the session off. **Under corral** the cache keeps
+  only the six values under the fingerprint: option (a), decided by the owner on
+  2026-12-03 (bus ask n1:ai-agent-bus-dev:7836) over no cache under corral (b)
+  and the whole answer (c); the choice is one function
+  (`hostsettings._cacheable`).
+- **`bus_info`'s `settings`** in every branch: the source, the console, the
+  computed and given fingerprints, which of the six differ from the confirmed
+  set, which of the five others changed since the last start, the pin beside
+  the running version (the tag only, unless a package names the commit it
+  started the server from: see *the packages* below) and
+  the reason. The pin informs only.
+
+**Built (0.110.0): the login command** (plan row 9, #511; RT-6.34 steps 9 to 11).
+`/ai-agent-bus:login`, the plugin's first command, runs `bin/mm-agent-login.sh`, and
+`bus_info.login` carries the same state for OpenCode and pi, the waiting link and code
+included: the owner's decision of 2026-12-03 (bus ask n1:ai-agent-bus-dev:7894) over
+only "a link waits", with the outbound refusal of RT-6.34 step 11 beside it. What the
+build decided where the text above left it open:
+
+- **The states.** `token` (never `on_bus`: that is `bus_info`'s word for the whole session), `waiting` (by the device link at this machine, or by an
+  approval the responsible human was asked for by direct message), `cooling`, `error`,
+  `starting` and `none`, each with a reason; the error's text only through the server's
+  cause rule. While a grant waits the state carries its link and code, checked as the
+  terminal line is; the script prints only the named fields, never the raw answer.
+- **The new approval** is `POST /v1/login/again` on the hook API, started at once instead
+  of at the next reconnect; never while a grant waits, a token is held or the cooldown
+  runs, and at most four an hour per server process.
+- **The decline backoff.** A declined approval cools down 1, 5, 15, then 60 minutes for
+  each decline in a row, kept in the host's cooldown mark across restarts; an approval
+  resets it.
+- **The outbound check.** While a grant waits, the server refuses a tool call, a shell
+  post, a file or a status label that carries its code or link in any spelling, with a
+  fixed text; what stands behind a miss is that only the responsible human's approval
+  counts.
+- **The reasons of plan row 9.** `bus_info` names the MCP handshake it waits for, a home
+  outside `CB_NATS_HOMES` and a home not granted, by the session's own channel alone,
+  instead of `bot token required`.
+
+**Built (0.110.0): adding a person by username** (plan row 14 of #527, decision 7;
+RT-6.40 step 5). `authd dir members add|rm <channel> <name>…` sends usernames in
+`add_names` and `remove_names`; the login service resolves them and stores the `sub`.
+What the build decided where the text above left it open:
+
+- **The reader.** The strict one the trust lists use: the account entry and the
+  identity's record must name each other. A password account's claim no admin
+  confirmed resolves to nobody, even when the index holds the name; a claim an admin
+  dropped leaves no trace, so its name reads as one no account holds.
+- **The order.** Owner and revision first, then the form of each name (ASCII only),
+  then the lookup, so only a channel's owner learns whether a name resolves. At most
+  100 names a call, checked before any lookup.
+- **All or nothing.** One 422 names every refused name with its reason (no account,
+  moving, pending, not a member, not a username) and nothing changes.
+- **The answer names the `sub`.** Each name comes back with the `sub` it resolved
+  to, the one `show` lists, so the owner sees whom a name brought in; the log keeps
+  the name and the `sub` of every change.
+- **`--sub`.** A word is always a name; `--sub` makes the words after it Keycloak
+  ids, and the two mix in one call. A name given twice, or beside its own `sub`,
+  counts once; one identity both added and removed in one call is refused (400).
+- **Whom a name means.** Whoever last proved it on the bus: the index follows
+  Mattermost only at a proven login, so a name given to someone else resolves to its
+  earlier holder until one of them logs in. Asking Mattermost at the time of adding
+  is a later option.
+- **A membership is the identity's.** A name that moves on leaves the membership
+  with the old `sub`; removing by that name is refused with "use --sub".
+
+**Built (0.110.0): the packages, without publishing** (plan row 10, #464; RT-6.20
+and RT-6.27 step 1). The OpenCode plugin and the pi extension run in two modes:
+from a checkout as before, or as a package whose directory carries
+`build-info.json`, `start.py`, `pins.txt` and `build-pins.txt`, which
+`scripts/pack-packages.sh` writes from a commit's own files and nothing commits. A
+directory inside a checkout is never a package. Publishing them (decided point 3) is
+the next row's, *Built (0.110.0): publishing* below.
+
+- **Point 3's check failed as measured.** `uvx` from git does not install what
+  `uv.lock` pins: it has no `--locked`, and without pins it resolved 19 of the 42
+  packages of the export to other versions. It does not check hashes either: a
+  requirements file or a constraints file with a wrong hash installed all the same
+  (uv 0.13.4, also with `UV_REQUIRE_HASHES` and `UV_VERIFY_HASHES`), and
+  `--constraints` does not bind the build backend (hatchling 1.33.0 built despite a
+  pin to 1.20.0; only `--build-constraints` binds it).
+- **The pins: an environment of its own with hashes,** the owner's decision of
+  2026-12-03 (bus ask n1:ai-agent-bus-dev:8036), over exact versions through
+  `uvx --constraints` and vendored wheels. The package's `start.py` makes one
+  environment per commit in the user's cache: `uv venv`, the dependencies with
+  `uv pip install --require-hashes` from `uv export --frozen --no-dev
+  --no-emit-project` with hashes, every build with `--build-constraints
+  build-pins.txt --require-build-hashes`, then the MCP server itself with `--no-deps`
+  from the repository at the commit, and a marker written last that names the commit
+  and the digest of both pin files; a later start reuses it only on that marker.
+  Hash-checked: every dependency and every build dependency (the project's backend,
+  hatchling with its own, and setuptools for the one dependency the lock has only as
+  an sdist). Not hash-checked: the MCP server, which a git URL fetches by its commit
+  (`--require-hashes` refuses a git requirement without a hash, and none can be given),
+  and the Python interpreter, which the plugin takes from `uv python find --no-config
+  --no-project --system '>=3.11'` (never a virtual environment of the workspace). Every
+  uv call gets `--no-config` and no `UV_*` variable but the cache, the Python directory
+  and network settings; the package empties the others for the server, the same set. The least uv is 0.13.0, the first with
+  `uv pip install --require-build-hashes`.
+- **A second line behind the hashes:** the server carries its commit's `uv.lock`
+  and checks at its start, before any third-party import, that nothing is missing that
+  a no-dev install needs here, nothing is installed the lock does not name, nothing at
+  another version, and that the package's commit is the installed one.
+- **The commit comes from the package's build-info only,** exactly 40 lower-case hex
+  digits, and reaches the server as `CB_RUNNING_COMMIT`, which `bus_info`'s pin
+  compares with tag and commit; a checkout's entry carries it empty. The skill comes
+  from the server's own package, never from a path an environment variable names.
+  Point 3's "a commit cannot be pointed elsewhere" holds for the tree; that the commit
+  is one of this repository's releases is the signed tag's and the registry's
+  provenance to prove (RISK-42), not the commit's.
+
+**Built (0.110.0): publishing** (plan row 11, #464; RT-6.20 and RT-6.27 step 1;
+RISK-42). `.github/workflows/publish.yml` publishes the OpenCode plugin as
+`@choirbus/opencode` and the pi extension as `@choirbus/pi`, public, on a pushed `v*`
+tag. The scope `@choirbus` is the owner's answer of 2026-12-04 on the bus (ask
+n1:ai-agent-bus-dev:8155), the name the repository will be renamed to. Not run yet: the
+first publish waits for the owner's setup (the operator guide, *Publishing the
+packages*). From 0.110.0 every version comes only from the workflow, with provenance; the
+one exception is a placeholder `0.0.0` of each package, with no code and no provenance,
+which the owner publishes by hand once because npm takes a trusted publisher only for a
+package that exists (the owner's decision of 2026-12-04, bus ask n1:ai-agent-bus-dev:8490).
+What the build decided:
+
+- **Three jobs, each with its own rights, none at the top** (`permissions: {}`). The
+  tag check (`contents: read`) runs `scripts/verify-release-tag.sh`: the name exactly
+  `v<x.y.z>` in the console's pin form (`PIN_TAG_RE`), an annotated tag object named as
+  its ref and pointing at a commit, SSH-signed, `git verify-tag` passing against the
+  keys of the repository variable `RELEASE_SIGNERS` (bare keys, the form of the
+  console's signers file; a file inside the checkout is refused, so no key from the
+  tagged tree counts), `.claude-plugin/plugin.json` at the commit naming the version,
+  and the commit an ancestor of `main`, named only by its full ref
+  `refs/remotes/origin/main` (a short `origin/main` would resolve a tag or branch of that
+  name first); no system or global configuration, no `GIT_CONFIG_*` variable, no replace
+  object or graft takes part, and the verify call fixes `ssh-keygen` as its program on its
+  command line, above the repository's own configuration; and the run's own commit and
+  ref must be the tag's. The pack and publish jobs run exact versions of Node, npm and uv
+  (the pack job's uv resolves the build pins). The pack job (`contents: read`, no `id-token`) checks out that commit, never
+  the tag's name again, runs `scripts/pack-packages.sh` and `npm pack`, and hands on
+  the two tarballs' sha256 as job outputs. The publish job (`id-token: write` only, in
+  the environment `npm-publish`) checks nothing out and builds nothing: it takes the
+  tarballs whose sha256 match the pack job's outputs, not a file in the artifact, and
+  publishes them with `npm publish --provenance` through npm's trusted publishing, so
+  no npm token is stored anywhere. Every action is pinned by its commit. A re-run for a
+  version npm already has ends at npm's refusal, which the step names as such.
+- **The repository is taken from GitHub at publish time, never written by hand,**
+  because of the planned rename: the workflow passes `github.repository`, and
+  `pack-packages.sh` writes it into `build-info.json` and into each packed
+  `package.json` (`git+https://github.com/<repository>.git`, the directory), which
+  npm's provenance and trusted publishing compare. `start.py` fetches the MCP server
+  from that repository, **but only from its own list** `REPOSITORIES`, today exactly
+  `dembaca/ai-agent-bus`, compared as written (no host, no `.git`, no path, no other
+  case), and only beside the start's own commit; every other value refuses the start
+  before any uv or git call. `pack-packages.sh` reads the same list from the packed
+  commit's `start.py`, so a fork's workflow fails at pack. The list holds only a
+  repository that exists: the agents' `gh` acts with the owner's account today, so an
+  allow-listed name not yet created is only as safe as that account. The rename's PR
+  adds `dembaca/choirbus` in that one place, and a later one drops the old name. A
+  rewritten `build-info.json` can therefore name a commit of the writer's choice from
+  one listed repository, nothing else (RISK-37).
+- **Names in the tree, version only in the package.** `opencode/package.json` and
+  `pi/package.json` carry the final names, a `files` list and `publishConfig.access`
+  `public`, and keep `"private": true` and no version, so `npm publish` in a checkout
+  refuses; `pack-packages.sh` writes the version and drops `private` in the packed copy
+  only.
+- **What guards the workflow lies outside the tree.** GitHub runs `publish.yml` from
+  the tagged commit, so its tag check cannot guard against a tag someone else pushed
+  with a changed workflow. The guards are the owner's settings: a tag ruleset that lets
+  only the owner create, update or delete `v*` tags, the environment `npm-publish`
+  with the owner as required reviewer and `v*` tags only, and the trusted publisher on
+  npmjs.com bound to this repository, `publish.yml` and that environment. The agents
+  get a fine-grained GitHub token of their own for this repository, contents and pull
+  requests only, no administration and no environments, outside the ruleset's bypass
+  (the owner's answer of 2026-12-04, bus ask n1:ai-agent-bus-dev:8367); until it is in
+  place their `gh` acts with the owner's token, and these guards are conduct, not
+  limits (RISK-42). Agents never create or push a tag, never publish, never approve
+  the environment and never change these settings.
+- **A dry run on a pull request:** `checks.yml`'s `publish-dry-run` packs the head
+  with `plugin.json`'s version and `npm pack --dry-run`s both, `contents: read` only,
+  when the packages' files, these scripts or `publish.yml` change. The informational
+  `release-tag.yml` is gone: its name check is part of the tag check.
+
+**Built (0.110.0): the withdrawn claim (decided point 4)** (plan row 12; the bridge,
+RT-6.30 step 2). The bridge's operator sets `CB_BRIDGE_RELEASE_WITHDRAWN`, the
+CHANGELOG's `Withdrawn:` versions, and the bridge signs them as the release record's
+`withdrawn` claim, absent when unset so the record stays byte for byte as before. What
+the build and its security read decided:
+
+- **The pin stays in the console.** The read weighed moving the pin into the bridge's
+  record, under the bridge's keys, and kept it in the console: no host verifies a tag
+  signature, so a second verifier in the bridge buys nothing a host can check, and the
+  console's check (point 4) already serves no pin that does not verify.
+- **The cost: the pin and the list do not know each other.** A console that pins a
+  release the bridge lists as withdrawn serves it as verified; withdrawing a release
+  means moving the pin too, and a host's `bus_info` is where the two meet (RT-6.48
+  step 5).
+- **One form for both sides.** Each entry is a concrete `v<x.y.z>` as a host reads it
+  (no leading zeros, at most six digits a number, the console's pin rule), never
+  `latest`; at most 16; signed in version order, a version named twice counted once,
+  so two spellings of one set sign the same bytes. A repeat is taken, not refused:
+  gathering the `Withdrawn:` lines of several CHANGELOG entries names a version twice
+  in good faith.
+- **Only beside a concrete version, never the record's own or a newer one.** With
+  `latest` or keys only a host compares nothing and shows no line (RT-6.30 step 3), so a
+  list there would be signed, served and logged as served while it reaches no host: it
+  is refused. Beside a concrete version, a record cannot name as newest a release it
+  withdraws.
+- **It belongs to the record:** the list alone needs the release signers and the
+  bridge's signing key, and the refusal names the list and what it misses.
+- **A refused list stops the start.** The plan had "only the record is not served". The
+  build stops the bridge instead, for three reasons: one failure mode, as for a wrong
+  release version or signers file today; the typo shows at a restart the operator
+  watches, in the log's `bridge: stopped` line; and a record quietly not served would
+  fail silently, every host reading "no release set" while `/healthz` stays green. The
+  cost is the bridge's whole work: it relays nothing to Mattermost until the list is
+  fixed.
+- **The version setting is bounded too.** `CB_BRIDGE_RELEASE_VERSION` now takes at most
+  six digits a number, the hosts' rule; a longer number made every host refuse the
+  whole record ("bad version").
+- **No `Needs:` line.** The hosts of 0.108.0 and 0.109.0 read `withdrawn` as one of
+  the optional claims of plan B piece 14b; a test loads their reader from the tags and
+  verifies the Go bridge's record with it. A host informs only: no stop, no install,
+  no gate, also on the withdrawn version itself.
+
+**Built (0.110.0): the old release names leave the docs (point 4)** (plan row 13 of
+#527). `CB_RELEASE_SIGNERS` and `CB_RELEASE_URL` are gone from the running text and
+from CLAUDE.md's *Releasing*, which now says why every tag is signed: the console's pin
+check (RT-6.48 step 5), the only check of a tag; no host verifies one. The names stay
+only in the lists of refused old names (the rename maps in `config.py` and
+`bin/mm-agent-lib.sh`, the refused rows of `docs/env-names.md`), and the history of the
+decision on updates from a signed release (ADR-011) and of ADR-014 keeps them. Nothing
+changes for a host: an old `MM_` name set alone still refuses the start.
+
 ## ADR-016: The bus without a chat as its source
 
 **Status:** Accepted (2026-11-23) by the owner (ask
@@ -7340,7 +8125,7 @@ Mattermost. Two points for the changeover follow from it:
   the first import, not in this step. Decided for the lab by the owner on
   2026-11-28 (ask `6fybr8iemffcibp53j7oh7rfqy`): the lab's import may run
   with the brake by name; the rename procedure goes into the lab runbook
-  (dembaca/bgl-infra#476), and the brake by anchor (#336) comes before the
+  (in the lab's infrastructure repository), and the brake by anchor (#336) comes before the
   bus leaves the lab.
 
 Built as well, after 0.97.0: the upkeep through the login service's admin
@@ -7811,7 +8596,10 @@ that neither a person nor another agent can hold in mind.
    sweep — the owner's word: what needs less effort is perfectly fine.
    People mention `@<prefix><readable name>`, the bot that exists
    (decision 5); the roster, `bus_info` and the status line show the bare
-   readable name beside the NATS name, which stays addressable.
+   readable name beside the NATS name, which stays addressable. So does the
+   operator console (#522): its agents list, asks and detail show the readable
+   name first with the server's name beside it, the Progress page as
+   `<alias> (<name>)`, the NATS name always in reach (RT-6.43 step 11).
 6. **The form is checked** (decision 2): lower-case, a letter first, at
    most 32 characters (any bridge prefix plus it fits Mattermost's
    username form), always with a hyphen (the owner and the short part),

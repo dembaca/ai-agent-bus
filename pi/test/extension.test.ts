@@ -14,7 +14,8 @@ import ocBus from "../../opencode/plugin/mattermost-agent-bus.ts"
 import { busFile as ocBusFile } from "../../opencode/plugin/mattermost-agent-bus.ts"
 import mattermostAgentBus, { busFile, busRoot, create, envFirst, EnvConflict, EnvRefused, fileFirst, hookApi, keyless, MCP_TIMEOUT_SEC, mcpConfig, secretCommand, SERVER, SKILL,
   chars, timing, venvDir, waitSec, wakeBackoffMs, contextSegments, COORDINATION, Meter, OVERHEAD, requestSplit, Segments,
-  TASK, toolCategory, waitResult, busTool, pyJson } from "../mattermost-agent-bus.ts"
+  TASK, toolCategory, waitResult, busTool, pyJson, BUILD_INFO, BUILD_PINS_FILE, busPackage, packageCommand, PINS_FILE,
+  finder, readPackage, START_FILE, UV_KEPT, UV_LEAST } from "../mattermost-agent-bus.ts"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = dirname(dirname(HERE))
@@ -176,7 +177,8 @@ test("RT-6.27 step 1: the MCP server and the skill at session_start, nothing whe
     command: "uv", args: ["run", "--locked", "--project", join(REPO, "mcp"), "mattermost-ai-agent-bus-mcp"],
     env: { CLAUDE_CODE_SESSION_ID: "", CLAUDE_PROJECT_DIR: "", PI_SESSION_ID: "",
            CB_CHANNEL_PUSH: "0", CB_WORKSPACE: ws, // the new names only (0.106.0)
-           UV_PROJECT_ENVIRONMENT: join(homedir(), ".cache", "mm-agent-bus", `venv-${sha16(realpathSync(REPO))}`) },
+           UV_PROJECT_ENVIRONMENT: join(homedir(), ".cache", "mm-agent-bus", `venv-${sha16(realpathSync(REPO))}`),
+           CB_RUNNING_COMMIT: "" },  // a checkout does not know its commit
     cwd: ws, exposure: "direct", timeout: MCP_TIMEOUT_SEC,
     description: f.registered[0].config.description } }])
   assert.deepEqual(await f.emit("resources_discover", { cwd: ws, reason: "startup" }),
@@ -533,6 +535,125 @@ test("RT-6.27: the default export is pi's factory and starts nothing", async () 
   assert.equal(calls.length, 0)
 })
 
+// A pi package as scripts/pack-packages.sh lays it out (RT-6.27 step 1): the
+// extension beside build-info.json and the pins, and the skill.
+const COMMIT = "0123456789abcdef0123456789abcdef01234567"
+const HASHED = "httpx==0.28.1 \\\n    --hash=sha256:" + "a".repeat(64) + "\n"
+function piPackage(name: string, info: any = { commit: COMMIT, version: "0.110.0" }, pins: string | null = HASHED) {
+  const dir = join(tmp, "pkgs", name)
+  mkdirSync(join(dir, "skills", SKILL), { recursive: true })
+  writeFileSync(join(dir, "mattermost-agent-bus.ts"), "")
+  writeFileSync(join(dir, "skills", SKILL, "SKILL.md"), "---\nname: ai-agent-bus\n---\n")
+  writeFileSync(join(dir, BUILD_INFO), typeof info === "string" ? info : JSON.stringify(info))
+  if (pins !== null) writeFileSync(join(dir, PINS_FILE), pins)
+  writeFileSync(join(dir, BUILD_PINS_FILE), HASHED)
+  writeFileSync(join(dir, START_FILE), "")
+  return dir
+}
+function binWith(names: string[]): string {
+  const bin = mkdtempSync(join(tmp, "bin-"))
+  for (const n of names) writeFileSync(join(bin, n), "")
+  return bin
+}
+
+test("RT-6.27 step 1: package mode registers the package's start.py for its commit, and the package's skill", async () => {
+  const dir = piPackage("pi pkg")
+  const bin = binWith(["uv", "git"])
+  const env = { CB_BUS_ENDPOINT: endpoint, CB_BUS_KEY: KEY, PATH: bin, HOME: "/h", VIRTUAL_ENV: join(ws, ".venv"),
+    UV_PYTHON: "/evil/python", UV_INDEX_URL: "https://evil.example/simple", UV_CONFIG_FILE: "/x/uv.toml",
+    UV_PYTHON_INSTALL_MIRROR: "https://m", UV_CACHE_DIR: "/c" }
+  const asked: any[] = []
+  const old = finder.run
+  finder.run = (uv: string, e: Record<string, string>, cwd: string) => {
+    asked.push({ uv, e, cwd })
+    return `${process.execPath}\n`
+  }
+  let f
+  try {
+    f = fakePi(env, join(dir, "mattermost-agent-bus.ts"))
+    await f.emit("session_start", { reason: "startup" })
+  } finally {
+    finder.run = old
+  }
+  assert.equal(f.registered.length, 1)
+  const cfg = f.registered[0].config
+  assert.equal(cfg.command, process.execPath)
+  assert.deepEqual(cfg.args, ["-I", join(dir, START_FILE), COMMIT, dir, `/h/.cache/ai-agent-bus/venvs/${COMMIT}`,
+    "mattermost-ai-agent-bus-mcp"])
+  assert.deepEqual(packageCommand({ ...(readPackage(dir) as any), python: process.execPath }, env),
+                   [process.execPath, ...cfg.args])
+  // the interpreter: found in the package's directory, without what picks a workspace's Python
+  assert.deepEqual([asked[0].uv, asked[0].cwd], [join(bin, "uv"), dir])
+  assert.ok(!("VIRTUAL_ENV" in asked[0].e) && !("UV_PYTHON" in asked[0].e) && !("UV_CONFIG_FILE" in asked[0].e))
+  assert.equal(asked[0].e.UV_CACHE_DIR, "/c")
+  // every UV_* outside UV_KEPT emptied for the server, the kept ones left as they are
+  assert.deepEqual(cfg.env, { CLAUDE_CODE_SESSION_ID: "", CLAUDE_PROJECT_DIR: "", PI_SESSION_ID: "", CB_CHANNEL_PUSH: "0",
+    CB_WORKSPACE: ws, UV_PYTHON: "", UV_INDEX_URL: "", UV_CONFIG_FILE: "", UV_PYTHON_INSTALL_MIRROR: "",
+    CB_RUNNING_COMMIT: COMMIT, UV: join(bin, "uv"), GIT_TERMINAL_PROMPT: "0", GIT_HTTP_LOW_SPEED_LIMIT: "1000",
+    GIT_HTTP_LOW_SPEED_TIME: "30" })
+  for (const n of UV_KEPT) assert.ok(!(n in cfg.env), n)
+  assert.equal(cfg.timeout, MCP_TIMEOUT_SEC)  // pi's bound of the start too
+  assert.deepEqual(await f.emit("resources_discover", { cwd: ws, reason: "startup" }),
+                   { skillPaths: [join(dir, "skills", SKILL)] })
+  assert.deepEqual(f.box.notes, [])
+  // CB_AGENT_BUS_ROOT names a checkout: checkout mode, as before.
+  assert.equal(busPackage({ CB_AGENT_BUS_ROOT: REPO }, join(dir, "x.ts")), null)
+  assert.equal(busPackage({}, join(REPO, "pi", "mattermost-agent-bus.ts")), null)  // no build-info: a checkout
+  // A checkout is never a package, also with a planted build-info.json and pins in its pi/.
+  const co = join(tmp, "pi-checkout")
+  mkdirSync(join(co, "mcp"), { recursive: true })
+  writeFileSync(join(co, "mcp", "pyproject.toml"), "")
+  mkdirSync(join(co, "pi"), { recursive: true })
+  for (const n of [BUILD_INFO, PINS_FILE, BUILD_PINS_FILE, START_FILE]) {
+    writeFileSync(join(co, "pi", n), n === BUILD_INFO ? JSON.stringify({ commit: COMMIT, version: "0.110.0" }) : HASHED)
+  }
+  assert.equal(busPackage({}, join(co, "pi", "mattermost-agent-bus.ts")), null)
+  assert.equal(readPackage(join(co, "pi")), null)
+  // A checkout does not know its commit: an inherited CB_RUNNING_COMMIT is blanked.
+  assert.equal(mcpConfig(REPO, ws, { CB_RUNNING_COMMIT: COMMIT }).env.CB_RUNNING_COMMIT, "")
+})
+
+test("RT-6.27 step 1: a refused package build, no uv or no git: the reason in pi's UI", async () => {
+  const run = async (dir: string, path: string) => {
+    const f = fakePi({ CB_BUS_ENDPOINT: endpoint, CB_BUS_KEY: KEY, PATH: path }, join(dir, "mattermost-agent-bus.ts"))
+    await f.emit("session_start", { reason: "startup" })
+    return { f, skill: await f.emit("resources_discover", { cwd: ws, reason: "startup" }) }
+  }
+  const both = binWith(["uv", "git"])
+  for (const [name, info, pins, why] of [
+    ["p39", { commit: COMMIT.slice(1), version: "0.110.0" }, HASHED, "the commit is not 40 lower-case hex digits"],
+    ["pupper", { commit: COMMIT.toUpperCase(), version: "0.110.0" }, HASHED, "the commit is not 40"],
+    ["pblank", { commit: COMMIT.slice(0, 39) + " ", version: "0.110.0" }, HASHED, "the commit is not 40"],
+    ["poption", { commit: "--from x", version: "0.110.0" }, HASHED, "the commit is not 40"],
+    ["pnopins", { commit: COMMIT, version: "0.110.0" }, null, "is missing: the package starts no server"],
+    ["pempty", { commit: COMMIT, version: "0.110.0" }, "\n", "holds no hashed pin"],
+    ["punhashed", { commit: COMMIT, version: "0.110.0" }, "httpx==0.28.1\n", "holds no hashed pin"],
+  ] as Array<[string, any, string | null, string]>) {
+    const { f, skill } = await run(piPackage(name, info, pins), both)
+    assert.deepEqual(f.registered, [], name)
+    assert.equal(skill, undefined, name)
+    assert.ok(f.box.notes.some((n) => n.startsWith(`${SERVER}: no MCP server: `) && n.includes(why)), `${name}: ${f.box.notes}`)
+  }
+  const dir = piPackage("p tools")
+  const nouv = await run(dir, binWith(["git"]))
+  assert.deepEqual(nouv.f.registered, [])
+  assert.ok(nouv.f.box.notes.some((n) => n.includes(`no MCP server: uv (${UV_LEAST} or later) not on PATH`)))
+  const nogit = await run(dir, binWith(["uv"]))
+  assert.deepEqual(nogit.f.registered, [])  // uv needs git at every start, a warm cache too
+  assert.ok(nogit.f.box.notes.some((n) => n.includes("no MCP server: git not on PATH")))
+  const neither = await run(dir, binWith([]))
+  assert.ok(neither.f.box.notes.some((n) => n.includes(`uv (${UV_LEAST} or later) and git not on PATH`)))
+  const old = finder.run
+  try {
+    finder.run = () => { throw new Error("No interpreter found") }
+    const nopy = await run(dir, both)
+    assert.deepEqual(nopy.f.registered, [])
+    assert.ok(nopy.f.box.notes.some((n) => n.includes("uv finds no Python 3.11 or later outside a virtual environment")))
+  } finally {
+    finder.run = old
+  }
+})
+
 test("RT-6.27 step 1: the server's environment in the user's cache, one per checkout, never in it", () => {
   const venv = (env: Record<string, string>, root = REPO) => mcpConfig(root, ws, env).env.UV_PROJECT_ENVIRONMENT
   const id = sha16(realpathSync(REPO))
@@ -636,7 +757,6 @@ test("RT-6.9 step 2: a bus tool by its word, kind or first word; other bus tools
     ["mcp__mattermost-agent-bus__ask_human", {}, COORDINATION],
     [BUS + "coordinator", {}, COORDINATION],
     [BUS + "wait_for_events", {}, OVERHEAD],
-    [BUS + "stats_report", {}, OVERHEAD],
     ["mcp__other__post_message", { kind: "DONE" }, TASK],
     ["mcp__ai-agent-bus__post_message", { kind: "DONE" }, COORDINATION],
     ["mcp__mattermost_agent_bus__wait_for_events", {}, OVERHEAD],
@@ -953,13 +1073,14 @@ test("RT-6.27: the old relay names work end to end, and a keyless sandbox stays 
 })
 
 test("RT-6.34: the waiting login approval reaches the TUI once, without a token (#198)", async () => {
-  answers["/v1/login"] = { link: "https://kc.example/device?user_code=ABCD-EFGH", user_code: "ABCD-EFGH",
+  answers["/v1/login"] = { link: "https://kc.example/device", user_code: "ABCD-EFGH",
                            expires_in: 600 }
   const f = await started()
   await until(() => f.box.notes.length >= 1, "the login line")
   const line = f.box.notes[0]
-  assert.match(line, /kc\.example\/device\?user_code=ABCD-EFGH/)
-  assert.match(line, /ABCD-EFGH/)
+  // The extension's own wording (an answer without `line`): the plain link and the code to type there.
+  assert.match(line, /open https:\/\/kc\.example\/device, log in and type the code ABCD-EFGH shown here/)
+  assert.doesNotMatch(line, /matches|user_code/)
   assert.doesNotMatch(line, /token|seed/i)
   await until(() => calls.some((c) => c.method === "POST" && c.path === "/v1/login/shown"), "the shown mark")
   answers["/v1/login"] = undefined
@@ -991,8 +1112,8 @@ test("RT-6.34: a grant that starts after the session start reaches the TUI at th
   await f.emit("input", { text: "go on", source: "interactive" })
   await f.emit("agent_start")
   // The turn-end answer carries the line (#198): no second endpoint, one call.
-  answers["/v1/turn-end"] = { action: "idle", login: "Bus login: open https://kc.example/device?user_code=ABCD-EFGH" +
-    " — the page shows the code ABCD-EFGH. Approve only if it matches; the code is good for 10 min." }
+  answers["/v1/turn-end"] = { action: "idle", login: "Bus login: open https://kc.example/device," +
+    " log in and type the code ABCD-EFGH shown here; the code is good for 10 min." }
   f.box.idle = true
   await f.emit("agent_settled", { aborted: false })
   await until(() => f.box.notes.some((n) => n.includes("ABCD-EFGH")), "the turn end's login line")

@@ -113,7 +113,7 @@ class ChatPort(Protocol):
 
     async def guest_channel_ids(self) -> set[str]:
         """The guest channels (RT-6.22): every channel the bot is a member of
-        other than its home, the lobby and the stats channel; raises when the
+        other than its home and the lobby; raises when the
         memberships cannot be read."""
         ...
 
@@ -130,6 +130,11 @@ class ChatPort(Protocol):
         ...
 
     async def set_channel_header(self, channel_id: str, header: str) -> None: ...
+
+    async def custom_emoji(self, name: str) -> bool:
+        """Whether the chat has a custom emoji of that name (RT-6.6 step 7); False when it
+        has none or refuses to say."""
+        ...
 
     # --- people --------------------------------------------------------------
     async def usernames(self, user_ids: set[str]) -> dict[str, str]: ...

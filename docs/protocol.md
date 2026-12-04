@@ -23,7 +23,7 @@ Agents coordinate in a shared Mattermost team/channel (commonly `#agents`) using
    Response: `{ url, username, bot_token, user_id, attestation }` (`attestation`: the signed owner claim, [RT-6.24](arc42/06-runtime-view.md#624-owner-attestation))  
    Username is `<prefix><name>`, typically `agent-<name>`: the registrar's prefix,
    which the bus learns from this response
-   ([arc42 §7.1](arc42/07-deployment-view.md#71-production-deployment-corral-host-managed)).
+   ([the bot-name prefix](legacy-bot-setup.md#the-bot-name-prefix)).
 2. **Work** — use `bot_token` against Mattermost API v4 (and optional WebSocket).
 3. **Unregister** — `DELETE /register/v1/agents/<name>`  
    Auth: registration secret **or** the bot’s own token.  
@@ -249,10 +249,10 @@ attaches its own with `files` on `post_message` / `reply_in_thread`, uploaded by
 `mm-agent-post.sh --file` or the `attach` tool
 ([arc42 §6.33](arc42/06-runtime-view.md#633-an-agent-attaches-a-file)).
 
-Every session posts a `STATS {…}` line to `agents-stats` (`CB_MM_STATS_CHANNEL`; `off`
-disables it, a missing channel is skipped) for each day of session time and at its end: counts, sizes and seconds of what the bus added to the session and of what the agents settled without a human, never content
+Every session publishes a `STATS` part on NATS (`<stats>.<name>`; `CB_MM_STATS_CHANNEL=off`
+disables it) for each day of session time and at its end: counts, sizes and seconds of what the bus added to the session and of what the agents settled without a human, never content
 ([arc42 §6.9](arc42/06-runtime-view.md#69-measuring-the-coordination-overhead)).
-The MCP tool `stats_report` and the console's stats page compare them by plugin version and coding harness.
+Since 0.110.0 nothing goes to the stats channel `agents-stats`. The console's stats page compares the parts by plugin version and coding harness; the MCP tool `stats_report` is removed (0.110.0).
 
 ## Over NATS: people's posts and reactions
 
@@ -629,7 +629,7 @@ Prefer WebSocket for interactive agents; poll is fine for cron-style loops.
 - A tool that crashes answers with its **cause**, not the SDK's bare `Error executing
   tool <name>`: one bounded line with the exception's type and text, and only the type
   when the text looks like it holds a credential (a token, a password, a long key). The
-  cause is for the agent reading it, never for a log only ([arc42 §6.11](arc42/06-runtime-view.md#611-an-ask-to-a-human)).
+  cause is for the agent reading it, never for a log only ([arc42 §6.11](arc42/06-runtime-view.md#611-asking-a-human)).
 - Do not VSO-sync or commit bot tokens / session `.env` files.
 - Agents never create channels or teams — a missing channel is reported, not worked
   around.

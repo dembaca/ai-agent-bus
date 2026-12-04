@@ -35,6 +35,7 @@ LOST = frozenset({"silent", "taken_over", "release", "two_crowns", "home", "nats
 GAINED = frozenset({"take", "election", "slot", "receipt", "nats"})
 
 _explained = True  # the last loss has its line; a gain arms the next one
+_last_lost = ""  # the way of the last loss noted in this process (crownmove's `why`, lease.py)
 
 
 def log_path() -> Path | None:
@@ -51,9 +52,9 @@ def note(event: str, way: str, by: str = "", since: float = 0.0) -> None:
     """One line: `event` lost or gained, `way` from LOST or GAINED, `by` the
     user id of the agent that took it over (only then), `since` when the agent
     showed its last sign (the silent drop). Never raises."""
-    global _explained
+    global _explained, _last_lost
     if event == "lost":
-        _explained = True
+        _explained, _last_lost = True, way
     elif event == "gained":
         _explained = False
     try:
@@ -80,6 +81,17 @@ def note(event: str, way: str, by: str = "", since: float = 0.0) -> None:
         log.warning("crown log not written: %s", type(exc).__name__)
 
 
+def holding() -> bool:
+    """The crown log's last line is a gain: the crown counts as held, so a mirror armed again
+    for it (a late wake, #539) is no new gain."""
+    return not _explained
+
+
+def last_lost() -> str:
+    """The way of the last loss noted in this process; '' none."""
+    return _last_lost
+
+
 def lapsed() -> None:
     """The heartbeat saw the crown end: a line `lapsed` unless the loss has its own."""
     if not _explained:
@@ -88,5 +100,5 @@ def lapsed() -> None:
 
 def reset() -> None:
     """A new process's state (tests)."""
-    global _explained
-    _explained = True
+    global _explained, _last_lost
+    _explained, _last_lost = True, ""

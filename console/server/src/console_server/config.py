@@ -1,12 +1,18 @@
 """Settings, from the environment, checked on start (fail closed)."""
 from __future__ import annotations
 
+import ipaddress
+import json
 import logging
 import re
 import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
+
+from mattermost_ai_agent_bus import attest, served
+
+from . import pin
 
 log = logging.getLogger("console")
 
@@ -109,6 +115,21 @@ class Settings:
     metrics_listen_port: int = 8748
     extra: tuple[tuple[str, str], ...] = field(default_factory=tuple)
 
+    # The settings the console serves to a person's host (RT-6.48; ADR-015, the
+    # addition of 2026-12-03): (the host's own name, the value) in the ADR
+    # table's order, only those the operator set. Never the console's own
+    # issuer, client or NATS address: each is a setting of its own.
+    served: tuple[tuple[str, str], ...] = ()
+    # the proxies whose X-Forwarded-For names the client of /settings/v1's
+    # per-client bucket (IPs or CIDRs, normalised); none: the global bucket only
+    trusted_proxies: tuple[str, ...] = ()
+    # the version pin (ADR-015 point 4): tag and commit, the tag object's file
+    # (`git cat-file tag v<x.y.z>`) and the release keys, checked at the start
+    pin_tag: str = ""
+    pin_commit: str = ""
+    pin_tag_file: str = ""
+    release_signers_file: str = ""
+
 
 def find() -> Settings:
     """From the environment; absent optional settings become their
@@ -175,7 +196,14 @@ def find() -> Settings:
         metrics_token_file=given("CB_CONSOLE_METRICS_TOKEN_FILE"),
         metrics_listen_host=mhost,
         metrics_listen_port=mport,
+        served=served_settings(given),
+        trusted_proxies=proxies(given("CB_CONSOLE_TRUSTED_PROXIES")),
+        pin_tag=given("CB_CONSOLE_PIN_TAG"),
+        pin_commit=given("CB_CONSOLE_PIN_COMMIT").lower(),
+        pin_tag_file=given("CB_CONSOLE_PIN_TAG_FILE"),
+        release_signers_file=given("CB_CONSOLE_RELEASE_SIGNERS_FILE"),
     )
+    check_pin(settings)
     if bool(settings.metrics_nkey_file) != bool(settings.metrics_token_file):
         # a half-configured feature reads nothing and lets nobody scrape:
         # it refuses to start, exactly like every other pairing here
@@ -190,6 +218,112 @@ def find() -> Settings:
                           " secret and the account's user")
     _check(settings)
     return _https(settings)
+
+
+# What the console serves, by the host's name, from the console's own setting
+# (RT-6.48): the ADR table's order, which is the answer's.
+SERVE: tuple[tuple[str, str], ...] = (
+    ("CB_LOGIN_ISSUER", "CB_CONSOLE_SERVE_LOGIN_ISSUER"),
+    ("CB_LOGIN_CLIENT_ID", "CB_CONSOLE_SERVE_LOGIN_CLIENT_ID"),
+    ("CB_NATS_URL", "CB_CONSOLE_SERVE_NATS_URL"),
+    ("CB_RECORDS_URL", "CB_CONSOLE_SERVE_RECORDS_URL"),
+    ("MM_REGISTRAR_KEYS", "CB_CONSOLE_SERVE_REGISTRAR_KEYS"),
+    ("CB_MM_CHAT_URL", "CB_CONSOLE_SERVE_MM_CHAT_URL"),
+    ("CB_MM_TEAM", "CB_CONSOLE_SERVE_MM_TEAM"),
+    ("CB_MM_CHANNEL", "CB_CONSOLE_SERVE_MM_CHANNEL"),
+    ("CB_MM_PROJECT_CHANNEL", "CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL"),
+    ("CB_NATS_HOMES", "CB_CONSOLE_SERVE_NATS_HOMES"),
+    ("CB_MM_BRIDGE_BOT", "CB_CONSOLE_SERVE_MM_BRIDGE_BOT"),
+)
+SERVED_VALUE_MAX = 4096        # one served value
+SERVED_BODY_MAX = 16 * 1024    # the whole answer, pin included; the fetch's bound
+_HTTPS_SERVED = ("CB_LOGIN_ISSUER", "CB_RECORDS_URL", "CB_MM_CHAT_URL")
+
+
+def served_settings(given: Callable[[str], str]) -> tuple[tuple[str, str], ...]:
+    """The served values the operator set, each checked; a bad one stops the
+    start, naming the console's setting, never the value."""
+    out = []
+    for host_name, name in SERVE:
+        value = given(name)
+        if value:
+            check_served(host_name, name, value)
+            out.append((host_name, value))
+    body = json.dumps({"form": served.FORM, "settings": dict(out),
+                       "pin": {"tag": "v000000.000000.000000", "commit": "0" * 40}})
+    if len(body.encode()) > SERVED_BODY_MAX:
+        raise ConfigError(f"CB_CONSOLE_SERVE_*: the served settings exceed {SERVED_BODY_MAX} bytes")
+    return tuple(out)
+
+
+def check_served(host_name: str, name: str, value: str) -> None:
+    """One served value: no control character (the fingerprint refuses one, and
+    a host would), bounded, and the form its host setting takes."""
+    if len(value) > SERVED_VALUE_MAX or any(_unserved_char(c) for c in value):
+        raise ConfigError(f"{name}: no blank, backslash, control or format character (a bidi mark"
+                          f" among them), at most {SERVED_VALUE_MAX} characters")
+    if host_name in _HTTPS_SERVED:
+        _plain_url(value, name, ("https",))
+    elif host_name == "CB_NATS_URL":
+        # a list, comma-separated (the hosts also read blanks; the console
+        # serves none), every item a URL: an empty item is refused
+        for url in value.split(","):
+            if not url:
+                raise ConfigError(f"{name}: an empty item in the list")
+            _plain_url(url, name, ("tls",))
+    elif host_name == "MM_REGISTRAR_KEYS":
+        # parsed as the hosts parse it (attest.pinned): every entry a key
+        if not attest.pinned(value) or attest.keys_warning(value):
+            raise ConfigError(f"{name}: comma-separated base64url Ed25519 public keys"
+                              " (32 bytes each), every entry a key")
+
+
+def _unserved_char(c: str) -> bool:
+    """A character no served value holds: the rule the hosts apply too
+    (served.unserved_char, RT-6.48 steps 1 and 9)."""
+    return served.unserved_char(c)
+
+
+def _plain_url(value: str, name: str, schemes: tuple[str, ...]) -> None:
+    """A URL a host may be given: the scheme, a host, and nothing that could be a
+    secret (no user or password) or steer elsewhere (no query, no fragment)."""
+    try:
+        parts = urlsplit(value)
+        _ = parts.port
+    except ValueError:
+        raise ConfigError(f"{name}: not a URL") from None
+    if (parts.scheme not in schemes or not parts.hostname or "@" in parts.netloc
+            or parts.query or parts.fragment or "?" in value or "#" in value):
+        raise ConfigError(f"{name}: a {' or '.join(s + '://' for s in schemes)} URL with a"
+                          " host and no user, query or fragment")
+
+
+def proxies(value: str) -> tuple[str, ...]:
+    """CB_CONSOLE_TRUSTED_PROXIES: IPs or CIDRs, comma-separated, as the bridge
+    reads CB_BRIDGE_TRUSTED_PROXIES (an IP is a /32 or /128, a CIDR's host bits
+    are masked); normalised."""
+    out = []
+    for raw in _listed(value):
+        try:
+            out.append(str(ipaddress.ip_network(raw, strict=False)))
+        except ValueError:
+            raise ConfigError(f"CB_CONSOLE_TRUSTED_PROXIES: {raw!r} is no IP or CIDR") from None
+    return tuple(out)
+
+
+def check_pin(s: Settings) -> None:
+    """The pin's settings: tag and commit both or neither, each in its form; a
+    tag object without a pin is a half-configured pin. Whether the pin verifies
+    is the start's check (pin.load), served as the reason, never a stop."""
+    if bool(s.pin_tag) != bool(s.pin_commit):
+        raise ConfigError("CB_CONSOLE_PIN_TAG and CB_CONSOLE_PIN_COMMIT: both or neither")
+    if s.pin_tag_file and not s.pin_tag:
+        raise ConfigError("CB_CONSOLE_PIN_TAG_FILE needs CB_CONSOLE_PIN_TAG and"
+                          " CB_CONSOLE_PIN_COMMIT")
+    if s.pin_tag and not pin.TAG_RE.fullmatch(s.pin_tag):
+        raise ConfigError("CB_CONSOLE_PIN_TAG: v<x.y.z>, no leading zeros")
+    if s.pin_commit and not pin.COMMIT_RE.fullmatch(s.pin_commit):
+        raise ConfigError("CB_CONSOLE_PIN_COMMIT: the commit's 40 hex characters")
 
 
 def _listed(value: str) -> tuple[str, ...]:
