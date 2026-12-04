@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -495,10 +496,8 @@ func (c *cli) login() error {
 	if st != http.StatusOK || json.Unmarshal(body, &dev) != nil || dev.DeviceCode == "" {
 		return fmt.Errorf("the device authorization was refused (%s)", errCode(body, st))
 	}
-	// The plain link and the code to type there, never verification_uri_complete: opened with that,
-	// Keycloak skips its code page, and the typed code is what stops a link someone else sends.
-	if dev.URI == "" {
-		return errors.New("Keycloak gave no verification URI")
+	if err := plainLink(dev.URI, dev.UserCode); err != nil {
+		return err
 	}
 	if err := sameSite(dev.URI, "the verification URI"); err != nil {
 		return err
@@ -1094,4 +1093,34 @@ func (c *cli) printStatsImport(r reply) error {
 		fmt.Fprintf(c.out, "older lines were not published (the run's bound); %s to take them\n", again)
 	}
 	return nil
+}
+
+// userCodeRE is a device flow's user code as Keycloak prints it: 4-10 alphanumerics, optionally a
+// second group after a hyphen.
+var userCodeRE = regexp.MustCompile(`^[A-Za-z0-9]{4,10}(?:-[A-Za-z0-9]{4,10})?$`)
+
+// plainLink checks a device answer: a code the person can type, and the plain verification link,
+// with no query and without the code in it. Never verification_uri_complete instead: opened with
+// that, Keycloak skips its code page, and the typed code is what stops a link someone else sends.
+func plainLink(uri, code string) error {
+	if !userCodeRE.MatchString(code) {
+		return errors.New("Keycloak gave no usable user code: the login needs a code the person types")
+	}
+	if uri == "" || strings.Contains(uri, "?") || strings.Contains(foldCode(uri), foldCode(code)) {
+		return errors.New("Keycloak gave no plain verification URI: the login needs the plain link, where the person types the code")
+	}
+	return nil
+}
+
+// foldCode lowers s and keeps only its letters and digits, after one percent-decoding.
+func foldCode(s string) string {
+	if u, err := url.PathUnescape(s); err == nil {
+		s = u
+	}
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return unicode.ToLower(r)
+		}
+		return -1
+	}, s)
 }

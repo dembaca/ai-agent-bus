@@ -620,7 +620,12 @@ async def test_a_failing_revocation_does_not_hide_the_refusal(caplog):
      "verification_uri_complete": "https://evil.example.test/device?c=1"},
     # no plain link: never the complete one instead, the person must type the code (RISK-29)
     {"verification_uri_complete": f"{ISSUER}/device?c=1"},
-    {"verification_uri": "", "verification_uri_complete": f"{ISSUER}/device?c=1"}])
+    {"verification_uri": "", "verification_uri_complete": f"{ISSUER}/device?c=1"},
+    # a "plain" link with a query, or with the code in it, is a complete one in disguise
+    {"verification_uri": f"{ISSUER}/device?user_code=ABCD"},
+    {"verification_uri": f"{ISSUER}/device?"},
+    {"verification_uri": f"{ISSUER}/device/abcd"},
+    {"verification_uri": f"{ISSUER}/device/%41BCD"}])
 async def test_a_verification_link_off_the_issuer_is_not_sent(links):
     class Phish(Script):
         def __call__(self, request):
@@ -632,6 +637,23 @@ async def test_a_verification_link_off_the_issuer_is_not_sent(links):
     note = Note()
     with pytest.raises(login.LoginError):
         await mk(transport=httpx.MockTransport(Phish()), notifier=note).access_token()
+    assert note.events == []
+
+
+@pytest.mark.parametrize("code", ["", "AB", "ABCD EFGH", "ABCD-EFGH\n", "ABCD-EFGH-IJKL", "ABCD\u202eEFGH", 7])
+async def test_a_device_answer_without_a_usable_code_is_refused(code):
+    """The texts read "type the code {code} shown here": an empty or ill-formed code ends the
+    login before anything is shown, never a line without a code to type."""
+    class Codeless(Script):
+        def __call__(self, request):
+            if request.url.path.endswith("/device"):
+                return httpx.Response(200, json={"device_code": "dc", "user_code": code, "expires_in": 600,
+                                                 "verification_uri": f"{ISSUER}/device"})
+            return super().__call__(request)
+
+    note = Note()
+    with pytest.raises(login.LoginError, match="no usable user_code"):
+        await mk(transport=httpx.MockTransport(Codeless()), notifier=note).access_token()
     assert note.events == []
 
 

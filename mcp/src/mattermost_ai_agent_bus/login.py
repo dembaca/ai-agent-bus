@@ -208,6 +208,22 @@ def _loopback(host: str) -> bool:
 _USER_CODE = re.compile(r"[A-Za-z0-9]{4,10}(?:-[A-Za-z0-9]{4,10})?")
 
 
+def _plain_grant(body: Mapping[str, Any]) -> tuple[str, str, str]:
+    """The plain link, the complete one and the code of a device answer (the owner's go of
+    2026-12-04): a code the person can type (`_USER_CODE`) and a plain `verification_uri`, with no
+    query and without the code in it, else LoginError. Never the complete link instead: it carries
+    the code, and Keycloak skips its code page (RISK-29). The hosts are checked by the caller."""
+    uri, complete = str(body.get("verification_uri", "")), str(body.get("verification_uri_complete", ""))
+    code = str(body.get("user_code", ""))
+    if not _USER_CODE.fullmatch(code):
+        raise LoginError("Keycloak gave no usable user_code: the approval needs a code the person types")
+    folded = _SEPARATORS.sub("", unquote_plus(uri).casefold())
+    if not uri or "?" in uri or _SEPARATORS.sub("", code.casefold()) in folded:
+        raise LoginError("Keycloak gave no plain verification_uri: the approval needs the plain link, "
+                         "where the person types the code")
+    return uri, complete, code
+
+
 def check_url(url: str, what: str) -> str:
     """https, or http on a loopback host only; no credentials, no fragment."""
     try:
@@ -718,11 +734,7 @@ class Login:
         if resp.status_code != 200 or not isinstance(body.get("device_code"), str):
             raise LoginError(f"the device authorization was refused ({_error_of(body, resp)})")
         device_code = str(body["device_code"])
-        uri, complete = str(body.get("verification_uri", "")), str(body.get("verification_uri_complete", ""))
-        if not uri:
-            # Never the complete link instead: it carries the code, and Keycloak skips its code page.
-            raise LoginError("Keycloak gave no verification_uri: the approval needs the plain link, "
-                             "where the person types the code")
+        uri, complete, code = _plain_grant(body)
         try:
             self._same_site(check_url(uri, "verification_uri"), "verification_uri")
             if complete:
@@ -731,7 +743,7 @@ class Login:
             raise LoginError(f"the approval link is not usable ({exc})") from None
         grant = DeviceGrant(
             verification_uri=uri, verification_uri_complete=complete,
-            user_code=str(body.get("user_code", "")),
+            user_code=code,
             expires_in=_int(body.get("expires_in"), 600))
         self._pending, self._shown, self._pending_by = grant, False, "link"
         self._pending_until = self._now() + grant.expires_in

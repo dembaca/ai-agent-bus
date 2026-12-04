@@ -302,12 +302,37 @@ func TestCompleteVerificationURIIsNeverShown(t *testing.T) {
 	}
 }
 
-func TestNoPlainVerificationURIRefused(t *testing.T) {
-	r := newRig(t)
-	r.dev = map[string]any{"verification_uri": ""}
-	code, _, errs := r.do("ls")
-	if code != 1 || !strings.Contains(errs, "no verification URI") || len(r.sleeps) != 0 {
-		t.Fatalf("exit %d, %q, sleeps %v", code, errs, r.sleeps)
+// No plain link or no code to type: refused before anything is shown or polled. A "plain" link
+// with a query, or with the code in it, is a complete one in disguise.
+func TestNoPlainVerificationURIOrCodeRefused(t *testing.T) {
+	for name, tc := range map[string]struct {
+		dev  map[string]any
+		want string
+	}{
+		"no link":          {map[string]any{"verification_uri": ""}, "no plain verification URI"},
+		"query":            {map[string]any{"verification_uri": "{kc}/activate?c=1"}, "no plain verification URI"},
+		"empty query":      {map[string]any{"verification_uri": "{kc}/activate?"}, "no plain verification URI"},
+		"code in the path": {map[string]any{"verification_uri": "{kc}/activate/abcd-efgh"}, "no plain verification URI"},
+		"code encoded":     {map[string]any{"verification_uri": "{kc}/activate/%41BCDEFGH"}, "no plain verification URI"},
+		"no code":          {map[string]any{"user_code": ""}, "no usable user code"},
+		"short code":       {map[string]any{"user_code": "AB"}, "no usable user code"},
+		"code with blank":  {map[string]any{"user_code": "ABCD EFGH"}, "no usable user code"},
+		"three groups":     {map[string]any{"user_code": "ABCD-EFGH-IJKL"}, "no usable user code"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.dev = map[string]any{}
+			for k, v := range tc.dev {
+				if s, ok := v.(string); ok {
+					v = strings.ReplaceAll(s, "{kc}", r.kc.URL)
+				}
+				r.dev[k] = v
+			}
+			code, _, errs := r.do("ls")
+			if code != 1 || !strings.Contains(errs, tc.want) || strings.Contains(errs, "Open ") || len(r.sleeps) != 0 {
+				t.Fatalf("exit %d, %q, sleeps %v", code, errs, r.sleeps)
+			}
+		})
 	}
 }
 
@@ -716,15 +741,14 @@ func TestCleanDropsCategories(t *testing.T) {
 
 func TestUserCodeAndAPIErrorCleaned(t *testing.T) {
 	r := newRig(t)
+	// A code with controls is no code to type: refused, and none of it reaches the terminal.
 	r.dev = map[string]any{"user_code": "AB\x1b[2JCD\u202e"}
 	code, _, errs := r.do("ls")
-	if code != 0 {
-		t.Fatalf("exit %d %s", code, errs)
+	if code != 1 || !strings.Contains(errs, "no usable user code") || strings.Contains(errs, "AB") {
+		t.Fatalf("exit %d %q", code, errs)
 	}
 	noDirt(t, "stderr", errs)
-	if !strings.Contains(errs, "type the code AB[2JCD\n") {
-		t.Fatalf("stderr: %q", errs)
-	}
+	r.dev = nil // a good device answer from here on
 	// API error text
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)

@@ -425,9 +425,10 @@ before 0.5.0 are described in the git history.
   its code page, so the texts' "the page shows the code, approve only if it matches" never
   happened. With the plain link Keycloak asks for the code, and a link someone else sends cannot
   be approved without the code only your machine shows: the device flow's own defence against
-  phishing, now real. A device answer without the plain link is refused, never answered with the
-  complete one. The outbound check still refuses the code in every spelling, the plain link and a
-  complete link a model builds. `dev/compose/approve.py` takes `--code` and, like
+  phishing, now real. A device answer without the plain link (none, or one with a query or the
+  code in it) or without a well-formed code is refused, never answered with the complete one. The
+  outbound check still refuses the code in every spelling, the plain link and a complete link a
+  model builds. `dev/compose/approve.py` takes `--code` and, like
   `play_human` of the Keycloak tests, asks for HTML as a browser does: Keycloak answers a POST
   to its code page without `Accept: text/html` as a client's device request (`invalid_client`).
   The development stack's `dir.sh`, `smoke.py`, `opencode-469.sh` and the Vibe probe pass the code
