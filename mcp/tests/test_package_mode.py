@@ -305,11 +305,18 @@ def test_rt_6_20_a_versioned_in_marker_is_undecided_not_an_unreadable_lock(tmp_p
 
 def test_rt_6_20_the_check_runs_before_any_third_party_import():
     """The coordinator's read of #557, point 2: pins.py is the standard library only, and
-    entry imports nothing else before the check."""
-    probe = ("import sys; import mattermost_ai_agent_bus.entry, mattermost_ai_agent_bus.pins; "
-             "mods = {m.split('.')[0] for m in sys.modules}; "
-             "print(sorted(m for m in mods if m not in sys.stdlib_module_names and m != 'mattermost_ai_agent_bus' "
-             "and not m.startswith('_')))")
+    entry imports nothing else before the check. What the interpreter itself loaded before
+    the probe's first import (a `sitecustomize`, as Homebrew's Python has, #568) is taken as
+    the baseline: only what importing entry and pins adds counts. Its limit: a module such a
+    `sitecustomize` already loaded (httpx, say) is not seen if entry imports it too; CI's
+    Python has no `sitecustomize`, so the guard there stays whole."""
+    probe = ("import sys\n"
+             "def third():\n"
+             "    mods = {m.split('.')[0] for m in sys.modules}\n"
+             "    return {m for m in mods if m not in sys.stdlib_module_names and not m.startswith('_')}\n"
+             "before = third()\n"
+             "import mattermost_ai_agent_bus.entry, mattermost_ai_agent_bus.pins\n"
+             "print(sorted(third() - before - {'mattermost_ai_agent_bus'}))\n")
     out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True).stdout
     assert out.strip() == "[]", out
     source = (SRC / "entry.py").read_text()
