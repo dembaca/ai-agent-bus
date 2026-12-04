@@ -2256,9 +2256,10 @@ async def _take_nats(source: NatsSource, name: str, view: CrownView, rows: list[
 
 def _take_who(view: CrownView, holder: Mapping[str, Any] | None) -> str:
     """Who `take` waits for: the view's holder (its linked bot `holder`, None without one), or,
-    while a handover to another agent counts, its taker, which the view names as the holder (#588)."""
+    while a handover to another agent counts and the view names its taker as the holder (within two
+    crown beats of the release, #588, #593), that taker."""
     shown = f"@{holder['username']}" if holder else ""
-    if view.handover is not None and view.handover[1] != view.me:
+    if view.handover is not None and view.handover[1] != view.me and view.holder == view.handover[1]:
         return f"the crown is being handed to {shown or view.holder} over NATS"
     return (f"{shown} holds the crown over NATS" if shown
             else f"a NATS agent without a linked bot holds it ({view.holder})")

@@ -1089,6 +1089,18 @@ async def test_a_take_after_a_release_naming_this_agent_is_taken(w: World) -> No
     assert lease.crown_held(BOT)
 
 
+@pytest.mark.parametrize("age", [-1, 0])
+async def test_the_taker_holds_the_view_for_two_crown_beats_of_the_release(w: World, age: int) -> None:
+    """RT-6.38 step 12 (#588, #593): the view names the taker while the release claim is younger than
+    2 × CB_CROWN_BEAT_SEC; from then on the claim order, while the handover still makes this agent,
+    ahead of the taker, step aside."""
+    bound = 2 * lease.crown_beat_sec()
+    await _handed_to_b(w, age=bound + age)
+    view = w.view()
+    assert view is not None and view.handover is not None and lease._step_aside_due(view)
+    assert view.holder == (NAME_B if age < 0 else NAME_ME)
+
+
 async def test_an_agent_steps_aside_only_once_per_handover(w: World) -> None:
     """RT-6.38 step 12: once stepped aside, an agent never does it again for the same handover,
     even when the taker's claim falls behind it once more: the taker holds while the handover

@@ -218,14 +218,18 @@ def _handover_of(got: tuple[str, str, float] | None, now: float, me: str, standi
     return (got if got[1] in standing and pending(got[1]) else None), handed_by
 
 
-def _view_holder(standing: Sequence[str], handover: tuple[str, str, float] | None) -> str:
+def _view_holder(standing: Sequence[str], handover: tuple[str, str, float] | None, now: float) -> str:
     """RT-6.38 step 12, RT-6.6 (#588): the view's holder. While a handover counts (_handover_of: young,
-    its holder and its taker stand, the taker's take is pending) it is the taker, from the release on,
-    before the claims ahead of it step aside; otherwise the first of the claim order. The taker's take
-    stays live by the claim order's own rule for a holder: standing needs a presence younger than
-    PRESENCE_FRESH_SEC (not bye or offline), pending a take claim younger than TAKE_PENDING_SEC; a
-    taker past either falls back to the claim order in the next view, not after HANDOVER_SEC."""
-    if handover is not None:
+    its holder and its taker stand, the taker's take is pending) and its release claim is younger than
+    two crown beats (2 × CB_CROWN_BEAT_SEC by the server's time, as HANDOVER_SEC), it is the taker, from
+    the release on, before the claims ahead of it step aside; otherwise the first of the claim order.
+    The bound (#593) ends a split with a server that recorded no handover (it read the release claim
+    in a replay): after two beats every view is the claim order again, while the handover still makes
+    the claims ahead of the taker step aside. The taker's take stays live by the claim order's own rule
+    for a holder: standing needs a presence younger than PRESENCE_FRESH_SEC (not bye or offline),
+    pending a take claim younger than TAKE_PENDING_SEC; a taker past either falls back to the claim
+    order in the next view."""
+    if handover is not None and now - handover[2] < 2 * lease.crown_beat_sec():
         return handover[1]
     return standing[0] if standing else ""
 
@@ -4779,7 +4783,7 @@ class NatsPort:
                     and bus.server_now - got[1] < natsbus.TAKE_PENDING_SEC)
 
         handover, handed_by = _handover_of(bus.handover(home), bus.server_now, me, standing, pending)
-        return lease.CrownView(me=me, holder=_view_holder(standing, handover), candidates=tuple(standing),
+        return lease.CrownView(me=me, holder=_view_holder(standing, handover, bus.server_now), candidates=tuple(standing),
                                member=bus.is_member(home, me),
                                claim_age=bus.server_now - mine[1] if mine is not None else None,
                                claimants=tuple(order), members=tuple(sorted(a for a in seen if bus.is_member(home, a))),

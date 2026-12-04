@@ -77,9 +77,12 @@ before 0.5.0 are described in the git history.
   reads it at once, a `take` of another agent answers `pending: the crown is being handed to
   <taker> …` and sets no 👑, and a release before the take no longer hands the crown back to
   the releasing holder in between. A taker whose session ends or whose presence goes stale
-  falls back to the claim order at once. A server that missed the release claim (not synced,
-  its consumer made anew) still records no handover and keeps the claim order until the
-  handover is old: a known gap.
+  falls back to the claim order at once. The taker holds the view only while the release claim
+  is younger than two crown beats (2 × `CB_CROWN_BEAT_SEC`, #593); the step aside still
+  follows the handover after that. A server that missed the release claim (not synced, its
+  consumer made anew) records no handover and keeps the claim order: for at most those two
+  beats it and the taker's server both hold the crown, then every view is the claim order
+  again (a known gap).
 
 ## 0.110.0
 

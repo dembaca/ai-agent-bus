@@ -319,17 +319,35 @@ async def test_a_plain_release_without_a_take_is_the_claim_order(rig: Rig, monke
         await _stop(ports)
 
 
-async def test_a_server_that_missed_the_release_claim_sees_the_claim_order(
+BEAT = 3  # the crown beat of the bound's rows (lease.crown_beat_sec patched): the bound is 6 s
+
+
+def _since(ports: dict[str, NatsPort], at: float) -> float:
+    """Server seconds since `at`, by the newest server time any of the buses saw."""
+    return max(_b(p).server_now for p in ports.values()) - at
+
+
+async def _held(ports: dict[str, NatsPort], who: str) -> bool:
+    """lease.crown_held as `who`'s server judges it: its mirror armed and its NATS view says mine,
+    the gate of every crown duty (for_crown wakes, ask mode advice, mandates, receipts, stall watch)."""
+    lease.use_nats(HOME, ports[who])
+    client: Any = ports[who]
+    return lease.crown_held(str(await identity.self_key(client)))
+
+
+async def test_a_server_that_missed_the_release_claim_agrees_within_two_beats(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.6 (#588), row (f), a known gap: C's session is away while H releases to B (B's take
-    pending), and comes back with its claim kept and its presence consumer made anew: its new bus
-    reads the release claim in the replay, before it is synced, so it records no handover (natsbus records one only from a live claim of
-    the agent first in its own claim order). H's and B's views name B; C's view names C (its old
-    claim is ahead of B's take), C's tick has no handover to step aside for, and the views stay
-    apart until the handover is HANDOVER_SEC old: B's and C's servers each read the crown as their
-    own (a reachable holder arms its 👑 mirror at its tick; this rig has no reachable bot row, so
-    neither arms here). Then every view is the claim order, C, and B's take waits behind it. This
-    test pins that state; a fix makes C's view name B and flips its asserts."""
+    """RT-6.6, RT-6.38 step 12 (#588, #593), row (f): C's session is away while H releases to B (B's
+    take pending), and comes back with its claim kept and its presence consumer made anew: its new
+    bus reads the release claim in the replay, before it is synced, so it records no handover
+    (natsbus records one only from a live claim of the agent first in its own claim order). H's and
+    B's views name B, C's view names C (its old claim is ahead of B's take), and C's tick has no
+    handover to step aside for. Meanwhile B's and C's servers both hold the crown: both takes answer
+    taken and lease.crown_held is true on both, so both run the crown's duties (a human's post
+    without a mention wakes both, both may answer it). The split ends once the release claim is two
+    crown beats old: every view is the claim order, C, only C holds, and B's take waits behind it."""
+    monkeypatch.setattr(lease, "crown_beat_sec", lambda: BEAT)
+    bound = 2 * BEAT
     ports = await _world(rig, monkeypatch)
     try:
         h, c, b = (_nm(ports[k]) for k in "HCB")
@@ -337,6 +355,9 @@ async def test_a_server_that_missed_the_release_claim_sees_the_claim_order(
         await ports.pop("C").stop()
         await _seen_everywhere(ports, lambda bus: bus.presence_snapshot().get(c, (0.0, ""))[1] == "bye")
         await _release(ports, "release_to")
+        got = _b(ports["H"]).handover(HOME)
+        assert got is not None and got[:2] == (h, b)
+        released_at, released_mono = got[2], time.monotonic()
         assert _holders(ports) == _all(ports, "B")
         for stream, cname, _ in _consumer_specs(c, [HOME], {}):  # made anew, as the login service
             if cname.endswith("_presence"):                    # does at a new credential
@@ -348,16 +369,62 @@ async def test_a_server_that_missed_the_release_claim_sees_the_claim_order(
         assert bus_c.handover(HOME) is None
         v = _view(ports["C"])
         assert v.handover is None and v.candidates == (c, b, h) and v.holder == c
+        split_from = time.monotonic()  # C's view is known: the split shows from here
+        assert _since(ports, released_at) < bound, "C came back too late for the split to show"
         assert _holders(ports) == {"H": "B", "B": "B", "C": "C"}  # apart
+        # two holders: each server's take arms its 👑, each passes the crown duties' gate
+        assert await _as(ports, "B", "take") == "taken"
+        assert await _as(ports, "C", "take") == "taken"
+        assert await _held(ports, "B") and await _held(ports, "C")
         before = bus_c.claim_info(HOME)[c]
         lease._stepped_aside = _ASIDE.setdefault("C", set())
         assert await _as(ports, "C", "tick") == ""
         assert bus_c.claim_info(HOME)[c] == before  # no step aside: nothing tells C's server
-        assert _holders(ports) == {"H": "B", "B": "B", "C": "C"}
-        lease._stepped_aside = _ASIDE.setdefault("B", set())
-        assert await _as(ports, "B", "tick") == ""  # B's server holds by its view: two servers say mine
-        assert _holders(ports) == {"H": "B", "B": "B", "C": "C"}
-        for k in "HB":  # what H's and B's views fall back to once the handover is old: C
-            assert _view(ports[k]).candidates[0] == c
+        # the split, measured: it ends once the release claim is two crown beats old
+        start = split_to = time.monotonic()
+        split_until = 0.0
+        while True:
+            seen = _holders(ports)
+            if len(set(seen.values())) > 1:
+                split_to = time.monotonic()
+                split_until = _since(ports, released_at)
+            elif _since(ports, released_at) >= bound:
+                break
+            assert time.monotonic() - start < bound + 5, seen
+            await asyncio.sleep(0.05)
+        print(f"\n[split] views apart {split_to - split_from:.2f} s (C back {split_from - released_mono:.2f} s "
+              f"after the release); last seen apart {split_to - released_mono:.2f} s after the release by the "
+              f"local clock, {split_until:.2f} s by the server's (bound {bound} s)")
+        assert split_until < bound + 0.5  # the server time moves with each message: 0.2 s beats here
+        assert _holders(ports) == _all(ports, "C")
+        assert _view(ports["H"]).handover is not None  # still recorded (the step aside), no holder
+        assert not await _held(ports, "B") and await _held(ports, "C")
+    finally:
+        await _stop(ports)
+
+
+async def test_a_step_aside_just_before_the_bound_flips_no_view(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.38 step 12 (#593): C's tick steps aside one second before the release claim is two crown
+    beats old; from then the claim order names B too, so no view flips back past the bound."""
+    monkeypatch.setattr(lease, "crown_beat_sec", lambda: BEAT)
+    bound = 2 * BEAT
+    ports = await _world(rig, monkeypatch)
+    try:
+        b = _nm(ports["B"])
+        await _take_b(ports)
+        await _release(ports, "release_to")
+        got = _b(ports["H"]).handover(HOME)
+        assert got is not None
+        seen: list[dict[str, str]] = []
+        while _since(ports, got[2]) < bound - 1:
+            seen.append(_holders(ports))
+            await asyncio.sleep(0.05)
+        await _step_aside(ports, "C")
+        while _since(ports, got[2]) < bound + 1:
+            seen.append(_holders(ports))
+            await asyncio.sleep(0.05)
+        assert seen and all(s == _all(ports, "B") for s in seen), [s for s in seen if s != _all(ports, "B")]
+        for p in ports.values():
+            assert _view(p).candidates[0] == b
     finally:
         await _stop(ports)
