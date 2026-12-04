@@ -486,7 +486,6 @@ func (c *cli) login() error {
 		DeviceCode string `json:"device_code"`
 		UserCode   string `json:"user_code"`
 		URI        string `json:"verification_uri"`
-		Complete   string `json:"verification_uri_complete"`
 		ExpiresIn  int    `json:"expires_in"`
 		Interval   int    `json:"interval"`
 	}
@@ -496,17 +495,15 @@ func (c *cli) login() error {
 	if st != http.StatusOK || json.Unmarshal(body, &dev) != nil || dev.DeviceCode == "" {
 		return fmt.Errorf("the device authorization was refused (%s)", errCode(body, st))
 	}
+	// The plain link and the code to type there, never verification_uri_complete: opened with that,
+	// Keycloak skips its code page, and the typed code is what stops a link someone else sends.
+	if dev.URI == "" {
+		return errors.New("Keycloak gave no verification URI")
+	}
 	if err := sameSite(dev.URI, "the verification URI"); err != nil {
 		return err
 	}
-	show := dev.URI
-	if dev.Complete != "" {
-		if err := sameSite(dev.Complete, "the verification URI"); err != nil {
-			return err
-		}
-		show = dev.Complete
-	}
-	fmt.Fprintf(c.err, "Open %s and confirm code %s\n", clean(show), clean(dev.UserCode))
+	fmt.Fprintf(c.err, "Open %s, log in and type the code %s\n", clean(dev.URI), clean(dev.UserCode))
 
 	life := time.Duration(dev.ExpiresIn) * time.Second
 	if life <= 0 {

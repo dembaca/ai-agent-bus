@@ -5,7 +5,13 @@ human (the responsible human) can approve its login; anyone else's approval is
 refused and revoked (`login.Login._accept`), so the texts tell the human to
 approve only a login they just started themselves.
 
-* At this machine (`Shown`): the MCP server opens the verification link in the
+Every text gives the plain verification link and the code together: the human
+opens the link, logs in and types the code shown at their own machine (the
+owner's go of 2026-12-04). Never the complete link, which carries the code and
+makes Keycloak skip its code page: the typed code is what stops a link someone
+else sends (RISK-29).
+
+* At this machine (`Shown`): the MCP server opens the plain verification link in the
   desktop's browser (only an https link on the issuer's scheme, host and port,
   without a shell, never a console browser that would take its stdio) and
   writes the address and the code to its stderr, which the harness keeps in
@@ -51,9 +57,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 STDERR_TEXT = (
-    "ai-agent-bus: login approval for this agent: {opened}open {link} and log in as yourself; "
-    "the page shows the code {code}, approve only if it matches. Only the agent's own human can "
-    "approve its login; anyone else's approval is refused and revoked. So approve only a login you "
+    "ai-agent-bus: login approval for this agent: {opened}open {link}, log in as yourself and "
+    "type the code {code} shown here. Only the agent's own human can approve its login; anyone else's approval is refused and revoked. So approve only a login you "
     "just started yourself: one started elsewhere would run in your name. Valid for {minutes} min."
 )
 OPENED = "a browser was opened for it; otherwise "
@@ -124,7 +129,7 @@ class Shown:
 
     async def waiting(self, grant: DeviceGrant) -> None:
         from .login import NotifyError
-        link = grant.verification_uri_complete or grant.verification_uri
+        link = grant.verification_uri  # the plain link: the person types the code there
         opened = False
         if self._browsable(link):
             try:
@@ -197,11 +202,11 @@ class Combined:
                 log.warning("login: the human was not told (%s)", type(exc).__name__)
 
 DM_TEXT = (
-    "Login approval for your agent {bot}: open {link} and log in. The page shows the code {code}; "
-    "approve only if it matches this one. Only the agent's own human can approve its login; anyone "
-    "else's approval is refused and revoked. So approve only a login you just started yourself: one "
-    "started elsewhere would run in your name. Do not forward or share the link: no one else can "
-    "approve it. It is valid for {minutes} min."
+    "Login approval for your agent {bot}: open {link}, log in and type the code {code} shown here. "
+    "Only the agent's own human can approve its login; anyone else's approval is refused and "
+    "revoked. So approve only a login you just started yourself: one started elsewhere would run in "
+    "your name. Do not forward or share the link or the code: no one else can approve it. It is "
+    "valid for {minutes} min."
 )
 ASK_TEXT = "@{human} A login approval for this agent waits in your direct messages."
 ASK_TITLE = "A login approval waits in your direct messages"
@@ -288,7 +293,7 @@ class DMNotifier:
             await self.settled("replaced")
         client, human, dm = await self._target()
         me = await client.get_me()
-        link = grant.verification_uri_complete or grant.verification_uri
+        link = grant.verification_uri  # the plain link: the person types the code there
         text = DM_TEXT.format(bot=me.username, link=link, code=grant.user_code,
                               minutes=max(1, grant.expires_in // 60))
         stats.record("post", chars=len(text), w="other")  # RT-6.9: the host's own post, not the agent's

@@ -77,7 +77,7 @@ def test_waiting_by_link_names_the_checked_link_and_code_and_the_time_left():
     snap = lg.state()
     assert (snap.state, snap.by, snap.left) == ("waiting", "link", 500)
     assert login.describe(snap) == {
-        "state": "waiting", "by": "link", "link": FULL, "code": CODE, "expires_in": 500,
+        "state": "waiting", "by": "link", "link": LINK, "code": CODE, "expires_in": 500,
         "reason": "waiting for the device login: the link and the code are at this machine"}
     lg.shown()  # the terminal line went out: the state still says what waits
     assert login.describe(lg.state())["code"] == CODE
@@ -145,6 +145,28 @@ async def test_after_the_cooldown_the_last_failure_is_the_error():
     assert login.describe(lg.state(), server._cause_text) == {
         "state": "error",
         "reason": "the last login failed: NotifyError: no way to tell the human about the approval"}
+
+
+async def test_keycloak_unreachable_at_the_start_is_cooling_with_its_reason_then_error():
+    """A request that fails before any approval (Keycloak not reachable at the discovery) cools
+    down like any failed approval, so `again` and the next reconnect cannot hammer Keycloak, and
+    says why; once the cooldown ran out it is `error` with the same reason (RT-6.34 steps 3, 9).
+    The reason reads whole: the word gate no longer takes Keycloak's name for a key."""
+    def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    clock = [1000.0]
+    lg = mk(keystore.Ephemeral(), transport=httpx.MockTransport(down), notifier=Note(),
+            now=lambda: clock[0], wall=lambda: clock[0])
+    with pytest.raises(login.LoginError):
+        await lg.access_token()
+    cause = "LoginError: Keycloak's discovery document not read (ConnectError)"
+    assert login.describe(lg.state(), server._cause_text) == {
+        "state": "cooling", "again_in": 61,
+        "reason": f"the last approval failed ({cause}); a new one can start in 61 s"}
+    clock[0] += 61
+    assert login.describe(lg.state(), server._cause_text) == {
+        "state": "error", "reason": f"the last login failed: {cause}"}
 
 
 async def test_a_cooldown_refusal_keeps_the_error_behind_it():
@@ -376,6 +398,16 @@ def test_an_ordinary_post_passes(text):
     assert not _waiting(mk()).carries(text)
 
 
+def test_the_plain_link_alone_and_a_built_complete_link_stay_refused():
+    """RT-6.34 step 11 with the plain link (the owner's go of 2026-12-04): the code is the secret,
+    and the plain link alone is Keycloak's general device page; it stays refused while a grant
+    waits, as the texts say "never paste the link or the code", and so does a complete link a
+    model builds, in any spelling of its code."""
+    lg = _waiting(mk())
+    for text in (LINK, f"{LINK}?user_code={CODE}", f"{LINK}?user_code=bcdfghjk", f"type {CODE} there"):
+        assert lg.carries(text), text
+
+
 def test_nothing_is_refused_when_no_grant_waits(monkeypatch):
     lg = mk()
     assert not lg.carries(FULL)
@@ -572,6 +604,24 @@ async def api():
     for a, h in made:
         await h.aclose()
         await a.close()
+
+
+async def test_no_api_field_or_line_carries_the_complete_link(api, monkeypatch):
+    """The owner's go of 2026-12-04: `bus_info.login`, `GET /v1/login/state` and `GET /v1/login`
+    give the plain link and the code to type there, never `verification_uri_complete`, with which
+    Keycloak skips its code page (RISK-29)."""
+    h = await api()
+    lg = _waiting(mk())
+    monkeypatch.setattr(login, "current", lambda: lg)
+    monkeypatch.setattr(server, "_client", _NoBotClient())
+    state = (await h.get("/v1/login/state")).json()
+    info = json.loads(await server.bus_info())["login"]
+    line = (await h.get("/v1/login")).json()
+    assert state["link"] == info["link"] == line["link"] == LINK
+    assert state["code"] == info["code"] == line["user_code"] == CODE
+    assert line["line"].startswith(f"Bus login: open {LINK}, log in and type the code {CODE} shown here;")
+    for got in (state, info, line):
+        assert FULL not in json.dumps(got) and "user_code=" not in json.dumps(got)
 
 
 async def test_the_state_route_is_bus_info_login(api, monkeypatch):

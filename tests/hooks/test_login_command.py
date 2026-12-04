@@ -17,7 +17,7 @@ SCRIPT = ROOT / "bin" / "mm-agent-login.sh"
 COMMAND = ROOT / "commands" / "login.md"
 
 WAITING = {"state": "waiting", "reason": "waiting for the device login: the link and the code are at this machine",
-           "by": "link", "link": "https://kc.example/realms/bus/device?user_code=BCDF-GHJK",
+           "by": "link", "link": "https://kc.example/realms/bus/device",
            "code": "BCDF-GHJK", "expires_in": 500}
 # Keys a server must never send, and the script must never print even if one did.
 EXTRA = {"access_token": "acc-" + "x" * 40, "refresh_token": "ref-" + "y" * 40,
@@ -82,8 +82,9 @@ def test_it_prints_only_the_named_fields(tmp_path):
         "Login state: waiting",
         "Reason: waiting for the device login: the link and the code are at this machine",
         "Approve at: this machine (the device login)",
-        "Link: https://kc.example/realms/bus/device?user_code=BCDF-GHJK",
+        "Link: https://kc.example/realms/bus/device",
         "Code: BCDF-GHJK",
+        "To approve: open the link, log in and type the code.",
         "Good for: 500 s",
     ]
     for value in EXTRA.values():

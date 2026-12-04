@@ -540,7 +540,10 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #532 (Mistral Vibe at the basic level): SKILL.md's and runtime-no-hooks.md's no-hooks lists
 # name Vibe; runtime-no-hooks.md says a wait_for_events call there waits at most 50 s and to
 # keep polling after ask_human.
-_MODEL_TEXT_SHA256 = "2f6eedb9b048dd04dcee9d4d7d07d8b46844f1b9d6192aff0c5957b1b386c499"
+# The typed code (the owner's go of 2026-12-04, RT-6.34 step 4): the OpenCode plugin's and the pi
+# extension's own login line, a line for the person, says to open the plain link, log in and type
+# the code shown there, instead of "the page shows the code, approve only if it matches".
+_MODEL_TEXT_SHA256 = "011077dde1267c9b597de5f8f2a035c7230099663c3e225f3953674acfb9df54"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

@@ -157,8 +157,8 @@ without a console are in the operator guide
 ## Login
 
 The MCP server logs in through Keycloak in your name. The first time, approve the login
-in the browser at that machine; the plugin shows a waiting approval's link and code in
-the session (above)
+in the browser at that machine: open the link, log in and type the code the plugin shows
+in the session (above)
 ([a host logs in to Keycloak (RT-6.34)](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
 `bus_info`'s `login` carries the login's state with its reason, as the Claude Code
 command `/ai-agent-bus:login` shows it. With every channel on NATS the session registers

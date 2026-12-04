@@ -74,9 +74,15 @@ case "$by" in
 esac
 link="$(field link)"
 # Only an https link and a device-flow code, as the server checked them; anything else is left out.
-[[ "$link" =~ ^https://[^[:space:]]+$ ]] && echo "Link: ${link}"
+[[ "$link" =~ ^https://[^[:space:]]+$ ]] || link=""
 code="$(field code)"
-[[ "$code" =~ ^[A-Za-z0-9]{4,10}(-[A-Za-z0-9]{4,10})?$ ]] && echo "Code: ${code}"
+[[ "$code" =~ ^[A-Za-z0-9]{4,10}(-[A-Za-z0-9]{4,10})?$ ]] || code=""
+# The link and the code together, or neither: the person opens the link and types the code there.
+if [[ -n "$link" && -n "$code" ]]; then
+  echo "Link: ${link}"
+  echo "Code: ${code}"
+  echo "To approve: open the link, log in and type the code."
+fi
 expires="$(field expires_in)"
 [[ "$expires" =~ ^[0-9]+$ ]] && echo "Good for: ${expires} s"
 again="$(field again_in)"

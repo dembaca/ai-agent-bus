@@ -307,7 +307,11 @@ def settings_from_env() -> Settings | None:
 
 @dataclass(frozen=True, repr=False)
 class DeviceGrant:
-    """What the human needs to approve: link and code, no secret."""
+    """What the human needs to approve: link and code, no secret. A person is shown only the plain
+    `verification_uri` and the code to type there (the owner's go of 2026-12-04): opened with the
+    complete link, Keycloak skips its code page, so the code a person types, which only their own
+    machine shows, is the device flow's defence against a link someone else sends (RISK-29).
+    `verification_uri_complete` is kept for the outbound check alone (RT-6.34 step 11)."""
     verification_uri: str
     verification_uri_complete: str
     user_code: str
@@ -715,6 +719,10 @@ class Login:
             raise LoginError(f"the device authorization was refused ({_error_of(body, resp)})")
         device_code = str(body["device_code"])
         uri, complete = str(body.get("verification_uri", "")), str(body.get("verification_uri_complete", ""))
+        if not uri:
+            # Never the complete link instead: it carries the code, and Keycloak skips its code page.
+            raise LoginError("Keycloak gave no verification_uri: the approval needs the plain link, "
+                             "where the person types the code")
         try:
             self._same_site(check_url(uri, "verification_uri"), "verification_uri")
             if complete:
@@ -777,7 +785,7 @@ class Login:
         grant = self._pending
         if grant is None:
             return None
-        link = grant.verification_uri_complete or grant.verification_uri
+        link = grant.verification_uri  # never the complete one: the person types the code (RISK-29)
         try:
             check_url(link, "verification_uri")
         except ConfigError:

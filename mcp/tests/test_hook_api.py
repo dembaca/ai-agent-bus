@@ -969,7 +969,7 @@ async def test_the_terminal_login_line_is_one_per_login(api, monkeypatch):
             return None if self.is_shown else self.waits
 
         def pending_line(self):
-            return None if self.is_shown else (self.waits.verification_uri_complete,
+            return None if self.is_shown else (self.waits.verification_uri,
                                                self.waits.user_code, self.waits.expires_in)
 
         def shown(self) -> None:
@@ -978,10 +978,10 @@ async def test_the_terminal_login_line_is_one_per_login(api, monkeypatch):
     running = Running()
     monkeypatch.setattr(login_mod, "current", lambda: running)
     got = (await h.get("/v1/login")).json()
-    assert got == {"link": "https://kc.example/device?user_code=ABCD-EFGH", "user_code": "ABCD-EFGH",
+    assert got == {"link": "https://kc.example/device", "user_code": "ABCD-EFGH",
                    "expires_in": 600,
-                   "line": "Bus login: open https://kc.example/device?user_code=ABCD-EFGH — the page shows "
-                           "the code ABCD-EFGH. Approve only if it matches; the code is good for 10 min."}
+                   "line": "Bus login: open https://kc.example/device, log in and type the code ABCD-EFGH "
+                           "shown here; the code is good for 10 min."}
     assert "token" not in json.dumps(got).lower() and "secret" not in json.dumps(got).lower()
     assert (await h.post("/v1/login/shown", json={})).status_code == 200
     assert (await h.get("/v1/login")).json() == {}  # the line went out once

@@ -77,8 +77,9 @@ containers: the smoke test starts real MCP servers on the host, as a session doe
 
 ## The helpers
 
-- `approve.py <link> [alice|mallory] [--deny]` answers a Keycloak device login as a
-  person of the test realm, without a browser (standard library only).
+- `approve.py <link> [alice|mallory] [--deny] --code <code>` answers a Keycloak device
+  login as a person of the test realm, without a browser (standard library only): it
+  types the code the server showed on Keycloak's code page, as a person does.
 - `dir.sh <authd dir command>` runs `authd dir` from this checkout against the
   admin API, its login answered as alice: `./dir.sh ls`, `./dir.sh show agents`,
   `./dir.sh planb <channel> 1,…,13,15` (the list `seed.sh` sets).

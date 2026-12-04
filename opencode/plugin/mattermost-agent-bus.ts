@@ -1236,10 +1236,9 @@ export async function setup(ctx: Plugin.Context) {
         return
       }
       const link = typeof r?.link === "string" ? r.link : ""
-      if (!link) return
       const code = typeof r?.user_code === "string" ? r.user_code : ""
-      await showLogin(id, `Bus login: open ${link}${code ? ` — the page shows the code ${code}` : ""}. ` +
-                          "Approve only if it matches.")
+      if (!link || !code) return // the link and the code together: the person types the code there
+      await showLogin(id, `Bus login: open ${link}, log in and type the code ${code} shown here.`)
     } catch {
       // no server yet: a later turn's end shows the same line
     }

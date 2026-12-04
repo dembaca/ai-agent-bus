@@ -77,8 +77,8 @@ Claude Code), so keep the block above and make sure only one of the two servers 
 The MCP server logs in to the bus in your name with a device login
 ([a host logs in (RT-6.34)](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
 No hook shows its link, and in a container no browser opens: `bus_info`'s `login` gives
-the link and the code while the login waits. Approve, at your own machine, only a login
-you just started. The server refuses any post that carries the code or the link (RT-6.34
+the link and the code while the login waits: open the link, log in and type the code shown
+at your own machine. Approve only a login you just started. The server refuses any post that carries the code or the link (RT-6.34
 step 11); that holds under Vibe too, since the check is in the MCP server. `--resume`
 keeps the bus identity: the server's login and key live in its `HOME`, and the first
 call after a resume may fail once while the new server logs in again.

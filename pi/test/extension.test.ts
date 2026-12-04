@@ -1073,13 +1073,14 @@ test("RT-6.27: the old relay names work end to end, and a keyless sandbox stays 
 })
 
 test("RT-6.34: the waiting login approval reaches the TUI once, without a token (#198)", async () => {
-  answers["/v1/login"] = { link: "https://kc.example/device?user_code=ABCD-EFGH", user_code: "ABCD-EFGH",
+  answers["/v1/login"] = { link: "https://kc.example/device", user_code: "ABCD-EFGH",
                            expires_in: 600 }
   const f = await started()
   await until(() => f.box.notes.length >= 1, "the login line")
   const line = f.box.notes[0]
-  assert.match(line, /kc\.example\/device\?user_code=ABCD-EFGH/)
-  assert.match(line, /ABCD-EFGH/)
+  // The extension's own wording (an answer without `line`): the plain link and the code to type there.
+  assert.match(line, /open https:\/\/kc\.example\/device, log in and type the code ABCD-EFGH shown here/)
+  assert.doesNotMatch(line, /matches|user_code/)
   assert.doesNotMatch(line, /token|seed/i)
   await until(() => calls.some((c) => c.method === "POST" && c.path === "/v1/login/shown"), "the shown mark")
   answers["/v1/login"] = undefined
@@ -1111,8 +1112,8 @@ test("RT-6.34: a grant that starts after the session start reaches the TUI at th
   await f.emit("input", { text: "go on", source: "interactive" })
   await f.emit("agent_start")
   // The turn-end answer carries the line (#198): no second endpoint, one call.
-  answers["/v1/turn-end"] = { action: "idle", login: "Bus login: open https://kc.example/device?user_code=ABCD-EFGH" +
-    " — the page shows the code ABCD-EFGH. Approve only if it matches; the code is good for 10 min." }
+  answers["/v1/turn-end"] = { action: "idle", login: "Bus login: open https://kc.example/device," +
+    " log in and type the code ABCD-EFGH shown here; the code is good for 10 min." }
   f.box.idle = true
   await f.emit("agent_settled", { aborted: false })
   await until(() => f.box.notes.some((n) => n.includes("ABCD-EFGH")), "the turn end's login line")

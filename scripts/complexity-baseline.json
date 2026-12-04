@@ -189,7 +189,7 @@
   "services/auth/internal/dircli/dircli.go::check": [27],
   "services/auth/internal/dircli/dircli.go::checkAccount": [16],
   "services/auth/internal/dircli/dircli.go::command": [46],
-  "services/auth/internal/dircli/dircli.go::login": [28],
+  "services/auth/internal/dircli/dircli.go::login": [27],
   "services/auth/internal/directory/directory.go::ClaimAccount": [16],
   "services/auth/internal/directory/directory.go::PutAccount": [16],
   "services/auth/internal/directory/directory.go::SetAccount": [18],

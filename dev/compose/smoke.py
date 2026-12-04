@@ -45,7 +45,7 @@ SERVER = REPO / "mcp" / ".venv" / "bin" / "mattermost-ai-agent-bus-mcp"
 HOME_CH = "web-app"
 MM = "http://localhost:8065"
 ISSUER = "http://127.0.0.1:8081/realms/bus"
-LINK = re.compile(r"open (http\S+) and log in as yourself")
+LINK = re.compile(r"open (http\S+), log in as yourself and type the code (\S+) shown here")
 
 results: list[tuple[str, str, str]] = []
 
@@ -236,7 +236,8 @@ class Agent:
                 if self.approver is None:
                     return True
                 deny = ["--deny"] if self.env_extra.get("_deny") else []
-                r = subprocess.run([sys.executable, str(HERE / "approve.py"), m.group(1), self.approver, *deny],
+                r = subprocess.run([sys.executable, str(HERE / "approve.py"), m.group(1), self.approver, *deny,
+                                    "--code", m.group(2)],
                                    capture_output=True, text=True, check=False)
                 return r.returncode == 0
             await asyncio.sleep(0.5)

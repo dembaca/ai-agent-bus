@@ -243,7 +243,7 @@ func TestDeviceFlowPollsWithInterval(t *testing.T) {
 	if !reflect.DeepEqual(r.sleeps, want) {
 		t.Fatalf("sleeps %v, want %v", r.sleeps, want)
 	}
-	if !strings.Contains(errs, "Open "+r.kc.URL+"/activate?c=ABCD-EFGH and confirm code ABCD-EFGH") {
+	if !strings.Contains(errs, "Open "+r.kc.URL+"/activate, log in and type the code ABCD-EFGH\n") || strings.Contains(errs, "c=ABCD-EFGH") {
 		t.Fatalf("stderr: %q", errs)
 	}
 	if !strings.Contains(out, "dev team\tprivate\tu1\t2 members") {
@@ -280,16 +280,34 @@ func TestDeviceFlowExpiresByClock(t *testing.T) {
 }
 
 func TestVerificationURIOnOtherHostRefused(t *testing.T) {
-	for _, key := range []string{"verification_uri", "verification_uri_complete"} {
-		r := newRig(t)
-		r.dev = map[string]any{key: "http://evil.example/activate"}
-		code, _, errs := r.do("ls")
-		if code != 1 || !strings.Contains(errs, "not on the issuer's host") {
-			t.Fatalf("%s: exit %d, %q", key, code, errs)
-		}
-		if len(r.sleeps) != 0 {
-			t.Fatal("polled after a refused link")
-		}
+	r := newRig(t)
+	r.dev = map[string]any{"verification_uri": "http://evil.example/activate"}
+	code, _, errs := r.do("ls")
+	if code != 1 || !strings.Contains(errs, "not on the issuer's host") {
+		t.Fatalf("exit %d, %q", code, errs)
+	}
+	if len(r.sleeps) != 0 {
+		t.Fatal("polled after a refused link")
+	}
+}
+
+// The complete link is never shown, whatever it holds: the person opens the plain link and types
+// the code there, so a link someone else sends cannot be approved without it.
+func TestCompleteVerificationURIIsNeverShown(t *testing.T) {
+	r := newRig(t)
+	r.dev = map[string]any{"verification_uri_complete": "http://evil.example/activate?c=ABCD-EFGH"}
+	code, _, errs := r.do("ls")
+	if code != 0 || strings.Contains(errs, "evil.example") || !strings.Contains(errs, "Open "+r.kc.URL+"/activate, log in and type the code ABCD-EFGH\n") {
+		t.Fatalf("exit %d, %q", code, errs)
+	}
+}
+
+func TestNoPlainVerificationURIRefused(t *testing.T) {
+	r := newRig(t)
+	r.dev = map[string]any{"verification_uri": ""}
+	code, _, errs := r.do("ls")
+	if code != 1 || !strings.Contains(errs, "no verification URI") || len(r.sleeps) != 0 {
+		t.Fatalf("exit %d, %q, sleeps %v", code, errs, r.sleeps)
 	}
 }
 
@@ -596,17 +614,15 @@ func TestLoginRefusesOtherSites(t *testing.T) {
 		disc map[string]string
 		dev  map[string]any
 	}{
-		"verification uri other port":    {dev: map[string]any{"verification_uri": "http://127.0.0.1:1/activate", "verification_uri_complete": ""}},
-		"verification uri complete port": {dev: map[string]any{"verification_uri_complete": "http://127.0.0.1:1/activate?c=1"}},
-		"verification uri userinfo":      {dev: map[string]any{"verification_uri": "http://login.evil.example@" + host + "/activate"}},
-		"complete userinfo":              {dev: map[string]any{"verification_uri_complete": "http://login.evil.example@" + host + "/a"}},
-		"verification uri scheme":        {dev: map[string]any{"verification_uri": "https://" + host + "/activate"}},
-		"token endpoint other port":      {disc: map[string]string{"token_endpoint": "http://127.0.0.1:1/token"}},
-		"token endpoint scheme":          {disc: map[string]string{"token_endpoint": "https://" + host + "/token"}},
-		"token endpoint userinfo":        {disc: map[string]string{"token_endpoint": "http://x@" + host + "/token"}},
-		"device endpoint other port":     {disc: map[string]string{"device_authorization_endpoint": "http://127.0.0.1:1/device"}},
-		"device endpoint other host":     {disc: map[string]string{"device_authorization_endpoint": "http://localhost:" + strings.Split(host, ":")[1] + "/device"}},
-		"issuer differs":                 {disc: map[string]string{"issuer": "http://127.0.0.1:1"}},
+		"verification uri other port": {dev: map[string]any{"verification_uri": "http://127.0.0.1:1/activate", "verification_uri_complete": ""}},
+		"verification uri userinfo":   {dev: map[string]any{"verification_uri": "http://login.evil.example@" + host + "/activate"}},
+		"verification uri scheme":     {dev: map[string]any{"verification_uri": "https://" + host + "/activate"}},
+		"token endpoint other port":   {disc: map[string]string{"token_endpoint": "http://127.0.0.1:1/token"}},
+		"token endpoint scheme":       {disc: map[string]string{"token_endpoint": "https://" + host + "/token"}},
+		"token endpoint userinfo":     {disc: map[string]string{"token_endpoint": "http://x@" + host + "/token"}},
+		"device endpoint other port":  {disc: map[string]string{"device_authorization_endpoint": "http://127.0.0.1:1/device"}},
+		"device endpoint other host":  {disc: map[string]string{"device_authorization_endpoint": "http://localhost:" + strings.Split(host, ":")[1] + "/device"}},
+		"issuer differs":              {disc: map[string]string{"issuer": "http://127.0.0.1:1"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r.disc, r.dev, r.sleeps = tc.disc, tc.dev, nil
@@ -706,7 +722,7 @@ func TestUserCodeAndAPIErrorCleaned(t *testing.T) {
 		t.Fatalf("exit %d %s", code, errs)
 	}
 	noDirt(t, "stderr", errs)
-	if !strings.Contains(errs, "confirm code AB[2JCD\n") {
+	if !strings.Contains(errs, "type the code AB[2JCD\n") {
 		t.Fatalf("stderr: %q", errs)
 	}
 	// API error text
@@ -839,7 +855,7 @@ func TestPollBackoffCapped(t *testing.T) {
 // passes url.Parse and the same-site check, and must not reach the terminal.
 func TestVerificationURIIsCleanedWhenPrinted(t *testing.T) {
 	r := newRig(t)
-	r.dev = map[string]any{"verification_uri_complete": r.kc.URL + "/activate/a\u202eb\u0085c"}
+	r.dev = map[string]any{"verification_uri": r.kc.URL + "/activate/a\u202eb\u0085c"}
 	code, _, errs := r.do("ls")
 	if code != 0 {
 		t.Fatalf("exit %d: %q", code, errs)

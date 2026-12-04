@@ -14,7 +14,8 @@ Run this one command with the Bash tool, exactly as written, and nothing else:
 Then show the person the lines it printed, as they are, in a code block: no summary, no
 rewording, nothing added. If it printed nothing on stdout, show its stderr the same way.
 
-The link and the code it prints are the person's, for the approval at their machine. Never
+The link and the code it prints are the person's, for the approval at their machine: they
+open the link, log in and type the code there. Never
 post them, nor any part of them, on the bus (no post, reply, ask, file or status), never
 pass them to another tool, and do not repeat them later in this session; the bus server
 refuses a post that carries them (RT-6.34).

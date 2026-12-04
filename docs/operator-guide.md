@@ -471,7 +471,10 @@ authd dir members rm payments-dev --sub <sub>         # someone who left, by id
 
 Where a console serves the settings (the next section), two values: the console's
 address as `CB_SETTINGS_URL` and the fingerprint as `CB_SETTINGS_FINGERPRINT`, plus
-`CB_NATS_CA_FILE` where your NATS certificate needs one, the person's own
+`CB_NATS_CA_FILE` where your NATS certificate needs one, `SSL_CERT_FILE` (a file with
+its CA) where the console's certificate comes from a private CA, since the host fetches the
+served settings with that trust store and no other (it replaces the default one for that
+fetch), the person's own
 `CB_TRUSTED_HUMANS` and, per project, their `CB_MM_PROJECT_CHANNEL` when it is not
 the installation's default. Without a console, twelve values, by hand, out of band:
 
@@ -554,8 +557,9 @@ the console leaves out.
    console**: this guide's hand-out, a chat message to the person. Never copy the
    fingerprint from a page the console shows; it shows none. The person sets them as
    `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT` (under corral both as grants, with
-   `CB_NATS_CA_FILE` read-only where your NATS uses a private CA, and the console's
-   host reachable from the sandbox). A host that is off the bus shows the fingerprint
+   `CB_NATS_CA_FILE` read-only where your NATS uses a private CA, `SSL_CERT_FILE` and its
+   file read-only where the console's certificate comes from a private CA, and the
+   console's host reachable from the sandbox). A host that is off the bus shows the fingerprint
    it computed beside the one it was given: that value is what the console serves, so
    a person must never copy it into `CB_SETTINGS_FINGERPRINT`; when it differs, they
    come back to you.
