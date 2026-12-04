@@ -7196,7 +7196,7 @@ below with their recommendations (bus ask n1:ai-agent-bus-dev:7356, 👍 "all te
 as written"). The crown of a listening coordinator stays with its own issue
 (#539).
 **Built in part** (0.110.0): points 1, 2 and 4 on the console's and on the host's
-side, point 3's packages without their publishing, two parts of point 5 (the login
+side, point 3's packages and their publishing workflow, two parts of point 5 (the login
 command and adding a person by username), decided point 4, the withdrawn claim, and
 point 4's last part, the old release names out of the docs (the *Built (0.110.0)* notes below); what no such
 note names is not built yet. It touches hook trust and release and signing, so every part
@@ -7606,7 +7606,7 @@ from a checkout as before, or as a package whose directory carries
 `build-info.json`, `start.py`, `pins.txt` and `build-pins.txt`, which
 `scripts/pack-packages.sh` writes from a commit's own files and nothing commits. A
 directory inside a checkout is never a package. Publishing them (decided point 3) is
-the next row; the npm names and scope are not set here.
+the next row's, *Built (0.110.0): publishing* below.
 
 - **Point 3's check failed as measured.** `uvx` from git does not install what
   `uv.lock` pins: it has no `--locked`, and without pins it resolved 19 of the 42
@@ -7644,6 +7644,67 @@ the next row; the npm names and scope are not set here.
   Point 3's "a commit cannot be pointed elsewhere" holds for the tree; that the commit
   is one of this repository's releases is the signed tag's and the registry's
   provenance to prove (RISK-42), not the commit's.
+
+**Built (0.110.0): publishing** (plan row 11, #464; RT-6.20 and RT-6.27 step 1;
+RISK-42). `.github/workflows/publish.yml` publishes the OpenCode plugin as
+`@choirbus/opencode` and the pi extension as `@choirbus/pi`, public, on a pushed `v*`
+tag. The scope `@choirbus` is the owner's answer of 2026-12-04 on the bus (ask
+n1:ai-agent-bus-dev:8155), the name the repository will be renamed to. Not run yet: the
+first publish waits for the owner's setup (the operator guide, *Publishing the
+packages*). What the build decided:
+
+- **Three jobs, each with its own rights, none at the top** (`permissions: {}`). The
+  tag check (`contents: read`) runs `scripts/verify-release-tag.sh`: the name exactly
+  `v<x.y.z>` in the console's pin form (`PIN_TAG_RE`), an annotated tag object named as
+  its ref and pointing at a commit, SSH-signed, `git verify-tag` passing against the
+  keys of the repository variable `RELEASE_SIGNERS` (bare keys, the form of the
+  console's signers file; a file inside the checkout is refused, so no key from the
+  tagged tree counts), `.claude-plugin/plugin.json` at the commit naming the version,
+  and the commit an ancestor of `main`; and the run's own commit and ref must be the
+  tag's. The pack job (`contents: read`, no `id-token`) checks out that commit, never
+  the tag's name again, runs `scripts/pack-packages.sh` and `npm pack`, and hands on
+  the two tarballs' sha256 as job outputs. The publish job (`id-token: write` only, in
+  the environment `npm-publish`) checks nothing out and builds nothing: it takes the
+  tarballs whose sha256 match the pack job's outputs, not a file in the artifact, and
+  publishes them with `npm publish --provenance` through npm's trusted publishing, so
+  no npm token is stored anywhere. Every action is pinned by its commit. A re-run for a
+  version npm already has ends at npm's refusal, which the step names as such.
+- **The repository is taken from GitHub at publish time, never written by hand,**
+  because of the planned rename: the workflow passes `github.repository`, and
+  `pack-packages.sh` writes it into `build-info.json` and into each packed
+  `package.json` (`git+https://github.com/<repository>.git`, the directory), which
+  npm's provenance and trusted publishing compare. `start.py` fetches the MCP server
+  from that repository, **but only from its own list** `REPOSITORIES`, today exactly
+  `dembaca/ai-agent-bus`, compared as written (no host, no `.git`, no path, no other
+  case), and only beside the start's own commit; every other value refuses the start
+  before any uv or git call. `pack-packages.sh` reads the same list from the packed
+  commit's `start.py`, so a fork's workflow fails at pack. The list holds only a
+  repository that exists: the agents' `gh` acts with the owner's account today, so an
+  allow-listed name not yet created is only as safe as that account. The rename's PR
+  adds `dembaca/choirbus` in that one place, and a later one drops the old name. A
+  rewritten `build-info.json` can therefore name a commit of the writer's choice from
+  one listed repository, nothing else (RISK-37).
+- **Names in the tree, version only in the package.** `opencode/package.json` and
+  `pi/package.json` carry the final names, a `files` list and `publishConfig.access`
+  `public`, and keep `"private": true` and no version, so `npm publish` in a checkout
+  refuses; `pack-packages.sh` writes the version and drops `private` in the packed copy
+  only.
+- **What guards the workflow lies outside the tree.** GitHub runs `publish.yml` from
+  the tagged commit, so its tag check cannot guard against a tag someone else pushed
+  with a changed workflow. The guards are the owner's settings: a tag ruleset that lets
+  only the owner create, update or delete `v*` tags, the environment `npm-publish`
+  with the owner as required reviewer and `v*` tags only, and the trusted publisher on
+  npmjs.com bound to this repository, `publish.yml` and that environment. The agents
+  get a fine-grained GitHub token of their own for this repository, contents and pull
+  requests only, no administration and no environments, outside the ruleset's bypass
+  (the owner's answer of 2026-12-04, bus ask n1:ai-agent-bus-dev:8367); until it is in
+  place their `gh` acts with the owner's token, and these guards are conduct, not
+  limits (RISK-42). Agents never create or push a tag, never publish, never approve
+  the environment and never change these settings.
+- **A dry run on a pull request:** `checks.yml`'s `publish-dry-run` packs the head
+  with `plugin.json`'s version and `npm pack --dry-run`s both, `contents: read` only,
+  when the packages' files, these scripts or `publish.yml` change. The informational
+  `release-tag.yml` is gone: its name check is part of the tag check.
 
 **Built (0.110.0): the withdrawn claim (decided point 4)** (plan row 12; the bridge,
 RT-6.30 step 2). The bridge's operator sets `CB_BRIDGE_RELEASE_WITHDRAWN`, the

@@ -68,12 +68,16 @@ import from `@opencode/plugin` is types.
 
 Without a checkout the plugin runs as a package
 ([RT-6.20 step 1](../docs/arc42/06-runtime-view.md#620-opencode-turn-cycle-through-its-plugin)):
-`scripts/pack-packages.sh <commit> <version> <out dir>` lays out `<out dir>/opencode`
+`scripts/pack-packages.sh <commit> <version> <out dir> <repository>` lays out `<out dir>/opencode`
 with the plugin's files of that commit, the bus skill, `start.py`, `build-info.json`
-(`{"commit": "<40 hex>", "version": "x.y.z"}`), `pins.txt` (the MCP server's
+(`{"commit": "<40 hex>", "version": "x.y.z", "repository": "<owner>/<name>"}`), `pins.txt` (the MCP server's
 dependencies at that commit's `uv.lock`, with hashes) and `build-pins.txt` (what their
-builds need, with hashes). The publishing workflow will publish it from the signed tag
-(not yet: until then name that directory in a `plugins` entry, `file:///…/out/opencode`).
+builds need, with hashes). From 0.110.0 the publishing workflow publishes it on npm as
+`@choirbus/opencode`, from the owner's signed tag only and with npm's provenance
+([operator guide](../docs/operator-guide.md#publishing-the-packages-the-repositorys-owner)).
+Once the release's version is there, install it from npm, `opencode plugin add
+@choirbus/opencode`, or name `@choirbus/opencode` in a `plugins` entry as above, with the
+options; a directory laid out by hand is named as `file:///…/out/opencode`.
 A plugin whose directory carries `build-info.json` and no option `root` or
 `CB_AGENT_BUS_ROOT` naming a checkout starts the MCP server as `<python> -I <package>/start.py <commit>
 <package> <environment> mattermost-ai-agent-bus-mcp`, where `<python>` is what
@@ -81,7 +85,8 @@ A plugin whose directory carries `build-info.json` and no option `root` or
 environment of the workspace): `start.py` makes the commit's own
 environment once (`uv venv`; the dependencies with `uv pip install --require-hashes`;
 the MCP server itself with `--no-deps` from
-`git+https://github.com/dembaca/ai-agent-bus@<commit>#subdirectory=mcp`; a marker
+`git+https://github.com/<repository>@<commit>#subdirectory=mcp`, the repository
+`build-info.json` names and only one of `start.py`'s list, today `dembaca/ai-agent-bus`; a marker
 written last) and then runs the server from it. The plugin hands the server
 `CB_RUNNING_COMMIT` (the commit, which `bus_info`'s pin compares and the server's start
 check holds to the installed one) and takes the skill from the package.
@@ -95,7 +100,9 @@ environment lies in `${XDG_CACHE_HOME:-~/.cache}/ai-agent-bus/venvs/<commit>`, s
 delete (the next start makes it again). Without `uv` or `git` on `PATH`, or with a
 `build-info.json` whose commit is not exactly 40 lower-case hex digits, or a `pins.txt`
 or `build-pins.txt` that is missing or holds no hashed pin, the plugin adds no server and
-says why once in OpenCode's log; it never starts one without its pins. A directory inside a checkout
+says why once in OpenCode's log; it never starts one without its pins. A `build-info.json`
+without a repository, or with one that is not on `start.py`'s list, or naming another commit,
+is refused by `start.py` before any uv or git call, with the reason in OpenCode's MCP status. A directory inside a checkout
 (`mcp/pyproject.toml` beside it) is never a package: a `build-info.json` there is
 ignored. A first start that cannot fetch (no network, github.com or PyPI unreachable, a
 slow clone) or a hash that does not match ends within 180 s (the server's `timeout.startup` in OpenCode's MCP schema; that OpenCode applies it to a server a plugin adds is not tested yet) with uv's reason in OpenCode's MCP status;

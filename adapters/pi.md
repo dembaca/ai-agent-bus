@@ -47,12 +47,17 @@ in pi's environment. It needs no `npm install`: its only import from pi is types
 
 Without a checkout the extension runs as a package
 ([RT-6.27 step 1](../docs/arc42/06-runtime-view.md#627-pi-turn-cycle-through-its-extension)):
-`scripts/pack-packages.sh <commit> <version> <out dir>` lays out `<out dir>/pi` with
+`scripts/pack-packages.sh <commit> <version> <out dir> <repository>` lays out `<out dir>/pi` with
 the extension of that commit, the bus skill, `start.py`, `build-info.json`
-(`{"commit": "<40 hex>", "version": "x.y.z"}`), `pins.txt` (the MCP server's
+(`{"commit": "<40 hex>", "version": "x.y.z", "repository": "<owner>/<name>"}`), `pins.txt` (the MCP server's
 dependencies at that commit's `uv.lock`, with hashes) and `build-pins.txt` (what their
-builds need, with hashes). The publishing workflow will publish it from the signed tag
-(not yet: until then link or name `<out dir>/pi/mattermost-agent-bus.ts` as above). An
+builds need, with hashes). From 0.110.0 the publishing workflow publishes it on npm as
+`@choirbus/pi`, from the owner's signed tag only and with npm's provenance
+([operator guide](../docs/operator-guide.md#publishing-the-packages-the-repositorys-owner)).
+Once the release's version is there, install it from npm into a directory of your own
+(`npm install --prefix ~/.pi/agent/choirbus @choirbus/pi@<version>`) and link or name its
+`node_modules/@choirbus/pi/mattermost-agent-bus.ts` as above; a directory laid out by hand
+is linked or named as `<out dir>/pi/mattermost-agent-bus.ts`. An
 extension whose directory carries `build-info.json` and no `CB_AGENT_BUS_ROOT` naming a
 checkout registers the MCP server as `<python> -I <package>/start.py <commit> <package>
 <environment> mattermost-ai-agent-bus-mcp`, with the interpreter found as for OpenCode, the start OpenCode's plugin uses
@@ -68,7 +73,9 @@ environment lies in `${XDG_CACHE_HOME:-~/.cache}/ai-agent-bus/venvs/<commit>`, s
 delete (the next start makes it again). Without `uv` or `git` on `PATH`, or with a
 `build-info.json` whose commit is not exactly 40 lower-case hex digits, or a `pins.txt`
 or `build-pins.txt` that is missing or holds no hashed pin, the extension adds no server and
-says why in pi's UI; it never starts one without its pins. A directory inside a checkout
+says why in pi's UI; it never starts one without its pins. A `build-info.json` without a
+repository, or with one that is not on `start.py`'s list (today `dembaca/ai-agent-bus`), or
+naming another commit, is refused by `start.py` before any uv or git call, with the reason in `/mcp`. A directory inside a checkout
 (`mcp/pyproject.toml` beside it) is never a package: a `build-info.json` there is
 ignored. A first start that cannot fetch (no network, github.com or PyPI unreachable, a
 slow clone) or a hash that does not match ends within 180 s (the server's `timeout`) with uv's reason in `/mcp`;

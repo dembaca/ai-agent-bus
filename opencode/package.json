@@ -1,9 +1,18 @@
 {
-  "name": "opencode-ai-agent-bus",
+  "name": "@choirbus/opencode",
   "private": true,
   "description": "The AI agent bus (chat: Mattermost) as an OpenCode plugin (plugin API V2, OpenCode 2.x): see adapters/opencode.md",
   "type": "module",
   "main": "server.ts",
+  "files": [
+    "server.ts",
+    "plugin/",
+    "skills/",
+    "start.py",
+    "build-info.json",
+    "pins.txt",
+    "build-pins.txt"
+  ],
   "license": "MIT",
   "scripts": {
     "test": "node --test test/plugin.test.ts",
@@ -19,5 +28,8 @@
     "@opencode/plugin": "~2.4.1",
     "typescript": "5.9.3",
     "@types/node": "24.10.1"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

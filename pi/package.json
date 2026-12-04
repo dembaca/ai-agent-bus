@@ -1,8 +1,16 @@
 {
-  "name": "pi-ai-agent-bus",
+  "name": "@choirbus/pi",
   "private": true,
   "description": "The AI agent bus (chat: Mattermost) as a pi extension (pi-coding-agent 1.3): see adapters/pi.md",
   "type": "module",
+  "files": [
+    "mattermost-agent-bus.ts",
+    "skills/",
+    "start.py",
+    "build-info.json",
+    "pins.txt",
+    "build-pins.txt"
+  ],
   "license": "MIT",
   "scripts": {
     "test": "node --test test/extension.test.ts"
@@ -15,5 +23,8 @@
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "^1.3.0"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

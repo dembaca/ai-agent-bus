@@ -91,6 +91,19 @@ exclude = ["testrig/tests/*", "testrig/README.md"]
 docs = ["docs/arc42/09-architecture-decisions.md"]
 
 [[rule]]
+name = "release: the tag check, the packages and their publishing"
+paths = [
+  "scripts/verify-release-tag.sh",
+  "scripts/pack-packages.sh",
+  "scripts/package-start.py",
+  ".github/workflows/publish.yml",
+]
+docs = [
+  "docs/arc42/09-architecture-decisions.md",
+  "docs/operator-guide.md",
+]
+
+[[rule]]
 name = "version bump"
 paths = [".claude-plugin/plugin.json"]
 docs = ["CHANGELOG.md"]

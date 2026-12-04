@@ -1,0 +1,184 @@
+name: publish packages
+
+# The OpenCode plugin (@choirbus/opencode) and the pi extension (@choirbus/pi) on npm,
+# only from a verified, signed release tag (ADR-015, the addition of 2026-12-03, point
+# 3, and its note "Built (0.110.0): publishing"; RT-6.20 and RT-6.27 step 1; RISK-42).
+#
+#   verify  (contents: read)   the tag: v<x.y.z>, annotated, SSH-signed by a key of the
+#                              repository variable RELEASE_SIGNERS (settings, never the
+#                              tagged tree), naming plugin.json's version, on main
+#   pack    (contents: read)   exactly the verified commit, laid out and `npm pack`ed;
+#                              the tarballs' sha256 are this job's outputs
+#   publish (id-token: write)  no checkout, no build: the tarballs whose sha256 match the
+#                              pack job's outputs, `npm publish` through npm's trusted
+#                              publishing (OIDC, provenance), in the environment
+#                              npm-publish, which the owner approves
+#
+# GitHub runs this file from the tagged commit, so the verify job cannot guard against
+# a tag someone else pushed: that guard is the tag ruleset and the environment's
+# reviewer, outside the tree (docs/operator-guide.md, "Publishing the packages").
+# No NPM_TOKEN and no token in an .npmrc: npm trusts this workflow file, this
+# repository and the environment, as the trusted publisher set on npmjs.com names them.
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+# One publish per tag at a time; a second push of the same name waits, never cancels.
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: verify the signed tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.tag.outputs.commit }}
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: the tag object as pushed, and main
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          git fetch --no-tags --force origin "+refs/tags/${TAG}:refs/tags/${TAG}" \
+            "+refs/heads/main:refs/remotes/origin/main"
+      - name: verify against the release keys of the repository's settings
+        id: tag
+        env:
+          TAG: ${{ github.ref_name }}
+          RELEASE_SIGNERS: ${{ vars.RELEASE_SIGNERS }}
+        run: |
+          if [ "$GITHUB_REF" != "refs/tags/$TAG" ]; then
+            echo "::error::not a tag push ($GITHUB_REF)"; exit 1
+          fi
+          if [ -z "$RELEASE_SIGNERS" ]; then
+            echo "::error::the repository variable RELEASE_SIGNERS is not set: nothing is published"; exit 1
+          fi
+          signers="$RUNNER_TEMP/release-signers"
+          printf '%s\n' "$RELEASE_SIGNERS" > "$signers"
+          commit="$(scripts/verify-release-tag.sh "$TAG" "$signers" origin/main)"
+          if [ "$commit" != "$GITHUB_SHA" ]; then
+            echo "::error::the tag's commit $commit is not this run's $GITHUB_SHA"; exit 1
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "verified $TAG at $commit"
+
+  pack:
+    name: pack the verified commit
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      opencode: ${{ steps.pack.outputs.opencode }}
+      opencode_sha256: ${{ steps.pack.outputs.opencode_sha256 }}
+      pi: ${{ steps.pack.outputs.pi }}
+      pi_sha256: ${{ steps.pack.outputs.pi_sha256 }}
+    steps:
+      # The commit the verify job named, never the tag's name again.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with:
+          node-version: 24
+      - name: lay out and npm pack both packages
+        id: pack
+        env:
+          COMMIT: ${{ needs.verify.outputs.commit }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          [ "$(git rev-parse HEAD)" = "$COMMIT" ] || { echo "::error::checked out $(git rev-parse HEAD), not $COMMIT"; exit 1; }
+          out="$RUNNER_TEMP/packages"
+          tarballs="$RUNNER_TEMP/tarballs"
+          mkdir -p "$tarballs"
+          scripts/pack-packages.sh "$COMMIT" "$VERSION" "$out" "$REPOSITORY"
+          for pkg in opencode pi; do
+            file="$(cd "$out/$pkg" && npm pack --ignore-scripts --pack-destination "$tarballs" --json | jq -r '.[0].filename')"
+            [ "$file" = "choirbus-$pkg-$VERSION.tgz" ] || { echo "::error::npm pack wrote $file"; exit 1; }
+            sum="$(sha256sum "$tarballs/$file" | cut -d' ' -f1)"
+            echo "$pkg=$file" >> "$GITHUB_OUTPUT"
+            echo "${pkg}_sha256=$sum" >> "$GITHUB_OUTPUT"
+            echo "$file $sum"
+            tar -tzf "$tarballs/$file"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: packages
+          path: ${{ runner.temp }}/tarballs/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: publish to npm (trusted publishing)
+    needs: [verify, pack]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The owner approves this environment; it takes v* tags only.
+    environment: npm-publish
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: packages
+          path: ${{ runner.temp }}/tarballs
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with:
+          node-version: 24
+      - name: npm 11.5.1 or later (trusted publishing)
+        run: |
+          have="$(npm --version)"
+          if [ "$(printf '%s\n' 11.5.1 "$have" | sort -V | head -n 1)" != 11.5.1 ]; then
+            npm install -g npm@11
+          fi
+          npm --version
+      - name: the tarballs the pack job hashed, nothing else
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          OPENCODE: ${{ needs.pack.outputs.opencode }}
+          OPENCODE_SHA256: ${{ needs.pack.outputs.opencode_sha256 }}
+          PI: ${{ needs.pack.outputs.pi }}
+          PI_SHA256: ${{ needs.pack.outputs.pi_sha256 }}
+        run: |
+          cd "$RUNNER_TEMP/tarballs"
+          if [ "$OPENCODE" != "choirbus-opencode-$VERSION.tgz" ] || [ "$PI" != "choirbus-pi-$VERSION.tgz" ]; then
+            echo "::error::unexpected tarball names: $OPENCODE $PI"; exit 1
+          fi
+          held="$(find . -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | tr '\n' ' ')"
+          if [ "$held" != "$OPENCODE $PI " ]; then
+            echo "::error::the artifact holds other files: $held"; exit 1
+          fi
+          printf '%s  %s\n' "$OPENCODE_SHA256" "$OPENCODE" "$PI_SHA256" "$PI" | sha256sum --strict -c -
+      - name: npm publish
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          OPENCODE: ${{ needs.pack.outputs.opencode }}
+          PI: ${{ needs.pack.outputs.pi }}
+        run: |
+          cd "$RUNNER_TEMP/tarballs"
+          failed=0
+          for file in "$OPENCODE" "$PI"; do
+            name="@choirbus/$(basename "$file" "-$VERSION.tgz" | sed 's/^choirbus-//')"
+            if npm publish "./$file" --access public --provenance --ignore-scripts; then
+              echo "published $name@$VERSION"
+            else
+              echo "::error::npm refused $name@$VERSION. If it is already published (a re-run of this workflow), that is npm's rule: a version is published once and never replaced; publish a new version from a new signed tag."
+              failed=1
+            fi
+          done
+          exit $failed
