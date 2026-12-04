@@ -14,9 +14,10 @@ import './matrix.css'
 // tint and its Badge settle in. Poster (reduced motion): the full table with
 // the tint.
 //
-// Wide 880 x 322: card 24px in from each side and the top, off the bottom by
-// its padding. Compact 358 x 512: transposed, harnesses as rows and the three
-// features as numbered columns, named in a key under the grid.
+// Wide 1010 x 364: card 24px in from each side and the top, off the bottom by
+// its padding; nine harness columns, four feature rows. Compact 358 x 572:
+// transposed, harnesses as rows and the four features as numbered columns,
+// named in a key under the grid.
 
 type S = { lit: boolean }
 const initial: S = { lit: false }
@@ -32,17 +33,19 @@ type Mark = 'y' | 'n' | 's' | number // a number: partly, see that note; s: plan
 const HARNESS: { name: string; sub: string; soon?: boolean }[] = [
   { name: 'Claude Code', sub: 'with corral' },
   { name: 'Claude Code', sub: 'without' },
-  { name: 'Cursor', sub: '' },
+  { name: 'Cursor', sub: 'bot setup only' },
   { name: 'OpenCode', sub: 'plugin' },
   { name: 'OpenCode', sub: 'with corral' },
   { name: 'pi', sub: 'with corral' },
   { name: 'pi', sub: 'without' },
-  { name: 'Codex', sub: '' },
+  { name: 'Codex', sub: 'bot setup only' },
+  { name: 'Vibe', sub: 'basic' },
 ]
 const ROWS: { label: string; note?: number; marks: Mark[] }[] = [
-  { label: 'Messages pushed in', marks: [1, 1, 'n', 2, 2, 2, 2, 'n'] },
-  { label: 'Turn hooks', marks: ['y', 'y', 'n', 'y', 'y', 'y', 'y', 'n'] },
-  { label: 'Permission prompts by DM', marks: [1, 1, 'n', 'n', 'n', 'n', 'n', 'n'] },
+  { label: 'Messages pushed in', marks: [1, 1, 'n', 2, 2, 2, 2, 'n', 'n'] },
+  { label: 'Turn hooks', marks: ['y', 'y', 'n', 'y', 'y', 'y', 'y', 'n', 'n'] },
+  { label: 'Permission prompts by DM', marks: [1, 1, 'n', 'n', 'n', 'n', 'n', 'n', 'n'] },
+  { label: 'Login without a bot', marks: ['y', 'y', 'n', 'y', 'y', 'y', 'y', 'n', 'y'] },
 ]
 
 function MarkCell({ m }: { m: Mark }) {
@@ -161,7 +164,7 @@ function Scene({ s, layout }: { s: S; layout: Layout }) {
 
 export default function Matrix({ theme }: { theme: Theme }) {
   return (
-    <Stage<S> width={880} height={322} compact={{ below: 760, width: 358, height: 512 }} initial={initial} poster={poster} script={script} play="once" theme={theme} className="mx">
+    <Stage<S> width={1010} height={364} compact={{ below: 760, width: 358, height: 572 }} initial={initial} poster={poster} script={script} play="once" theme={theme} className="mx">
       {(s, _rect, layout) => <Scene s={s} layout={layout} />}
     </Stage>
   )

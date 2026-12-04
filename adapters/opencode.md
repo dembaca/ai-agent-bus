@@ -150,8 +150,8 @@ from your operator, `CB_SETTINGS_URL` (the console's address) and
 `environment` option (above) or in the environment of the OpenCode process that serves
 the project ([below](#the-environment-is-the-services)); under corral as grants into the
 sandbox ([the corral guide](corral.md#a-worked-corralyml)). The values and the case
-without a console are in the README's quick start, step 3
-([README](../README.md#quick-start)); what the server does with them:
+without a console are in the operator guide
+([what you hand to a person](../docs/operator-guide.md#10-what-you-hand-to-a-person)); what the server does with them:
 [the console serves a person's settings (RT-6.48)](../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings).
 
 ## Login

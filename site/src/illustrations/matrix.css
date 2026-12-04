@@ -30,7 +30,7 @@
     top: 0;
     bottom: 0;
     left: calc(var(--mx-pad) + var(--mx-label));
-    width: calc((100% - 2 * var(--mx-pad) - var(--mx-label)) / 8);
+    width: calc((100% - 2 * var(--mx-pad) - var(--mx-label)) / 9);
     background: var(--ss-accent-soft);
     opacity: 0;
     transition: opacity 0.9s cubic-bezier(0.25, 0.8, 0.25, 1);
@@ -43,7 +43,7 @@
   & .mx-row {
     position: relative;
     display: grid;
-    grid-template-columns: var(--mx-label) repeat(8, minmax(0, 1fr));
+    grid-template-columns: var(--mx-label) repeat(9, minmax(0, 1fr)); /* one per harness */
     align-items: center;
     height: 42px;
     border-bottom: 1px solid var(--ss-line-faint);
@@ -174,7 +174,7 @@
   & .mx-crow {
     position: relative;
     display: grid;
-    grid-template-columns: 104px repeat(7, minmax(0, 1fr));
+    grid-template-columns: 104px repeat(4, minmax(0, 1fr)); /* one per feature row */
     align-items: center;
     height: 40px;
     border-bottom: 1px solid var(--ss-line-faint);

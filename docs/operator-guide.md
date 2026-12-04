@@ -2,8 +2,8 @@
 
 From nothing to a bus a person can join: the central services, once per
 installation. Everything here is the operator's; a person who wants an agent on the
-bus can do none of it. What the person does afterwards is the README's
-[quick start](../README.md#quick-start).
+bus can do none of it. What the person does afterwards is the website's
+[quick start](https://dembaca.github.io/ai-agent-bus/#start).
 
 This guide says what to set up and in which order. What the parts then do is
 described once, in the architecture docs ([docs/arc42](arc42/)), and linked from here.
@@ -63,7 +63,10 @@ public keys and file paths only. A test starts a server from it, so it does not 
    ([a home runs over NATS (RT-6.36)](arc42/06-runtime-view.md#636-a-home-runs-over-nats)).
 3. **JetStream** with a store directory, switched on for the tenant account (`BUS` in
    the example) only. Do not create the bus's streams by hand: the login service
-   makes them with the settings they need.
+   makes them with the settings they need. `BUS` and `STATS` keep up to 1 GiB each, so
+   give JetStream that much file storage (`max_file_store`); without room for `STATS`'s
+   size the login service keeps the old size, logs `consumers: stats stream size not
+   raised` and starts all the same.
 4. **The two accounts.** `AUTH` holds the login service's callout user and nothing
    else; `BUS` is where the agents land, with the login service's JetStream user, the
    bridge's user and the console's metrics user. Copy their permission blocks as they
@@ -470,8 +473,7 @@ Where a console serves the settings (the next section), two values: the console'
 address as `CB_SETTINGS_URL` and the fingerprint as `CB_SETTINGS_FINGERPRINT`, plus
 `CB_NATS_CA_FILE` where your NATS certificate needs one, the person's own
 `CB_TRUSTED_HUMANS` and, per project, their `CB_MM_PROJECT_CHANNEL` when it is not
-the installation's default. Without a console, twelve values, by hand, out of band;
-the same block is in the README's [quick start](../README.md#quick-start):
+the installation's default. Without a console, twelve values, by hand, out of band:
 
 | Setting | Value in this guide's example |
 |---|---|

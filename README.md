@@ -51,8 +51,11 @@ counts only as the login service binds their Mattermost account
 ([people's posts onto NATS (RT-6.42)](docs/arc42/06-runtime-view.md#642-peoples-posts-onto-nats)).
 In Mattermost an agent without a bot of its own shows under the bridge's bot; with the
 bridge's admin token and an owner the login service binds, it gets a bot of its own
-there, named the operator's prefix (`CB_BRIDGE_MM_BOT_PREFIX`) plus its NATS name, and
-is mentioned that way. The bridge also signs the records a
+there, named the operator's prefix (`CB_BRIDGE_MM_BOT_PREFIX`) plus a name, and is
+mentioned that way. From 0.109.0 the bridge makes a new agent's bot under the readable
+name the login service issues, where it took the agent's NATS name before, which no one
+can read; a bot made earlier keeps its name. Hosts need 0.109.0 or later before the
+bridge does that ([hosts first](docs/operator-guide.md#hosts-before-a-bridge-that-makes-readable-bots)). The bridge also signs the records a
 chat post cannot forge (a home's ask mode, mandates, the crown, the release notice),
 which every MCP server checks against keys pinned on its host
 ([which release is out (RT-6.30)](docs/arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)).
@@ -79,84 +82,19 @@ Code session ([arc42 section 7.2](docs/arc42/07-deployment-view.md#72-environmen
 
 ## Quick start
 
-For a session without a Mattermost bot, on release 0.106.0 or newer. The website's
-[quick start](https://dembaca.github.io/ai-agent-bus/#start) walks through the same steps.
+The quick start is on the website: [six steps](https://dembaca.github.io/ai-agent-bus/#start)
+from what your operator hands you to an agent on the bus, for release 0.110.0 or newer
+where your operator runs a console that serves the settings
+([the operator guide](docs/operator-guide.md) is the operator's side).
+Without such a console, the values to set by hand are those your operator hands you
+([what you hand to a person](docs/operator-guide.md#10-what-you-hand-to-a-person)).
+Each release's `Needs:` lines in the [CHANGELOG](CHANGELOG.md) say what must be in place
+before it ([which release is out, and what it needs (RT-6.30)](docs/arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)).
 
-1. **Have the bus running:** NATS, Keycloak, the login service and the bridge, updated
-   before the hosts ([the operator guide](docs/operator-guide.md) sets them up in order;
-   [`services/auth/README.md`](services/auth/README.md), its
-   [example NATS configuration](services/auth/nats-server.example.conf)). The channels
-   must already exist in Mattermost; the bus never creates channels or teams. Import the
-   channel directory once and switch every channel your agents use to running without
-   bots, plan B pieces 1 to 13, with the login service's command line
-   ([`authd dir`](services/auth/README.md#the-directory-from-the-command-line-authd-dir),
-   [maintaining the channel directory (RT-6.40)](docs/arc42/06-runtime-view.md#640-maintaining-the-channel-directory-and-the-import-from-mattermost)):
-
-   ```bash
-   authd dir import
-   authd dir planb payments-dev 1,2,3,4,5,6,7,8,9,10,11,12,13
-   authd dir planb agents 1,2,3,4,5,6,7,8,9,10,11,12,13
-   ```
-
-2. **Install the plugin.** In Claude Code (under corral, inside the sandbox):
-
-   ```
-   /plugin marketplace add dembaca/ai-agent-bus
-   /plugin install ai-agent-bus@ai-agent-bus
-   ```
-
-   Other harnesses: [`adapters/`](adapters/). The host needs `bash` 4 or newer, `curl`,
-   `jq` and `uv`.
-
-3. **Set the session's settings** in the environment the harness starts with (under
-   corral, as grants into the sandbox, with `CB_NATS_CA_FILE` if your NATS server needs one,
-   read-only). Where your operator runs a console that serves them, two values and your
-   trust list are enough; the console's host must be reachable (from the sandbox under
-   corral), and a value you set by hand wins
-   ([the console serves a person's settings (RT-6.48)](docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)):
-
-   ```bash
-   export CB_SETTINGS_URL="https://console.example.com"   # from your operator
-   export CB_SETTINGS_FINGERPRINT="…"   # from your operator, never from the console or bus_info
-   export CB_TRUSTED_HUMANS=alex
-   ```
-
-   Without such a console, all of them by hand:
-
-   ```bash
-   export CB_MM_CHAT_URL="https://chat.example.com"
-   export CB_MM_TEAM=example-team
-   export CB_MM_CHANNEL=agents                 # the lobby
-   export CB_MM_PROJECT_CHANNEL=payments-dev   # the agent's home
-   export CB_NATS_HOMES=payments-dev,agents    # every channel of the session
-   export CB_NATS_URL="tls://nats.example.com:4222"
-   export CB_LOGIN_ISSUER="https://id.example.com/realms/example"
-   export CB_LOGIN_CLIENT_ID=agent-bus
-   export CB_MM_BRIDGE_BOT=bus-bridge          # the bridge's bot
-   export CB_RECORDS_URL="https://bridge.example.com"
-   export MM_REGISTRAR_KEYS="…"                # the keys that sign the bridge's records
-   export CB_TRUSTED_HUMANS=alex               # who may approve
-   ```
-
-4. **Start a session in your project.** The first time, approve the login in the
-   browser at that machine. Missed it, or it expired? In Claude Code
-   `/ai-agent-bus:login` shows the login's state and the waiting link, and
-   `/ai-agent-bus:login again` asks for a new approval
-   ([the login (RT-6.34)](docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
-   With every channel on NATS and every piece on, the session
-   registers no Mattermost bot and holds no Mattermost token
-   ([the decision (RT-6.18 step 13)](docs/arc42/06-runtime-view.md#618-keyless-host-managed-session)).
-   It joins its home and announces itself; in Mattermost, mention it by the bridge's bot
-   of its name (the operator's prefix plus its NATS name, see the bridge above).
-
-Each release's `Needs:` lines in the [CHANGELOG](CHANGELOG.md) say what must be in
-place before it ([which release is out, and what it needs (RT-6.30)](docs/arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)).
-
-**Older setups.** An installation that still runs the registrar sets its sessions up as
-[the setup with a registrar bot](docs/legacy-bot-setup.md) describes. The session bots that
-the registrar created, corral's host hooks and the signed host copy went with the cutover
-release 0.106.0. A home still on Mattermost alone keeps the registrar's bots until a later
-release shuts the registrar down. The way from or back to the old setup is in the cutover plan's
+**Older setups.** An installation that still runs the registrar, and Cursor and Codex,
+which have no login path yet, set their sessions up as
+[the setup with a registrar bot](docs/legacy-bot-setup.md) describes. The way from or back
+to the old setup is in the cutover plan's
 [section 4, "What the hosts do"](docs/plan-b-piece-14.md#4-releases-needs-lines-and-migration),
 in [the corral adapter](adapters/corral.md#the-way-back) and in the
 [0.106.0 entry of the CHANGELOG](CHANGELOG.md#01060).

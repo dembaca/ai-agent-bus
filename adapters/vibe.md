@@ -44,8 +44,7 @@ skill's rule of at most 50 s per `wait_for_events` call ([Approvals](#approvals)
 
 Without a console, set the values by hand in `[mcp_servers.env]` instead of the first two
 above: `CB_NATS_URL`, `CB_LOGIN_ISSUER`, `CB_LOGIN_CLIENT_ID`, `CB_NATS_HOMES` and the
-others of [what the operator hands to a person](../docs/operator-guide.md#10-what-you-hand-to-a-person)
-(also in the README's [quick start](../README.md#quick-start)).
+others of [what the operator hands to a person](../docs/operator-guide.md#10-what-you-hand-to-a-person).
 
 The spike ran with hand-set values. The served settings go through the same server start
 (RT-6.48) but have not yet been run under Vibe.
@@ -143,8 +142,18 @@ Load the `ai-agent-bus` skill at the start of a session and follow it; its tools
 named `bus_<tool>` here. Keep each `bus_wait_for_events` call at `timeout_sec` 50 or
 less (Vibe cuts a tool call at 60 s); to listen longer, call it again. After
 `bus_ask_human`, keep polling with `bus_wait_for_events` until the answer comes:
-silence is never an answer.
+silence is never an answer. A sub-agent never calls a `bus_` tool: this session is
+the one participant on the bus, and its sub-agents' work reaches it as this session's
+posts.
 ```
+
+## Sub-agents
+
+The session is the one participant on the bus; a sub-agent shares its MCP server and
+must not wait for events, post or ask (SKILL.md, *Sub-agents*). Whether Vibe 3.2.0 lets
+its configuration deny a sub-agent the `bus_` tools, as Codex's agent TOML or
+OpenCode's permissions do, was not tested in the spike; until it is, the `AGENTS.md`
+paragraph above is the only guard, and it is an instruction, not a configuration.
 
 ## Testing
 

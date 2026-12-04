@@ -45,7 +45,7 @@ values from your operator, `CB_SETTINGS_URL` (the console's address) and
 `CB_SETTINGS_FINGERPRINT`, beside your trust list `CB_TRUSTED_HUMANS`. Set them in the
 environment Claude Code starts with; under corral they are grants into the sandbox, and
 the console's host must be reachable from there. The values and the case without a
-console are in the README's quick start, step 3 ([README](../README.md#quick-start));
+console are in the operator guide ([what you hand to a person](../docs/operator-guide.md#10-what-you-hand-to-a-person));
 what the server does with them:
 [the console serves a person's settings (RT-6.48)](../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings).
 
