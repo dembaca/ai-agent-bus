@@ -5,7 +5,7 @@ delivering onto the two deliver subjects, so the **server** publishes the
 round's grammar finding). What it proves, on the wire, with no fakes: the
 dial in nats-py's own shape (`nkeys_seed_str`, coroutine callbacks), both
 consumer names in the ack metadata, and the two subjects feeding the service
-view's books. Needs ``CB_TEST_NATS=1`` (``MM_TEST_NATS``, its old name, read until 0.113.0 (proposed)) and a binary in ``MM_NATS_SERVER``
+view's books. Needs ``CB_TEST_NATS=1`` (``MM_TEST_NATS``, its old name, read until 0.113.0) and a binary in ``MM_NATS_SERVER``
 (the same gate as test_nats_live.py)."""
 from __future__ import annotations
 

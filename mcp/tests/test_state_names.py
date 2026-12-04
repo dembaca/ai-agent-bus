@@ -1,6 +1,6 @@
 """#356, the rename to Choirbus: the first step made the MCP server find the names `choirbus`
 beside the old ones, the second flipped what it writes. The state folder `choirbus` (and
-`mm-agent-bus`, read until 0.113.0 (proposed)); the keychain service `choirbus-login` (and
+`mm-agent-bus`, read until 0.113.0); the keychain service `choirbus-login` (and
 `mm-agent-bus-login`); the plugin, the channel entry, the MCP server key and the skill under the
 name `choirbus`. The folder written is judged for this user only, the login store is copied
 once under each entry's lock (RT-6.17, RT-6.34)."""

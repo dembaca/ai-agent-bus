@@ -14,8 +14,7 @@ before 0.5.0 are described in the git history.
   tool names and the skill under the name `choirbus` count as the bus's (update notice,
   stale-copy guard RT-6.10, channel detection, token split). Everything is still written under
   today's names, and a copy of the login store waits for the release that switches the folder.
-  How long the old names stay read is proposed as until 0.113.0 and waits for the owner's
-  decision (#356). The live NATS tests take `CB_TEST_NATS=1` (`MM_TEST_NATS` still read). No
+  The old names are read until 0.113.0 (the owner's decision, #356). The live NATS tests take `CB_TEST_NATS=1` (`MM_TEST_NATS` still read). No
   behaviour change for today's installs.
 
 - **CI: a hang in the live-NATS MCP job names its test (#589).** The job runs pytest with a
@@ -50,8 +49,8 @@ before 0.5.0 are described in the git history.
   permission rules and status-line commands keep working, and the console script
   `mattermost-ai-agent-bus-mcp` for MCP configurations written by hand, and for a script of
   your own that sources `bin/mm-agent-lib.sh`, every library function under its old prefix
-  `mm_*`, calling its `cb_*` name. The end of the old names is proposed until 0.113.0 and waits for the
-  owner's decision. The mechanical part is `scripts/rename-choirbus.py`, rerunnable.
+  `mm_*`, calling its `cb_*` name. The old names and these aliases stay until 0.113.0 (the
+  owner's decision); that release also removes the old copies of the login. The mechanical part is `scripts/rename-choirbus.py`, rerunnable.
 
 ## 0.110.0
 

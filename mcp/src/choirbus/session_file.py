@@ -116,7 +116,7 @@ def read_transcript(path: str | os.PathLike[str]) -> str | None:
 # rename to Choirbus). A server writes STATE_DIR_NAME; whatever looks for another process's
 # files (an endpoint file, a second server of the workspace, the hooks, the status line, the
 # sweep, the OpenCode and pi plugins) looks in every one, so a release that writes `choirbus`
-# and one that writes `mm-agent-bus` find each other. `mm-agent-bus` is read until 0.113.0 (proposed).
+# and one that writes `mm-agent-bus` find each other. `mm-agent-bus` is read until 0.113.0.
 # The same names: bin/choirbus-lib.sh (cb_state_names), opencode/plugin and pi (STATE_NAMES).
 STATE_DIR_NAMES = ("choirbus", "mm-agent-bus")
 # The folder this release writes (#356, flipped in its second step); the login store of the

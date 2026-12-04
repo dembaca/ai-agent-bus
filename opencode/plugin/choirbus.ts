@@ -201,7 +201,7 @@ function real(dir: string): string | null {
 // directory's file, they may name another session's server.
 // The state folder's names, newest first (#356, session_file.STATE_DIR_NAMES), and the one this
 // release writes (STATE_DIR_NAME): a server of a release that writes `choirbus` is found as well
-// as one that writes `mm-agent-bus`, which is read until 0.113.0 (proposed). Each folder counts
+// as one that writes `mm-agent-bus`, which is read until 0.113.0. Each folder counts
 // only as a real directory of this user; the one this release writes may be open to the group (a
 // shell's `mkdir -p` under umask 002 makes it 0775: session_file.written_dir_problem), every other
 // one must be closed to group and others (session_file.other_state_dirs). Where several hold the

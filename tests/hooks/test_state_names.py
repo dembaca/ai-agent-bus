@@ -1,5 +1,5 @@
 """#356, the rename to Choirbus: the scripts find another process's files in both state folders,
-`choirbus` and `mm-agent-bus` (read until 0.113.0 (proposed)), the newer file where both hold it,
+`choirbus` and `mm-agent-bus` (read until 0.113.0), the newer file where both hold it,
 and write `choirbus` since the second step. Each folder counts only as this user's real one, the
 other folder also closed to group and others, judged by `stat` that fails closed (RT-6.17). The
 plugin's install under the name `choirbus` counts."""
@@ -170,7 +170,7 @@ def test_every_old_script_name_forwards_to_its_choirbus_script(tmp_path):
 
 
 def test_a_script_that_sources_the_old_lib_still_calls_mm_functions(tmp_path):
-    """The old library path keeps its functions' old prefix (until 0.113.0, proposed): each
+    """The old library path keeps its functions' old prefix (until 0.113.0): each
     mm_<name> calls cb_<name>, arguments passed on, so people's own scripts keep working."""
     script = ('source "$1"; [[ "$(mm_state_dir)" == "$(cb_state_dir)" ]] || exit 3; '
               'declare -F | grep -c " mm_" ; declare -F | grep -c " cb_"')

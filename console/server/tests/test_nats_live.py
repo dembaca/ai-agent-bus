@@ -1,5 +1,5 @@
 """The console's NATS side against a real nats-server (2.15.3, as the mcp
-transport tests: ``CB_TEST_NATS=1`` (``MM_TEST_NATS``, its old name, read until 0.113.0 (proposed)) and a binary in ``MM_NATS_SERVER``;
+transport tests: ``CB_TEST_NATS=1`` (``MM_TEST_NATS``, its old name, read until 0.113.0) and a binary in ``MM_NATS_SERVER``;
 CI downloads it).
 
 The lab in miniature, without the login service: an admin makes the

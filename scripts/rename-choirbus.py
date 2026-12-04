@@ -200,7 +200,7 @@ def is_shim(path: str) -> bool:
 def shim(part: str) -> str:
     new = f"choirbus-{part}.sh"
     head = (f"#!/usr/bin/env bash\n{SHIM_MARK}, kept so that permission rules and status-line\n"
-            f"# commands naming this path keep working (until 0.113.0, proposed): bin/{new}.\n")
+            f"# commands naming this path keep working (until 0.113.0): bin/{new}.\n")
     if part in SOURCED:
         return (head + "# shellcheck shell=bash\n# shellcheck source=choirbus-" + part + ".sh\n"
                 f'source "${{BASH_SOURCE[0]%/*}}/{new}"\n')

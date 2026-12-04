@@ -58,7 +58,7 @@ SERVICE = "choirbus-login"
 # Every service name of the login's entries, newest first (#356). A read looks under the one
 # this release writes first, then under the others, so a release that writes the new one and
 # one that writes the old one find each other's entries; reading the written one first leaves
-# no shadow to plant under a name nothing writes yet. The old one is read until 0.113.0 (proposed).
+# no shadow to plant under a name nothing writes yet. The old one is read until 0.113.0.
 SERVICES = ("choirbus-login", "mm-agent-bus-login")
 # How long a keychain call may take: one that hangs (a locked keychain's dialog,
 # a sandbox that denies the Mach lookup) is killed and counts as an error.

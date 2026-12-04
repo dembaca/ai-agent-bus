@@ -71,6 +71,7 @@ fi
 # JSON, when due. The last sent values and time are in one small file per bot.
 usage_tap() {
   command -v jq >/dev/null 2>&1 || return 0
+  [[ -n "$STATE" ]] || return 0  # no state folder of this user's own (cb_state_dir refused it)
   local sf="${STATE}/usage-sent-${name//[^A-Za-z0-9._-]/_}.json" old="" body st
   [[ -f "$sf" ]] && old="$(head -c 512 "$sf" 2>/dev/null)"
   { read -r body; read -r st; } < <(jq -c --arg old "$old" --argjson now "$(date +%s)" '
