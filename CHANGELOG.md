@@ -36,8 +36,8 @@ before 0.5.0 are described in the git history.
   shows. The console applies a header's deep link for that page load only and never stores it.
   The mark proves nothing: the operator uploads the emoji before the bridge starts, or lets
   only admins create emoji. The operator uploads
-  the emoji once per Mattermost server (operator guide, chapter 5; a placeholder image is
-  `docs/assets/choirbus.png`, the owner may replace it). Both writers replace every older form
+  the emoji once per Mattermost server (operator guide, chapter 5; the image is the Choirbus logo of the website,
+  `docs/assets/choirbus.png`, by the owner's word of 2026-12-04). Both writers replace every older form
   of the line, and a header with an old and a new line gets one.
 - **Mixed versions for this release only.** The bridge also accepts the line before #541 and
   writes it unchanged; a bridge before #541 refuses the new line, and the MCP server then sends
