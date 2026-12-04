@@ -440,8 +440,9 @@ Needs: hosts on 0.109.0 or later before the bridge makes readable bots, as it do
   be approved without the code only your machine shows: the device flow's own defence against
   phishing, now real. A device answer without the plain link (none, or one with a query or the
   code in it) or without a well-formed code is refused, never answered with the complete one. The
-  outbound check still refuses the code in every spelling, the plain link and a complete link a
-  model builds. `dev/compose/approve.py` takes `--code` and, like
+  outbound check still refuses the code in every spelling, the plain link as Keycloak gives it
+  and a complete link a model builds; other spellings of the plain link (`:443`, `//`, `/./`)
+  still pass it (#586). `dev/compose/approve.py` takes `--code` and, like
   `play_human` of the Keycloak tests, asks for HTML as a browser does: Keycloak answers a POST
   to its code page without `Accept: text/html` as a client's device request (`invalid_client`).
   The development stack's `dir.sh`, `smoke.py`, `opencode-469.sh` and the Vibe probe pass the code
