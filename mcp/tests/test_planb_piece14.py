@@ -23,10 +23,10 @@ from fakes import FakeBus, FakeRegistrar
 from test_natsbus import _login_service
 from test_planb_piece12 import rig  # noqa: F401 — the real nats-server's fixture
 
-from mattermost_ai_agent_bus import compose, identity, lease, nobot, sandbox, server, stats
-from mattermost_ai_agent_bus.client import MattermostAdapter
-from mattermost_ai_agent_bus.nats_port import NatsPort
-from mattermost_ai_agent_bus.natsbus import NatsSettings
+from choirbus import compose, identity, lease, nobot, sandbox, server, stats
+from choirbus.client import MattermostAdapter
+from choirbus.nats_port import NatsPort
+from choirbus.natsbus import NatsSettings
 
 ALL = frozenset(range(1, 14))
 CHANNELS = ("home", "guest", "lobby")

@@ -1,5 +1,5 @@
 """The CB_ names in the shell (#169, docs/env-names.md): the reading rule's twin in
-bin/mm-agent-lib.sh (mm_env, mm_env_all) since the fallbacks went in 0.106.0 (an old
+bin/choirbus-lib.sh (cb_env, cb_env_all) since the fallbacks went in 0.106.0 (an old
 name set alone refuses, never ignored), the lists of names, and the values the bus
 writes for itself, still read under either name."""
 import json
@@ -12,7 +12,7 @@ import pytest
 
 from conftest import ROOT
 
-LIB = ROOT / "bin" / "mm-agent-lib.sh"
+LIB = ROOT / "bin" / "choirbus-lib.sh"
 
 
 def _bash(script: str, env: dict[str, str], tmp_path: Path, *args: str, stdin: str = ""):
@@ -39,7 +39,7 @@ def test_the_old_name_alone_is_refused_never_read(tmp_path):
 
 
 def test_both_names_agreeing_pass_with_one_warning_each_that_the_old_can_go(tmp_path):
-    r = _bash(SHOW + '; mm_env CB_MM_CHAT_URL MM_CHAT_URL MATTERMOST_URL',
+    r = _bash(SHOW + '; cb_env CB_MM_CHAT_URL MM_CHAT_URL MATTERMOST_URL',
               {"CB_MM_CHAT_URL": "https://a", "MM_CHAT_URL": "https://a", "MATTERMOST_URL": "https://a"}, tmp_path)
     assert r.returncode == 0 and r.stdout.strip() == "new=https://a old=https://a"
     assert r.stderr.splitlines() == [
@@ -81,7 +81,7 @@ def test_an_old_release_name_alone_says_remove_it_and_the_sets_agree(tmp_path):
     assert r.returncode == 2 and "ran" not in r.stdout
     assert ("MM_RELEASE_URL is no longer read since 0.106.0, and nothing on a host replaces it: "
             "remove it") in r.stderr
-    src = (ROOT / "mcp" / "src" / "mattermost_ai_agent_bus" / "config.py").read_text()
+    src = (ROOT / "mcp" / "src" / "choirbus" / "config.py").read_text()
     node = next(n for n in ast.parse(src).body if isinstance(n, ast.Assign)
                 and any(isinstance(t, ast.Name) and t.id == "UNREAD" for t in n.targets))
     python = set(ast.literal_eval(node.value.args[0]))
@@ -182,7 +182,7 @@ def test_a_keyless_sandbox_refuses_old_names_and_says_the_host_wrote_them(tmp_pa
 def test_the_internal_set_is_the_servers():
     """CB_ENV_INTERNAL in the lib is config.INTERNAL of the MCP server, name for name."""
     import ast
-    src = (ROOT / "mcp" / "src" / "mattermost_ai_agent_bus" / "config.py").read_text()
+    src = (ROOT / "mcp" / "src" / "choirbus" / "config.py").read_text()
     node = next(n for n in ast.parse(src).body if isinstance(n, ast.Assign)
                 and any(isinstance(t, ast.Name) and t.id == "INTERNAL" for t in n.targets))
     python = set(ast.literal_eval(node.value.args[0]))
@@ -207,7 +207,7 @@ def test_the_hook_written_names_are_the_hooks():
     keys = HOOK_ENV_JSON_KEYS
     renamed = _renamed()
     want = {old for k in keys for old in renamed[k]}
-    src = (ROOT / "mcp" / "src" / "mattermost_ai_agent_bus" / "config.py").read_text()
+    src = (ROOT / "mcp" / "src" / "choirbus" / "config.py").read_text()
     node = next(n for n in ast.parse(src).body if isinstance(n, ast.Assign)
                 and any(isinstance(t, ast.Name) and t.id == "HOOK_WRITTEN" for t in n.targets))
     python = set(ast.literal_eval(node.value.args[0]))
@@ -219,7 +219,7 @@ def test_the_hook_written_names_are_the_hooks():
 def _renamed() -> dict[str, tuple[str, ...]]:
     """config.RENAMED of the MCP server, parsed from its source."""
     import ast
-    src = (ROOT / "mcp" / "src" / "mattermost_ai_agent_bus" / "config.py").read_text()
+    src = (ROOT / "mcp" / "src" / "choirbus" / "config.py").read_text()
     node = next(n for n in ast.parse(src).body if isinstance(n, ast.AnnAssign)
                 and isinstance(n.target, ast.Name) and n.target.id == "RENAMED")
     return ast.literal_eval(node.value)
@@ -239,15 +239,15 @@ def test_the_shell_names_are_the_servers():
     assert {n for n, o in renamed.items() if o and n not in internal} <= {e[0] for e in entries}
 
 
-# Reads of an old name in the shell outside the reading rule (mm_env), each with why.
+# Reads of an old name in the shell outside the reading rule (cb_env), each with why.
 _OLD_READ_ALLOWED = {
-    # mm_creds_from_fds runs before mm_env_all: an older caller's fd name.
-    ("bin/mm-agent-lib.sh", "MM_BOT_TOKEN_FD"),
+    # cb_creds_from_fds runs before cb_env_all: an older caller's fd name.
+    ("bin/choirbus-lib.sh", "MM_BOT_TOKEN_FD"),
 }
 
 
 def test_no_script_reads_an_old_name_directly():
-    """Hooks and scripts read a renamed setting under its CB_ name: mm_env_all has
+    """Hooks and scripts read a renamed setting under its CB_ name: cb_env_all has
     copied the old name there. A direct ${MM_X} would skip the conflict check."""
     old = {o for olds in _renamed().values() for o in olds}
     found = set()
@@ -277,7 +277,7 @@ def test_a_session_file_is_loaded_under_the_new_names(tmp_path):
     # the old one goes (none left to disagree with it).
     f.write_text("MM_BOT_USERNAME=old-name\nMM_TEAM=old-team\nCB_MM_TEAM=new-team\nMATTERMOST_URL=https://o\n"
                  "CB_MM_CHANNEL=new-lobby\nMM_CHANNEL=later-lobby\n")
-    r = _bash('source "$1"; mm_load_env_file "$2"; echo "$CB_MM_BOT_USERNAME ${MM_BOT_USERNAME-unset} '
+    r = _bash('source "$1"; cb_load_env_file "$2"; echo "$CB_MM_BOT_USERNAME ${MM_BOT_USERNAME-unset} '
               '$CB_MM_TEAM $CB_MM_CHAT_URL ${MATTERMOST_URL-unset} $CB_MM_CHANNEL ${MM_CHANNEL-unset}"',
               {"MM_CHANNEL": "x", "CB_MM_CHANNEL": "x"}, tmp_path, str(f))
     assert r.returncode == 0, r.stderr
@@ -289,18 +289,18 @@ def test_a_file_the_bus_wrote_is_read_last_line_first(tmp_path):
     same rule as config.value (mcp/tests/test_env_names.py)."""
     f = tmp_path / "e.env"
     f.write_text("MM_BUS_PID=1\nCB_BUS_PID=2\nMM_SESSION_PID=3\n")
-    r = _bash('source "$1"; echo "$(mm_kv "$2" CB_BUS_PID MM_BUS_PID) $(mm_kv "$2" CB_SESSION_PID MM_SESSION_PID)"',
+    r = _bash('source "$1"; echo "$(cb_kv "$2" CB_BUS_PID MM_BUS_PID) $(cb_kv "$2" CB_SESSION_PID MM_SESSION_PID)"',
               {}, tmp_path, str(f))
     assert r.stdout.split() == ["2", "3"]
     # A downgrade: the newer version wrote both, the older one appends its old key.
     f.write_text("CB_SESSION_PID=10\nMM_SESSION_PID=10\nMM_SESSION_PID=20\n")
-    r = _bash('source "$1"; echo "$(mm_kv "$2" CB_SESSION_PID MM_SESSION_PID) $(mm_kv "$2" MM_SESSION_PID CB_SESSION_PID)"',
+    r = _bash('source "$1"; echo "$(cb_kv "$2" CB_SESSION_PID MM_SESSION_PID) $(cb_kv "$2" MM_SESSION_PID CB_SESSION_PID)"',
               {}, tmp_path, str(f))
     assert r.returncode == 0 and r.stdout.split() == ["20", "20"]
 
 
 def test_the_token_fd_goes_under_both_names_and_either_is_read(tmp_path):
-    r = _bash('source "$1"; CB_MM_BOT_TOKEN=t; mm_with_token bash -c \'echo "$CB_MM_BOT_TOKEN_FD $MM_BOT_TOKEN_FD"\'',
+    r = _bash('source "$1"; CB_MM_BOT_TOKEN=t; cb_with_token bash -c \'echo "$CB_MM_BOT_TOKEN_FD $MM_BOT_TOKEN_FD"\'',
               {}, tmp_path)
     assert r.stdout.split() == ["3", "3"]
     # An older caller names only MM_BOT_TOKEN_FD; the token stays unexported.
@@ -318,12 +318,12 @@ SHAPED = "aGVhZA.cGF5bG9hZA.c2ln"  # a compact JWS's shape, nothing signed
 
 
 def test_the_session_file_loader_takes_its_attestation(tmp_path):
-    """`mm_load_env_file` brings `MM_BOT_ATTESTATION` into a script's environment
-    (bin/mm-agent-lib.sh): the shell never mints one, it only carries it."""
+    """`cb_load_env_file` brings `MM_BOT_ATTESTATION` into a script's environment
+    (bin/choirbus-lib.sh): the shell never mints one, it only carries it."""
     f = tmp_path / "s.env"
     f.write_text(f"MM_BOT_USER_ID={'m' * 26}\nMM_BOT_ATTESTATION={SHAPED}\nMM_OTHER=x\n")
-    out = subprocess.run(["bash", "-c", 'source "$1"; mm_load_env_file "$2"; '
+    out = subprocess.run(["bash", "-c", 'source "$1"; cb_load_env_file "$2"; '
                           'printf "%s" "${MM_BOT_ATTESTATION:-}"',
-                          "_", str(ROOT / "bin" / "mm-agent-lib.sh"), str(f)],
+                          "_", str(ROOT / "bin" / "choirbus-lib.sh"), str(f)],
                          capture_output=True, text=True, timeout=30)
     assert out.stdout == SHAPED

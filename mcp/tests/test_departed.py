@@ -10,10 +10,10 @@ import httpx
 import pytest
 
 from fakes import WORK, FakeChat, FakeEvents
-from mattermost_ai_agent_bus import channel, departed, gate, server, session_file
-from mattermost_ai_agent_bus.client import MattermostAdapter, post_of
-from mattermost_ai_agent_bus.model import ChannelUser
-from mattermost_ai_agent_bus.websocket_inbox import ClassifiedEvent, WebSocketInbox, classify_post
+from choirbus import channel, departed, gate, server, session_file
+from choirbus.client import MattermostAdapter, post_of
+from choirbus.model import ChannelUser
+from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox, classify_post
 
 ME, OLD, IDLE, WORKER, HUMAN = "m" * 26, "o" * 26, "i" * 26, "w" * 26, "h" * 26
 FAR, BOB = "x" * 26, "y" * 26

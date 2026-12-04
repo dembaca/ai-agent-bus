@@ -116,10 +116,10 @@ def test_an_unusable_baseline_or_tree_is_exit_2_not_a_traceback(tmp_path, capsys
 
 
 @pytest.mark.parametrize("name,production", [
-    ("mcp/src/mattermost_ai_agent_bus/server.py", True),
+    ("mcp/src/choirbus/server.py", True),
     ("services/auth/internal/callout/service.go", True),
     ("console/web/src/ui/App.tsx", True),
-    ("opencode/plugin/mattermost-agent-bus.ts", True),
+    ("opencode/plugin/choirbus.ts", True),
     ("scripts/doc-check.py", True),
     ("mcp/tests/test_server.py", False),
     ("tests/hooks/test_complexity.py", False),

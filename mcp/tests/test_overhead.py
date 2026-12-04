@@ -6,10 +6,10 @@ import threading
 
 import pytest
 
-from mattermost_ai_agent_bus import overhead, session_file, stats
-from mattermost_ai_agent_bus.overhead import CHARS_PER_TOKEN, KEYS
+from choirbus import overhead, session_file, stats
+from choirbus.overhead import CHARS_PER_TOKEN, KEYS
 
-BUS = "mcp__plugin_ai-agent-bus_ai-agent-bus__"
+BUS = "mcp__plugin_choirbus_choirbus__"
 FIXED = overhead.Fixed(instructions=400, tools=4000, skill=20000)
 T0 = "2026-10-24T10:00:00.000Z"
 
@@ -83,13 +83,13 @@ def test_requests_the_bus_caused_count_whole(tmp_path):
     """RT-6.9 step 2: an agent's message, the Stop hook, the listener and a round
     after bus tool results only: their whole usage is overhead."""
     t = Transcript()
-    t.user('<channel source="plugin:ai-agent-bus:ai-agent-bus" kind="mention" '
+    t.user('<channel source="plugin:choirbus:choirbus" kind="mention" '
            'from_trusted_human="false">@me ACK?</channel>', origin="channel", meta=True)
     t.request(("m1", BUS + "reply_in_thread", {"root_id": "r", "message": "ACK"}))
     t.results(("m1", '{"id":"p"}'))
     t.request()                                   # after a bus result only
     t.user("Stop hook feedback:\nBefore this turn ends: … Reply in your HELLO thread", meta=True)
-    t.request(("l1", "Bash", {"command": "bin/mm-agent-listen.sh --until 1", "run_in_background": True}))
+    t.request(("l1", "Bash", {"command": "bin/choirbus-listen.sh --until 1", "run_in_background": True}))
     t.results(("l1", "Command running in background with ID: x"))
     t.request()
     t.user("<task-notification>\n<tool-use-id>l1</tool-use-id>\n<status>completed</status>",
@@ -115,7 +115,7 @@ def test_a_server_added_by_hand_under_its_old_key_still_counts(tmp_path, prefix)
 def test_a_trusted_humans_message_is_work(tmp_path):
     """RT-6.9: a prompt over the bus stands for one typed in the terminal."""
     t = Transcript()
-    t.user('<channel source="plugin:ai-agent-bus:ai-agent-bus" kind="dm" '
+    t.user('<channel source="plugin:choirbus:choirbus" kind="dm" '
            'from_trusted_human="true">please fix the bug</channel>', origin="channel", meta=True)
     t.request()
     assert measure(t, tmp_path)["bus_req"] == 0
@@ -129,7 +129,7 @@ def test_bus_data_stays_in_the_context_until_compaction(tmp_path):
                                                    "addedNames": [BUS + "get_thread"]}})
     t.user("look at the thread", origin="human")
     t.request(("s1", "ToolSearch", {"query": "select:get_thread"}),
-              ("k1", "Skill", {"skill": "ai-agent-bus:ai-agent-bus"}))
+              ("k1", "Skill", {"skill": "choirbus:choirbus"}))
     schema = '<function>{"name": "' + BUS + 'get_thread"}</function>'
     t.results(("s1", f"<functions>{schema}<function>other</function></functions>"), ("k1", "loaded"))
     t.request(("g1", BUS + "get_thread", {"post_id": "x" * 26}), ("b1", "Bash", {"command": "ls"}))
@@ -234,7 +234,7 @@ def test_an_oversize_transcript_is_skipped(tmp_path, monkeypatch):
 # --- the token split by category (RT-6.9 step 2, method 1: an estimate) -------------------
 
 INPUT = ("in", "read", "w5m", "w1h")
-SRC = 'source="plugin:ai-agent-bus:ai-agent-bus"'
+SRC = 'source="plugin:choirbus:choirbus"'
 
 
 def tag(body, kind="mention", trusted=False, post_id="p" * 26, agent=True):
@@ -473,8 +473,8 @@ def _skill_session(text_first_line, read_path):
     t = Transcript()
     t.user("join the bus", origin="human")
     # Only the last request books tokens, so its input shows the whole context.
-    t.request(("k1", "Skill", {"skill": "ai-agent-bus:ai-agent-bus"}), read=0, w5m=0, fresh=0, text=None, out=0)
-    t.results(("k1", "Launching skill: ai-agent-bus:ai-agent-bus"))
+    t.request(("k1", "Skill", {"skill": "choirbus:choirbus"}), read=0, w5m=0, fresh=0, text=None, out=0)
+    t.results(("k1", "Launching skill: choirbus:choirbus"))
     if text_first_line is not None:
         t.user(text_first_line + "\n\n" + "s" * 4000, meta=True)
     t.request(("f1", "Read", {"file_path": read_path}), read=0, w5m=0, fresh=0, text=None, out=0)
@@ -488,8 +488,8 @@ def test_the_skill_and_its_side_files_are_overhead(tmp_path):
     file) are overhead; the Skill call and its result too."""
     first = f"Base directory for this skill: {SKILL_DIR}"
     r = holds(measure(_skill_session(first, SKILL_DIR + "/coordinator.md"), tmp_path))
-    calls = (len(json.dumps({"skill": "ai-agent-bus:ai-agent-bus"}))
-             + len("Launching skill: ai-agent-bus:ai-agent-bus"))
+    calls = (len(json.dumps({"skill": "choirbus:choirbus"}))
+             + len("Launching skill: choirbus:choirbus"))
     side = len(json.dumps({"file_path": SKILL_DIR + "/coordinator.md"})) + 2000
     assert r["ovh"]["in"] == round((4400 + calls + len(first) + 2 + 4000 + side) / 4)
 
@@ -500,8 +500,8 @@ def test_another_skill_under_a_bus_path_is_task_work(tmp_path):
     other = "/home/u/git/ai-agent-bus/.claude/skills/review"
     first = f"Base directory for this skill: {other}"
     r = holds(measure(_skill_session(first, other + "/notes.md"), tmp_path))
-    calls = (len(json.dumps({"skill": "ai-agent-bus:ai-agent-bus"}))
-             + len("Launching skill: ai-agent-bus:ai-agent-bus"))
+    calls = (len(json.dumps({"skill": "choirbus:choirbus"}))
+             + len("Launching skill: choirbus:choirbus"))
     # No bus skill text came: the fixed skill size stands in for it (below).
     assert r["ovh"]["in"] == round((4400 + calls + FIXED.skill) / 4)
 
@@ -510,8 +510,8 @@ def test_without_the_skill_text_its_fixed_size_stands_in(tmp_path):
     """RT-6.9 step 2: a transcript that shows the bus Skill call but no skill text (an
     older one) counts the skill's fixed size as overhead from the next request on."""
     r = holds(measure(_skill_session(None, "/x/y.py"), tmp_path))
-    calls = (len(json.dumps({"skill": "ai-agent-bus:ai-agent-bus"}))
-             + len("Launching skill: ai-agent-bus:ai-agent-bus"))
+    calls = (len(json.dumps({"skill": "choirbus:choirbus"}))
+             + len("Launching skill: choirbus:choirbus"))
     assert r["ovh"]["in"] == round((4400 + calls + FIXED.skill) / 4)
 
 

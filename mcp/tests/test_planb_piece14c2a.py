@@ -17,10 +17,10 @@ from typing import Any
 import pytest
 from fakes import BOT, WORK, FakeBus, FakeRegistrar
 
-from mattermost_ai_agent_bus import compose, identity, lease, nobot, session_file, stats, websocket_inbox
-from mattermost_ai_agent_bus.model import Me, Post
-from mattermost_ai_agent_bus.nats_port import NatsEvents, NatsPort
-from mattermost_ai_agent_bus.natsbus import BotRecord, NatsSettings
+from choirbus import compose, identity, lease, nobot, session_file, stats, websocket_inbox
+from choirbus.model import Me, Post
+from choirbus.nats_port import NatsEvents, NatsPort
+from choirbus.natsbus import BotRecord, NatsSettings
 
 NAME = "a2c4e6g7" * 3 + "h"  # 25 base32 characters, as natsbus.agent_name makes them
 HOME = "home"

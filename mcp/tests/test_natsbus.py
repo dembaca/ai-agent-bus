@@ -25,9 +25,9 @@ import pytest
 from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError
 
-from mattermost_ai_agent_bus import a2a, natsbus, planb
-from mattermost_ai_agent_bus.login import NKey
-from mattermost_ai_agent_bus.natsbus import (
+from choirbus import a2a, natsbus, planb
+from choirbus.login import NKey
+from choirbus.natsbus import (
     Event,
     GapTracker,
     Message,
@@ -1355,7 +1355,7 @@ async def test_a_ws_redirect_is_refused_and_named_in_the_log(
     """aiohttp follows a 3xx of the WebSocket upgrade, and the CONNECT (with the access token)
     would go to the redirect's target: the client refuses it before a byte goes there, and the
     bus's log says why instead of ending in a bare timeout (Fable's review of #51, RT-6.36, #85)."""
-    caplog.set_level(logging.WARNING, logger="mattermost_ai_agent_bus.natsbus")
+    caplog.set_level(logging.WARNING, logger="choirbus.natsbus")
     target_bytes = bytearray()
 
     async def target(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -1411,7 +1411,7 @@ async def test_wss_verifies_the_websocket_tls(wss_rig: tuple[Rig, Path],
     # the bus itself verifies: an agent without CB_NATS_CA_FILE never connects, and the bus's
     # own log names the certificate. An unverified context would connect right here, which is
     # what a mutation of the TLS setup turns red (716d72's blocker on #83).
-    caplog.set_level(logging.WARNING, logger="mattermost_ai_agent_bus.natsbus")
+    caplog.set_level(logging.WARNING, logger="choirbus.natsbus")
     eve, _ = await rig.agent("eve", url=rig.ws_url, bus_kw={"connect_timeout": 3})
     try:
         assert eve._nc is None and not eve._connected
@@ -2669,7 +2669,7 @@ async def test_a_verdict_that_is_not_the_subject_s_is_dropped() -> None:
 
 
 def test_the_notice_text_names_what_only_the_owner_can_do() -> None:
-    from mattermost_ai_agent_bus.login_notice import notice_text
+    from choirbus.login_notice import notice_text
     session = notice_text("agent-b", "session")
     assert "agent-b" in session and "Keycloak" in session and "refuses" in session
     host = notice_text("agent-b", "host_key")
@@ -2699,7 +2699,7 @@ def test_a_told_notice_survives_a_restart(tmp_path: Path, monkeypatch: pytest.Mo
     """RT-6.34: the consumer replays the last record per subject, so a restarted
     server needs to know what it already told - per kind and id, so one copy does
     not hide another."""
-    from mattermost_ai_agent_bus import nats_port
+    from choirbus import nats_port
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     now = int(time.time())
@@ -2717,7 +2717,7 @@ def test_a_told_notice_survives_a_restart(tmp_path: Path, monkeypatch: pytest.Mo
 
 def test_the_same_copy_is_one_dm() -> None:
     """RT-6.34: (kind, id, verdict) is one DM within the block, and not after it."""
-    from mattermost_ai_agent_bus import nats_port
+    from choirbus import nats_port
 
     seen: dict[tuple[str, str, str], float] = {}
     key = ("session", "s1", "copied")
@@ -2730,7 +2730,7 @@ def test_the_same_copy_is_one_dm() -> None:
 
 def test_the_told_marks_are_capped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A long-lived server must not grow its told marks without bound."""
-    from mattermost_ai_agent_bus import nats_port
+    from choirbus import nats_port
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     now = int(time.time())
@@ -2755,7 +2755,7 @@ def test_two_botless_servers_in_one_workspace_never_share_a_name(
     must differ from any other live session's. Without a session id only the holder of the
     workspace's tie lock keeps and reuses the part; a second live server gets one of its own,
     not kept. Per harness, a session id of its own keys it, and a restart keeps it."""
-    from mattermost_ai_agent_bus import session_file
+    from choirbus import session_file
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     for var in ("CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID", "PI_SESSION_ID"):
@@ -2786,7 +2786,7 @@ def test_a_server_with_a_bot_never_takes_the_workspace_tie_for_its_nonce(
     import fcntl
     import os
 
-    from mattermost_ai_agent_bus import session_file
+    from choirbus import session_file
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     for var in ("CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID", "PI_SESSION_ID"):
@@ -2818,7 +2818,7 @@ def test_a_server_with_a_bot_never_takes_the_workspace_tie_for_its_nonce(
 
 def test_the_session_nonce_is_made_once_and_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """#163: a resumed session and a restarted server keep the name."""
-    from mattermost_ai_agent_bus import session_file
+    from choirbus import session_file
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     first = session_file.nonce()
@@ -2834,8 +2834,8 @@ def test_the_key_is_shared_only_under_host(monkeypatch: pytest.MonkeyPatch) -> N
     """#163: only a shared host key needs the session part; the MCP component's
     CB_ name; the old one alone refuses since 0.106.0 (RT-6.44): ignored, the
     host would fall back to an ephemeral key and lose its names across a restart."""
-    from mattermost_ai_agent_bus import login
-    from mattermost_ai_agent_bus.config import EnvConflict, EnvRefused
+    from choirbus import login
+    from choirbus.config import EnvConflict, EnvRefused
 
     monkeypatch.delenv("CB_LOGIN_NKEY", raising=False)
     monkeypatch.delenv("MM_LOGIN_NKEY", raising=False)
@@ -2855,7 +2855,7 @@ def test_the_key_is_shared_only_under_host(monkeypatch: pytest.MonkeyPatch) -> N
 def test_a_late_registered_server_adopts_its_earlier_part(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """#163, RT-6.36: a server that registered after its first start takes the part
     its earlier start kept, so its name does not change once more."""
-    from mattermost_ai_agent_bus import session_file
+    from choirbus import session_file
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     # Keyed as Claude Code keys it, also when the suite runs inside an OpenCode or pi session
@@ -2883,7 +2883,7 @@ def test_a_late_registered_server_adopts_its_earlier_part(tmp_path: Path, monkey
 def test_a_racing_bot_never_adopts_the_same_part(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """#163, RT-6.36: rename first, then read — a bot whose rename finds the keyed
     file gone makes its own part instead of copying the winner's."""
-    from mattermost_ai_agent_bus import session_file
+    from choirbus import session_file
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     uid = "w" * 26
@@ -2906,7 +2906,7 @@ async def test_a_request_goes_to_the_bridge_and_its_answer_comes_back(rig: Rig) 
     """<req>.<kind>.<agent> with the agent as the last token, answered on
     deliver.<agent>.req.<request id>: the agent's own subscription right covers that,
     and the credential lets it publish only under its own name."""
-    from mattermost_ai_agent_bus import requests
+    from choirbus import requests
 
     bus, _ = await rig.agent("alice")
     asked: list[tuple[str, dict[str, Any]]] = []
@@ -2935,7 +2935,7 @@ async def test_a_request_goes_to_the_bridge_and_its_answer_comes_back(rig: Rig) 
 async def test_a_not_built_answer_is_an_error_not_a_success(rig: Rig) -> None:
     """The scaffold answers "not built" for every kind: the client must report that,
     never a result. Nothing is kept on the subject, so silence is an error too."""
-    from mattermost_ai_agent_bus import requests
+    from choirbus import requests
 
     bus, _ = await rig.agent("alice")
 
@@ -3085,7 +3085,7 @@ def test_decode_planb_is_strict() -> None:
 def test_each_request_kind_gets_its_own_default_timeout() -> None:
     """#270's review: a history read may take the bridge up to 30 s, the other kinds
     are quick - the default follows the kind, a caller's timeout wins."""
-    from mattermost_ai_agent_bus import requests
+    from choirbus import requests
 
     assert requests.default_timeout("history") == requests.HISTORY_SEC == 35.0
     assert requests.default_timeout("file") == requests.default_timeout("header") == requests.REQUEST_SEC
@@ -3096,7 +3096,7 @@ async def test_request_itself_takes_the_kinds_default_timeout(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """#270's delta check: not only `default_timeout` knows the kind's wait - the call
     itself asks for it when the caller names none, and a caller's timeout wins."""
-    from mattermost_ai_agent_bus import requests
+    from choirbus import requests
 
     seen: list[str] = []
     real = requests.default_timeout
@@ -3128,7 +3128,7 @@ async def test_a_multi_part_answer_is_collected_until_its_last_part(rig: Rig) ->
     """ADR-014 phase 5: an answer may come in parts (a file download, a long history
     read). The call reads until a part says last and returns them in part order; a
     gap, or a stream that never ends, is an error, never a silent short answer."""
-    from mattermost_ai_agent_bus import requests
+    from choirbus import requests
 
     bus, _ = await rig.agent("alice")
 
@@ -3149,7 +3149,7 @@ async def test_a_multi_part_answer_is_collected_until_its_last_part(rig: Rig) ->
 
 
 async def test_a_part_gap_or_a_missing_last_is_an_error(rig: Rig) -> None:
-    from mattermost_ai_agent_bus import requests
+    from choirbus import requests
 
     bus, _ = await rig.agent("alice")
 
@@ -3187,7 +3187,7 @@ async def test_an_answer_over_the_part_or_byte_cap_is_an_error(
     """#270's review: one request, one deadline, and a cap on how many parts and
     bytes an answer may add up to - a bridge that never says last must not make the
     session read forever."""
-    from mattermost_ai_agent_bus import requests
+    from choirbus import requests
 
     bus, _ = await rig.agent("alice")
 

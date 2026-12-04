@@ -22,9 +22,9 @@
 # without output.
 set -uo pipefail
 
-# shellcheck source=../bin/mm-agent-lib.sh
-CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$(cd "$(dirname "$0")/../bin" && pwd)/mm-agent-lib.sh"
-mm_read_hook_input            # drains the payload; only its session id is used
+# shellcheck source=../bin/choirbus-lib.sh
+CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$(cd "$(dirname "$0")/../bin" && pwd)/choirbus-lib.sh"
+cb_read_hook_input            # drains the payload; only its session id is used
 # A setting under an old name alone (no longer read since 0.106.0) or under two names
 # that differ (#169): the MCP server refuses to start, so this session has no bus. Say
 # why, to the agent and its human, names only (never a value), then stay out.
@@ -38,8 +38,8 @@ fi
 
 # The hook has 5 s (hooks.json); its two calls share 3, so a slow server never holds
 # the session's start.
-mm_env_set CB_BUS_DEADLINE MM_BUS_DEADLINE "$(( $(date +%s) + 3 ))"
-mm_bus GET '/v1/login?start=1' || exit 0
+cb_env_set CB_BUS_DEADLINE MM_BUS_DEADLINE "$(( $(date +%s) + 3 ))"
+cb_bus GET '/v1/login?start=1' || exit 0
 [[ "$CB_BUS_STATUS" == 200 ]] || exit 0
 
 # The server's own wording when it gives one (#198), so every harness shows the same
@@ -70,12 +70,12 @@ fi
 [[ -n "$text" ]] || exit 0
 # The line first, so a failed jq never marks a line that was not shown.
 out="$(jq -nc --arg m "$text" '{systemMessage: $m, suppressOutput: true}')" || exit 0
-mm_stat post chars="${#text}" w="other" 2>/dev/null || true
+cb_stat post chars="${#text}" w="other" 2>/dev/null || true
 if [[ "$login_shown" == 1 ]]; then
-  mm_bus POST '/v1/login/shown' '{}' >/dev/null 2>&1 || true
+  cb_bus POST '/v1/login/shown' '{}' >/dev/null 2>&1 || true
 fi
 if [[ -n "$theft" && "$theft_keys" != "[]" ]]; then
-  mm_bus POST '/v1/notice/shown' "{\"keys\":${theft_keys}}" >/dev/null 2>&1 || true
+  cb_bus POST '/v1/notice/shown' "{\"keys\":${theft_keys}}" >/dev/null 2>&1 || true
 fi
 printf '%s\n' "$out"
 exit 0

@@ -21,7 +21,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from mattermost_ai_agent_bus import attest, hookapi, release
+from choirbus import attest, hookapi, release
 
 from test_ask_mode_signed import _b64, _key, _sign, _x
 

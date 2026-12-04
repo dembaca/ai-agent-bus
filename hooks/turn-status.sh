@@ -14,19 +14,19 @@
 # Spec: RT-6.2 (step 6), RT-6.3 in docs/arc42/06-runtime-view.md.
 set -uo pipefail
 
-# shellcheck source=../bin/mm-agent-lib.sh
-CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$(cd "$(dirname "$0")/../bin" && pwd)/mm-agent-lib.sh"
-mm_read_hook_input            # drains the payload: its session id, and whether the bus woke the turn
+# shellcheck source=../bin/choirbus-lib.sh
+CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$(cd "$(dirname "$0")/../bin" && pwd)/choirbus-lib.sh"
+cb_read_hook_input            # drains the payload: its session id, and whether the bus woke the turn
 [[ -z "$CB_ENV_ERR" ]] || exit 0   # names that differ or an old one alone (#169): logged, the hook stays out
 # The hook has 5 s (hooks.json); every call to the server fits in 4.
-mm_env_set CB_BUS_DEADLINE MM_BUS_DEADLINE "$(( $(date +%s) + 4 ))"
-mm_bus_uid || mm_bus_me || exit 0   # the bot's id keys the turn and listen state
+cb_env_set CB_BUS_DEADLINE MM_BUS_DEADLINE "$(( $(date +%s) + 4 ))"
+cb_bus_uid || cb_bus_me || exit 0   # the bot's id keys the turn and listen state
 
 # The turn begins: tell the server first, before anything else may use up the
 # 5 s. Its sign-of-life rule (RT-6.6 step 1) counts a turn only from here; a
 # turn it does not know runs as no turn, and a push in it turns the agent
 # silent after 45 s, its crown with it (#64). A killed listener writes nothing.
-mm_bus POST /v1/presence "$(jq -nc --arg l "$(basename "${CORRAL_WORKDIR:-$PWD}")" \
+cb_bus POST /v1/presence "$(jq -nc --arg l "$(basename "${CORRAL_WORKDIR:-$PWD}")" \
   '{state: "working", label: $l}')" || true
 
 # Who started this turn: the bus (a channel push, or the listener that ended on
@@ -35,13 +35,13 @@ mm_bus POST /v1/presence "$(jq -nc --arg l "$(basename "${CORRAL_WORKDIR:-$PWD}"
 by=human
 
 # A new turn: forget what the Stop hook checked in the last one.
-state="$(mm_turn_state_file 2>/dev/null)" && rm -f "$state"
+state="$(cb_turn_state_file 2>/dev/null)" && rm -f "$state"
 # A turn the channel push started (RT-6.12) answers the bus; like an answer
 # from inside a listen window it needs no sign-off of its own. The plugin was
 # once named mattermost-ai-agent-bus and is named choirbus after the rename
 # (#356): a tag under any of the three names counts.
 prompt="$(jq -r '.prompt // ""' <<<"$CB_HOOK_INPUT" 2>/dev/null)" || prompt=""
-if [[ -n "${state:-}" ]] && mm_channel_push &&
+if [[ -n "${state:-}" ]] && cb_channel_push &&
   [[ "$prompt" == '<channel source="plugin:ai-agent-bus:'* ||
      "$prompt" == '<channel source="plugin:mattermost-ai-agent-bus:'* ||
      "$prompt" == '<channel source="plugin:choirbus:'* ]]; then
@@ -56,7 +56,7 @@ fi
 # a window that just ran out: its end started this turn, not the human, and
 # removing it would make the Stop hook open the next one — a turn every
 # window, for good.
-if lf="$(mm_bot_state_file listen 2>/dev/null)" && [[ -f "$lf" ]]; then
+if lf="$(cb_bot_state_file listen 2>/dev/null)" && [[ -f "$lf" ]]; then
   pid="$(sed -n 's/^PID=//p' "$lf" | head -1)"
   ended="$(sed -n 's/^ENDED=//p' "$lf" | head -1)"
   if [[ "$pid" =~ ^[0-9]+$ && "$pid" -gt 0 ]] && kill -0 "$pid" 2>/dev/null; then
@@ -71,10 +71,10 @@ if lf="$(mm_bot_state_file listen 2>/dev/null)" && [[ -f "$lf" ]]; then
   fi
 fi
 
-mm_stat turn by="$by"
+cb_stat turn by="$by"
 # Where Claude Code books each request's tokens: the MCP server measures the
 # bus's share from it at session end (RT-6.9).
 transcript="$(jq -r '.transcript_path // ""' <<<"${CB_HOOK_INPUT:-}" 2>/dev/null)" || transcript=""
-[[ -z "$transcript" ]] || mm_stat transcript "path=$transcript"
+[[ -z "$transcript" ]] || cb_stat transcript "path=$transcript"
 
 exit 0

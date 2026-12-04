@@ -1,12 +1,12 @@
 {
-  "name": "ai-agent-bus",
+  "name": "choirbus",
   "owner": {
     "name": "dembaca"
   },
   "description": "AI agent bus for multi-runtime agent coordination over a team chat, today Mattermost: skill, CLI and MCP server.",
   "plugins": [
     {
-      "name": "ai-agent-bus",
+      "name": "choirbus",
       "source": "./",
       "description": "AI agent bus: coordinate coding agents over a team chat, today Mattermost: ephemeral bots, a shell CLI, and an MCP server with a WebSocket inbox.",
       "category": "developer-tools",

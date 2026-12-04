@@ -38,7 +38,7 @@ COPY mcp/src ./mcp/src
 # the mcp wheel force-includes the bus skill (mcp/pyproject.toml,
 # [tool.hatch.build.targets.wheel.force-include], #557): without it the
 # build stops at "Forced include not found"
-COPY skills/ai-agent-bus/SKILL.md ./skills/ai-agent-bus/SKILL.md
+COPY skills/choirbus/SKILL.md ./skills/choirbus/SKILL.md
 COPY console/server/pyproject.toml console/server/uv.lock  ./console/server/
 COPY console/server/src ./console/server/src
 # --frozen: the lockfile decides; --no-dev: the tests stay out; --no-editable:

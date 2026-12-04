@@ -16,7 +16,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fakes import FakeChat
 
-from mattermost_ai_agent_bus import asks, keystore, login, login_notice
+from choirbus import asks, keystore, login, login_notice
 
 ISSUER = "https://kc.example.test/realms/bus"
 SECRETS = ("access-secret", "refresh-secret")
@@ -808,7 +808,7 @@ def _check_current():
 async def test_a_bot_less_session_shows_the_approval_at_the_machine_only(monkeypatch, tmp_path):
     """RT-6.34, piece 14c-3: the DM and the ask stay while a bot is there (main's tests
     above); a session that decided to hold no bot has neither, the machine only."""
-    from mattermost_ai_agent_bus import nobot
+    from choirbus import nobot
     _login_env(monkeypatch, tmp_path)
     nobot.reset()
     nobot.hold(FakeChat())
@@ -824,7 +824,7 @@ async def test_a_bot_less_session_shows_the_approval_at_the_machine_only(monkeyp
 
 
 async def test_the_dm_notifier_posts_nothing_once_the_session_holds_no_bot(state):
-    from mattermost_ai_agent_bus import nobot
+    from choirbus import nobot
     chat = FakeChat(people={"u1": "alice"}, post_id="ask1")
     note = login_notice.DMNotifier(lambda: asyncio.sleep(0, chat), lambda: "alice")
     nobot.reset()
@@ -857,7 +857,7 @@ async def test_a_bot_less_start_asks_no_dm_and_logs_no_noise(state, caplog):
     """#427 point 1: the login starts before the no-bot decision exists, so the DM notifier is
     built; without a bot its start must leave get_me alone instead of failing it, which
     Combined logged as "an earlier ask was not settled" on every bot-less start."""
-    from mattermost_ai_agent_bus import nobot
+    from choirbus import nobot
     chat = _NoBotChat(people={"u1": "alice"}, post_id="ask1")
     note = login_notice.DMNotifier(lambda: asyncio.sleep(0, chat), lambda: "alice")
     nobot.reset()
@@ -874,7 +874,7 @@ async def test_a_bot_less_start_asks_no_dm_and_logs_no_noise(state, caplog):
 async def test_a_no_bot_notifier_is_not_counted_as_reached():
     """#427, Fable's medium: the quiet DM without a bot must not count as a way that reached the
     human, or an approval whose machine way failed would go on unseen (and hold the lock)."""
-    from mattermost_ai_agent_bus import nobot
+    from choirbus import nobot
 
     class ClosedErr:
         def write(self, text):
@@ -899,7 +899,7 @@ async def test_a_no_bot_notifier_is_not_counted_as_reached():
 async def test_a_notifier_whose_session_gets_a_bot_later_sends_the_dm(state):
     """#427: the no-bot answer is read at each approval, so a bot that registers after the login
     started still gets the DM and the ask."""
-    from mattermost_ai_agent_bus import nobot
+    from choirbus import nobot
     chat = FakeChat(people={"u1": "alice"}, post_id="ask1")
     chat.token = None
     note = login_notice.DMNotifier(lambda: asyncio.sleep(0, chat), lambda: "alice")
@@ -971,7 +971,7 @@ async def test_at_the_deadline_no_token_is_asked_for_and_no_cooldown_written(mon
 
 
 async def _quiet_services(monkeypatch):
-    from mattermost_ai_agent_bus import attest, hookapi, lease, release
+    from choirbus import attest, hookapi, lease, release
 
     async def forever(*a, **kw):
         await asyncio.Event().wait()
@@ -995,7 +995,7 @@ async def _quiet_services(monkeypatch):
 
 
 async def test_the_server_lifespan_starts_the_login_without_waiting_and_stops_it(monkeypatch, tmp_path):
-    from mattermost_ai_agent_bus import attest, lease, release, server
+    from choirbus import attest, lease, release, server
     _login_env(monkeypatch, tmp_path)
     await _quiet_services(monkeypatch)
 
@@ -1016,7 +1016,7 @@ async def test_the_server_lifespan_starts_the_login_without_waiting_and_stops_it
 
 
 async def test_without_login_settings_the_lifespan_starts_no_login(monkeypatch, tmp_path):
-    from mattermost_ai_agent_bus import lease, server
+    from choirbus import lease, server
     for name in ("CB_LOGIN_ISSUER", "MM_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID", "MM_LOGIN_CLIENT_ID"):
         monkeypatch.delenv(name, raising=False)
     await _quiet_services(monkeypatch)

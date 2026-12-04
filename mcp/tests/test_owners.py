@@ -9,10 +9,10 @@ import time
 import pytest
 from fakes import BOT, WORK, FakeChat
 
-from mattermost_ai_agent_bus import channel, gate, owners, server
-from mattermost_ai_agent_bus.client import post_of
-from mattermost_ai_agent_bus.model import RosterEntry
-from mattermost_ai_agent_bus.websocket_inbox import ClassifiedEvent, WebSocketInbox
+from choirbus import channel, gate, owners, server
+from choirbus.client import post_of
+from choirbus.model import RosterEntry
+from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
 ALICE, BOB, CAROL = "a" * 26, "b" * 26, "c" * 26
 PEER, RELAY, OTHERS, NOOWNER, CUT, MUTE = (c * 26 for c in "pqrstv")
@@ -345,7 +345,7 @@ async def test_a_failed_lookup_of_trusted_names_is_not_remembered(monkeypatch):
     stays on with the configured names, and the next read resolves them."""
     import httpx
 
-    from mattermost_ai_agent_bus.client import MattermostAdapter
+    from choirbus.client import MattermostAdapter
 
     for var in ("CB_MM_TRUSTED_HUMAN_USER_IDS", "CB_MM_OWNER_USER_ID"):
         monkeypatch.delenv(var, raising=False)
@@ -363,7 +363,7 @@ async def test_a_failed_lookup_of_trusted_names_is_not_remembered(monkeypatch):
         raise httpx.ConnectError("down")
 
     monkeypatch.setattr(client, "_api", api)
-    monkeypatch.setattr("mattermost_ai_agent_bus.client.TRUSTED_RETRY_SEC", 0)
+    monkeypatch.setattr("choirbus.client.TRUSTED_RETRY_SEC", 0)
     assert await client.trusted_humans() == {}
     names, _ = await owners.mine(client)
     assert names == {"alice"}  # in doubt: the configured names, the split on

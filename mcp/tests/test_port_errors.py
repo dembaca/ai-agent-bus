@@ -11,9 +11,9 @@ import httpx
 import pytest
 from fakes import FakeChat
 
-from mattermost_ai_agent_bus import hookapi
-from mattermost_ai_agent_bus.client import MattermostAdapter
-from mattermost_ai_agent_bus.model import NotAllowed, NotFound, Refused
+from choirbus import hookapi
+from choirbus.client import MattermostAdapter
+from choirbus.model import NotAllowed, NotFound, Refused
 
 Handler = Callable[[httpx.Request], httpx.Response]
 TEAM = "t" * 26

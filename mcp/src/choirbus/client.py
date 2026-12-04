@@ -1783,7 +1783,7 @@ class MattermostAdapter:
 
     async def work_channel_id(self) -> str:
         """The work channel's id, resolved in the shell CLI's order
-        (mm_work_channel_id): CB_MM_PROJECT_CHANNEL_ID, the project channel's name,
+        (cb_work_channel_id): CB_MM_PROJECT_CHANNEL_ID, the project channel's name,
         CB_MM_CHANNEL_ID, the default channel's name. One home (ADR-002, #258):
         CB_MM_PROJECT_CHANNEL_ID counts only while it is the project channel's
         (no name configured, or the id's channel has that name); an id of

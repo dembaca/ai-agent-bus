@@ -14,10 +14,10 @@ from mcp.shared.message import SessionMessage
 from mcp_types import JSONRPCNotification, JSONRPCRequest
 from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS
 
-from mattermost_ai_agent_bus.client import post_of
-from mattermost_ai_agent_bus.model import Me
-from mattermost_ai_agent_bus import asks, channel, hookapi, lease, permission, server, session_file, watermark
-from mattermost_ai_agent_bus.websocket_inbox import WebSocketInbox
+from choirbus.client import post_of
+from choirbus.model import Me
+from choirbus import asks, channel, hookapi, lease, permission, server, session_file, watermark
+from choirbus.websocket_inbox import WebSocketInbox
 
 from fakes import FakeEvents
 
@@ -533,6 +533,6 @@ async def test_a_log_that_cannot_be_written_does_not_break_the_relay(logged, mon
 def test_no_bot_no_log(monkeypatch):
     """RT-6.13 step 6: without a bot id there is no file to name."""
     monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
-    monkeypatch.setattr("mattermost_ai_agent_bus.stats._uid", "")
+    monkeypatch.setattr("choirbus.stats._uid", "")
     assert permission.log_path() is None
     permission.note("request received", "abcde", "Bash")  # nothing to write, nothing raised

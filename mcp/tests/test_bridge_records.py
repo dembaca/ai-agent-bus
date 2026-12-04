@@ -9,7 +9,7 @@ the exact strings against these files, and this test verifies them here.
 import base64
 from pathlib import Path
 
-from mattermost_ai_agent_bus import attest, natsbus
+from choirbus import attest, natsbus
 
 # The Go test's fixed seed is bytes(range(32)); this is its Ed25519 public key and
 # kid, the value a host puts into MM_REGISTRAR_KEYS.

@@ -49,7 +49,7 @@ from test_natsbus import (
 )
 from test_planb_piece12 import Rig
 
-from mattermost_ai_agent_bus import (
+from choirbus import (
     a2a,
     asks,
     attach,
@@ -65,10 +65,10 @@ from mattermost_ai_agent_bus import (
     server,
     stats,
 )
-from mattermost_ai_agent_bus.client import MattermostAdapter
-from mattermost_ai_agent_bus.model import FileInfo
-from mattermost_ai_agent_bus.nats_port import NatsPort
-from mattermost_ai_agent_bus.natsbus import Message, NatsSettings, encode
+from choirbus.client import MattermostAdapter
+from choirbus.model import FileInfo
+from choirbus.nats_port import NatsPort
+from choirbus.natsbus import Message, NatsSettings, encode
 
 HOME, GUEST, LOBBY = "home", "guest", "lobby"
 CHANNELS = (HOME, GUEST, LOBBY)
@@ -83,21 +83,21 @@ ROOT = Path(__file__).resolve().parents[2]  # the repo, for bin/'s shell clients
 
 # The shell clients of a session's shell, derived from bin/'s scripts (the guard below fails
 # when one appears without a row, or a row goes stale): the token-free clients of the hook API
-# (mm_bus) and the one baseline client that reads Mattermost directly (mm_api). lib defines
+# (cb_bus) and the one baseline client that reads Mattermost directly (cb_api). lib defines
 # the helpers; the sweep is the registration side, which goes with the shutdown.
 SHELL_EXCLUDE = frozenset(
-    {"mm-agent-lib.sh", "mm-agent-sweep.sh"}
+    {"choirbus-lib.sh", "choirbus-sweep.sh"}
 )
 
 
 def shell_clients() -> list[str]:
-    """bin/'s shell clients a session's shell runs: the mm_bus and mm_api users, minus lib
+    """bin/'s shell clients a session's shell runs: the cb_bus and cb_api users, minus lib
     itself and the registration side's scripts."""
     out = []
-    for path in sorted((ROOT / "bin").glob("mm-agent-*.sh")):
+    for path in sorted((ROOT / "bin").glob("choirbus-*.sh")):
         text = path.read_text()
         if (
-            "mm_bus " in text or "mm_bus(" in text or "mm_api " in text
+            "cb_bus " in text or "cb_bus(" in text or "cb_api " in text
         ) and path.name not in SHELL_EXCLUDE:
             out.append(path.name)
     return out
@@ -197,7 +197,7 @@ async def rig(tmp_path: Path, request: pytest.FixtureRequest) -> Any:
         )
     from nats.aio.client import Client as NatsClient
 
-    from mattermost_ai_agent_bus.natsbus import agent_name
+    from choirbus.natsbus import agent_name
     from test_natsbus import BUS_STREAM, PRESENCE_STREAM
     from test_planb_piece12 import FakeLogin
 
@@ -1012,7 +1012,7 @@ async def _(a: Audit) -> None:
         raw=b"the audit",
     )
     assert r.status_code == 200 and r.json()["file_id"] == FILE_ID, r.text
-    # the shell's post with the upload (mm-agent-post.sh --file): over NATS, the bridge attaches
+    # the shell's post with the upload (choirbus-post.sh --file): over NATS, the bridge attaches
     r = await a.call("POST", "/v1/post", body={"message": "`RESULT` · the audit row",
                                                "kind": "RESULT", "files": [FILE_ID]})
     assert r.status_code == 200 and r.json()["files_attached"] == [FILE_ID], r.text
@@ -1092,14 +1092,14 @@ async def _(a: Audit) -> None:
 async def _(a: Audit) -> None:
     """#342: the shell client posts through the hook API, which serves the bot-less session."""
     out = await asyncio.to_thread(
-        a.shell, "mm-agent-post.sh", ["--kind", "RESULT", "audit row"]
+        a.shell, "choirbus-post.sh", ["--kind", "RESULT", "audit row"]
     )
     assert out.returncode == 0, out.stderr
 
 
 @row("shell_poll")
 async def _(a: Audit) -> None:
-    out = await asyncio.to_thread(a.shell, "mm-agent-poll.sh", ["--once"])
+    out = await asyncio.to_thread(a.shell, "choirbus-poll.sh", ["--once"])
     assert out.returncode == 0, out.stderr
 
 
@@ -1108,14 +1108,14 @@ async def _(a: Audit) -> None:
     """The listen window polls the routes it has and exits 0 when they answer nothing -
     the row turns red only if a call ever reaches Mattermost."""
     out = await asyncio.to_thread(
-        a.shell, "mm-agent-listen.sh", ["--until", str(int(time.time()) + 3)]
+        a.shell, "choirbus-listen.sh", ["--until", str(int(time.time()) + 3)]
     )
     assert out.returncode == 0, out.stderr
 
 
 @row("shell_status")
 async def _(a: Audit) -> None:
-    out = await asyncio.to_thread(a.shell, "mm-agent-status.sh", ["idle", "audit"])
+    out = await asyncio.to_thread(a.shell, "choirbus-status.sh", ["idle", "audit"])
     assert out.returncode == 0, out.stderr
 
 
@@ -1123,21 +1123,21 @@ async def _(a: Audit) -> None:
 async def _(a: Audit) -> None:
     """The baseline client exits at its token check without a request; with a bot its direct
     api/v4 path is what gate 9 watches here (the recording server fails the row on it)."""
-    out = await asyncio.to_thread(a.shell, "mm-agent-unread.sh", ["baseline"])
+    out = await asyncio.to_thread(a.shell, "choirbus-unread.sh", ["baseline"])
     assert out.returncode == 0, out.stderr
 
 
 @row("shell_login")
 async def _(a: Audit) -> None:
     """The login command's script (RT-6.34 step 10) asks only the hook API."""
-    out = await asyncio.to_thread(a.shell, "mm-agent-login.sh", [])
+    out = await asyncio.to_thread(a.shell, "choirbus-login.sh", [])
     assert out.returncode == 0, out.stderr
     assert out.stdout.startswith(b"Login state: ")
 
 
 @row("shell_statusline")
 async def _(a: Audit) -> None:
-    out = await asyncio.to_thread(a.shell, "mm-agent-statusline.sh", ["--usage-only"])
+    out = await asyncio.to_thread(a.shell, "choirbus-statusline.sh", ["--usage-only"])
     assert out.returncode == 0, out.stderr
 
 
@@ -1243,11 +1243,11 @@ def test_every_hook_api_route_has_a_row() -> None:
 
 def test_every_shell_client_has_a_row() -> None:
     """The audit's shell rows and bin/'s shell clients must agree, the list derived from the
-    scripts (mm_bus or mm_api users) so a new client cannot appear unheard."""
+    scripts (cb_bus or cb_api users) so a new client cannot appear unheard."""
     clients = shell_clients()
     rows = {name for name in ROWS if name.startswith("shell_")}
     expect = {
-        f"shell_{s.removesuffix('.sh').removeprefix('mm-agent-')}" for s in clients
+        f"shell_{s.removesuffix('.sh').removeprefix('choirbus-')}" for s in clients
     }
     assert not expect - rows, (
         f"shell clients without an audit row: {sorted(expect - rows)}"

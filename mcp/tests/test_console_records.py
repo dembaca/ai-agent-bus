@@ -12,8 +12,8 @@ from typing import Any
 
 import pytest
 
-from mattermost_ai_agent_bus import asks, natsbus, overhead, server, stats
-from mattermost_ai_agent_bus.natsbus import (
+from choirbus import asks, natsbus, overhead, server, stats
+from choirbus.natsbus import (
     ASK_BODY_MAX, ASK_MAX, ASK_RECORD_MAX, ASK_RENEW_SEC, ASK_TITLE_MAX, ASK_VALID_SEC, Attestation, MessageError,
     OpenAsk, decode_ask_record, encode_ask_record,
 )

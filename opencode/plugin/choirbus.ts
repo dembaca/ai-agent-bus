@@ -52,10 +52,10 @@ import { basename, delimiter, dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import type { Tracker } from "./usage.ts"
 
-export const SERVER = "ai-agent-bus"
-export const SKILL = "ai-agent-bus"
+export const SERVER = "choirbus"
+export const SKILL = "choirbus"
 // Marks the input this plugin sends, so the prompt hook tells it from the human's.
-export const MARK = "ai-agent-bus"
+export const MARK = "choirbus"
 const QUICK_MS = 3000
 // /v1/turn-end reads several channels (the Stop hook's 8 s).
 const SLOW_MS = 8000
@@ -91,7 +91,7 @@ export type Options = {
   root?: string
   // false: add no MCP server (the user configures one).
   mcp?: boolean
-  // The MCP server's command instead of `uv run … mattermost-ai-agent-bus-mcp`,
+  // The MCP server's command instead of `uv run … choirbus-mcp`,
   // e.g. one that fetches MM_REG_SECRET itself (adapters/opencode.md).
   command?: string[]
   environment?: Record<string, string>
@@ -103,7 +103,7 @@ export type Options = {
 }
 
 // keep-in-step: from here to the end marker, the same text in
-// opencode/plugin/mattermost-agent-bus.ts and pi/mattermost-agent-bus.ts
+// opencode/plugin/choirbus.ts and pi/choirbus.ts
 // (pi/test/ compares them; RT-6.20 step 2, RT-6.27 step 2).
 
 // The CB_ names (docs/env-names.md, #169): the reading rule of the bus's page,
@@ -173,7 +173,7 @@ export function reportConflict(e: EnvConflict): void {
 }
 
 // A setting of one of the bus's own files: the last line of either spelling
-// wins (bin/mm-agent-lib.sh's mm_kv and config.value read alike).
+// wins (bin/choirbus-lib.sh's cb_kv and config.value read alike).
 export function fileFirst(text: string, names: readonly string[]): string {
   let got = ""
   for (const line of text.split("\n")) {
@@ -196,7 +196,7 @@ function real(dir: string): string | null {
 
 // The endpoint file of the workspace's MCP server (an OpenCode location, a pi
 // session's directory), whose CB_WORKSPACE names that real directory (RT-6.17
-// step 2; the name as mm_bus_file in bin/mm-agent-lib.sh writes it). No session id, no other
+// step 2; the name as cb_bus_file in bin/choirbus-lib.sh writes it). No session id, no other
 // variable, no walk-up: inherited from a Claude Code shell, or a parent
 // directory's file, they may name another session's server.
 // The state folder's names, newest first (#356, session_file.STATE_DIR_NAMES), and the one this
@@ -205,7 +205,7 @@ function real(dir: string): string | null {
 // only as a real directory of this user; the one this release writes may be open to the group (a
 // shell's `mkdir -p` under umask 002 makes it 0775: session_file.written_dir_problem), every other
 // one must be closed to group and others (session_file.other_state_dirs). Where several hold the
-// file, the newer by mtime in whole seconds, a tie going to the newer name (mm_state_pick, the
+// file, the newer by mtime in whole seconds, a tie going to the newer name (cb_state_pick, the
 // same rule).
 export const STATE_NAMES = ["choirbus", "mm-agent-bus"]
 export const STATE_NAME = "choirbus"
@@ -443,7 +443,7 @@ export function findPython(uv: string, env: Env, cwd: string): string {
 // shell. The last argument names what start.py runs, so the entry reads as the bus's
 // server (runsBus).
 export function packageCommand(pkg: Pkg, env: Env): string[] {
-  return [pkg.python, "-I", pkg.start, pkg.commit, pkg.dir, packageVenv(env, pkg.commit), "mattermost-ai-agent-bus-mcp"]
+  return [pkg.python, "-I", pkg.start, pkg.commit, pkg.dir, packageVenv(env, pkg.commit), "choirbus-mcp"]
 }
 
 // What the package hands its server: the commit (bus_info's pin compares it, the
@@ -619,7 +619,7 @@ export const HOST_REFUSED = "No bus in this session: the bus server it reaches a
   "one in its own checkout or worktree (under corral: a new corral session; adapters/opencode.md)."
 // The tool a refused bus tool call is pointed at (RT-6.20 step 1): it fails
 // with the reason, so the call never reaches the bus server.
-export const REFUSAL_TOOL = "ai_agent_bus_not_in_this_session"
+export const REFUSAL_TOOL = "choirbus_not_in_this_session"
 
 // What the bound session is told when its bot is another than the one it had
 // (RT-6.20 step 3): the name changed, nothing else carries over.
@@ -634,7 +634,7 @@ const SERVER_NAMES = new Set([SERVER, "choirbus"])
 
 // A local MCP entry that runs the bus's server, under any name.
 const runsBus = (cfg: any): boolean =>
-  Array.isArray(cfg?.command) && cfg.command.some((a: unknown) => String(a).includes("mattermost-ai-agent-bus-mcp"))
+  Array.isArray(cfg?.command) && cfg.command.some((a: unknown) => String(a).includes("choirbus-mcp") || String(a).includes("mattermost-ai-agent-bus-mcp"))
 
 // The MCP transform of a location whose sessions do not carry the bus under
 // relay variables: every bus server goes, the plugin's name and a
@@ -650,7 +650,7 @@ export function dropMcp(editor: any): string[] {
 }
 
 // The MCP transform: the server, unless the user has it (by name, or another
-// local entry that runs mattermost-ai-agent-bus-mcp). true: the user's server
+// local entry that runs choirbus-mcp). true: the user's server
 // has no CB_WORKSPACE, so its endpoint file may lie where the plugin does not look.
 // session: the bound OpenCode session's id, as OPENCODE_SESSION_ID, which the
 // relay hands the host as an identity value (RT-6.18 step 6, RT-6.20 step 1);
@@ -693,7 +693,7 @@ function serverStart(options: Options, root: string | null, pkg: Pkg | null, env
   if (options.command) return { command: options.command, before: {}, after: {}, entry: {} }
   if (pkg) return { command: packageCommand(pkg, env), before: {}, after: packageEnv(pkg, env), entry: { timeout: { startup: STARTUP } } }
   if (!root) return { command: null, before: {}, after: {}, entry: {} }
-  return { command: ["uv", "run", "--locked", "--project", join(root, "mcp"), "mattermost-ai-agent-bus-mcp"],
+  return { command: ["uv", "run", "--locked", "--project", join(root, "mcp"), "choirbus-mcp"],
            before: { UV_PROJECT_ENVIRONMENT: venvDir(env, root) }, after: { CB_RUNNING_COMMIT: "" }, entry: {} }
 }
 

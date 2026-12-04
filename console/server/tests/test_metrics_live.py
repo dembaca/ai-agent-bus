@@ -24,7 +24,7 @@ from console_server.metrics_service import MetricsService
 from console_server.nats_read import View
 
 from test_metrics_service import _settings_unit  # the unit settings
-from mattermost_ai_agent_bus.natsbus import agent_name, encode_presence
+from choirbus.natsbus import agent_name, encode_presence
 from test_asks_stats import LINE, SPLIT    # the house STATS line and its split
 
 
@@ -98,7 +98,7 @@ async def test_live_deliveries_feed_both_books(live_nats, tmp_path) -> None:
     through the push consumers onto the wire — the server's own `$JS.ACK`
     replies, the two consumer names — and land in the service view's fleet
     and stats book."""
-    from mattermost_ai_agent_bus import stats as mcp_stats
+    from choirbus import stats as mcp_stats
     from nats.js.api import ConsumerConfig
 
     port, proc, publisher_seed = live_nats

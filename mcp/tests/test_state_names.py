@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from test_keystore import FakeCli, _encoded
 
-from mattermost_ai_agent_bus import attach, channel, hookapi, keystore, overhead, server, session_file
+from choirbus import attach, channel, hookapi, keystore, overhead, server, session_file
 
 
 @pytest.fixture
@@ -412,7 +412,7 @@ def test_an_install_under_the_new_name_is_this_plugin():
 
 def test_a_channel_entry_under_the_new_name_opts_in():
     assert channel.names_this_plugin(["claude", "--channels", "plugin:choirbus@choirbus"])
-    assert channel.names_this_plugin(["claude", "--channels", "plugin:ai-agent-bus@ai-agent-bus"])
+    assert channel.names_this_plugin(["claude", "--channels", "plugin:choirbus@choirbus"])
     assert not channel.names_this_plugin(["claude", "--channels", "plugin:choirbusy@x"])
 
 
@@ -422,3 +422,12 @@ def test_the_token_split_knows_the_new_names():
     assert overhead._skill_dir("Base directory for this skill: /p/skills/choirbus\n") == "/p/skills/choirbus"
     assert overhead._skill_dir("Base directory for this skill: /p/skills/ai-agent-bus\n") == "/p/skills/ai-agent-bus"
     assert overhead._skill_dir("Base directory for this skill: /p/skills/other\n") is None
+
+
+def test_after_the_second_step_the_old_names_are_still_read():
+    """The plugin, tools, skill and listener go by `choirbus` now; what a release before wrote
+    (a transcript, a hand-written MCP key) still counts as the bus's."""
+    assert overhead._bus("mcp__plugin_ai-agent-bus_ai-agent-bus__get_me") and overhead._bus("mcp__plugin_choirbus_choirbus__get_me")
+    assert '<channel source="plugin:ai-agent-bus:ai-agent-bus">'.startswith(overhead.CHANNEL) and "choirbus" in overhead.SKILL
+    assert overhead.SKILLS == ("choirbus", "ai-agent-bus")
+    assert overhead.LISTENERS == ("choirbus-listen.sh", "mm-agent-listen.sh")

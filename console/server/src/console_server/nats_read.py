@@ -50,7 +50,7 @@ from urllib.parse import urlsplit
 import nkeys  # type: ignore[import-untyped]
 from nats.aio.client import Client as NatsClient
 
-from mattermost_ai_agent_bus.natsbus import NO_OWNER, connect_reason, parse_ack
+from choirbus.natsbus import NO_OWNER, connect_reason, parse_ack
 
 from . import config, goals, groups, notices
 from .auth import Refused, Tokens

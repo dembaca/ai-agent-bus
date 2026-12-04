@@ -1,5 +1,5 @@
 """RT-6.17 the shell scripts an agent runs are clients of its session's MCP
-server (docs/arc42/06-runtime-view.md): mm-agent-post.sh and mm-agent-poll.sh
+server (docs/arc42/06-runtime-view.md): choirbus-post.sh and choirbus-poll.sh
 through the hook API, and how a shell finds its own server in Claude Code,
 Cursor and OpenCode, never another workspace's."""
 
@@ -17,10 +17,10 @@ from pathlib import Path
 
 import pytest
 from conftest import CHANNEL, PROJECT, ROOT, TEAM
-from mattermost_ai_agent_bus import compose, hookapi, session_file
+from choirbus import compose, hookapi, session_file
 
-POST = "bin/mm-agent-post.sh"
-POLL = "bin/mm-agent-poll.sh"
+POST = "bin/choirbus-post.sh"
+POLL = "bin/choirbus-poll.sh"
 
 
 def posted(mm) -> dict:
@@ -124,7 +124,7 @@ def test_a_refused_post_says_why(mm, run):
 
 
 def test_poll_prints_new_posts_oldest_first(mm, run):
-    """RT-6.17: mm-agent-poll.sh reads GET /v1/posts: JSON lines, oldest first,
+    """RT-6.17: choirbus-poll.sh reads GET /v1/posts: JSON lines, oldest first,
     with what the server knows of each post (to, intent, fyi, gated)."""
     mm.posts = [{"id": "p2", "user_id": "o" * 26, "create_at": 3000, "message": "second"},
                 {"id": "p1", "user_id": "o" * 26, "create_at": 2000, "message": "first",
@@ -145,7 +145,7 @@ def test_poll_prints_new_posts_oldest_first(mm, run):
 
 
 @pytest.mark.parametrize("script,args", [(POST, ("hello",)), (POLL, ("--once",)),
-                                         ("bin/mm-agent-status.sh", ("working",))])
+                                         ("bin/choirbus-status.sh", ("working",))])
 def test_without_its_server_a_script_says_what_to_start(mm, run, script, args):
     """RT-6.17 error handling: no token in an agent's shell, so no server of
     its session means no bus: exit 3 and what to do, nothing written."""
@@ -165,7 +165,7 @@ def test_no_token_in_any_shell_clients_env_or_argv(mm, run, tmp_path):
     (shim / "curl").chmod(0o755)
     path = f"{shim}{os.pathsep}{os.environ['PATH']}"
     for script, args in ((POST, ("hello",)), (POLL, ("--once",)),
-                         ("bin/mm-agent-status.sh", ("working",))):
+                         ("bin/choirbus-status.sh", ("working",))):
         assert run(script, *args, PATH=path, bus="file").code == 0
     seen = log.read_text()
     assert "/v1/post" in seen and "/v1/posts" in seen and "/v1/presence" in seen
@@ -212,8 +212,8 @@ def server(mm, state: Path, cwd: Path, **env):
 def found(state: Path, cwd: Path, **env) -> str:
     """The endpoint a shell in this place reaches ('' for none)."""
     base = {"PATH": os.environ["PATH"], "HOME": str(state.parent), "XDG_STATE_HOME": str(state)}
-    p = subprocess.run(["bash", "-c", f'source "{ROOT}/bin/mm-agent-lib.sh"; '
-                        'mm_bus GET /v1/me && sed -nE "s/^(CB|MM)_BUS_ENDPOINT=//p" "$CB_BUS_FROM" | head -n1'],
+    p = subprocess.run(["bash", "-c", f'source "{ROOT}/bin/choirbus-lib.sh"; '
+                        'cb_bus GET /v1/me && sed -nE "s/^(CB|MM)_BUS_ENDPOINT=//p" "$CB_BUS_FROM" | head -n1'],
                        env={**base, **env}, cwd=cwd, capture_output=True, text=True, timeout=30)
     return p.stdout.strip()
 

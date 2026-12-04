@@ -42,7 +42,7 @@ def hits(rule: dict, *changed: str) -> list[str]:
 
 def test_a_rule_answers_for_its_paths():
     rule = {"name": "t", "paths": ["bin/*"], "docs": ["docs/x.md"]}
-    assert hits(rule, "bin/mm-agent-lib.sh") == ["bin/mm-agent-lib.sh"]
+    assert hits(rule, "bin/choirbus-lib.sh") == ["bin/choirbus-lib.sh"]
     assert hits(rule, "docs/arc42/06-runtime-view.md") == []
 
 
@@ -89,7 +89,7 @@ def test_several_excludes():
 def test_a_rule_without_exclude_still_works():
     """The key is optional: every rule written before it existed keeps its meaning."""
     rule = {"name": "t", "paths": ["bin/*"], "docs": ["docs/x.md"]}
-    assert hits(rule, "bin/mm-agent-sweep.sh") == ["bin/mm-agent-sweep.sh"]
+    assert hits(rule, "bin/choirbus-sweep.sh") == ["bin/choirbus-sweep.sh"]
 
 
 def test_a_malformed_rule_is_reported():
@@ -268,9 +268,9 @@ def test_the_other_rules_keep_their_meaning():
     assert "exclude" not in by_name["pi extension: turn cycle in pi sessions"]
     assert "exclude" not in by_name["shell CLI"]
     assert "exclude" not in by_name["MCP server: tools, inbox, instructions"]
-    assert hits(by_name["shell CLI"], "bin/mm-agent-lib.sh")
+    assert hits(by_name["shell CLI"], "bin/choirbus-lib.sh")
     assert hits(by_name["MCP server: tools, inbox, instructions"],
-                "mcp/src/mattermost_ai_agent_bus/server.py")
+                "mcp/src/choirbus/server.py")
 
 
 def test_the_plugin_commands_map_to_the_runtime_view():
@@ -280,7 +280,7 @@ def test_the_plugin_commands_map_to_the_runtime_view():
     rule = by_name["plugin commands: what a person runs in Claude Code"]
     assert rule["docs"] == ["docs/arc42/06-runtime-view.md"] and "exclude" not in rule
     assert hits(rule, "commands/login.md") == ["commands/login.md"]
-    assert hits(by_name["shell CLI"], "bin/mm-agent-login.sh") == ["bin/mm-agent-login.sh"]
+    assert hits(by_name["shell CLI"], "bin/choirbus-login.sh") == ["bin/choirbus-login.sh"]
 
 
 def test_the_version_rule_answers_for_the_plugin_json():

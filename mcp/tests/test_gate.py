@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from mattermost_ai_agent_bus import a2a, asks, attest, channel, gate, server, session_file, slim
-from mattermost_ai_agent_bus.client import Account, MattermostAdapter, post_of
-from mattermost_ai_agent_bus.model import Me, RosterEntry, UnreadChannel
-from mattermost_ai_agent_bus.websocket_inbox import ClassifiedEvent, WebSocketInbox, classify_post
+from choirbus import a2a, asks, attest, channel, gate, server, session_file, slim
+from choirbus.client import Account, MattermostAdapter, post_of
+from choirbus.model import Me, RosterEntry, UnreadChannel
+from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox, classify_post
 
 from fakes import FakeEvents, frames, read_frames
 

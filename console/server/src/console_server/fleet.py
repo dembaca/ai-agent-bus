@@ -30,8 +30,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Collection, Iterable
 
-from mattermost_ai_agent_bus import natsbus, release, usage
-from mattermost_ai_agent_bus.natsbus import (
+from choirbus import natsbus, release, usage
+from choirbus.natsbus import (
     CHANNEL_RE, Attestation, agent_ok, decode_attestation,
     AskRecord, PresenceCard, card_block, card_text, decode_ask_record, decode_claim,
     decode_presence,

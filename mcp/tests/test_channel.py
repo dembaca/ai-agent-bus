@@ -11,9 +11,9 @@ from mcp.shared.message import SessionMessage
 from mcp_types import INVALID_REQUEST, JSONRPCNotification, JSONRPCRequest
 from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS
 
-from mattermost_ai_agent_bus import channel, life, server, slim
-from mattermost_ai_agent_bus.client import post_of
-from mattermost_ai_agent_bus.model import Thread
+from choirbus import channel, life, server, slim
+from choirbus.client import post_of
+from choirbus.model import Thread
 
 MENTION = {
     "kind": "mention",
@@ -45,7 +45,7 @@ def test_enabled_by_the_start_flag_or_the_override(monkeypatch):
     assert not channel.enabled()
 
 
-ENTRY = "plugin:ai-agent-bus@ai-agent-bus"
+ENTRY = "plugin:choirbus@choirbus"
 
 
 @pytest.mark.parametrize("argv, on", [

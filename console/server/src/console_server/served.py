@@ -23,7 +23,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from mattermost_ai_agent_bus import served
+from choirbus import served
 
 from . import config
 from .pin import Pin

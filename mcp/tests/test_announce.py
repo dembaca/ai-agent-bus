@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from mattermost_ai_agent_bus import a2a, server
-from mattermost_ai_agent_bus.client import post_of
+from choirbus import a2a, server
+from choirbus.client import post_of
 
 from fakes import FakeChat
 
@@ -141,7 +141,7 @@ async def test_announce_without_trust_and_autonomous(monkeypatch):
 async def test_the_presence_states_what_the_hello_states(monkeypatch):
     """RT-6.37: a NATS home's presence carries the HELLO card's harness, model, task and
     branch, and the number of this session's asks to a human still waiting."""
-    from mattermost_ai_agent_bus import asks, natsbus, stats
+    from choirbus import asks, natsbus, stats
     c = _Client({"h" * 26: "dembaca"})
     monkeypatch.setattr(server, "_get_client", lambda: c)
     monkeypatch.setattr(server, "_hello", {})
@@ -165,8 +165,8 @@ def test_the_presence_states_the_last_posts_time_only(monkeypatch):
     first post, for a record of another channel than the home (a guest channel, or the
     home of an earlier session of the same bot), without the home's id, without a bot, or
     from a file that holds no number."""
-    from mattermost_ai_agent_bus import natsbus, ownpost, session_file, stats
-    from mattermost_ai_agent_bus.model import Post
+    from choirbus import natsbus, ownpost, session_file, stats
+    from choirbus.model import Post
     me, home, guest = "b" * 26, "c" * 26, "g" * 26
     monkeypatch.setattr(server, "_hello", {})
     monkeypatch.setattr(stats, "_client_name", "opencode")
@@ -195,8 +195,8 @@ async def test_a_restarted_server_states_the_kept_hello_before_any_announce(monk
     """RT-6.37 step 6 (#352): a resumed session starts a new server that announces no more;
     its presence states the model, task and branch the last announce kept, and a new
     announce replaces them. The own post's record keeps them too."""
-    from mattermost_ai_agent_bus import natsbus, ownpost, stats
-    from mattermost_ai_agent_bus.model import Post
+    from choirbus import natsbus, ownpost, stats
+    from choirbus.model import Post
     c = _Client({"h" * 26: "dembaca"})
     monkeypatch.setattr(server, "_get_client", lambda: c)
     monkeypatch.setattr(server, "_hello", {})

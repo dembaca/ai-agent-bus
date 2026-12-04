@@ -23,9 +23,9 @@ from test_stall import Client as StallClient
 from test_stall import post as stall_post
 
 from fakes import FakeEvents
-from mattermost_ai_agent_bus import a2a, crownmove, lease, natsbus, receipt, server
-from mattermost_ai_agent_bus.model import Mark, Me
-from mattermost_ai_agent_bus.websocket_inbox import ClassifiedEvent, WebSocketInbox
+from choirbus import a2a, crownmove, lease, natsbus, receipt, server
+from choirbus.model import Mark, Me
+from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
 CROWN = a2a.symbol(Mark.CROWN)
 
@@ -309,7 +309,7 @@ async def test_the_event_reaches_the_agent_as_the_servers_own(monkeypatch: pytes
     assert [(i["kind"], i["to_me"], i["from"], i["to"], i["why"], i.get("intent")) for i in items] == [
         ("crown_moved", True, "agent-a", "agent-me", "lapsed", None),
         ("crown_moved", False, "agent-me", "agent-a", "idle", "fyi")]
-    from mattermost_ai_agent_bus import channel
+    from choirbus import channel
 
     assert channel.wakes(items[0], coordinator=True, in_my_thread=False)
     assert not channel.wakes(items[1], coordinator=False, in_my_thread=False)
@@ -373,7 +373,7 @@ async def test_a_hand_back_to_an_agent_that_does_not_fit_goes_to_the_claim_order
 
 
 def _idle_member() -> Any:
-    from mattermost_ai_agent_bus.model import ChannelUser
+    from choirbus.model import ChannelUser
 
     status = {"emoji": a2a.status_emoji(lease.StatusMark.IDLE), "text": f"idle · ⇄{TAG[NAME_A]} · ~{HOME}",
               "duration": "date_and_time",

@@ -31,7 +31,7 @@ from types import ModuleType
 import pytest
 
 OLDER_HOSTS = ("v0.108.0", "v0.109.0")
-PKG = "mattermost_ai_agent_bus"
+PKG = "choirbus"
 SRC = Path(__file__).resolve().parents[1] / "src" / PKG
 TESTDATA = Path(__file__).parent / "testdata"
 FETCH = "git fetch origin tag v0.108.0 tag v0.109.0 --no-tags"

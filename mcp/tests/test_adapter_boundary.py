@@ -19,7 +19,7 @@ import inspect
 import typing
 from pathlib import Path
 
-SRC = Path(__file__).resolve().parents[1] / "src" / "mattermost_ai_agent_bus"
+SRC = Path(__file__).resolve().parents[1] / "src" / "choirbus"
 
 ALLOWED = {
     "client.py": "the Mattermost adapter: REST, unread counters, profile, Mattermost's own props",
@@ -172,7 +172,7 @@ def test_every_allowed_module_exists():
 def client_imports(source: str) -> list[str]:
     """The names `source` imports from client.py (the module itself as
     "client"): relative or absolute, module or member."""
-    package = "mattermost_ai_agent_bus"
+    package = "choirbus"
     out = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.ImportFrom) and (node.level == 1 or node.module == package
@@ -216,7 +216,7 @@ def test_port_modules_use_only_the_port():
 
 
 def test_the_adapter_has_every_port_member():
-    from mattermost_ai_agent_bus.client import MattermostAdapter
+    from choirbus.client import MattermostAdapter
     missing = {m for m in _port_members()
                if not hasattr(MattermostAdapter, m) and m not in MattermostAdapter.__dataclass_fields__}
     assert missing == set()
@@ -225,8 +225,8 @@ def test_the_adapter_has_every_port_member():
 def test_the_adapter_has_every_registration_member():
     """Each with the port's signature: mypy's structural check lets a
     default or an extra defaulted parameter drift."""
-    from mattermost_ai_agent_bus.client import MattermostAdapter
-    from mattermost_ai_agent_bus.registration import RegistrationPort
+    from choirbus.client import MattermostAdapter
+    from choirbus.registration import RegistrationPort
     missing = {m for m in _registration_members()
                if not hasattr(MattermostAdapter, m) and m not in MattermostAdapter.__dataclass_fields__}
     assert missing == set()
@@ -247,11 +247,11 @@ def test_the_port_guard_sees_an_import():
               "if TYPE_CHECKING:\n    from .port import ChatPort\n"
               "x = client.post_sync\n")
     assert sorted(client_imports(source)) == ["MattermostAdapter", "client"]
-    absolute = ("import mattermost_ai_agent_bus.client\n"
-                "from mattermost_ai_agent_bus.client import InvalidId\n"
-                "from mattermost_ai_agent_bus import a2a, client\n")
+    absolute = ("import choirbus.client\n"
+                "from choirbus.client import InvalidId\n"
+                "from choirbus import a2a, client\n")
     assert sorted(client_imports(absolute)) == ["InvalidId", "client", "client"]
-    assert client_imports("from mattermost_ai_agent_bus import a2a\nimport mattermost_ai_agent_bus\n") == []
+    assert client_imports("from choirbus import a2a\nimport choirbus\n") == []
     assert client_members(source) == {"post_sync"}
 
 
@@ -269,7 +269,7 @@ def test_the_port_gives_back_no_json():
 def _signature(cls: type, name: str) -> inspect.Signature:
     """The member's signature with its annotations resolved, a property's as
     its getter's."""
-    from mattermost_ai_agent_bus import model, port, session_file
+    from choirbus import model, port, session_file
 
     member = inspect.getattr_static(cls, name)
     func = member.fget if isinstance(member, property) else member
@@ -285,7 +285,7 @@ def test_the_fake_is_a_typed_subset_of_the_port():
     is the port's, with the port's signature; plain values (token, session,
     work_channel_name) stand for the port's properties."""
     from fakes import FakeChat
-    from mattermost_ai_agent_bus.port import ChatPort
+    from choirbus.port import ChatPort
 
     port = _port_members()
     members = {n for n in vars(FakeChat) if not n.startswith("_")}
@@ -309,7 +309,7 @@ def test_the_fake_registrar_is_the_registration_port():
     of it; its public methods and properties are the port's, with its
     signatures; plain values stand for the port's other properties."""
     from fakes import FakeRegistrar
-    from mattermost_ai_agent_bus.registration import RegistrationPort
+    from choirbus.registration import RegistrationPort
 
     fake = FakeRegistrar()
     port = _registration_members()
@@ -375,7 +375,7 @@ def test_only_the_composition_root_builds_the_adapter():
 def imports_module(source: str, name: str) -> bool:
     """Any import of the package's module `name`: relative or absolute,
     module or member, at the top or inside a function."""
-    package = "mattermost_ai_agent_bus"
+    package = "choirbus"
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.ImportFrom):
             if node.level == 0 and (node.module or "").split(".")[0] != package:
@@ -408,7 +408,7 @@ def test_the_entry_points_import_no_adapter():
 def test_the_entry_point_guard_sees_an_import():
     assert imports_module("def f():\n    from .mattermost_ws import Wire\n", "mattermost_ws")
     assert imports_module("from . import client\n", "client")
-    assert imports_module("import mattermost_ai_agent_bus.client as c\n", "client")
+    assert imports_module("import choirbus.client as c\n", "client")
     assert not imports_module("from .compose import client_from_env\n", "client")
     assert not imports_module("import http.client\nfrom http import client\n", "client")
 
@@ -416,9 +416,9 @@ def test_the_entry_point_guard_sees_an_import():
 def test_the_symbols_guard_sees_an_import():
     assert imports_symbols("from . import symbols\n")
     assert imports_symbols("from .symbols import Vocabulary\n")
-    assert imports_symbols("from mattermost_ai_agent_bus import symbols\n")
-    assert imports_symbols("import mattermost_ai_agent_bus.symbols\n")
-    assert imports_symbols("from mattermost_ai_agent_bus.symbols import symbol\n")
+    assert imports_symbols("from choirbus import symbols\n")
+    assert imports_symbols("import choirbus.symbols\n")
+    assert imports_symbols("from choirbus.symbols import symbol\n")
     assert not imports_symbols("from . import a2a\n")
     assert reaches_symbols_through_a2a("x = a2a._symbols._CROWN\n")
     assert not reaches_symbols_through_a2a("x = a2a.symbol(Mark.CROWN)\n")
@@ -445,10 +445,10 @@ def test_moved_helpers_do_not_import_the_adapter():
 def test_client_reexports_the_moved_helpers():
     import importlib
 
-    from mattermost_ai_agent_bus import client
+    from choirbus import client
 
     for module, names in MOVED_HELPERS.items():
-        home = importlib.import_module(f"mattermost_ai_agent_bus.{module}")
+        home = importlib.import_module(f"choirbus.{module}")
         for name in names:
             assert getattr(client, name) is getattr(home, name), f"{module}.{name}"
     assert issubclass(client.InvalidId, ValueError)

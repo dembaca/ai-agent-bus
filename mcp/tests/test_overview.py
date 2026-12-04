@@ -8,9 +8,9 @@ from typing import Any
 
 import pytest
 
-from mattermost_ai_agent_bus import server
-from mattermost_ai_agent_bus.client import post_of
-from mattermost_ai_agent_bus.model import Channel, ChannelUser, Post
+from choirbus import server
+from choirbus.client import post_of
+from choirbus.model import Channel, ChannelUser, Post
 
 from fakes import BOT, WORK, FakeChat
 

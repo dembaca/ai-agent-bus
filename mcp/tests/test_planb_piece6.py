@@ -21,9 +21,9 @@ from fakes import BOT, WORK, FakeBus, FakeRegistrar
 from test_nats_port import ME, FakeNats, _settings
 from test_natsbus import Rig, _api, _consumer_specs, until
 
-from mattermost_ai_agent_bus import a2a, asks, compose, natsbus, planb, remind, server
-from mattermost_ai_agent_bus.events import ReactionEvent
-from mattermost_ai_agent_bus.nats_port import (
+from choirbus import a2a, asks, compose, natsbus, planb, remind, server
+from choirbus.events import ReactionEvent
+from choirbus.nats_port import (
     NatsEvents,
     NatsPort,
     NatsPortError,
@@ -32,8 +32,8 @@ from mattermost_ai_agent_bus.nats_port import (
     person_id,
     read_props,
 )
-from mattermost_ai_agent_bus.natsbus import Attestation, NatsSettings, PersonEvent, PersonMessage
-from mattermost_ai_agent_bus.websocket_inbox import WebSocketInbox
+from choirbus.natsbus import Attestation, NatsSettings, PersonEvent, PersonMessage
+from choirbus.websocket_inbox import WebSocketInbox
 
 HUMAN = "h" * 26  # dembaca's Mattermost account
 MM_COPY = "c" * 26  # the bridge's copy of the ask in Mattermost
@@ -467,7 +467,7 @@ async def test_on_after_a_stream_reset_a_reused_number_answers_no_ask(monkeypatc
     """A persisted ask n1:home:<n> and, after a stream reset, another post with the same number in
     the memory: a 👍 on that post's copy answers nothing. The session's own post at the ask's time
     is the ask."""
-    from mattermost_ai_agent_bus.natsbus import Event, Message
+    from choirbus.natsbus import Event, Message
 
     port, inner, fake = _world(monkeypatch)
     port.ask_source = lambda: [natsbus.OpenAsk(mm="n1:home:77", kind="approval", human="dembaca",
@@ -495,7 +495,7 @@ async def test_on_after_a_stream_reset_a_reused_number_answers_no_ask(monkeypatc
 
 def test_the_bridges_signal_names_its_pieces_strictly() -> None:
     """RT-6.42 step 7: the signal's optional `pieces`, plan B pieces each once."""
-    from mattermost_ai_agent_bus.natsbus import MessageError, decode_bridge_signal_full, decode_bridge_signal_pieces
+    from choirbus.natsbus import MessageError, decode_bridge_signal_full, decode_bridge_signal_pieces
 
     def body(**kw: Any) -> bytes:
         return json.dumps({"v": 1, "home": "home", "people": True, "iat": 1, "exp": 9, **kw}).encode()

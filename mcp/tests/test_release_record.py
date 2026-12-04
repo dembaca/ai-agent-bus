@@ -18,7 +18,7 @@ import httpx
 import pytest
 from older_hosts import OLDER_HOSTS, SRC, TESTDATA, check_proven, file_digest, older, older_source
 
-from mattermost_ai_agent_bus import attest, release
+from choirbus import attest, release
 
 FIXTURE = (TESTDATA / "release_record.txt").read_text().strip()
 WITHDRAWN = (TESTDATA / "release_record_withdrawn.txt").read_text().strip()

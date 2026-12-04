@@ -73,7 +73,7 @@ inside "$out" && die "$out lies in the checkout: build-info.json is never commit
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/pack-packages.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-git -C "$repo" archive --format=tar "$commit" opencode pi skills/ai-agent-bus LICENSE \
+git -C "$repo" archive --format=tar "$commit" opencode pi skills/choirbus LICENSE \
   scripts/package-start.py scripts/build-requires.py \
   mcp/pyproject.toml mcp/uv.lock mcp/README.md | tar -x -C "$work"
 
@@ -99,7 +99,7 @@ lay_out() { # <package dir> <files of the commit's package directory…>
   for from in "$@"; do
     cp -R "$work/$dir/$from" "$out/$dir/$from"
   done
-  cp -R "$work/skills/ai-agent-bus" "$out/$dir/skills/ai-agent-bus"
+  cp -R "$work/skills/choirbus" "$out/$dir/skills/choirbus"
   cp "$work/LICENSE" "$out/$dir/LICENSE"
   cp "$work/pins.txt" "$out/$dir/pins.txt"
   cp "$work/build-pins.txt" "$out/$dir/build-pins.txt"
@@ -121,6 +121,6 @@ with open(path, "w", encoding="utf-8") as f:
 PY
 }
 lay_out opencode server.ts plugin package.json README.md
-lay_out pi mattermost-agent-bus.ts package.json README.md
+lay_out pi choirbus.ts package.json README.md
 
 echo "pack-packages: $out/opencode and $out/pi at $commit ($version, $repository)"

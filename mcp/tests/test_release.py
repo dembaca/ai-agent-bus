@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from mattermost_ai_agent_bus import hookapi, lease, release, server, tasks, usage
-from mattermost_ai_agent_bus.model import RosterEntry
+from choirbus import hookapi, lease, release, server, tasks, usage
+from choirbus.model import RosterEntry
 
 ROOT = Path(__file__).resolve().parents[2]
 

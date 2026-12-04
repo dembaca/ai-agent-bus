@@ -5,7 +5,7 @@ custom status (emoji, text, expiry), read and written here and in client.py
 only. Two files in the state dir hold the local side: presence-<uid>.env (the
 state and label last reported, STATE / LABEL) and coord-<uid>.env (the crown
 lease CROWN_UNTIL, the home it was claimed in CROWN_HOME, a pending take,
-YIELD_UNTIL after a release); the status line (bin/mm-agent-statusline.sh)
+YIELD_UNTIL after a release); the status line (bin/choirbus-statusline.sh)
 reads CROWN_UNTIL. The crown is its home's (ADR-002, RT-6.6 step 5): held
 only while CROWN_HOME is this server's home (crown_held).
 

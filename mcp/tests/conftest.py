@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from mattermost_ai_agent_bus import config
+from choirbus import config
 
 # Every variable from_env() reads. Tests must not inherit these from the shell:
 # under a host-managed session the real ones are present, which silently changed
@@ -84,7 +84,7 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     # Each test sees the "can go" warning of an old name afresh.
     monkeypatch.setattr(config, "_warned", set())
     # Only the host process of a keyless session sets it (RT-6.18).
-    from mattermost_ai_agent_bus import session_file
+    from choirbus import session_file
 
     # The kept state's key and its lock (RT-6.2 step 9) are per process: none per test.
     monkeypatch.setattr(session_file, "_nats_name", None)
@@ -97,24 +97,24 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     monkeypatch.setattr(session_file, "_mirrors", {})
     monkeypatch.setattr(session_file, "_key_listener", None)
     # RT-6.6 step 5: the thread records, failed reads and roster of another test.
-    from mattermost_ai_agent_bus import gate as _gate
+    from choirbus import gate as _gate
 
     monkeypatch.setattr(_gate, "_roots", {})
     monkeypatch.setattr(_gate, "_failed", {})
     monkeypatch.setattr(_gate, "_reach", None)
     # The login's store (keystore.default(), #154): a file in the test's own
     # directory, never the real keychain; test_keystore resets it to test the choice.
-    from mattermost_ai_agent_bus import keystore as _keystore
+    from choirbus import keystore as _keystore
 
     monkeypatch.setattr(_keystore, "_chosen", _keystore.HostFile(tmp_path / "login-store"))
     monkeypatch.setattr(_keystore, "_chosen_info", None)
     monkeypatch.setattr(_keystore, "_file_warned", False)
     # The served settings of this start (RT-6.48): none, the gate open, in every test.
-    from mattermost_ai_agent_bus import hostsettings as _hostsettings
+    from choirbus import hostsettings as _hostsettings
 
     monkeypatch.setattr(_hostsettings, "_state", _hostsettings.State())
     # The NATS link tag a started port registers for the status (RT-6.37).
-    from mattermost_ai_agent_bus import lease as _lease
+    from choirbus import lease as _lease
 
     monkeypatch.setattr(_lease, "_nats_link", None)
     # The home over NATS and its NATS side that compose registers (RT-6.38).
@@ -126,12 +126,12 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     monkeypatch.setattr(_lease, "_nats_mine_at", 0.0)  # the bound of an unknown view (#539)
     monkeypatch.setattr(_lease, "_nats_mine_mono", 0.0)
     monkeypatch.setattr(_lease, "_nats_other_seen", False)
-    from mattermost_ai_agent_bus import crownlog as _crownlog
+    from choirbus import crownlog as _crownlog
 
     monkeypatch.setattr(_crownlog, "_explained", True)  # no crown held in the log at a test's start
     monkeypatch.setattr(_crownlog, "_last_lost", "")
     # ADR-007 amendment 2 points 2 and 3 (#539): the moves this server saw and has to tell.
-    from mattermost_ai_agent_bus import crownmove as _crownmove
+    from choirbus import crownmove as _crownmove
 
     for _name in ("_seen", "_came_from", "_went_to"):
         monkeypatch.setattr(_crownmove, _name, None)
@@ -148,7 +148,7 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     monkeypatch.setattr(_lease, "_shown", None)
     monkeypatch.setattr(_lease, "_mirror_warned", set())
     # What the attestation code remembers per process (RT-6.24).
-    from mattermost_ai_agent_bus import askroute, attest, debug, lease, life, mandate, owners, receipt, usage
+    from choirbus import askroute, attest, debug, lease, life, mandate, owners, receipt, usage
 
     attest._started.clear()
     debug.reset()  # the debug record read and the events seen (RT-6.31)
@@ -181,24 +181,24 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
         kept.clear()
     # The version segment of the status text (RT-6.30) only where a test asks
     # for it (test_release.py): the others compare whole status texts.
-    from mattermost_ai_agent_bus import release
+    from choirbus import release
 
     if "release_segment" not in request.keywords:
         monkeypatch.setattr(release, "segment", lambda: "")
     # What wire_nats hands this process (RT-6.43): the NATS publishers, the STATS lines kept.
-    from mattermost_ai_agent_bus import asks as _asks, stats as _stats
+    from choirbus import asks as _asks, stats as _stats
 
     monkeypatch.setattr(_stats, "nats_publish", None)
     monkeypatch.setattr(_stats, "_unpublished", [])
     monkeypatch.setattr(_stats, "_final", None)
     monkeypatch.setattr(_asks, "on_change", None)
     # The theft warnings a teller queued (RT-6.34): per process, so per test.
-    from mattermost_ai_agent_bus import login_notice as _login_notice
+    from choirbus import login_notice as _login_notice
 
     _login_notice.theft_reset()
     # The running login and the phase of the NATS bus's start (RT-6.34 steps 9-11, #527 row 9):
     # a test's waiting grant must not refuse the next test's posts.
-    from mattermost_ai_agent_bus import login as _login, server as _server
+    from choirbus import login as _login, server as _server
 
     monkeypatch.setattr(_login, "_current", None)
     monkeypatch.setattr(_login, "_task", None)

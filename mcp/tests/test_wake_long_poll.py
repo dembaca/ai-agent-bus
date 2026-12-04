@@ -14,9 +14,9 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 
-from mattermost_ai_agent_bus import hookapi, session_file, stall, unread
-from mattermost_ai_agent_bus.model import UnreadChannel
-from mattermost_ai_agent_bus.websocket_inbox import WebSocketInbox
+from choirbus import hookapi, session_file, stall, unread
+from choirbus.model import UnreadChannel
+from choirbus.websocket_inbox import WebSocketInbox
 
 from fakes import HookClient
 

@@ -19,9 +19,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fakes import BOT, FakeChat
 
-from mattermost_ai_agent_bus import a2a, attest, owners, server, session_file
-from mattermost_ai_agent_bus.client import MattermostAdapter, SessionInfo, post_of
-from mattermost_ai_agent_bus.model import NoAttestationEndpoint
+from choirbus import a2a, attest, owners, server, session_file
+from choirbus.client import MattermostAdapter, SessionInfo, post_of
+from choirbus.model import NoAttestationEndpoint
 
 # The interop vector shared with the registrar: a public test seed, no credential.
 SEED = bytes(range(32))
@@ -361,7 +361,7 @@ async def test_an_unreadable_attestation_is_not_cached_as_none(monkeypatch):
     monkeypatch.setattr(attest.time, "time", lambda: NOW)
     tok = _mine()
     clock = [1000.0]
-    monkeypatch.setattr("mattermost_ai_agent_bus.client.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("choirbus.client.time.monotonic", lambda: clock[0])
     c = _registrar_adapter([httpx.Response(404), httpx.Response(200, json={"record": tok})])
     assert await c.agent_attestation(SELF) is None
     assert await c.agent_attestation(SELF) is None               # inside the short wait: no read
@@ -373,7 +373,7 @@ async def test_the_cache_ends_with_the_records_exp(monkeypatch):
     monkeypatch.setenv("MM_REGISTRAR_KEYS", _x(_key()))
     monkeypatch.setattr(attest.time, "time", lambda: NOW)
     clock = [1000.0]
-    monkeypatch.setattr("mattermost_ai_agent_bus.client.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("choirbus.client.time.monotonic", lambda: clock[0])
     short, fresh = _mine(exp=NOW + 30), _mine()
     seen: list = []
     c = _registrar_adapter([httpx.Response(200, json={"record": short}),
@@ -619,6 +619,6 @@ async def test_the_roster_marks_attested_agents(pinned):
 def test_the_reason_texts_say_no_valid_key_not_not_pinned():
     """RT-6.24: under a broken MM_REGISTRAR_KEYS the reasons name the setting as holding no
     valid key, never as unpinned."""
-    from mattermost_ai_agent_bus import debug, mandate
+    from choirbus import debug, mandate
     for text in (debug.NO_KEYS, mandate.NO_KEYS, mandate.OTHER_HOME):
         assert "no valid" in text and "not pinned" not in text and "pinned (" not in text

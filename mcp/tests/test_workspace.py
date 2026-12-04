@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from mattermost_ai_agent_bus import server, session_file
-from mattermost_ai_agent_bus.client import SessionInfo
+from choirbus import server, session_file
+from choirbus.client import SessionInfo
 
 INFO = SessionInfo(url="https://mm.example", name="cur-1", username="agent-cur-1",
                    user_id="u" * 26, bot_token="tok-secret")

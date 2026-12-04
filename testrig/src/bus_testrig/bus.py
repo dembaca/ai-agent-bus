@@ -2,7 +2,7 @@
 
 This harness used to measure only its own echo loop and said so: no code path
 here started the bus (review point 1). That is what this module adds. The real
-MCP server — `python -m mattermost_ai_agent_bus`, the entry point
+MCP server — `python -m choirbus`, the entry point
 `entry.main` picks — runs as a subprocess, speaks JSON-RPC over its stdin and
 stdout and is pointed at the stub through the proxy, so the faults the echo run
 injects are injected into the bus's own sockets.
@@ -151,7 +151,7 @@ def interpreter() -> list[str]:
     probe_env["PYTHONPATH"] = str(MCP / "src")
     for argv in candidates:
         try:
-            status = subprocess.run(argv + ["-c", "import mattermost_ai_agent_bus, mcp"],
+            status = subprocess.run(argv + ["-c", "import choirbus, mcp"],
                                     cwd=str(MCP), env=probe_env, timeout=60, check=False,
                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                     stderr=subprocess.DEVNULL).returncode
@@ -160,7 +160,7 @@ def interpreter() -> list[str]:
         if status == 0:
             _interpreter = argv
             return argv
-    raise Unavailable("no interpreter here imports mattermost_ai_agent_bus: "
+    raise Unavailable("no interpreter here imports choirbus: "
                       "run `uv sync --directory mcp` first")
 
 
@@ -202,7 +202,7 @@ class BusProcess:
     """
 
     def __init__(self, base_url: str, *, token: str, tail: int = TAIL,
-                 module: str = "mattermost_ai_agent_bus",
+                 module: str = "choirbus",
                  extra_env: dict[str, str] | None = None,
                  state_dir: str | None = None) -> None:
         self.base_url = base_url

@@ -6,9 +6,9 @@ import json
 
 import pytest
 
-from mattermost_ai_agent_bus import server
+from choirbus import server
 
-KEY = "ai-agent-bus@ai-agent-bus"
+KEY = "choirbus@choirbus"
 
 
 def _plugin(tree, version):
@@ -39,7 +39,7 @@ def home(monkeypatch, tmp_path):
 
 
 def _code(tree):
-    f = tree / "mcp" / "src" / "mattermost_ai_agent_bus" / "server.py"
+    f = tree / "mcp" / "src" / "choirbus" / "server.py"
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text("")
     return f
@@ -143,7 +143,7 @@ def test_the_marketplace_clone_follows_the_checkout_rule(home):
 def test_an_environment_in_a_checkout_is_checked_against_that_checkout(tmp_path):
     """A repository's .venv with an older copy than the checkout (case 2); a newer one is no stale copy."""
     repo = _plugin(tmp_path / "work" / "repo", "0.71.6")
-    venv = repo / "mcp" / ".venv" / "lib" / "python3.13" / "site-packages" / "mattermost_ai_agent_bus" / "server.py"
+    venv = repo / "mcp" / ".venv" / "lib" / "python3.13" / "site-packages" / "choirbus" / "server.py"
     venv.parent.mkdir(parents=True)
     venv.write_text("")
     assert "this server is 0.69.0" in server._stale_reason(venv, "0.69.0")

@@ -13,7 +13,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from mattermost_ai_agent_bus import symbols
+from choirbus import symbols
 
 ROOT = Path(__file__).resolve().parents[2]
 EMOJI = re.compile("[\\U0001F000-\\U0001FAFF\\u2194-\\u2199\\u21a9\\u21aa\\u2300-\\u23ff\\u25a0-\\u25ff"
@@ -51,9 +51,9 @@ def code_lines(source: str, comment: str) -> list[str]:
 
 
 def test_the_sources_hold_no_emoji_literal():
-    src = ROOT / "mcp" / "src" / "mattermost_ai_agent_bus"
+    src = ROOT / "mcp" / "src" / "choirbus"
     found = {f.name: python_literals(f.read_text()) for f in sorted(src.glob("*.py")) if f.name != "symbols.py"}
-    found |= {f.name: code_lines(f.read_text(), "#") for f in SHELL if f.name != "mm-agent-symbols.sh"}
+    found |= {f.name: code_lines(f.read_text(), "#") for f in SHELL if f.name != "choirbus-symbols.sh"}
     found |= {f.name: code_lines(f.read_text(), "//") for f in TS}
     assert {name: hits for name, hits in found.items() if hits} == {}
 

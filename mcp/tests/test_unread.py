@@ -11,9 +11,9 @@ import time
 import httpx
 import pytest
 
-from mattermost_ai_agent_bus import hookapi, session_file, unread, watermark
-from mattermost_ai_agent_bus.websocket_inbox import classify_post
-from mattermost_ai_agent_bus.client import MattermostAdapter
+from choirbus import hookapi, session_file, unread, watermark
+from choirbus.websocket_inbox import classify_post
+from choirbus.client import MattermostAdapter
 
 UID = "u" * 26
 TEAM = "t" * 26

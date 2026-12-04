@@ -26,11 +26,11 @@ from test_crown_nats import CROWN, HOME, NAME_A, NAME_ME, TAG, World, claimant
 from test_natsbus import FakeLogin, Rig
 from test_natsbus import until as wait_until
 
-from mattermost_ai_agent_bus import a2a, lease, natsbus, served
-from mattermost_ai_agent_bus.model import StatusMark
-from mattermost_ai_agent_bus.nats_port import NatsPort
-from mattermost_ai_agent_bus.natsbus import NatsBus, NatsSettings
-from mattermost_ai_agent_bus.requests import RequestError
+from choirbus import a2a, lease, natsbus, served
+from choirbus.model import StatusMark
+from choirbus.nats_port import NatsPort
+from choirbus.natsbus import NatsBus, NatsSettings
+from choirbus.requests import RequestError
 
 WORKING = a2a.status_emoji(StatusMark.WORKING)
 # the bus line over the bridge (#541): the custom emoji's mark, no link, direct, no delegation
@@ -126,7 +126,7 @@ async def test_piece_9_without_piece_2_keeps_the_status_on_the_registrar_bot(
     """The registrar bot's status carries the link (RT-6.37) until piece 2 moves it: the old
     path, said once."""
     monkeypatch.setenv("CB_PLANB_TEST", "9")
-    with caplog.at_level(logging.WARNING, logger="mattermost_ai_agent_bus.lease"):
+    with caplog.at_level(logging.WARNING, logger="choirbus.lease"):
         await lease.set_status(world.port, "working", "proj")  # type: ignore[arg-type]
         await lease.set_status(world.port, "working", "proj")  # type: ignore[arg-type]
     assert world.inner.status is not None and f"⇄{TAG[NAME_ME]}" in world.inner.status["text"]
@@ -270,7 +270,7 @@ async def test_a_bridge_that_refuses_both_forms_is_logged_once_and_left(
     header = Header(refuse=lambda line: NOT_A_BUS_LINE)
     world.port.header_line = header  # type: ignore[method-assign]
     monkeypatch.setattr(lease, "crown_held", lambda uid: True)
-    with caplog.at_level("WARNING", logger="mattermost_ai_agent_bus.lease"):
+    with caplog.at_level("WARNING", logger="choirbus.lease"):
         for _ in range(3):
             await lease.header_tick(world.port, BOT)  # type: ignore[arg-type]
         await lease._header(world.port, WORK, BOT, lease.bus_line(True))  # type: ignore[arg-type]
@@ -382,7 +382,7 @@ def _older_with_bus_header(header: str, bus: str) -> str:
 @pytest.mark.parametrize("tag", ["v0.108.0", "v0.109.0"])
 def test_the_pinned_older_bus_part_is_the_tags(tag: str) -> None:
     root = Path(__file__).resolve().parents[2]
-    got = subprocess.run(["git", "-C", str(root), "show", f"{tag}:mcp/src/mattermost_ai_agent_bus/lease.py"],
+    got = subprocess.run(["git", "-C", str(root), "show", f"{tag}:mcp/src/choirbus/lease.py"],
                          capture_output=True, text=True, check=False)
     if got.returncode != 0:
         pytest.skip(f"{tag} is not in this checkout: the pinned copy stands")

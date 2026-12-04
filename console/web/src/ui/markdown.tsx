@@ -502,7 +502,7 @@ function link(sc: Scan, open: number): boolean {
 }
 
 /** The server's set of control, invisible and direction characters, range for
- * range: `natsbus._CARD_CONTROL` in mcp/src/mattermost_ai_agent_bus/natsbus.py.
+ * range: `natsbus._CARD_CONTROL` in mcp/src/choirbus/natsbus.py.
  * A change to one is a change to both (markdown.test.tsx compares them). */
 export const CARD_CONTROL = String.raw`\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\ufff9-\ufffb\ud800-\udfff\u{e0000}-\u{e007f}`
 

@@ -26,8 +26,8 @@ import pytest
 from fakes import BOT, WORK
 from test_crown_nats import BOT_A, HOME, HUMAN, NAME_A, NAME_ME, TAG, World, _two, bot, claimant
 
-from mattermost_ai_agent_bus import a2a, channel, crownlog, lease, life, natsbus, receipt
-from mattermost_ai_agent_bus.model import StatusMark
+from choirbus import a2a, channel, crownlog, lease, life, natsbus, receipt
+from choirbus.model import StatusMark
 
 LEASE = 150  # lease.crown_lease_sec() by default
 BEAT = 60  # lease.crown_beat_sec() by default
@@ -277,7 +277,7 @@ async def test_a_listening_holder_that_takes_up_no_post_still_yields_by_the_miss
         clock: list[float], monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.38 step 5, RT-6.6 step 10, kept by amendment 2: a post that needs the holder gets
     no 👀/⏳ for CB_ACK_WAIT_SEC (45 s): the holder's own server claims again, once."""
-    from mattermost_ai_agent_bus.client import post_of
+    from choirbus.client import post_of
     w = await _holder(monkeypatch)
     await receipt.arrived(w.port, post_of({"id": "p" * 26, "message": "please look", "user_id": HUMAN,  # type: ignore[arg-type]
                                            "channel_id": WORK, "create_at": 1}), BOT, False)
@@ -292,7 +292,7 @@ async def test_a_yield_by_the_missing_receipt_followed_by_an_unknown_view_keeps_
         clock: list[float], monkeypatch: pytest.MonkeyPatch) -> None:
     """fcae45's read of 6bf1cb90: after this holder's own yield (it claimed again and moved
     behind), an unknown view that comes before the next known one keeps no crown for it."""
-    from mattermost_ai_agent_bus.client import post_of
+    from choirbus.client import post_of
     w = await _holder(monkeypatch)
     switch = _unknown(w, monkeypatch, "unsynced")
     await receipt.arrived(w.port, post_of({"id": "p" * 26, "message": "please look", "user_id": HUMAN,  # type: ignore[arg-type]
@@ -460,7 +460,7 @@ async def test_a_listening_holder_whose_push_fails_loses_the_confirmation_and_th
         clock: list[float], monkeypatch: pytest.MonkeyPatch) -> None:
     """Amendment 2 point 1: a failed push ends the channel's confirmation (server._channel_lost
     removes channel-<key>.env), so the holder shows 💤 and loses the crown after one crown lease."""
-    from mattermost_ai_agent_bus import server
+    from choirbus import server
 
     w = await _holder(monkeypatch)
     monkeypatch.setattr(server, "_confirmed", channel.confirmed_file(BOT))

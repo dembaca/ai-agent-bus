@@ -4,7 +4,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from mattermost_ai_agent_bus import planb
+from choirbus import planb
 
 
 @pytest.fixture(autouse=True)

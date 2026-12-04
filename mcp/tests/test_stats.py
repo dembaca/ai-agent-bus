@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from mattermost_ai_agent_bus import overhead, server, stats
+from choirbus import overhead, server, stats
 
 UID = "u" * 26
 
@@ -76,7 +76,7 @@ def static_text_in(env_overrides: dict[str, str]) -> int:
     reading the test's own `MM_*` would make the number depend on whoever runs
     the suite (issue #104).
     """
-    code = ("from mattermost_ai_agent_bus import server\n"
+    code = ("from choirbus import server\n"
             "f = server._fixed()\n"
             "assert len(server._instructions()) == f.instructions, \\\n"
             "    'the served instructions are not what _instructions builds'\n"
@@ -175,7 +175,7 @@ def test_rt_6_9_with_a_bot_the_exit_posts_no_stats_line(monkeypatch, state):
     line to any channel (it posted the last part to the stats channel before)."""
     from fakes import FakeChat
 
-    from mattermost_ai_agent_bus import ownpost
+    from choirbus import ownpost
     chat = FakeChat(channel="agents-stats")
     chat.keeps_bot_on_exit = False  # type: ignore[attr-defined]
     chat.shutdown_sync = lambda: "no session"  # type: ignore[attr-defined]
@@ -397,7 +397,7 @@ def test_the_heartbeat_notes_each_change_of_the_crown(monkeypatch):
     """RT-6.9, RT-6.6: on and off, the off at the lease's end when that lies
     behind; a heartbeat that starts without the crown ends one the counters
     still show on (it lapsed while no server ran)."""
-    from mattermost_ai_agent_bus import lease
+    from choirbus import lease
     now = int(time.time())
     monkeypatch.setattr(lease, "crown_until", lambda uid: now + 60)
     assert lease._count_crown(UID, True, None) is True
@@ -416,7 +416,7 @@ async def test_rt_6_9_a_day_old_part_goes_on_nats_never_to_the_chat(monkeypatch)
     """RT-6.9 step 2 (#542): stall.watch's stats step publishes the day's part on NATS, with a
     bot and plan B piece 13 off too; nothing is joined or posted in the chat. Without a NATS
     link nothing is cut, and the counts wait for the session's end."""
-    from mattermost_ai_agent_bus import stall
+    from choirbus import stall
     sent = _piece_13(monkeypatch, on=False)
     publish = stats.nats_publish
     now = int(time.time())
@@ -648,8 +648,8 @@ async def test_a_done_on_an_agents_task_counts_whether_a_human_was_in_the_thread
     thread: closed between agents without a human's post there, else with one;
     once per thread in a part; no TASK, a human's TASK, one this agent gave
     itself or a read that fails: nothing."""
-    from mattermost_ai_agent_bus import gate
-    from mattermost_ai_agent_bus.model import Post, Thread
+    from choirbus import gate
+    from choirbus.model import Post, Thread
     cls = {"a1": gate.AGENT, "a2": gate.FOREIGN, "h1": gate.TRUSTED, "h2": gate.OTHER, UID: gate.AGENT}
 
     async def classes(client, posts):
@@ -689,7 +689,7 @@ async def test_a_done_on_an_agents_task_counts_whether_a_human_was_in_the_thread
 def _ev(kind, gated="", **post):
     from types import SimpleNamespace
 
-    from mattermost_ai_agent_bus.model import Post
+    from choirbus.model import Post
     return SimpleNamespace(kind=kind, gated=gated, post=Post(id="p", **post))
 
 
@@ -717,7 +717,7 @@ def test_human_posts_that_reached_the_agent_are_counted_by_the_server():
 async def test_only_a_push_that_went_out_is_a_hand_over(monkeypatch):
     """RT-6.9: the pusher deals with every item, but only one it pushed reached
     the agent: held for the digest, quiet or dropped count nothing."""
-    from mattermost_ai_agent_bus import channel
+    from choirbus import channel
 
     class Inbox:
         async def ack(self, events, typing=False):
@@ -823,7 +823,7 @@ def test_the_answer_to_a_question_to_the_coordinator_is_marked(monkeypatch):
     """RT-6.9: a trusted human's answer to a question to the 👑 is noted with
     `coord`, an answer to an ask to a human without; then the asks' waits
     leave it out also where the question is not in the part."""
-    from mattermost_ai_agent_bus import asks
+    from choirbus import asks
     answered = iter([("q1", 60), ("a2", 30)])
     monkeypatch.setattr(asks, "answered", lambda *a, **kw: next(answered))
     questions = {"q1": "alice 0"}
@@ -872,7 +872,7 @@ def test_a_session_without_traffic_still_says_so():
 async def test_wait_for_events_counts_the_poll_and_what_it_handed_in(monkeypatch):
     """RT-6.9 step 2: an empty poll; a poll with an agent's post and the server's own event:
     body characters by class, the rest of the item as the envelope."""
-    from mattermost_ai_agent_bus import receipt
+    from choirbus import receipt
 
     class Inbox:
         pending = 0
@@ -918,7 +918,7 @@ def test_own_posts_record_their_word():
     assert server._post_word("`DONE` merged") == "DONE"
     assert server._post_word("**IDLE** nothing open") == "IDLE"
     assert server._post_word("thanks, looking") == "plain"
-    assert stats.POST_WORDS == {*__import__("mattermost_ai_agent_bus.a2a").a2a.WORDS, "ask", "plain", "other"}
+    assert stats.POST_WORDS == {*__import__("choirbus.a2a").a2a.WORDS, "ask", "plain", "other"}
 
 
 def test_the_new_keys_decode_within_their_bounds_and_drop_unknown_ones():
@@ -1091,7 +1091,7 @@ async def test_the_servers_own_posts_count_as_other(monkeypatch):
     """RT-6.9 step 1: the answer on departed or absent agents is the server's own post."""
     from types import SimpleNamespace
 
-    from mattermost_ai_agent_bus import departed, lease
+    from choirbus import departed, lease
 
     posted = []
 
@@ -1296,7 +1296,7 @@ class _NatsHome:
 
 
 def _piece_13(monkeypatch, on=True):
-    from mattermost_ai_agent_bus import planb
+    from choirbus import planb
     monkeypatch.setattr(planb, "_source", None)
     if on:
         monkeypatch.setenv("CB_PLANB_TEST", "13")
@@ -1369,7 +1369,7 @@ async def test_rt_6_9_bot_less_day_part_goes_on_nats_not_to_the_chat(monkeypatch
     """RT-6.9 step 2: a bot-less session's day part is published on NATS even with piece 13 off,
     and nothing is joined or posted in the chat (the fake client raises on both)."""
     sent = _piece_13(monkeypatch, on=False)
-    from mattermost_ai_agent_bus import identity
+    from choirbus import identity
     monkeypatch.setattr(identity, "bot_less", lambda client: True)
     now = int(time.time())
     _write_events({"k": "turn", "t": now - stats.PART_SEC - 5, "by": "human"})
@@ -1382,7 +1382,7 @@ async def test_rt_6_9_a_signal_with_a_bot_still_publishes_the_last_part(monkeypa
     """RT-6.9 step 2, RT-6.43 step 7 (#542): no chat line backs the last part up any more, so a
     signal's exit work publishes it on NATS for a session with a bot too; the BYE over NATS and
     the bus's stop stay for a session without one. Without a NATS link there is nothing to do."""
-    from mattermost_ai_agent_bus import identity
+    from choirbus import identity
     parts: list[float] = []
     stops: list[object] = []
 

@@ -14,7 +14,7 @@ drops fails there and not only in a session; what the casts still hide is listed
 
 ## Plugin (recommended)
 
-[`opencode/plugin/mattermost-agent-bus.ts`](../opencode/plugin/mattermost-agent-bus.ts)
+[`opencode/plugin/choirbus.ts`](../opencode/plugin/choirbus.ts)
 gives an OpenCode session what the Claude Code plugin's hooks give: the MCP server and
 the skill, 🛠 working / 💤 idle per turn, drain and sign-off before the agent goes idle,
 a wake-up while it is idle when the bus has something for it, and its handoff state
@@ -56,8 +56,8 @@ Without options, per project, a symlink (it finds this checkout, its `mcp/` and
 
 ```bash
 mkdir -p .opencode/plugins
-ln -s /ABS/PATH/ai-agent-bus/opencode/plugin/mattermost-agent-bus.ts \
-  .opencode/plugins/mattermost-agent-bus.ts
+ln -s /ABS/PATH/ai-agent-bus/opencode/plugin/choirbus.ts \
+  .opencode/plugins/choirbus.ts
 ```
 
 `opencode plugin add` installs npm and Git packages only; this plugin lies in a
@@ -80,7 +80,7 @@ Once the release's version is there, install it from npm, `opencode plugin add
 options; a directory laid out by hand is named as `file:///…/out/opencode`.
 A plugin whose directory carries `build-info.json` and no option `root` or
 `CB_AGENT_BUS_ROOT` naming a checkout starts the MCP server as `<python> -I <package>/start.py <commit>
-<package> <environment> mattermost-ai-agent-bus-mcp`, where `<python>` is what
+<package> <environment> choirbus-mcp`, where `<python>` is what
 `uv python find --no-config --no-project --system '>=3.11'` names (never a virtual
 environment of the workspace): `start.py` makes the commit's own
 environment once (`uv venv`; the dependencies with `uv pip install --require-hashes`;
@@ -125,9 +125,9 @@ when `root` is set, since a refused name is never ignored), `mcp: false` (add no
 50), `retrySec` (the pause after a failed poll, default 15; `replaced` doubles it).
 `pollSec` and `CB_LISTEN_POLL_SEC` are gone: there is no timer to set.
 
-The plugin adds the MCP server `ai-agent-bus` (`uv run --locked --project
-<checkout>/mcp mattermost-ai-agent-bus-mcp`) unless your configuration already has it or
-another local server running `mattermost-ai-agent-bus-mcp`, and the skill. It writes no
+The plugin adds the MCP server `choirbus` (`uv run --locked --project
+<checkout>/mcp choirbus-mcp`) unless your configuration already has it or
+another local server running `choirbus-mcp`, and the skill. It writes no
 file. The server it adds gets `CB_WORKSPACE` (the project directory), an empty
 `CLAUDE_CODE_SESSION_ID` and `CLAUDE_PROJECT_DIR`, `CB_CHANNEL_PUSH=0`, all under the new
 names only (since 0.106.0; an `MM_WORKSPACE` or `MM_CHANNEL_PUSH` in your `environment`
@@ -161,7 +161,7 @@ in the browser at that machine: open the link, log in and type the code the plug
 in the session (above)
 ([a host logs in to Keycloak (RT-6.34)](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
 `bus_info`'s `login` carries the login's state with its reason, as the Claude Code
-command `/ai-agent-bus:login` shows it. With every channel on NATS the session registers
+command `/choirbus:login` shows it. With every channel on NATS the session registers
 no Mattermost bot and holds no Mattermost token.
 
 ## Token usage
@@ -227,9 +227,9 @@ a host copy: no release of the host copy runs a session any more.
 ## Skill / instructions
 
 With the plugin the skill is added. Without it, point OpenCode at the whole skill
-directory, [`skills/ai-agent-bus/`](../skills/ai-agent-bus/), not
+directory, [`skills/choirbus/`](../skills/choirbus/), not
 only `SKILL.md`: it points to the files next to it, such as
-[`runtime-no-hooks.md`](../skills/ai-agent-bus/runtime-no-hooks.md) (`skills` paths in
+[`runtime-no-hooks.md`](../skills/choirbus/runtime-no-hooks.md) (`skills` paths in
 `opencode.json`; OpenCode also reads `.opencode/skills/`, `.claude/skills/` and
 `.agents/skills/`) or paste the skill's contract into the agent's system prompt. With a
 registrar bot it starts with `session_start` and ends with `session_end`
@@ -246,11 +246,11 @@ By hand (without the plugin's, or with `mcp: false`), in the project's `opencode
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
     "servers": {
-      "ai-agent-bus": {
+      "choirbus": {
         "type": "local",
         "command": [
           "uv", "run", "--locked", "--project", "/ABS/PATH/ai-agent-bus/mcp",
-          "mattermost-ai-agent-bus-mcp"
+          "choirbus-mcp"
         ],
         "codemode": false,
         "environment": {
@@ -269,7 +269,7 @@ By hand (without the plugin's, or with `mcp: false`), in the project's `opencode
 }
 ```
 
-- `opencode mcp add ai-agent-bus --env K=V … -- uv run …` writes this entry, but
+- `opencode mcp add choirbus --env K=V … -- uv run …` writes this entry, but
   refuses an empty `--env` value: add the two empty `CLAUDE_*` variables by hand.
 - `codemode: false`: the bus tools are direct tools, not Code Mode (`execute`), so the
   model sees them and their docs as written, as in Claude Code and pi, and the token
@@ -289,7 +289,7 @@ By hand (without the plugin's, or with `mcp: false`), in the project's `opencode
 
 ## Shell scripts
 
-OpenCode's shell starts in the project directory. `"$CB_AGENT_BUS_ROOT/bin/mm-agent-post.sh"`,
+OpenCode's shell starts in the project directory. `"$CB_AGENT_BUS_ROOT/bin/choirbus-post.sh"`,
 `-poll.sh` and `-status.sh` walk up from the shell's directory to the closest
 endpoint file, which is the workspace's server, but not above the nearest git top
 (a nested repository or a worktree is its own workspace). A service started from a
@@ -320,6 +320,6 @@ while OpenCode serves the project (not after `opencode run --standalone` exits);
 no channel push (Claude Code only). Between turns the status is 🛰 "on the bus", reachable. Without the plugin there are no
 turn hooks at all: the agent hears the bus only when it looks, with `wait_for_events`,
 so the skill asks it to check before each new activity, not only at the end
-([SKILL.md, *Staying reachable*](../skills/ai-agent-bus/SKILL.md#staying-reachable),
-[runtime-no-hooks.md](../skills/ai-agent-bus/runtime-no-hooks.md);
+([SKILL.md, *Staying reachable*](../skills/choirbus/SKILL.md#staying-reachable),
+[runtime-no-hooks.md](../skills/choirbus/runtime-no-hooks.md);
 differences: [arc42 §7.2](../docs/arc42/07-deployment-view.md#72-environment-differences)).

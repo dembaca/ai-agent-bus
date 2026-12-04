@@ -8,7 +8,7 @@
 `echo-run` needs no Lab and no server: it starts a loopback echo endpoint, puts
 the proxy in front of it and measures the harness's own round trip, which proves
 the harness works where the bus does not run. `bus-run` drives the bus itself —
-two real `mattermost_ai_agent_bus` processes and the Mattermost stub — and its
+two real `choirbus` processes and the Mattermost stub — and its
 report says `target: bus` rather than leaving a reader to assume otherwise.
 
 `bus-run`'s exit code says whether the run is trustworthy (review point 2): a

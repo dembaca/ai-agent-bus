@@ -5,8 +5,8 @@ import asyncio
 import pytest
 
 from fakes import WORK, FakeChat, FakeEvents
-from mattermost_ai_agent_bus.client import post_of
-from mattermost_ai_agent_bus.websocket_inbox import ClassifiedEvent, WebSocketInbox
+from choirbus.client import post_of
+from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
 
 class _FakeClient:
@@ -85,7 +85,7 @@ async def test_typing_ends_on_its_own_and_can_be_off():
 @pytest.mark.asyncio
 async def test_post_stops_typing(monkeypatch):
     """RT-6.5 step 3: the answer itself ends the indicator."""
-    from mattermost_ai_agent_bus import server
+    from choirbus import server
 
     inbox, ws = _inbox()
 
@@ -111,7 +111,7 @@ def _item(**kw) -> dict:
 @pytest.fixture
 def crowned(monkeypatch):
     """A server holding the crown, its inbox connected to a fake socket."""
-    from mattermost_ai_agent_bus import lease, server
+    from choirbus import lease, server
 
     inbox, ws = _inbox()
     crown = {"held": True}
@@ -208,7 +208,7 @@ def _answer(**kw) -> dict:
 async def test_a_trusted_answer_on_an_ask_shows_typing_in_its_thread(crowned, monkeypatch, path):
     """RT-6.5 / RT-6.11: a trusted human's 👍 on an open ask shows the agent
     typing in the ask's thread, from wait_for_events and from the push (RT-6.12)."""
-    from mattermost_ai_agent_bus import asks
+    from choirbus import asks
 
     server, inbox, ws, crown = crowned
     crown["held"] = False  # not the crown's rule: any agent's own ask

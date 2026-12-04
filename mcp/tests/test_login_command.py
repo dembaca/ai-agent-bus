@@ -11,7 +11,7 @@ import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 from test_login import ISSUER, Note, Script, jwt, mk
 
-from mattermost_ai_agent_bus import hookapi, keystore, login, nobot, server
+from choirbus import hookapi, keystore, login, nobot, server
 
 CODE = "BCDF-GHJK"
 LINK = f"{ISSUER}/device"
@@ -110,7 +110,7 @@ async def test_waiting_by_approval_when_the_human_was_asked_by_dm():
 
 
 async def test_the_dm_notifier_and_combined_say_approval():
-    from mattermost_ai_agent_bus import login_notice
+    from choirbus import login_notice
 
     class Part:
         def __init__(self, by: str | None) -> None:
@@ -468,7 +468,7 @@ async def test_attach_by_path_checks_the_files_content(monkeypatch, tmp_path):
     and the file is gone afterwards as after every refusal; the tool answers the refusal."""
     import os
 
-    from mattermost_ai_agent_bus import attach, identity, outbox
+    from choirbus import attach, identity, outbox
 
     monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
     monkeypatch.setattr(outbox, "_held", None)
@@ -523,7 +523,7 @@ def test_while_the_handshake_runs_the_reason_says_so(monkeypatch):
 
 
 def test_a_home_left_out_of_nats_homes_is_named(monkeypatch):
-    from mattermost_ai_agent_bus import lease
+    from choirbus import lease
 
     nobot.reset()
     monkeypatch.setattr(server, "_client", _NoBotClient())
@@ -701,7 +701,7 @@ async def test_the_shells_file_is_refused(api, monkeypatch):
 
 async def test_the_shells_file_name_is_checked(api, monkeypatch):
     """The crown's read of c2685467: a hook API POST's query values are checked as its body is,
-    so `mm-agent-post.sh --file <code>.txt` is refused while that code waits (RT-6.34 step 11)."""
+    so `choirbus-post.sh --file <code>.txt` is refused while that code waits (RT-6.34 step 11)."""
     h = await api()
     monkeypatch.setattr(login, "_current", _waiting(mk()))
     r = await h.post(f"/v1/files?name={CODE}.txt", content=b"nothing here",
@@ -736,7 +736,7 @@ def test_served_settings_not_confirmed_say_so_in_the_login(monkeypatch: pytest.M
     """RT-6.34 step 9 with RT-6.48 step 11 (#553's gate): a session its served settings keep off
     the bus starts no login, and `bus_info.login` says why instead of "no login runs"; the
     gate's detail (the console, the computed fingerprint) stays in `settings`."""
-    from mattermost_ai_agent_bus import hostsettings, login, server
+    from choirbus import hostsettings, login, server
 
     monkeypatch.setattr(login, "_current", None)
     monkeypatch.setattr(hostsettings, "gate", lambda: "the given fingerprint does not match")

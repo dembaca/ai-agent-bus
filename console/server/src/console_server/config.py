@@ -10,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
-from mattermost_ai_agent_bus import attest, served
+from choirbus import attest, served
 
 from . import pin
 

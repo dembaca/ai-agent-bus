@@ -49,14 +49,14 @@ ROOT = Path(__file__).resolve().parents[3]
 # The wheel carries the skill and the commit's uv.lock (mcp/pyproject.toml,
 # force-include), installed into a harness's package's own environment (ADR-015 point 3,
 # RT-6.20 and RT-6.27 step 1); a checkout's package directory carries neither.
-PACKAGED_SKILL = PACKAGE_DIR / "skills" / "ai-agent-bus" / "SKILL.md"
+PACKAGED_SKILL = PACKAGE_DIR / "skills" / "choirbus" / "SKILL.md"
 
 
 def _skill_file() -> Path:
     """The bus skill: the copy in this server's own installed package, else the tree's
     beside it (a checkout, the plugin). Never a path from the environment: a path an
     agent can name would hand it its own instructions."""
-    return PACKAGED_SKILL if PACKAGED_SKILL.is_file() else ROOT / "skills" / "ai-agent-bus" / "SKILL.md"
+    return PACKAGED_SKILL if PACKAGED_SKILL.is_file() else ROOT / "skills" / "choirbus" / "SKILL.md"
 
 
 # The bus skill (optional in a host copy): the handoff after a compaction (RT-6.7)

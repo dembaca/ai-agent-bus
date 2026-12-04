@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from mattermost_ai_agent_bus import hookapi, server, session_file
+from choirbus import hookapi, server, session_file
 
 UID = "u" * 26
 

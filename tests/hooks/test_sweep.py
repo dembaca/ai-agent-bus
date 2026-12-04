@@ -1,4 +1,4 @@
-"""mm-agent-sweep.sh: clean up session files a failed teardown left behind (RT-6.1),
+"""choirbus-sweep.sh: clean up session files a failed teardown left behind (RT-6.1),
 and the reach it and the other host scripts keep (arc42 §7.3)."""
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ import pytest
 
 from conftest import ROOT
 
-SWEEP = "bin/mm-agent-sweep.sh"
+SWEEP = "bin/choirbus-sweep.sh"
 DEAD_PID = "999999"  # far above any pid in use on a test machine
 
 
@@ -154,7 +154,7 @@ def test_the_sweep_knows_every_state_kind_the_server_keeps():
     STATE_RE, so a kind the server adds cannot be left behind unnoticed."""
     import re
 
-    from mattermost_ai_agent_bus import session_file
+    from choirbus import session_file
 
     text = (ROOT / SWEEP).read_text(encoding="utf-8")
     state_re = re.search(r"^STATE_RE='([^']+)'", text, re.M)
@@ -615,7 +615,7 @@ def _shims(tmp_path, extra: dict[str, str] | None = None) -> tuple[str, object]:
                     "_", "").replace("+", "").isalnum() or not os.access(real, os.X_OK):
                 continue
             (shim / name).write_text(
-                '#!/bin/sh\ncase "$1" in */bin/mm-agent-sweep.sh) ;;\n'
+                '#!/bin/sh\ncase "$1" in */bin/choirbus-sweep.sh) ;;\n'
                 f'*) {{ echo "== {name} $*"; /usr/bin/env; }} >>"{dump}" ;;\nesac\n'
                 f'exec "{real}" "$@"\n')
             (shim / name).chmod(0o755)

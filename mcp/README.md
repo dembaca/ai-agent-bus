@@ -1,12 +1,12 @@
 # ai-agent-bus (MCP)
 
 Python MCP server for the AI agent bus (chat: Mattermost). The Python package
-and its console script keep their old names (`mattermost_ai_agent_bus`,
-`mattermost-ai-agent-bus-mcp`).
+and its console script keep their old names (`choirbus`,
+`choirbus-mcp`).
 
 ```bash
 uv sync
-uv run mattermost-ai-agent-bus-mcp
+uv run choirbus-mcp
 uv run pytest -q
 ```
 

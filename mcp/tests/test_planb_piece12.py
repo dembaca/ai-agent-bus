@@ -23,12 +23,12 @@ from nats.aio.client import Client as NatsClient
 from test_natsbus import (BUS_STREAM, PRESENCE_STREAM, FakeLogin, Rig, _api, _free_port,
                           _login_service, _server_binary, live_nats)
 
-from mattermost_ai_agent_bus import compose, homes, natsbus, planb
-from mattermost_ai_agent_bus.events import MembershipEvent, PostEvent
-from mattermost_ai_agent_bus.model import Post, Reaction, UnreadChannel
-from mattermost_ai_agent_bus.nats_port import NatsPort, NatsPortError
-from mattermost_ai_agent_bus.natsbus import NatsSettings, agent_name
-from mattermost_ai_agent_bus.websocket_inbox import WebSocketInbox
+from choirbus import compose, homes, natsbus, planb
+from choirbus.events import MembershipEvent, PostEvent
+from choirbus.model import Post, Reaction, UnreadChannel
+from choirbus.nats_port import NatsPort, NatsPortError
+from choirbus.natsbus import NatsSettings, agent_name
+from choirbus.websocket_inbox import WebSocketInbox
 
 GUEST_ID = "g" * 26  # what the directory binds ~guest to
 LOBBY_ID = "l" * 26  # ... and the lobby
@@ -66,7 +66,7 @@ def test_with_cb_nats_homes_naming_the_home_alone_the_hello_is_unchanged() -> No
 
 
 def NatsBusChannels(s: NatsSettings) -> list[str]:  # noqa: N802 — what NatsBus.channels makes of them
-    from mattermost_ai_agent_bus.natsbus import NatsBus
+    from choirbus.natsbus import NatsBus
     return NatsBus(s, FakeLogin(), "alice", lambda _e: None).channels
 
 
@@ -276,7 +276,7 @@ async def test_with_the_switch_off_nothing_changes(rig: Rig, monkeypatch: pytest
 async def test_a_guest_switched_on_that_the_record_names_no_id_for_is_not_reachable(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """Fail closed: switched on, but the directory binds no Mattermost id; never Mattermost instead."""
-    monkeypatch.setattr("mattermost_ai_agent_bus.nats_port.CHANNEL_RECORD_WAIT_SEC", 2.0)
+    monkeypatch.setattr("choirbus.nats_port.CHANNEL_RECORD_WAIT_SEC", 2.0)
     port, inner, bob, _ = await _setup(rig, monkeypatch, {"guest": [12]}, {"home": "", "guest": "", "lobby": ""})
     inner.channels = [UnreadChannel(MM_GUEST, "O", name="guest")]  # the bot is still a member there
     inner.guests = {MM_GUEST}
@@ -304,7 +304,7 @@ async def test_the_reads_of_a_channel_switched_on_but_not_reachable_are_empty(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """Fail closed (RT-6.22 step 7): the five reads of a closed channel return what a channel
     without posts returns, and no Mattermost read is made for it; another channel is read as before."""
-    monkeypatch.setattr("mattermost_ai_agent_bus.nats_port.CHANNEL_RECORD_WAIT_SEC", 2.0)
+    monkeypatch.setattr("choirbus.nats_port.CHANNEL_RECORD_WAIT_SEC", 2.0)
     port, inner, _bob, _ = await _setup(rig, monkeypatch, {"guest": [12]}, {"home": "", "guest": "", "lobby": ""})
     inner.channels = [UnreadChannel(MM_GUEST, "O", name="guest")]  # the bot is still a member there
     inner.guests = {MM_GUEST}

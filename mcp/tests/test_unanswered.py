@@ -8,9 +8,9 @@ import time
 import httpx
 import pytest
 
-from mattermost_ai_agent_bus import a2a, compose, hookapi, server, turnend, unanswered
-from mattermost_ai_agent_bus.client import MattermostAdapter, post_of
-from mattermost_ai_agent_bus.websocket_inbox import ClassifiedEvent
+from choirbus import a2a, compose, hookapi, server, turnend, unanswered
+from choirbus.client import MattermostAdapter, post_of
+from choirbus.websocket_inbox import ClassifiedEvent
 
 from fakes import HookClient
 
@@ -215,7 +215,7 @@ async def test_turn_end_answers_first_then_signs_off(monkeypatch):
     blocks as `answer`, naming its posts, until the caller marks them; with a
     sign-off due too, one `signoff` block whose reason asks for the answer
     first."""
-    from mattermost_ai_agent_bus import ownpost
+    from choirbus import ownpost
 
     a, h = await _api(HookClient(uid=UID, posts=[]))
     try:
@@ -258,7 +258,7 @@ async def test_only_a_pushed_post_waits(delivered, monkeypatch):
     """RT-6.2 step 2, RT-6.12 step 3: a post the channel push held for the
     digest (or dropped) reached nobody yet and waits for no answer; one it
     pushed does."""
-    from mattermost_ai_agent_bus import channel
+    from choirbus import channel
 
     class Inbox:
         async def ack(self, events, typing=False):

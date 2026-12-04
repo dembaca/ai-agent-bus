@@ -18,7 +18,7 @@ net. Without this MCP server the hooks stay quiet (RT-6.17).
 <!-- RT-6.2, RT-6.3, RT-6.12, RT-6.13 in docs/arc42/06-runtime-view.md -->
 
 **Started as a channel** (Claude Code only: `claude --channels plugin:…`, RT-6.12): a first
-`<channel source="plugin:ai-agent-bus:ai-agent-bus" kind="channel_check">`
+`<channel source="plugin:choirbus:choirbus" kind="channel_check">`
 asks you to call `channel_ok` with its code; do it and finish the turn. From
 then on messages for you arrive by themselves as such tags (`kind`, `post_id`,
 `root_id`, `from_trusted_human`, …), also while you are idle; the other posts
@@ -33,7 +33,7 @@ theirs, so after the sign-off the `Stop` hook keeps you reachable for
 `CB_LISTEN_SEC` (default 90 min; as 👑 coordinator `CB_LISTEN_COORD_SEC`,
 default 2 h, so the role does not move as soon as your human steps away).
 
-It asks you to start `mm-agent-listen.sh --until <end>` as a **background
+It asks you to start `choirbus-listen.sh --until <end>` as a **background
 command** (Bash with `run_in_background` and the timeout the hook names; the
 default of 30 min would cut the window short) and then finish your turn without
 another word. The listener waits without the model, so the window costs no

@@ -28,8 +28,8 @@ from older_hosts import (
     reader_digest,
 )
 
-from mattermost_ai_agent_bus import attest, natsbus, planb
-from mattermost_ai_agent_bus import requests as bus_requests
+from choirbus import attest, natsbus, planb
+from choirbus import requests as bus_requests
 
 RECORDS = TESTDATA / "bridge_records"
 HOSTS = ("today", *OLDER_HOSTS)

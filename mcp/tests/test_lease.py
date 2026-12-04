@@ -8,9 +8,9 @@ import time
 import httpx
 import pytest
 
-from mattermost_ai_agent_bus import crownlog, lease, life
-from mattermost_ai_agent_bus.client import MattermostAdapter
-from mattermost_ai_agent_bus.model import RosterEntry
+from choirbus import crownlog, lease, life
+from choirbus.client import MattermostAdapter
+from choirbus.model import RosterEntry
 
 UID = "u" * 26
 OLDER = "o" * 26
@@ -957,7 +957,7 @@ async def test_without_permission_the_crown_works_and_it_logs_once(mm, client, c
     """RT-6.6 step 7: a header the bot may not change is logged once; the crown is taken."""
     monkeypatch.setattr(lease, "_header_logged", False)
     me(mm)
-    with caplog.at_level("DEBUG", logger="mattermost_ai_agent_bus.lease"):
+    with caplog.at_level("DEBUG", logger="choirbus.lease"):
         await lease.command(client, "tick")
         assert holds()
         await lease._header(client, CHANNEL, UID)
@@ -971,7 +971,7 @@ TAG = "abcdefghijklmnop"
 
 
 def test_the_link_segment_sits_before_the_home_and_is_read_back() -> None:
-    from mattermost_ai_agent_bus import release, usage
+    from choirbus import release, usage
 
     text = lease.status_text("working", "bus", ["ctx 62%", "5h 40%"], "home", version="v0.95.0", link=TAG)
     assert text == f"working · bus · ctx 62% · 5h 40% · v0.95.0 · ⇄{TAG} · ~home"

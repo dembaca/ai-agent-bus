@@ -23,7 +23,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from mattermost_ai_agent_bus import keystore, login
+from choirbus import keystore, login
 
 pytestmark = pytest.mark.keycloak
 

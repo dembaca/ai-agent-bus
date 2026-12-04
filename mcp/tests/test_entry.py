@@ -10,10 +10,10 @@ from pathlib import Path
 
 import pytest
 
-from mattermost_ai_agent_bus import entry, sandbox
+from choirbus import entry, sandbox
 
 MCP = Path(__file__).resolve().parents[1]
-SRC = MCP / "src" / "mattermost_ai_agent_bus"
+SRC = MCP / "src" / "choirbus"
 OLD = ("CB_BUS_MCP_ENDPOINT", "MM_BUS_MCP_ENDPOINT", "CB_BUS_UNAVAILABLE", "MM_BUS_UNAVAILABLE",
        "CB_MM_BOT_TOKEN", "MM_BOT_TOKEN", "MATTERMOST_TOKEN", "CORRAL_SANDBOX")
 
@@ -27,7 +27,8 @@ def clean(monkeypatch):
 
 def test_the_console_script_and_python_m_start_the_entry_point():
     scripts = tomllib.loads((MCP / "pyproject.toml").read_text())["project"]["scripts"]
-    assert scripts == {"mattermost-ai-agent-bus-mcp": "mattermost_ai_agent_bus.entry:main"}
+    # The name before the rename to Choirbus (#356) stays, for MCP configurations written by hand.
+    assert scripts == {"choirbus-mcp": "choirbus.entry:main", "mattermost-ai-agent-bus-mcp": "choirbus.entry:main"}
     main = (SRC / "__main__.py").read_text()
     assert "from .entry import main" in main
 
@@ -40,7 +41,7 @@ def test_the_host_side_is_gone():
 
 def test_entry_is_the_only_way_in():
     """RT-6.18 step 15 (review of #365): server.py has no ``__main__`` of its own, so no start
-    skips the guard; nothing documented ran ``python -m mattermost_ai_agent_bus.server``."""
+    skips the guard; nothing documented ran ``python -m choirbus.server``."""
     assert '__name__ == "__main__"' not in (SRC / "server.py").read_text()
 
 
@@ -54,7 +55,7 @@ def test_host_is_refused_in_one_line(capsys):
 
 
 def test_the_plain_path_runs_the_stdio_server(monkeypatch, capsys):
-    from mattermost_ai_agent_bus import server
+    from choirbus import server
 
     ran = []
     monkeypatch.setattr(server, "main", lambda: ran.append(True))
@@ -67,7 +68,7 @@ def test_the_old_host_hooks_get_one_line_and_the_server_serves(monkeypatch, caps
     """RT-6.18 step 15: the relay's endpoint or the host's "bus off" in the environment:
     one stderr line naming the setting and what to do, the same text in bus_info's
     warning, and the server starts all the same (fail soft)."""
-    from mattermost_ai_agent_bus import server
+    from choirbus import server
 
     monkeypatch.setenv(name, "tcp://127.0.0.1:1")
     ran = []
@@ -109,7 +110,7 @@ async def test_bus_info_carries_the_line(monkeypatch):
     """RT-6.18 step 15: bus_info's warning names the old host side."""
     import json
 
-    from mattermost_ai_agent_bus import server
+    from choirbus import server
 
     monkeypatch.setattr(sandbox, "_old_host", sandbox.OLD_HOST_LINE.format(names="CB_BUS_MCP_ENDPOINT"))
     monkeypatch.setattr(server, "_client", None)
@@ -126,7 +127,7 @@ def test_a_started_server_logs_the_line_and_serves(tmp_path):
                 "XDG_STATE_HOME": str(tmp_path / "state")})
     init = ('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18",'
             '"capabilities":{},"clientInfo":{"name":"t","version":"1"}}}\n')
-    out = subprocess.run([sys.executable, "-m", "mattermost_ai_agent_bus"], input=init, env=env,
+    out = subprocess.run([sys.executable, "-m", "choirbus"], input=init, env=env,
                          cwd=tmp_path, capture_output=True, text=True, timeout=60)
     assert '"id":1' in out.stdout.replace(" ", ""), out.stderr
     assert out.stderr.count("old corral host hooks are still active") == 1, out.stderr

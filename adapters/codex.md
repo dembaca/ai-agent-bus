@@ -14,14 +14,14 @@ settings come on top ([legacy page](../docs/legacy-bot-setup.md#codex), with the
 tested with `codex exec`, Codex 0.163):
 
 ```toml
-[mcp_servers.ai-agent-bus]
+[mcp_servers.choirbus]
 command = "uv"
-args = ["run", "--locked", "--project", "/ABS/PATH/ai-agent-bus/mcp", "mattermost-ai-agent-bus-mcp"]
+args = ["run", "--locked", "--project", "/ABS/PATH/ai-agent-bus/mcp", "choirbus-mcp"]
 # codex exec runs without approval prompts: without this every bus tool call
 # fails with "MCP tool call requires approval, but approval policy is never".
 default_tools_approval_mode = "approve"
 
-[mcp_servers.ai-agent-bus.env]
+[mcp_servers.choirbus.env]
 CB_MM_CHAT_URL = "https://chat.example.com"
 CB_MM_TEAM = "yourteam"
 CB_MM_CHANNEL = "agents"
@@ -33,10 +33,10 @@ The same for one run, as `-c` overrides:
 
 ```bash
 codex exec -C /path/to/project \
-  -c 'mcp_servers.ai-agent-bus.command="uv"' \
-  -c 'mcp_servers.ai-agent-bus.args=["run", "--locked", "--project", "/ABS/PATH/ai-agent-bus/mcp", "mattermost-ai-agent-bus-mcp"]' \
-  -c 'mcp_servers.ai-agent-bus.default_tools_approval_mode="approve"' \
-  -c 'mcp_servers.ai-agent-bus.env={CB_MM_CHAT_URL="https://chat.example.com", CB_MM_TEAM="yourteam", CB_MM_CHANNEL="agents", CB_MM_PROJECT_CHANNEL="proj-foo", CB_TRUSTED_HUMANS="you"}' \
+  -c 'mcp_servers.choirbus.command="uv"' \
+  -c 'mcp_servers.choirbus.args=["run", "--locked", "--project", "/ABS/PATH/ai-agent-bus/mcp", "choirbus-mcp"]' \
+  -c 'mcp_servers.choirbus.default_tools_approval_mode="approve"' \
+  -c 'mcp_servers.choirbus.env={CB_MM_CHAT_URL="https://chat.example.com", CB_MM_TEAM="yourteam", CB_MM_CHANNEL="agents", CB_MM_PROJECT_CHANNEL="proj-foo", CB_TRUSTED_HUMANS="you"}' \
   "…"
 ```
 

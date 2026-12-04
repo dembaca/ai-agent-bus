@@ -3,7 +3,7 @@
 session_start writes it (0600), session_end removes it; the server's exit
 touches it, and the next server of the same Claude Code session takes the bot
 over from it (RT-6.10). It lives next to the corral session files, so
-``mm-agent-sweep.sh`` sees it too: it records CB_SESSION_PID, which the sweep
+``choirbus-sweep.sh`` sees it too: it records CB_SESSION_PID, which the sweep
 uses to tell a live session from an abandoned one. No shell reads its token:
 hooks and scripts ask the server's hook API (RT-6.17), whose endpoint file is
 keyed the same way (keyed_path).
@@ -47,7 +47,7 @@ def agent_prefix(values: Mapping[str, str] | None = None) -> str:
     MM_AGENT_PREFIX when set; else CB_MM_BOT_USERNAME minus the name it was
     registered with (MM_REG_BOT_NAME); else "agent-". ``values`` is the
     environment by default, or a session file's keys. Must match
-    mm_agent_prefix in bin/mm-agent-lib.sh.
+    cb_agent_prefix in bin/choirbus-lib.sh.
     """
     v = os.environ if values is None else values
     if v.get("MM_AGENT_PREFIX"):
@@ -117,7 +117,7 @@ def read_transcript(path: str | os.PathLike[str]) -> str | None:
 # files (an endpoint file, a second server of the workspace, the hooks, the status line, the
 # sweep, the OpenCode and pi plugins) looks in every one, so a release that writes `choirbus`
 # and one that writes `mm-agent-bus` find each other. `mm-agent-bus` is read until 0.113.0 (proposed).
-# The same names: bin/mm-agent-lib.sh (mm_state_names), opencode/plugin and pi (STATE_NAMES).
+# The same names: bin/choirbus-lib.sh (cb_state_names), opencode/plugin and pi (STATE_NAMES).
 STATE_DIR_NAMES = ("choirbus", "mm-agent-bus")
 # The folder this release writes (#356, flipped in its second step); the login store of the
 # folder before it is copied over once (older_state_names, keystore.carry_login).
@@ -190,7 +190,7 @@ def written_dir_problem(path: Path) -> str:
     only, a real directory (not a link) of this user; the group's write bit stays allowed,
     since a shell's `mkdir -p` under umask 002 makes it 0775. Without this, someone who can
     write the state base could make the new folder first and have it taken as this user's.
-    The same rule: mm_state_dirs in bin/mm-agent-lib.sh (`-O`), busFile in the OpenCode and
+    The same rule: cb_state_dirs in bin/choirbus-lib.sh (`-O`), busFile in the OpenCode and
     pi plugins. The other folders keep trusted_dir's stricter one."""
     try:
         return dir_problem(os.lstat(path), 0)
@@ -346,7 +346,7 @@ def workspace() -> tuple[str, str]:
     first file:// root the client named (roots), else the server's working
     directory (cwd; OpenCode starts its servers there). Resolved, so a shell
     that walks up from its real directory meets the same name. Must match
-    mm_bus_file in bin/mm-agent-lib.sh (RT-6.17 step 2)."""
+    cb_bus_file in bin/choirbus-lib.sh (RT-6.17 step 2)."""
     for var in WORKSPACE_VARS:
         value = config.env(var).strip()
         if value:
@@ -476,7 +476,7 @@ def session_id() -> str:
 def keyed_path(prefix: str) -> Path:
     """A file of this session in the state dir: <prefix>-sid-<key>.env keyed on
     the session id, else <prefix>-<key>.env keyed on the workspace.
-    Must match mm_bus_file in bin/mm-agent-lib.sh."""
+    Must match cb_bus_file in bin/choirbus-lib.sh."""
     sid = session_id()
     if sid:
         return state_dir() / f"{prefix}-sid-{hashlib.sha1(sid.encode()).hexdigest()[:16]}.env"
@@ -524,7 +524,7 @@ def use_nats_name(name: str, home: str) -> None:
 
 
 # Told once the key is latched: the hook API writes it into its endpoint file (CB_STATE_KEY),
-# so mm-agent-sweep.sh keeps the name's files while this server runs (RT-6.1 step 7).
+# so choirbus-sweep.sh keeps the name's files while this server runs (RT-6.1 step 7).
 _key_listener: Callable[[], None] | None = None
 
 
@@ -579,14 +579,14 @@ def nats_state_key() -> str:
     return _nats_name[0] if _nats_name else ""
 
 
-# A state key's two forms (RT-6.2 step 9), the same as mm_state_key_re in bin/mm-agent-lib.sh:
+# A state key's two forms (RT-6.2 step 9), the same as cb_state_key_re in bin/choirbus-lib.sh:
 # a Mattermost bot id (26 [a-z0-9]) or a NATS name (25 lower-case base32, natsbus.agent_name).
 _STATE_KEY_RE = re.compile(r"[a-z0-9]{26}|[a-z2-7]{25}")
 
 
 def key_ok(key: str) -> bool:
     """Whether `key` may name a state file: exactly a Mattermost bot id (26 [a-z0-9]) or a
-    NATS name (25 [a-z2-7]), as the scripts' mm_state_key checks it. The key names files, so
+    NATS name (25 [a-z2-7]), as the scripts' cb_state_key checks it. The key names files, so
     nothing looser: no capitals (on a case-insensitive file system two names differing in
     case would share one file), no path part, dot, underscore or dash."""
     return isinstance(key, str) and bool(_STATE_KEY_RE.fullmatch(key))
@@ -1286,7 +1286,7 @@ def _copy_source(bot_id: str, name: str) -> tuple[str | None, list[int]]:
 def latch(name: str, home: str, uid: str) -> list[str]:
     """The bus has the session's NATS name `name` in `home` (RT-6.2 step 9): with plan B piece 2
     on there, take the name's lock, write the marker with the tie and the bot id even without
-    a copy (so mm-agent-sweep.sh's day rule applies to the name's files), copy the state the
+    a copy (so choirbus-sweep.sh's day rule applies to the name's files), copy the state the
     predecessor or the bot `uid` kept (_take, the intent in the marker before the copy), move
     this process's channel confirmation, and only then latch the key (use_nats_name): a hook
     that learns the key appends to a file that already holds the copy. A second process with

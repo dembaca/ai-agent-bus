@@ -1,7 +1,7 @@
 """Context and limits of this agent, as its status line reports them (ADR-008,
 RT-6.10 step 3, RT-6.6 step 1, RT-6.14).
 
-bin/mm-agent-statusline.sh posts what Claude Code's status line JSON says
+bin/choirbus-statusline.sh posts what Claude Code's status line JSON says
 (`POST /v1/usage`, hookapi.py); the server keeps the last report of its one
 session here, in memory. lease.py shows it in the bot's status text; the
 roster reads it back from the status text of the agents it lists (the props of

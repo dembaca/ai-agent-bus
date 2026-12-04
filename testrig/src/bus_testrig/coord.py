@@ -76,7 +76,7 @@ POLL_SEC = 0.5
 
 def presence_fresh_sec() -> float:
     """`PRESENCE_FRESH_SEC` as natsbus.py says today (read, not copied, so it cannot drift)."""
-    text = (MCP / "src" / "mattermost_ai_agent_bus" / "natsbus.py").read_text()
+    text = (MCP / "src" / "choirbus" / "natsbus.py").read_text()
     found = re.search(r"^PRESENCE_FRESH_SEC\s*=\s*([0-9.]+)", text, re.MULTILINE)
     return float(found.group(1)) if found else 90.0
 

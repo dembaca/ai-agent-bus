@@ -30,8 +30,8 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-DIST = "mattermost-ai-agent-bus"
-# This package's own directory: src/mattermost_ai_agent_bus/ in a checkout, the installed
+DIST = "choirbus"
+# This package's own directory: src/choirbus/ in a checkout, the installed
 # package in the commit's own environment that a harness's package's start.py made.
 PACKAGE_DIR = Path(__file__).resolve().parent
 PACKAGED_LOCK = PACKAGE_DIR / "uv.lock"

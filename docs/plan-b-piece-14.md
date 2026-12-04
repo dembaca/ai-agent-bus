@@ -129,7 +129,7 @@ the shutdown follows a day after it.
 | the mandate's unsigned fallback, the pinned post | `pinned_posts` in `mandate.py` | 14a (needs the signed records from the bridge) | the signed records the bridge serves (#151 step 3) |
 | registration in the MCP server and the registrar's attestation | `registration.py`, the registration half of `client.py`, `attest.py`, `session_file.py`, the `MM_*` names of [env-names.md, "Goes with the registrar"](env-names.md#goes-with-the-registrar-10) | shutdown | nothing for NATS sessions; the owner attestation (RT-6.24) is already replaced by the login service's (RT-6.41) |
 | the registrar's copied enrollment code in the bridge | `services/bridge/internal/registrar/core/command.go` (enrollment tokens); whether the bridge wires it is unverified | shutdown | nothing: `/agent-token` goes with the Keycloak login (#151) |
-| the registration secret on hosts and in the harness plugins | `MM_REG_SECRET`, `_GOPASS`, `_CMD`, `_FD`; `opencode/plugin/…`, `pi/mattermost-agent-bus.ts` | two weeks after the shutdown (decided 2026-11-27) | nothing |
+| the registration secret on hosts and in the harness plugins | `MM_REG_SECRET`, `_GOPASS`, `_CMD`, `_FD`; `opencode/plugin/…`, `pi/choirbus.ts` | two weeks after the shutdown (decided 2026-11-27) | nothing |
 
 Stays: the turn hooks and the hook API (RT-6.17), the shell clients that ask the
 MCP server, the keystore, the bridge's signing key and commands

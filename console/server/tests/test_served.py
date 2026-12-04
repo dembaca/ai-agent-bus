@@ -17,7 +17,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from mattermost_ai_agent_bus import served as host_served
+from choirbus import served as host_served
 
 from console_server import auth, config, fingerprint, served, telemetry
 from console_server.app import Console

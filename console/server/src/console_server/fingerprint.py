@@ -4,7 +4,7 @@ for the fingerprint a person gives beside the console's address (RT-6.48 step
 
 It fetches the console's served settings as a host will (https only, no
 redirect, a bounded size and a deadline; the URL, the reading and the
-fingerprint all come from ``mattermost_ai_agent_bus.served``), prints the six
+fingerprint all come from ``choirbus.served``), prints the six
 values it hashed and the fingerprint, and says what they are: values the
 console served, which prove nothing alone. The operator compares them with the
 services' own configuration (Keycloak, NATS, the bridge) before handing the
@@ -20,7 +20,7 @@ from collections.abc import Mapping, Sequence
 
 import httpx
 
-from mattermost_ai_agent_bus import served
+from choirbus import served
 
 WARNING = ("These values were fetched from the console and prove nothing alone. "
            "Compare each of the six with the services' own configuration "

@@ -10,10 +10,10 @@ import time
 
 import pytest
 
-from mattermost_ai_agent_bus import a2a, askroute, crownlog, lease, life, receipt
-from mattermost_ai_agent_bus.client import post_of
-from mattermost_ai_agent_bus.gate import AGENT, OTHER, TRUSTED
-from mattermost_ai_agent_bus.model import ChannelUser, Mark, Reaction
+from choirbus import a2a, askroute, crownlog, lease, life, receipt
+from choirbus.client import post_of
+from choirbus.gate import AGENT, OTHER, TRUSTED
+from choirbus.model import ChannelUser, Mark, Reaction
 
 from fakes import WORK, FakeChat
 

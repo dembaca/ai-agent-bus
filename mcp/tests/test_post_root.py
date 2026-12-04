@@ -9,8 +9,8 @@ import json
 import httpx
 import pytest
 
-from mattermost_ai_agent_bus import server
-from mattermost_ai_agent_bus.client import MattermostAdapter, Refused
+from choirbus import server
+from choirbus.client import MattermostAdapter, Refused
 
 ME, ROOT, REPLY, CH = "m" * 26, "r" * 26, "q" * 26, "c" * 26
 

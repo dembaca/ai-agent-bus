@@ -23,9 +23,9 @@ from test_natsbus import Rig, _api, _consumer_specs, _reply, _unit_bus, until
 from test_planb_piece6 import _att
 from test_planb_piece7 import Carrier, _world
 
-from mattermost_ai_agent_bus import channel, compose, lease, natsbus, permission, planb, requests, server
-from mattermost_ai_agent_bus.nats_port import NatsPort, NatsPortError
-from mattermost_ai_agent_bus.natsbus import Attestation, NatsSettings, PersonMessage
+from choirbus import channel, compose, lease, natsbus, permission, planb, requests, server
+from choirbus.nats_port import NatsPort, NatsPortError
+from choirbus.natsbus import Attestation, NatsSettings, PersonMessage
 
 REQUEST = {"request_id": "abcde", "tool_name": "Bash",
            "description": "Comment on PROJ-1", "input_preview": '{"command": "jira comment PROJ-1"}'}

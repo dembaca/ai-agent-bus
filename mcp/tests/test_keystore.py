@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from mattermost_ai_agent_bus import keystore
+from choirbus import keystore
 
 SECRET = "s3cr3t-value-0123456789"
 
@@ -826,7 +826,7 @@ def test_bus_info_names_the_key_store_and_why(state, monkeypatch):
     import asyncio
     import json
 
-    from mattermost_ai_agent_bus import server
+    from choirbus import server
     monkeypatch.setattr(server, "_client", None)
     assert "key_store" not in json.loads(asyncio.run(server.bus_info()))
     monkeypatch.setattr(keystore, "_chosen", None)

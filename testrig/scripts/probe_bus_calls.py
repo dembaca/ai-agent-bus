@@ -67,7 +67,7 @@ def stub(req: httpx.Request) -> httpx.Response:
 
 
 async def main() -> int:
-    from mattermost_ai_agent_bus.client import MattermostAdapter
+    from choirbus.client import MattermostAdapter
 
     adapter = MattermostAdapter(base_url="https://stub.example", token="t", team_name="agents",
                                 channel_name="agents")

@@ -13,7 +13,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from mattermost_ai_agent_bus import compose, config, entry, hookapi, hostsettings, keystore, login, release, served
+from choirbus import compose, config, entry, hookapi, hostsettings, keystore, login, release, served
 
 URL = "https://console.example.org"
 FETCHED = "https://console.example.org/settings/v1"
@@ -261,7 +261,7 @@ def test_a_store_owned_by_someone_else_is_refused(store, monkeypatch):
     """RT-6.48 step 12: a cache another user wrote (its directory or file not ours) is
     never read; the session stays off. Without root a file cannot be given away, so the
     store's owner check is shown another user id instead."""
-    from mattermost_ai_agent_bus import keystore
+    from choirbus import keystore
     assert run(given(), store, answering()).reason == ""
     real = os.geteuid()
     monkeypatch.setattr(keystore.os, "geteuid", lambda: real + 1)
@@ -329,7 +329,7 @@ def test_the_pin_informs_and_blocks_nothing(store):
 
 
 def test_changed_names_the_five_that_moved_since_the_last_start_and_bus_info_shows_it(store, monkeypatch):
-    from mattermost_ai_agent_bus import server
+    from choirbus import server
 
     assert run(given(), store, answering()).reason == ""
     moved = dict(ALL, CB_MM_TEAM="other-team", CB_MM_BRIDGE_BOT="another-bot")
@@ -362,7 +362,7 @@ def test_the_gate_where_the_client_the_login_and_the_release_check_start(monkeyp
     with pytest.raises(RuntimeError) as refused:
         compose.client_from_env()
     # a fixed text a tool's error shows whole (#408); the reason itself stays in bus_info
-    from mattermost_ai_agent_bus import buserror, server
+    from choirbus import buserror, server
     assert isinstance(refused.value, buserror.BusRuntimeError)
     assert "the settings say no" not in str(refused.value)
     shown = server._cause_text(refused.value)
@@ -392,7 +392,7 @@ def _arguments(schema: dict) -> dict:
 def test_no_tool_reaches_the_bus_past_the_gate(monkeypatch):
     """RT-6.48 step 11: every MCP tool, also one added later, refuses or answers off the bus
     while the gate is closed; none makes a chat client, a NATS bus or a login."""
-    from mattermost_ai_agent_bus import client as client_mod, natsbus, server
+    from choirbus import client as client_mod, natsbus, server
 
     made: list[str] = []
     monkeypatch.setattr(client_mod.MattermostAdapter, "from_env", classmethod(lambda cls: made.append("chat")))
@@ -425,7 +425,7 @@ def test_no_tool_reaches_the_bus_past_the_gate(monkeypatch):
 
 
 def test_the_entry_point_reads_the_settings_before_the_server(monkeypatch, capsys):
-    from mattermost_ai_agent_bus import sandbox, server
+    from choirbus import sandbox, server
 
     order: list[str] = []
     monkeypatch.setattr(sandbox, "_old_host", "")
@@ -438,7 +438,7 @@ def test_the_entry_point_reads_the_settings_before_the_server(monkeypatch, capsy
 
 
 def test_the_instructions_name_the_rule_only_where_a_console_serves(monkeypatch):
-    from mattermost_ai_agent_bus import server
+    from choirbus import server
 
     assert "CB_SETTINGS_FINGERPRINT" not in server._instructions()
     monkeypatch.setenv("CB_SETTINGS_URL", URL)

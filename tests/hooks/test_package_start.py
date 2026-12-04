@@ -70,7 +70,7 @@ if args[0] == "venv":
     os.symlink(sys.executable, venv / "bin" / "python")
 elif "--no-deps" in args:
     venv = Path(args[args.index("--python") + 1]).parent.parent
-    entry = venv / "bin" / "mattermost-ai-agent-bus-mcp"
+    entry = venv / "bin" / "choirbus-mcp"
     entry.write_text("#!/bin/sh\necho SERVER $CB_MARK\n")
     entry.chmod(0o755)
 '''
@@ -160,7 +160,7 @@ def test_rt_6_20_the_repository_comes_from_build_info_and_only_from_the_list(tmp
     assert not venv.exists() and not (venv.parent / f"{COMMIT}.lock").exists()
     # the allowed one passes and is the one fetched
     start.prepare([COMMIT, str(package(tmp_path / "good")), str(venv), start.ENTRY], env_with(uv, log))
-    assert calls(log)[-1][-1] == f"mattermost-ai-agent-bus @ git+https://github.com/dembaca/ai-agent-bus@{COMMIT}#subdirectory=mcp"
+    assert calls(log)[-1][-1] == f"choirbus @ git+https://github.com/dembaca/ai-agent-bus@{COMMIT}#subdirectory=mcp"
 
 
 def test_rt_6_20_uv_s_calls_drop_every_variable_that_could_redirect_or_unhash_them() -> None:
@@ -189,7 +189,7 @@ def test_rt_6_20_the_environment_is_made_once_with_hashes_and_reused_by_its_mark
                       str(pkg / start.BUILD_PINS), "--require-build-hashes", "-r", str(pkg / start.PINS)]
     assert got[3] == ["pip", "install", "--no-config", "--quiet", *py, "--no-deps", "--build-constraints",
                       str(pkg / start.BUILD_PINS), "--require-build-hashes",
-                      f"mattermost-ai-agent-bus @ git+https://github.com/dembaca/ai-agent-bus@{COMMIT}#subdirectory=mcp"]
+                      f"choirbus @ git+https://github.com/dembaca/ai-agent-bus@{COMMIT}#subdirectory=mcp"]
     assert all("--no-config" in c for c in got[1:])
     mark = json.loads((venv / start.MARKER).read_text())
     assert mark == {"commit": COMMIT, "pins": start.digest(pkg)}
@@ -355,7 +355,7 @@ def test_rt_6_20_the_real_start_from_the_extension_s_own_command_and_environment
                    "UV_PYTHON_PREFERENCE": "only-system", "VIRTUAL_ENV": str(ws / ".venv")}
         if "UV_PYTHON_INSTALL_DIR" in os.environ:
             harness["UV_PYTHON_INSTALL_DIR"] = os.environ["UV_PYTHON_INSTALL_DIR"]
-        probe = NODE_PROBE % json.dumps(str(ROOT / "pi" / "mattermost-agent-bus.ts"))
+        probe = NODE_PROBE % json.dumps(str(ROOT / "pi" / "choirbus.ts"))
         made = subprocess.run(["node", "--input-type=module", "-e", probe, str(pkg), json.dumps(harness)],
                               capture_output=True, text=True, cwd=ws, check=True)
         got = json.loads(made.stdout)

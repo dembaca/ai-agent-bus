@@ -23,6 +23,29 @@ before 0.5.0 are described in the git history.
   so a stuck test fails with its id and every thread's stack instead of the job's 20-minute
   limit cutting a line of dots, as on `83a621f3`'s first attempt. No behaviour change.
 
+
+### Breaking
+
+- **The plugin, its tools, its files and its state are named `choirbus` (#356, second step
+  of the rename).** The Claude Code plugin and its marketplace are `choirbus`: install
+  `choirbus@choirbus` (after `/plugin marketplace add dembaca/ai-agent-bus`, the repository
+  keeps its name for now) and remove `ai-agent-bus@ai-agent-bus`; the MCP tools are
+  `mcp__plugin_choirbus_choirbus__*`, so permission rules naming the old prefix need the new
+  one; the skill is `choirbus:choirbus`, the login command `/choirbus:login`; the OpenCode
+  plugin and the pi extension register the MCP server and the skill as `choirbus` (files
+  `opencode/plugin/choirbus.ts`, `pi/choirbus.ts`). The Python package is `choirbus`
+  (`mcp/src/choirbus`, console script `choirbus-mcp`), the scripts are
+  `bin/choirbus-<part>.sh` with the shell functions' prefix `cb_`. The state folder written is
+  `choirbus` and the keychain service `choirbus-login`; `mm-agent-bus` and
+  `mm-agent-bus-login` are still read, and the login store is copied over once, each entry
+  under its lock. The state folder written counts only as this user's real directory (the
+  group's write bit allowed), the server makes it 0700 at its start, and the other folder's
+  mode is read with `stat`, failing closed (RT-6.17, RT-6.34). Kept as aliases: every
+  `bin/mm-agent-*.sh` as a forwarding script, so permission rules and status-line commands
+  keep working, and the console script `mattermost-ai-agent-bus-mcp` for MCP configurations
+  written by hand. The end of the old names is proposed until 0.113.0 and waits for the
+  owner's decision. The mechanical part is `scripts/rename-choirbus.py`, rerunnable.
+
 ## 0.110.0
 
 Needs: hosts on 0.109.0 or later before the bridge makes readable bots, as it does from 0.109.0.

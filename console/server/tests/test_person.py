@@ -23,7 +23,7 @@ import pytest
 from console_server import auth, config, nats_read
 from console_server.app import Console
 from console_server.nats_read import PersonReader, View
-from mattermost_ai_agent_bus import stats
+from choirbus import stats
 from test_asks_stats import A, LINE, fields
 from test_http import get
 
@@ -509,7 +509,7 @@ async def test_asks_and_stats_are_each_sessions_own(console: Console) -> None:
     """RT-6.43 steps 6 and 8: two logins with their own fleets and their own anchors see
     their own asks and reports by their cookie; "for me" follows each login's own record,
     n/a until it came."""
-    from mattermost_ai_agent_bus.natsbus import (
+    from choirbus.natsbus import (
         OpenAsk, agent_name, encode_ask_record, encode_presence)
     from test_asks_stats import NKEY, mm
     now = int(time.time())

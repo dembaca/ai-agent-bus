@@ -24,11 +24,11 @@ from fakes import WORK, FakeBus, FakeRegistrar
 from test_nats_port import make
 from test_natsbus import Rig, _api, _consumer_specs, until
 
-from mattermost_ai_agent_bus import lease, planb, server
-from mattermost_ai_agent_bus.events import PostEvent, ReactionEvent
-from mattermost_ai_agent_bus.model import Post, Reaction
-from mattermost_ai_agent_bus.nats_port import NatsEvents, NatsPort, person_id
-from mattermost_ai_agent_bus.natsbus import NatsSettings, PersonEvent, PersonMessage
+from choirbus import lease, planb, server
+from choirbus.events import PostEvent, ReactionEvent
+from choirbus.model import Post, Reaction
+from choirbus.nats_port import NatsEvents, NatsPort, person_id
+from choirbus.natsbus import NatsSettings, PersonEvent, PersonMessage
 
 from test_debug import chat, pinned  # noqa: F401 — fixtures
 
@@ -120,7 +120,7 @@ async def test_on_no_mattermost_read_when_the_signal_runs_out(monkeypatch: pytes
     await port.check_people()
     inner.posts = [_mm(MM2, HUMAN, "while the bridge was down", int(time.time() * 1000) + 5000)]
     fake.switched.clear()
-    with caplog.at_level(logging.INFO, logger="mattermost_ai_agent_bus.nats_port"):
+    with caplog.at_level(logging.INFO, logger="choirbus.nats_port"):
         await port.check_people()
         await port.check_people()
     await _settle(port)
@@ -170,7 +170,7 @@ async def test_on_people_are_not_heard_until_the_signal_is_back(monkeypatch: pyt
     _on(monkeypatch)
     port, inner, fake = make()
     assert fake is not None
-    with caplog.at_level(logging.INFO, logger="mattermost_ai_agent_bus.nats_port"):
+    with caplog.at_level(logging.INFO, logger="choirbus.nats_port"):
         await port.check_people()
         assert port.people_unheard() == ["home"] and "home" in port._unheard
         fake.switched.add("home")

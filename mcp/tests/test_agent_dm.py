@@ -5,7 +5,7 @@ import json
 import httpx
 import pytest
 
-from mattermost_ai_agent_bus.client import MattermostAdapter
+from choirbus.client import MattermostAdapter
 
 ME, PEER, PERSON, DM = "m" * 26, "p" * 26, "h" * 26, "d" * 26
 USERS = {"agent-peer": {"id": PEER, "username": "agent-peer", "is_bot": True},
@@ -66,9 +66,9 @@ async def test_own_post_leaves_no_unread_dm(monkeypatch):
     hook and the listener would then wake for it forever. The channel is
     marked read, unless the inbox holds — or, unconnected, may have missed —
     a message there still to be collected."""
-    from mattermost_ai_agent_bus import server
-    from mattermost_ai_agent_bus.client import post_of
-    from mattermost_ai_agent_bus.websocket_inbox import ClassifiedEvent, WebSocketInbox
+    from choirbus import server
+    from choirbus.client import post_of
+    from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
     from fakes import FakeEvents
 

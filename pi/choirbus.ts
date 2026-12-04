@@ -44,7 +44,7 @@
 // It holds no token and no secret, writes no file, and fails open: without a
 // server or a bus session every call comes back empty and nothing happens. It
 // finds the server as the OpenCode plugin does: the helpers between the
-// keep-in-step markers are that plugin's (opencode/plugin/mattermost-agent-bus.ts),
+// keep-in-step markers are that plugin's (opencode/plugin/choirbus.ts),
 // copied, because pi loads a symlinked extension from the link's directory,
 // where no relative import of the checkout resolves; pi/test/ compares the two.
 
@@ -56,8 +56,8 @@ import { homedir } from "node:os"
 import { basename, delimiter, dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-export const SERVER = "ai-agent-bus"
-export const SKILL = "ai-agent-bus"
+export const SERVER = "choirbus"
+export const SKILL = "choirbus"
 const QUICK_MS = 3000
 // /v1/turn-end reads several channels (the Stop hook's 8 s).
 const SLOW_MS = 8000
@@ -99,7 +99,7 @@ type Env = Record<string, string | undefined>
 type Json = Record<string, any>
 
 // keep-in-step: from here to the end marker, the same text in
-// opencode/plugin/mattermost-agent-bus.ts and pi/mattermost-agent-bus.ts
+// opencode/plugin/choirbus.ts and pi/choirbus.ts
 // (pi/test/ compares them; RT-6.20 step 2, RT-6.27 step 2).
 
 // The CB_ names (docs/env-names.md, #169): the reading rule of the bus's page,
@@ -169,7 +169,7 @@ export function reportConflict(e: EnvConflict): void {
 }
 
 // A setting of one of the bus's own files: the last line of either spelling
-// wins (bin/mm-agent-lib.sh's mm_kv and config.value read alike).
+// wins (bin/choirbus-lib.sh's cb_kv and config.value read alike).
 export function fileFirst(text: string, names: readonly string[]): string {
   let got = ""
   for (const line of text.split("\n")) {
@@ -192,7 +192,7 @@ function real(dir: string): string | null {
 
 // The endpoint file of the workspace's MCP server (an OpenCode location, a pi
 // session's directory), whose CB_WORKSPACE names that real directory (RT-6.17
-// step 2; the name as mm_bus_file in bin/mm-agent-lib.sh writes it). No session id, no other
+// step 2; the name as cb_bus_file in bin/choirbus-lib.sh writes it). No session id, no other
 // variable, no walk-up: inherited from a Claude Code shell, or a parent
 // directory's file, they may name another session's server.
 // The state folder's names, newest first (#356, session_file.STATE_DIR_NAMES), and the one this
@@ -201,7 +201,7 @@ function real(dir: string): string | null {
 // only as a real directory of this user; the one this release writes may be open to the group (a
 // shell's `mkdir -p` under umask 002 makes it 0775: session_file.written_dir_problem), every other
 // one must be closed to group and others (session_file.other_state_dirs). Where several hold the
-// file, the newer by mtime in whole seconds, a tie going to the newer name (mm_state_pick, the
+// file, the newer by mtime in whole seconds, a tie going to the newer name (cb_state_pick, the
 // same rule).
 export const STATE_NAMES = ["choirbus", "mm-agent-bus"]
 export const STATE_NAME = "choirbus"
@@ -439,7 +439,7 @@ export function findPython(uv: string, env: Env, cwd: string): string {
 // shell. The last argument names what start.py runs, so the entry reads as the bus's
 // server (runsBus).
 export function packageCommand(pkg: Pkg, env: Env): string[] {
-  return [pkg.python, "-I", pkg.start, pkg.commit, pkg.dir, packageVenv(env, pkg.commit), "mattermost-ai-agent-bus-mcp"]
+  return [pkg.python, "-I", pkg.start, pkg.commit, pkg.dir, packageVenv(env, pkg.commit), "choirbus-mcp"]
 }
 
 // What the package hands its server: the commit (bus_info's pin compares it, the
@@ -556,8 +556,8 @@ export function busTool(name: string): string | null {
 }
 const isBus = (name: string) => busTool(name) !== null
 // pi's read tool on the bus skill's folder (relative or absolute).
-// The skill's folder under its name and under its name after the rename to Choirbus (#356).
-const SKILL_PATH = new RegExp(`(^|[/\\\\])skills[/\\\\](${SKILL}|choirbus)[/\\\\]`)
+// The skill's folder under its name and under its name before the rename to Choirbus (#356).
+const SKILL_PATH = new RegExp(`(^|[/\\\\])skills[/\\\\](${SKILL}|ai-agent-bus)[/\\\\]`)
 export const isWait = (name: string) => busTool(name) === "wait_for_events"
 
 // A tool call and its result: a bus tool's category, reading the bus skill
@@ -672,9 +672,9 @@ export class Segments {
   }
 }
 
-// The extension's own custom messages: SERVER, and the name after the rename to Choirbus (#356)
-// in a session a later release wrote.
-const OWN_TYPES = new Set([SERVER, "choirbus"])
+// The extension's own custom messages: SERVER, and the name before the rename to Choirbus (#356)
+// in a session an earlier release wrote.
+const OWN_TYPES = new Set([SERVER, "ai-agent-bus"])
 
 const anyUsage = (u: any) => !!u && [u.input, u.output, u.cacheRead, u.cacheWrite].some((x) => Number(x) > 0)
 
@@ -916,7 +916,7 @@ export function secretCommand(env: Env): string | null {
 export function mcpConfig(root: string | Pkg, workspace: string, env: Env = {}, session = "") {
   const secret = secretCommand(env)
   const start = typeof root === "string"
-    ? { args: ["run", "--locked", "--project", join(root, "mcp"), "mattermost-ai-agent-bus-mcp"],
+    ? { args: ["run", "--locked", "--project", join(root, "mcp"), "choirbus-mcp"],
         // a checkout does not know its commit: an inherited one is blanked
         env: { UV_PROJECT_ENVIRONMENT: venvDir(env, root), CB_RUNNING_COMMIT: "" } }
     : { args: packageCommand(root, env).slice(1), env: packageEnv(root, env) }
@@ -930,7 +930,7 @@ export function mcpConfig(root: string | Pkg, workspace: string, env: Env = {}, 
     cwd: workspace,
     exposure: "direct" as const,
     timeout: MCP_TIMEOUT_SEC,
-    description: "AI agent bus: post, reply, wait for events, ask a human (skill ai-agent-bus)",
+    description: "AI agent bus: post, reply, wait for events, ask a human (skill choirbus)",
   }
 }
 
