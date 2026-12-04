@@ -62,7 +62,7 @@ dev = [
 # not type-checked. strict covers disallow_untyped_defs, warn_return_any and
 # warn_unused_ignores, among others.
 [tool.mypy]
-files = ["src", "tests/fakes.py"]
+files = ["src", "tests/fakes.py", "tests/older_hosts.py"]
 python_version = "3.11"
 strict = true
 

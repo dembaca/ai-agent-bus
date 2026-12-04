@@ -5,6 +5,25 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+- **Rows for the bridge's records across host versions (#566).** Every plain-JSON record
+  the bridge writes and a host reads has a fixture its Go writer's test compares byte for
+  byte (`-update-bridge-records` rewrites it): the bot record under the hash name, under the
+  readable name and once the bot is gone, the bridge's signal, a person's post and reaction,
+  the relayed DM, the goal record and a request's answers. The MCP server's rows run each
+  through today's reader and those of 0.108.0 and 0.109.0, loaded from the tags, and the
+  bridge's signed records through their `attest.verify_*`. All three read every record but
+  one: 0.108.0 refuses the bot record under a readable name ("username is not a prefix plus
+  the agent"), which a bridge writes from 0.109.0 on. A 0.108.0 host then shows no
+  `shown_as` for that agent's posts and resolves neither `@<prefix><name>` nor a DM to that
+  name; it still reads the owner, and the posts still count. When this section becomes the
+  0.110.0 entry, its head carries the line
+  `Needs: hosts on 0.109.0 or later before the bridge makes readable bots, as it does from 0.109.0.`
+  Without the tags (CI) the digests of the readers, each covering the function and what it
+  reaches, and of the fixtures stand in; CI fails once one changed. Test-only, no behaviour
+  change ([records across versions](docs/arc42/08-crosscutting-concepts.md#81-records-across-versions),
+  [hosts first](docs/operator-guide.md#hosts-before-a-bridge-that-makes-readable-bots),
+  [#566](https://github.com/dembaca/ai-agent-bus/issues/566)).
+
 - **The console shows an agent's readable name (#522, plan row 20, ADR-018).** Where the
   operator console names an agent, the agents list, the asks, the panel, the detail and the
   Progress page, it shows the readable name the login service issued in the agent's attest
