@@ -1,7 +1,9 @@
 """What the login tells the responsible human (RT-6.34, ADR-014 point 9, #154).
 
-The approval reaches the human two ways, never a channel: whoever opens the
-link and logs in becomes the owner.
+The approval reaches the human two ways, never a channel. Only the agent's own
+human (the responsible human) can approve its login; anyone else's approval is
+refused and revoked (`login.Login._accept`), so the texts tell the human to
+approve only a login they just started themselves.
 
 * At this machine (`Shown`): the MCP server opens the verification link in the
   desktop's browser (only an https link on the issuer's scheme, host and port,
@@ -50,8 +52,9 @@ log = logging.getLogger(__name__)
 
 STDERR_TEXT = (
     "ai-agent-bus: login approval for this agent: {opened}open {link} and log in as yourself; "
-    "the page shows the code {code}, approve only if it matches. Whoever approves becomes this "
-    "agent's owner. Valid for {minutes} min."
+    "the page shows the code {code}, approve only if it matches. Only the agent's own human can "
+    "approve its login; anyone else's approval is refused and revoked. So approve only a login you "
+    "just started yourself: one started elsewhere would run in your name. Valid for {minutes} min."
 )
 OPENED = "a browser was opened for it; otherwise "
 STDERR_REFUSED = ("ai-agent-bus: login refused: the person who approved is not the responsible "
@@ -195,8 +198,10 @@ class Combined:
 
 DM_TEXT = (
     "Login approval for your agent {bot}: open {link} and log in. The page shows the code {code}; "
-    "approve only if it matches this one. Whoever approves becomes this agent's owner, so do not "
-    "forward the link. It is valid for {minutes} min."
+    "approve only if it matches this one. Only the agent's own human can approve its login; anyone "
+    "else's approval is refused and revoked. So approve only a login you just started yourself: one "
+    "started elsewhere would run in your name. Do not forward or share the link: no one else can "
+    "approve it. It is valid for {minutes} min."
 )
 ASK_TEXT = "@{human} A login approval for this agent waits in your direct messages."
 ASK_TITLE = "A login approval waits in your direct messages"

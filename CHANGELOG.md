@@ -418,6 +418,13 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **The login notice says who can approve.** The notice at the machine, the direct message with
+  the approval link and the docs said whoever approves a login becomes the agent's owner. The
+  code never did that: only the agent's own human can approve, and anyone else's approval is
+  refused and revoked (`login.py`'s person check). The texts now say so, and tell the human to
+  approve only a login they just started themselves, since one started elsewhere would run in
+  their name ([the host's login, steps 4 and 5 (RT-6.34)](docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
+
 - **A closed console tab frees its stream slot at once (#367).** The console's server noticed a
   browser gone from its fleet stream only when a write failed, at the next keep-alive beat (15 s)
   or later, and until then the stream counted against its session's cap of four: a few reloads
