@@ -18,6 +18,7 @@ natsbus.py does not void the proof.
 from __future__ import annotations
 
 import ast
+import copy
 import hashlib
 import importlib.util
 import os
@@ -119,7 +120,8 @@ def file_digest(path: Path) -> str:
 
 
 def _strip_docstrings(tree: ast.AST) -> ast.AST:
-    """The tree without its docstrings: words, not behaviour."""
+    """A copy of the tree without its docstrings: words, not behaviour."""
+    tree = copy.deepcopy(tree)
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Module)):
             body = node.body
@@ -127,6 +129,21 @@ def _strip_docstrings(tree: ast.AST) -> ast.AST:
                     and isinstance(body[0].value.value, str):
                 node.body = body[1:] or [ast.Pass()]
     return tree
+
+
+def _canonical(node: object) -> str:
+    """The tree as text, alike on every Python the package supports: each node's
+    type name and its fields sorted by name, a field that is None or an empty
+    list left out. `ast.dump` is not: 3.13 leaves out such fields, 3.12 added
+    `type_params` to every def, so its text, and a digest over it, depends on
+    the Python that made it. Positions (line, column) are attributes, not
+    fields, so a move within the file changes nothing."""
+    if isinstance(node, ast.AST):
+        fields = sorted(f"{k}={_canonical(v)}" for k, v in ast.iter_fields(node) if v is not None and v != [])
+        return f"{type(node).__name__}({', '.join(fields)})"
+    if isinstance(node, list):
+        return f"[{', '.join(_canonical(v) for v in node)}]"
+    return repr(node)
 
 
 class _Module:
@@ -194,7 +211,8 @@ def reached(src: Path, module: str, readers: Iterable[str]) -> frozenset[tuple[s
 
 
 def _walk(src: Path, module: str, readers: tuple[str, ...]) -> dict[tuple[str, str], str]:
-    """Each definition the readers reach, by (module, name), as its syntax tree's dump."""
+    """Each definition the readers reach, by (module, name), as its syntax tree's
+    canonical text (_canonical)."""
     modules: dict[str, _Module] = {}
 
     def mod(name: str) -> _Module | None:
@@ -223,7 +241,7 @@ def _walk(src: Path, module: str, readers: tuple[str, ...]) -> dict[tuple[str, s
             if where == module and name in readers:
                 raise KeyError(f"{module}.{name} is not defined at module level")
             continue
-        parts[where, name] = "\n".join(ast.dump(_strip_docstrings(ast.parse(ast.unparse(s)))) for s in stmts)
+        parts[where, name] = "\n".join(_canonical(_strip_docstrings(s)) for s in stmts)
         for stmt in stmts:
             todo.extend(_reached(m, stmt))
     return parts

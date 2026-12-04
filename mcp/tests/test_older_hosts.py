@@ -10,9 +10,10 @@ code outside the package (the standard library, nats).
 from __future__ import annotations
 
 from pathlib import Path
+from types import ModuleType
 
 import pytest
-from older_hosts import SRC, reached, reader_digest
+from older_hosts import SRC, check_proven, older, reached, reader_digest
 
 READER = '''\
 import re
@@ -108,6 +109,29 @@ def test_the_digest_moves_with_what_the_reader_reaches(tmp_path: Path, module: s
     base = reader_digest(_package(tmp_path / "a"), "rd", readers)
     edited = reader_digest(_package(tmp_path / "b", **{module: (old, new)}), "rd", readers)
     assert (edited != base) is moves
+
+
+def test_an_edit_of_a_reader_voids_the_proof(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The guard end to end: PROVEN made before a reader changed. A checkout
+    without the tags (CI's) then fails rather than standing in today's code, and
+    the run with the tags names the new digest to prove; unchanged, the proof
+    stands in."""
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    key = "rd.py reader+late"
+    proven = {key: reader_digest(_package(tmp_path / "a"), "rd", ("reader", "late"))}
+    edited = _package(tmp_path / "b", rd=("len(x) < WIDTH", "len(x) <= WIDTH"))
+    now = {key: reader_digest(edited, "rd", ("reader", "late"))}
+    assert now != proven
+    today = {"rd": ModuleType("rd")}
+    monkeypatch.setenv("CI", "true")
+    with pytest.raises(pytest.fail.Exception, match="not in this checkout; the older readers' proof is out of date"):
+        older("v0.0.0-no-such-tag", today, proven, lambda: now, monkeypatch, "tests/test_older_hosts.py")
+    with pytest.raises(pytest.fail.Exception, match=f"set PROVEN to .*{now[key]}"):
+        check_proven(True, lambda: now, proven)
+    assert older("v0.0.0-no-such-tag", today, proven, lambda: dict(proven), monkeypatch,
+                 "tests/test_older_hosts.py") == (today, False)
+    check_proven(True, lambda: dict(proven), proven)
 
 
 def test_the_walk_reaches_what_it_names(tmp_path: Path) -> None:

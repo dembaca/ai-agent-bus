@@ -68,6 +68,11 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      # The older hosts' readers run from their own release tags (older_hosts.py,
+      # #566); the shallow checkout has none, and without them the tests rely on
+      # PROVEN's last proof. One commit each is enough for `git show <tag>:<file>`.
+      - name: the older hosts' release tags
+        run: git fetch --depth=1 origin tag v0.108.0 tag v0.109.0 --no-tags
       - uses: astral-sh/setup-uv@v6
       - name: MCP server
         run: uv run --directory mcp pytest -q --durations=20
@@ -83,6 +88,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      # The older hosts' tags, as in the tests job.
+      - name: the older hosts' release tags
+        run: git fetch --depth=1 origin tag v0.108.0 tag v0.109.0 --no-tags
       - uses: astral-sh/setup-uv@v6
       - uses: ./.github/actions/nats-server
       - run: echo "MM_TEST_NATS=1" >> "$GITHUB_ENV"
@@ -110,6 +118,9 @@ jobs:
     timeout-minutes: 15   # the suite without the live NATS tests, ~2 min
     steps:
       - uses: actions/checkout@v4
+      # The older hosts' tags, as in the tests job.
+      - name: the older hosts' release tags
+        run: git fetch --depth=1 origin tag v0.108.0 tag v0.109.0 --no-tags
       - uses: astral-sh/setup-uv@v6
       - name: the MCP server on the oldest Python pyproject allows
         # pyproject.toml's requires-python is >=3.11. #96 was a dataclass default

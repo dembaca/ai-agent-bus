@@ -45,11 +45,11 @@ READERS = {
 JWS = ("bridge-crown.jws", "bridge-debug.jws", "bridge-mandate.jws", "bridge-mode.jws")
 PROVEN = {
     "natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal":
-        "a4222309b357963be6a99c56e294898a0b12c36d0a5902f65b755e498ef92020",
+        "3c3578b4bb408919d42489ec68f8fc64f855937e99e04b695fd87f5ede054090",
     "requests.py _decode_answer":
-        "c863f2eb16bd6881966d1c6b3f1658fefa3684e059574171822bdf65146ac455",
+        "2841f8adb1894c7d3dd1a7a39bdc0488b9fe0c08d694f76729c83c8d620d6737",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
-        "d0761ad1391ffda9201728fe73eb73bdffef619cddbb0a341ddc8056bab1172b",
+        "92107bc155ba33b7f76d829df76aec5a5d386c8323fff05334a4135d997b624f",
     "bridge_records/bot_record_gone.json":
         "6bd11c86d76fec0752f3ebad5def8b15e1291237492596c6f61bf4bcef234694",
     "bridge_records/bot_record_hash.json":

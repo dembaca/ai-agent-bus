@@ -92,6 +92,10 @@ KNOWN: "OrderedDict[str, object]" = OrderedDict([
     # shutdown_sync): a bot does go offline when the server stops, and a run
     # that treated this as unknown would report four gaps per run.
     (r"DELETE /register/v1/agents/[^/]+$", {}),
+    # The channel header's mark asks whether the custom emoji `:choirbus:` exists
+    # (#541, RT-6.6 step 7, client.custom_emoji); the stub's server has it, as the
+    # owner's does. Unknown, every run reported one gap.
+    (r"GET /api/v4/emoji/name/choirbus$", {"id": "choirbus", "name": "choirbus"}),
 ])
 
 # The three answers this stub computes instead of holding fixed (review point
