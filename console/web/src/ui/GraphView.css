@@ -118,6 +118,7 @@
   border-left: 3px solid var(--state-offline);
 }
 .gnode--selected { box-shadow: var(--shadow), 0 0 0 2px var(--accent); }
+.gnode--agent[data-state="waiting"]   { border-left-color: var(--state-waiting); }
 .gnode--agent[data-state="working"]   { border-left-color: var(--state-working); }
 .gnode--agent[data-state="listening"] { border-left-color: var(--state-listening); }
 .gnode--agent[data-state="bus"]       { border-left-color: var(--state-bus); }
@@ -129,6 +130,7 @@
 .gnode--agent[data-state="online"]    { border-left-color: var(--state-listening); }
 .gnode--agent[data-state="away"]      { border-left-color: var(--state-idle); }
 .gnode--agent[data-state="online"]    .gnode__state { color: var(--state-listening); }
+.gnode--agent[data-state="waiting"]   .gnode__state { color: var(--state-waiting); }
 .gnode--agent[data-state="working"]   .gnode__state { color: var(--state-working); }
 .gnode--agent[data-state="listening"] .gnode__state { color: var(--state-listening); }
 .gnode--agent[data-state="bus"]       .gnode__state { color: var(--state-bus); }

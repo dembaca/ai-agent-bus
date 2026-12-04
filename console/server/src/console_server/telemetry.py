@@ -39,7 +39,7 @@ WEEK_SEC = 7 * 86400
 # The bounded label sets (every label value comes from one of these): the
 # agents' presence state words (the columns the view adds among them), and
 # the session readers' own connection states (the word before a ": ..." tail).
-STATES = ("online", "away", "idle", "listening", "working", "bus", "offline")
+STATES = ("waiting", "online", "away", "idle", "listening", "working", "bus", "offline")
 READER_STATES = ("connecting", "reading", "waiting", "ended")
 UNKNOWN = "other"
 

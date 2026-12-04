@@ -44,12 +44,12 @@ def fleet_scenario():
     agent = agent_name("dion", NKEY_PUBLIC)
     assert agent == FIXTURE["card"]["name"]
     rows = [
-        # presence: online, the owner token names the owner, the body the bot
+        # presence: online, the owner token names the owner, the body the bot and its state word
         (f"presence.{owner_token('dion')}.{agent}",
          encode_presence("online", BOT_ID, FIXTURE["card"]["displayName"], PresenceCard(
              harness=FIXTURE["card"]["harness"], model=FIXTURE["card"]["model"],
              task=FIXTURE["card"]["task"], branch=FIXTURE["card"]["branch"],
-             asks=FIXTURE["card"]["openAsks"],
+             asks=FIXTURE["card"]["openAsks"], state=FIXTURE["card"]["state"],
              last_post=FIXTURE["card"]["lastPostAt"] // 1000)),
          ack(1, 1, 1763980760.0)),
         # membership of the channel dev

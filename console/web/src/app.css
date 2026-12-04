@@ -61,7 +61,8 @@
   --step-open: var(--idle-bg);
   --on-step: #ffffff;
 
-  /* the status colors, by the state words the bus carries */
+  /* the status colors, by the state words the bus carries; waiting on a human the amber */
+  --state-waiting: var(--step-check);
   --state-working: var(--task);
   --state-listening: var(--done);
   --state-bus: var(--task);
@@ -277,9 +278,11 @@ button, input, select { font: inherit; color: inherit; }
   border-radius: 50%;
   background: currentColor;
 }
+.pill--waiting { color: var(--state-waiting); background: color-mix(in srgb, var(--state-waiting) 14%, transparent); }
 .pill--working { color: var(--task); background: var(--task-bg); }
 .pill--listening, .pill--online { color: var(--done); background: var(--done-bg); }
 .pill--bus { color: var(--accent); background: var(--accent-soft); }
+.pill--idle, .pill--away, .pill--silent { color: var(--muted); background: var(--idle-bg); }
 .pill--offline { color: var(--gone); background: var(--gone-bg); }
 .pill--ask { color: var(--ask-text); background: var(--ask-bg); }
 .pill--plain::before { display: none; }

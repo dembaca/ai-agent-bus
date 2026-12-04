@@ -5698,13 +5698,22 @@ The console is the operators' view of the bus itself.
    | Statistics | `STATS` lines in the stats channel, a Mattermost channel and no home (RT-6.9) | Not there | The lines on NATS, in a channel or subject of their own, kept at least as long as the longest report looks back |
    | What people wrote | Posts in Mattermost | Not there | Nothing: human-origin events reach NATS with the central adapter (ADR-014 phase 5); until then a thread in the console lacks them |
 
-   The agents list's status words are the states the bus carries: with
-   presence of format v1 `online`, `away` and offline (a `bye`, or no fresh
-   presence); the state words in `lease.py`'s order once presence carries
-   them. The crown is a mark on the row, not a status. `WAITING`, `BLOCKED` and
-   `BYE` are words of posts (RT-6.14 step 2), not states of an agent: the
-   card shows the agent's task with its state, and "waits on a human" when
-   it has an open ask. The harness logo follows the card's harness: Claude
+   The agents list's status words are the states the bus carries. Since
+   0.105.0 a presence states the agent's state word beside its `status`
+   (`working`, `listening`, `idle`, `bus`, RT-6.37 step 6), and since the
+   owner's observation of 2026-12-04 the console shows it
+   (`Fleet.state_of`), the first that holds: `offline` (a `bye`, or no
+   presence fresher than 90 s); `waiting` while the agent's ask record
+   (RT-6.43 step 6) holds an ask no trusted human answered yet; `working`
+   for `working` or `bus`; `listening`; `idle`; else the presence's own
+   `online` (or `away`) from a host before 0.105.0, which states no word:
+   nothing is guessed. The list, its state bar and its groups follow that
+   order, offline last. The state word is the agent's own claim, display
+   only: never used for routing or trust. `silent` (no sign of life) is not
+   shown, since presence carries no such word. The crown is a mark on the
+   row, not a status. `WAITING`, `BLOCKED` and `BYE` are words of posts
+   (RT-6.14 step 2), not states: `waiting` is the open ask, and "waits on
+   you" stays on the row when the ask is the operator's. The harness logo follows the card's harness: Claude
    Code, OpenCode, Cursor, Codex, pi, else "other".
 
 6. **Agents list** (a Kanban until the design of 2026-11-25; the start page

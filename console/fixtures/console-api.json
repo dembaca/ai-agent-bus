@@ -10,7 +10,7 @@
     "guests": [
       "core-infra"
     ],
-    "state": "online",
+    "state": "working",
     "crown": true,
     "harness": "claude-code",
     "model": "Claude Code · Opus 5.5",
@@ -52,7 +52,7 @@
         "guests": [
           "core-infra"
         ],
-        "state": "online",
+        "state": "working",
         "crown": true,
         "harness": "claude-code",
         "model": "Claude Code · Opus 5.5",
@@ -858,14 +858,15 @@
         ],
         "total": 1,
         "states": {
-          "working": 0,
-          "listening": 1,
+          "waiting": 0,
+          "working": 1,
+          "listening": 0,
           "idle": 0,
           "offline": 0,
           "other": 0
         },
         "reachable": 1,
-        "working": 0,
+        "working": 1,
         "asksOpen": 0,
         "asksForYou": 0,
         "asksMayAnswer": 0,
@@ -877,14 +878,15 @@
       "mine": {
         "total": 1,
         "states": {
-          "working": 0,
-          "listening": 1,
+          "waiting": 0,
+          "working": 1,
+          "listening": 0,
           "idle": 0,
           "offline": 0,
           "other": 0
         },
         "reachable": 1,
-        "working": 0,
+        "working": 1,
         "asksOpen": 0,
         "asksForYou": 0,
         "asksMayAnswer": 0,
@@ -894,14 +896,15 @@
       "flock": {
         "total": 1,
         "states": {
-          "working": 0,
-          "listening": 1,
+          "waiting": 0,
+          "working": 1,
+          "listening": 0,
           "idle": 0,
           "offline": 0,
           "other": 0
         },
         "reachable": 1,
-        "working": 0,
+        "working": 1,
         "asksOpen": 0,
         "asksForYou": 0,
         "asksMayAnswer": 0,
@@ -946,7 +949,7 @@
         "id": "agent:lt4o2y33mef6cbqsc5gf6qgcc",
         "kind": "agent",
         "label": "agent-himalia-nats-pilo-772844",
-        "state": "online",
+        "state": "working",
         "crown": true
       }
     ],

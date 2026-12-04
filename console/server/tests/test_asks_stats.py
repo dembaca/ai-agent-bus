@@ -674,7 +674,9 @@ def test_groups_count_per_group_and_scope() -> None:
     assert sorted(a for g in trusting["groups"] for a in g["agents"]) == sorted([A, B])
     everyone = _groups(f, "carol~x", "home", "everyone")
     assert everyone["glance"]["flock"]["total"] == 2
-    assert everyone["glance"]["flock"]["states"]["listening"] == 2  # presence v1 "online"
+    # A's ask is open: A waits; B states no state word, so its presence's "online" counts
+    assert everyone["glance"]["flock"]["states"]["listening"] == 1
+    assert everyone["glance"]["flock"]["states"]["waiting"] == 1
     assert everyone["glance"]["mine"]["total"] == 1
     # the agent A asked carol's human? no: the ask is for "dion", so none is for her
     assert everyone["glance"]["flock"]["asksForYou"] == 0
@@ -825,6 +827,12 @@ def test_groups_by_status_use_the_status_groups_and_never_guess_an_unknown_state
     from console_server import groups
     assert groups.status_of("bus") == "working" and groups.status_of("away") == "idle"
     assert groups.status_of("dreaming") == "other"
+    # the card's own words (Fleet.state_of): waiting first, then the precedence's order
+    assert groups.status_of("waiting") == "waiting" and groups.status_of("online") == "listening"
+    assert groups.STATUS_ORDER[:2] == ("waiting", "working")
+    cards = [{"state": s} for s in ("waiting", "working", "bus", "idle", "offline")]
+    assert groups._counts(cards) == {"waiting": 1, "working": 2, "listening": 0, "idle": 1,
+                                     "offline": 1, "other": 0}
 
 def test_the_hourly_buckets_change_no_report_and_old_lines_have_none(monkeypatch) -> None:
     """#290, RT-6.43 step 8: a line with `post_hours` gives every report the numbers the same

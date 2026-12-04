@@ -6,7 +6,7 @@ import { AgentLabel, StateBar } from "./AgentList"
 import "./Glance.css"
 
 const STATUS_NAMES: ReadonlyArray<[string, string]> = [
-  ["working", "Working"], ["listening", "Listening"], ["idle", "Idle"],
+  ["waiting", "Waiting"], ["working", "Working"], ["listening", "Listening"], ["idle", "Idle"],
   ["offline", "Offline"], ["other", "Other"],
 ]
 

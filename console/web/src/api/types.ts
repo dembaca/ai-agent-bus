@@ -9,19 +9,23 @@
 // `display_name`); `http.ts` maps the wire to the app's camelCase types —
 // the mock speaks the app's shapes directly.
 
-/** An agent's state, as the presence lease keeps it (ADR-015 point 5,
- * quoting lease.py): `offline` when the lease ran out, no fresh presence.
- * Until presence carries the state words it carries format v1's
- * `online`/`away` instead — so both spellings are heard, and a state the
- * console does not know lands in the Kanban's catch-all (point 6).
- * WAITING, BLOCKED and BYE are words of posts, not states. */
+/** An agent's state as the console server reads it (ADR-015 point 5,
+ * `Fleet.state_of`), the first that holds: `offline` at a bye or no fresh
+ * presence; `waiting` while one of its asks waits on a human; the state word
+ * its presence states (`bus` shown as `working`), `listening`, `idle`; else
+ * `online` (or `away`) from an MCP server before 0.105.0, which states no word.
+ * The agent's own claim, display only. `bus` and `silent` are older words of
+ * the Mattermost status text; a state the console does not know shows as
+ * "other". WAITING, BLOCKED and BYE are also words of posts; `waiting` here is
+ * an open ask, not a post. */
 export type AgentState =
-  | "working" | "listening" | "bus" | "idle" | "silent" | "offline"
-  | "online" | "away"
+  | "waiting" | "working" | "listening" | "idle" | "online" | "offline"
+  | "bus" | "away" | "silent"
 
-/** The Kanban's column order; anything else falls into the "other" column. */
+/** The list's order, the server's precedence with offline last; the older
+ * words beside the word they stand for. Anything else sorts after. */
 export const AGENT_STATES: readonly AgentState[] = [
-  "working", "listening", "bus", "online", "away", "idle", "silent", "offline",
+  "waiting", "working", "bus", "listening", "idle", "away", "silent", "online", "offline",
 ]
 
 /** The card's harness decides the logo: these, else "other" (ADR-015 point 6). */
