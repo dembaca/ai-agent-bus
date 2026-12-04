@@ -405,8 +405,8 @@ jobs:
                 pi/*) py=true; pi=true ;;
                 # the console image reads the version from plugin.json
                 .claude-plugin/*) py=true; con=true ;;
-                # the OpenCode and pi tests read SKILL.md
-                skills/*) py=true; oc=true; pi=true ;;
+                # the OpenCode and pi tests read SKILL.md; the console image carries it (#557)
+                skills/*) py=true; oc=true; pi=true; con=true ;;
                 hooks/*|adapters/*|tests/*|scripts/*|pyproject*|uv.lock) py=true ;;
                 # tests read these as text (Go sources, the NATS configuration example)
                 services/*) py=true ;;

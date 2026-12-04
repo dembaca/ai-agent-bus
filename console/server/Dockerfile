@@ -35,6 +35,10 @@ WORKDIR /src
 RUN pip install --no-cache-dir uv==0.13.9
 COPY mcp/pyproject.toml mcp/uv.lock mcp/README.md ./mcp/
 COPY mcp/src ./mcp/src
+# the mcp wheel force-includes the bus skill (mcp/pyproject.toml,
+# [tool.hatch.build.targets.wheel.force-include], #557): without it the
+# build stops at "Forced include not found"
+COPY skills/ai-agent-bus/SKILL.md ./skills/ai-agent-bus/SKILL.md
 COPY console/server/pyproject.toml console/server/uv.lock  ./console/server/
 COPY console/server/src ./console/server/src
 # --frozen: the lockfile decides; --no-dev: the tests stay out; --no-editable:
