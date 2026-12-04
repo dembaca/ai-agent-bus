@@ -15,7 +15,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import quote, urlparse, urlunparse
 
 import httpx
 
@@ -1358,6 +1358,16 @@ class MattermostAdapter:
             raise _refused(exc, "header change") from exc
         if isinstance(raw, Mapping) and raw.get("id"):
             self._channels[channel_id] = channel_of(raw)
+
+    async def custom_emoji(self, name: str) -> bool:
+        """Whether Mattermost has a custom emoji of that name (`GET
+        /api/v4/emoji/name/<name>`, RT-6.6 step 7): a 403, a 404, a 5xx or a failure
+        is False."""
+        try:
+            raw = await self._api("GET", f"/api/v4/emoji/name/{quote(name, safe='')}")
+        except httpx.HTTPError:
+            return False
+        return isinstance(raw, Mapping) and raw.get("name") == name
 
     async def usernames(self, user_ids: set[str]) -> dict[str, str]:
         """{user_id: username}, cached; one request for all unknown ids."""

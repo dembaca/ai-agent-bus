@@ -31,7 +31,7 @@ The renames, in 0.103.0:
   grammar ([#180](https://github.com/dembaca/ai-agent-bus/pull/180));
 - the central bridge ([#176](https://github.com/dembaca/ai-agent-bus/pull/176)),
   in `services/bridge`, `internal/config/env.go`; the names of
-  [its table](#the-bridge-35);
+  [its table](#the-bridge-36);
 - the OpenCode and pi plugins ([#181](https://github.com/dembaca/ai-agent-bus/pull/181)),
   `envFirst`/`fileFirst` in both files;
 - the console ([#188](https://github.com/dembaca/ai-agent-bus/pull/188)),
@@ -431,7 +431,7 @@ each component's pull request renames its own reads.
 | `MM_RELEASE_URL` | `CB_RELEASE_URL` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `bin/mm-agent-lib.sh`) | also in the hooks table |
 | `CB_RECORDS_URL` | `CB_RECORDS_URL` | no | `release.py` | new with plan B piece 14b (#244): no old spelling; the bridge's address for the signed records, where the release notice reads `GET …/register/v1/release` and checks the bridge's signature; unset: off, the host's release check as before. Since plan B gate 6 also where the ask mode, mandate and debug records are read (`…/register/v1/{modes,mandates,debug}/<channel id>`, RT-6.25 step 8, RT-6.26 step 8, RT-6.31 step 2; unset: the registrar's as before; set but refused: none read). The attestations stay the registrar's |
 | `CB_PLANB_TEST` | `CB_PLANB_TEST` | no | `planb.py` | new with #244: no old spelling; plan B pieces switched on for tests, read only while pytest runs a test |
-| `CB_SETTINGS_URL` | `CB_SETTINGS_URL` | no | `hostsettings.py`, `server.py` | new with release 0.110.0 (RT-6.48 step 8): no old spelling; the operator console's address, `https://` only; the MCP server fetches `<address>/settings/v1` once at its start and fills the names not set by hand when the fingerprint matches. Unset: nothing is fetched, everything as before |
+| `CB_SETTINGS_URL` | `CB_SETTINGS_URL` | no | `hostsettings.py`, `server.py`, `lease.py` (the header's console link, RT-6.6 step 7) | new with release 0.110.0 (RT-6.48 step 8): no old spelling; the operator console's address, `https://` only; the MCP server fetches `<address>/settings/v1` once at its start and fills the names not set by hand when the fingerprint matches. Unset: nothing is fetched, everything as before |
 | `CB_SETTINGS_FINGERPRINT` | `CB_SETTINGS_FINGERPRINT` | no | `hostsettings.py`, `server.py` | new with release 0.110.0 (RT-6.48 step 9): no old spelling; the fingerprint the operator handed out by another way than the console, 64 hex characters, or two comma-separated (the current and the next) during a rotation; anything else refuses. Never the computed value `bus_info` shows |
 | `CB_RUNNING_COMMIT` | `CB_RUNNING_COMMIT` | no | `pins.py`, `release.py`, `hostsettings.py` | new with release 0.110.0 (RT-6.20 and RT-6.27 step 1): no old spelling; set by an OpenCode or pi package, never by a person: the commit it started the MCP server from, from the package's own `build-info.json`; a checkout's entry sets it empty. Only exactly 40 lower-case hex digits count, another form is ignored with a log line. `bus_info.settings.pin` then compares tag and commit (RT-6.48 step 13), and the start check (`pins.check`) refuses a server whose installed commit is another and treats a server without an install record as a package |
 
@@ -601,7 +601,7 @@ same rule for its STATS import (RT-6.45).
 `services/auth/nats-server.example.conf` names several of them in comments;
 it changes with the service.
 
-### The bridge (35)
+### The bridge (36)
 
 All in `services/bridge/`, read in `internal/config/config.go`. The last
 three renames come with the bridge's agent bots
@@ -648,6 +648,7 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 | `CB_BRIDGE_RELEASE_SIGNERS_FILE` | `CB_BRIDGE_RELEASE_SIGNERS_FILE` | no | `internal/config/config.go`, `cmd/bridged/main.go` | the release record's signers in authorized_keys form; unset: the registrar's exact 404 |
 | `CB_BRIDGE_RELEASE_VERSION` | `CB_BRIDGE_RELEASE_VERSION` | no | same | `v<x.y.z>` (each number at most six digits since 0.110.0), `latest`, or empty (keys only) |
 | `CB_BRIDGE_RELEASE_WITHDRAWN` | `CB_BRIDGE_RELEASE_WITHDRAWN` | no | same | new with 0.110.0: the withdrawn releases, comma-separated `v<x.y.z>`, at most 16, none the record's own version or newer; only beside a concrete `CB_BRIDGE_RELEASE_VERSION` (`v<x.y.z>`, not `latest` or unset), with `CB_BRIDGE_RELEASE_SIGNERS_FILE` and `CB_BRIDGE_SIGNING_KEY_FILE`, else the bridge does not start; signed as the record's `withdrawn` claim; unset: no claim |
+| `CB_BRIDGE_CONSOLE_URL` | `CB_BRIDGE_CONSOLE_URL` | no | `internal/config/config.go`, `internal/netloc`, `internal/header` | new with 0.110.0 (#541): the console's address, the origin only (`https://`, `http://` only to `127.0.0.1`, `[::1]` or `localhost`; path empty or `/`; no user, query or fragment; the rule of RT-6.6 step 7); the channel header's words link to its Agents page with the home unfolded; unset: no link; refused: the bridge does not start |
 
 `BRIDGE_BOT_PREFIX` and `BRIDGE_HIDE_BOT_DM` (#166) are about Mattermost but
 have no `MM` in their names; the rename gives them one, as the rule says:

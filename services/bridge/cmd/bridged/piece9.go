@@ -48,7 +48,12 @@ func newPiece9(cfg config.Config, log *slog.Logger, client *mm.Client, bots *age
 	for _, home := range cfg.Homes {
 		ids[home] = channelOnce(cfg.MMTeam, home, client)
 	}
+	// The header line's mark and link (RT-6.6 step 7, #541): the custom emoji looked up
+	// with the bridge bot (the emoji is the server's, alike for every bot), the console
+	// from the bridge's own setting.
+	emoji := &header.Emoji{Exists: func(ctx context.Context) bool { return client.EmojiExists(ctx, header.EmojiName) }}
 	p.writer = &header.Writer{Homes: cfg.Homes, Claims: p.claims, Presence: snapshot, Switches: switches,
+		Console: cfg.ConsoleURL, Emoji: emoji,
 		Bots: headerBots{own}, Possible: bots.CanHave, ChannelID: func(ctx context.Context, home string) (string, error) {
 			id, ok := ids[home]
 			if !ok {
@@ -101,6 +106,7 @@ func (p *piece9) run(ctx context.Context, wg *sync.WaitGroup) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		p.writer.Emoji.Mark(ctx) // the custom emoji looked up once at the start
 		p.mirror.Run(ctx, status.Interval)
 	}()
 }

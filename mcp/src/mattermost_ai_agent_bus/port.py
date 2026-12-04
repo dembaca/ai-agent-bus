@@ -131,6 +131,11 @@ class ChatPort(Protocol):
 
     async def set_channel_header(self, channel_id: str, header: str) -> None: ...
 
+    async def custom_emoji(self, name: str) -> bool:
+        """Whether the chat has a custom emoji of that name (RT-6.6 step 7); False when it
+        has none or refuses to say."""
+        ...
+
     # --- people --------------------------------------------------------------
     async def usernames(self, user_ids: set[str]) -> dict[str, str]: ...
 

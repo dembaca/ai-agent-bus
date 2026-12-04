@@ -86,6 +86,16 @@ export function savePrefs(person: string | null, prefs: Prefs): void {
   }
 }
 
+/** The prefs with a deep link's choice (RT-6.6 step 7, #541): its grouping, and its
+ * group unfolded under it, as if the operator had picked them; `prefs` itself when
+ * there is no link. */
+export function linkedPrefs(prefs: Prefs, link: { group: GroupBy; open?: string } | null): Prefs {
+  if (!link) return prefs
+  const next: Prefs = { ...prefs, by: link.group }
+  if (link.open !== undefined) next.folded = { ...prefs.folded, [`${link.group}:${link.open}`]: false }
+  return next
+}
+
 /** The group's folded state: the operator's pick, else the scope's default —
  * in "Everyone" the groups start folded, except those that need the operator. */
 export function isFolded(prefs: Prefs, key: string, needsYou: boolean): boolean {

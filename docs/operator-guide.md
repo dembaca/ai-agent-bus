@@ -220,6 +220,20 @@ setting stops it at the start with a message naming the variable.
    binding can be bound. What it may do and why:
    [the deployment view, the bridge's admin account](arc42/07-deployment-view.md#software-to-infrastructure-mapping)
    and [an agent's own bot in Mattermost (RT-6.44)](arc42/06-runtime-view.md#644-an-agents-own-bot-in-mattermost).
+6. **The custom emoji `:choirbus:`**, once per Mattermost server: the channel header's
+   bus line starts with it ([the header line (RT-6.6 step 7)](arc42/06-runtime-view.md#66-coordinator-crown-and-presence-lease)).
+   Custom emoji are on by default. Upload [`docs/assets/choirbus.png`](assets/choirbus.png)
+   (a placeholder, 128×128; any square image will do) under the name `choirbus`: in
+   *System Console → Site Configuration → Emoji* check that custom emoji are enabled,
+   then in a channel's emoji picker *Custom Emoji → Add Custom Emoji*, or with
+   `mmctl`:
+
+   ```bash
+   mmctl emoji create --name choirbus --image docs/assets/choirbus.png
+   ```
+
+   Until it exists the writers put 🚌 in its place and look again at most hourly; once
+   they find it, the header shows it at the next look. Nothing else depends on it.
 
 ## 6. The bridge
 
@@ -288,7 +302,16 @@ What it does, every setting and its NATS rights:
    the old one both work while you rotate. The bridge answers with the trigger
    Mattermost sends, so another trigger word works too; the bus's texts name these
    three. A route without a token file stays off.
-6. **Start it** after the login service, then check `GET /healthz`.
+6. **The console link in the header** (optional): `CB_BRIDGE_CONSOLE_URL` is the
+   console's address, `https://console.example.test` (the origin only: `https://`, or
+   `http://` to `127.0.0.1`, `[::1]` or `localhost`; no path but `/`, no user, query or
+   fragment). The bus line the bridge writes into a home's header then links to the
+   console's Agents page with that home unfolded
+   (`https://console.example.test/?group=home&open=<home>`); unset, the header has no
+   link. An address the rule refuses stops the bridge at its start. The agents never
+   send a link: the bridge builds it from this setting alone
+   ([RT-6.6 step 7](arc42/06-runtime-view.md#66-coordinator-crown-and-presence-lease)).
+7. **Start it** after the login service, then check `GET /healthz`.
 
 ## 7. The channel directory
 
@@ -359,6 +382,10 @@ it. The console has no static NATS user: a leftover `CB_CONSOLE_NATS_SEED_FILE`
 refuses its start. The unattended metrics page is extra: the metrics user of chapter 2
 and `CB_CONSOLE_METRICS_LISTEN_ADDR`, `CB_CONSOLE_METRICS_NKEY_SEED_FILE`,
 `CB_CONSOLE_METRICS_TOKEN_FILE` ([env-names](env-names.md#the-console-37)).
+A home's channel header links to the console's Agents page,
+`<console>/?group=home&open=<home>`: the list grouped by home with that home unfolded.
+The bridge builds the link from `CB_BRIDGE_CONSOLE_URL` (chapter 6, step 6), a session
+without the bridge from its own `CB_SETTINGS_URL` (chapter 10).
 The settings it serves to a person's host and the version pin are in chapter 10
 ([served settings](#served-settings-and-the-fingerprint-hand-out)) and chapter 12
 ([the version pin](#the-version-pin-and-its-signature-check)).

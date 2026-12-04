@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { DEFAULT_PREFS, isFolded, loadPrefs, savePrefs } from "./prefs"
-import { agentOf, asPlace, neighbour, placeOfSearch, searchOf } from "./nav"
+import { DEFAULT_PREFS, isFolded, linkedPrefs, loadPrefs, savePrefs } from "./prefs"
+import { agentOf, asPlace, deepLinkOf, neighbour, placeOfSearch, searchOf } from "./nav"
 
 function fakeStorage(): Storage {
   const data = new Map<string, string>()
@@ -122,5 +122,42 @@ describe("the address and the places (#283)", () => {
     expect(neighbour(order, "folded-away", 1)).toBe("a")   // not in the list: the first
     expect(neighbour(order, null, -1)).toBe("c")
     expect(neighbour([], "a", 1)).toBeNull()
+  })
+})
+
+describe("the channel header's deep link (RT-6.6 step 7, #541)", () => {
+  // the link the bridge and the MCP server write: <console origin>/?group=home&open=<home>
+  const header = "?group=home&open=team-a_2"
+
+  it("groups the Agents page by home and unfolds that home", () => {
+    expect(deepLinkOf(header)).toEqual({ group: "home", open: "team-a_2" })
+    expect(placeOfSearch(header)).toEqual({ view: "agents" })  // the Agents page
+    const prefs = linkedPrefs({ ...DEFAULT_PREFS, by: "repo", scope: "everyone",
+      folded: { "home:team-a_2": true, "home:other": true } }, deepLinkOf(header))
+    expect(prefs.by).toBe("home")
+    expect(isFolded(prefs, "team-a_2", false)).toBe(false)   // unfolded, also in "Everyone"
+    expect(isFolded(prefs, "other", false)).toBe(true)       // the others as they were
+  })
+
+  it("reads the home URL-encoded, as the writers encode it", () => {
+    expect(deepLinkOf("?group=home&open=a+b%2B%C3%BC")).toEqual({ group: "home", open: "a b+\u00fc" })
+  })
+
+  it("an unknown home just shows the page; no link changes nothing", () => {
+    const prefs = linkedPrefs(DEFAULT_PREFS, deepLinkOf("?group=home&open=nobody"))
+    expect(prefs.by).toBe("home")
+    expect(isFolded(prefs, "team-a_2", false)).toBe(false)
+    for (const search of ["", "?agent=a", "?group=nonsense&open=x", "?open=x", "?group=Home"]) {
+      expect(deepLinkOf(search)).toBeNull()
+      expect(linkedPrefs(DEFAULT_PREFS, deepLinkOf(search))).toBe(DEFAULT_PREFS)
+    }
+    expect(deepLinkOf("?group=home")).toEqual({ group: "home" })
+    expect(deepLinkOf(`?group=home&open=${"x".repeat(65)}`)).toEqual({ group: "home" })
+    expect(deepLinkOf("?group=home&open=a%0Ab")).toEqual({ group: "home" })
+  })
+
+  it("the next move drops the link from the address", () => {
+    expect(searchOf(placeOfSearch(header))).toBe("")
+    expect(searchOf({ ...placeOfSearch(header), agent: "agent-a" })).toBe("?agent=agent-a")
   })
 })

@@ -5,7 +5,8 @@
 // (RT-6.44) only while the claims say the sender holds the home's crown
 // (RT-6.38), else it refuses. It replaces only the bus line and keeps what
 // people wrote, as the MCP server does for a home not over NATS
-// (lease.with_bus_header).
+// (lease.with_bus_header). Since #541 it sets the line's mark (Emoji) and the
+// link to its own console (Writer.Console): the agent never sends a link.
 package header
 
 import (
@@ -14,9 +15,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -30,45 +33,137 @@ const Piece = 9
 // HeaderMax is Mattermost's header limit, in characters.
 const HeaderMax = 1024
 
-// The bus part of a header (RT-6.6 step 7), as the MCP server writes it
-// (lease.HEADER_MARK, HEADER_RULE, BUS_HEADER).
+// The bus line of a header since #541 (the owner's request of 2026-12-03 on the
+// bus; RT-6.6 step 7), as the MCP server writes it (lease.bus_line):
+// `<mark> <Words>. Ask mode: <direct|coordinator>, Delegation: <none | crown of
+// ~<home> [until <YYYY-MM-DD HH:MMZ>]>`. The holder's session sends it without a
+// link; the bridge sets the mark from its emoji check (Emoji) and turns Words at
+// their one fixed place into the link to its own console (Writer.Console).
 const (
-	HeaderMark = "\U0001F68C agent bus"
-	headerRule = "plain post → \U0001F451 routes it · @agent → that agent · \U0001F64B = a question for you"
-	BusHeader  = HeaderMark + " · " + headerRule
-	crown      = "\U0001F451"
+	// EmojiName is the custom emoji the operator uploads (GET /api/v4/emoji/name/<name>).
+	EmojiName = "choirbus"
+	// MarkCustom is the custom emoji's shortcode, the line's mark where it exists.
+	MarkCustom = ":" + EmojiName + ":"
+	// MarkFallback (bus) stands in while the custom emoji is missing.
+	MarkFallback = "\U0001F68C"
+	// Words are the owner's words, the link's text where the bridge has a console.
+	Words = "Choirbus enabled Channel"
+	// DeepLinkQuery follows the console's origin: its Agents page grouped by home
+	// with one home unfolded (console/web nav.ts), the home URL-encoded after it.
+	DeepLinkQuery = "/?group=home&open="
+	// EmojiRecheck is how often a missing custom emoji is looked up again.
+	EmojiRecheck = time.Hour
+	crown        = "\U0001F451"
 )
 
-// ruleHead is the rule's first 12 characters: a rule's line after the mark's
+// The bus line before #541 (lease.OLD_HEADER_MARK, OLD_HEADER_RULE,
+// OLD_BUS_HEADER), accepted and written unchanged for one release, for an MCP
+// server that sends only it; the next release drops it.
+const (
+	OldHeaderMark = MarkFallback + " agent bus"
+	oldHeaderRule = "plain post → \U0001F451 routes it · @agent → that agent · \U0001F64B = a question for you"
+	OldBusHeader  = OldHeaderMark + " · " + oldHeaderRule
+)
+
+// ruleHead is the old rule's first 12 characters: a rule's line after the mark's
 // (a header from before 0.65.4) belongs to the bus part.
-var ruleHead = string([]rune(headerRule)[:12])
+var ruleHead = string([]rune(oldHeaderRule)[:12])
 
-// busPart finds the bus part of a header (lease._BUS_PART).
-var busPart = regexp.MustCompile(`\n*` + regexp.QuoteMeta(HeaderMark) + `[^\n]*(?:\n` +
-	regexp.QuoteMeta(ruleHead) + `[^\n]*)?`)
+// busPart finds the bus part of a header in every form a writer put there
+// (lease._BUS_PART): the old mark's line with a rule line after it, or the new
+// line with either mark, its words plain or a link.
+var busPart = regexp.MustCompile(`\n*(?:` + regexp.QuoteMeta(OldHeaderMark) + `[^\n]*(?:\n` +
+	regexp.QuoteMeta(ruleHead) + `[^\n]*)?|(?:` + regexp.QuoteMeta(MarkCustom) + `|` + MarkFallback + `) \[?` +
+	regexp.QuoteMeta(Words) + `[^\n]*)`)
 
-// lineRE is every line the MCP server writes (lease.bus_line): the bus header,
-// then the ask mode when it is not direct (RT-6.25), then the mandate that
-// holds, with its end (RT-6.26 step 3). Nothing else is written: a crown
-// holder cannot put its own words into the header.
-var lineRE = regexp.MustCompile(`^` + regexp.QuoteMeta(BusHeader) +
+// oldLineRE is every line an MCP server before #541 writes (the old
+// lease.bus_line): the old bus header, the ask mode when it is not direct
+// (RT-6.25), the mandate that holds, with its end (RT-6.26 step 3).
+var oldLineRE = regexp.MustCompile(`^` + regexp.QuoteMeta(OldBusHeader) +
 	`(?: · asks → ` + crown + ` first)?` +
 	`(?: · tasks here from ` + crown + ` of ~[a-z0-9][a-z0-9_-]{0,63}(?: ends (\d{4}-\d\d-\d\d \d\d:\d\d)Z)?)?$`)
 
-// CheckLine says whether line is one the MCP server writes (lineRE), its
-// mandate's end a real time.
-func CheckLine(line string) bool {
-	m := lineRE.FindStringSubmatch(line)
-	if m == nil {
-		return false
+// newLineRE is every line the MCP server writes since #541, without a link: a
+// line with a link, brackets, parentheses, the words twice or any other text
+// does not match. Submatch 1 is the mark, 2 the mandate's end.
+var newLineRE = regexp.MustCompile(`^(` + regexp.QuoteMeta(MarkCustom) + `|` + MarkFallback + `) ` +
+	regexp.QuoteMeta(Words) + `\. Ask mode: (?:direct|coordinator), Delegation: (?:none|` + crown +
+	` of ~[a-z0-9][a-z0-9_-]{0,63}(?: until (\d{4}-\d\d-\d\d \d\d:\d\d)Z)?)$`)
+
+// Form is which form of the bus line a line is.
+type Form int
+
+const (
+	NoLine  Form = iota // not a line the MCP server writes: refused
+	OldLine             // the form before #541: written as it came
+	NewLine             // the form since #541: written with the bridge's mark and link
+)
+
+// LineForm says which form of the bus line line is (oldLineRE, newLineRE), its
+// mandate's end a real time; NoLine for anything else. Nothing else is written:
+// a crown holder cannot put its own words or a link of its own into the header.
+func LineForm(line string) Form {
+	form, end := NoLine, ""
+	if m := newLineRE.FindStringSubmatch(line); m != nil {
+		form, end = NewLine, m[2]
+	} else if m := oldLineRE.FindStringSubmatch(line); m != nil {
+		form, end = OldLine, m[1]
 	}
-	if m[1] != "" {
-		if _, err := time.Parse("2006-01-02 15:04", m[1]); err != nil {
-			return false
+	if end != "" {
+		if _, err := time.Parse("2006-01-02 15:04", end); err != nil {
+			return NoLine
 		}
 	}
-	return true
+	return form
 }
+
+// CheckLine says whether line is one the MCP server writes, in either form.
+func CheckLine(line string) bool { return LineForm(line) != NoLine }
+
+// Emoji says which mark the line shows: the custom emoji when the server has
+// it, else the fallback. Looked up once (at the bridge's start and the first
+// line), then at most every EmojiRecheck while missing; found, it is not looked
+// up again. Exists counts a refusal (403, 404), a 5xx or a failure as missing.
+type Emoji struct {
+	Exists func(ctx context.Context) bool
+	Every  time.Duration    // EmojiRecheck when 0
+	Clock  func() time.Time // time.Now when nil
+
+	mu     sync.Mutex
+	found  bool
+	looked time.Time
+}
+
+// Mark is MarkCustom while the custom emoji exists, else MarkFallback.
+func (e *Emoji) Mark(ctx context.Context) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	now := time.Now()
+	if e.Clock != nil {
+		now = e.Clock()
+	}
+	every := e.Every
+	if every == 0 {
+		every = EmojiRecheck
+	}
+	if !e.found && (e.looked.IsZero() || now.Sub(e.looked) >= every) {
+		e.looked = now
+		e.found = e.Exists(ctx)
+	}
+	if e.found {
+		return MarkCustom
+	}
+	return MarkFallback
+}
+
+// refusal is an answer's error with a code (requests.Coder): an MCP server tells
+// "not a bus line" from other refusals by it, a server before #541 by the text.
+type refusal struct{ msg, code string }
+
+func (r refusal) Error() string { return r.msg }
+func (r refusal) Code() string  { return r.code }
+
+var errNotABusLine = refusal{"not a bus line of the header (RT-6.6 step 7)", "not_a_bus_line"}
 
 // Bot is what the bridge reads and writes of a channel with an agent's own bot
 // (mm.Client).
@@ -102,6 +197,31 @@ type Writer struct {
 	// Possible says whether an agent name can ever have a bot of its own
 	// (agentbots.Bots.CanHave); nil counts every name as possible.
 	Possible func(agent string) bool
+	// Console is the console's origin (CB_BRIDGE_CONSOLE_URL, netloc.ConsoleOrigin):
+	// a new line's words link to the served home on its Agents page; "" no link.
+	Console string
+	// Emoji gives a new line's mark; nil keeps the mark the line came with.
+	Emoji *Emoji
+}
+
+// Written is the line the bridge writes for a line it accepted, for its served
+// home (never a home the line names): an old line as it came; a new line with
+// the mark Emoji gives and, with a Console, Words at their one fixed place after
+// the mark turned into the link to home on the console's Agents page.
+func (w *Writer) Written(ctx context.Context, line, home string) string {
+	m := newLineRE.FindStringSubmatchIndex(line)
+	if m == nil {
+		return line
+	}
+	mark, rest := line[m[2]:m[3]], line[m[3]+len(" "+Words):]
+	if w.Emoji != nil {
+		mark = w.Emoji.Mark(ctx)
+	}
+	words := Words
+	if w.Console != "" {
+		words = "[" + Words + "](" + w.Console + DeepLinkQuery + url.QueryEscape(home) + ")"
+	}
+	return mark + " " + words + rest
 }
 
 // Payload is a header request's payload: the home and the line.
@@ -131,7 +251,7 @@ func (w *Writer) Piece(ctx context.Context, agent string, req requests.Request) 
 		return nil, fmt.Errorf("plan B piece 9 is off in ~%s: the header stays the session's", p.Channel)
 	}
 	if !CheckLine(p.Line) {
-		return nil, errors.New("not a bus line of the header (RT-6.6 step 7)")
+		return nil, errNotABusLine
 	}
 	if !w.Claims.Read() {
 		return nil, errors.New("the crown claims are not read yet; try again")
@@ -159,7 +279,7 @@ func (w *Writer) Piece(ctx context.Context, agent string, req requests.Request) 
 	if err != nil {
 		return nil, fmt.Errorf("the header was not read: %w", err)
 	}
-	next := WithBusHeader(current, p.Line)
+	next := WithBusHeader(current, w.Written(ctx, p.Line, p.Channel))
 	changed := next != current
 	if changed {
 		if err := bot.SetChannelHeader(ctx, cid, next); err != nil {
@@ -174,12 +294,13 @@ func (w *Writer) Piece(ctx context.Context, agent string, req requests.Request) 
 }
 
 // WithBusHeader is header with its bus part replaced by bus, or bus appended
-// (lease.with_bus_header). What people wrote stays; past HeaderMax it is cut,
-// never the bus part.
+// (lease.with_bus_header). Every bus part found goes (an older holder's line
+// beside a newer one), bus stands where the first stood. What people wrote
+// stays; past HeaderMax it is cut, never the bus part.
 func WithBusHeader(header, bus string) string {
 	before, after := header, ""
 	if loc := busPart.FindStringIndex(header); loc != nil {
-		before, after = header[:loc[0]], header[loc[1]:]
+		before, after = header[:loc[0]], busPart.ReplaceAllLiteralString(header[loc[1]:], "")
 	}
 	before = strings.TrimRightFunc(before, unicode.IsSpace)
 	before = cut(before, HeaderMax-runes(bus)-runes(after)-2)
