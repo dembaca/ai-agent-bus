@@ -40,12 +40,16 @@ from typing import Any
 from . import a2a, session_file
 
 # In the MCP tool names; a server added by hand (claude mcp add, Codex, Cursor)
-# may still run under its key from before 0.96.0.
-BUS = ("ai-agent-bus", "mattermost-agent-bus")
-# Transcripts from before 0.96.0 carry the plugin's old name.
-CHANNEL = ('<channel source="plugin:ai-agent-bus:', '<channel source="plugin:mattermost-ai-agent-bus:')
+# may still run under its key from before 0.96.0, and a release after the rename
+# to Choirbus (#356) under `choirbus` (`mcp__plugin_choirbus_choirbus__…`).
+BUS = ("ai-agent-bus", "mattermost-agent-bus", "choirbus")
+# Transcripts from before 0.96.0 carry the plugin's old name, those after the rename its new one.
+CHANNEL = ('<channel source="plugin:ai-agent-bus:', '<channel source="plugin:mattermost-ai-agent-bus:',
+           '<channel source="plugin:choirbus:')
 TRUSTED = 'from_trusted_human="true"'
 SKILL = "ai-agent-bus"
+# The skill's names: today's and the one after the rename (#356).
+SKILLS = (SKILL, "choirbus")
 LISTENER = "mm-agent-listen.sh"
 CHARS_PER_TOKEN = 4
 KEYS = ("in", "read", "w5m", "w1h", "out")
@@ -57,7 +61,7 @@ _TAG_KIND = re.compile(r'\bkind="([^"]*)"')
 _TAG = re.compile(r"(<channel\b[^>]*>)(.*?)(</channel>)", re.S)
 # The first line of the bus skill's text, naming its directory: the skill's own
 # folder in the plugin (`…/skills/ai-agent-bus`); its side files lie there.
-_SKILL_DIR = re.compile(r"^Base directory for this skill: (\S*/skills/" + "ai-agent-bus" + r")/?\s*$")
+_SKILL_DIR = re.compile(r"^Base directory for this skill: (\S*/skills/(?:ai-agent-bus|choirbus))/?\s*$")
 
 # The token split (RT-6.9 step 2): its method number on the line, its categories, and
 # which bus tool's call and result go where. Own posts go by their bus word: HELLO, IDLE
@@ -415,7 +419,7 @@ class _Scan:
                 body = str(sk.get("content", ""))
                 found = _skill_dir(body)
                 self.skill_dir = found or self.skill_dir
-                self.ctx.add(OVERHEAD if found or sk.get("name") == f"{SKILL}:{SKILL}" else TASK, len(body))
+                self.ctx.add(OVERHEAD if found or sk.get("name") in {f"{n}:{n}" for n in SKILLS} else TASK, len(body))
 
     def user(self, e: dict[str, Any]) -> None:
         """A user row: tool results, or a text by its origin."""
@@ -564,7 +568,7 @@ class _Scan:
         cat = TASK
         if name == "ToolSearch":
             self.ids[tid] = "search"
-        elif name == "Skill" and SKILL in str(inp.get("skill", "")):
+        elif name == "Skill" and any(n in str(inp.get("skill", "")) for n in SKILLS):
             self.skill = self.skill_due = True
             cat = OVERHEAD
         elif (name == "Read" and self.skill_dir

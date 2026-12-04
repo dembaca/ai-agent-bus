@@ -7,7 +7,7 @@ verdict only from what the bridge carries on `<bus>.hu.dm.<agent>.<anchor>`: fro
 person the prompt went to, one of the session's attested trusted anchors who approves, within
 the prompt's 24 h. Without a bridge whose fresh signal names piece 10 the prompt stays in the
 terminal. With the switch off nothing changes (test_permission.py). Against a real nats-server
-(MM_TEST_NATS=1) the request goes out and a person's answer comes back on the DM consumer.
+(CB_TEST_NATS=1) the request goes out and a person's answer comes back on the DM consumer.
 """
 
 from __future__ import annotations

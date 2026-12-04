@@ -51,7 +51,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { existsSync, readFileSync, realpathSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, delimiter, dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -195,11 +195,28 @@ function real(dir: string): string | null {
 // step 2; the name as mm_bus_file in bin/mm-agent-lib.sh writes it). No session id, no other
 // variable, no walk-up: inherited from a Claude Code shell, or a parent
 // directory's file, they may name another session's server.
+// The state folder's names, newest first (#356, session_file.STATE_DIR_NAMES): a server of a
+// release that writes `choirbus` is found as well as one that writes `mm-agent-bus`, which is
+// read until 0.113.0. Where both hold the file, the newer one by mtime (a tie: the newer name).
+export const STATE_NAMES = ["choirbus", "mm-agent-bus"]
+
 export function busFile(env: Env, directory: string, prefix = "endpoint"): string | null {
-  const state = join(env.XDG_STATE_HOME || join(env.HOME || homedir(), ".local", "state"), "mm-agent-bus")
+  const base = env.XDG_STATE_HOME || join(env.HOME || homedir(), ".local", "state")
   const dir = real(directory)
-  const f = dir && join(state, `${prefix}-${sha16(dir)}.env`)
-  return f && existsSync(f) ? f : null
+  if (!dir) return null
+  let best: string | null = null
+  let bestAt = -1
+  for (const name of STATE_NAMES) {
+    const f = join(base, name, `${prefix}-${sha16(dir)}.env`)
+    let at: number
+    try {
+      at = statSync(f).mtimeMs
+    } catch {
+      continue
+    }
+    if (at > bestAt) [best, bestAt] = [f, at]
+  }
+  return best
 }
 
 // One call to the hook API; null for no server, no bus session or any failure.
@@ -494,7 +511,8 @@ export const COORDINATION = 2
 export const CHARS_PER_TOKEN = 4
 export type Shares = [number, number, number]
 const CATS = [TASK, OVERHEAD, COORDINATION]
-const BUS_KEYS = ["ai-agent-bus", "mattermost-agent-bus"]
+// The bus's MCP server keys; a release after the rename to Choirbus (#356) runs under `choirbus`.
+const BUS_KEYS = ["ai-agent-bus", "mattermost-agent-bus", "choirbus"]
 // a2a.WORDS; HELLO, IDLE and BYE are overhead (overhead.OVERHEAD_WORDS).
 const BUS_WORDS = new Set(["TASK", "DELEGATE", "ACK", "PROGRESS", "BLOCKED", "WAITING", "RESULT", "DONE", "NO",
   "CANCEL", "HELLO", "IDLE", "BYE", "HANDOVER", "ASSIGNMENTS"])
@@ -521,7 +539,8 @@ export function busTool(name: string): string | null {
 }
 const isBus = (name: string) => busTool(name) !== null
 // pi's read tool on the bus skill's folder (relative or absolute).
-const SKILL_PATH = new RegExp(`(^|[/\\\\])skills[/\\\\]${SKILL}[/\\\\]`)
+// The skill's folder under its name and under its name after the rename to Choirbus (#356).
+const SKILL_PATH = new RegExp(`(^|[/\\\\])skills[/\\\\](${SKILL}|choirbus)[/\\\\]`)
 export const isWait = (name: string) => busTool(name) === "wait_for_events"
 
 // A tool call and its result: a bus tool's category, reading the bus skill
@@ -636,6 +655,10 @@ export class Segments {
   }
 }
 
+// The extension's own custom messages: SERVER, and the name after the rename to Choirbus (#356)
+// in a session a later release wrote.
+const OWN_TYPES = new Set([SERVER, "choirbus"])
+
 const anyUsage = (u: any) => !!u && [u.input, u.output, u.cacheRead, u.cacheWrite].some((x) => Number(x) > 0)
 
 // One request's context (the `context` event's messages) as segments: the
@@ -655,7 +678,7 @@ export function contextSegments(messages: readonly any[], ours: (text: string) =
         break
       }
       case "custom":
-        seg.add(m.customType === SERVER ? OVERHEAD : TASK, chars(textOf(m.content)))
+        seg.add(OWN_TYPES.has(m.customType) ? OVERHEAD : TASK, chars(textOf(m.content)))
         break
       case "toolResult":
         if (isWait(String(m.toolName ?? ""))) {

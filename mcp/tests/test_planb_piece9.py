@@ -6,7 +6,7 @@ the bridge sets by the claims; the bus line of the header goes to the bridge on
 `<req>.header.<agent>`.
 
 The switch is planb.on(9, channel), CB_PLANB_TEST="2,9" in a test. Unit tests on the fake bus of
-test_nats_port.py; with MM_TEST_NATS=1 and CB_NATS_SERVER, tests against a real nats-server (the
+test_nats_port.py; with CB_TEST_NATS=1 and CB_NATS_SERVER, tests against a real nats-server (the
 rig of test_natsbus.py) for the presence and the header request.
 """
 

@@ -82,7 +82,21 @@ for arg in "$@"; do
   esac
 done
 
-STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/mm-agent-bus"
+# The folder this release writes: sections 3 to 5 clean it. The session files and the
+# endpoint files of live servers are read in every state folder (mm_state_dirs, #356): a
+# session of a release that writes the other folder is live too, and its bot no orphan.
+STATE_DIR="$(mm_state_dir)"
+STATE_DIRS=()
+while IFS= read -r d; do STATE_DIRS+=("$d"); done < <(mm_state_dirs)
+# every_dir PATTERN: the matches of PATTERN in every state folder, into FOUND (nullglob on).
+every_dir() {
+  local d
+  FOUND=()
+  for d in "${STATE_DIRS[@]}"; do
+    # shellcheck disable=SC2206  # PATTERN is a glob of ours, meant to expand
+    FOUND+=("$d"/$1)
+  done
+}
 removed=0
 kept=0
 skipped=0
@@ -148,7 +162,8 @@ not_a_session() {
 PREFIX="$(mm_agent_prefix)"
 if [[ -z "${MM_AGENT_PREFIX:-}" && -z "${MM_REG_BOT_NAME:-}" ]]; then
   shopt -s nullglob
-  for f in "$STATE_DIR"/*.env; do
+  every_dir '*.env'
+  for f in ${FOUND+"${FOUND[@]}"}; do
     not_a_session "$f" && continue
     [[ -n "$(field "$f" MM_AGENT_PREFIX)$(field "$f" MM_REG_BOT_NAME)" ]] || continue
     PREFIX="$(MM_AGENT_PREFIX="$(field "$f" MM_AGENT_PREFIX)" \
@@ -164,7 +179,8 @@ fi
 # under its name first, so it is seen below (RT-6.18 step 10).
 [[ "$APPLY" -eq 0 ]] || mm_restore_claims "$STATE_DIR"
 shopt -s nullglob
-for f in "$STATE_DIR"/*.env; do
+every_dir '*.env'
+for f in ${FOUND+"${FOUND[@]}"}; do
   not_a_session "$f" && continue
   name="$(field "$f" MM_REG_BOT_NAME)"
   # Files from before MM_REG_BOT_NAME carry only the username.
@@ -298,13 +314,15 @@ fi
 # keep their state; so does this shell's own bot.
 KEEP_UIDS=" ${CB_MM_BOT_USER_ID:-} "
 shopt -s nullglob
-for f in "$STATE_DIR"/*.env; do
+every_dir '*.env'
+for f in ${FOUND+"${FOUND[@]}"}; do
   not_a_session "$f" || KEEP_UIDS+="$(field "$f" CB_MM_BOT_USER_ID MM_BOT_USER_ID) "
 done
 # So do the bots of MCP servers that still run (their endpoint file, RT-6.17),
 # and the NATS names they key their state by (CB_STATE_KEY, section 3b).
 KEEP_NAMES=" "
-for f in "$STATE_DIR"/endpoint-*.env; do
+every_dir 'endpoint-*.env'
+for f in ${FOUND+"${FOUND[@]}"}; do
   [[ "$(basename "$f")" =~ $ENDPOINT_RE ]] || continue
   is_live "$(field "$f" CB_BUS_PID MM_BUS_PID)" || continue
   KEEP_UIDS+="$(field "$f" CB_MM_BOT_USER_ID MM_BOT_USER_ID) "

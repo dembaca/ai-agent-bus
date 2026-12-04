@@ -5,7 +5,7 @@ mention (services/bridge/internal/mirror/ask.go).
 
 The switch is planb.on(6, channel) (RT-6.39 step 5); CB_PLANB_TEST="6" turns it on here. Unit
 tests drive a NatsPort over a fake bus beside a chat that records every call of Mattermost the
-ask could make; with MM_TEST_NATS=1 and CB_NATS_SERVER a real nats-server carries the ask as the
+ask could make; with CB_TEST_NATS=1 and CB_NATS_SERVER a real nats-server carries the ask as the
 bridge reads it and a person's 👍 back as the bridge publishes it.
 """
 

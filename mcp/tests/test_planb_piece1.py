@@ -3,7 +3,7 @@ channel ids from the channel directory, through the channel record the login ser
 the credential (`<presence>.directory.<agent>.v1`), instead of reading them from Mattermost.
 
 The switch is planb.on(1, channel): the channel's plan B record (RT-6.39 step 5), or
-CB_PLANB_TEST="1" in a test. Unit tests of the switch and the record's decoder, and, with MM_TEST_NATS=1 and CB_NATS_SERVER, tests against a
+CB_PLANB_TEST="1" in a test. Unit tests of the switch and the record's decoder, and, with CB_TEST_NATS=1 and CB_NATS_SERVER, tests against a
 real nats-server (the rig of test_natsbus.py) for `NatsPort.resolve` and the records' key.
 """
 

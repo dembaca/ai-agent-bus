@@ -46,7 +46,7 @@
 import type { Mcp, Plugin } from "@opencode/plugin"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { existsSync, readFileSync, realpathSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, delimiter, dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -199,11 +199,28 @@ function real(dir: string): string | null {
 // step 2; the name as mm_bus_file in bin/mm-agent-lib.sh writes it). No session id, no other
 // variable, no walk-up: inherited from a Claude Code shell, or a parent
 // directory's file, they may name another session's server.
+// The state folder's names, newest first (#356, session_file.STATE_DIR_NAMES): a server of a
+// release that writes `choirbus` is found as well as one that writes `mm-agent-bus`, which is
+// read until 0.113.0. Where both hold the file, the newer one by mtime (a tie: the newer name).
+export const STATE_NAMES = ["choirbus", "mm-agent-bus"]
+
 export function busFile(env: Env, directory: string, prefix = "endpoint"): string | null {
-  const state = join(env.XDG_STATE_HOME || join(env.HOME || homedir(), ".local", "state"), "mm-agent-bus")
+  const base = env.XDG_STATE_HOME || join(env.HOME || homedir(), ".local", "state")
   const dir = real(directory)
-  const f = dir && join(state, `${prefix}-${sha16(dir)}.env`)
-  return f && existsSync(f) ? f : null
+  if (!dir) return null
+  let best: string | null = null
+  let bestAt = -1
+  for (const name of STATE_NAMES) {
+    const f = join(base, name, `${prefix}-${sha16(dir)}.env`)
+    let at: number
+    try {
+      at = statSync(f).mtimeMs
+    } catch {
+      continue
+    }
+    if (at > bestAt) [best, bestAt] = [f, at]
+  }
+  return best
 }
 
 // One call to the hook API; null for no server, no bus session or any failure.
@@ -594,6 +611,10 @@ export function renamedText(old: string, now: string): string {
     `(threads, asks, trust): say so in your next HELLO (announce) if others knew you as @${old}.`
 }
 
+// The names the bus's MCP server is known by: the one this plugin adds and the one after the
+// rename to Choirbus (#356), so an entry of a later release is the bus too.
+const SERVER_NAMES = new Set([SERVER, "choirbus"])
+
 // A local MCP entry that runs the bus's server, under any name.
 const runsBus = (cfg: any): boolean =>
   Array.isArray(cfg?.command) && cfg.command.some((a: unknown) => String(a).includes("mattermost-ai-agent-bus-mcp"))
@@ -605,7 +626,7 @@ const runsBus = (cfg: any): boolean =>
 // it). The names removed.
 export function dropMcp(editor: any): string[] {
   if (typeof editor?.remove !== "function") return []
-  const names = editor.list().filter(([n, cfg]: [string, any]) => n === SERVER || runsBus(cfg)).map(([n]: [string]) => n)
+  const names = editor.list().filter(([n, cfg]: [string, any]) => SERVER_NAMES.has(n) || runsBus(cfg)).map(([n]: [string]) => n)
   if (editor.get(SERVER) && !names.includes(SERVER)) names.push(SERVER)
   for (const n of names) editor.remove(n)
   return names
@@ -662,7 +683,7 @@ function serverStart(options: Options, root: string | null, pkg: Pkg | null, env
 export function addMcp(editor: any, options: Options, root: string | null, directory: string,
                        env: Env = {}, session = "", pkg: Pkg | null = null): boolean {
   const ownName: string | undefined = editor.get(SERVER) ? SERVER
-    : editor.list().find(([, cfg]: [string, any]) => runsBus(cfg))?.[0]
+    : editor.list().find(([n, cfg]: [string, any]) => SERVER_NAMES.has(n) || runsBus(cfg))?.[0]
   const own = ownName ? editor.get(ownName) : undefined
   if (own && session && typeof editor.update === "function") {
     editor.update(ownName, (cfg: any) => {
@@ -1306,7 +1327,7 @@ export async function setup(ctx: Plugin.Context) {
   const refused = rootRefused(env)
   split = await usageLoader.load(root)
   await keep(ctx.mcp.transform((editor: any) => {
-    for (const [n, cfg] of editor.list()) if (n === SERVER || runsBus(cfg)) busNames.add(n)
+    for (const [n, cfg] of editor.list()) if (SERVER_NAMES.has(n) || runsBus(cfg)) busNames.add(n)
     if (refused) return
     if (!relay) {
       // Every location runs its server from the start; once a session is bound

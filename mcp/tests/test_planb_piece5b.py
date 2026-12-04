@@ -9,7 +9,7 @@ a stale record still names the person and approves nothing (RT-6.42's freshness 
 bridge's `more`/`next` pages forward and dedupes, a failed request reads nothing (no
 Mattermost fallback), and with the switch off Mattermost is read as before.
 
-MM_TEST_NATS=1 and CB_NATS_SERVER run them against a real nats-server whose users hold the
+CB_TEST_NATS=1 and CB_NATS_SERVER run them against a real nats-server whose users hold the
 login service's rights for a home (the rig of test_natsbus.py).
 """
 

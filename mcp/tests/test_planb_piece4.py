@@ -4,7 +4,7 @@ attestation and account records, compared by anchor; nothing from the host's Mat
 a lookup with the bot token or a bot's description. Off, today's path.
 
 Unit tests on the fakes of test_nats_port.py (the switch from CB_PLANB_TEST, which counts only
-under pytest), the natsbus reading of the account records, and, with MM_TEST_NATS=1 and
+under pytest), the natsbus reading of the account records, and, with CB_TEST_NATS=1 and
 CB_NATS_SERVER, one test against a real nats-server where the switch, the attestation and the
 account record come from the PRESENCE stream as the login service writes them.
 """

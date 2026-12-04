@@ -5,7 +5,7 @@ when the records cannot be read, it registers as before. The MCP server's sessio
 (nobot.decide), on NatsPort.bot_needed; the host process that decided for a corral session went
 with the host side (plan B piece 14d).
 
-Unit tests on a fake bus, and, with MM_TEST_NATS=1 and CB_NATS_SERVER, against a real nats-server
+Unit tests on a fake bus, and, with CB_TEST_NATS=1 and CB_NATS_SERVER, against a real nats-server
 whose records the test publishes as the login service does, with a registrar that records calls.
 """
 
@@ -463,7 +463,7 @@ async def test_session_start_without_the_opt_in_does_not_wait(mcp: Any, monkeypa
     assert not nobot.held()
 
 
-# --- against a real nats-server (MM_TEST_NATS=1) ----------------------------------------------
+# --- against a real nats-server (CB_TEST_NATS=1) ----------------------------------------------
 
 async def _real(rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,  # noqa: F811
                 pieces: dict[str, list[int]]) -> tuple[NatsPort, FakeBus]:

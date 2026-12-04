@@ -1,6 +1,6 @@
 """The NATS transport (natsbus.py, ADR-014 point 16): unit tests, and tests against a real
 nats-server 2.15.3 (CB_NATS_SERVER=<path>, or on PATH). The server tests are skipped unless
-MM_TEST_NATS=1; with it, a missing binary is a failure, not a skip (CI sets it).
+CB_TEST_NATS=1; with it, a missing binary is a failure, not a skip (CI sets it).
 """
 
 import asyncio
@@ -1233,10 +1233,16 @@ def _server_binary() -> str | None:
     return os.environ.get("CB_NATS_SERVER") or shutil.which("nats-server")
 
 
+def live_nats() -> bool:
+    """CB_TEST_NATS=1 runs the tests against a real nats-server. MM_TEST_NATS, its old name, is
+    read until 0.113.0, so a run set up for an older branch still runs them."""
+    return (os.environ.get("CB_TEST_NATS") or os.environ.get("MM_TEST_NATS")) == "1"
+
+
 @pytest.fixture
 async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
-    if os.environ.get("MM_TEST_NATS") != "1":
-        pytest.skip("MM_TEST_NATS=1 runs the tests against a real nats-server")
+    if not live_nats():
+        pytest.skip("CB_TEST_NATS=1 runs the tests against a real nats-server")
     binary = _server_binary()
     if not binary or not Path(binary).exists():
         pytest.fail("nats-server 2.15.3 not found: set CB_NATS_SERVER=<path> or put it on PATH")
@@ -1290,8 +1296,8 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
 async def wss_rig(tmp_path: Path) -> AsyncIterator[tuple[Rig, Path]]:
     """The same home over wss://: a websocket listener with a self-signed certificate, which
     the client trusts through CB_NATS_CA_FILE (the test's `tls_ca_file`)."""
-    if os.environ.get("MM_TEST_NATS") != "1":
-        pytest.skip("MM_TEST_NATS=1 runs the tests against a real nats-server")
+    if not live_nats():
+        pytest.skip("CB_TEST_NATS=1 runs the tests against a real nats-server")
     binary = _server_binary()
     if not binary or not Path(binary).exists():
         pytest.fail("nats-server 2.15.3 not found: set CB_NATS_SERVER=<path> or put it on PATH")

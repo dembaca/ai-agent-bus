@@ -26,7 +26,6 @@
 # script of your own that passes the JSON on and prints the name itself.
 set -uo pipefail
 
-STATE="${XDG_STATE_HOME:-$HOME/.local/state}/mm-agent-bus"
 usage_only=0
 [[ "${1:-}" == "--usage-only" ]] && usage_only=1
 input=""
@@ -36,14 +35,16 @@ input=""
 # shellcheck source=mm-agent-lib.sh
 CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$(cd "$(dirname "$0")" && pwd)/mm-agent-lib.sh"
 [[ -z "$CB_ENV_ERR" ]] || exit 0
+# Its own files go to the folder this release writes; the session's file is looked up in
+# every state folder (mm_state_pick, #356).
+STATE="$(mm_state_dir)"
 name="${CB_MM_BOT_USERNAME:-}"
 uid="${CB_MM_BOT_USER_ID:-}"
 sid="$(jq -r '.session_id // empty' <<<"$input" 2>/dev/null || true)"
 sid="${sid:-${CLAUDE_CODE_SESSION_ID:-}}"
 if [[ -z "$name" && -n "$sid" ]]; then
   key="$(printf '%s' "$sid" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
-  f="${STATE}/mcp-sid-${key}.env"
-  if [[ -f "$f" ]]; then
+  if f="$(mm_state_pick "mcp-sid-${key}.env")"; then
     name="$(mm_kv "$f" CB_MM_BOT_USERNAME MM_BOT_USERNAME)"
     uid="$(mm_kv "$f" CB_MM_BOT_USER_ID MM_BOT_USER_ID)"
   fi

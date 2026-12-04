@@ -5,7 +5,7 @@ joined, read or posted in Mattermost for it, and its wake rules (RT-6.22 step 3)
 posts that come over NATS. Off, nothing changes; a guest that stays on Mattermost stays as it is;
 one switched on that the record names no id for is not reachable (fail closed).
 
-Unit tests of the settings, and, with MM_TEST_NATS=1 and CB_NATS_SERVER, tests against a real
+Unit tests of the settings, and, with CB_TEST_NATS=1 and CB_NATS_SERVER, tests against a real
 nats-server whose users hold the login service's rights for a home, a guest and the lobby.
 """
 
@@ -21,7 +21,7 @@ import pytest
 from fakes import WORK, FakeBus, FakeEvents, FakeRegistrar
 from nats.aio.client import Client as NatsClient
 from test_natsbus import (BUS_STREAM, PRESENCE_STREAM, FakeLogin, Rig, _api, _free_port,
-                          _login_service, _server_binary)
+                          _login_service, _server_binary, live_nats)
 
 from mattermost_ai_agent_bus import compose, homes, natsbus, planb
 from mattermost_ai_agent_bus.events import MembershipEvent, PostEvent
@@ -75,8 +75,8 @@ def NatsBusChannels(s: NatsSettings) -> list[str]:  # noqa: N802 — what NatsBu
 @pytest.fixture
 async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
     """test_natsbus's rig, with the rights callout/perms.go grants for a home, a guest and the lobby."""
-    if os.environ.get("MM_TEST_NATS") != "1":
-        pytest.skip("MM_TEST_NATS=1 runs the tests against a real nats-server")
+    if not live_nats():
+        pytest.skip("CB_TEST_NATS=1 runs the tests against a real nats-server")
     binary = _server_binary()
     if not binary or not Path(binary).exists():
         pytest.fail("nats-server 2.15.3 not found: set CB_NATS_SERVER=<path> or put it on PATH")

@@ -7,7 +7,7 @@ piece 9, lease._beats). With a bot every answer is as before. Switched on by pla
 the flip.
 
 Unit tests on the fake NATS bus of test_nats_port.py with every plan B piece on and every
-Mattermost call of the adapter failing the test; with MM_TEST_NATS=1 and CB_NATS_SERVER one test
+Mattermost call of the adapter failing the test; with CB_TEST_NATS=1 and CB_NATS_SERVER one test
 against a real nats-server (the rig of test_planb_piece12.py)."""
 
 from __future__ import annotations
@@ -480,7 +480,7 @@ async def test_a_signal_without_a_bot_says_bye_over_nats(bl: BotLess, monkeypatc
     assert byes == [NAME_ME]
 
 
-# --- against a real nats-server (MM_TEST_NATS=1) ----------------------------------------------
+# --- against a real nats-server (CB_TEST_NATS=1) ----------------------------------------------
 
 async def test_real_nats_a_session_without_a_bot_has_a_hook_api(
         rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, serve: Any) -> None:  # noqa: F811

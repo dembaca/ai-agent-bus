@@ -111,15 +111,148 @@ def read_transcript(path: str | os.PathLike[str]) -> str | None:
         os.close(fd)
 
 
+# The state folder's names under ${XDG_STATE_HOME:-~/.local/state}, newest first (#356, the
+# rename to Choirbus). A server writes STATE_DIR_NAME; whatever looks for another process's
+# files (an endpoint file, a second server of the workspace, the hooks, the status line, the
+# sweep, the OpenCode and pi plugins) looks in every one, so a release that writes `choirbus`
+# and one that writes `mm-agent-bus` find each other. `mm-agent-bus` is read until 0.113.0.
+# The same names: bin/mm-agent-lib.sh (mm_state_names), opencode/plugin and pi (STATE_NAMES).
+STATE_DIR_NAMES = ("choirbus", "mm-agent-bus")
+# The folder this release writes. The rename flips this one line; the login store of the
+# folder before it is then copied over once (older_state_names, keystore.carry_login).
+STATE_DIR_NAME = "mm-agent-bus"
+
+
 def state_dir() -> Path:
     return host_state_dir()
+
+
+def state_base() -> Path:
+    """Where the state folders lie: $XDG_STATE_HOME, else ~/.local/state."""
+    return Path(os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state"))
 
 
 def host_state_dir() -> Path:
     """The host's state directory, shared by every server of this user: the
     session files and the endpoint files."""
-    base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
-    return Path(base) / "mm-agent-bus"
+    return state_base() / STATE_DIR_NAME
+
+
+def state_dirs() -> list[Path]:
+    """Every state folder a file of another process may lie in, newest name first."""
+    base = state_base()
+    return [base / name for name in STATE_DIR_NAMES]
+
+
+def older_state_names() -> tuple[str, ...]:
+    """The names before the one this release writes: () while it writes the oldest."""
+    return STATE_DIR_NAMES[STATE_DIR_NAMES.index(STATE_DIR_NAME) + 1:]
+
+
+def elsewhere(path: Path) -> list[Path]:
+    """The file of `path`'s name in every other state folder, newest name first: where a
+    server of a release that writes another folder keeps its twin (#356). [] for a path
+    outside the state folders (a test's own directory)."""
+    dirs = state_dirs()
+    if path.parent not in dirs:
+        return []
+    return [d / path.name for d in dirs if d != path.parent]
+
+
+def newest_state_file(name: str) -> Path | None:
+    """The file `name` of the state folders with the newest mtime (a tie goes to the newer
+    folder name), None where none is a regular file. For readers of another process's file."""
+    best: tuple[int, Path] | None = None
+    for d in state_dirs():
+        f = d / name
+        try:
+            st = os.lstat(f)
+        except OSError:
+            continue
+        if stat.S_ISREG(st.st_mode) and (best is None or st.st_mtime_ns > best[0]):
+            best = (st.st_mtime_ns, f)
+    return best[1] if best else None
+
+
+COPIED_MARK = ".copied-from"
+
+
+def copy_dir_once(src: Path, dst: Path) -> list[str]:
+    """Copy the regular files directly in `src` into `dst` (0700, made if missing), once
+    (#356: the login store, when the state folder's name changes; modelled on
+    copy_state_once). The source stays where it is, so a release that still reads it finds
+    it. A missing target file is made from its source, unless the marker `dst/.copied-from`
+    says it was copied and the source is not newer than then (the store deleted it since);
+    an existing one is replaced only by a source with a newer mtime. Symlinks are refused:
+    `src` or `dst` itself, a source file, a target file. Hidden files (the locks) are not
+    copied. The marker holds the source and, per copied file, the source's mtime. Returns
+    the names copied; [] when `src` is no real directory."""
+    try:
+        st = os.lstat(src)
+    except OSError:
+        return []
+    if not stat.S_ISDIR(st.st_mode) or os.path.islink(dst):
+        return []
+    marker = dst / COPIED_MARK
+    seen = _copied_marks(marker)
+    done: list[str] = []
+    for f in sorted(src.iterdir()):
+        try:
+            if not f.name.startswith(".") and _copy_one(f, dst, seen):
+                done.append(f.name)
+        except OSError:
+            continue
+    if done:
+        try:
+            _write_bytes(marker, (f"CB_COPIED_FROM={src}\n"
+                                  + "".join(f"{k}={v}\n" for k, v in sorted(seen.items()))).encode())
+        except OSError:
+            pass
+    return done
+
+
+def _copy_one(f: Path, dst: Path, seen: dict[str, int]) -> bool:
+    """copy_dir_once for one file `f`: whether it was copied; `seen` gets its source mtime."""
+    fst = os.lstat(f)
+    if not stat.S_ISREG(fst.st_mode):
+        return False
+    target = dst / f.name
+    if os.path.lexists(target):
+        if target.is_symlink() or fst.st_mtime_ns <= os.lstat(target).st_mtime_ns:
+            return False
+    elif f.name in seen and fst.st_mtime_ns <= seen[f.name]:
+        return False
+    data = f.read_bytes()
+    dst.mkdir(parents=True, exist_ok=True, mode=0o700)
+    ensure_private_dir(dst)
+    _write_bytes(target, data)
+    seen[f.name] = fst.st_mtime_ns
+    return True
+
+
+def _copied_marks(marker: Path) -> dict[str, int]:
+    """The files the marker of copy_dir_once says were copied, with their source's mtime."""
+    out: dict[str, int] = {}
+    for line in _marker_lines(marker):
+        k, _, v = line.partition("=")
+        if k != "CB_COPIED_FROM" and v.isdigit():
+            out[k] = int(v)
+    return out
+
+
+def _write_bytes(path: Path, data: bytes) -> None:
+    """Replace `path` with `data`, 0600, by a rename: never through a symlink in its place."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 # The workspace the client named in roots/list, when the environment names none.

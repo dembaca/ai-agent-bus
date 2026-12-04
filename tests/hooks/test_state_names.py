@@ -1,0 +1,105 @@
+"""#356, the rename to Choirbus, first step: the scripts find another process's files in both
+state folders, `choirbus` and `mm-agent-bus` (read until 0.113.0), the newer file where both
+hold it, and still write `mm-agent-bus`. The plugin's install under the name `choirbus` counts."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+from pathlib import Path
+
+from conftest import ME, ROOT
+
+LIB = ROOT / "bin" / "mm-agent-lib.sh"
+SID = "sess-356"
+KEY = hashlib.sha1(SID.encode()).hexdigest()[:16]
+
+
+def _lib(script: str, tmp_path: Path, **env: str) -> subprocess.CompletedProcess:
+    base = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "XDG_STATE_HOME": str(tmp_path / "s"), **env}
+    return subprocess.run(["bash", "-c", f'source "$1"; {script}', "_", str(LIB)],
+                          env=base, capture_output=True, text=True, timeout=30)
+
+
+def _at(path: Path, text: str, mtime: int) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    os.utime(path, (mtime, mtime))
+    return path
+
+
+def test_the_scripts_write_the_old_folder_and_list_both(tmp_path):
+    r = _lib("mm_state_dir; echo; mm_state_dirs", tmp_path)
+    assert r.stdout.splitlines() == [f"{tmp_path}/s/mm-agent-bus", f"{tmp_path}/s/choirbus", f"{tmp_path}/s/mm-agent-bus"]
+
+
+def test_the_endpoint_file_is_found_in_either_folder_the_newer_one_first(tmp_path):
+    """RT-6.17 step 2 (mm_bus_file): an old-only host, a new-only one, and both."""
+    s = tmp_path / "s"
+    find = lambda: _lib("mm_bus_file", tmp_path, CLAUDE_CODE_SESSION_ID=SID)  # noqa: E731
+    assert find().returncode == 1
+    old = _at(s / "mm-agent-bus" / f"endpoint-sid-{KEY}.env", "CB_BUS_KEY=old\n", 1000)
+    assert find().stdout == str(old)
+    new = _at(s / "choirbus" / f"endpoint-sid-{KEY}.env", "CB_BUS_KEY=new\n", 2000)
+    assert find().stdout == str(new)
+    os.utime(old, (3000, 3000))
+    assert find().stdout == str(old)
+    os.utime(new, (3000, 3000))  # a tie goes to the newer name
+    assert find().stdout == str(new)
+    old.unlink()
+    assert find().stdout == str(new)
+
+
+def test_a_workspace_s_endpoint_file_is_found_in_the_new_folder(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    key = hashlib.sha1(str(ws.resolve()).encode()).hexdigest()[:16]
+    f = _at(tmp_path / "s" / "choirbus" / f"endpoint-{key}.env", "CB_BUS_KEY=k\nCB_TIE=workspace:x\n", 1000)
+    r = _lib("mm_bus_file", tmp_path, CB_WORKSPACE=str(ws))
+    assert r.returncode == 0 and r.stdout == str(f)
+
+
+def test_the_status_line_finds_a_session_file_in_the_new_folder(run):
+    d = run.state_dir.parent / "choirbus"
+    d.mkdir(parents=True)
+    (d / f"mcp-sid-{KEY}.env").write_text(f"CB_MM_BOT_USERNAME=agent-new-1\nCB_MM_BOT_USER_ID={ME}\n")
+    r = run("bin/mm-agent-statusline.sh", stdin=json.dumps({"session_id": SID}),
+            CB_MM_BOT_USERNAME=None, CB_MM_BOT_USER_ID=None)
+    assert r.stdout == "@agent-new-1"
+
+
+def _session(d: Path, name: str, pid: str) -> None:
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{name}.env").write_text(f"MM_REG_BOT_NAME={name}\nMM_BOT_USERNAME=agent-{name}\n"
+                                   f"MM_BOT_TOKEN=bot-token-for-tests\nMM_SESSION_PID={pid}\n")
+
+
+def test_the_sweep_counts_a_live_session_of_the_new_folder_and_its_bot_is_no_orphan(mm, run):
+    """A session of a release that writes `choirbus` is live: its bot is left alone, not
+    unregistered as an orphan with no session file."""
+    _session(run.state_dir.parent / "choirbus", "live", str(os.getpid()))
+    mm.agent("o" * 26, "agent-live", 1000)
+    r = run("bin/mm-agent-sweep.sh", MM_REG_SECRET="s")
+    assert "ACTIVE  live" in r.stderr and "would unregister agent-live" not in r.stdout
+    run("bin/mm-agent-sweep.sh", "--apply", MM_REG_SECRET="s")
+    assert [p for m, p, _ in mm.writes if m == "DELETE"] == []
+
+
+def test_the_sweep_unregisters_a_dead_session_of_the_new_folder(mm, run):
+    d = run.state_dir.parent / "choirbus"
+    _session(d, "dead", "999999")
+    r = run("bin/mm-agent-sweep.sh", "--apply", CB_MM_BOT_TOKEN=None)
+    assert "unregistered dead" in r.stderr and not (d / "dead.env").exists()
+
+
+def test_an_install_under_the_new_plugin_name_is_seen(tmp_path):
+    """RT-6.2 step 6 (mm_newest_plugin_version): the registry key decides, `choirbus` too."""
+    tree = tmp_path / "cache" / "choirbus" / "0.112.0"
+    (tree / ".claude-plugin").mkdir(parents=True)
+    (tree / ".claude-plugin" / "plugin.json").write_text(json.dumps({"version": "0.112.0"}))
+    reg = tmp_path / ".claude" / "plugins" / "installed_plugins.json"
+    reg.parent.mkdir(parents=True)
+    reg.write_text(json.dumps({"plugins": {"choirbus@choirbus": [{"installPath": str(tree)}],
+                                           "choirbus-other@x": [{"installPath": "/nowhere"}]}}))
+    assert _lib("mm_newest_plugin_version", tmp_path).stdout.strip() == "0.112.0"

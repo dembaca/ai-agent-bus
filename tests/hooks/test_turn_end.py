@@ -131,6 +131,10 @@ def test_a_channel_tag_under_the_old_plugin_name_counts_too(mm, run):
                                 'kind="dm">hi</channel>'})
     assert run(PROMPT, stdin=old).code == 0
     assert run(STOP, **IN_PROJECT).passed
+    # Nor one under the name after the rename to Choirbus (#356).
+    new = json.dumps({"prompt": '<channel source="plugin:choirbus:choirbus" kind="dm">hi</channel>'})
+    assert run(PROMPT, stdin=new).code == 0
+    assert run(STOP, **IN_PROJECT).passed
     # Another plugin whose name merely ends in agent-bus is not the bus (review of #76).
     other = json.dumps({"prompt": '<channel source="plugin:my-agent-bus:x" kind="dm">hi</channel>'})
     assert run(PROMPT, stdin=other).code == 0

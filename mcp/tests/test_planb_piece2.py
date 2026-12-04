@@ -5,7 +5,7 @@ Mattermost accounts come from NATS alone: presence and membership, the bridge's 
 
 The switch is planb.on(2, channel) (RT-6.39 step 5); CB_PLANB_TEST="2" turns it on here. Unit tests drive a
 real NatsBus with the messages a consumer would deliver (no server) beside a chat that fails the
-test at any read of Mattermost's users; with MM_TEST_NATS=1 and CB_NATS_SERVER a real nats-server
+test at any read of Mattermost's users; with CB_TEST_NATS=1 and CB_NATS_SERVER a real nats-server
 shows the round trip and that an agent cannot publish a bot record.
 """
 

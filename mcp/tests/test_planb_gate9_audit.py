@@ -4,7 +4,7 @@ bot - every MCP tool, every hook API route and every shell client makes zero Mat
 
 The session of a row is the state after the flip (plan B piece 14c-2c, which deleted
 `nobot.CROWN_NEEDS_BOT`, so `nobot.hold` is a decision the session may take): a real nats-server
-(MM_TEST_NATS=1, CB_NATS_SERVER or on PATH, as the rig of test_natsbus.py) whose presence
+(CB_TEST_NATS=1, CB_NATS_SERVER or on PATH, as the rig of test_natsbus.py) whose presence
 records carry every piece for the home, the guest channel and the lobby, and a chat side that
 is the real MattermostAdapter - any method that would leave the process records the attempt
 and raises what the token-less adapter raises - behind two wire guards: every httpx request
@@ -44,6 +44,7 @@ from test_natsbus import (
     _consumer_specs,
     _free_port,
     _server_binary,
+    live_nats,
     until,
 )
 from test_planb_piece12 import Rig
@@ -187,8 +188,8 @@ async def rig(tmp_path: Path, request: pytest.FixtureRequest) -> Any:
     the STATS subject (RT-6.43) added to alice's publish rights: the audit's rows publish
     their own presence, crown and STATS on it. A test may ask for more agents (indirect
     parametrization, worker -> owner: test_planb_flip_nats.py), each with the same rights."""
-    if os.environ.get("MM_TEST_NATS") != "1":
-        pytest.skip("MM_TEST_NATS=1 runs the tests against a real nats-server")
+    if not live_nats():
+        pytest.skip("CB_TEST_NATS=1 runs the tests against a real nats-server")
     binary = _server_binary()
     if not binary or not Path(binary).exists():
         pytest.fail(
