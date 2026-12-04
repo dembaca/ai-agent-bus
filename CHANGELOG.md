@@ -51,6 +51,12 @@ before 0.5.0 are described in the git history.
   decision on updates from a signed release (ADR-011) now points to the console's built check
   ([RT-6.30 step 2](docs/arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs),
   [RT-6.48 step 5](docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)).
+- **The old release names leave the docs (#426 point 3, #527 row 13).** `CB_RELEASE_SIGNERS`
+  and `CB_RELEASE_URL`, read by nothing since 0.106.0, are gone from the docs and from
+  CLAUDE.md's release procedure, which now says why every tag is signed: the console checks a
+  pinned tag's signature against `CB_CONSOLE_RELEASE_SIGNERS_FILE`, and no host checks one. Their
+  old names `MM_RELEASE_SIGNERS` and `MM_RELEASE_URL` stay refused at the start; nothing changes
+  for a host.
 - **The login command `/ai-agent-bus:login` (#511, #527 row 9).** A Claude Code plugin command
   (`commands/login.md`, the plugin's first) runs the new `bin/mm-agent-login.sh`: the session's
   NATS login state (a token held, waiting for the device login or for the human's approval by

@@ -19,7 +19,7 @@ code does today and point here where a decision will change them.
 | ADR-008 | Context and limits of the agents in the chat: the status line's numbers reach the server, the bot's status, the roster and one fyi line per threshold; a blocked agent is marked, answered for and not reachable | Proposed (2026-11-04); phase 1 built (0.71.6): the tap, A and C; phase 3 partly built (0.76.0): the context threshold; the window thresholds and the blocked state, B and the other runtimes open | – |
 | ADR-009 | Push for plugin runtimes: a long-poll wake endpoint, OpenCode without a listen window, a pi adapter | Decided, built (proposed 2026-11-04): phase 1 (0.71.8: the long poll of `GET /v1/wake`), phase 2 (0.71.10: the OpenCode plugin without a listen window) and phase 3 (0.79.0: the pi extension, RT-6.27) | – |
 | ADR-010 | MCP debug: a trusted human switches, per home, which categories of its own MCP server's decisions show (`/agent-debug`, additive, an hour by default, a signed record); the agent's own post carries them as a grey `debug` attachment, the agent gets them in its channel tag and `wait_for_events`; never in a guest channel or the lobby, in a DM only what the other side may see | Decided, built: phase 1 in the registrar (0.8.0), phase 2 on the bus (0.85.0, 2026-11-12, RT-6.31) | – |
-| ADR-011 | Updates from a signed release only: the host copy is installed from a release tag signed by a pinned release key into a directory per version, switched in one step and rolled back the same way; the bus tells which release is available and what it needs, a human approves every update, a breaking one never runs by itself | Accepted, phase 1a built (0.81.0): `releases/`, `current` and `previous` as symlinks switched in one rename, `--rollback`, `--downgrade`, the release recorded per session, a hook dispatcher corral approves once; phase 1b built (0.82.0): `--release v<x.y.z>` installs an annotated tag with its name, tree version and tag object checked, and its SSH signature when the host pins the keys in `CB_RELEASE_SIGNERS` (opt-in; the owner's key and an offline backup); phase 2 built (0.83.0): the release check on the host (the installer's `--check`, the MCP server once a day (hourly while the newest found is older than the running host copy) as a bounded child, a plugin's server through the host copy's script), the notice in `bus_info`, the start hook and the turn-end banner, the version in the roster, the `Needs:`/`Withdrawn:` lines with a doc-check (RT-6.30); 0.84.0, decisions (4) and (5) of 2026-11-12: keys pinned once per host in `release-signers` beside `releases/`, `--replace-signers`, `--forget-signers`, a withdrawn version refused unless `--withdrawn-ok` (ADR-011); phase 3 built (0.86.0: the registrar distributes the release keys once and names the version, and corral's host copy updated itself to it between sessions (gone with plan B piece 14d), `latest` built (0.87.0). Describes what was since 0.106.0; the signature check at the administrator's pin, decided in ADR-015's addition of 2026-12-03, is built in the console (0.110.0, RT-6.48 step 5) | – |
+| ADR-011 | Updates from a signed release only: the host copy is installed from a release tag signed by a pinned release key into a directory per version, switched in one step and rolled back the same way; the bus tells which release is available and what it needs, a human approves every update, a breaking one never runs by itself | Accepted, phase 1a built (0.81.0): `releases/`, `current` and `previous` as symlinks switched in one rename, `--rollback`, `--downgrade`, the release recorded per session, a hook dispatcher corral approves once; phase 1b built (0.82.0): `--release v<x.y.z>` installs an annotated tag with its name, tree version and tag object checked, and its SSH signature when the host pins the keys in `CB_RELEASE_SIGNERS` (opt-in; the owner's key and an offline backup); phase 2 built (0.83.0): the release check on the host (the installer's `--check`, the MCP server once a day (hourly while the newest found is older than the running host copy) as a bounded child, a plugin's server through the host copy's script), the notice in `bus_info`, the start hook and the turn-end banner, the version in the roster, the `Needs:`/`Withdrawn:` lines with a doc-check (RT-6.30); 0.84.0, decisions (4) and (5) of 2026-11-12: keys pinned once per host in `release-signers` beside `releases/`, `--replace-signers`, `--forget-signers`, a withdrawn version refused unless `--withdrawn-ok` (ADR-011); phase 3 built (0.86.0: the registrar distributes the release keys once and names the version, and corral's host copy updated itself to it between sessions (gone with plan B piece 14d), `latest` built (0.87.0). Describes what was since 0.106.0; the signature check at the administrator's pin, decided in ADR-015's addition of 2026-12-03, is built in the console (0.110.0, RT-6.48 step 5); `CB_RELEASE_SIGNERS` and `CB_RELEASE_URL` left the docs with 0.110.0 and stay only as refused old names (`config.py`'s rename map, `docs/env-names.md`; ADR-015's addition, point 4 and its built note) | – |
 | ADR-012 | Files an agent attaches: the server never opens a path the agent names; the bytes come from inside the sandbox (the shell's `POST /v1/files`, or a small text in the `attach` tool), checked by their bytes, uploaded for a post that takes only this server's fresh uploads | Decided 2026-11-14, built (0.90.0, RT-6.33) | — |
 | ADR-013 | The channel banner shows what waits: the home's 👑 server writes it on a change only, at most once a minute; a stall in red, asks waiting on a human in amber, else the crown and the agents by status; display only, never input; a human's banner is left alone and told to its human; without the licence or the permission everything stays as today; later the 👑 prefix only on asks and routings | Withdrawn (2026-11-16): depends on the Mattermost edition and a permission setting; the header carries the rare facts instead | — |
 
@@ -2263,8 +2263,12 @@ copies stay off the bus) and RISK-04 (mixed versions).
 **What holds now (pointer, 2026-12-03).** This decision describes what was.
 The host copy, its installer, the release check and the keys pinned on a host
 went with the cutover release 0.106.0 (Section 7.1), and `CB_RELEASE_SIGNERS`
-and `CB_RELEASE_URL` are read by nothing. Release tags are still signed by the
-owner alone and never moved. Where a signature is checked from 0.110.0 on, at
+and `CB_RELEASE_URL` are read by nothing. With 0.110.0 the two names left the
+docs and CLAUDE.md's *Releasing*; they stay only in the lists of refused old
+names (the rename maps in `config.py` and `bin/mm-agent-lib.sh`, the refused
+rows of `docs/env-names.md`), where an old `MM_` name set alone still refuses
+the start (ADR-015's addition, *Built (0.110.0): the old release names leave
+the docs*). Release tags are still signed by the owner alone and never moved. Where a signature is checked from 0.110.0 on, at
 the administrator's pin and on no host, is in the console decision's addition
 of 2026-12-03 (ADR-015, "the install, with settings served by the console",
 point 4), built in 0.110.0: the console checks the pinned tag's signature at
@@ -7168,7 +7172,8 @@ as written"). The crown of a listening coordinator stays with its own issue
 (#539).
 **Built in part** (0.110.0): points 1, 2 and 4 on the console's and on the host's
 side, point 3's packages without their publishing, two parts of point 5 (the login
-command and adding a person by username) and decided point 4, the withdrawn claim (the *Built (0.110.0)* notes below); what no such
+command and adding a person by username), decided point 4, the withdrawn claim, and
+point 4's last part, the old release names out of the docs (the *Built (0.110.0)* notes below); what no such
 note names is not built yet. It touches hook trust and release and signing, so every part
 takes the full way, the security read included. The two reads of this addition's draft (PR #540) went in on the
 same day: one fingerprint over six values instead of the keys alone, the
@@ -7656,6 +7661,15 @@ the build and its security read decided:
   the optional claims of plan B piece 14b; a test loads their reader from the tags and
   verifies the Go bridge's record with it. A host informs only: no stop, no install,
   no gate, also on the withdrawn version itself.
+
+**Built (0.110.0): the old release names leave the docs (point 4)** (plan row 13 of
+#527). `CB_RELEASE_SIGNERS` and `CB_RELEASE_URL` are gone from the running text and
+from CLAUDE.md's *Releasing*, which now says why every tag is signed: the console's pin
+check (RT-6.48 step 5), the only check of a tag; no host verifies one. The names stay
+only in the lists of refused old names (the rename maps in `config.py` and
+`bin/mm-agent-lib.sh`, the refused rows of `docs/env-names.md`), and the history of the
+decision on updates from a signed release (ADR-011) and of ADR-014 keeps them. Nothing
+changes for a host: an old `MM_` name set alone still refuses the start.
 
 ## ADR-016: The bus without a chat as its source
 
