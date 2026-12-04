@@ -95,7 +95,9 @@ jobs:
       - uses: ./.github/actions/nats-server
       - run: echo "MM_TEST_NATS=1" >> "$GITHUB_ENV"
       - name: MCP server
-        run: uv run --directory mcp pytest -q --durations=20
+        # A test that runs past 180 s fails with its id and every thread's stack, so
+        # a hang names itself instead of the job's limit cutting a line of dots (#589).
+        run: uv run --directory mcp pytest -q --durations=20 --timeout=180 --timeout-method=thread
 
   tests-hooks:
     name: tests, hooks against a fake Mattermost

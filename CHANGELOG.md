@@ -3,6 +3,13 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+- **CI: a hang in the live-NATS MCP job names its test (#589).** The job runs pytest with a
+  per-test timeout of 180 s (`pytest-timeout` 2.4.0, a pinned dev dependency, thread method),
+  so a stuck test fails with its id and every thread's stack instead of the job's 20-minute
+  limit cutting a line of dots, as on `83a621f3`'s first attempt. No behaviour change.
+
 ## 0.110.0
 
 Needs: hosts on 0.109.0 or later before the bridge makes readable bots, as it does from 0.109.0.
