@@ -1,4 +1,4 @@
-"""RT-6.9 overhead counters in the MCP server: counting, summary, the STATS post."""
+"""RT-6.9 overhead counters in the MCP server: counting, summary, the STATS part on NATS."""
 
 import asyncio
 import inspect
@@ -8,11 +8,9 @@ import subprocess
 import sys
 import time
 
-import httpx
 import pytest
 
 from mattermost_ai_agent_bus import overhead, server, stats
-from mattermost_ai_agent_bus.client import MattermostAdapter
 
 UID = "u" * 26
 
@@ -22,7 +20,10 @@ def state(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     monkeypatch.setenv("CB_MM_BOT_USER_ID", UID)
     monkeypatch.delenv("CB_MM_STATS_CHANNEL", raising=False)
-    monkeypatch.setattr(stats, "_unposted", [])
+    monkeypatch.setattr(stats, "_unpublished", [])
+    monkeypatch.setattr(stats, "final_nats", None)
+    monkeypatch.setattr(stats, "_final", None)
+    monkeypatch.setattr(stats, "nats_publish", None)
     return tmp_path
 
 
@@ -43,28 +44,18 @@ def test_tool_results_and_posts_are_counted():
     assert "message" not in json.dumps(s)  # counts only, no content
 
 
-def test_stats_report_reads_the_channel_with_the_bots_session(monkeypatch):
-    """RT-6.9 step 3: a session reads the report without the host's token,
-    through the bot it already has: the newest versions, STATS lines only."""
-    from fakes import FakeChat
+def test_rt_6_9_stats_report_reads_no_chat_and_points_to_the_console(monkeypatch):
+    """RT-6.9 step 3 (#542): with a bot too, the tool reads nothing (the stats channel is read
+    no more, and agents have no reader on the STATS stream) and points to the console's stats
+    page; switched off, it says so. It keeps its `versions` argument."""
+    def no_client():
+        raise AssertionError("stats_report called the chat")
 
-    def line(v, minutes):
-        return {"id": f"p{v}", "channel_id": "c" * 26, "user_id": "x" * 26, "create_at": 1,
-                "message": "STATS " + json.dumps({"v": v, "min": minutes, "turns": 3,
-                                                  "static": 4800, "skill": 22078})}
-    chat = FakeChat(channel="agents-stats", posts=[
-        line("0.52.0", 60), line("0.53.0", 30), line("0.9.0", 60),
-        {"id": "x", "user_id": "x" * 26, "message": "STATS {broken"},
-        {"id": "y", "user_id": "x" * 26, "message": "hello"}])
-    monkeypatch.setattr(server, "_get_client", lambda: chat)
+    monkeypatch.setattr(server, "_get_client", no_client)
     out = json.loads(asyncio.run(server.stats_report(versions=2)))
-    assert out["channel"] == "agents-stats"
-    assert [(r["version"], r["hours"], r["static"], r["skill"]) for r in out["versions"]] == [
-        ("0.52.0", 1.0, 4800, 22078), ("0.53.0", 0.5, 4800, 22078)]
-    monkeypatch.setenv("CB_MM_STATS_CHANNEL", "elsewhere")
-    assert "cannot read ~elsewhere" in asyncio.run(server.stats_report())
+    assert out["refused"] == stats.CONSOLE_POINTER and "channel" not in out
     monkeypatch.setenv("CB_MM_STATS_CHANNEL", "off")
-    assert "stats are off" in asyncio.run(server.stats_report())
+    assert "stats are off" in json.loads(asyncio.run(server.stats_report()))["refused"]
 
 
 # The bound for the per-turn text, measured at 0.99.0 in the worst
@@ -86,6 +77,8 @@ def test_stats_report_reads_the_channel_with_the_bots_session(monkeypatch):
 # `settings` field (13,677 measured with #539's line beside it).
 # + 50 (#511, RT-6.34 step 9): bus_info's doc names its `login` field and that its link and code
 # are never posted (13,722 measured with push, trusted humans and a NATS home, with RT-6.48's line).
+# #542: stats_report's docstring points to the console's stats page, 11 characters shorter; the
+# bound stays.
 STATIC_BOUND = 13_750
 
 
@@ -171,47 +164,46 @@ def test_the_tool_text_is_the_same_on_every_python():
         assert doc == inspect.cleandoc(doc), f"{fn.__name__} keeps its source indentation"
 
 
-_REAL_CLIENT = httpx.Client
-
-
-def _mock_http(monkeypatch, handler):
-    monkeypatch.setattr("mattermost_ai_agent_bus.client.httpx.Client",
-                        lambda **kw: _REAL_CLIENT(transport=httpx.MockTransport(handler), **kw))
-
-
-def test_post_goes_to_the_stats_channel(monkeypatch, state):
-    client = MattermostAdapter(base_url="https://chat.example", token="bot", team_name="ai-agents")
+def test_rt_6_9_end_says_where_the_last_part_went_and_posts_nothing(monkeypatch, state, caplog):
+    """RT-6.9 step 2 (#542): the exit handler's end() posts nothing: the last part went on NATS
+    or is lost, which it logs; the counter file and its lock go either way."""
+    import logging
     stats.record("turn")
-    data = stats.summary("0.21.0")
-
-    def missing(request):
-        if request.url.path.endswith("/teams/name/ai-agents"):
-            return httpx.Response(200, json={"id": "t1000000000000000000000000"})
-        return httpx.Response(404, json={})
-
-    _mock_http(monkeypatch, missing)
-    assert stats.post_sync(client, data).startswith("no channel ~agents-stats")
+    monkeypatch.setattr(stats, "final_nats", "published")
+    assert stats.end(stats.final("0.110.0")) == "last part on NATS"
     assert not (state / "mm-agent-bus" / f"stats-{UID}.jsonl").exists()  # does not pile up
-    stats.record("turn")
+    for answer in (None, "kept"):
+        stats.record("turn")
+        monkeypatch.setattr(stats, "final_nats", answer)
+        with caplog.at_level(logging.INFO):
+            assert stats.end(stats.final("0.110.0")) == f"last part not on NATS ({answer or 'not tried'}): lost"
+        assert "the last part is lost" in caplog.text
+        assert not stats._path().exists()
+    assert stats.end(None) == "nothing counted"
+    monkeypatch.setenv("CB_MM_STATS_CHANNEL", "off")
+    assert stats.end(None) == "off"
 
-    seen = []
 
-    def handler(request):
-        seen.append((request.method, request.url.path))
-        if request.url.path.endswith("/teams/name/ai-agents"):
-            return httpx.Response(200, json={"id": "t1000000000000000000000000"})
-        if request.url.path.endswith("/channels/name/agents-stats"):
-            return httpx.Response(200, json={"id": "c9000000000000000000000000"})
-        if request.url.path == "/api/v4/posts":
-            body = json.loads(request.content)
-            assert body["channel_id"] == "c9000000000000000000000000" and body["message"].startswith('STATS {"v":"0.21.0"')
-        return httpx.Response(201, json={})
+def test_rt_6_9_with_a_bot_the_exit_posts_no_stats_line(monkeypatch, state):
+    """RT-6.9 step 2 (#542): the exit handler of a session with a Mattermost bot posts no STATS
+    line to any channel (it posted the last part to the stats channel before)."""
+    from fakes import FakeChat
 
-    monkeypatch.setenv("CB_MM_STATS_CHANNEL", "~agents-stats")
-    _mock_http(monkeypatch, handler)
-    assert stats.post_sync(client, data) == "posted"
-    assert ("POST", "/api/v4/channels/c9000000000000000000000000/members") in seen
-    assert not (state / "mm-agent-bus" / f"stats-{UID}.jsonl").exists()
+    from mattermost_ai_agent_bus import ownpost
+    chat = FakeChat(channel="agents-stats")
+    chat.keeps_bot_on_exit = False  # type: ignore[attr-defined]
+    chat.shutdown_sync = lambda: "no session"  # type: ignore[attr-defined]
+    monkeypatch.setattr(ownpost, "bye_sync", lambda client, uid: "no announcement")
+    for name, value in (("_client", chat), ("_exit_handled", False), ("_loop", None),
+                        ("_hook_api", None), ("_confirmed", None)):
+        monkeypatch.setattr(server, name, value)
+    for answer in (None, "published"):
+        monkeypatch.setattr(server, "_exit_handled", False)
+        monkeypatch.setattr(stats, "final_nats", answer)
+        stats.record("turn")
+        server._cleanup_on_exit()
+        assert not stats._path().exists()
+    assert not [s for s in chat.sent_sync if s["message"].startswith("STATS ")]
 
 
 def _write_events(*events):
@@ -434,84 +426,63 @@ def test_the_heartbeat_notes_each_change_of_the_crown(monkeypatch):
     assert not stats.crown_open()
 
 
-async def test_a_day_old_part_is_posted_by_the_heartbeat(monkeypatch):
-    """RT-6.9 step 2: stall.watch's stats step joins the channel first (a
-    server that cannot reach it cuts nothing), posts the day's part once."""
+async def test_rt_6_9_a_day_old_part_goes_on_nats_never_to_the_chat(monkeypatch):
+    """RT-6.9 step 2 (#542): stall.watch's stats step publishes the day's part on NATS, with a
+    bot and plan B piece 13 off too; nothing is joined or posted in the chat. Without a NATS
+    link nothing is cut, and the counts wait for the session's end."""
     from mattermost_ai_agent_bus import stall
+    sent = _piece_13(monkeypatch, on=False)
+    publish = stats.nats_publish
     now = int(time.time())
     _write_events({"k": "turn", "t": now - stats.PART_SEC - 5, "by": "human"},
                   {"k": "turn_end", "t": now - stats.PART_SEC})
-    posted = []
+    chat: list[object] = []
 
-    class Client:
+    class Bot:
         token = "bot"
         session = None  # the bot's id from CB_MM_BOT_USER_ID
+        work_channel_name = "home"
 
         async def join_channel(self, name):
-            posted.append(name)
+            chat.append(name)
             return "c" * 26
 
         async def post(self, message, *, channel_id=None, **kw):
-            if message.startswith("STATS "):
-                posted.append((channel_id, message))
+            chat.append(message)
 
-    class Down(Client):
-        async def join_channel(self, name):
-            raise OSError("offline")
-
-    monkeypatch.setattr(stats, "_source", lambda: ("0.91.0", None))
-    await stall.watch(Down())
-    assert stats.due() < 0                                      # nothing cut
-    await stall.watch(Client())                                 # the heartbeat's watch posts it
-    stat_posts = [p for p in posted if isinstance(p, tuple)]
-    assert len(stat_posts) == 1 and stat_posts[0][0] == "c" * 26
-    line = json.loads(stat_posts[0][1].removeprefix("STATS "))
-    assert (line["v"], line["part"], line["turns"], line["turn_sec"]) == ("0.91.0", 1, 1, 5)
-    assert 0 < await stats.tick(Client(), UID) <= stats.PART_SEC
-    assert len([p for p in posted if isinstance(p, tuple)]) == 1
+    monkeypatch.setattr(stats, "_source", lambda: ("0.110.0", None))
+    monkeypatch.setattr(stats, "nats_publish", None)
+    assert await stats.tick(Bot(), UID) is None and stats.due() < 0   # no link: nothing cut
+    monkeypatch.setattr(stats, "nats_publish", publish)
+    await stall.watch(Bot())                                           # the heartbeat's watch
+    assert len(sent) == 1
+    assert (sent[0]["v"], sent[0]["part"], sent[0]["turns"], sent[0]["turn_sec"]) == ("0.110.0", 1, 1, 5)
+    assert 0 < await stats.tick(Bot(), UID) <= stats.PART_SEC and len(sent) == 1
+    assert "agents-stats" not in chat and not [m for m in chat if str(m).startswith("STATS ")]
 
 
-async def test_a_part_whose_post_failed_is_posted_before_the_next(monkeypatch):
-    """RT-6.9 step 2: a post that fails after the cut keeps its line; the next
-    tick posts it before anything else, and the session's end before its own."""
+async def test_rt_6_9_a_part_whose_publish_failed_goes_out_before_the_next(monkeypatch):
+    """RT-6.9 step 2: a part whose NATS publish fails after the cut is kept, not cut again; the
+    session's last part publishes it first."""
+    sent = _piece_13(monkeypatch, on=False)
+    publish = stats.nats_publish
+    down = [True]
+
+    async def flaky(body):
+        if down[0]:
+            raise OSError("blip")
+        await publish(body)
+
+    monkeypatch.setattr(stats, "nats_publish", flaky)
     now = int(time.time())
     _write_events({"k": "turn", "t": now - stats.PART_SEC - 5, "by": "human"})
-    posted = []
-
-    class Flaky:
-        token = "bot"
-        fail = True
-
-        async def join_channel(self, name):
-            return "c" * 26
-
-        async def post(self, message, *, channel_id=None, **kw):
-            if self.fail:
-                raise OSError("blip")
-            posted.append(message)
-
-    monkeypatch.setattr(stats, "_source", lambda: ("0.91.0", None))
-    client = Flaky()
-    assert await stats.tick(client, UID) is None
-    assert len(stats._unposted) == 1 and stats.due() > 0       # cut, kept, not cut again
-    client.fail = False
-    assert await stats.tick(client, UID) > 0
-    assert [json.loads(m.removeprefix("STATS "))["part"] for m in posted] == [1]
-    assert stats._unposted == []
-    stats._unposted.append("STATS {\"part\":7}")
-    sent = []
-
-    class Sync:
-        token = "bot"
-
-        def post_by_name_sync(self, name, message, *, join=""):
-            sent.append(message)
-            return True
-
+    monkeypatch.setattr(stats, "_source", lambda: ("0.110.0", None))
+    assert await stats.tick(object(), UID) == stats.PART_SEC
+    assert len(stats._unpublished) == 1 and stats.due() > 0 and sent == []   # cut, kept
+    down[0] = False
     stats.record("turn")
-    assert stats.post_sync(Sync(), stats.summary("0.91.0")) == "posted"
-    assert sent[0] == "STATS {\"part\":7}" and json.loads(sent[1].removeprefix("STATS "))["final"]
-    assert not stats._path().exists() and not (stats._path().parent / f"stats-{UID}.lock").exists()
+    assert await stats.publish_nats(stats.final("0.110.0")) == "published"
+    assert [p["part"] for p in sent][0] == 1 and sent[-1]["final"] and stats._unpublished == []
 
 
 def test_a_cut_that_died_is_recovered_and_late_lines_go_on():
@@ -1387,58 +1358,26 @@ async def test_rt_6_43_piece_13_a_part_goes_on_nats_alone(monkeypatch):
     assert [p["v"] for p in sent] == ["0.104.0"]
 
 
-async def test_rt_6_43_piece_13_off_a_client_without_token_does_nothing(monkeypatch):
-    """Piece 13 off: today's path, a client without a token cuts nothing."""
+async def test_rt_6_43_piece_13_off_the_part_still_goes_on_nats_alone(monkeypatch):
+    """#542: piece 13 no longer decides where a part goes: with it off, a client without a
+    token publishes the part on NATS alone, as with it on."""
     sent = _piece_13(monkeypatch, on=False)
     now = int(time.time())
     _write_events({"k": "turn", "t": now - stats.PART_SEC - 5, "by": "human"})
     monkeypatch.setattr(stats, "_source", lambda: ("0.104.0", None))
-    assert await stats.tick(_NatsHome(), UID) is None
-    assert sent == []
+    assert 0 < await stats.tick(_NatsHome(), UID) <= stats.PART_SEC
+    assert [p["v"] for p in sent] == ["0.104.0"]
 
 
 def test_rt_6_43_piece_13_the_last_part_is_not_posted_and_the_files_go(monkeypatch, state):
-    """Plan B piece 13: post_sync posts nothing to the chat (the last part went on NATS) and
+    """Plan B piece 13: end() posts nothing to the chat (the last part went on NATS) and
     removes the counter file as before."""
     _piece_13(monkeypatch)
     monkeypatch.setattr(stats, "final_nats", "published")
     stats.record("turn")
     data = stats.summary("0.104.0")
-    assert stats.post_sync(_NatsHome(), data) == "on NATS, not posted"
+    assert stats.end(data) == "last part on NATS"
     assert not (state / "mm-agent-bus" / f"stats-{UID}.jsonl").exists()
-
-
-def test_rt_6_43_piece_13_older_unposted_lines_are_counted_when_dropped(monkeypatch):
-    """Plan B piece 13: lines whose post failed earlier are dropped with the last part on NATS,
-    logged and counted in the answer."""
-    _piece_13(monkeypatch)
-    monkeypatch.setattr(stats, "final_nats", "published")
-    monkeypatch.setattr(stats, "_unposted", ["STATS {}", "STATS {}"])
-    stats.record("turn")
-    assert "2 earlier unposted" in stats.post_sync(_NatsHome(), stats.summary("0.104.0"))
-
-
-@pytest.mark.parametrize("answer", [None, "kept"])
-def test_rt_6_43_piece_13_a_last_part_not_on_nats_is_posted_to_the_chat(monkeypatch, answer):
-    """Plan B piece 13: until the token goes (piece 14) the chat line is the durable copy when
-    the last part's NATS publish did not answer "published"; without a token it says so."""
-    _piece_13(monkeypatch)
-    monkeypatch.setattr(stats, "final_nats", answer)
-    stats.record("turn")
-    data = stats.summary("0.104.0")
-    assert "no token: not posted" in stats.post_sync(_NatsHome(), data)
-    stats.record("turn")
-    posted = []
-
-    class WithToken(_NatsHome):
-        token = "bot"
-
-        def post_by_name_sync(self, name, msg, join=None):
-            posted.append(msg)
-            return True
-
-    assert stats.post_sync(WithToken(), stats.summary("0.104.0")) == "posted"
-    assert posted and posted[0].startswith("STATS ")
 
 
 async def test_rt_6_43_piece_13_tick_logs_by_the_answer(monkeypatch, caplog):
@@ -1458,22 +1397,6 @@ async def test_rt_6_43_piece_13_tick_logs_by_the_answer(monkeypatch, caplog):
     assert "not on NATS yet (kept)" in caplog.text and "published on NATS\n" not in caplog.text.replace("not published on NATS", "")
 
 
-def test_rt_6_43_piece_13_stats_report_says_why_it_cannot_read(monkeypatch):
-    """Plan B piece 13: the reading over NATS is not built; with no token the tool says so."""
-    _piece_13(monkeypatch)
-
-    class NoToken(_NatsHome):
-        async def posts_after(self, *a, **k):
-            raise OSError("no token")
-
-    async def go():
-        monkeypatch.setattr(server, "_get_client", lambda: NoToken())
-        return await server.stats_report()
-
-    out = asyncio.run(go())
-    assert "cannot read ~agents-stats" in out and "cannot read them there yet" in out
-
-
 # --- plan B gate 7: a session without a Mattermost bot (RT-6.43 step 7, RT-6.9 step 3) ---
 
 def _bot_less_session(monkeypatch):
@@ -1490,28 +1413,6 @@ def test_rt_6_43_bot_less_stats_report_points_to_the_console_and_reads_nothing(m
     assert "console's stats page" in out and "channel" not in json.loads(out)
 
 
-def test_rt_6_9_bot_less_last_part_is_never_posted_to_the_chat(monkeypatch):
-    """RT-6.9 step 2: without a bot the last part is not posted, whatever the NATS answer was."""
-    _bot_less_session(monkeypatch)
-    posted = []
-
-    class Poster(_NatsHome):
-        token = "bot"
-
-        def post_by_name_sync(self, name, msg, join=None):
-            posted.append(msg)
-            return True
-
-    for answer in (None, "kept", "published"):
-        monkeypatch.setattr(stats, "final_nats", answer)
-        stats.record("turn")
-        assert stats.post_sync(Poster(), stats.summary("0.104.0")) .startswith("bot-less: not posted to the chat")
-    assert posted == []
-    monkeypatch.setattr(stats, "final_nats", "kept")
-    stats.record("turn")
-    assert stats.post_sync(Poster(), stats.summary("0.104.0")).endswith("(last part on NATS: kept)")
-
-
 async def test_rt_6_9_bot_less_day_part_goes_on_nats_not_to_the_chat(monkeypatch):
     """RT-6.9 step 2: a bot-less session's day part is published on NATS even with piece 13 off,
     and nothing is joined or posted in the chat (the fake client raises on both)."""
@@ -1523,3 +1424,50 @@ async def test_rt_6_9_bot_less_day_part_goes_on_nats_not_to_the_chat(monkeypatch
     monkeypatch.setattr(stats, "_source", lambda: ("0.104.0", None))
     assert 0 < await stats.tick(_NatsHome(), UID) <= stats.PART_SEC
     assert [p["v"] for p in sent] == ["0.104.0"]
+
+
+async def test_rt_6_9_a_signal_with_a_bot_still_publishes_the_last_part(monkeypatch):
+    """RT-6.9 step 2, RT-6.43 step 7 (#542): no chat line backs the last part up any more, so a
+    signal's exit work publishes it on NATS for a session with a bot too; the BYE over NATS and
+    the bus's stop stay for a session without one. Without a NATS link there is nothing to do."""
+    from mattermost_ai_agent_bus import identity
+    parts: list[float] = []
+    stops: list[object] = []
+
+    async def last_part(timeout=5.0):
+        parts.append(timeout)
+
+    async def stop(client):
+        stops.append(client)
+
+    async def publish(body):
+        return None
+
+    monkeypatch.setattr(server, "_final_stats_on_nats", last_part)
+    monkeypatch.setattr(server.compose, "stop_nats", stop)
+    monkeypatch.setattr(stats, "nats_publish", publish)
+    monkeypatch.setattr(identity, "bot_less", lambda client: False)
+    for name, value in (("_client", object()), ("_nats_bye_tried", False),
+                        ("_loop", asyncio.get_running_loop())):
+        monkeypatch.setattr(server, name, value)
+    await asyncio.wait_for(asyncio.to_thread(server._nats_bye_sync), server.NATS_BYE_SEC + 2)
+    assert parts == [server.NATS_STATS_SEC] and stops == [] and not server._nats_bye_tried
+    monkeypatch.setattr(stats, "nats_publish", None)
+    await asyncio.wait_for(asyncio.to_thread(server._nats_bye_sync), server.NATS_BYE_SEC + 2)
+    assert parts == [server.NATS_STATS_SEC]
+
+
+async def test_rt_6_43_the_last_part_goes_on_nats_once(monkeypatch):
+    """RT-6.43 step 7 (#542): the lifespan's end and a signal's exit work may both try the last
+    part; once it was published it is not sent again."""
+    sent = _piece_13(monkeypatch)
+
+    class Bot:
+        keeps_bot_on_exit = False
+
+    monkeypatch.setattr(server, "_client", Bot())
+    monkeypatch.setattr(server, "_exit_handled", False)
+    stats.record("turn")
+    await server._final_stats_on_nats()
+    await server._final_stats_on_nats()
+    assert len(sent) == 1 and sent[0]["final"] and stats.final_nats == "published"

@@ -247,9 +247,16 @@ HOOK_WRITTEN = frozenset({
 })
 
 
+# New names nothing on a host reads any more (the host installer went in 0.106.0): their old
+# names set alone still refuse, but the refusal says to remove them, not to set the new name.
+# CB_ENV_UNREAD in bin/mm-agent-lib.sh is the same set; a test holds both to it.
+UNREAD = frozenset({"CB_RELEASE_SIGNERS", "CB_RELEASE_URL"})
+
+
 def refusal(old: str, new: str, environ: Mapping[str, str] | None = None) -> str:
     """The reason an old name set alone refuses the start (names only)."""
-    why = f"{old} is no longer read since {REMOVED_IN}; set {new} instead"
+    why = (f"{old} is no longer read since {REMOVED_IN}, and nothing on a host replaces it: remove it" if new in UNREAD
+           else f"{old} is no longer read since {REMOVED_IN}; set {new} instead")
     if old in HOOK_WRITTEN and keyless_sandbox(environ):
         why += (" (an old corral host hook wrote it here, from a release before 0.103.0: remove"
                 " the mm-bus entries under preStart and postEnd in ~/.config/corral/config.yml)")

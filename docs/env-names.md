@@ -243,7 +243,11 @@ reason for the rule and its tests name each of them:
 
 - `MM_RELEASE_SIGNERS`: up to 0.105.0, without it and without a pinned signers
   file an update installed without a signature check; since 0.106.0 nothing
-  reads it (the installer went), but its old name still refuses.
+  reads it (the installer went), but its old name still refuses. Since nothing on
+  a host reads `CB_RELEASE_SIGNERS` or `CB_RELEASE_URL` either (`config.UNREAD`,
+  `CB_ENV_UNREAD` in the shell lib, one set), the refusal for `MM_RELEASE_SIGNERS`
+  and `MM_RELEASE_URL` reads `<OLD> is no longer read since 0.106.0, and nothing
+  on a host replaces it: remove it` instead of naming the new name.
 - `MM_TRUSTED_HUMANS`, `MM_TRUSTED_HUMAN_USER_IDS`, `MM_OWNER`,
   `MM_OWNER_USER_ID`, `MM_RESPONSIBLE_HUMAN`: who may approve; without them
   other rules decide who is trusted.
@@ -420,7 +424,7 @@ each component's pull request renames its own reads.
 | `MM_RESPONSIBLE_HUMAN` | `CB_RESPONSIBLE_HUMAN` | no | `attest.py`, `login.py`, `owners.py`, `profile.py`, `server.py`; `bin/mm-agent-lib.sh` | |
 | `MM_SESSION_KEEP_SEC` | `CB_SESSION_KEEP_SEC` | no | `client.py`, `server.py`, `session_file.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-sweep.sh` | |
 | `MM_STALL_SEC` | `CB_STALL_SEC` | no | `stall.py` | |
-| `MM_STATS_CHANNEL` | `CB_MM_STATS_CHANNEL` | yes | `server.py`, `stats.py`; `bin/mm-agent-lib.sh`; `services/auth` (`internal/app/callout.go`) | the Mattermost channel; over NATS the login service's stats prefix counts; the login service's STATS import reads this channel (RT-6.45) |
+| `MM_STATS_CHANNEL` | `CB_MM_STATS_CHANNEL` | yes | `server.py`, `stats.py`; `bin/mm-agent-lib.sh`; `services/auth` (`internal/app/callout.go`) | the switch: `off` (also `none`, `0`, `false` or empty) counts nothing; the parts go on NATS under the login service's stats prefix. Since 0.110.0 no host posts to or reads the channel it names (#542): the name is only the channel the login service's STATS import reads (RT-6.45) |
 | `MM_TEAM` | `CB_MM_TEAM` | yes | `client.py`, `session_file.py`; `bin/mm-agent-lib.sh`, `bin/mm-agent-poll.sh`, `testrig/src/bus_testrig/bus.py` | |
 | `MM_TRUSTED_HUMAN_USER_IDS` | `CB_MM_TRUSTED_HUMAN_USER_IDS` | yes | `client.py`, `owners.py`, `permission.py`; | Mattermost user ids |
 | `MM_TRUSTED_HUMANS` | `CB_TRUSTED_HUMANS` | no | `attest.py`, `client.py`, `compose.py`, `login.py`, `natsbus.py`, `owners.py`, `permission.py`, `profile.py`, `server.py`; `bin/mm-agent-lib.sh`, `services/auth/internal/callout/service.go`, `services/auth/internal/directory/directory.go` | human names; the NATS side reads them too |
@@ -528,7 +532,7 @@ name with `MM_` for `CB_`):
   from fd; it reaches the server as `CB_BUS_KEY`);
 - new with the rename, the reading rule's own state in `bin/mm-agent-lib.sh`:
   `CB_ENV_DEFER`, `CB_ENV_ERR`, `CB_ENV_HOOK_WRITTEN`, `CB_ENV_INTERNAL`, `CB_ENV_NAMES`,
-  `CB_ENV_QUIET`, `CB_ENV_WARNED`;
+  `CB_ENV_QUIET`, `CB_ENV_UNREAD` (#542), `CB_ENV_WARNED`;
 - not renamed, they go with the registrar: `MM_UNREG_HTTP`,
   `MM_UNREG_TOKEN_HTTP`, `MM_UNREG_WHY` (unregistering a bot) and
   `MM_RR_KEYS`, `MM_RR_KID`, `MM_RR_STATUS`, `MM_RR_VERSION`, `MM_RR_WHY`

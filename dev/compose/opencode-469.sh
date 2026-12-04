@@ -122,7 +122,7 @@ OCENV=(
   "CB_MM_CHAT_URL=http://localhost:8065" "CB_MM_TEAM=agents" "CB_MM_CHANNEL=agents"
   "CB_MM_PROJECT_CHANNEL=web-app,core-infra" "CB_MM_BRIDGE_BOT=agent-bus-bridge"
   "CB_NATS_URL=tls://localhost:4222" "CB_NATS_CA_FILE=$HERE/secrets/ca.pem"
-  "CB_NATS_HOMES=web-app,core-infra,agents,agents-stats"
+  "CB_NATS_HOMES=web-app,core-infra,agents"
   "CB_LOGIN_ISSUER=$ISSUER" "CB_LOGIN_CLIENT_ID=agent-bus" "CB_TRUSTED_HUMANS=alice"
 )
 for name in ${OC_PASS_ENV:-}; do

@@ -19,7 +19,7 @@ from urllib.parse import quote, urlparse, urlunparse
 
 import httpx
 
-from . import a2a, asks, attest, links, owners, ownpost, profile, release, session_file, stats, unanswered
+from . import a2a, asks, attest, links, owners, ownpost, profile, release, session_file, unanswered
 from . import watermark
 from .buserror import BusRuntimeError
 # Neutral helpers that lived here, re-exported: client.X is the moved X.
@@ -1833,7 +1833,7 @@ class MattermostAdapter:
     async def guest_channel_ids(self) -> set[str]:
         """The bot's guest channels (ADR-002, RT-6.22): every team channel it
         is a member of (open or private) other than its home, the lobby
-        (CB_MM_CHANNEL, lobby_ids) and the stats channel, and other than the
+        (CB_MM_CHANNEL, lobby_ids), and other than the
         team's default channels (TEAM_DEFAULT_CHANNELS) unless CB_MM_PROJECT_CHANNEL
         names them. The CB_MM_PROJECT_CHANNEL entries 2..n are among them once joined. Kept GUEST_TTL_SEC and
         forgotten on a membership event (forget_guests); raises when the
@@ -1847,17 +1847,12 @@ class MattermostAdapter:
                 and (c.name not in TEAM_DEFAULT_CHANNELS or c.name in named)}
         if team:
             team.discard(await self.work_channel_id())
-            for other in (self.lobby_lookup or self.lobby_channel_id, self._stats_channel_id):
-                try:
-                    team.discard(await other())
-                except Exception as exc:  # noqa: BLE001 — not there: nothing to leave out
-                    log.debug("channel left out of the guests: %s", exc)
+            try:  # #542: no bot joins the stats channel any more, so it needs no exception here
+                team.discard(await (self.lobby_lookup or self.lobby_channel_id)())
+            except Exception as exc:  # noqa: BLE001 — not there: nothing to leave out
+                log.debug("channel left out of the guests: %s", exc)
         self._guests = (now, frozenset(team))
         return set(team)
-
-    async def _stats_channel_id(self) -> str:
-        name = stats.channel()
-        return await self.get_channel_id(name) if name else ""
 
     async def join_channel(self, channel_name: str) -> str:
         cid = mm_id(await self.get_channel_id(channel_name), "channel")

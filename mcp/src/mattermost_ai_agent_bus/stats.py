@@ -9,12 +9,13 @@ take to answer the agent's asks, the waiting an answer on the bus saved, and
 how long the session held the crown, and the bus traffic by kind (own posts by
 bus word, messages handed in by author class, empty polls, hook texts put into
 the context), which the reports group into bus overhead and multi-agent
-coordination. report() sums the STATS lines up per version, as
-the MCP tool `stats_report` and the console do.
+coordination. report() sums the STATS lines up per version, as the console
+does; the MCP tool `stats_report` points there (#542).
 
 Hooks, listener and MCP server append one JSON line per event to
 stats-<uid>.jsonl; every PART_SEC of session time (tick) and at session end
-(summary, final) the MCP server posts one summary line to CB_MM_STATS_CHANNEL.
+(summary, final) the MCP server publishes one summary on NATS (`<stats>.<name>`),
+never to the chat (#542); CB_MM_STATS_CHANNEL=off switches it all off.
 A day's part carries what is still open (a turn, an ask, an answer whose
 saving is not known yet, the crown) into the next one, so nothing counts
 twice. No model is involved anywhere, and no content is recorded: no names,
@@ -37,7 +38,7 @@ from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, config, overhead, planb, session_file
+from . import a2a, config, overhead, session_file
 
 if TYPE_CHECKING:
     from .port import ChatPort
@@ -55,7 +56,9 @@ _source: Callable[[], tuple[str, overhead.Fixed | None]] | None = None
 
 
 def channel() -> str:
-    """CB_MM_STATS_CHANNEL, default agents-stats; "" when switched off."""
+    """CB_MM_STATS_CHANNEL, default agents-stats; "" when switched off. Only the switch here:
+    nothing is posted to or read from that channel (#542); the login service's STATS import
+    reads it by this name (RT-6.45)."""
     # Empty switches the statistics off: set-but-empty is not unset (docs/env-names.md).
     got = config.lookup("CB_MM_STATS_CHANNEL")
     name = (DEFAULT_CHANNEL if got is None else got).strip().lstrip("~")
@@ -605,8 +608,8 @@ _final: dict[str, Any] | None = None
 
 
 def final(version: str, fixed: overhead.Fixed | None = None) -> dict[str, Any] | None:
-    """summary(), once per process until post_sync: the session's last part goes on NATS
-    before the bus stops and to the chat at exit, the same object (RT-6.43 step 7)."""
+    """summary(), once per process until end(): the session's last part goes on NATS before
+    the bus stops, and end() reports on that same object at exit (RT-6.43 step 7)."""
     global _final
     if _final is None:
         _final = summary(version, fixed)
@@ -1004,14 +1007,14 @@ UNPUBLISHED_MAX = 30
 
 
 async def publish_nats(data: dict[str, Any] | None) -> str:
-    """Publish the part on NATS beside its chat line (RT-6.43 step 7), after any whose publish
-    had failed; never raises. "off" without a NATS link."""
+    """Publish the part on NATS (RT-6.43 step 7), after any whose publish had failed; never
+    raises. "off" without a NATS link."""
     send = nats_publish
     if send is None:
         return "off"
     try:
         body = nats_body(data) if data else None
-    except Exception as exc:  # noqa: BLE001 — never raises: the chat line goes on
+    except Exception as exc:  # noqa: BLE001 — never raises: the session goes on
         log.info("overhead stats: the part is not published on NATS: %s", type(exc).__name__)
         body = None
     if body is not None:
@@ -1029,92 +1032,46 @@ async def publish_nats(data: dict[str, Any] | None) -> str:
 
 
 # What publish_nats answered for the session's last part (server._final_stats_on_nats); None
-# while that was not tried (exit by signal, timeout, no link). post_sync reads it.
+# while that was not tried (an exit past its deadline, no link). end() reads it.
 final_nats: str | None = None
 
 
-# What a session without a Mattermost bot is told when it asks for the report: agents get no
-# reader on the STATS stream (the owner's decision of 2026-11-28, #244, RT-6.43 step 7).
+# What an agent is told when it asks for the report: agents get no reader on the STATS stream
+# (the owner's decision of 2026-11-28, #244, RT-6.43 step 7), and the stats channel is read no
+# more (#542).
 CONSOLE_POINTER = ("the stats report is on the console's stats page (/v1/stats); agents have no "
                    "reader on the STATS stream")
 
 
-def over_nats(client: ChatPort) -> bool:
-    """Plan B piece 13 (RT-6.43 step 7, ADR-014 phase 5): this home's STATS go on NATS alone,
-    no chat line and no Mattermost token needed. Off without a NATS link to publish on."""
-    if nats_publish is None:
-        return False
-    try:
-        home = client.work_channel_name
-    except Exception:  # noqa: BLE001 — a client without a home is not over NATS
-        return False
-    return bool(home) and planb.on(13, home)
-
-
-# Day's parts cut but not posted yet (the post failed): posted before the next
-# part and before the session's last line, so no day is lost to a blip.
-_unposted: list[str] = []
-
-
-def _line(data: dict[str, Any]) -> str:
-    return "STATS " + json.dumps(data, separators=(",", ":"))
-
-
 async def tick(client: ChatPort, uid: str) -> float | None:
-    """The heartbeat's part check (stall.watch, RT-6.9 step 2): once the
-    current part is a day old, post its STATS line and start the next.
-    Over NATS (piece 13 on, or a session without a bot with a NATS link) the part is only
-    published, nothing is joined or posted. Otherwise the channel is joined first, so a
-    server that cannot reach it cuts nothing and tries again at the next tick; a part whose
-    post failed is posted first then. Seconds until the next part is due; never raises."""
-    name = channel()
-    if not name or _source is None or not uid:
-        return None
-    from . import identity
-
-    # A session without a bot never posts a part to the chat (the same as the last part, RT-6.9
-    # step 2, RT-6.43 step 7): with a NATS link its parts go on NATS alone, whatever piece 13 says.
-    bot_less = identity.bot_less(client)
-    nats = over_nats(client) or (bot_less and nats_publish is not None)
-    if not nats and (bot_less or not client.token):
+    """The heartbeat's part check (stall.watch, RT-6.9 step 2): once the current part is a day
+    old, publish it on NATS and start the next. Nothing is joined or posted in the chat, with a
+    bot or without (#542). Without a NATS link nothing is cut: the counts wait for the session's
+    end. Seconds until the next part is due; never raises. `client` is the heartbeat's
+    signature and goes unused."""
+    del client
+    if not channel() or _source is None or not uid or nats_publish is None:
         return None
     set_user(uid)
     left = due()
-    if (left is None or left > 0) and not (_unposted and not nats):
+    if left is None or left > 0:
         return left
     fd = _lock(uid)
     if fd is None:
         return None
     try:
-        if nats:  # piece 13: the part goes on NATS alone, no channel to join or post to
-            left = due()
-            if left is None or left > 0:
-                return left
-            version, fixed = _source()
-            data = cut(version, fixed)
-            if data:
-                got = await publish_nats(data)
-                if got == "published":
-                    log.info("overhead stats: part %s published on NATS", data["part"])
-                else:
-                    log.info("overhead stats: part %s not on NATS yet (%s); it goes out with the "
-                             "next part", data["part"], got)
-            return PART_SEC
-        cid = await client.join_channel(name)
-        while _unposted:
-            await client.post(_unposted[0], channel_id=cid)
-            _unposted.pop(0)
         left = due()  # another server may have cut it meanwhile
         if left is None or left > 0:
             return left
         version, fixed = _source()
         data = cut(version, fixed)
         if data:
-            await publish_nats(data)  # beside the chat line, whatever becomes of the post
-            _unposted.append(_line(data))
-            await client.post(_unposted[-1], channel_id=cid)
-            _unposted.pop()
-            log.info("overhead stats: part %s posted", data["part"])
+            got = await publish_nats(data)
+            if got == "published":
+                log.info("overhead stats: part %s published on NATS", data["part"])
+            else:
+                log.info("overhead stats: part %s not on NATS yet (%s); it goes out with the "
+                         "next part", data["part"], got)
         return PART_SEC
     except Exception as exc:  # noqa: BLE001 — the heartbeat goes on
         log.info("overhead stats part skipped: %s", exc)
@@ -1123,53 +1080,21 @@ async def tick(client: ChatPort, uid: str) -> float | None:
         os.close(fd)
 
 
-def post_sync(client: ChatPort, data: dict[str, Any]) -> str:
-    """Post the summary to the stats channel, synchronously (exit handler),
-    after any day's part whose post had failed. With plan B's piece 13 on for the home
-    (over_nats) nothing is posted: the last part went on NATS, and the answer says so.
-
-    The counter file and its lock go either way: on a server without the
-    channel the counts would only pile up.
-    """
-    from . import identity
-
-    name = channel()
-    # A session without a bot never posts the last part to the chat (RT-6.9 step 2, RT-6.43
-    # step 7); its NATS publish (server._final_stats_on_nats) is all there is.
-    bot_less = identity.bot_less(client)
-    # Piece 13 on and the last part really published on NATS: no chat line. Otherwise (until
-    # piece 14 the server still holds a token) the chat line is the durable copy, as today.
-    nats = bool(name) and over_nats(client) and final_nats == "published"
-    if not name or (not nats and not bot_less and not client.token):
-        return "off" if not name or not over_nats(client) else (
-            f"last part not on NATS ({final_nats or 'not tried'}) and no token: not posted")
-    lines = [*_unposted, _line(data)]
-    dropped = len(_unposted)
-    # On NATS the older lines are dropped unsent. Only parts whose post failed before the piece
-    # was switched on mid-session can be here; their parts were published on NATS as well.
-    _unposted.clear()
+def end(data: dict[str, Any] | None) -> str:
+    """The session's end in the exit handler (RT-6.9 step 2): the last part `data` went on NATS
+    while the bus still ran (server._final_stats_on_nats) or is lost; nothing is posted to the
+    chat (#542). The counter file and its lock go either way, so counts never pile up."""
+    global _final
     try:
-        if bot_less:
-            # No chat line backs the last part up here: say whether NATS got it, and log a loss.
-            if final_nats != "published":
-                log.info("overhead stats: the last part is lost (not on NATS: %s, bot-less, no chat line)",
-                         final_nats or "not tried")
-            if dropped:
-                log.info("overhead stats: %d earlier unposted line(s) dropped, bot-less", dropped)
-            return f"bot-less: not posted to the chat (last part on NATS: {final_nats or 'not sent'})"
-        if nats:  # piece 13: the last part went on NATS (server._final_stats_on_nats)
-            if dropped:
-                log.info("overhead stats: %d earlier unposted line(s) dropped, on NATS", dropped)
-                return f"on NATS, not posted ({dropped} earlier unposted line(s) dropped)"
-            return "on NATS, not posted"
-        for msg in lines:
-            if not client.post_by_name_sync(name, msg, join=_me()):
-                return f"no channel ~{name}; nothing posted"
-        return "posted"
-    except Exception as exc:  # noqa: BLE001 — exit handler: fail open
-        return f"failed: {type(exc).__name__}"
+        if not channel():
+            return "off"
+        if not data:
+            return "nothing counted"
+        if final_nats == "published":
+            return "last part on NATS"
+        log.info("overhead stats: the last part is lost (not on NATS: %s)", final_nats or "not tried")
+        return f"last part not on NATS ({final_nats or 'not tried'}): lost"
     finally:
-        global _final
         _final = None
         f = _path()
         if f is not None:
@@ -1177,7 +1102,7 @@ def post_sync(client: ChatPort, data: dict[str, Any]) -> str:
             (f.parent / f"stats-{session_file.lock_key(_me())}.lock").unlink(missing_ok=True)
 
 
-# --- the report: what `report()` gives, `stats_report` hands on and the console shows --
+# --- the report: what `report()` gives and the console shows (`brief`, the agent's shape) --
 # The arithmetic is the console's: `_round` rounds half away from zero, and an absent
 # value adds 0, so the tool and the console's stats page show the same numbers.
 
@@ -1468,7 +1393,7 @@ def asks_summary(lines: list[dict[str, Any]]) -> dict[str, Any] | None:
 TRAFFIC_DETAIL = ("posts", "inbound", "inject")
 
 
-# What stats_report keeps of the tokens by category: the sums and shares per category
+# What an agent's report keeps of the tokens by category (`brief`): the sums and shares per category
 # and the coverage; the request counts, the method and the token types stay in
 # `report()` and the console.
 SPLIT_BRIEF = ("estimated", "lines", "of", "harnesses", "raw", "eq", "raw_pct", "eq_pct")
@@ -1479,7 +1404,8 @@ def _no_types(split: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 def brief(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """report()'s rows as the stats_report tool returns them (RT-6.9 step 3): the traffic
+    """report()'s rows as an agent's report gets them (RT-6.9 step 3; stats_report returned
+    them before #542 and would again with a reader on NATS): the traffic
     by category and the tokens by category with their sums, shares and coverage only; the
     sums per key and per token type stay in `report()` and the
     console, so asking an agent for the report puts no more into its context than it needs."""
@@ -1576,24 +1502,3 @@ def report(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "post_chars_per_session": _round(post_chars / sessions),
         })
     return out
-
-
-async def read_lines(client: ChatPort, name: str, max_pages: int = 10) -> list[dict[str, Any]]:
-    """The STATS lines among the last 2000 posts of the channel `name`, read with the bot's
-    own session (RT-6.9 step 3)."""
-    cid = await client.join_channel(name)
-    lines = []
-    for p in await client.posts_after(0, channel_id=cid, max_pages=max_pages):
-        if p.message.startswith("STATS "):
-            try:
-                data = json.loads(p.message[len("STATS "):])
-            except ValueError:
-                continue
-            if isinstance(data, dict):
-                lines.append(data)
-    return lines
-
-
-async def read_report(client: ChatPort, name: str, max_pages: int = 10) -> list[dict[str, Any]]:
-    """report() of the lines read_lines gives."""
-    return report(await read_lines(client, name, max_pages))

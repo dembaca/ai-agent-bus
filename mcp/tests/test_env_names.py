@@ -135,6 +135,15 @@ PROTECTIVE = [("MM_RELEASE_SIGNERS", "CB_RELEASE_SIGNERS"), ("MM_TRUSTED_HUMANS"
               ("MM_TRUSTED_HUMAN_USER_IDS", "CB_MM_TRUSTED_HUMAN_USER_IDS"), ("MM_OWNER", "CB_OWNER"),
               ("MM_OWNER_USER_ID", "CB_MM_OWNER_USER_ID"), ("MM_RESPONSIBLE_HUMAN", "CB_RESPONSIBLE_HUMAN"),
               ("MM_NATS_CA_FILE", "CB_NATS_CA_FILE")]
+# New names nothing on a host reads (config.UNREAD): their old names' refusal says to remove
+# them, since setting the new name would do nothing.
+UNREAD = {"CB_RELEASE_SIGNERS", "CB_RELEASE_URL"}
+
+
+def _refused(old: str, new: str) -> str:
+    if new in UNREAD:
+        return f"{old} is no longer read since 0.106.0, and nothing on a host replaces it: remove it"
+    return f"{old} is no longer read since 0.106.0; set {new} instead"
 
 
 @pytest.mark.parametrize(("old", "new"), PROTECTIVE)
@@ -144,16 +153,33 @@ def test_a_protective_setting_under_its_old_name_alone_refuses_the_start(monkeyp
         entry.main([])
     assert exc.value.code == 1
     err = capsys.readouterr().err
-    assert f"{old} is no longer read since 0.106.0; set {new} instead" in err and SECRET not in err
+    assert _refused(old, new) in err and SECRET not in err
 
 
 @pytest.mark.parametrize(("old", "new"), PROTECTIVE)
 def test_a_protective_setting_empty_under_its_old_name_refuses_too(monkeypatch, old, new):
-    """Empty counts as set: an empty MM_RELEASE_SIGNERS refuses the update in the shell
-    check, so dropping it would install without a signature check; refuse instead."""
+    """Empty counts as set: an empty MM_RELEASE_SIGNERS refused the update in the shell
+    check, so dropping it would have installed without a signature check; refuse instead."""
     monkeypatch.setenv(old, "")
-    with pytest.raises(config.EnvRefused, match=f"^{old} is no longer read since 0.106.0; set {new} instead$"):
+    with pytest.raises(config.EnvRefused) as exc:
         config.check()
+    assert str(exc.value) == _refused(old, new)
+
+
+@pytest.mark.parametrize("old", ["MM_RELEASE_SIGNERS", "MM_RELEASE_URL"])
+def test_an_old_name_nothing_replaces_says_remove_it_and_still_refuses(monkeypatch, capsys, old):
+    """The release settings' new names are read by nothing since 0.106.0: the refusal says to
+    remove the old name instead of pointing to a new one that would do nothing, and it still
+    stops the start. Every other name keeps the plain text."""
+    assert config.UNREAD == UNREAD
+    monkeypatch.setenv(old, SECRET)
+    with pytest.raises(SystemExit) as exc:
+        entry.main([])
+    assert exc.value.code == 1
+    err = capsys.readouterr().err
+    assert f"{old} is no longer read since 0.106.0, and nothing on a host replaces it: remove it" in err
+    assert "set CB_RELEASE" not in err and SECRET not in err
+    assert config.refusal("MM_OWNER", "CB_OWNER") == "MM_OWNER is no longer read since 0.106.0; set CB_OWNER instead"
 
 
 @pytest.mark.parametrize(("old", "new"), PROTECTIVE)

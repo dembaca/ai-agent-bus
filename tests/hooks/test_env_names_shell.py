@@ -54,17 +54,39 @@ PROTECTIVE = [("MM_RELEASE_SIGNERS", "CB_RELEASE_SIGNERS"), ("MM_TRUSTED_HUMANS"
               ("MM_TRUSTED_HUMAN_USER_IDS", "CB_MM_TRUSTED_HUMAN_USER_IDS"), ("MM_OWNER", "CB_OWNER"),
               ("MM_OWNER_USER_ID", "CB_MM_OWNER_USER_ID"), ("MM_RESPONSIBLE_HUMAN", "CB_RESPONSIBLE_HUMAN"),
               ("MM_NATS_CA_FILE", "CB_NATS_CA_FILE")]
+# New names nothing on a host reads (CB_ENV_UNREAD, config.UNREAD): "remove it" instead.
+UNREAD = {"CB_RELEASE_SIGNERS", "CB_RELEASE_URL"}
 
 
 @pytest.mark.parametrize("value", ["v-secret", ""])
 @pytest.mark.parametrize(("old", "new"), PROTECTIVE)
 def test_a_protective_setting_under_its_old_name_alone_stops_every_script(tmp_path, old, new, value):
     """Ignored, the old name would switch a protection off; set but empty counts too
-    (an empty MM_RELEASE_SIGNERS refuses the update, dropped it would not)."""
+    (an empty MM_RELEASE_SIGNERS refused the update, dropped it would not)."""
     r = _bash('source "$1"; echo "ran"', {old: value}, tmp_path)
     assert r.returncode == 2 and "ran" not in r.stdout
-    assert f"{old} is no longer read since 0.106.0; set {new} instead" in r.stderr
+    if new in UNREAD:
+        assert f"{old} is no longer read since 0.106.0, and nothing on a host replaces it: remove it" in r.stderr
+        assert f"set {new}" not in r.stderr
+    else:
+        assert f"{old} is no longer read since 0.106.0; set {new} instead" in r.stderr
     assert "v-secret" not in r.stderr
+
+
+def test_an_old_release_name_alone_says_remove_it_and_the_sets_agree(tmp_path):
+    """MM_RELEASE_URL's new name is read by nothing either: its refusal says to remove it and
+    still stops the script. CB_ENV_UNREAD in the lib and config.UNREAD are one set."""
+    import ast
+    r = _bash('source "$1"; echo "ran"', {"MM_RELEASE_URL": "file:///mirror"}, tmp_path)
+    assert r.returncode == 2 and "ran" not in r.stdout
+    assert ("MM_RELEASE_URL is no longer read since 0.106.0, and nothing on a host replaces it: "
+            "remove it") in r.stderr
+    src = (ROOT / "mcp" / "src" / "mattermost_ai_agent_bus" / "config.py").read_text()
+    node = next(n for n in ast.parse(src).body if isinstance(n, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == "UNREAD" for t in n.targets))
+    python = set(ast.literal_eval(node.value.args[0]))
+    shell = set(re.search(r'^CB_ENV_UNREAD="([^"]*)"$', LIB.read_text(), re.M)[1].split())
+    assert python == shell == UNREAD
 
 
 def test_both_names_differing_refuse_and_name_both_never_a_value(tmp_path):

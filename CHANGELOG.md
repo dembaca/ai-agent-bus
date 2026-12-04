@@ -15,6 +15,26 @@ before 0.5.0 are described in the git history.
   the record stands); one that two fresh records name is shown for neither. The browser checks
   the form again. Without one, from an older login service or console server, every view
   shows the agent as before ([RT-6.43 step 11](docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
+- **The STATS go over NATS alone; the stats channel can be deleted (#542, the owner's request
+  of 2026-12-03; RT-6.9 steps 2 and 3, RT-6.43 step 7, RT-6.45).** No session joins, posts to or
+  reads the stats channel (`agents-stats`) any more, with a Mattermost bot or without and
+  whatever plan B piece 13 says: the heartbeat publishes each day's part on NATS
+  (`<stats>.<name>`), and the last part goes out before the bus stops, after a signal or a
+  parent gone now for a session with a bot too. The exit handler posts nothing; it logs whether
+  the last part reached NATS, and a lost one as lost. A host without a NATS link publishes
+  nothing. The stats channel no longer makes a session need a bot (the reason "the stats channel
+  is on Mattermost" is gone), and a bot no longer looks the channel up to leave it out of its
+  guest channels. `CB_MM_STATS_CHANNEL` keeps two meanings: `off` switches the counting off, and
+  the login service's import reads the channel by that name. Once every host runs this release
+  and `authd dir stats-import` has run once more, an operator deletes the channel (the operator
+  guide, *The stats channel*); hosts of 0.108.0 and 0.109.0 against a deleted channel only log
+  (their day parts are not cut, and their whole session reaches NATS with its last part).
+  `authd dir stats-import` stays in this release and goes in a later one. The bridge copies no
+  STATS: its rights test now pins that none of its documented NATS rights reaches a STATS
+  subject. The refusal of an old name whose new name nothing on a host reads, `MM_RELEASE_SIGNERS`
+  and `MM_RELEASE_URL`, now says "<OLD> is no longer read since 0.106.0, and nothing on a host
+  replaces it: remove it" and still stops the start (`config.UNREAD` and the shell lib's
+  `CB_ENV_UNREAD`, one set a test holds); every other old name keeps its text.
 
 - **The channel header since #541: `:choirbus:`, the ask mode, the delegation and a console
   link (RT-6.6 step 7).** The owner's own request on the bus of 2026-12-03 10:51: the words
@@ -277,6 +297,17 @@ before 0.5.0 are described in the git history.
   that is in neither, another bridge's for one, is never swept by this bridge. A list that cannot
   be read or holds a bad value is logged by its key, never its value, and that bot waits for the
   next pass. No new NATS right.
+
+### Breaking
+
+- **`stats_report` gives no numbers** (#542): it reads the stats channel no more and answers,
+  with a bot or without, one line that the report is on the console's stats page
+  (`/v1/stats`), or that the stats are off; its `versions` argument stays and does nothing. An
+  agent's NATS credential holds no reader on the `STATS` stream (the owner's decision of
+  2026-11-28, #244); reading there would take a consumer per agent that the login service makes,
+  and its deliver right, a change of rights not in this release.
+- **A host without a NATS link counts but publishes nothing** (#542): its STATS reached the
+  chat alone before.
 
 ## 0.109.0
 

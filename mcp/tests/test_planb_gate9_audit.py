@@ -883,8 +883,8 @@ async def _(a: Audit) -> None:
 
 @row("stats_report")
 async def _(a: Audit) -> None:
-    """Gate 7 (#350): without a bot the tool reads no STATS and points to the console's
-    stats page."""
+    """Gate 7 (#350): the tool reads no STATS and points to the console's stats page; since
+    #542 with a bot as well, the stats channel is read no more."""
     out = json.loads(await server.stats_report())
     assert "console's stats page" in out.get("refused", "")
 

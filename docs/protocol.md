@@ -249,10 +249,10 @@ attaches its own with `files` on `post_message` / `reply_in_thread`, uploaded by
 `mm-agent-post.sh --file` or the `attach` tool
 ([arc42 §6.33](arc42/06-runtime-view.md#633-an-agent-attaches-a-file)).
 
-Every session posts a `STATS {…}` line to `agents-stats` (`CB_MM_STATS_CHANNEL`; `off`
-disables it, a missing channel is skipped) for each day of session time and at its end: counts, sizes and seconds of what the bus added to the session and of what the agents settled without a human, never content
+Every session publishes a `STATS` part on NATS (`<stats>.<name>`; `CB_MM_STATS_CHANNEL=off`
+disables it) for each day of session time and at its end: counts, sizes and seconds of what the bus added to the session and of what the agents settled without a human, never content
 ([arc42 §6.9](arc42/06-runtime-view.md#69-measuring-the-coordination-overhead)).
-The MCP tool `stats_report` and the console's stats page compare them by plugin version and coding harness.
+Since 0.110.0 nothing goes to the stats channel `agents-stats`. The console's stats page compares the parts by plugin version and coding harness; the MCP tool `stats_report` points there.
 
 ## Over NATS: people's posts and reactions
 

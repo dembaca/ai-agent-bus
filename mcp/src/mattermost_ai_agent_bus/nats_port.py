@@ -979,12 +979,11 @@ class NatsPort:
         Mattermost bot, else why it does. None is needed only when every channel of the session -
         the home, each guest, the lobby - runs over NATS on this bus with every piece of the
         flip on (1 to 13, `nobot.ALL_PIECES`; later switches such as 15, the file ids, do not
-        count) in its record, and the stats channel is off or its STATS go over NATS (piece
-        13 of the home, plan B question 2). Read from the login service's records as this bus
+        count) in its record. The STATS never need a bot: they go on NATS alone (#542). Read from the login service's records as this bus
         holds them (`planb_pieces`: a stale record reads as none), never from the environment;
         only once the bus is up, connected and has read the presence replay (synced), else
         NOT_READ. Never raises for a missing reading: that answers a reason."""
-        from . import nobot, stats
+        from . import nobot
 
         bus = self._live()
         if not self._up or bus is None or not bus.connected or not getattr(bus, "synced", False):
@@ -1016,8 +1015,6 @@ class NatsPort:
             missing = nobot.ALL_PIECES - pieces_of(ch)
             if missing:
                 return f"plan B piece {min(missing)} is off in ~{ch}"
-        if stats.channel() and 13 not in pieces_of(chans[0]):
-            return "the stats channel is on Mattermost"
         return ""
 
     def link_bot(self, bot_id: str, username: str = "") -> None:

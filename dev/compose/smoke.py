@@ -165,9 +165,9 @@ def agent_env(home: Path, **extra: str) -> dict[str, str]:
         "CB_MM_BRIDGE_BOT": "agent-bus-bridge",
         "CB_NATS_URL": "tls://localhost:4222",
         "CB_NATS_CA_FILE": str(SECRETS / "ca.pem"),
-        # Every channel the session is in, the lobby and the stats channel
-        # included: only then may it run without a Mattermost bot (piece 14a).
-        "CB_NATS_HOMES": f"{HOME_CH},core-infra,agents,agents-stats",
+        # Every channel the session is in, the lobby included: only then may it
+        # run without a Mattermost bot (piece 14a). The STATS go on NATS alone (#542).
+        "CB_NATS_HOMES": f"{HOME_CH},core-infra,agents",
         "CB_LOGIN_ISSUER": ISSUER,
         "CB_LOGIN_CLIENT_ID": "agent-bus",
         "CB_TRUSTED_HUMANS": "alice",
@@ -753,8 +753,8 @@ def console_goals(user: str, timeout: float = 45, want: str = "") -> tuple[int, 
 
 PRIVATE_CH = "ops-private"
 # The session of a private home: its home is that channel alone, and every channel it is in is a
-# NATS home (the lobby and the stats channel too, as for the others).
-PRIVATE_ENV = {"CB_MM_PROJECT_CHANNEL": PRIVATE_CH, "CB_NATS_HOMES": f"{PRIVATE_CH},agents,agents-stats"}
+# NATS home (the lobby too, as for the others).
+PRIVATE_ENV = {"CB_MM_PROJECT_CHANNEL": PRIVATE_CH, "CB_NATS_HOMES": f"{PRIVATE_CH},agents"}
 
 
 def _goal_ids(body: Any) -> dict[str, dict]:

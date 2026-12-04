@@ -185,7 +185,7 @@ MCP server beyond the quick start:
 | `CB_ASK_ROUTE` | Ask mode of the agent's home until a trusted human switches it there: `direct` (default, every ask to the human) or `coordinator` (questions to the home's 👑 first; [ask routing modes (RT-6.25)](docs/arc42/06-runtime-view.md#625-ask-routing-modes)) |
 | `CB_ASK_ROUTE_WAIT_MIN` | How long a question waits for the 👑 before the asking agent's server asks the human, minutes (default 15) |
 | `CB_PROPS_PREFIX` | Prefix of the props keys agents may add to posts, and of the bus's system key (default `x_`); the same on every server |
-| `CB_MM_STATS_CHANNEL` | Channel of the session's overhead summary, read by the `stats_report` tool (default `agents-stats`, `off` counts nothing; [measuring the coordination overhead (RT-6.9)](docs/arc42/06-runtime-view.md#69-measuring-the-coordination-overhead)); not a work channel |
+| `CB_MM_STATS_CHANNEL` | `off` switches the session's overhead counting off; any other value keeps it on, published on NATS and shown on the console's stats page ([measuring the coordination overhead (RT-6.9)](docs/arc42/06-runtime-view.md#69-measuring-the-coordination-overhead)). Since 0.110.0 no session posts to or reads the channel it names (default `agents-stats`); only the login service's STATS import reads it |
 | `CB_CHANNEL_PUSH` | Claude Code's channel mode: `1` on, `0` off; unset, the server looks for the channel flag on Claude Code's command line ([adapters/claude.md](adapters/claude.md#channel-mode-research-preview)) |
 
 Guest channels and the lobby: the first `CB_MM_PROJECT_CHANNEL` entry is the agent's

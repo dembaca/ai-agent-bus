@@ -158,19 +158,19 @@ async def test_one_entry_joins_as_before():
     assert set(out) == {"project_channel"} and out["project_channel"]["joined"] is True
 
 
-async def test_guests_are_the_memberships_besides_home_lobby_and_stats(monkeypatch):
-    """RT-6.22 step 1: every team channel the bot is in; never a DM."""
+async def test_guests_are_the_memberships_besides_home_and_lobby(monkeypatch):
+    """RT-6.22 step 1: every team channel the bot is in; never a DM. #542: no bot joins the stats
+    channel any more, so it is not looked up to be left out (a deleted one costs no call)."""
     monkeypatch.setenv("CB_MM_PROJECT_CHANNEL_ID", WORK)
     monkeypatch.setenv("CB_MM_CHANNEL_ID", LOBBY)
     c = MattermostAdapter(base_url="https://mm.example", token="t", project_channel_name="agents")
-    stats_id = "s" * 26
 
     async def member_channels():
         return [UnreadChannel(i, t) for i, t in
-                ((WORK, "O"), (LOBBY, "O"), (stats_id, "O"), (GUEST, "P"), ("d" * 26, "D"))]
+                ((WORK, "O"), (LOBBY, "O"), (GUEST, "P"), ("d" * 26, "D"))]
 
     async def get_channel_id(name=None, team_name=None):
-        return {"agents-stats": stats_id}[name]
+        raise AssertionError(f"no channel looked up by name: {name}")
 
     async def get_channel(cid):  # MM_PROJECT_CHANNEL_ID is the home's (ADR-002, #258)
         return Channel(id=cid, name="agents", type="O")

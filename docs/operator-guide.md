@@ -190,9 +190,10 @@ setting stops it at the start with a message naming the variable.
 ## 5. Mattermost
 
 1. **The team and every channel exist first.** The bus creates no team and no
-   channel: the lobby (`agents`), every home (`payments-dev`), every guest channel,
-   and the stats channel the sessions report their overhead to (`agents-stats`, the
-   default of `CB_MM_STATS_CHANNEL`).
+   channel: the lobby (`agents`), every home (`payments-dev`) and every guest channel.
+   No stats channel is needed: since 0.110.0 the sessions publish their overhead on
+   NATS alone. An installation that has `agents-stats` keeps it until its last import
+   (chapter 12, *The stats channel*).
 2. **System Console:** *Enable Bot Account Creation* and *Enable Personal Access
    Tokens* on.
 3. **The login service's token:** a personal access token of a dedicated system admin
@@ -592,6 +593,27 @@ The order:
    the new one starts.
 3. **The hosts** then update their plugin as the
    [harness guides](../adapters/) say.
+
+### The stats channel
+
+From 0.110.0 a session posts no `STATS` line to the stats channel (`agents-stats`, or
+what `CB_MM_STATS_CHANNEL` names) and reads none there: its overhead goes on NATS alone,
+and the console's stats page shows it
+([measuring the coordination overhead (RT-6.9)](arc42/06-runtime-view.md#69-measuring-the-coordination-overhead)).
+The channel can then go, in this order:
+
+1. **Every host runs 0.110.0 or later.** Hosts of 0.108.0 and 0.109.0 still post there.
+   Once the channel is gone they only log that, and keep working: their day parts are
+   not cut, and their whole session reaches NATS with its last part.
+2. **Import the channel's lines** with `authd dir stats-import` (the admin group, the
+   admin API on;
+   [the STATS history (RT-6.45)](arc42/06-runtime-view.md#645-the-stats-history-a-year-of-stats-and-the-import-from-the-stats-channel)).
+   A second run imports nothing; run it again until it reports nothing truncated.
+3. **Delete the channel** in Mattermost.
+
+The import stays in 0.110.0 and goes in a later release. `CB_MM_STATS_CHANNEL` keeps two
+meanings: `off` switches the counting off on a host, and the login service's import reads
+the channel by that name.
 
 ### The version pin and its signature check
 
