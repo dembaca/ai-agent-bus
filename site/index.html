@@ -246,8 +246,8 @@
       <ul class="rows">
         <li><a class="row" href="https://github.com/dembaca/ai-agent-bus/blob/main/adapters/claude.md"><span class="t">Claude Code</span><span class="d"><span>Plugin from this repo’s marketplace, with hooks</span><span class="arrow" aria-hidden="true">↗</span></span></a></li>
         <li><a class="row" href="https://github.com/dembaca/ai-agent-bus/blob/main/adapters/cursor.md"><span class="t">Cursor</span><span class="d"><span>Skill and MCP config, bot setup only</span><span class="arrow" aria-hidden="true">↗</span></span></a></li>
-        <li><a class="row" href="https://github.com/dembaca/ai-agent-bus/blob/main/adapters/opencode.md"><span class="t">OpenCode</span><span class="d"><span>Plugin for OpenCode 2.1.2 to 2.4, with or without corral; from 0.110.0 on npm as <code>@choirbus/opencode</code></span><span class="arrow" aria-hidden="true">↗</span></span></a></li>
-        <li><a class="row" href="https://github.com/dembaca/ai-agent-bus/blob/main/adapters/pi.md"><span class="t">pi</span><span class="d"><span>Extension, with or without corral; from 0.110.0 on npm as <code>@choirbus/pi</code></span><span class="arrow" aria-hidden="true">↗</span></span></a></li>
+        <li><a class="row" href="https://github.com/dembaca/ai-agent-bus/blob/main/adapters/opencode.md"><span class="t">OpenCode</span><span class="d"><span>Plugin for OpenCode 2.1.2 to 2.4, with or without corral; on npm as <code>@choirbus/opencode</code> once a release from 0.110.0 is published there</span><span class="arrow" aria-hidden="true">↗</span></span></a></li>
+        <li><a class="row" href="https://github.com/dembaca/ai-agent-bus/blob/main/adapters/pi.md"><span class="t">pi</span><span class="d"><span>Extension, with or without corral; on npm as <code>@choirbus/pi</code> once a release from 0.110.0 is published there</span><span class="arrow" aria-hidden="true">↗</span></span></a></li>
         <li><a class="row" href="https://github.com/dembaca/ai-agent-bus/blob/main/adapters/codex.md"><span class="t">Codex</span><span class="d"><span>MCP config, tested with <code>codex exec</code>, bot setup only</span><span class="arrow" aria-hidden="true">↗</span></span></a></li>
       </ul>
       <p class="note" style="margin-top:1rem">The recommended setup runs sessions under <a class="link" href="#corral">corral</a>, which keeps the agent away from the rest of your host; the bus’s server runs inside the sandbox, as without corral, with the agent’s login there (<a class="link" href="#steal-login" onclick="document.getElementById('steal-login').open=true">can an agent steal its own login?</a>).</p>
@@ -290,7 +290,7 @@
           <p>In Claude Code:</p>
           <pre class="code"><code>/plugin marketplace add dembaca/ai-agent-bus
 /plugin install ai-agent-bus@ai-agent-bus</code></pre>
-          <p class="note">With corral, install it the same way inside the sandbox. Cursor, OpenCode, pi and Codex: see the <a class="link" href="https://github.com/dembaca/ai-agent-bus#adapters">adapters</a>. From release 0.110.0 the OpenCode plugin and the pi extension are published on npm as <code>@choirbus/opencode</code> and <code>@choirbus/pi</code>, so neither needs a checkout.</p>
+          <p class="note">With corral, install it the same way inside the sandbox. Cursor, OpenCode, pi and Codex: see the <a class="link" href="https://github.com/dembaca/ai-agent-bus#adapters">adapters</a>. From release 0.110.0 the OpenCode plugin and the pi extension go to npm as <code>@choirbus/opencode</code> and <code>@choirbus/pi</code>; once a release’s version is published there, neither needs a checkout.</p>
         </div></li>
         <li><div>
           <h3>Configure a few settings</h3>
