@@ -39,11 +39,12 @@ def _load():
 start = _load()
 
 
-def package(tmp: Path, pins: str = HASHED, build: str = HASHED) -> Path:
+def package(tmp: Path, pins: str = HASHED, build: str = HASHED, repository: object = "dembaca/ai-agent-bus") -> Path:
     d = tmp / "pkg with blank"
     d.mkdir(parents=True, exist_ok=True)
     (d / start.PINS).write_text(pins)
     (d / start.BUILD_PINS).write_text(build)
+    (d / start.BUILD_INFO).write_text(json.dumps({"commit": COMMIT, "version": "0.110.0", "repository": repository}))
     return d
 
 
@@ -116,6 +117,50 @@ def test_rt_6_20_start_refuses_arguments_it_cannot_vouch_for(tmp_path: Path) -> 
     (pkg / start.PINS).unlink()
     with pytest.raises(start.Refused, match="pins.txt is missing"):
         start.prepare([COMMIT, str(pkg), str(venvs / COMMIT), start.ENTRY], {"UV": "/bin/false"})
+
+
+def test_rt_6_20_the_repository_comes_from_build_info_and_only_from_the_list(tmp_path: Path, fake_uv,
+                                                                           monkeypatch) -> None:
+    """Plan row 11: the repository the commit is fetched from is build-info.json's, taken
+    from GitHub at publish time, and only one of REPOSITORIES, compared as written. Every
+    other value refuses the start before any uv or git call."""
+    uv, log = fake_uv
+    assert start.REPOSITORIES == ("dembaca/ai-agent-bus",)  # the rename's PR changes this one place
+    ran: list[object] = []
+    real_run = subprocess.run
+    monkeypatch.setattr(start.subprocess, "run", lambda *a, **k: ran.append(a) or real_run(*a, **k))
+    venv = tmp_path / "venvs" / COMMIT
+    for i, bad in enumerate(("someone/ai-agent-bus", "dembaca/choirbus", "dembaca/ai-agent-bus.git",
+                             "dembaca/ai-agent-bus/x", "dembaca/ai-agent-bus/", "Dembaca/ai-agent-bus",
+                             "dembaca/AI-agent-bus", "DEMBACA/AI-AGENT-BUS", "", " dembaca/ai-agent-bus",
+                             "dembaca/ai-agent-bus\n", "dembaca/../ai-agent-bus", "dembaca/ai-agent-bus/..",
+                             "../dembaca/ai-agent-bus", "dembaca//ai-agent-bus", "x@dembaca/ai-agent-bus",
+                             "git@github.com:dembaca/ai-agent-bus", "https://github.com/dembaca/ai-agent-bus",
+                             "git+https://github.com/dembaca/ai-agent-bus", "github.com/dembaca/ai-agent-bus",
+                             "gitlab.com/dembaca/ai-agent-bus", "dembaca/ai-agent-bus.", "dembaca", None, 7,
+                             ["dembaca/ai-agent-bus"])):
+        pkg = package(tmp_path / f"bad{i}", repository=bad)
+        with pytest.raises(start.Refused, match=r"the repository .* is not one of dembaca/ai-agent-bus$"):
+            start.prepare([COMMIT, str(pkg), str(venv), start.ENTRY], env_with(uv, log))
+    pkg = package(tmp_path / "nokey")
+    (pkg / start.BUILD_INFO).write_text(json.dumps({"commit": COMMIT, "version": "0.110.0"}))
+    with pytest.raises(start.Refused, match="the repository null is not one of"):
+        start.prepare([COMMIT, str(pkg), str(venv), start.ENTRY], env_with(uv, log))
+    (pkg / start.BUILD_INFO).write_text(json.dumps({"commit": "f" * 40, "repository": "dembaca/ai-agent-bus"}))
+    with pytest.raises(start.Refused, match="names another commit than the start's 0123456789ab"):
+        start.prepare([COMMIT, str(pkg), str(venv), start.ENTRY], env_with(uv, log))
+    for text in ("not json", "[]"):
+        (pkg / start.BUILD_INFO).write_text(text)
+        with pytest.raises(start.Refused, match="missing or not JSON|names another commit"):
+            start.prepare([COMMIT, str(pkg), str(venv), start.ENTRY], env_with(uv, log))
+    (pkg / start.BUILD_INFO).unlink()
+    with pytest.raises(start.Refused, match="build-info.json is missing or not JSON"):
+        start.prepare([COMMIT, str(pkg), str(venv), start.ENTRY], env_with(uv, log))
+    assert ran == [] and calls(log) == [], "no uv or git call before the repository is one to vouch for"
+    assert not venv.exists() and not (venv.parent / f"{COMMIT}.lock").exists()
+    # the allowed one passes and is the one fetched
+    start.prepare([COMMIT, str(package(tmp_path / "good")), str(venv), start.ENTRY], env_with(uv, log))
+    assert calls(log)[-1][-1] == f"mattermost-ai-agent-bus @ git+https://github.com/dembaca/ai-agent-bus@{COMMIT}#subdirectory=mcp"
 
 
 def test_rt_6_20_uv_s_calls_drop_every_variable_that_could_redirect_or_unhash_them() -> None:
@@ -292,7 +337,8 @@ def test_rt_6_20_the_real_start_from_the_extension_s_own_command_and_environment
         good = hashlib.sha256(wheel.read_bytes()).hexdigest()
         (pkg / start.PINS).write_text(f"tiny @ {wheel.as_uri()} \\\n    --hash=sha256:{good}\n")
         (pkg / start.BUILD_PINS).write_text(f"tiny @ {wheel.as_uri()} \\\n    --hash=sha256:{good}\n")
-        (pkg / "build-info.json").write_text(json.dumps({"commit": COMMIT, "version": "0.110.0"}))
+        (pkg / "build-info.json").write_text(json.dumps({"commit": COMMIT, "version": "0.110.0",
+                                                          "repository": "dembaca/ai-agent-bus"}))
         shutil.copy(SCRIPT, pkg / "start.py")
         ws = root / "ws"
         ws.mkdir()

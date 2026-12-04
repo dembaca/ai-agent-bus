@@ -289,6 +289,43 @@ jobs:
           docker rm -f console-test
           exit $status
 
+  # The npm packages as publish.yml makes them (plan row 11), without publishing: the
+  # head packed with plugin.json's version and this repository, `npm pack --dry-run`
+  # of both, their file lists in the log. No id-token, nothing leaves the runner.
+  publish-dry-run:
+    name: npm packages, dry run
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.pkg != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10   # ~1 min, the build pins resolved on PyPI
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          persist-credentials: false
+      # The versions publish.yml's pack job uses.
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
+        with:
+          version: "0.13.4"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with:
+          node-version: "24.22.3"
+      - name: npm 11.21.2
+        run: |
+          npm install -g npm@11.21.2
+          [ "$(npm --version)" = 11.21.2 ] || { echo "::error::npm is $(npm --version), not 11.21.2"; exit 1; }
+      - name: pack-packages.sh, then npm pack --dry-run
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          version="$(jq -r .version .claude-plugin/plugin.json)"
+          scripts/pack-packages.sh "$(git rev-parse HEAD)" "$version" "$RUNNER_TEMP/packages" "$REPOSITORY"
+          for pkg in opencode pi; do
+            (cd "$RUNNER_TEMP/packages/$pkg" && npm pack --dry-run --ignore-scripts)
+            jq '{name, version, repository, private}' "$RUNNER_TEMP/packages/$pkg/package.json"
+          done
+
   # Which areas this run touches, so a job runs only when something it reads
   # changed. A job of its own, with `if:` on the others (not a `paths:` filter on
   # the workflow): a skipped job counts as passed for a required check, and the
@@ -310,6 +347,7 @@ jobs:
       site: ${{ steps.areas.outputs.site }}         # promo site
       console: ${{ steps.areas.outputs.console }}   # console web and console server
       publish: ${{ steps.areas.outputs.publish }}   # the console image (main only)
+      pkg: ${{ steps.areas.outputs.pkg }}           # the npm packages' dry run
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
         with:
@@ -322,8 +360,8 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
-          py=false oc=false pi=false site=false con=false publish=false
-          all() { py=true oc=true pi=true site=true con=true; }
+          py=false oc=false pi=false site=false con=false publish=false pkg=false
+          all() { py=true oc=true pi=true site=true con=true pkg=true; }
           base=""
           [ "$EVENT" = "pull_request" ] && base="$PR_BASE"
           [ "$EVENT" = "push" ] && base="$PUSH_BEFORE"
@@ -350,8 +388,13 @@ jobs:
               [ -n "$f" ] || continue
               # an MCP test reads every tracked shell script, wherever it lies
               case "$f" in *.sh|*.sh.example) py=true ;; esac
+              # what the npm packages are made of, and how they are published
+              case "$f" in
+                opencode/*|pi/*|scripts/pack-packages.sh|scripts/package-start.py|scripts/verify-release-tag.sh) pkg=true ;;
+              esac
               case "$f" in
                 .github/workflows/checks.yml) all ;;
+                .github/workflows/publish.yml) pkg=true ;;
                 .github/actions/*) py=true; con=true ;;
                 mcp/*) py=true; oc=true; pi=true; con=true ;;
                 # the plugin's test reads bin/mm-agent-lib.sh; pi imports the plugin
@@ -390,7 +433,7 @@ jobs:
           fi
           {
             echo "py=$py"; echo "opencode=$oc"; echo "pi=$pi"; echo "site=$site"
-            echo "console=$con"; echo "publish=$publish"
+            echo "console=$con"; echo "publish=$publish"; echo "pkg=$pkg"
           } | tee -a "${GITHUB_OUTPUT:-/dev/stdout}"
 
   # The console image for the lab pilot (ADR-015): built from the repository

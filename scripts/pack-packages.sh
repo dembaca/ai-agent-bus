@@ -2,17 +2,25 @@
 # Lays out the OpenCode plugin and the pi extension as packages for one release
 # (ADR-015, the addition of 2026-12-03, point 3; RT-6.20 step 1, RT-6.27 step 1):
 #
-#   scripts/pack-packages.sh <commit> <version> <out dir>
+#   scripts/pack-packages.sh <commit> <version> <out dir> <repository>
+#
+# <repository> is the GitHub repository the commit is fetched from, <owner>/<name>
+# (the workflow passes ${{ github.repository }}, never a name written here: the
+# repository will be renamed). It must be one of the commit's own start.py's
+# REPOSITORIES, compared exactly, so a fork's workflow fails here, not at a start.
 #
 # <out dir>/opencode and <out dir>/pi each get the commit's own files of the
 # plugin or extension (git archive, never the working tree), the bus skill, the
 # LICENSE, start.py (scripts/package-start.py), build-info.json ({"commit",
-# "version"}), pins.txt (the MCP server's dependencies at that commit's uv.lock,
+# "version", "repository"}), pins.txt (the MCP server's dependencies at that commit's uv.lock,
 # with hashes) and build-pins.txt (what their builds need, with hashes). In package
 # mode the plugin and the extension run start.py, which makes an environment of its
 # own per commit from those pins (the owner's decision of 2026-12-03, bus ask
 # n1:ai-agent-bus-dev:8036); nothing else writes build-info.json and nothing
-# commits it.
+# commits it. Each packed package.json gets the version, the repository npm's
+# provenance and trusted publishing compare ({"type": "git", "url":
+# "git+https://github.com/<repository>.git", "directory": "opencode"|"pi"}) and loses
+# "private", which the checkout's copy keeps so that `npm publish` there refuses.
 #
 # The publishing workflow (plan row 11) calls this from a verified, signed tag;
 # publishing is not done here. Needs git, tar, python3 and uv, and the network
@@ -24,10 +32,11 @@ die() {
   exit 2
 }
 
-[[ $# -eq 3 ]] || die "usage: scripts/pack-packages.sh <commit> <version> <out dir>"
+[[ $# -eq 4 ]] || die "usage: scripts/pack-packages.sh <commit> <version> <out dir> <repository>"
 commit=$1
 version=$2
 out=$3
+repository=$4
 [[ $commit =~ ^[0-9a-f]{40}$ ]] || die "the commit is not 40 lower-case hex digits"
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the version is not x.y.z"
 
@@ -36,6 +45,17 @@ git -C "$repo" cat-file -e "${commit}^{commit}" 2>/dev/null || die "no commit $c
 tagged=$(git -C "$repo" show "${commit}:.claude-plugin/plugin.json" |
   sed -n 's/^ *"version": *"\([0-9.]*\)".*/\1/p' | head -n 1)
 [[ $tagged == "$version" ]] || die "the commit's .claude-plugin/plugin.json says ${tagged:-no version}, not $version"
+# The repositories the commit's own start.py accepts (its REPOSITORIES, read, not run).
+allowed=$(git -C "$repo" show "${commit}:scripts/package-start.py" 2>/dev/null | python3 -I -c '
+import ast, sys
+for node in ast.parse(sys.stdin.read()).body:
+    if isinstance(node, ast.Assign) and [getattr(t, "id", "") for t in node.targets] == ["REPOSITORIES"]:
+        print(" ".join(ast.literal_eval(node.value)))
+') || allowed=""
+[[ -n $allowed ]] || die "the commit's scripts/package-start.py names no REPOSITORIES"
+known=false
+for one in $allowed; do [[ $repository == "$one" ]] && known=true; done
+$known || die "the repository ${repository:0:120} is not one of: $allowed"
 
 [[ -L $out ]] && die "$out is a symbolic link: name the directory itself"
 parent=$(cd "$(dirname "$out")" 2>/dev/null && pwd -P) || die "the parent of $out does not exist"
@@ -84,9 +104,23 @@ lay_out() { # <package dir> <files of the commit's package directory…>
   cp "$work/pins.txt" "$out/$dir/pins.txt"
   cp "$work/build-pins.txt" "$out/$dir/build-pins.txt"
   cp "$work/scripts/package-start.py" "$out/$dir/start.py"
-  printf '{"commit": "%s", "version": "%s"}\n' "$commit" "$version" >"$out/$dir/build-info.json"
+  printf '{"commit": "%s", "version": "%s", "repository": "%s"}\n' "$commit" "$version" "$repository" \
+    >"$out/$dir/build-info.json"
+  # The packed package.json only: the version, the repository, no "private".
+  python3 -I - "$out/$dir/package.json" "$version" "$repository" "$dir" <<'PY'
+import json, sys
+path, version, repository, directory = sys.argv[1:]
+with open(path, encoding="utf-8") as f:
+    data = json.load(f)
+data = {"name": data["name"], "version": version,
+        **{k: v for k, v in data.items() if k not in ("name", "version", "private", "repository")},
+        "repository": {"type": "git", "url": f"git+https://github.com/{repository}.git", "directory": directory}}
+with open(path, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=2)
+    f.write("\n")
+PY
 }
 lay_out opencode server.ts plugin package.json README.md
 lay_out pi mattermost-agent-bus.ts package.json README.md
 
-echo "pack-packages: $out/opencode and $out/pi at $commit ($version)"
+echo "pack-packages: $out/opencode and $out/pi at $commit ($version, $repository)"

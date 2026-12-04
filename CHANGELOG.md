@@ -37,6 +37,36 @@ before 0.5.0 are described in the git history.
   [hosts first](docs/operator-guide.md#hosts-before-a-bridge-that-makes-readable-bots),
   [#566](https://github.com/dembaca/ai-agent-bus/issues/566)).
 
+- **The OpenCode plugin and the pi extension are published on npm (#464, plan row 11;
+  ADR-015, the addition of 2026-12-03, point 3).** `.github/workflows/publish.yml` publishes
+  `@choirbus/opencode` and `@choirbus/pi` (the scope by the owner's answer of 2026-12-04, bus ask
+  n1:ai-agent-bus-dev:8155) on a pushed `v*` tag, in three jobs with their own rights: the tag
+  check (`scripts/verify-release-tag.sh`: the name `v<x.y.z>` in the console's pin form, an
+  annotated tag named as its ref, SSH-signed by a key of the repository variable
+  `RELEASE_SIGNERS`, never a file of the tagged tree, `plugin.json` naming the version, the
+  commit on `main`), the pack of exactly that commit with the tarballs' sha256 as its outputs,
+  and the publish in the environment `npm-publish`, which the owner approves, of the tarballs
+  that match them, through npm's trusted publishing with provenance and no npm token. It has not
+  run yet: the owner's setup comes first (the operator guide's *Publishing the packages*). From
+  0.110.0 every version comes only from the workflow, with provenance; the one exception is a
+  placeholder `0.0.0` of each package that the owner publishes by hand once, with no code and no
+  provenance, so npm can take the trusted publisher (the owner's decision of 2026-12-04, bus ask
+  n1:ai-agent-bus-dev:8490). The tag check takes `main` only as a full ref name, and no git
+  configuration or `GIT_CONFIG_*` variable chooses its verifying program; the pack and publish
+  jobs run exact versions of Node, npm and uv. The
+  informational `release-tag.yml` is gone; its name check is in the tag check.
+  `scripts/pack-packages.sh` takes the repository as a fourth argument (the workflow passes
+  GitHub's own, because of the planned rename), writes it into `build-info.json` and each packed
+  `package.json` (with the version, without `private`), and refuses one that is not on
+  `start.py`'s list; `start.py` fetches the MCP server from that repository, only from its list
+  `REPOSITORIES` (today exactly `dembaca/ai-agent-bus`; the rename's PR changes it in that one
+  place) and only beside its own commit, and refuses anything else before any uv or git call. A
+  package laid out before this change (its `build-info.json` without a repository) starts no
+  server; lay it out again. `opencode/package.json` and `pi/package.json` carry the final names
+  and a `files` list and stay private. `checks.yml` gets a dry run, `npm pack --dry-run` of both,
+  on a pull request that changes them ([RT-6.20 step 1](docs/arc42/06-runtime-view.md#620-opencode-turn-cycle-through-its-plugin),
+  [RT-6.27 step 1](docs/arc42/06-runtime-view.md#627-pi-turn-cycle-through-its-extension), RISK-42).
+
 - **The console shows an agent's readable name (#522, plan row 20, ADR-018).** Where the
   operator console names an agent, the agents list, the asks, the panel, the detail and the
   Progress page, it shows the readable name the login service issued in the agent's attest

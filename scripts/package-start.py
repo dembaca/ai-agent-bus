@@ -13,8 +13,10 @@ where <python> is what `uv python find --no-config --no-project --system '>=3.11
 It makes, once per commit, an environment of its own in <environment dir> (the user's
 cache, `ai-agent-bus/venvs/<commit>`): `uv venv`, then the dependencies from the
 package's `pins.txt` with `--require-hashes` and its build pins `build-pins.txt` with
-`--require-build-hashes`, then the project itself with `--no-deps` from the repository at
-the commit (a git URL takes no hash: it is pinned by its commit), and last a marker that
+`--require-build-hashes`, then the project itself with `--no-deps` from the repository
+that the package's `build-info.json` names (only one of REPOSITORIES, and only for the
+start's own commit) at the commit (a git URL takes no hash: it is pinned by its commit),
+and last a marker that
 names the commit and the digest of both pin files. A later start reuses the environment
 only when that marker matches; a half-made or foreign one is made again. Then it hands
 the process to `<environment>/bin/mattermost-ai-agent-bus-mcp` (exec), whose stdio is
@@ -38,7 +40,14 @@ import time
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
-REPO = "git+https://github.com/dembaca/ai-agent-bus"
+# The repositories a package may name as its source (build-info.json's "repository",
+# which pack-packages.sh takes from GitHub at publish time): exactly these, compared as
+# written, no host, no `.git`, no path. This is the one list: pack-packages.sh reads it
+# from the packed commit's own copy of this file, so the repository's rename changes it
+# here only.
+REPOSITORIES = ("dembaca/ai-agent-bus",)
+GITHUB = "git+https://github.com/"
+BUILD_INFO = "build-info.json"
 DIST = "mattermost-ai-agent-bus"
 ENTRY = "mattermost-ai-agent-bus-mcp"
 PINS = "pins.txt"
@@ -85,7 +94,25 @@ def digest(package: Path) -> str:
     return h.hexdigest()
 
 
-def check_args(commit: str, package: Path, venv: Path) -> None:
+def source(package: Path, commit: str) -> str:
+    """The repository the package's build-info.json names: only one of REPOSITORIES, and
+    only for the start's own commit."""
+    info = package / BUILD_INFO
+    try:
+        data = json.loads(info.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        raise Refused(f"{info} is missing or not JSON: the package starts no server without it") from None
+    if not isinstance(data, dict) or data.get("commit") != commit:
+        raise Refused(f"{info} names another commit than the start's {commit[:12]}")
+    repo = data.get("repository")
+    if not isinstance(repo, str) or repo not in REPOSITORIES:
+        shown = json.dumps(repo, ensure_ascii=True)[:80]
+        raise Refused(f"{info}: the repository {shown} is not one of {', '.join(REPOSITORIES)}")
+    return repo
+
+
+def check_args(commit: str, package: Path, venv: Path) -> str:
+    """The repository to fetch the commit from, once every argument is one to vouch for."""
     if not COMMIT.fullmatch(commit):
         raise Refused("the commit is not 40 lower-case hex digits")
     if not venv.is_absolute() or venv.name != commit or venv.parent.name != "venvs":
@@ -97,6 +124,7 @@ def check_args(commit: str, package: Path, venv: Path) -> None:
             raise Refused(f"{package / name} is missing: the package starts no server without its pins") from None
         if "--hash=sha256:" not in text:
             raise Refused(f"{package / name} holds no hashed pin: the package starts no server without them")
+    return source(package, commit)
 
 
 def ready(venv: Path, commit: str, want: str) -> bool:
@@ -161,7 +189,7 @@ def uv_version(uv: str, env: Mapping[str, str]) -> tuple[int, ...]:
     return tuple(int(x) for x in m.groups()) if m else ()
 
 
-def build(uv: str, commit: str, package: Path, venv: Path, want: str, env: Mapping[str, str],
+def build(uv: str, repo: str, commit: str, package: Path, venv: Path, want: str, env: Mapping[str, str],
           until: float) -> None:
     have = uv_version(uv, env)
     if have < UV_LEAST:
@@ -179,7 +207,7 @@ def build(uv: str, commit: str, package: Path, venv: Path, want: str, env: Mappi
          "-r", str(package / PINS)], env, until)
     run([uv, "pip", "install", "--no-config", "--quiet", *python, "--no-deps",
          "--build-constraints", str(package / BUILD_PINS), "--require-build-hashes",
-         f"{DIST} @ {REPO}@{commit}#subdirectory=mcp"], env, until)
+         f"{DIST} @ {GITHUB}{repo}@{commit}#subdirectory=mcp"], env, until)
     if not (venv / "bin" / ENTRY).is_file():
         raise Refused(f"the environment has no {ENTRY} after the install")
     tmp = venv / (MARKER + ".tmp")
@@ -192,7 +220,7 @@ def prepare(argv: list[str], env: Mapping[str, str]) -> Path:
     if len(argv) != 4 or argv[3] != ENTRY:
         raise Refused(f"usage: start.py <commit> <package dir> <environment dir> {ENTRY}")
     commit, package, venv = argv[0], Path(argv[1]), Path(argv[2])
-    check_args(commit, package, venv)
+    repo = check_args(commit, package, venv)
     named = env.get("UV", "")
     uv = named if os.path.isabs(named) and os.path.isfile(named) else shutil.which("uv")
     if not uv:
@@ -202,7 +230,7 @@ def prepare(argv: list[str], env: Mapping[str, str]) -> Path:
     with locked(venv.parent / f"{commit}.lock", until):
         if not ready(venv, commit, want):
             say(f"making the environment for {commit[:12]} in {venv} (once per release)")
-            build(uv, commit, package, venv, want, clean_env(env), until)
+            build(uv, repo, commit, package, venv, want, clean_env(env), until)
     return venv / "bin" / ENTRY
 
 

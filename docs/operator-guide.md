@@ -738,3 +738,117 @@ its release record). A rotation keeps the pin verified at every step:
 A compromised key is dropped at once from both files, without waiting for a new tag:
 accept `pin: not verified: unknown signer`, with no pin served, until the owner signs a
 new tag with the new key and you pin it.
+
+### Publishing the packages (the repository's owner)
+
+From 0.110.0 the OpenCode plugin and the pi extension are published on npm as
+`@choirbus/opencode` and `@choirbus/pi` by one workflow, `.github/workflows/publish.yml`,
+on a pushed `v*` tag: it verifies the tag (`scripts/verify-release-tag.sh`: the name
+`v<x.y.z>`, an annotated tag signed by a release key, `plugin.json` naming the version,
+the commit on `main`), packs exactly that commit, and publishes the two tarballs it
+hashed through npm's trusted publishing, with provenance and without any npm token
+(the addition of 2026-12-03 to the console's decision, its note *Built (0.110.0):
+publishing*, in [ADR-015](arc42/09-architecture-decisions.md#adr-015-operator-web-console);
+[RT-6.20](arc42/06-runtime-view.md#620-opencode-turn-cycle-through-its-plugin) and
+[RT-6.27](arc42/06-runtime-view.md#627-pi-turn-cycle-through-its-extension) step 1). This
+is the owner's setup, once, not the operator's: it lives in GitHub's and npm's settings,
+never in the tree. Agents never create or push a tag, never publish, never approve the
+environment and never change any of these settings.
+
+**Why the settings and not the workflow guard it.** GitHub runs `publish.yml` from the
+tagged commit, so whoever can push a `v*` tag can push one whose workflow skips its own
+check. The tag check stops a wrong or unsigned tag of an honest push; against a tag
+pushed by someone else only the settings below hold: who may push a `v*` tag (the
+ruleset), who lets the publish job run (the environment's reviewer), and which workflow
+npm takes a publish from (the trusted publisher).
+
+**Order.** The repository will be renamed to `choirbus`, and npm's trusted publisher
+names the repository: set the trusted publishers up only after the rename (or delete
+and recreate them then), otherwise the first publish fails. The rename's pull request
+also adds `dembaca/choirbus` to the list of repositories a package may fetch from
+(`REPOSITORIES` in `scripts/package-start.py`, the one place; `pack-packages.sh` reads it
+there), before the first tag after the rename.
+
+1. **The npm organisation** `choirbus` on npmjs.com, owned by the owner, with
+   two-factor authentication.
+2. **The release keys** as the repository variable `RELEASE_SIGNERS` (Settings,
+   Secrets and variables, Actions, Variables): the owner's public release keys, one per
+   line, `<type> <base64> [comment]`, `ssh-ed25519` or a security key's
+   `sk-ssh-ed25519`, no principal and no options, the form of the console's
+   `CB_CONSOLE_RELEASE_SIGNERS_FILE`. A variable, not a secret: the keys are public,
+   and the log may show them. The workflow refuses to publish while it is empty.
+3. **The environment `npm-publish`** (Settings, Environments): the owner as required
+   reviewer, and deployment limited to selected tags with the pattern `v*`. Leave
+   "Prevent self-review" off: the owner pushes the tag and approves the run. The
+   publish job waits there until the owner approves it; it is the only job with
+   `id-token: write`.
+4. **A tag ruleset** for `refs/tags/v*` (Settings, Rules, Rulesets, a tag ruleset,
+   active): restrict creations, restrict updates, restrict deletions, block force
+   pushes; tags are never moved. Its bypass list holds only what the owner pushes tags
+   with and the agents' token does not carry. A fine-grained token acts as the account
+   that made it, so a bypass by role or by user (the owner, repository admin) would let
+   the agents' token through too if it is the owner's account; a deploy key the owner
+   alone holds is one way that keeps them apart (to be confirmed against GitHub's
+   rulesets documentation at setup).
+5. **The agents' own token** (the owner's answer of 2026-12-04, bus ask
+   n1:ai-agent-bus-dev:8367): a fine-grained personal access token for this repository
+   only, with the permissions Contents and Pull requests (read and write; Metadata read
+   comes with them) and nothing else: no Administration, no Environments, no
+   Deployments, no Actions, no Variables. Give it an expiry (90 days, say). The agents'
+   `gh` reads it from `GH_TOKEN` in the environment their sessions start with (under
+   corral the sandbox's environment, outside it the harness's), never from a file in a
+   repository and never from the owner's own `gh` login. Renew it before it expires
+   with a new token of the same permissions, set it, and revoke the old one; a leaked
+   one is revoked at once. With it the agents cannot change the ruleset, the
+   environment, the variable or the trusted publisher, cannot approve the publish job,
+   and, outside the ruleset's bypass, cannot push a `v*` tag: the guards above become
+   limits. Without the Workflows permission it cannot push a change under
+   `.github/workflows/` either; such a branch is then pushed by the owner. Until it is
+   in place the agents' `gh` acts with the owner's token, and the ruleset and the
+   reviewer are rules the agents keep, not limits
+   ([RISK-42](arc42/11-risks-and-technical-debt.md)).
+6. **A placeholder `0.0.0` of each package, by hand, once** (the owner's decision of
+   2026-12-04, bus ask n1:ai-agent-bus-dev:8490): npm takes a trusted publisher only for a
+   package that exists. The owner publishes a tiny package of each name from his own
+   machine, with no code in it: a `package.json` (`name` `@choirbus/opencode` or
+   `@choirbus/pi`, `version` `0.0.0`, a description that names it a placeholder, the
+   license) and a README that points to the project, nothing else:
+
+   ```bash
+   npm publish --tag bootstrap --ignore-scripts --access public
+   ```
+
+   in each of the two directories. These two placeholders are the one exception to "only
+   by the workflow": no code, no provenance. Version 0.110.0 and every later one comes
+   only from the workflow, with provenance.
+7. **The trusted publisher, per package** (on npmjs.com, the package's settings,
+   Trusted publishing, GitHub Actions; or `npm trust github <package> …
+   --allow-publish`, to be confirmed against `npm help trust`): the repository
+   (`dembaca/ai-agent-bus`, after the rename `dembaca/choirbus`), the workflow file
+   `publish.yml`, the environment `npm-publish`, publishing allowed; set up after the
+   rename. Then, in the package's Publishing access, "Require two-factor authentication
+   and disallow tokens", so no token publishes beside the workflow.
+
+**Reading the settings back** (read-only; `{owner}/{repo}` is the repository `gh` is in):
+
+```bash
+gh api 'repos/{owner}/{repo}/rulesets' --jq '.[] | select(.target == "tag") | {id, name, enforcement}'
+gh api 'repos/{owner}/{repo}/rulesets/<id>' \
+  --jq '{enforcement, conditions, rules: [.rules[].type], bypass_actors}'
+gh api 'repos/{owner}/{repo}/environments/npm-publish' \
+  --jq '{protection_rules, deployment_branch_policy}'
+gh api 'repos/{owner}/{repo}/environments/npm-publish/deployment-branch-policies' \
+  --jq '.branch_policies[] | {name, type}'
+gh api 'repos/{owner}/{repo}/actions/variables/RELEASE_SIGNERS' --jq .value
+```
+
+The ruleset should show `enforcement: active`, the condition `refs/tags/v*`, the rules
+`creation`, `update`, `deletion` and `non_fast_forward`, and no bypass the agents'
+token carries; the environment a `required_reviewers` rule naming the owner and one
+policy `v*` of type `tag`.
+
+**A release, then.** After the owner pushes the signed tag (see *The version pin and its
+signature check* above for the tag itself), the workflow's verify and pack jobs run, and
+the publish job waits for the owner's approval in the Actions tab. A re-run for a version
+npm already has ends at npm's refusal, which the job names as such: a version is
+published once and never replaced; a fix is a new version from a new signed tag.
