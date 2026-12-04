@@ -18,7 +18,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/signing"
+	"github.com/dembaca/choirbus/services/bridge/internal/signing"
 )
 
 func main() {

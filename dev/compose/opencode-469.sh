@@ -120,7 +120,7 @@ OCENV=(
   "XDG_STATE_HOME=$STATE" "XDG_CACHE_HOME=$OCHOME/.cache" "TMPDIR=$OCHOME/tmp"
   "CB_AGENT_BUS_ROOT=$REPO"
   "CB_MM_CHAT_URL=http://localhost:8065" "CB_MM_TEAM=agents" "CB_MM_CHANNEL=agents"
-  "CB_MM_PROJECT_CHANNEL=web-app,core-infra" "CB_MM_BRIDGE_BOT=agent-bus-bridge"
+  "CB_MM_PROJECT_CHANNEL=web-app,core-infra" "CB_MM_BRIDGE_BOT=choirbus-bridge"
   "CB_NATS_URL=tls://localhost:4222" "CB_NATS_CA_FILE=$HERE/secrets/ca.pem"
   "CB_NATS_HOMES=web-app,core-infra,agents"
   "CB_LOGIN_ISSUER=$ISSUER" "CB_LOGIN_CLIENT_ID=agent-bus" "CB_TRUSTED_HUMANS=alice"

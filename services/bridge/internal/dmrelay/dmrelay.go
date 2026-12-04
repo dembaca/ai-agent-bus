@@ -59,9 +59,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mirror"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/requests"
+	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
+	"github.com/dembaca/choirbus/services/bridge/internal/mm"
+	"github.com/dembaca/choirbus/services/bridge/internal/requests"
 )
 
 // The bounds.

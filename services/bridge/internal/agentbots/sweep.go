@@ -5,9 +5,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/config"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/registrar/core"
-	mm "github.com/dembaca/ai-agent-bus/services/bridge/internal/registrar/mattermost"
+	"github.com/dembaca/choirbus/services/bridge/internal/config"
+	"github.com/dembaca/choirbus/services/bridge/internal/registrar/core"
+	mm "github.com/dembaca/choirbus/services/bridge/internal/registrar/mattermost"
 )
 
 // The sweep's settings (RT-6.44 step 8, issue #151 step 2); the keep time's

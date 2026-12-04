@@ -21,8 +21,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mirror"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/netloc"
+	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
+	"github.com/dembaca/choirbus/services/bridge/internal/netloc"
 )
 
 // StatusError is Mattermost's answer to one request. Create, React and Unreact

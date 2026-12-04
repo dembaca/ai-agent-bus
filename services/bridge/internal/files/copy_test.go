@@ -12,8 +12,8 @@ import (
 	natsserver "github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mirror"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/requests"
+	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
+	"github.com/dembaca/choirbus/services/bridge/internal/requests"
 )
 
 // positions is the homes' reader positions, set by the test.

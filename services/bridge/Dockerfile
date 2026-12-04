@@ -3,7 +3,7 @@
 # The build context is services/bridge/, so the module's own go.mod is the only
 # one used:
 #
-#   docker build -f services/bridge/Dockerfile -t ai-agent-bus-bridge services/bridge
+#   docker build -f services/bridge/Dockerfile -t choirbus-bridge services/bridge
 #
 # Both stages pin their base image by digest (the same ones as the login
 # service's image): a tag can be moved, a digest cannot, so the image changes

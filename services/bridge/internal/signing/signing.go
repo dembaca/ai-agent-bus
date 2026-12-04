@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/registrar/core"
+	"github.com/dembaca/choirbus/services/bridge/internal/registrar/core"
 )
 
 // TTL is the lifetime of the claims the attestor signs itself. The mode,

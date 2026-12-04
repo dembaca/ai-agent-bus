@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/agentbots"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/config"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/presence"
+	"github.com/dembaca/choirbus/services/bridge/internal/agentbots"
+	"github.com/dembaca/choirbus/services/bridge/internal/config"
+	"github.com/dembaca/choirbus/services/bridge/internal/mm"
+	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 )
 
 func TestPiece9NeedsTheAgentsOwnBots(t *testing.T) {

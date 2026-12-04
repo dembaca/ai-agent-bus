@@ -11,8 +11,8 @@ import (
 
 	"github.com/nats-io/nats.go"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/theft"
+	"github.com/dembaca/choirbus/services/auth/internal/notices"
+	"github.com/dembaca/choirbus/services/auth/internal/theft"
 )
 
 // The theft check (decision 10, step 3 of #154): a session alternating between

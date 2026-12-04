@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
+	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 const (

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/registrar/core"
+	"github.com/dembaca/choirbus/services/bridge/internal/registrar/core"
 )
 
 const testKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGP3bXHhZ0mM0b8o0mZ0sh6o6rGm0yQp0i0a0b0c0d0e"

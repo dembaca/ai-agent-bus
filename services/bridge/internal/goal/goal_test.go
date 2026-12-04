@@ -12,8 +12,8 @@ import (
 	natsserver "github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/presence"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/requests"
+	"github.com/dembaca/choirbus/services/bridge/internal/presence"
+	"github.com/dembaca/choirbus/services/bridge/internal/requests"
 )
 
 var now = time.Date(2026, 11, 28, 23, 0, 0, 0, time.UTC)

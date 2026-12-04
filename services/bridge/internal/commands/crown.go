@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/presence"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/registrar/core"
+	"github.com/dembaca/choirbus/services/bridge/internal/presence"
+	"github.com/dembaca/choirbus/services/bridge/internal/registrar/core"
 )
 
 // errNotYet is a record the bridge cannot say yet (503): the crown claims, the

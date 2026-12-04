@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/message"
+	"github.com/dembaca/choirbus/services/bridge/internal/message"
 )
 
 type fakeSink struct {

@@ -15,8 +15,8 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/message"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mirror"
+	"github.com/dembaca/choirbus/services/bridge/internal/message"
+	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 )
 
 func open(t *testing.T) (*KV, *nats.Conn) {

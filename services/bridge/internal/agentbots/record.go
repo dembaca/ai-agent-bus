@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/presence"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/registrar/core"
+	"github.com/dembaca/choirbus/services/bridge/internal/presence"
+	"github.com/dembaca/choirbus/services/bridge/internal/registrar/core"
 )
 
 // The bot record (RT-6.44 step 3, ADR-014 phase 5 piece 2): the bridge says

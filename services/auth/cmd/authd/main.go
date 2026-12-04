@@ -15,11 +15,11 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/app"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/config"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/dircli"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/envname"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/httpserver"
+	"github.com/dembaca/choirbus/services/auth/internal/app"
+	"github.com/dembaca/choirbus/services/auth/internal/config"
+	"github.com/dembaca/choirbus/services/auth/internal/dircli"
+	"github.com/dembaca/choirbus/services/auth/internal/envname"
+	"github.com/dembaca/choirbus/services/auth/internal/httpserver"
 )
 
 // Exit codes. 0 is a clean stop; 2 is a configuration the service refuses to

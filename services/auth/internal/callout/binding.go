@@ -15,8 +15,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 // BindingStore keeps the proven bindings durably (directory.Anchors has it).

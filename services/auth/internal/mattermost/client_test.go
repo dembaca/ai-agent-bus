@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
+	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 // server answers the few REST routes the client uses, as Mattermost does:

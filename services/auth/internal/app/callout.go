@@ -21,15 +21,15 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/nats-io/nkeys"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/admin"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/callout"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/consumers"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/envname"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/mattermost"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/theft"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
+	"github.com/dembaca/choirbus/services/auth/internal/admin"
+	"github.com/dembaca/choirbus/services/auth/internal/callout"
+	"github.com/dembaca/choirbus/services/auth/internal/consumers"
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/envname"
+	"github.com/dembaca/choirbus/services/auth/internal/mattermost"
+	"github.com/dembaca/choirbus/services/auth/internal/notices"
+	"github.com/dembaca/choirbus/services/auth/internal/theft"
+	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 // ErrConfig marks a configuration the service refuses to start with.

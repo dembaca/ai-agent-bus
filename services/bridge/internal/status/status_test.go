@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/presence"
+	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 )
 
 var now = time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)

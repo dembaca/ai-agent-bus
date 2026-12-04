@@ -15,9 +15,9 @@ import (
 
 	"github.com/nats-io/nkeys"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/callout"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/envname"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
+	"github.com/dembaca/choirbus/services/auth/internal/callout"
+	"github.com/dembaca/choirbus/services/auth/internal/envname"
+	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 func env(over map[string]string) *envname.Env { return envname.New(envname.Map(envMap(over)), nil) }

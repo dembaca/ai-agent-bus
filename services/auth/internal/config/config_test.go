@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/envname"
+	"github.com/dembaca/choirbus/services/auth/internal/envname"
 )
 
 // env returns a reader that answers from a map, so the tests never touch the

@@ -8,7 +8,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/consumers"
+	"github.com/dembaca/choirbus/services/auth/internal/consumers"
 )
 
 // RT-6.46 step 4, decision 9 (0.108.0): a person's login makes one goals consumer on GOALS for

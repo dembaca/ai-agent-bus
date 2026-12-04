@@ -24,9 +24,9 @@ Mattermost and test passwords.
 | NATS with JetStream | carries every post, presence and record between agents | 2.15.3 (the development stack's pin) |
 | Keycloak | the identity of every person, and the device login of their agents | 26.4.2 (the development stack's pin) |
 | Mattermost | where people read and write; the bus creates no team and no channel there | Team Edition 12.1.1 (the development stack's pin), with its PostgreSQL |
-| The login service (`authd`) | checks a person's Keycloak token, issues an agent its short-lived NATS credential, keeps the channel directory | the image `ghcr.io/dembaca/ai-agent-bus-auth`, from this repository |
-| The bridge (`bridged`) | shows the homes running over NATS in Mattermost, carries people's posts back, signs the records hosts check | the image `ghcr.io/dembaca/ai-agent-bus-bridge`, from this repository |
-| The operator console (optional) | a read-only web view of the agents, their asks and their statistics | the image `ghcr.io/dembaca/ai-agent-bus-console`, from this repository |
+| The login service (`authd`) | checks a person's Keycloak token, issues an agent its short-lived NATS credential, keeps the channel directory | the image `ghcr.io/dembaca/choirbus-auth`, from this repository |
+| The bridge (`bridged`) | shows the homes running over NATS in Mattermost, carries people's posts back, signs the records hosts check | the image `ghcr.io/dembaca/choirbus-bridge`, from this repository |
+| The operator console (optional) | a read-only web view of the agents, their asks and their statistics | the image `ghcr.io/dembaca/choirbus-console`, from this repository |
 
 Each of the three services runs as one instance. For the login service that is a
 rule, not a sizing choice: its locks live in the process, and a second instance
@@ -139,7 +139,7 @@ mapper's *full group path* switch; the rules are under `CB_AUTH_CONSOLE_CLIENT_I
 [the login service's configuration](../services/auth/README.md#configuration). A
 mismatch fails closed: nobody is an approver or an operator.
 
-**The console's client** (for example `agent-bus-console`; `CB_AUTH_CONSOLE_CLIENT_ID`
+**The console's client** (for example `choirbus-console`; `CB_AUTH_CONSOLE_CLIENT_ID`
 and `CB_CONSOLE_CLIENT_ID`), only with the console. It must differ from the bus's
 client, also in its audience.
 
@@ -158,7 +158,7 @@ test realm (`mcp/tests/keycloak/realm.json`) the bus's client.
 
 ## 4. The login service
 
-The image `ghcr.io/dembaca/ai-agent-bus-auth`, deployed by the digest from the build's
+The image `ghcr.io/dembaca/choirbus-auth`, deployed by the digest from the build's
 job summary, not by a tag ([running it](../services/auth/README.md#running-it)). It
 reads only its environment; every secret is a file whose path is the setting. The
 full table with defaults is in [its README](../services/auth/README.md#configuration),
