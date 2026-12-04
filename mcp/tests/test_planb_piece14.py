@@ -196,15 +196,16 @@ def test_the_environment_switch_never_counts(monkeypatch: pytest.MonkeyPatch) ->
     assert port.bot_needed() == "plan B piece 1 is off in ~guest"
 
 
-def test_a_stats_channel_on_mattermost_needs_a_bot(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The stats channel counts as over NATS through the home's piece 13 (STATS written to NATS
-    alone); bot_needed checks the home's pieces first, so it names that piece."""
+def test_the_stats_never_keep_a_session_on_a_bot(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#542 (RT-6.10 step 8, RT-6.18 step 13): the STATS go on NATS alone, so the stats channel
+    is no reason for a bot: with stats on and every channel and piece on, none is needed; a
+    piece off is named by its channel, never as the stats channel."""
     monkeypatch.setenv("CB_MM_STATS_CHANNEL", "agents-stats")
     bus = Bus()
-    bus.pieces["home"] = ALL - {13}
     port, _, _ = _port(bus)
+    assert stats.channel() == "agents-stats" and port.bot_needed() == ""
+    bus.pieces["home"] = ALL - {13}
     assert port.bot_needed() == "plan B piece 13 is off in ~home"
-    assert stats.channel() == "agents-stats"
 
 
 # --- who may wait for the decision -----------------------------------------------------------

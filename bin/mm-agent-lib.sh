@@ -12,7 +12,8 @@ source "${BASH_SOURCE[0]%/*}/mm-agent-symbols.sh"
 # set (${VAR+set}), a value that is exactly ${NAME} (a manifest's unexpanded
 # placeholder) counts as unset and is dropped. An old name set without NEW
 # refuses: "<OLD> is no longer read since 0.106.0; set <NEW> instead" goes to
-# CB_ENV_ERR and the return is 2, since ignoring it would drop the setting
+# CB_ENV_ERR (for a NEW in CB_ENV_UNREAD: "…, and nothing on a host replaces it:
+# remove it") and the return is 2, since ignoring it would drop the setting
 # without a word, for some a protection. Names that are set to different values
 # refuse alike (CB_ENV_ERR names them, never a value). An old name beside an
 # equal NEW logs once per process that it can go (not in a keyless sandbox:
@@ -34,6 +35,9 @@ CB_ENV_HOOK_WRITTEN=" MM_CHAT_URL MATTERMOST_URL MM_BOT_USERNAME MM_BOT_USER_ID 
  MM_CHANNEL MM_CHANNEL_ID MM_AGENT_KIND MM_STATS_CHANNEL MM_CHANNEL_PUSH MM_RESPONSIBLE_HUMAN
  MM_TRUSTED_HUMANS MM_TRUSTED_HUMAN_USER_IDS MM_PROJECT_CHANNEL MM_PROJECT_CHANNEL_ID "
 CB_ENV_HOOK_WRITTEN="${CB_ENV_HOOK_WRITTEN//$'\n'/ }"
+# New names nothing on a host reads any more (config.UNREAD, the same set; a test holds both
+# to it): an old name of one set alone refuses with "remove it", not "set <NEW> instead".
+CB_ENV_UNREAD=" CB_RELEASE_SIGNERS CB_RELEASE_URL "
 mm_env_warn() {
   local f
   if [[ "${CB_ENV_QUIET:-}" == 1 ]]; then
@@ -83,7 +87,11 @@ mm_env() {
     return 0
   fi
   if [[ "$CB_ENV_INTERNAL" != *" $new "* ]]; then
-    CB_ENV_ERR+="${CB_ENV_ERR:+; }${from} is no longer read since 0.106.0; set ${new} instead"
+    if [[ "$CB_ENV_UNREAD" == *" $new "* ]]; then
+      CB_ENV_ERR+="${CB_ENV_ERR:+; }${from} is no longer read since 0.106.0, and nothing on a host replaces it: remove it"
+    else
+      CB_ENV_ERR+="${CB_ENV_ERR:+; }${from} is no longer read since 0.106.0; set ${new} instead"
+    fi
     if [[ "$CB_ENV_HOOK_WRITTEN" == *" $from "* ]] && mm_env_keyless; then
       CB_ENV_ERR+=" (an old corral host hook wrote it here, from a release before 0.103.0: remove the mm-bus entries under preStart and postEnd in ~/.config/corral/config.yml)"
     fi
@@ -868,8 +876,8 @@ mm_lease_sec() {
 
 # Overhead counters (RT-6.9): one JSON line per event in stats-<uid>.jsonl,
 #   mm_stat KIND [key=value …]     e.g. mm_stat wake reason=digest
-# Counted by hooks, listener and MCP server, posted once at session end to
-# CB_MM_STATS_CHANNEL (default agents-stats); CB_MM_STATS_CHANNEL=off counts nothing.
+# Counted by hooks, listener and MCP server, which publishes the parts on NATS, never
+# to the chat (#542); CB_MM_STATS_CHANNEL=off counts nothing.
 # In a keyless corral session the server's state dir is on the host (RT-6.18):
 # the counter goes to its hook API instead (POST /v1/stat, at most 1 s).
 # Never fails, never prints: a counter must not disturb a session.

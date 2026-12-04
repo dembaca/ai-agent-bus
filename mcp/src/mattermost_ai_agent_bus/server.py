@@ -321,10 +321,12 @@ async def _settle_session(timeout: float = SETTLE_SEC) -> bool:
 
 
 async def _final_stats_on_nats(timeout: float = 5.0) -> None:
-    """RT-6.43 step 7: the session's last STATS part on NATS too, while the bus still runs; the
-    exit handler posts the same object to the chat (stats.final). Nothing for a bot kept for
-    `--continue`, which posts no last part either. Never raises."""
-    if stats.nats_publish is None or _client is None or _exit_handled or _client.keeps_bot_on_exit:
+    """RT-6.43 step 7: the session's last STATS part on NATS, while the bus still runs, with a
+    bot or without; nothing goes to the chat (#542), the exit handler only says what became of
+    it (stats.end). Once it went out, not again. Nothing for a bot kept for `--continue`, which
+    sends no last part. Never raises."""
+    if (stats.nats_publish is None or _client is None or _exit_handled or _client.keeps_bot_on_exit
+            or stats.final_nats == "published"):
         return
     try:
         stats.final_nats = await asyncio.wait_for(stats.publish_nats(stats.final(VERSION, _fixed())), timeout)
@@ -3073,29 +3075,6 @@ async def coordinator(action: str = "who", scope: str = "home", to: str = "") ->
     return _out("coordinator", {"action": action, "result": out or "(no coordinator)"})
 
 
-@tool()
-async def stats_report(versions: int = 3) -> str:
-    """The bus's overhead per plugin version from the stats channel (RT-6.9):
-    the newest `versions`. Read-only."""
-    name = stats.channel()
-    if not name:
-        return _refused("stats_report", "stats are off (CB_MM_STATS_CHANNEL)")
-    # No bot: no reader on STATS for an agent, the console's stats page is the place (RT-6.43
-    # step 7). Not in the docstring: the model reads that every turn.
-    if identity.bot_less(_get_client()):
-        return _refused("stats_report", stats.CONSOLE_POINTER)
-    try:
-        rows = await stats.read_report(_get_client(), name)
-    except Exception as exc:  # noqa: BLE001 — off the bus, the channel missing or not readable
-        if stats.over_nats(_get_client()):  # plan B piece 13: no token to read with, no reader on NATS
-            why = str(exc).split(" for url ")[0] or type(exc).__name__
-            return _refused("stats_report", f"cannot read ~{name}: {why}; this home's STATS are on NATS "
-                            "and an agent cannot read them there yet"[:300])
-        why = str(exc).split(" for url ")[0] or type(exc).__name__
-        return _refused("stats_report", f"cannot read ~{name}: {why}"[:300])
-    return _out("stats_report", {"channel": name, "versions": stats.brief(rows[-max(1, versions):])})
-
-
 async def _goal_read(client: ChatPort, rec: dict[str, Any] | None) -> dict[str, Any]:
     """The record, and what a reader may take from it (RT-6.46 step 8): a record whose `by`
     is an agent foreign to this session gives it no task and no "waits on you" — data only."""
@@ -4125,8 +4104,7 @@ def _tools() -> tuple[Callable[..., Any], ...]:
     """The tools this session has: the base set, and what its configuration
     adds (the host's session pair, the channel's push check)."""
     tools: tuple[Callable[..., Any], ...] = (bus_info, announce, get_me, post_message, reply_in_thread, ask_human,
-             resolve_ask, coordinator, get_thread, get_file, attach_text, list_recent, wait_for_events,
-             stats_report)
+             resolve_ask, coordinator, get_thread, get_file, attach_text, list_recent, wait_for_events)
     if not HOST_MANAGED:
         tools += (session_start, session_end)
     if PUSH:
@@ -4153,14 +4131,16 @@ stats.set_source(lambda: (VERSION, _fixed()))
 
 def _nats_bye_sync(timeout: float = NATS_BYE_SEC) -> None:
     """The exit work of a signal or a parent gone, outside the event loop's thread: a session
-    without a bot publishes its last STATS part, posts its BYE over NATS and stops its bus (the
-    presence's bye) on the loop that still runs, in that order, all within `timeout`; what does
-    not fit is skipped (RT-6.2, RT-6.43 step 7, RT-6.10 error handling; the host process did
-    this on SIGTERM before plan B piece 14d). Nothing when the lifespan's end did it or the
-    loop is gone; never raises."""
+    with a NATS link publishes its last STATS part (with a bot too: no chat line backs it up,
+    #542); one without a bot then posts its BYE over NATS and stops its bus (the presence's
+    bye), on the loop that still runs, in that order, all within `timeout`; what does not fit
+    is skipped (RT-6.2, RT-6.43 step 7, RT-6.10 error handling; the host process did this on
+    SIGTERM before plan B piece 14d). Nothing when the lifespan's end did it or the loop is
+    gone; never raises."""
     loop = _loop
+    bot_less = _client is not None and identity.bot_less(_client)
     if (loop is None or loop.is_closed() or not loop.is_running() or _nats_bye_tried
-            or _client is None or not identity.bot_less(_client)):
+            or _client is None or not (bot_less or stats.nats_publish is not None)):
         return
     try:
         if asyncio.get_running_loop() is loop:
@@ -4170,8 +4150,9 @@ def _nats_bye_sync(timeout: float = NATS_BYE_SEC) -> None:
 
     async def go() -> None:
         await _final_stats_on_nats(NATS_STATS_SEC)
-        await _bye_on_nats(NATS_BYE_POST_SEC)
-        await compose.stop_nats(_client)
+        if bot_less:
+            await _bye_on_nats(NATS_BYE_POST_SEC)
+            await compose.stop_nats(_client)
 
     try:
         asyncio.run_coroutine_threadsafe(go(), loop).result(timeout)
@@ -4188,7 +4169,7 @@ def _cleanup_on_exit() -> None:
         _hook_api.remove_file()
     if _exit_handled or _client is None:
         return
-    _nats_bye_sync()  # without a bot: the BYE over NATS (bye_sync below needs the token)
+    _nats_bye_sync()  # the last STATS part; without a bot the BYE over NATS (bye_sync needs a token)
     _exit_handled = True
     if _client.keeps_bot_on_exit:
         # The bot lives on for `claude --continue`; so does its counter file,
@@ -4200,10 +4181,8 @@ def _cleanup_on_exit() -> None:
         log.info("BYE: %s", ownpost.bye_sync(_client, identity.key_now(_client)))
     except Exception as exc:  # noqa: BLE001 — never block teardown
         log.info("BYE skipped: %s", exc)
-    try:
-        data = stats.final(VERSION, _fixed())
-        if data:
-            log.info("overhead stats: %s", stats.post_sync(_client, data))
+    try:  # RT-6.9 step 2: the last part went on NATS or is lost; no chat line (#542)
+        log.info("overhead stats: %s", stats.end(stats.final(VERSION, _fixed())))
     except Exception as exc:  # noqa: BLE001 — never block teardown
         log.info("overhead stats skipped: %s", exc)
     outcome = _client.shutdown_sync()

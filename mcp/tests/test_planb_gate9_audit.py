@@ -881,14 +881,6 @@ async def _(a: Audit) -> None:
     assert any("the audit's post" in json.dumps(e) for e in events), events
 
 
-@row("stats_report")
-async def _(a: Audit) -> None:
-    """Gate 7 (#350): without a bot the tool reads no STATS and points to the console's
-    stats page."""
-    out = json.loads(await server.stats_report())
-    assert "console's stats page" in out.get("refused", "")
-
-
 @row("channel_ok")
 async def _(a: Audit) -> None:
     """The channel check's confirm, with the pusher's own code so the whole tool runs."""

@@ -5,8 +5,9 @@ Each MCP server publishes each part of its STATS line on ``<stats>.<name>`` (str
 ``STATS``). Every line is decoded strictly with ``stats.decode_line`` — strings only in
 ``v``, ``sid``, ``rt`` and ``kind``, each by its pattern; keys from the allow list of
 ``stats.py``, others ignored and never shown — and a line that breaks a rule is dropped
-whole with a warning that carries none of it. The reports are computed with ``stats.py``,
-the numbers ``stats_report`` gives on the same lines: the bus overhead share of all tokens
+whole with a warning that carries none of it. The reports are computed with ``stats.py``
+(``report()`` and its summaries; the console's stats page is the one reader since the
+MCP tool ``stats_report`` went in 0.110.0, #542): the bus overhead share of all tokens
 per version over 7 days, the asks over 24 hours and 7 days, the bus traffic by category over
 7 days (RT-6.9 step 3: exact counts, grouped by ``stats.CATEGORY_OF``) and the tokens by
 category over 7 days (an estimate, marked so: one stacked bar of task work, bus overhead and

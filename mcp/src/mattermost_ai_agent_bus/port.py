@@ -113,7 +113,7 @@ class ChatPort(Protocol):
 
     async def guest_channel_ids(self) -> set[str]:
         """The guest channels (RT-6.22): every channel the bot is a member of
-        other than its home, the lobby and the stats channel; raises when the
+        other than its home and the lobby; raises when the
         memberships cannot be read."""
         ...
 
