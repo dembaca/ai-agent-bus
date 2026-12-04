@@ -17,15 +17,18 @@ from typing import Any, Collection, Mapping
 BY = ("home", "repo", "owner", "status", "none")
 SCOPES = ("mine", "trusting", "everyone")
 
-# The state words by status group, as the list's filter held them (agents.ts):
-# presence v1 says online/away until the state words arrive.
+# The state words by status group (the card's word is Fleet.state_of's, ADR-015 point 5):
+# `waiting` an agent with an ask no human answered yet; an MCP server before 0.105.0
+# states no word, so its card says the presence's online/away; `bus` and `silent` are
+# words of the Mattermost status text, kept so an older word still lands in its group.
 STATUS_GROUPS: dict[str, tuple[str, ...]] = {
+    "waiting": ("waiting",),
     "working": ("working", "bus"),
     "listening": ("listening", "online"),
     "idle": ("idle", "away", "silent"),
     "offline": ("offline",),
 }
-STATUS_ORDER = ("working", "listening", "idle", "offline", "other")
+STATUS_ORDER = ("waiting", "working", "listening", "idle", "offline", "other")
 
 
 def status_of(state: str) -> str:

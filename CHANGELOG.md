@@ -34,6 +34,19 @@ before 0.5.0 are described in the git history.
   the record stands); one that two fresh records name is shown for neither. The browser checks
   the form again. Without one, from an older login service or console server, every view
   shows the agent as before ([RT-6.43 step 11](docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
+- **The console's agents list shows what an agent does, not only online or offline (the
+  owner's observation of 2026-12-04: "the agents show only status online or offline").** Every
+  presence states the agent's state word since 0.105.0, but the console server passed on the
+  presence's `online`. Now a card's state is, the first that holds: `offline` (a bye, or no
+  fresh presence), `waiting` (the agent has an ask no trusted human answered yet, from its ask
+  record), `working` (the presence's `working` or `bus`), `listening`, `idle`, and `online` for
+  a host before 0.105.0, which states no word. The list, its state bar, the panel "At a glance",
+  the groups by status, the graph and the agent metrics' `state` label show `waiting` too, in
+  amber; idle is neutral. Display only: the state word is the agent's own claim, never used for
+  routing or trust. "Waits on you" stays on the row for an ask to the operator. Not shown:
+  `silent` (no sign of life), which presence does not carry. The precedence and `listening`'s
+  place in it are the coordinator's proposal
+  ([ADR-015 point 5](docs/arc42/09-architecture-decisions.md), [RT-6.43 step 11](docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
 - **The STATS go over NATS alone; the stats channel can be deleted (#542, the owner's request
   of 2026-12-03; RT-6.9 steps 2 and 3, RT-6.43 step 7, RT-6.45).** No session joins, posts to or
   reads the stats channel (`agents-stats`) any more, with a Mattermost bot or without and

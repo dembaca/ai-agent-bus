@@ -438,8 +438,8 @@ export function App({ api }: { api: ConsoleApi }) {
   )
 }
 
-/** The list's order = the state words, in the order the docs list them, the
- * presence v1 words among them; unknown states sort after. */
+/** The list's order = the state words in AGENT_STATES' order (the server's
+ * precedence, offline last); unknown states sort after. */
 function inColumnOrder(all: AgentCard[]): AgentCard[] {
   const rank = new Map(AGENT_STATES.map((s, i) => [s, i]))
   return [...all].sort((a, b) =>

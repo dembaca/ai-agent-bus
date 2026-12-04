@@ -204,7 +204,8 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
   )
 }
 
-const STATE_ORDER = ["working", "listening", "idle", "offline", "other"] as const
+/** The status groups in the server's order (groups.STATUS_ORDER): waiting on a human first. */
+export const STATE_ORDER = ["waiting", "working", "listening", "idle", "offline", "other"] as const
 
 /** The small stacked bar of a group's states, with its numbers in the title. */
 export function StateBar({ states, total }: { states: Record<string, number>; total: number }) {

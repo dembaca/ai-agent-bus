@@ -731,3 +731,63 @@ def test_an_alias_two_fresh_records_name_is_shown_for_neither() -> None:
     feed(f, *rows)
     assert [c["alias"] for c in f.cards()] == ["", ""]
     assert f.alias_of("b") == ""
+
+
+# --- the state word the card shows (ADR-015 point 5, RT-6.43 step 11) ----------------------
+
+def _stated(state: str | None, at: float = 1000.0, seq: int = 1) -> tuple[str, bytes, str]:
+    return (*presence_with(AGENT_A, PresenceCard(state=state)),
+            ack("PRESENCE", "console", seq, seq, at))
+
+
+def _ask_record(at: float, seq: int, answered: bool = False) -> tuple[str, bytes, str]:
+    from mattermost_ai_agent_bus.natsbus import OpenAsk, encode_ask_record
+    record = encode_ask_record([OpenAsk(mm="a" * 26, kind="question", human="-", title="x",
+                                        asked=int(at), answered=answered)], int(at))
+    return f"presence.ask.dev.{AGENT_A}", record, ack("PRESENCE", "console", seq, seq, at)
+
+
+@pytest.mark.parametrize(("stated", "shown"), [
+    ("working", "working"), ("bus", "working"), ("listening", "listening"), ("idle", "idle"),
+])
+def test_the_card_shows_the_state_word_the_presence_states(stated: str, shown: str) -> None:
+    """Since 0.105.0 a presence states its state word; `bus` is work and shows as `working`."""
+    f = Fleet()
+    feed(f, _stated(stated))
+    assert f.state_of(AGENT_A) == shown
+    assert f.cards()[0]["state"] == shown
+
+
+def test_a_presence_without_a_state_word_shows_its_own_status_nothing_guessed() -> None:
+    """An MCP server before 0.105.0 states no state word: the card says `online`."""
+    f = Fleet()
+    feed(f, _stated(None))
+    assert f.state_of(AGENT_A) == "online"
+    # an unknown word is dropped by the decoder, so it reads as none
+    feed(f, (*presence_with(AGENT_A, PresenceCard(state="dreaming")),
+             ack("PRESENCE", "console", 2, 2, 1001.0)))
+    assert f.state_of(AGENT_A) == "online"
+
+
+def test_an_open_ask_shows_waiting_over_working() -> None:
+    """RT-6.43 step 6: an ask no trusted human answered yet beats the stated word."""
+    f = Fleet()
+    feed(f, _stated("working"), _ask_record(1001.0, 2))
+    assert f.state_of(AGENT_A) == "waiting"
+    # answered, the agent waits on nobody: its own word again
+    feed(f, _ask_record(1002.0, 3, answered=True))
+    assert f.state_of(AGENT_A) == "working"
+
+
+def test_a_bye_and_a_stale_presence_beat_an_open_ask() -> None:
+    f = Fleet()
+    feed(f, _stated("working"), _ask_record(1001.0, 2))
+    assert f.state_of(AGENT_A) == "waiting"
+    feed(f, (*presence(AGENT_A, "dion", "bye"), ack("PRESENCE", "console", 3, 3, 1002.0)))
+    assert f.state_of(AGENT_A) == "offline"
+    # a fresh presence again, then none for the freshness window: offline, ask or not
+    feed(f, _stated("listening", 1003.0, 4), _ask_record(1004.0, 5))
+    assert f.state_of(AGENT_A) == "waiting"
+    feed(f, (*presence(AGENT_B, "dion"),
+             ack("PRESENCE", "console", 6, 6, 1003.0 + PRESENCE_FRESH_SEC)))
+    assert f.state_of(AGENT_A) == "offline"

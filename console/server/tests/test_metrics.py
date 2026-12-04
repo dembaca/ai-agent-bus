@@ -221,7 +221,8 @@ def test_the_agent_numbers_are_the_own_reading_and_no_name_is_a_label() -> None:
     assert families == set(CONSOLE_FAMILIES) | set(AGENT_FAMILIES)
     assert A not in text and "agent-b" not in text
     assert series["choirbus_bus_asks_open"] == 1.0
-    assert series['choirbus_bus_agents{state="online",harness="opencode"}'] == 1.0
+    # A's ask is open: it waits on a human (Fleet.state_of)
+    assert series['choirbus_bus_agents{state="waiting",harness="opencode"}'] == 1.0
     assert series['choirbus_bus_agents{state="away",harness="other"}'] == 1.0
     want: dict[str, float] = {}
     groups: dict[tuple[str, str], list[dict[str, object]]] = {}

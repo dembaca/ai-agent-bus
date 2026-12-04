@@ -44,7 +44,8 @@ describe("mockApi live updates", () => {
     const drops = events.filter((e) => e.type === "drop" && e.name === "agent-mac-ai-agent-e41a07")
     expect(joins.length).toBeGreaterThan(0)
     expect(drops.length).toBeGreaterThan(0)
-    expect(events.some((e) => e.type === "card" && e.card.name === "agent-mac-ai-agent-b7ccf7")).toBe(true)
+    // a state change of a cycled agent (b7ccf7 waits on an ask now and no longer cycles)
+    expect(events.some((e) => e.type === "card" && e.card.name === "agent-mac-ai-agent-bb8f09")).toBe(true)
     expect(sawOpen).toBe(true)
     expect(sawClosed).toBe(true)
 

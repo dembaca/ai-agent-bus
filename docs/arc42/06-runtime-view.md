@@ -2068,8 +2068,11 @@ The rule that an operator reads the guest channels of agents that trust them onl
     answers from the session's own reading (steps 6 and 8) what the start page
     shows, so the browser counts nothing over the presence cards: per group the
     agents' names (the rows are drawn from the fleet stream's cards), the state
-    counts by status group (`working`/`bus`, `listening`/`online`,
-    `idle`/`away`/`silent`, `offline`, else `other`), the reachable and working
+    counts by status group (`waiting`, `working`/`bus`, `listening`/`online`,
+    `idle`/`away`/`silent`, `offline`, else `other`; a card's state word as
+    ADR-015 point 5 orders it: `offline`, then `waiting` while one of the agent's
+    asks of step 6 no trusted human answered yet, then the state word its presence
+    states, `online` from a host before 0.105.0; display only), the reachable and working
     agents, the open asks, those for the operator and those it may answer, and the
     sum of today's tokens; and the panel's numbers (`glance`): `mine` for the
     operator's own agents and `flock` for the whole flock, and `asks` over all
