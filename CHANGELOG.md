@@ -61,8 +61,8 @@ before 0.5.0 are described in the git history.
   are `choirbus-console-web` and `choirbus-site`, the test rig's package `choirbus-testrig`. The
   compose dev stack is the project `choirbus-dev` with the CA `choirbus-dev CA`, the bridge bot
   `choirbus-bridge` and the Keycloak client `choirbus-console`: volumes of an existing dev stack
-  under the old project name are not reused, so reseed it (`docker compose -p agent-bus-dev
-  down -v` removes the old ones). The KV bucket descriptions of the channel directory and the
+  under the old project name are not reused: before updating, throw the old stack away with
+  `COMPOSE_PROJECT_NAME=agent-bus-dev ./seed.sh --down`, then seed anew. The KV bucket descriptions of the channel directory and the
   theft notices say Choirbus (no check reads them). Kept: the binaries `authd`, `bridged`
   and `bridge-keygen`, the NATS streams, buckets and subjects, the Keycloak realm and clients of
   the lab, and `MM_REGISTRAR_KEYS`, which a later settings change renames.

@@ -38,6 +38,9 @@ and `authd` once, into `secrets/.bin`), and `uv` for the MCP server's environmen
 `nats/nats.conf` are generated and gitignored. Throw the stack away with
 `./seed.sh --down`: the containers, their volumes, `secrets/` and `nats/nats.conf`
 (`.env` stays: its passwords are only read at the first start of an empty volume).
+A stack seeded before the rename to Choirbus (#356) runs under the project `agent-bus-dev`,
+whose volumes the new name does not reuse: throw it away with
+`COMPOSE_PROJECT_NAME=agent-bus-dev ./seed.sh --down` before updating, then seed anew.
 
 Ports, all on `127.0.0.1`: Mattermost `8065`, Keycloak `8081` (realm `bus`), NATS
 `4222` and its monitor `8222`, the login service `8090` (`DEV_AUTHD_PORT`) and its
