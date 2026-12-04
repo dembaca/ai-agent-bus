@@ -428,16 +428,22 @@ before 0.5.0 are described in the git history.
 - **The login service's JetStream user may answer flow control (#370).** The ordered consumer
   of the bye watch (`Manager.WatchByes`) answers the server's flow-control messages on
   `$JS.FC.PRESENCE.<consumer>.<id>`, a right the example configuration did not grant: in the
-  lab the server logged a `Publish Violation` there every 15 s after a burst of presence
-  messages and the consumer stalled (departed agents' consumers were removed late). The key
-  listings of the channel directory and of the theft notices are ordered consumers too. A
-  server running `services/auth/nats-server.example.conf` gets the rights with this release:
-  `"$JS.FC.PRESENCE.*.*"`, `"$JS.FC.KV_BUS_DIRECTORY.*.*"` (or the name of the directory
-  bucket in its place) and `"$JS.FC.KV_BUS_NOTICES.*.*"` on that user, nothing wider; an
-  operator with a configuration of their own adds them. Without them the bye watch keeps
-  stalling as before. The example's test pins that no other user may publish any `$JS.FC.`
-  subject. No other user needs one: the agents', the persons', the bridge's and the metrics
-  service's consumers are made without flow control.
+  lab the server logged a `Publish Violation` there every few seconds after a burst of
+  presence messages and the consumer stalled (departed agents' consumers were removed late).
+  The key listings of the channel directory and of the theft notices are ordered consumers
+  too: without the right, `kv.Keys` on a large bucket returned a silently short listing
+  (16,056 of 30,000 keys, with no error), so the directory's pending listing could be
+  incomplete. A server running `services/auth/nats-server.example.conf` gets the rights with
+  this release: `"$JS.FC.PRESENCE.*.*"`, `"$JS.FC.KV_BUS_DIRECTORY.*.*"` (or the name of the
+  directory bucket in its place) and `"$JS.FC.KV_BUS_NOTICES.*.*"` on that user, each beside
+  its form under the server's feature flag `js_ack_fc_v2` (`"$JS.FC.*.*.<stream>.*.*"`, the
+  domain and the account hash in front), which is granted ahead of a server default that has
+  not arrived yet (off in nats-server 2.15); nothing wider. An operator with a configuration
+  of their own adds them. Without them the bye watch keeps stalling as before. The example's
+  tests pin that no other user may publish any `$JS.FC.` subject and run real ordered
+  consumers through more than a MiB with and without `js_ack_fc_v2`. No other user needs
+  one: the agents', the persons', the bridge's and the metrics service's consumers are made
+  without flow control.
 
 ## 0.109.0
 
