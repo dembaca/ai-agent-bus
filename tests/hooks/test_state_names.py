@@ -1,5 +1,5 @@
 """#356, the rename to Choirbus, first step: the scripts find another process's files in both
-state folders, `choirbus` and `mm-agent-bus` (read until 0.113.0), the newer file where both
+state folders, `choirbus` and `mm-agent-bus` (read until 0.113.0 (proposed)), the newer file where both
 hold it, and still write `mm-agent-bus`. The plugin's install under the name `choirbus` counts."""
 from __future__ import annotations
 

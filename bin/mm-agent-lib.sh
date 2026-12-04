@@ -41,7 +41,7 @@ CB_ENV_UNREAD=" CB_RELEASE_SIGNERS CB_RELEASE_URL "
 # The state folder's names under ${XDG_STATE_HOME:-~/.local/state}, newest first, and the one
 # this release writes (#356, session_file.STATE_DIR_NAMES and STATE_DIR_NAME, the same names):
 # what looks for another process's file (mm_state_pick) looks in every one; `mm-agent-bus` is
-# read until 0.113.0. The rename flips mm_state_name alone.
+# read until 0.113.0 (proposed). The rename flips mm_state_name alone.
 mm_state_names="choirbus mm-agent-bus"
 mm_state_name=mm-agent-bus
 mm_env_warn() {

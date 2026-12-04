@@ -55,9 +55,11 @@ NKEY_SEED = "nkey_seed"
 # The keychain's service of every entry this release writes; the account is the entry name.
 # The rename to Choirbus (#356) flips this one line to "choirbus-login".
 SERVICE = "mm-agent-bus-login"
-# The services an entry is looked up under, newest first: a release that writes the new one
-# and one that writes the old one find each other's entries. The old one is read until 0.113.0.
-READ_SERVICES = ("choirbus-login", "mm-agent-bus-login")
+# Every service name of the login's entries, newest first (#356). A read looks under the one
+# this release writes first, then under the others, so a release that writes the new one and
+# one that writes the old one find each other's entries; reading the written one first leaves
+# no shadow to plant under a name nothing writes yet. The old one is read until 0.113.0 (proposed).
+SERVICES = ("choirbus-login", "mm-agent-bus-login")
 # How long a keychain call may take: one that hangs (a locked keychain's dialog,
 # a sandbox that denies the Mach lookup) is killed and counts as an error.
 OP_TIMEOUT = 10.0
@@ -299,9 +301,10 @@ class _Keychain:
         self._locks = HostFile(lock_dir)
         self.tool = tool or self.DEFAULT_TOOL
         self.service = service
-        # Writes go to `service`; a read looks under every one of READ_SERVICES in its order
+        # Writes go to `service`; a read looks under it first, then under the other SERVICES
         # when `service` is the one this release writes (#356), else under `service` alone.
-        self.read_services: tuple[str, ...] = READ_SERVICES if service == SERVICE else (service,)
+        self.read_services: tuple[str, ...] = (
+            (service, *(s for s in SERVICES if s != service)) if service == SERVICE else (service,))
         self.timeout = timeout
         self._run = runner
 
@@ -320,10 +323,12 @@ class _Keychain:
         return [self if s == self.service else self._under(s) for s in self.read_services]
 
     def _shadows(self) -> list[Self]:
-        """The services read before the one written: a saved value removes its entry there,
-        or a read would find that older value first."""
-        order = self.read_services
-        return [self._under(s) for s in order[:order.index(self.service)]] if self.service in order else []
+        """The names newer than the one written (SERVICES), where this store reads more than
+        one: a saved value removes its entry there, so no stale or planted value waits under a
+        name a later release reads first. Never an older name, which a release still reads."""
+        if self.service not in SERVICES or len(self.read_services) == 1:
+            return []
+        return [self._under(s) for s in SERVICES[:SERVICES.index(self.service)]]
 
     @staticmethod
     def _check(name: str) -> str:

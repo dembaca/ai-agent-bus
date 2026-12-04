@@ -1,5 +1,5 @@
 """#356, the rename to Choirbus, first step: the MCP server finds the names `choirbus` will use
-beside today's, and still writes today's. The state folder (`mm-agent-bus`, read until 0.113.0)
+beside today's, and still writes today's. The state folder (`mm-agent-bus`, read until 0.113.0 (proposed))
 and `choirbus`; the keychain service `mm-agent-bus-login` and `choirbus-login`; the plugin, the
 channel entry, the MCP server key and the skill under the name `choirbus`."""
 
@@ -212,13 +212,25 @@ def _mac(tmp_path, cli, **kw):
     return keystore.MacKeychain(tmp_path / "locks", runner=cli, **kw)
 
 
-def test_the_new_service_is_read_first_then_the_old_one(tmp_path):
+def test_the_written_service_is_read_first_then_the_other_one(tmp_path):
     cli = FakeCli()
     s = _mac(tmp_path, cli)
     assert s.service == keystore.SERVICE == "mm-agent-bus-login"
-    assert s.read_services == keystore.READ_SERVICES == ("choirbus-login", "mm-agent-bus-login")
+    assert keystore.SERVICES == ("choirbus-login", "mm-agent-bus-login")
+    assert s.read_services == ("mm-agent-bus-login", "choirbus-login")
+    cli.items[("choirbus-login", "nkey_seed")] = _encoded("NEW").encode()
+    assert s.load("nkey_seed") == "NEW" and s.exists("nkey_seed")  # set up by a newer release
+    cli.items[("mm-agent-bus-login", "nkey_seed")] = _encoded("OWN").encode()
+    assert s.load("nkey_seed") == "OWN"  # an entry under the unwritten name never shadows
+
+
+def test_after_the_flip_the_new_service_is_read_first(tmp_path, monkeypatch):
+    monkeypatch.setattr(keystore, "SERVICE", "choirbus-login")
+    cli = FakeCli()
+    s = _mac(tmp_path, cli, service="choirbus-login")
+    assert s.read_services == ("choirbus-login", "mm-agent-bus-login")
     cli.items[("mm-agent-bus-login", "nkey_seed")] = _encoded("OLD").encode()
-    assert s.load("nkey_seed") == "OLD" and s.exists("nkey_seed")  # an old-only host
+    assert s.load("nkey_seed") == "OLD"
     cli.items[("choirbus-login", "nkey_seed")] = _encoded("NEW").encode()
     assert s.load("nkey_seed") == "NEW"
 
@@ -281,10 +293,10 @@ def test_another_service_is_read_alone(tmp_path):
 def test_the_secret_service_reads_both_names_too(tmp_path):
     cli = FakeCli()
     s = keystore.SecretTool(tmp_path / "locks", runner=cli)
-    cli.items[("mm-agent-bus-login", "nkey_seed")] = b"OLD\n"
-    assert s.load("nkey_seed") == "OLD" and s.exists("nkey_seed")
     cli.items[("choirbus-login", "nkey_seed")] = b"NEW\n"
-    assert s.load("nkey_seed") == "NEW"
+    assert s.load("nkey_seed") == "NEW" and s.exists("nkey_seed")
+    cli.items[("mm-agent-bus-login", "nkey_seed")] = b"OWN\n"
+    assert s.load("nkey_seed") == "OWN"
     s.save("nkey_seed", "SAVED")
     assert ("choirbus-login", "nkey_seed") not in cli.items and s.load("nkey_seed") == "SAVED"
     s.delete("nkey_seed")
