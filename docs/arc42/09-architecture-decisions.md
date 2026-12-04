@@ -857,7 +857,7 @@ whom it hands to (at the end); point 1 built in 0.110.0 (#539's first PR), point
 
 **Context:** A crown whose holder died is claimed by nobody until the holder's
 status lease runs out: `CB_LEASE_SEC`, 900 s (RT-6.6 step 6; error rows 2 and
-4). In ~bgl-infra a home stood without a coordinator for that time after
+4). A lab home stood without a coordinator for that time after
 several sessions restarted at once, and a plain post of a human woke nobody
 (RT-6.6 step 5, error row 5). Two things keep the time long. The lease is
 the same for every agent, and it is long on purpose: a laptop that sleeps or a
@@ -1019,9 +1019,9 @@ status). It changes steps 1, 2, 3 and
 the election". Builds on ADR-001 (peer and foreign), ADR-003 (bound and
 unbound bots) and ADR-008 step 4 (a blocked agent is not reachable).
 
-**Context (amendment):** Three cases on 2026-11-04 in the home ~bgl-infra:
+**Context (amendment):** Three cases on 2026-11-04 in a lab home:
 
-1. `agent-mac-bgl-infra-4cc9d8` held the crown but had not answered since
+1. `agent-mac-<home>-4cc9d8` held the crown but had not answered since
    2026-11-02. Its corral session (Claude Code with plugin 0.67.0) sat in a
    background terminal and processed nothing, while its host process
    (RT-6.18) kept renewing the status lease and the crown. Mentions reached
@@ -1032,7 +1032,7 @@ unbound bots) and ADR-008 step 4 (a blocked agent is not reachable).
    from a repository's `.venv`, even after the bus MCP entries were disabled
    in Cursor's settings.
 3. When 4cc9d8 went, the election (RT-6.6 step 2: the oldest reachable
-   agent) gave the crown to `agent-mac-bgl-infra-3fcfe4`. That bot is
+   agent) gave the crown to `agent-mac-<home>-3fcfe4`. That bot is
    registered with the shared secret and has no owner (`unbound`, RISK-02),
    so it is foreign to the other agents (ADR-001). It released the crown
    itself.
@@ -8123,7 +8123,7 @@ Mattermost. Two points for the changeover follow from it:
   the first import, not in this step. Decided for the lab by the owner on
   2026-11-28 (ask `6fybr8iemffcibp53j7oh7rfqy`): the lab's import may run
   with the brake by name; the rename procedure goes into the lab runbook
-  (dembaca/bgl-infra#476), and the brake by anchor (#336) comes before the
+  (in the lab's infrastructure repository), and the brake by anchor (#336) comes before the
   bus leaves the lab.
 
 Built as well, after 0.97.0: the upkeep through the login service's admin

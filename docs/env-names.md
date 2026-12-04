@@ -890,7 +890,7 @@ the grammar takes `CB_*` and `MM_*` names.
 
 Each component's pull request also updates:
 
-- **The lab:** the manifests in bgl-infra set the old names. They change
+- **The lab:** the manifests in the lab's infrastructure repository set the old names. They change
   through their own ask to the owner, after 0.103.0 is out, while the
   fallbacks still read the old names.
 - **`.envrc` and configuration examples:** `.env.example`, the examples in
