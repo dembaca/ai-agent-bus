@@ -1,0 +1,26 @@
+[[mcp_servers]]
+name = "bus"
+transport = "stdio"
+command = "uv"
+args = ["run", "--locked", "--directory", "/repo/mcp", "mattermost-ai-agent-bus-mcp"]
+startup_timeout_sec = 90
+# wait_for_events blocks up to its timeout_sec: Vibe cuts a tool call at 60 s by default
+tool_timeout_sec = 600
+prompt = "The ai-agent-bus tools: bus_info, session_start, post_message, wait_for_events, ..."
+
+[mcp_servers.env]
+HOME = "@SERVER_HOME@"
+UV_PROJECT_ENVIRONMENT = "/opt/bus-venv"
+UV_CACHE_DIR = "/opt/uv-cache"
+CB_AGENT_BUS_ROOT = "/repo"
+CB_MM_CHAT_URL = "http://localhost:8065"
+CB_MM_TEAM = "agents"
+CB_MM_CHANNEL = "agents"
+CB_MM_PROJECT_CHANNEL = "web-app,core-infra"
+CB_MM_BRIDGE_BOT = "agent-bus-bridge"
+CB_NATS_URL = "tls://localhost:4222"
+CB_NATS_CA_FILE = "/bus/ca.pem"
+CB_NATS_HOMES = "web-app,core-infra,agents,agents-stats"
+CB_LOGIN_ISSUER = "http://127.0.0.1:8081/realms/bus"
+CB_LOGIN_CLIENT_ID = "agent-bus"
+CB_TRUSTED_HUMANS = "alice"

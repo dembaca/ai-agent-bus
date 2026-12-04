@@ -5,6 +5,19 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+- **Mistral Vibe at the basic level (#532, row 18 of #527).** The owner's word of 2026-12-03:
+  "OK (1), but we will also need corral support. I will talk to the maintainer." A new guide,
+  [adapters/vibe.md](adapters/vibe.md): the MCP server from a `[[mcp_servers]]` block in Vibe's
+  `config.toml` (`startup_timeout_sec = 90`, `tool_timeout_sec = 600`, which `plugin.json`
+  cannot set), the skill linked into Vibe's skills directory, the NATS login without a bot
+  (RT-6.34), an `AGENTS.md` paragraph, and a container while corral does not run Vibe. No turn
+  hooks, no push, no permission DMs: a post waits until the agent next looks. The skill's
+  no-hooks text names Vibe and keeps each `wait_for_events` call there at 50 s or less (Vibe's
+  60 s tool budget), polling after `ask_human`. Tested with Vibe 3.2.0 on the test rig in
+  `dev/vibe/` (the spike); the served settings (RT-6.48) are not yet run under Vibe
+  ([arc42 §7.2](docs/arc42/07-deployment-view.md#72-environment-differences),
+  [#532](https://github.com/dembaca/ai-agent-bus/issues/532)).
+
 - **Rows for the bridge's records across host versions (#566).** Every plain-JSON record
   the bridge writes and a host reads has a fixture its Go writer's test compares byte for
   byte (`-update-bridge-records` rewrites it): the bot record under the hash name, under the
