@@ -3,7 +3,13 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
-## Unreleased
+## 0.110.0
+
+Needs: hosts on 0.109.0 or later before the bridge makes readable bots, as it does from 0.109.0.
+
+**The release of the install without a checkout:** the MCP server takes a person's settings from the operator's console when they match the fingerprint the operator handed out (`CB_SETTINGS_URL`, `CB_SETTINGS_FINGERPRINT`), and the console serves them with a version pin it verifies against the release keys (#540, RT-6.48); the OpenCode plugin and the pi extension are npm packages, `@choirbus/opencode` and `@choirbus/pi`, each starting the MCP server from the release's commit with hashed pins, published only by the workflow from the signed tag with provenance, once the owner's publishing setup is done (#464); `/ai-agent-bus:login` shows the login's state and asks for a new approval (#511); the website's quick start is the only one, and an operator guide leads from nothing to a bus a person can join (#527, #544); Mistral Vibe joins at the basic level (#532). The STATS go over NATS alone and `stats_report` is gone, the console's Stats page replaces it (#542, #567); once every host runs this release and `authd dir stats-import` has run once more, the operator may delete the stats channel. The channel header reads `:choirbus: Choirbus enabled Channel` with the ask mode, the delegation and a link to the console (#541): the operator uploads the custom emoji (🚌 stands in until then) and sets `CB_BRIDGE_CONSOLE_URL` for the link over the bridge; the bridge still takes the old line for this release. A listening coordinator keeps the crown over NATS, every move of the crown is told, and `release` names whom it hands to (#539). A channel's owner adds a person by username (#527 row 14), the bridge's release record names the withdrawn releases (`CB_BRIDGE_RELEASE_WITHDRAWN`, #426), and the bridge knows its readable bots after a restart, which ends the known limit of 0.109.0 (#525). The console shows an agent's readable name and what it does (#522), in the company colours (#547), and a closed tab frees its stream slot at once (#367). A NATS server running the example configuration gets the login service's six flow-control rights (`$JS.FC.`) with this release, and an operator with a configuration of their own adds them: without them the bye watch stalls and a key listing can come back short (#370). The login notice and its direct message now say what the code does: only the agent's own human can approve its login, and anyone else's approval is refused and revoked (#580). Approving a login now means typing the code shown at your own machine into Keycloak's page: every link handed out is the plain verification link, never the pre-filled one, so a link someone else sends cannot be approved without that code (#585). The bus's own refusals read whole in a tool's error line (#408). Test-only: rows for the bridge's records across host versions, which found that a host of 0.108.0 refuses a readable bot's record, hence the `Needs:` line (#566). Docs: the old release names and a real installation's home names leave the docs (#426, #576).
+
+### Added
 
 - **One quick start, for 0.110.0 (row 17 of #527).** The website's quick start is the only
   one, in six steps: the operator runs the bus (the operator guide); the install, with what
@@ -47,8 +53,7 @@ before 0.5.0 are described in the git history.
   one: 0.108.0 refuses the bot record under a readable name ("username is not a prefix plus
   the agent"), which a bridge writes from 0.109.0 on. A 0.108.0 host then shows no
   `shown_as` for that agent's posts and resolves neither `@<prefix><name>` nor a DM to that
-  name; it still reads the owner, and the posts still count. When this section becomes the
-  0.110.0 entry, its head carries the line
+  name; it still reads the owner, and the posts still count. This entry's head carries the line
   `Needs: hosts on 0.109.0 or later before the bridge makes readable bots, as it does from 0.109.0.`
   Without the tags (CI) the digests of the readers, each covering the function and what it
   reaches, and of the fixtures stand in; CI fails once one changed. Test-only, no behaviour
@@ -408,13 +413,21 @@ before 0.5.0 are described in the git history.
 ### Breaking
 
 - **`stats_report` is removed; the console's Stats page replaces it (the owner's answer of
-  2026-12-04, #542).** The MCP tool read the stats channel, which no session posts to any more,
+  2026-12-04, #542, #567).** The MCP tool read the stats channel, which no session posts to any more,
   and an agent's NATS credential holds no reader on the `STATS` stream (the owner's decision of
   2026-11-28, #244). Its name leaves the counted tool names (`stats.TOOL_NAMES`): an older line's
   count for it is ignored like any unknown tool. The OpenCode plugin and the pi extension need no
   change.
-- **A host without a NATS link counts but publishes nothing** (#542): its STATS reached the
-  chat alone before.
+- **No session posts STATS to Mattermost** (#542, #567): with a bot or without, whatever plan B
+  piece 13 says, the stats channel gets no day part and no last part; whoever read them there reads
+  the console's Stats page. A host without a NATS link counts but publishes nothing: its STATS
+  reached the chat alone before.
+- **The login service's members `PATCH` refuses a call that adds and removes one identity**
+  (#527 row 14): 400, where before the removal held; a call with nothing to add or remove is
+  refused with 400 too.
+- **The console's `choirbus_bus_agents` gauge counts an agent under what it does**: `working`,
+  `waiting`, `listening` or `idle` instead of `online`, which stays only for a host before
+  0.105.0, so a dashboard on `state="online"` counts those alone.
 - **The login asks you to type the code (the owner's go of 2026-12-04).** Approving the bus's
   login now means: open the link, log in, and type the code shown at your own machine. Every
   place that hands out the link (the browser the MCP server opens, its stderr line, the terminal

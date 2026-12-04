@@ -769,8 +769,11 @@ ruleset), who lets the publish job run (the environment's reviewer), and which w
 npm takes a publish from (the trusted publisher).
 
 **Order.** The repository will be renamed to `choirbus`, and npm's trusted publisher
-names the repository: set the trusted publishers up only after the rename (or delete
-and recreate them then), otherwise the first publish fails. The rename's pull request
+names the repository: set the trusted publishers up on the current name
+(`dembaca/ai-agent-bus`) now, so 0.110.0 publishes from its tag, and set them up again for
+`dembaca/choirbus` right after the rename, before the first tag after it (the owner's
+decision of 2026-12-04, bus ask n1:ai-agent-bus-dev:8963); a publisher that names the old
+repository fails the first publish after the rename. The rename's pull request
 also adds `dembaca/choirbus` to the list of repositories a package may fetch from
 (`REPOSITORIES` in `scripts/package-start.py`, the one place; `pack-packages.sh` reads it
 there), before the first tag after the rename.
@@ -831,8 +834,8 @@ there), before the first tag after the rename.
    Trusted publishing, GitHub Actions; or `npm trust github <package> …
    --allow-publish`, to be confirmed against `npm help trust`): the repository
    (`dembaca/ai-agent-bus`, after the rename `dembaca/choirbus`), the workflow file
-   `publish.yml`, the environment `npm-publish`, publishing allowed; set up after the
-   rename. Then, in the package's Publishing access, "Require two-factor authentication
+   `publish.yml`, the environment `npm-publish`, publishing allowed; set up on the
+   current name now and again after the rename (*Order* above). Then, in the package's Publishing access, "Require two-factor authentication
    and disallow tokens", so no token publishes beside the workflow.
 
 **Reading the settings back** (read-only; `{owner}/{repo}` is the repository `gh` is in):
