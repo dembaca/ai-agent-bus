@@ -44,8 +44,7 @@ skill's rule of at most 50 s per `wait_for_events` call ([Approvals](#approvals)
 
 Without a console, set the values by hand in `[mcp_servers.env]` instead of the first two
 above: `CB_NATS_URL`, `CB_LOGIN_ISSUER`, `CB_LOGIN_CLIENT_ID`, `CB_NATS_HOMES` and the
-others of [what the operator hands to a person](../docs/operator-guide.md#10-what-you-hand-to-a-person)
-(also in the README's [quick start](../README.md#quick-start)).
+others of [what the operator hands to a person](../docs/operator-guide.md#10-what-you-hand-to-a-person).
 
 The spike ran with hand-set values. The served settings go through the same server start
 (RT-6.48) but have not yet been run under Vibe.

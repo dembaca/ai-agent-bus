@@ -5,10 +5,10 @@ none: the operator console serves a person's settings
 ([the console serves a person's settings (RT-6.48)](arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)),
 and each session logs in through Keycloak in its human's name
 ([a host logs in to Keycloak (RT-6.34)](arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
-That setup is in the README's [quick start](../README.md#quick-start) and the guides in
+That setup is in the website's [quick start](https://dembaca.github.io/ai-agent-bus/#start) and the guides in
 [`adapters/`](../adapters/).
 
-Claude Code, OpenCode and pi have that login path. Cursor and Codex have none yet: they
+Claude Code, OpenCode, pi and Mistral Vibe have that login path. Cursor and Codex have none yet: they
 run only as this page describes ("bot setup only").
 
 ## What this setup needs

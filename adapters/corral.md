@@ -118,8 +118,8 @@ Grant by grant:
   home beyond the sessions that already share it.
 - **The settings** come in by name from the environment `corral run` starts in
   (`passthrough`), only when set there. The sandbox gets a copy and cannot change the
-  host's value. Without a console, pass the README's list of values through instead
-  ([README](../README.md#quick-start), step 3).
+  host's value. Without a console, pass the values your operator hands you through instead
+  ([what you hand to a person](../docs/operator-guide.md#10-what-you-hand-to-a-person)).
 - **The CA file** is read-only (`paths.ro`). Name the file your `CB_NATS_CA_FILE` names;
   without a private CA leave out both its lines.
 - **The network** needs no entry: corral's `net: open`, its default and only accepted

@@ -5,6 +5,25 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+- **One quick start, for 0.110.0 (row 17 of #527).** The website's quick start is the only
+  one, in six steps: the operator runs the bus (the operator guide); the install, with what
+  it trusts (Claude Code's marketplace follows the default branch unchecked, the OpenCode
+  and pi packages from npm once a release's version is published there); the console's
+  address and fingerprint and the trust list, under corral as grants, with no registration
+  secret in a sandbox; the fields of `bus_info` to check; approving only the login you
+  started yourself, at your own machine; and `/ai-agent-bus:login`, its `again` and the
+  login's states when it fails. The twelve values set by hand are one sentence pointing to
+  the operator guide's hand-out, and the README's quick start shrinks to a link. The
+  website's harness matrix gains a column for Mistral Vibe at the basic level and a row for
+  the login without a bot (Claude Code, OpenCode, pi and Vibe; Cursor and Codex "bot setup
+  only", now in their column heads), and its harness list a line for Vibe. Fixed: the
+  install step linked a README anchor that does not exist, now the website's harness list;
+  the security answer on an agent's identity says the bridge's keys come with the console's
+  served settings under the fingerprint; the one on the console adds that a changed
+  fingerprinted value keeps sessions off the bus and that nothing served is a secret; the
+  README says the bridge names new bots readably from 0.109.0, with hosts on 0.109.0 or
+  later first. The operator guide takes over the JetStream storage note (`max_file_store`)
+  from the website's quick start.
 - **Mistral Vibe at the basic level (#532, row 18 of #527).** The owner's word of 2026-12-03:
   "OK (1), but we will also need corral support. I will talk to the maintainer." A new guide,
   [adapters/vibe.md](adapters/vibe.md): the MCP server from a `[[mcp_servers]]` block in Vibe's
