@@ -193,10 +193,13 @@ class Httpd:
             except (json.JSONDecodeError, ValueError) as exc:
                 answer = Response.text(str(exc), 400)
             if isinstance(answer, SSE):
-                writer.write(answer.head())
-                await write_event(writer, [answer.first])
+                # the head and the first event inside the teardown's reach: a
+                # browser gone before them (a reset, a drain past DRAIN_SEC)
+                # leaves no stream counted against its session's cap (#367)
                 try:
-                    await stream_loop(writer, answer)
+                    writer.write(answer.head())
+                    await write_event(writer, [answer.first])
+                    await stream_loop(writer, answer, reader)
                 finally:
                     if answer.teardown is not None:
                         answer.teardown()
@@ -239,31 +242,67 @@ async def write_event(writer: asyncio.StreamWriter,
     await asyncio.wait_for(writer.drain(), DRAIN_SEC)
 
 
-async def stream_loop(writer: asyncio.StreamWriter, sse: SSE) -> None:
+async def stream_loop(writer: asyncio.StreamWriter, sse: SSE,
+                      reader: asyncio.StreamReader | None = None) -> None:
     """Hold the stream open: a beat every ``SSE_KEEPALIVE_SEC`` (asking
     ``alive``: a session that ended ends the stream), an event wave
-    whenever the fleet changed, the end when the client goes."""
-    while True:
-        try:
-            await asyncio.wait_for(sse.changes.wait(), SSE_KEEPALIVE_SEC)
-        except asyncio.TimeoutError:
-            if sse.alive is not None and not sse.alive():
-                return  # logged out or expired: the stream ends with it
+    whenever the fleet changed, the end when the client goes.
+
+    A browser sends nothing after its request on a stream, so ``reader``
+    ending (a closed tab or a reload: EOF, or a reset) ends the stream at
+    once (RT-6.43 step 4, #367): a write would notice only at the next beat
+    or later, and until then the stream still counted against its session's
+    cap, so a few reloads got the next page's stream a 429. Without
+    ``reader`` only a failed write ends it."""
+    gone = asyncio.create_task(reader.read(1)) if reader is not None else None
+    try:
+        while True:
+            woke = await _next_wake(sse, gone)
+            if woke == "gone":
+                return  # the browser went away: the stream and its slot end now
+            if woke == "beat":
+                if sse.alive is not None and not sse.alive():
+                    return  # logged out or expired: the stream ends with it
+                await _beat(writer, sse)
+                continue
             sse.changes.clear()
-            if sse.beat is not None and sse.snapshot is not None:
-                # the beat carries the cards that aging changed (a dead
-                # agent goes offline without a delivery carrying it);
-                # an empty diff keeps the plain comment
-                events = sse.beat()
-            else:
-                events = []
-            if events:
-                await write_event(writer, events)
-            else:
-                writer.write(b": keep-alive\n\n")
-                await write_event(writer, [])
-            continue
-        sse.changes.clear()
-        if sse.alive is not None and not sse.alive():
-            return  # the session ended: the busyness never outlives it
-        await write_event(writer, sse.snapshot())
+            if sse.alive is not None and not sse.alive():
+                return  # the session ended: the busyness never outlives it
+            await write_event(writer, sse.snapshot())
+    finally:
+        if gone is not None:
+            gone.cancel()
+            if gone.done() and not gone.cancelled():
+                gone.exception()  # a reset: retrieved, never logged as lost
+
+
+async def _next_wake(sse: SSE, gone: asyncio.Task[bytes] | None) -> str:
+    """What ended the wait: ``"gone"`` (the reader finished), ``"change"``
+    (the fleet changed) or ``"beat"`` (``SSE_KEEPALIVE_SEC`` passed)."""
+    change = asyncio.create_task(sse.changes.wait())
+    waits: set[asyncio.Task[Any]] = {change} if gone is None else {change, gone}
+    try:
+        await asyncio.wait(waits, timeout=SSE_KEEPALIVE_SEC,
+                           return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        changed = change.done()
+        change.cancel()
+    if gone is not None and gone.done():
+        return "gone"
+    return "change" if changed else "beat"
+
+
+async def _beat(writer: asyncio.StreamWriter, sse: SSE) -> None:
+    """The keep-alive beat: the cards that aging changed (a dead agent goes
+    offline without a delivery carrying it), or a plain comment when the
+    diff is empty. It leaves ``changes`` alone: a change that came after the
+    wait timed out is sent as a snapshot at the next wake, never lost."""
+    if sse.beat is not None and sse.snapshot is not None:
+        events = sse.beat()
+    else:
+        events = []
+    if events:
+        await write_event(writer, events)
+    else:
+        writer.write(b": keep-alive\n\n")
+        await write_event(writer, [])
