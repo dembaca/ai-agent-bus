@@ -4,6 +4,7 @@ import type { Theme } from './kit'
 import HeroChat from './illustrations/HeroChat'
 import { Asks, Coordination, Crown, Delegation, Owner, Trust } from './illustrations/Bento'
 import Matrix from './illustrations/Matrix'
+import Console from './illustrations/Console'
 
 // The page is plain HTML (index.html): it reads fully without JS. This file
 // only mounts the illustrations into their empty slots (the page hides them
@@ -30,7 +31,7 @@ function Hero() {
         <HeroChat key={run} theme={theme} />
       </div>
       <p className="hero-caption">
-        <span>A typical exchange, replayed. Names are examples.</span>
+        <span>A typical exchange in Mattermost, as the bridge shows it. Names are examples.</span>
         <button type="button" className="replay" onClick={() => setRun((n) => n + 1)}>
           Replay
         </button>
@@ -51,6 +52,7 @@ const PICTURES: Record<string, ComponentType<{ theme: Theme }>> = {
   trust: Trust,
   delegation: Delegation,
   matrix: Matrix,
+  console: Console,
 }
 
 const hero = document.getElementById('hero-demo')
