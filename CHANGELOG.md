@@ -39,11 +39,14 @@ before 0.5.0 are described in the git history.
   `choirbus` and the keychain service `choirbus-login`; `mm-agent-bus` and
   `mm-agent-bus-login` are still read, and the login store is copied over once, each entry
   under its lock. The state folder written counts only as this user's real directory (the
-  group's write bit allowed), the server makes it 0700 at its start, and the other folder's
-  mode is read with `stat`, failing closed (RT-6.17, RT-6.34). Kept as aliases: every
-  `bin/mm-agent-*.sh` as a forwarding script, so permission rules and status-line commands
-  keep working, and the console script `mattermost-ai-agent-bus-mcp` for MCP configurations
-  written by hand. The end of the old names is proposed until 0.113.0 and waits for the
+  group's write bit allowed), so a `choirbus` folder that is itself a symlink (a dotfiles
+  setup) is refused for writes, while a state base behind a link still works; the server
+  makes it 0700 at its start, and the other folder's mode is read with `stat`, failing closed
+  (RT-6.17, RT-6.34). Kept as aliases: every `bin/mm-agent-*.sh` as a forwarding script, so
+  permission rules and status-line commands keep working, and the console script
+  `mattermost-ai-agent-bus-mcp` for MCP configurations written by hand. A script of your own
+  that sources `mm-agent-lib.sh` gets the new library through it, but its functions are now
+  `cb_*`: calls of `mm_*` functions need the new prefix. The end of the old names is proposed until 0.113.0 and waits for the
   owner's decision. The mechanical part is `scripts/rename-choirbus.py`, rerunnable.
 
 ## 0.110.0
