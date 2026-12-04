@@ -295,8 +295,8 @@ async def _next_wake(sse: SSE, gone: asyncio.Task[bytes] | None) -> str:
 async def _beat(writer: asyncio.StreamWriter, sse: SSE) -> None:
     """The keep-alive beat: the cards that aging changed (a dead agent goes
     offline without a delivery carrying it), or a plain comment when the
-    diff is empty."""
-    sse.changes.clear()
+    diff is empty. It leaves ``changes`` alone: a change that came after the
+    wait timed out is sent as a snapshot at the next wake, never lost."""
     if sse.beat is not None and sse.snapshot is not None:
         events = sse.beat()
     else:

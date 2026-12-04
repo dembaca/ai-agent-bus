@@ -10,6 +10,7 @@ stands the operator in (loopback only, tests and the mock).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import base64
 import dataclasses
 import json
@@ -450,6 +451,40 @@ async def test_the_stream_loop_keeps_its_beat_events_and_alive(
     assert not task.done()
     state["alive"] = False
     await asyncio.wait_for(task, 1.0)
+
+
+async def test_a_change_during_a_beat_is_sent_as_a_snapshot_next() -> None:
+    """A fleet change that lands after the wait timed out but before the
+    beat is written (here: while ``alive`` is asked) is not cleared by the
+    beat: the next wake sends its snapshot (RT-6.43 step 4)."""
+    from console_server import httpd
+    changes = asyncio.Event()
+    beats = {"n": 0}
+
+    def alive() -> bool:
+        if beats["n"] == 0:
+            changes.set()  # the change arrives between the timeout and the beat
+        return True
+
+    def beat() -> list[dict]:
+        beats["n"] += 1
+        return []
+
+    sse = httpd.SSE(first={}, changes=changes,
+                    snapshot=lambda: [{"type": "snapshot", "cards": []}],
+                    alive=alive, beat=beat)
+    writer = _Writer()
+    old = httpd.SSE_KEEPALIVE_SEC
+    httpd.SSE_KEEPALIVE_SEC = 0.05
+    try:
+        task = asyncio.create_task(httpd.stream_loop(writer, sse))  # type: ignore[arg-type]
+        await _until(lambda: b'data: {"type":"snapshot"' in writer.out)
+        assert beats["n"] == 1, "the snapshot came at the wake right after the beat"
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+    finally:
+        httpd.SSE_KEEPALIVE_SEC = old
 
 
 async def test_unknown_route_is_not_found(console: Console) -> None:
