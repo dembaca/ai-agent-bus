@@ -428,3 +428,73 @@ async def test_a_step_aside_just_before_the_bound_flips_no_view(rig: Rig, monkey
             assert _view(p).candidates[0] == b
     finally:
         await _stop(ports)
+
+
+@pytest.mark.parametrize("gone", ["bye", "stale"])
+async def test_the_releaser_leaving_after_its_release_keeps_the_handover(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch, gone: str) -> None:
+    """RT-6.38 step 12 (#593): `release(to=B)` and then `session_end`, the normal way: H's bye (or its
+    presence turning PRESENCE_FRESH_SEC old) after its release claim ends nothing within the bound,
+    since H stood when it released: B and C read B, C's tick still steps aside, B stays the holder."""
+    ports = await _world(rig, monkeypatch)
+    try:
+        h, b = _nm(ports["H"]), _nm(ports["B"])
+        await _take_b(ports)
+        await _release(ports, "release_to")
+        assert _holders(ports) == _all(ports, "B")
+        rest = {k: ports[k] for k in "CB"}
+        if gone == "bye":
+            await ports.pop("H").stop()
+            await _seen_everywhere(rest, lambda bus: bus.presence_snapshot().get(h, (0.0, ""))[1] == "bye")
+        else:
+            _b(ports["H"])._heartbeat_sec = 3600.0  # H sends no presence any more, once its current wait ends
+            last: list[float] = []
+            for _ in range(20):
+                seen = [_b(p)._presence[h][0] for p in rest.values()]
+                if seen == last:
+                    break
+                last = seen
+                await asyncio.sleep(0.5)
+            for p in rest.values():
+                bus = _b(p)
+                bus._presence[h] = (bus.server_now - natsbus.PRESENCE_FRESH_SEC, bus._presence[h][1])
+        for p in rest.values():
+            v = _view(p)
+            assert h not in v.candidates and v.handover is not None and v.holder == b, v
+        assert _holders(rest) == _all(rest, "B")
+        await _step_aside(rest, "C")
+        assert _holders(rest) == _all(rest, "B")
+        for p in rest.values():
+            assert _view(p).candidates[0] == b
+    finally:
+        await _stop(ports)
+
+
+async def test_a_take_late_in_the_window_gets_a_full_bound(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.38 step 12 (#593): release(to=B) first, B's take half a second before the release claim is
+    two crown beats old: the bound counts from the take claim, so every view names B for a full bound
+    after it (no view names H or C meanwhile); with nobody stepped aside, the claim order (C) after."""
+    monkeypatch.setattr(lease, "crown_beat_sec", lambda: BEAT)
+    bound = 2 * BEAT
+    ports = await _world(rig, monkeypatch)
+    try:
+        b = _nm(ports["B"])
+        await _release(ports, "release_to")
+        got = _b(ports["H"]).handover(HOME)
+        assert got is not None and got[1] == b
+        while _since(ports, got[2]) < bound - 0.5:
+            assert _holders(ports) == _all(ports, "C")
+            await asyncio.sleep(0.05)
+        assert await _as(ports, "B", "take") == "taken"
+        await _seen_everywhere(ports, lambda bus: bus.claim_flags(HOME).get(b) == (True, ""))
+        taken_at = _b(ports["B"]).claim_info(HOME)[b][1]
+        assert taken_at - got[2] >= bound - 0.5
+        seen: list[dict[str, str]] = []
+        while _since(ports, taken_at) < bound - 0.3:
+            seen.append(_holders(ports))
+            await asyncio.sleep(0.05)
+        assert seen and all(s == _all(ports, "B") for s in seen), [s for s in seen if s != _all(ports, "B")]
+        await until(lambda: _since(ports, taken_at) >= bound + 0.3, timeout=5, what="past the take's bound")
+        assert _holders(ports) == _all(ports, "C")
+    finally:
+        await _stop(ports)

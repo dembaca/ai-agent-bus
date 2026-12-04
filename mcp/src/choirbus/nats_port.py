@@ -218,18 +218,18 @@ def _handover_of(got: tuple[str, str, float] | None, now: float, me: str, standi
     return (got if got[1] in standing and pending(got[1]) else None), handed_by
 
 
-def _view_holder(standing: Sequence[str], handover: tuple[str, str, float] | None, now: float) -> str:
-    """RT-6.38 step 12, RT-6.6 (#588): the view's holder. While a handover counts (_handover_of: young,
-    its holder and its taker stand, the taker's take is pending) and its release claim is younger than
-    two crown beats (2 × CB_CROWN_BEAT_SEC by the server's time, as HANDOVER_SEC), it is the taker, from
-    the release on, before the claims ahead of it step aside; otherwise the first of the claim order.
-    The bound (#593) ends a split with a server that recorded no handover (it read the release claim
-    in a replay): after two beats every view is the claim order again, while the handover still makes
-    the claims ahead of the taker step aside. The taker's take stays live by the claim order's own rule
-    for a holder: standing needs a presence younger than PRESENCE_FRESH_SEC (not bye or offline),
+def _view_holder(standing: Sequence[str], handover: tuple[str, str, float] | None, within: bool) -> str:
+    """RT-6.38 step 12, RT-6.6 (#588, #593): the view's holder. While a handover counts (_handover_of) and
+    `within` its bound (NatsPort._crown_handover: younger than two crown beats, 2 × CB_CROWN_BEAT_SEC by
+    the server's time, counted from the later of the release claim and the taker's take claim), it is
+    the taker, from the release on, before the claims ahead of it step aside; otherwise the first of the
+    claim order. The bound ends a split with a server that recorded no handover (it read the release
+    claim in a replay): after two beats every view is the claim order again, while the handover still
+    makes the claims ahead of the taker step aside. The taker's take stays live by the claim order's own
+    rule for a holder: standing needs a presence younger than PRESENCE_FRESH_SEC (not bye or offline),
     pending a take claim younger than TAKE_PENDING_SEC; a taker past either falls back to the claim
     order in the next view."""
-    if handover is not None and now - handover[2] < 2 * lease.crown_beat_sec():
+    if handover is not None and within:
         return handover[1]
     return standing[0] if standing else ""
 
@@ -4761,11 +4761,7 @@ class NatsPort:
             self._crown_unread = ""
             order = [a for a in order if self._circle(a) is not None]
         for a in dict.fromkeys([*order, me]):
-            circle = self._circle(a)
-            agents[a] = (owners.Owner(owner=circle.owner_anchor, trusts=circle.trusted_anchors, cut=circle.cut,
-                                      attested=True, by_anchor=True) if circle is not None
-                         # with records on, no usable one means no owner (not a name match)
-                         else owners.Owner(owner="" if records_on else bus.owner_of(a), trusts=frozenset(), cut=False))
+            agents[a] = self._crown_owner(bus, a, records_on)
         election = lease.standing(order, me, self._names, agents, self._own_anchors())
         standing = election.ids
         why = ""
@@ -4782,13 +4778,57 @@ class NatsPort:
             return (got is not None and flags.get(agent, (False, ""))[0]
                     and bus.server_now - got[1] < natsbus.TAKE_PENDING_SEC)
 
-        handover, handed_by = _handover_of(bus.handover(home), bus.server_now, me, standing, pending)
-        return lease.CrownView(me=me, holder=_view_holder(standing, handover, bus.server_now), candidates=tuple(standing),
+        handover, handed_by, holder = self._crown_handover(bus, home, (me, order, standing), agents, records_on,
+                                                           info, pending)
+        return lease.CrownView(me=me, holder=holder, candidates=tuple(standing),
                                member=bus.is_member(home, me),
                                claim_age=bus.server_now - mine[1] if mine is not None else None,
                                claimants=tuple(order), members=tuple(sorted(a for a in seen if bus.is_member(home, a))),
                                why=why, take_pending=pending(me), handover=handover,
                                takers=tuple(a for a in standing if a != me and pending(a)), handed_by=handed_by)
+
+    def _crown_owner(self, bus: BusLike, agent: str, records_on: bool) -> owners.Owner:
+        """The owner the standing rule reads of `agent` (crown_view): its login record's circle, else,
+        with records on, none (not a name match), else its presence's owner."""
+        circle = self._circle(agent)
+        if circle is not None:
+            return owners.Owner(owner=circle.owner_anchor, trusts=circle.trusted_anchors, cut=circle.cut,
+                                attested=True, by_anchor=True)
+        return owners.Owner(owner="" if records_on else bus.owner_of(agent), trusts=frozenset(), cut=False)
+
+    def _crown_handover(self, bus: BusLike, home: str, who: tuple[str, Sequence[str], Sequence[str]],
+                        agents: Mapping[str, owners.Owner | None], records_on: bool,
+                        info: Mapping[str, tuple[int, float]], pending: Callable[[str], bool],
+                        ) -> tuple[tuple[str, str, float] | None, str, str]:
+        """(handover, handed_by, holder) of crown_view (RT-6.38 step 12, #588, #593); `who` is (this
+        session, the claimants, those that stand). The bound: two crown beats from the later of the
+        release claim and the taker's latest claim (its take), so a take late in the window still gets a
+        full bound. Within it, a releaser that left after its release (bye or stale) still counts as
+        standing when it stood then (_left_releaser): `release(to=)` and then `session_end` is the
+        normal way, and its leaving must not hand the crown back to the claim order."""
+        me, order, standing = who
+        got = bus.handover(home)
+        within = False
+        ids = standing
+        if got is not None:
+            since = max(got[2], info.get(got[1], (0, 0.0))[1])
+            within = bus.server_now - since < 2 * lease.crown_beat_sec()
+            if within and self._left_releaser(bus, got[0], who, agents, records_on):
+                ids = [*standing, got[0]]
+        handover, handed_by = _handover_of(got, bus.server_now, me, ids, pending)
+        return handover, handed_by, _view_holder(standing, handover, within)
+
+    def _left_releaser(self, bus: BusLike, releaser: str, who: tuple[str, Sequence[str], Sequence[str]],
+                       agents: Mapping[str, owners.Owner | None], records_on: bool) -> bool:
+        """The releaser of a handover is no claimant now (its bye, or its presence turned stale) yet
+        stood when it released: the bus recorded the handover only while it was the first of the fresh
+        members (natsbus), and its login record still makes it stand beside the claimants
+        (lease.standing over them and it, as crown_view's own rule)."""
+        me, order, _ = who
+        if releaser in order or self._names is None or (records_on and self._circle(releaser) is None):
+            return False
+        both = {**agents, releaser: self._crown_owner(bus, releaser, records_on)}
+        return releaser in lease.standing([*order, releaser], me, self._names, both, self._own_anchors()).ids
 
     def crown_unknown_why(self, home: str) -> str:
         """Why the last crown_view of a home was unknown for the login records (#397): '' when

@@ -1046,6 +1046,8 @@ async def _handed_to_b(w: World, *, age: float = 0.0, take_at: float | None = No
     await _three(w, {NAME_ME: 5, NAME_A: 9, NAME_B: 8})
     _take(w, NAME_B, 8, take_at)
     w.fake.handovers[HOME] = (NAME_A, NAME_B, w.fake.server_now - age)
+    if take_at is not None:  # this agent's claim stays ahead of the take, as it was before it
+        w.fake.claims[HOME][NAME_ME] = (5, min(take_at, w.fake.server_now - age) - 100)
 
 
 async def test_an_agent_ahead_of_the_taker_steps_aside_without_arming_its_mirror(w: World) -> None:
@@ -1089,16 +1091,30 @@ async def test_a_take_after_a_release_naming_this_agent_is_taken(w: World) -> No
     assert lease.crown_held(BOT)
 
 
-@pytest.mark.parametrize("age", [-1, 0])
-async def test_the_taker_holds_the_view_for_two_crown_beats_of_the_release(w: World, age: int) -> None:
-    """RT-6.38 step 12 (#588, #593): the view names the taker while the release claim is younger than
-    2 × CB_CROWN_BEAT_SEC; from then on the claim order, while the handover still makes this agent,
-    ahead of the taker, step aside."""
+@pytest.mark.parametrize(("age", "take_age", "holds"), [(-1, -1, True), (0, 0, False), (0, -1, True),
+                                                      (-1, 0, True)])
+async def test_the_taker_holds_the_view_for_two_crown_beats_of_the_later_claim(
+        w: World, age: int, take_age: int, holds: bool) -> None:
+    """RT-6.38 step 12 (#588, #593): the view names the taker while the later of the release claim and
+    the taker's take claim is younger than 2 × CB_CROWN_BEAT_SEC; from then on the claim order, while
+    the handover still makes this agent, ahead of the taker, step aside."""
     bound = 2 * lease.crown_beat_sec()
-    await _handed_to_b(w, age=bound + age)
+    await _handed_to_b(w, age=bound + age, take_at=w.fake.server_now - bound - take_age)
     view = w.view()
     assert view is not None and view.handover is not None and lease._step_aside_due(view)
-    assert view.holder == (NAME_B if age < 0 else NAME_ME)
+    assert view.holder == (NAME_B if holds else NAME_ME)
+
+
+async def test_a_releaser_that_left_after_its_release_keeps_its_handover_within_the_bound(w: World) -> None:
+    """RT-6.38 step 12 (#593): `release(to=)` and then `session_end`: the releaser's bye after its
+    release claim ends nothing within two crown beats, since it stood when it released (a peer, the
+    bus recorded the handover from the first of the fresh members): the taker holds, the claims ahead
+    of it step aside."""
+    await _handed_to_b(w)
+    w.fake.presence[NAME_A] = "offline"
+    view = w.view()
+    assert view is not None and view.handover is not None and view.holder == NAME_B
+    assert NAME_A not in view.candidates and lease._step_aside_due(view)
 
 
 async def test_an_agent_steps_aside_only_once_per_handover(w: World) -> None:
@@ -1121,17 +1137,21 @@ async def test_an_agent_steps_aside_only_once_per_handover(w: World) -> None:
 
 
 @pytest.mark.parametrize("case", ["no take", "stale take", "old handover", "taker gone", "no handover",
-                                  "holder does not stand"])
+                                  "holder left, past the bound", "holder left, foreign"])
 async def test_without_a_handover_that_counts_the_claim_order_decides(w: World, case: str) -> None:
     """RT-6.38 step 12, condition 2: without a pending take of the named agent (none, or older than
     TAKE_PENDING_SEC), with a handover older than HANDOVER_SEC, a taker that is no candidate or
     no handover at all, or a holder that recorded it but does not stand (#478's read: a peer by its
-    login record, as any holder), nobody steps aside: the first claim holds the crown as before."""
+    login record, as any holder): gone after its release once two crown beats passed (#593), or gone
+    and of a foreign owner, nobody steps aside: the first claim holds the crown as before."""
     if case == "stale take":
         await _three(w, {NAME_ME: 5, NAME_A: 9, NAME_B: 8})
         w.fake.claims[HOME][NAME_ME] = (5, w.fake.server_now - natsbus.TAKE_PENDING_SEC - 100)
         _take(w, NAME_B, 8, w.fake.server_now - natsbus.TAKE_PENDING_SEC)
         w.fake.handovers[HOME] = (NAME_A, NAME_B, w.fake.server_now)
+    elif case == "holder left, past the bound":
+        bound = 2 * lease.crown_beat_sec()
+        await _handed_to_b(w, age=bound, take_at=w.fake.server_now - bound)
     else:
         await _handed_to_b(w, age=natsbus.HANDOVER_SEC if case == "old handover" else 0.0)
     if case == "no take":
@@ -1140,8 +1160,12 @@ async def test_without_a_handover_that_counts_the_claim_order_decides(w: World, 
         w.fake.presence[NAME_B] = "offline"
     elif case == "no handover":
         w.fake.handovers.clear()
-    elif case == "holder does not stand":
+    elif case.startswith("holder left"):
         w.fake.presence[NAME_A] = "offline"
+        if case.endswith("foreign"):  # with trusted humans: carol's agent is no peer of alice's
+            w.inner.trusted = {HUMAN: PEERS}
+            await w.prime()
+            w.fake.owners[NAME_A] = "carol"
     view = w.view()
     assert view is not None and view.handover is None and not lease._step_aside_due(view)
     await w.tick()
