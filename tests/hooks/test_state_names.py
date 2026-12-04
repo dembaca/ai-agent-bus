@@ -14,6 +14,9 @@ from pathlib import Path
 from conftest import ME, ROOT
 
 LIB = ROOT / "bin" / "choirbus-lib.sh"
+# The old paths, kept as aliases; the sweep script leaves these lines alone.
+OLD_LIB = ROOT / "bin" / "mm-agent-lib.sh"  # rename-choirbus: keep
+OLD_STATUSLINE = ROOT / "bin" / "mm-agent-statusline.sh"  # rename-choirbus: keep
 SID = "sess-356"
 KEY = hashlib.sha1(SID.encode()).hexdigest()[:16]
 
@@ -158,9 +161,22 @@ def test_every_old_script_name_forwards_to_its_choirbus_script(tmp_path):
     so permission rules and status-line commands that name the old path keep working."""
     old = sorted(p for p in (ROOT / "bin").glob("mm-agent-*.sh") if "choirbus" not in p.name)
     assert old and all((ROOT / "bin" / p.name.replace("mm-agent-", "choirbus-")).is_file() for p in old)
-    r = subprocess.run(["bash", "-c", 'source "$1"; declare -F cb_state_dir', "_", str(ROOT / "bin" / "choirbus-lib.sh")],
+    r = subprocess.run(["bash", "-c", 'source "$1"; declare -F cb_state_dir', "_", str(OLD_LIB)],
                        capture_output=True, text=True, timeout=30)  # the old lib sources choirbus-lib.sh
     assert r.stdout.strip() == "cb_state_dir"
-    r = subprocess.run(["bash", str(ROOT / "bin" / "choirbus-statusline.sh")], input="{}", capture_output=True,
+    r = subprocess.run(["bash", str(OLD_STATUSLINE)], input="{}", capture_output=True,
                        text=True, timeout=30, env={"HOME": str(tmp_path), "PATH": os.environ["PATH"]})  # runs choirbus-statusline.sh
     assert r.returncode == 0
+
+
+def test_a_script_that_sources_the_old_lib_still_calls_mm_functions(tmp_path):
+    """The old library path keeps its functions' old prefix (until 0.113.0, proposed): each
+    mm_<name> calls cb_<name>, arguments passed on, so people's own scripts keep working."""
+    script = ('source "$1"; [[ "$(mm_state_dir)" == "$(cb_state_dir)" ]] || exit 3; '
+              'declare -F | grep -c " mm_" ; declare -F | grep -c " cb_"')
+    r = subprocess.run(["bash", "-c", script, "_", str(OLD_LIB)],
+                       capture_output=True, text=True, timeout=30,
+                       env={"HOME": str(tmp_path), "PATH": os.environ["PATH"]})
+    assert r.returncode == 0, r.stderr
+    old, new = r.stdout.split()
+    assert int(old) == int(new) > 0

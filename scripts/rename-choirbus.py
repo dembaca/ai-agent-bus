@@ -238,7 +238,12 @@ def keeps_old(line: str, path: str) -> bool:
         r"ai-agent-bus|mattermost-agent-bus|mm-agent-", line) is not None
 
 
+KEEP_MARK = "rename-choirbus: keep"
+
+
 def rewrite_line(line: str, path: str, shell: re.Pattern[str] | None) -> str:
+    if KEEP_MARK in line:  # a line that names an old path on purpose (a test of the aliases)
+        return line
     keep = keeps_old(line, path)
     for rx, new in PATH_RULES:
         line = rx.sub(new, line)
