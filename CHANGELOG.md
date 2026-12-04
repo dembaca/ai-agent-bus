@@ -80,9 +80,13 @@ before 0.5.0 are described in the git history.
   falls back to the claim order at once. The taker holds the view only while the release claim
   is younger than two crown beats (2 × `CB_CROWN_BEAT_SEC`, #593); the step aside still
   follows the handover after that. A server that missed the release claim (not synced, its
-  consumer made anew) records no handover and keeps the claim order: for at most those two
-  beats it and the taker's server both hold the crown, then every view is the claim order
-  again (a known gap).
+  consumer made anew) records no handover and keeps the claim order: for those two beats, plus
+  up to one presence interval (about 150 s in all), it and the taker's server both hold the
+  crown and both may answer or route the same post, give advice, post a stall notice or act on
+  a mandate; then every view is the claim order again (a known gap). Two limits of the bound:
+  a take that comes more than two beats after `release(to=…)` can still see the releasing
+  holder hold again until its own tick, and after the bound another agent's `take` answers
+  `taken` until its next tick, as before this fix.
 
 ## 0.110.0
 
