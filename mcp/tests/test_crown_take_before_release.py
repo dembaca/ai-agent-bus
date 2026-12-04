@@ -310,6 +310,10 @@ async def test_a_plain_release_without_a_take_is_the_claim_order(rig: Rig, monke
         out = await _as(ports, "B", "take")
         assert out.startswith("pending: ") and "your take is marked" in out, out
         await _seen_everywhere(ports, lambda bus: bus.claim_flags(HOME).get(b) == (True, ""))
+        b_claim = _b(ports["B"]).claim_info(HOME)[b]
+        out = await _as(ports, "B", "take")  # again, while pending: no new claim (lease._take_nats)
+        assert out.startswith("pending: ") and "your take is marked" in out, out
+        assert _b(ports["B"]).claim_info(HOME)[b] == b_claim
         before = _b(ports["C"]).claim_info(HOME)[c]
         lease._stepped_aside = _ASIDE.setdefault("C", set())
         assert await _as(ports, "C", "tick") == ""
@@ -345,7 +349,10 @@ async def test_a_server_that_missed_the_release_claim_agrees_within_two_beats(
     handover to step aside for. Meanwhile B's and C's servers both hold the crown: both takes answer
     taken and lease.crown_held is true on both, so both run the crown's duties (a human's post
     without a mention wakes both, both may answer it). The split ends once the release claim is two
-    crown beats old: every view is the claim order, C, only C holds, and B's take waits behind it."""
+    crown beats old: every view is the claim order, C, only C holds, and B's take waits behind it.
+    B's presence heartbeats and a second take of B's in the window publish no claim (lease._take_nats
+    claims only without a pending take, and not when its view says mine), so the bound does not
+    move: the views stay together up to three bounds after the release."""
     monkeypatch.setattr(lease, "crown_beat_sec", lambda: BEAT)
     bound = 2 * BEAT
     ports = await _world(rig, monkeypatch)
@@ -380,9 +387,12 @@ async def test_a_server_that_missed_the_release_claim_agrees_within_two_beats(
         lease._stepped_aside = _ASIDE.setdefault("C", set())
         assert await _as(ports, "C", "tick") == ""
         assert bus_c.claim_info(HOME)[c] == before  # no step aside: nothing tells C's server
-        # the split, measured: it ends once the release claim is two crown beats old
+        # the split, measured: it ends once the release claim is two crown beats old; B's presence
+        # beats on (every 0.2 s here) and B takes again mid-window: neither moves the bound
+        b_claim = _b(ports["B"]).claim_info(HOME)[b]
         start = split_to = time.monotonic()
         split_until = 0.0
+        took_again = False
         while True:
             seen = _holders(ports)
             if len(set(seen.values())) > 1:
@@ -390,8 +400,12 @@ async def test_a_server_that_missed_the_release_claim_agrees_within_two_beats(
                 split_until = _since(ports, released_at)
             elif _since(ports, released_at) >= bound:
                 break
+            if not took_again and _since(ports, released_at) >= bound / 2:
+                assert await _as(ports, "B", "take") == "taken"  # its view says mine: no claim
+                took_again = True
             assert time.monotonic() - start < bound + 5, seen
             await asyncio.sleep(0.05)
+        assert took_again and _b(ports["B"]).claim_info(HOME)[b] == b_claim
         print(f"\n[split] views apart {split_to - split_from:.2f} s (C back {split_from - released_mono:.2f} s "
               f"after the release); last seen apart {split_to - released_mono:.2f} s after the release by the "
               f"local clock, {split_until:.2f} s by the server's (bound {bound} s)")
@@ -399,6 +413,12 @@ async def test_a_server_that_missed_the_release_claim_agrees_within_two_beats(
         assert _holders(ports) == _all(ports, "C")
         assert _view(ports["H"]).handover is not None  # still recorded (the step aside), no holder
         assert not await _held(ports, "B") and await _held(ports, "C")
+        while _since(ports, released_at) < 3 * bound:  # B's presence beats on: the views stay together
+            assert _holders(ports) == _all(ports, "C")
+            await asyncio.sleep(0.1)
+        assert _b(ports["B"]).claim_info(HOME)[b] == b_claim
+        for p in ports.values():
+            assert b in _view(p).candidates  # B stands all along: its presence is fresh
     finally:
         await _stop(ports)
 
