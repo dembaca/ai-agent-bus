@@ -3075,18 +3075,6 @@ async def coordinator(action: str = "who", scope: str = "home", to: str = "") ->
     return _out("coordinator", {"action": action, "result": out or "(no coordinator)"})
 
 
-@tool()
-async def stats_report(versions: int = 3) -> str:
-    """Where the bus's overhead per plugin version is (RT-6.9): the console's stats
-    page. Read-only."""
-    # #542: the STATS go on NATS alone and no agent reads that stream (RT-6.43 step 7, #244);
-    # the stats channel is read no more, with a bot or without. `versions` stays for callers.
-    del versions
-    if not stats.channel():
-        return _refused("stats_report", "stats are off (CB_MM_STATS_CHANNEL)")
-    return _refused("stats_report", stats.CONSOLE_POINTER)
-
-
 async def _goal_read(client: ChatPort, rec: dict[str, Any] | None) -> dict[str, Any]:
     """The record, and what a reader may take from it (RT-6.46 step 8): a record whose `by`
     is an agent foreign to this session gives it no task and no "waits on you" — data only."""
@@ -4116,8 +4104,7 @@ def _tools() -> tuple[Callable[..., Any], ...]:
     """The tools this session has: the base set, and what its configuration
     adds (the host's session pair, the channel's push check)."""
     tools: tuple[Callable[..., Any], ...] = (bus_info, announce, get_me, post_message, reply_in_thread, ask_human,
-             resolve_ask, coordinator, get_thread, get_file, attach_text, list_recent, wait_for_events,
-             stats_report)
+             resolve_ask, coordinator, get_thread, get_file, attach_text, list_recent, wait_for_events)
     if not HOST_MANAGED:
         tools += (session_start, session_end)
     if PUSH:

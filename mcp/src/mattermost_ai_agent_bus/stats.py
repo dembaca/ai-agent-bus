@@ -9,8 +9,8 @@ take to answer the agent's asks, the waiting an answer on the bus saved, and
 how long the session held the crown, and the bus traffic by kind (own posts by
 bus word, messages handed in by author class, empty polls, hook texts put into
 the context), which the reports group into bus overhead and multi-agent
-coordination. report() sums the STATS lines up per version, as the console
-does; the MCP tool `stats_report` points there (#542).
+coordination. report() sums the STATS lines up per version for the console's
+stats page, the one place the numbers are shown (`stats_report` went in 0.110.0, #542).
 
 Hooks, listener and MCP server append one JSON line per event to
 stats-<uid>.jsonl; every PART_SEC of session time (tick) and at session end
@@ -765,7 +765,7 @@ LINE_KEYS: dict[str, str] = {
 TOOL_NAMES = frozenset({
     "announce", "ask_human", "attach", "bus_info", "channel_ok", "coordinator", "get_file", "get_me",
     "get_thread", "goal", "list_recent", "post_message", "reply_in_thread", "resolve_ask", "session_end",
-    "session_start", "stats_report", "wait_for_events", "?"})
+    "session_start", "wait_for_events", "?"})
 # The reasons and kinds the turn hooks, the listener and the plugins write.
 WAKE_REASONS = frozenset({"addressed", "digest", "dm", "reaction", "stall", "over", "replaced", "?"})
 BLOCK_KINDS = frozenset({"drain", "signoff", "answer", "listen", "other", "?"})
@@ -1036,13 +1036,6 @@ async def publish_nats(data: dict[str, Any] | None) -> str:
 final_nats: str | None = None
 
 
-# What an agent is told when it asks for the report: agents get no reader on the STATS stream
-# (the owner's decision of 2026-11-28, #244, RT-6.43 step 7), and the stats channel is read no
-# more (#542).
-CONSOLE_POINTER = ("the stats report is on the console's stats page (/v1/stats); agents have no "
-                   "reader on the STATS stream")
-
-
 async def tick(client: ChatPort, uid: str) -> float | None:
     """The heartbeat's part check (stall.watch, RT-6.9 step 2): once the current part is a day
     old, publish it on NATS and start the next. Nothing is joined or posted in the chat, with a
@@ -1102,7 +1095,7 @@ def end(data: dict[str, Any] | None) -> str:
             (f.parent / f"stats-{session_file.lock_key(_me())}.lock").unlink(missing_ok=True)
 
 
-# --- the report: what `report()` gives and the console shows (`brief`, the agent's shape) --
+# --- the report: what `report()` gives and the console shows ---------------------------------
 # The arithmetic is the console's: `_round` rounds half away from zero, and an absent
 # value adds 0, so the tool and the console's stats page show the same numbers.
 
@@ -1388,36 +1381,6 @@ def asks_summary(lines: list[dict[str, Any]]) -> dict[str, Any] | None:
     """The asks of all the lines together, as report() sums them per harness (RT-6.9 step 3):
     the operator console's asks report (RT-6.43 step 8). None without the fields."""
     return _asks_of(_marked(lines))
-
-
-TRAFFIC_DETAIL = ("posts", "inbound", "inject")
-
-
-# What an agent's report keeps of the tokens by category (`brief`): the sums and shares per category
-# and the coverage; the request counts, the method and the token types stay in
-# `report()` and the console.
-SPLIT_BRIEF = ("estimated", "lines", "of", "harnesses", "raw", "eq", "raw_pct", "eq_pct")
-
-
-def _no_types(split: dict[str, Any] | None) -> dict[str, Any] | None:
-    return {k: v for k, v in split.items() if k in SPLIT_BRIEF} if split else split
-
-
-def brief(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """report()'s rows as an agent's report gets them (RT-6.9 step 3; stats_report returned
-    them before #542 and would again with a reader on NATS): the traffic
-    by category and the tokens by category with their sums, shares and coverage only; the
-    sums per key and per token type stay in `report()` and the
-    console, so asking an agent for the report puts no more into its context than it needs."""
-    out = []
-    for row in rows:
-        t = row.get("traffic")
-        if t:
-            row = row | {"traffic": {k: v for k, v in t.items() if k not in TRAFFIC_DETAIL}}
-        row = row | {"split": _no_types(row.get("split")),
-                     "roles": [r | {"split": _no_types(r.get("split"))} for r in row.get("roles") or []]}
-        out.append(row)
-    return out
 
 
 def hours_of(lines: list[dict[str, Any]]) -> dict[str, Any] | None:

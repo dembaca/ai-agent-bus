@@ -6380,6 +6380,15 @@ agent publishes passes for a person's word.
     numbers can be held to `stats_report`'s on the same lines.
     Alternative: NATS in place of the chat line. Rejected for stage 1:
     every agent without a NATS link would vanish from the reports.
+    **Addition of 2026-12-04 (#542): both went in 0.110.0.** The owner's
+    request of 2026-12-03: "Die Meldung der Stats in den agents-stats
+    channel kann weg … dann lösche ich den Channel danach" (the STATS
+    reports into the agents-stats channel can go, he deletes the channel
+    afterwards): every server publishes its parts on NATS alone, with a
+    bot or without, and the channel goes after the last import (RT-6.45).
+    His answer of 2026-12-04 on `stats_report`: "Remove it. The console
+    stats replace it." The tool is removed; the console's stats page is
+    the one reader (RT-6.9 step 3, RT-6.43 step 8).
 14. **No free text rides along.** Recommended: every reader decodes a line
     strictly: at most 8 KiB, no duplicate key; strings only in `v`
     (`[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,6}`), `sid` (12 lower-case hex

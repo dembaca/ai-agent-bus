@@ -535,9 +535,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # decision of 2026-12-03 (bus ask n1:ai-agent-bus-dev:8036, an own environment with hashes):
 # the same kind of lines and comments, reworded.
 # The read of #557 (n1:ai-agent-bus-dev:8098): the same lines, the interpreter found by uv.
-# #542 (RT-6.9 step 3): stats_report's docstring says the report is on the console's stats
-# page (the stats channel is read no more); shorter than before.
-_MODEL_TEXT_SHA256 = "e380fddae56e801ee8264cb63a1f81515a647dd8d0575fa4e0ce7f277f1e1929"
+# #542 (RT-6.9 step 3): the stats_report tool is removed, its name, docstring and argument with
+# it (the owner's answer of 2026-12-04: the console's stats page replaces it); shorter.
+_MODEL_TEXT_SHA256 = "045e96165bf443564f64c75069a06aa764b452bc47508ec148fd3d929e5b2191"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

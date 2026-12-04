@@ -331,7 +331,7 @@ def fields(report: dict) -> dict:
 
 def test_the_two_reports_are_stats_reports_numbers() -> None:
     """RT-6.43 step 8: the share per version over 7 days and the asks over 24 h and 7 days,
-    computed with stats.py; the same numbers stats_report gives on the same lines."""
+    computed with stats.py; the same numbers stats.report() gives on the same lines."""
     older = LINE | {"sid": "aaaaaaaaaaaa", "v": "0.100.0", "asks": 5, "asks_answered": 5,
                     "ask_wait_sec": 50, "ask_wait_max_sec": 20, "tok": LINE["tok"] | SPLIT}
     book = book_with((A, older, NOW - 3 * 86400), (B, LINE, NOW - 600))
@@ -362,7 +362,7 @@ def test_the_two_reports_are_stats_reports_numbers() -> None:
 
 def test_the_traffic_report_is_stats_reports_numbers() -> None:
     """RT-6.9 step 3, RT-6.43 step 8: the bus traffic by category over 7 days equals what
-    stats_report gives on the same strictly decoded lines; a line without the counts (an
+    stats.report() gives on the same strictly decoded lines; a line without the counts (an
     older publisher) counts in the coverage, never as 0; without any such line: n/a."""
     traffic = {"post_words": {"HELLO": [1, 40], "DONE": [2, 200], "plain": [1, 30], "evil": [9, 9]},
                "inbound": {"agent": [2, 500], "event": [1, 20], "envelope": [3, 600]},
@@ -386,7 +386,7 @@ def test_the_traffic_report_is_stats_reports_numbers() -> None:
 
 def test_the_tokens_by_category_are_stats_reports_numbers() -> None:
     """RT-6.9 step 3, RT-6.43 step 8: the tokens by category over 7 days, one stacked bar
-    for the fleet, per version, per role and per harness, each the split stats_report gives
+    for the fleet, per version, per role and per harness, each the split stats.report() gives
     on the same strictly decoded lines, marked estimated, in input-token equivalents and
     raw tokens; a line without the split counts in the coverage only, never as 0."""
     new = LINE | {"sid": "bbbbbbbbbbbb", "v": "0.102.0", "crown_sec": 0, "tok": LINE["tok"] | SPLIT}

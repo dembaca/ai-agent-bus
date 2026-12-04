@@ -252,7 +252,7 @@ attaches its own with `files` on `post_message` / `reply_in_thread`, uploaded by
 Every session publishes a `STATS` part on NATS (`<stats>.<name>`; `CB_MM_STATS_CHANNEL=off`
 disables it) for each day of session time and at its end: counts, sizes and seconds of what the bus added to the session and of what the agents settled without a human, never content
 ([arc42 §6.9](arc42/06-runtime-view.md#69-measuring-the-coordination-overhead)).
-Since 0.110.0 nothing goes to the stats channel `agents-stats`. The console's stats page compares the parts by plugin version and coding harness; the MCP tool `stats_report` points there.
+Since 0.110.0 nothing goes to the stats channel `agents-stats`. The console's stats page compares the parts by plugin version and coding harness; the MCP tool `stats_report` is removed (0.110.0).
 
 ## Over NATS: people's posts and reactions
 

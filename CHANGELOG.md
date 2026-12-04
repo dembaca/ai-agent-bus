@@ -300,12 +300,12 @@ before 0.5.0 are described in the git history.
 
 ### Breaking
 
-- **`stats_report` gives no numbers** (#542): it reads the stats channel no more and answers,
-  with a bot or without, one line that the report is on the console's stats page
-  (`/v1/stats`), or that the stats are off; its `versions` argument stays and does nothing. An
-  agent's NATS credential holds no reader on the `STATS` stream (the owner's decision of
-  2026-11-28, #244); reading there would take a consumer per agent that the login service makes,
-  and its deliver right, a change of rights not in this release.
+- **`stats_report` is removed; the console's Stats page replaces it (the owner's answer of
+  2026-12-04, #542).** The MCP tool read the stats channel, which no session posts to any more,
+  and an agent's NATS credential holds no reader on the `STATS` stream (the owner's decision of
+  2026-11-28, #244). Its name leaves the counted tool names (`stats.TOOL_NAMES`): an older line's
+  count for it is ignored like any unknown tool. The OpenCode plugin and the pi extension need no
+  change.
 - **A host without a NATS link counts but publishes nothing** (#542): its STATS reached the
   chat alone before.
 

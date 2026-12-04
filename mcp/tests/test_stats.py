@@ -44,20 +44,6 @@ def test_tool_results_and_posts_are_counted():
     assert "message" not in json.dumps(s)  # counts only, no content
 
 
-def test_rt_6_9_stats_report_reads_no_chat_and_points_to_the_console(monkeypatch):
-    """RT-6.9 step 3 (#542): with a bot too, the tool reads nothing (the stats channel is read
-    no more, and agents have no reader on the STATS stream) and points to the console's stats
-    page; switched off, it says so. It keeps its `versions` argument."""
-    def no_client():
-        raise AssertionError("stats_report called the chat")
-
-    monkeypatch.setattr(server, "_get_client", no_client)
-    out = json.loads(asyncio.run(server.stats_report(versions=2)))
-    assert out["refused"] == stats.CONSOLE_POINTER and "channel" not in out
-    monkeypatch.setenv("CB_MM_STATS_CHANNEL", "off")
-    assert "stats are off" in json.loads(asyncio.run(server.stats_report()))["refused"]
-
-
 # The bound for the per-turn text, measured at 0.99.0 in the worst
 # configuration a session can have: the channel push with trusted humans plus a
 # NATS home (13,250 characters: 3,431 instructions and 9,819 tool docs).
@@ -77,8 +63,8 @@ def test_rt_6_9_stats_report_reads_no_chat_and_points_to_the_console(monkeypatch
 # `settings` field (13,677 measured with #539's line beside it).
 # + 50 (#511, RT-6.34 step 9): bus_info's doc names its `login` field and that its link and code
 # are never posted (13,722 measured with push, trusted humans and a NATS home, with RT-6.48's line).
-# #542: stats_report's docstring points to the console's stats page, 11 characters shorter; the
-# bound stays.
+# #542: stats_report is removed (the owner's answer of 2026-12-04, the console's stats page
+# replaces it): its name, docstring and argument leave the tool docs; the bound stays.
 STATIC_BOUND = 13_750
 
 
@@ -1124,21 +1110,6 @@ async def test_the_servers_own_posts_count_as_other(monkeypatch):
     assert posted and [(e["w"], e["chars"]) for e in _events() if e["k"] == "post"] == [("other", len(posted[0]))]
 
 
-def test_stats_report_returns_the_category_sums_only():
-    """RT-6.9 step 3: asked for the report, an agent gets the traffic's sums, shares and
-    coverage; the sums per key stay in the script's --json and the console."""
-    line = {"v": "0.102.0", "post_words": {"TASK": [1, 30]}, "inbound": {"agent": [1, 9]},
-            "polls": [2, 5], "inject": {"wake": [1, 40], "digest": [1, 100]}}
-    full = stats.report([line])
-    t = stats.brief(full)[0]["traffic"]
-    assert set(t) == {"lines", "of", "polls", "empty_polls", "empty_polls_pct", "overhead", "coordination",
-                      "overhead_chars_pct"}
-    # A woken post's text is coordination; a line's empty polls never exceed its polls.
-    assert t["coordination"] == [3, 79] and t["overhead"] == [1 + 2, 100]
-    assert (t["empty_polls"], t["empty_polls_pct"]) == (2, 100)
-    assert "posts" in full[0]["traffic"]
-
-
 async def test_a_counter_that_fails_never_fails_wait_for_events(monkeypatch):
     """RT-6.9: the poll's counting is bookkeeping: should it raise, the events still go out."""
     class Inbox:
@@ -1220,11 +1191,6 @@ def test_the_report_splits_the_tokens_by_category():
     assert stats.split_summary(lines) == s | {"of": 4}
     # Another method's lines are kept apart: not summed, counted in the coverage only.
     assert stats.split_summary([lines[1] | {"tok": SPLIT_TOK | {"m": 2}}]) is None
-    # stats_report: the sums, shares and coverage, not the token types.
-    brief = stats.brief(stats.report(lines))[-1]
-    assert set(brief["split"]) == {"estimated", "lines", "of", "harnesses", "raw", "eq", "raw_pct", "eq_pct"}
-    assert brief["split"]["eq_pct"] == s["eq_pct"]
-    assert all("types" not in (r["split"] or {}) for r in brief["roles"])
 
 
 # --- RT-6.9 steps 1 to 3: the token split of OpenCode and pi (#139 stage 2b) -------------------
@@ -1397,21 +1363,7 @@ async def test_rt_6_43_piece_13_tick_logs_by_the_answer(monkeypatch, caplog):
     assert "not on NATS yet (kept)" in caplog.text and "published on NATS\n" not in caplog.text.replace("not published on NATS", "")
 
 
-# --- plan B gate 7: a session without a Mattermost bot (RT-6.43 step 7, RT-6.9 step 3) ---
-
-def _bot_less_session(monkeypatch):
-    from mattermost_ai_agent_bus import identity
-    _piece_13(monkeypatch)
-    monkeypatch.setattr(identity, "bot_less", lambda client: True)
-
-
-def test_rt_6_43_bot_less_stats_report_points_to_the_console_and_reads_nothing(monkeypatch):
-    """RT-6.43 step 7: no reader on STATS for an agent; the tool answers one line, no chat call."""
-    _bot_less_session(monkeypatch)
-    monkeypatch.setattr(server, "_get_client", lambda: _NatsHome())
-    out = asyncio.run(server.stats_report())
-    assert "console's stats page" in out and "channel" not in json.loads(out)
-
+# --- plan B gate 7: a session without a Mattermost bot (RT-6.43 step 7, RT-6.9 step 2) ---
 
 async def test_rt_6_9_bot_less_day_part_goes_on_nats_not_to_the_chat(monkeypatch):
     """RT-6.9 step 2: a bot-less session's day part is published on NATS even with piece 13 off,

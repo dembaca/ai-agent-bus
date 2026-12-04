@@ -757,7 +757,6 @@ test("RT-6.9 step 2: a bus tool by its word, kind or first word; other bus tools
     ["mcp__mattermost-agent-bus__ask_human", {}, COORDINATION],
     [BUS + "coordinator", {}, COORDINATION],
     [BUS + "wait_for_events", {}, OVERHEAD],
-    [BUS + "stats_report", {}, OVERHEAD],
     ["mcp__other__post_message", { kind: "DONE" }, TASK],
     ["mcp__ai-agent-bus__post_message", { kind: "DONE" }, COORDINATION],
     ["mcp__mattermost_agent_bus__wait_for_events", {}, OVERHEAD],
