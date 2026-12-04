@@ -234,20 +234,31 @@ def test_under_corral_the_login_store_follows_the_folder_too(tmp_path, monkeypat
     assert keystore.store_directory(env, "mm-agent-bus") == tmp_path / ".local" / "state" / "mm-agent-bus" / "login"
 
 
-@pytest.mark.parametrize("bad", ["open", "link"])
-def test_the_state_folder_is_judged_before_login_is_made_in_it(base, tmp_path, bad):
+@pytest.mark.parametrize("bad", ["foreign", "link"])
+def test_the_state_folder_is_judged_before_login_is_made_in_it(base, tmp_path, monkeypatch, bad):
     """keystore._login_target: nothing is made in a target state folder it would refuse."""
     _at(base / "mm-agent-bus" / "login" / "nkey_seed", "SEED", 1000)
-    if bad == "open":
-        (base / "choirbus").mkdir()
-        os.chmod(base / "choirbus", 0o777)
+    if bad == "foreign":
         inside = base / "choirbus"
+        inside.mkdir(mode=0o700)
+        monkeypatch.setattr(os, "geteuid", lambda: os.getuid() + 1)  # someone else made it first
     else:
         inside = tmp_path / "behind"
         inside.mkdir(mode=0o700)
         (base / "choirbus").symlink_to(inside)
+    assert keystore._login_target(base / "choirbus" / "login") is False
     assert keystore.carry_login({}) == []
     assert list(inside.iterdir()) == []
+
+
+def test_a_written_folder_a_shell_made_0775_still_takes_the_login(base):
+    """A shell's `mkdir -p` under umask 002 made `choirbus/` before the server: the copy still
+    runs (the folder written is judged for this user only); `login/` itself is made 0700."""
+    _at(base / "mm-agent-bus" / "login" / "nkey_seed", "SEED", 1000)
+    (base / "choirbus").mkdir()
+    os.chmod(base / "choirbus", 0o775)
+    assert keystore.carry_login({}) == ["nkey_seed"]
+    assert oct((base / "choirbus" / "login").stat().st_mode & 0o777) == "0o700"
 
 
 def test_an_entry_whose_lock_another_holds_is_left_for_later(base):

@@ -125,7 +125,7 @@ if [[ "$STATE" == offline ]]; then
   [[ -n "$PRES" ]] && rm -f "$PRES"
   [[ -n "$COORD" ]] && rm -f "$COORD"
 elif [[ -n "$PRES" ]]; then
-  mkdir -p "$(dirname "$PRES")" 2>/dev/null &&
+  cb_state_mkdir "$(dirname "$PRES")" &&
     printf 'STATE=%s\nLABEL=%s\n' "$STATE" "$LABEL" >"$PRES" 2>/dev/null || true
 fi
 

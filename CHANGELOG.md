@@ -38,12 +38,15 @@ before 0.5.0 are described in the git history.
   `bin/choirbus-<part>.sh` with the shell functions' prefix `cb_`. The state folder written is
   `choirbus` and the keychain service `choirbus-login`; `mm-agent-bus` and
   `mm-agent-bus-login` are still read, and the login store is copied over once, each entry
-  under its lock. The state folder written counts only as this user's real directory (the
-  group's write bit allowed), so a `choirbus` folder that is itself a symlink (a dotfiles
-  setup) is refused for writes: link the state base (`$XDG_STATE_HOME` or `~/.local/state`)
-  instead, which still works; the server
-  makes it 0700 at its start, and the other folder's mode is read with `stat`, failing closed
-  (RT-6.17, RT-6.34). Kept as aliases: every `bin/mm-agent-*.sh` as a forwarding script, so
+  under its lock, also into a `choirbus` folder a shell made 0775 first. After the copy the
+  login lies in both folders and under both keychain services, each copy with the same
+  protection; the release that stops reading the old names removes the old copies. The state
+  folder written counts only as this user's real directory (the group's write bit allowed):
+  a `choirbus` folder that is itself a symlink (a dotfiles setup) is refused by every reader
+  and writer, the MCP server's and the shell's alike, so point a dotfiles link at the state
+  base (`$XDG_STATE_HOME` or `~/.local/state`) instead, which still works. The server makes
+  the folder 0700 at its start, the shell makes a new one 0700, and the other folder's mode
+  is read with `stat`, failing closed (RT-6.17, RT-6.34). Kept as aliases: every `bin/mm-agent-*.sh` as a forwarding script, so
   permission rules and status-line commands keep working, and the console script
   `mattermost-ai-agent-bus-mcp` for MCP configurations written by hand, and for a script of
   your own that sources `bin/mm-agent-lib.sh`, every library function under its old prefix

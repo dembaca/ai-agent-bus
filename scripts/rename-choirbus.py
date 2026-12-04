@@ -106,6 +106,11 @@ LITERALS: dict[str, tuple[tuple[str, str], ...]] = {
         ('export const SERVER = "ai-agent-bus"', 'export const SERVER = "choirbus"'),
         ('export const SKILL = "ai-agent-bus"', 'export const SKILL = "choirbus"'),
         ('export const MARK = "ai-agent-bus"', 'export const MARK = "choirbus"'),
+        ('const SERVER_NAMES = new Set([SERVER, "choirbus"])', 'const SERVER_NAMES = new Set([SERVER, "ai-agent-bus"])'),
+        ("// The names the bus's MCP server is known by: the one this plugin adds and the one after the\n"
+         "// rename to Choirbus (#356), so an entry of a later release is the bus too.",
+         "// The names the bus's MCP server is known by: the one this plugin adds and the one before the\n"
+         "// rename to Choirbus (#356), so an entry configured by hand under the old name is the bus too."),
         ('REFUSAL_TOOL = "ai_agent_bus_not_in_this_session"', 'REFUSAL_TOOL = "choirbus_not_in_this_session"'),
         ('String(a).includes("choirbus-mcp"))',
          'String(a).includes("choirbus-mcp") || String(a).includes("mattermost-ai-agent-bus-mcp"))')),

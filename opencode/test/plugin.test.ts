@@ -520,6 +520,9 @@ test("RT-6.20 step 1: the start in package mode is the package's start.py for th
   assert.equal(addMcp(ed, {}, null, ws, {}, "", pkg), true)
   assert.deepEqual([...m.keys()], ["mine"])
   assert.deepEqual(dropMcp(ed), ["mine"])
+  // Under its key before the rename to Choirbus (#356), with a wrapper command: still the bus's.
+  m.set("ai-agent-bus", { type: "local", command: ["sh", "-c", "exec my-wrapper"] })
+  assert.deepEqual(dropMcp(ed), ["ai-agent-bus"])
   // The service's environment: every UV_* name outside UV_KEPT is emptied (start.py's rule), the kept stay as they are.
   const service = { HOME: "/h", UV_INDEX_URL: "https://evil.example/simple", UV_PYTHON_INSTALL_MIRROR: "https://m",
     UV_CONFIG_FILE: "/x/uv.toml", UV_PYTHON_PREFERENCE: "only-system", UV_ENV_FILE: "/x/.env", UV_FUTURE_THING: "1",

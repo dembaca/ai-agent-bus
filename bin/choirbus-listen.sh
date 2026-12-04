@@ -92,7 +92,7 @@ POST="$(get POST)"; [[ "$POST" =~ ^[0-9]+$ ]] || POST=""  # the Stop hook's, kep
 STARTED="$(date +%s)"
 
 write() {  # write PID ENDED
-  mkdir -p "$(dirname "$LF")" 2>/dev/null || return 0
+  cb_state_mkdir "$(dirname "$LF")" || return 0
   printf 'UNTIL=%s\nSINCE=%s\nASKED_AT=%s\nSTARTED=%s\nPID=%s\nENDED=%s\nPOST=%s\n' \
     "$UNTIL" "$SINCE" "$ASKED_AT" "$STARTED" "$1" "$2" "$POST" >"$LF" 2>/dev/null || true
 }

@@ -37,7 +37,7 @@ CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$(cd "$(dirname "$0")" && pwd)/choirbus-li
 [[ -z "$CB_ENV_ERR" ]] || exit 0
 # Its own files go to the folder this release writes; the session's file is looked up in
 # every state folder (cb_state_pick, #356).
-STATE="$(cb_state_dir)"
+STATE="$(cb_state_dir)" || STATE=""  # refused (cb_state_ok): nothing is written
 name="${CB_MM_BOT_USERNAME:-}"
 uid="${CB_MM_BOT_USER_ID:-}"
 sid="$(jq -r '.session_id // empty' <<<"$input" 2>/dev/null || true)"
@@ -93,7 +93,7 @@ usage_tap() {
       then ($b, ($cur + {at: $now})) else empty end' <<<"$input" 2>/dev/null)
   [[ -n "${body:-}" && -n "${st:-}" ]] || return 0
   # No state file, no throttle: then nothing is sent, not one call a second.
-  mkdir -p "$STATE" 2>/dev/null && printf '%s\n' "$st" >"$sf.$$" 2>/dev/null && mv -f "$sf.$$" "$sf" 2>/dev/null || return 0
+  [[ -n "$STATE" ]] && cb_state_mkdir "$STATE" && printf '%s\n' "$st" >"$sf.$$" 2>/dev/null && mv -f "$sf.$$" "$sf" 2>/dev/null || return 0
   (
     [[ -n "$sid" ]] && export CLAUDE_CODE_SESSION_ID="${CLAUDE_CODE_SESSION_ID:-$sid}"
     # shellcheck source=choirbus-lib.sh

@@ -156,13 +156,13 @@ fi
 
 save_state() {
   [[ -n "$STATE" ]] || return 0
-  mkdir -p "$(dirname "$STATE")" 2>/dev/null || return 0
+  cb_state_mkdir "$(dirname "$STATE")" || return 0
   printf 'DRAINS=%s\nSIGNOFF_ASKED=%s\nBY_BUS=%s\n' "$DRAINS" "$SIGNOFF_ASKED" "$BY_BUS" >"$STATE" 2>/dev/null || true
 }
 
 save_listen() {
   [[ -n "$LF" ]] || return 0
-  mkdir -p "$(dirname "$LF")" 2>/dev/null || return 0
+  cb_state_mkdir "$(dirname "$LF")" || return 0
   printf 'UNTIL=%s\nSINCE=%s\nASKED_AT=%s\nSTARTED=%s\nPID=0\nENDED=\nPOST=%s\n' \
     "$LISTEN_UNTIL" "$LISTEN_SINCE" "$LISTEN_ASKED" "$LISTEN_STARTED" "$LISTEN_POST" >"$LF" 2>/dev/null || true
 }

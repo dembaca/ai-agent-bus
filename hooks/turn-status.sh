@@ -45,7 +45,7 @@ if [[ -n "${state:-}" ]] && cb_channel_push &&
   [[ "$prompt" == '<channel source="plugin:ai-agent-bus:'* ||
      "$prompt" == '<channel source="plugin:mattermost-ai-agent-bus:'* ||
      "$prompt" == '<channel source="plugin:choirbus:'* ]]; then
-  mkdir -p "$(dirname "$state")" 2>/dev/null && printf 'BY_BUS=1\n' >"$state" 2>/dev/null
+  cb_state_mkdir "$(dirname "$state")" && printf 'BY_BUS=1\n' >"$state" 2>/dev/null
   by=bus
 fi
 

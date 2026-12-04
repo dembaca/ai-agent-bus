@@ -596,16 +596,19 @@ def _entry_lock(locks: HostFile, name: str) -> Iterator[bool]:
 
 
 def _login_target(new: Path) -> bool:
-    """The target `login/` and its state folder exist (0700, made if missing) and both are
-    this user's real directories that nobody else can write, the state folder judged before
-    `login/` is made in it: a link there would take the refresh token behind it."""
+    """The target `login/` and its state folder exist (0700, made if missing), checked before
+    anything is written: the state folder by the rule of the folder this release writes (this
+    user's real directory, its group may write it: a shell's `mkdir -p` under umask 002 makes
+    it 0775, session_file.written_dir_problem), judged before `login/` is made in it; `login/`
+    itself this user's real directory that nobody else can write. A link there would take the
+    refresh token behind it."""
     try:
         new.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if session_file.trusted_dir(new.parent):
+        if not session_file.written_dir_problem(new.parent):
             new.mkdir(exist_ok=True, mode=0o700)
     except OSError:
         return False
-    if all(session_file.trusted_dir(d) for d in (new.parent, new)):
+    if not session_file.written_dir_problem(new.parent) and session_file.trusted_dir(new):
         return True
     log.warning("key store: %s is not this user's own directory: the older login store is not copied", new)
     return False

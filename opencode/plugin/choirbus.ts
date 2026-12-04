@@ -628,9 +628,9 @@ export function renamedText(old: string, now: string): string {
     `(threads, asks, trust): say so in your next HELLO (announce) if others knew you as @${old}.`
 }
 
-// The names the bus's MCP server is known by: the one this plugin adds and the one after the
-// rename to Choirbus (#356), so an entry of a later release is the bus too.
-const SERVER_NAMES = new Set([SERVER, "choirbus"])
+// The names the bus's MCP server is known by: the one this plugin adds and the one before the
+// rename to Choirbus (#356), so an entry configured by hand under the old name is the bus too.
+const SERVER_NAMES = new Set([SERVER, "ai-agent-bus"])
 
 // A local MCP entry that runs the bus's server, under any name.
 const runsBus = (cfg: any): boolean =>

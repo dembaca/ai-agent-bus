@@ -44,11 +44,24 @@ CB_ENV_UNREAD=" CB_RELEASE_SIGNERS CB_RELEASE_URL "
 # read until 0.113.0 (proposed). The rename's second step flipped cb_state_name.
 cb_state_names="choirbus mm-agent-bus"
 cb_state_name=choirbus
+# cb_state_ok DIR: DIR is a real directory (not a link) of this user; its group may write it,
+# since a `mkdir -p` under umask 002 makes it 0775 (session_file.written_dir_problem's rule).
+cb_state_ok() {
+  [[ -d "$1" && ! -L "$1" && -O "$1" ]]
+}
+
+# cb_state_mkdir DIR: make DIR (0700 where new) before a write into it; fails, so nothing is
+# written, when DIR is the state folder this release writes and cb_state_ok refuses it. Every
+# shell writer of the state folder calls it in place of a bare `mkdir -p`.
+cb_state_mkdir() {
+  (umask 077 && mkdir -p "$1") 2>/dev/null || return 1
+  [[ "$1" != "${XDG_STATE_HOME:-$HOME/.local/state}/$cb_state_name" ]] || cb_state_ok "$1"
+}
 cb_env_warn() {
   local f
   if [[ "${CB_ENV_QUIET:-}" == 1 ]]; then
     f="${XDG_STATE_HOME:-$HOME/.local/state}/$cb_state_name"
-    { mkdir -p "$f" && printf '%s %s: %s\n' "$(date -u +%FT%TZ)" "${0##*/}" "$1" >>"$f/env-names.log"; } 2>/dev/null || true
+    { cb_state_mkdir "$f" && printf '%s %s: %s\n' "$(date -u +%FT%TZ)" "${0##*/}" "$1" >>"$f/env-names.log"; } 2>/dev/null || true
   else
     printf 'mm-bus: %s\n' "$1" >&2
   fi
@@ -341,9 +354,13 @@ cb_read_file() {
   return "$rc"
 }
 
-# The state folder this release writes (cb_state_name).
+# The state folder this release writes (cb_state_name). Fails, printing nothing, when it is
+# there but not this user's own real directory (cb_state_ok): nothing is read or written in a
+# folder someone else made first (#356, session_file.written_dir_problem).
 cb_state_dir() {
-  printf '%s' "${XDG_STATE_HOME:-$HOME/.local/state}/$cb_state_name"
+  local d="${XDG_STATE_HOME:-$HOME/.local/state}/$cb_state_name"
+  [[ ! -e "$d" && ! -L "$d" ]] || cb_state_ok "$d" || return 1
+  printf '%s' "$d"
 }
 
 # Every state folder a reader trusts, one per line, newest name first (cb_state_names, #356):
@@ -397,7 +414,8 @@ cb_session_file() {
       echo "no session: set CB_AGENT_SESSION_FILE or MM_REG_BOT_NAME" >&2
       return 1
     fi
-    f="$(cb_state_dir)/session-${MM_REG_BOT_NAME}.env"
+    f="$(cb_state_dir)" || { echo "no session: the state folder is not this user's own directory" >&2; return 1; }
+    f="$f/session-${MM_REG_BOT_NAME}.env"
   fi
   if [[ "$f" == ~* ]]; then
     f="${f/#\~/$HOME}"
@@ -905,7 +923,9 @@ cb_bot_state_file() {
   # cb_state_key_re. No capitals (two names that differ in case would share a file on
   # macOS), no dot, no slash.
   [[ "$uid" =~ $cb_state_key_re ]] || return 1
-  printf '%s' "$(cb_state_dir)/${kind}-${uid}.env"
+  local d
+  d="$(cb_state_dir)" || return 1
+  printf '%s' "$d/${kind}-${uid}.env"
 }
 
 # How long a custom status lives without renewal (CB_LEASE_SEC, default 900 s).
@@ -932,7 +952,8 @@ cb_stat() {
   shift || true
   cb_stats_off && return 0
   f="$(cb_state_key)" || return 0
-  f="$(cb_state_dir)/stats-${f}.jsonl"
+  kv="$(cb_state_dir)" || return 0
+  f="$kv/stats-${f}.jsonl"
   command -v jq >/dev/null 2>&1 || return 0
   kv="$(printf '%s\n' "$@" | jq -cRn --arg k "$kind" --argjson t "$(date +%s)" '
     [inputs | select(contains("=")) | capture("^(?<k>[^=]+)=(?<v>.*)$")
@@ -941,7 +962,7 @@ cb_stat() {
     CB_BUS_MAX_TIME=1 cb_bus POST /v1/stat "$kv" >/dev/null 2>&1 || true
     return 0
   fi
-  mkdir -p "$(dirname "$f")" 2>/dev/null || return 0
+  cb_state_mkdir "$(dirname "$f")" || return 0
   printf '%s\n' "$kv" >>"$f" 2>/dev/null || true
   return 0
 }

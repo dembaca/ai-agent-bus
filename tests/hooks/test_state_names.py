@@ -180,3 +180,33 @@ def test_a_script_that_sources_the_old_lib_still_calls_mm_functions(tmp_path):
     assert r.returncode == 0, r.stderr
     old, new = r.stdout.split()
     assert int(old) == int(new) > 0
+
+
+def test_the_shell_writes_nothing_into_a_written_folder_it_does_not_own(tmp_path):
+    """RT-6.17 (cb_state_dir, cb_state_mkdir): the folder this release writes is judged before
+    any shell write, as session_file.written_dir_problem; a link in its place takes nothing, a
+    folder another user owns neither (the owner check stubbed: no second user here), and the
+    group's 0775 passes."""
+    s, real = tmp_path / "s", tmp_path / "real"
+    s.mkdir()
+    real.mkdir()
+    (s / "choirbus").symlink_to(real)
+    r = _lib("cb_state_dir", tmp_path)
+    assert r.returncode == 1 and r.stdout == ""
+    assert _lib(f"cb_bot_state_file turn {ME}", tmp_path).returncode == 1
+    assert _lib(f'cb_state_mkdir "{s}/choirbus"', tmp_path).returncode == 1
+    _lib("cb_env_warn hello", tmp_path, CB_ENV_QUIET="1")
+    assert list(real.iterdir()) == []
+    (s / "choirbus").unlink()
+    (s / "choirbus").mkdir()
+    os.chmod(s / "choirbus", 0o775)
+    assert _lib("cb_state_dir", tmp_path).stdout == f"{s}/choirbus"
+    r = _lib('cb_state_ok() { return 1; }; cb_state_dir || echo refused', tmp_path)
+    assert r.stdout == "refused\n"
+    assert _lib(f'cb_state_ok() {{ return 1; }}; cb_state_mkdir "{s}/choirbus"', tmp_path).returncode == 1
+    assert _lib(f'cb_state_mkdir "{tmp_path}/elsewhere"', tmp_path).returncode == 0  # not the state folder
+
+
+def test_a_new_written_folder_is_made_private_by_the_shell(tmp_path):
+    assert _lib(f'umask 002; cb_state_mkdir "{tmp_path}/s/choirbus"', tmp_path).returncode == 0
+    assert oct((tmp_path / "s" / "choirbus").stat().st_mode & 0o777) == "0o700"

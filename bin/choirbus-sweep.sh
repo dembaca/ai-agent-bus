@@ -85,7 +85,10 @@ done
 # The folder this release writes: sections 3 to 5 clean it. The session files and the
 # endpoint files of live servers are read in every state folder (cb_state_dirs, #356): a
 # session of a release that writes the other folder is live too, and its bot no orphan.
-STATE_DIR="$(cb_state_dir)"
+# A state folder this user does not own (cb_state_ok) is neither read nor cleaned: a path that
+# does not exist stands in for it.
+STATE_DIR="$(cb_state_dir)" || { echo "sweep: the state folder is not this user's own directory: not cleaned" >&2
+  STATE_DIR=/nonexistent/choirbus-state-refused; }
 STATE_DIRS=()
 while IFS= read -r d; do STATE_DIRS+=("$d"); done < <(cb_state_dirs)
 # every_dir PATTERN: the matches of PATTERN in every state folder, into FOUND (nullglob on).
