@@ -223,7 +223,7 @@ setting stops it at the start with a message naming the variable.
 6. **The custom emoji `:choirbus:`**, once per Mattermost server: the channel header's
    bus line starts with it ([the header line (RT-6.6 step 7)](arc42/06-runtime-view.md#66-coordinator-crown-and-presence-lease)).
    Custom emoji are on by default. Upload [`docs/assets/choirbus.png`](assets/choirbus.png)
-   (a placeholder, 128×128; any square image will do) under the name `choirbus`: in
+   (the Choirbus logo of the website and the console, 128×128) under the name `choirbus`: in
    *System Console → Site Configuration → Emoji* check that custom emoji are enabled,
    then in a channel's emoji picker *Custom Emoji → Add Custom Emoji*, or with
    `mmctl`:
