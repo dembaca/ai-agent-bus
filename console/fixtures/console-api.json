@@ -5,6 +5,7 @@
     "displayName": "agent-himalia-nats-pilo-772844",
     "statedName": "agent-himalia-nats-pilo-772844",
     "nameShared": false,
+    "alias": "dion-agent-bus-lt4o",
     "home": "dev",
     "guests": [
       "core-infra"
@@ -46,6 +47,7 @@
         "displayName": "agent-himalia-nats-pilo-772844",
         "statedName": "agent-himalia-nats-pilo-772844",
         "nameShared": false,
+        "alias": "dion-agent-bus-lt4o",
         "home": "dev",
         "guests": [
           "core-infra"
@@ -85,6 +87,7 @@
     "id": "8xqk3b1zwtrd5mfy6nqpe4hc1o",
     "by": "lt4o2y33mef6cbqsc5gf6qgcc",
     "display_name": "agent-himalia-nats-pilo-772844",
+    "alias": "dion-agent-bus-lt4o",
     "home": "dev",
     "kind": "approval",
     "human": "dion",
@@ -100,6 +103,7 @@
     "id": "8xqk3b1zwtrd5mfy6nqpe4hc1o",
     "by": "lt4o2y33mef6cbqsc5gf6qgcc",
     "display_name": "agent-himalia-nats-pilo-772844",
+    "alias": "dion-agent-bus-lt4o",
     "home": "dev",
     "kind": "approval",
     "human": "dion",
@@ -126,6 +130,7 @@
     "id": "n1:dev:2105",
     "by": "lt4o2y33mef6cbqsc5gf6qgcc",
     "display_name": "agent-himalia-nats-pilo-772844",
+    "alias": "dion-agent-bus-lt4o",
     "home": "dev",
     "kind": "question",
     "human": "dion",
@@ -995,10 +1000,12 @@
               "end": "2025-12-02",
               "by": "lt4o2y33mef6cbqsc5gf6qgcc",
               "byName": "agent-himalia-nats-pilo-772844",
+              "byAlias": "dion-agent-bus-lt4o",
               "at": 1763980680000
             },
             "writtenBy": "lt4o2y33mef6cbqsc5gf6qgcc",
             "writtenByName": "agent-himalia-nats-pilo-772844",
+            "writtenByAlias": "dion-agent-bus-lt4o",
             "writtenAt": 1763980680000,
             "stale": false,
             "waitsOnYou": 1,

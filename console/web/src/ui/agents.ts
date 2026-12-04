@@ -8,24 +8,58 @@ export function stateClass(state: string): string {
   return (AGENT_STATES as readonly string[]).includes(state) ? state : "other"
 }
 
-/** The name an agent shows (#199): the username its presence states —
- * marked `shared` when another card states it too, so it is shown but never
- * as a confirmed name — else the server's name for it (the short bus id).
- * `id` is the technical name on the bus, for a title or secondary text. */
-export function agentName(card: Pick<AgentCard, "name" | "displayName" | "statedName" | "nameShared">):
-    { text: string; shared: boolean; id: string } {
+/** How a name shows: `text`, marked `shared` when not confirmed (#199); `id` the
+ * technical name on the bus, for the title; `sub` the server's name beside a
+ * readable name (#522), absent without one. */
+export interface ShownName { text: string; shared: boolean; id: string; sub?: string }
+
+// The readable name's form as the login service issues it (ADR-018 point 6, the
+// MCP server's and the console server's `_ALIAS_RE`): lower-case, a letter first,
+// at most 32 characters, a hyphen in it.
+const ALIAS_RE = /^[a-z][a-z0-9._-]{1,31}$/
+
+/** The agent's readable name from its attest record (#522, RT-6.43 step 11), checked
+ * again here: data from the bus, so anything else (absent from an older server, too
+ * long, a control character, markup) is "" and the hash stays the whole display. */
+export function readableName(alias: unknown): string {
+  return typeof alias === "string" && ALIAS_RE.test(alias) && alias.includes("-") ? alias : ""
+}
+
+/** The readable name first, the server's name beside it; without one, `plain` as it was. */
+function withAlias(alias: unknown, plain: ShownName, server: string): ShownName {
+  const readable = readableName(alias)
+  return readable ? { text: readable, shared: false, id: plain.id, sub: server } : plain
+}
+
+/** A name in a sentence (the Progress page): "<readable name> (<name>)", else the name. */
+export function aliasText(alias: unknown, name: string): string {
+  const readable = readableName(alias)
+  return readable ? `${readable} (${name})` : name
+}
+
+/** The name an agent shows: its readable name from the login service's record
+ * (#522), with the server's name beside it; else (#199) the username its presence
+ * states — marked `shared` when another card states it too, so it is shown but
+ * never as a confirmed name — else the server's name for it (the short bus id).
+ * `id` is the technical name on the bus, for a title. */
+export function agentName(card: Pick<AgentCard, "name" | "displayName" | "statedName" | "nameShared" | "alias">):
+    ShownName {
   const stated = card.statedName ?? ""
-  return stated
+  const plain = stated
     ? { text: stated, shared: card.nameShared === true, id: card.name }
     : { text: card.displayName || card.name, shared: false, id: card.name }
+  // beside a readable name the server's name, which is never a contested one
+  return withAlias(card.alias, plain, card.displayName || card.name)
 }
 
 /** The name an ask's agent shows: its card's when the console holds it,
  * else the ask row's own. */
-export function askerName(ask: Pick<Ask, "by" | "displayName">, cards: readonly AgentCard[]):
-    { text: string; shared: boolean; id: string } {
+export function askerName(ask: Pick<Ask, "by" | "displayName" | "alias">, cards: readonly AgentCard[]):
+    ShownName {
   const card = cards.find((c) => c.name === ask.by)
-  return card ? agentName(card) : { text: ask.displayName || ask.by, shared: false, id: ask.by }
+  if (card) return agentName(card)
+  const server = ask.displayName || ask.by
+  return withAlias(ask.alias, { text: server, shared: false, id: ask.by }, server)
 }
 
 /** The harness's label; "harness n/a" when the wire does not carry it. */

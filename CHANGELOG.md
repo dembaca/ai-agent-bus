@@ -5,6 +5,17 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+- **The console shows an agent's readable name (#522, plan row 20, ADR-018).** Where the
+  operator console names an agent, the agents list, the asks, the panel, the detail and the
+  Progress page, it shows the readable name the login service issued in the agent's attest
+  record first, with the name it showed before beside it (`<alias> (<name>)` on the Progress
+  page) and the NATS name in the title. The console server sends it as `alias` on a card and an
+  ask row and as `writtenByAlias` and the estimate's `byAlias` on a goal, "" for none, read by
+  the MCP server's strict record reader (only the service's form; a malformed one is dropped,
+  the record stands); one that two fresh records name is shown for neither. The browser checks
+  the form again. Without one, from an older login service or console server, every view
+  shows the agent as before ([RT-6.43 step 11](docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
+
 - **A channel's owner adds a person by username (#527 row 14, the owner's decision 7;
   RT-6.40 step 5).** `authd dir members add|rm <channel> <name>…` takes Mattermost
   usernames; `--sub` makes the words after it Keycloak ids, and the two mix in one call. The

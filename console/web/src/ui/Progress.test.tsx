@@ -49,6 +49,16 @@ describe("Progress (#326)", () => {
     expect(byText(plan, AT)).toBe("estimated by the coordinator agent-mac-ai-agent-bb8f09, 12 min ago")
   })
 
+  it("names who estimated by the readable name, the server's name in brackets (#522, RT-6.43 step 13)", () => {
+    const redesign = byId("console-redesign")
+    expect(byText(redesign, AT)).toMatch(/^estimated by the coordinator dion-agent-bus-q1w2 \(agent-mac-ai-agent-bb8f09\), /)
+    // no readable name, or one not in the service's form: the name alone, as before
+    const plain = { ...redesign, estimate: { ...redesign.estimate!, byAlias: "<b>x-y</b>" } }
+    expect(byText(plain, AT)).toMatch(/^estimated by the coordinator agent-mac-ai-agent-bb8f09, /)
+    const unestimated = { ...redesign, estimate: null }
+    expect(byText(unestimated, AT)).toContain("record by dion-agent-bus-q1w2 (agent-mac-ai-agent-bb8f09)")
+  })
+
   it("marks a stale estimate and the steps that wait on the operator", () => {
     const redesign = byId("console-redesign")
     const html = renderToStaticMarkup(<GoalCard goal={redesign} by="home" now={AT} folded={true} onFold={() => {}} />)

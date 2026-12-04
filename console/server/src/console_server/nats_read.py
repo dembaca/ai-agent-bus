@@ -318,7 +318,7 @@ class View:
                 owners[agent] = (token, owner)
         return goals.answer(self.goal_book, visible=set(self.fleet.channels()),
                             scope_homes=scope_homes, by=by, scope=scope, anchor=anchor,
-                            owners=owners, name=self.fleet.shown_name,
+                            owners=owners, name=self.fleet.shown_name, alias=self.fleet.alias_of,
                             now=self.fleet.server_now, reading=self.bus()["state"])
 
     def bus(self) -> dict[str, Any]:

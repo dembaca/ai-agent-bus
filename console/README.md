@@ -7,7 +7,7 @@ stage 1, **reading only**:
   pilot in the website's brand (top bar with Agents as the start page, Asks,
   Progress (the goals as their coordinators estimate them, #326) and Stats, the graph as a strip that unfolds beside the agents list (#353),
   the detail as a drawer from the right, agents by the name they
-  state, light and dark), built against a mock of the API in development; its footer
+  state or, first, the readable name the login service issued (#522), light and dark), built against a mock of the API in development; its footer
   shows the console's version and commit from the image build (#182).
 - [`server/`](server/) — the console server: it reads the NATS homes' presence,
   crown claims and memberships, the agents' records of their open asks (over

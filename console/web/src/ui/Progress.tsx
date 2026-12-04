@@ -4,6 +4,7 @@ import { STEP_STATES } from "../api/types"
 import { since } from "../clock"
 import type { Prefs } from "../prefs"
 import { SCOPE_LABEL } from "./AgentList"
+import { aliasText } from "./agents"
 import "./Progress.css"
 
 // The Progress page (#326, RT-6.43 step 13): one card per goal of the homes the operator may
@@ -47,10 +48,15 @@ export function waitsText(n: number | null): string {
   return n === 1 ? "1 step waits on you" : `${n} steps wait on you`
 }
 
-/** Who estimated and when: the honesty line of every card. */
+/** Who estimated and when: the honesty line of every card. The readable name first, the
+ *  server's name in brackets (#522, RT-6.43 step 13); without one the name as before. */
 export function byText(goal: Goal, now: number): string {
-  if (!goal.estimate) return `no estimate yet: n/a · record by ${goal.writtenByName}, ${since(goal.writtenAt, now)} ago`
-  return `estimated by the coordinator ${goal.estimate.byName}, ${since(goal.estimate.at, now)} ago`
+  if (!goal.estimate) {
+    const writer = aliasText(goal.writtenByAlias, goal.writtenByName)
+    return `no estimate yet: n/a · record by ${writer}, ${since(goal.writtenAt, now)} ago`
+  }
+  const by = aliasText(goal.estimate.byAlias, goal.estimate.byName)
+  return `estimated by the coordinator ${by}, ${since(goal.estimate.at, now)} ago`
 }
 
 export function startText(goal: Goal, now: number): string {

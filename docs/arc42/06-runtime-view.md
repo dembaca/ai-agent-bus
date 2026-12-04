@@ -2085,6 +2085,16 @@ The rule that an operator reads the guest channels of agents that trust them onl
     rest by name; the status groups in their fixed order. An unknown `by` or
     `scope` is a 400. The route is behind the operator's login like every `/v1`
     route and counted under its own bucket.
+    **The readable name** (#522, ADR-018): a card (`alias`), an ask row (`alias`) and a
+    goal's writer and estimator (`writtenByAlias`, the estimate's `byAlias`, step 13) carry
+    the alias of the agent's fresh attest record, "" for none. The MCP server's strict
+    reader of the record (step 5 of RT-6.41) keeps only the login service's form (lower-case, a
+    letter first, at most 32 characters, a hyphen in it) and drops a malformed one while the
+    record stands; one that two fresh records name is shown for neither. The agents list,
+    the asks, the panel and the detail show it first with the server's name beside it and
+    the NATS name in the title; the Progress page says `<alias> (<name>)`. The browser
+    checks the form again and renders it as text only. Without one, from an older server
+    too, every view shows the agent as before.
 12. **The graph beside the list** (#353, ADR-015 point 7 in part).
     `GET /v1/graph?scope=mine|trusting|everyone` ("mine" without it) answers the
     graph strip at the right edge of the Agents page from the session's own
