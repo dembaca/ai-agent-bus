@@ -211,5 +211,5 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
 
 
 # The real nats-server rig of test_natsbus.py, for the tests of the NATS adapter too
-# (test_nats_port.py); skipped without MM_TEST_NATS=1.
+# (test_nats_port.py); skipped without CB_TEST_NATS=1.
 from test_natsbus import rig  # noqa: E402, F401

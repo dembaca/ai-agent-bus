@@ -3,7 +3,7 @@ posts, threads and reactions of a home named in CB_NATS_HOMES go over NATS, ever
 people stays on Mattermost.
 
 Unit tests on a fake adapter and a fake bus (routing, ids, memory, root and ref rules,
-unreactions, trust, the settings, the failure that never falls back), and, with MM_TEST_NATS=1
+unreactions, trust, the settings, the failure that never falls back), and, with CB_TEST_NATS=1
 and CB_NATS_SERVER, tests against a real nats-server through the rig of test_natsbus.py.
 """
 

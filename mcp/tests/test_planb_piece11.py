@@ -7,7 +7,7 @@ its people are not heard (the log, and bus_info while it holds). A person's even
 delivered as before. The way back is the switch off: Mattermost is read again from where people
 stopped being heard. Off, nothing changes.
 
-Unit tests on the fake bus, and, with MM_TEST_NATS=1 and CB_NATS_SERVER, a test against a real
+Unit tests on the fake bus, and, with CB_TEST_NATS=1 and CB_NATS_SERVER, a test against a real
 nats-server whose presence stream carries the home's plan B record and the bridge's signal.
 """
 

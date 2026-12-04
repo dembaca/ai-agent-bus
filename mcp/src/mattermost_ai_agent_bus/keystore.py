@@ -30,13 +30,13 @@ from __future__ import annotations
 
 import base64
 import binascii
+import copy
 import fcntl
 import hashlib
 import logging
 import os
 import re
 import secrets
-import stat
 import subprocess
 import sys
 import tempfile
@@ -45,15 +45,21 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, Self
 
 from . import session_file
 
 log = logging.getLogger(__name__)
 
 NKEY_SEED = "nkey_seed"
-# The keychain's service of every entry; the account is the entry name.
+# The keychain's service of every entry this release writes; the account is the entry name.
+# The rename to Choirbus (#356) flips this one line to "choirbus-login".
 SERVICE = "mm-agent-bus-login"
+# Every service name of the login's entries, newest first (#356). A read looks under the one
+# this release writes first, then under the others, so a release that writes the new one and
+# one that writes the old one find each other's entries; reading the written one first leaves
+# no shadow to plant under a name nothing writes yet. The old one is read until 0.113.0 (proposed).
+SERVICES = ("choirbus-login", "mm-agent-bus-login")
 # How long a keychain call may take: one that hangs (a locked keychain's dialog,
 # a sandbox that denies the Mach lookup) is killed and counts as an error.
 OP_TIMEOUT = 10.0
@@ -160,10 +166,8 @@ class HostFile:
             st = os.lstat(d)
         except FileNotFoundError:
             return False
-        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
-            raise KeyStoreError("the login directory is a link or not a directory")
-        if st.st_uid != os.geteuid():
-            raise KeyStoreError("the login directory is not owned by this user")
+        if why := session_file.dir_problem(st, 0):  # a link, not a directory, another user's
+            raise KeyStoreError(f"the login directory {why}")
         if st.st_mode & 0o077:
             if not create:
                 raise KeyStoreError("the login directory is readable by group or world")
@@ -181,13 +185,8 @@ class HostFile:
         except OSError:  # ELOOP for a symlink, among others
             raise KeyStoreError(f"{name}: not readable (a symlink?)") from None
         try:
-            st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode):
-                raise KeyStoreError(f"{name}: not a regular file")
-            if st.st_uid != os.geteuid():
-                raise KeyStoreError(f"{name}: not owned by this user")
-            if st.st_mode & 0o077:
-                raise KeyStoreError(f"{name}: readable by group or world")
+            if why := session_file.file_problem(os.fstat(fd)):  # the copy's rule too (#356)
+                raise KeyStoreError(f"{name}: {why}")
             with os.fdopen(fd, "r", encoding="utf-8", closefd=False) as fh:
                 return fh.read(65536).strip() or None
         finally:
@@ -302,11 +301,34 @@ class _Keychain:
         self._locks = HostFile(lock_dir)
         self.tool = tool or self.DEFAULT_TOOL
         self.service = service
+        # Writes go to `service`; a read looks under it first, then under the other SERVICES
+        # when `service` is the one this release writes (#356), else under `service` alone.
+        self.read_services: tuple[str, ...] = (
+            (service, *(s for s in SERVICES if s != service)) if service == SERVICE else (service,))
         self.timeout = timeout
         self._run = runner
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}(service={self.service!r}, locks={str(self._locks.directory)!r})"
+
+    def _under(self, service: str) -> Self:
+        """This store, its items under `service` (the locks and the overflow shared)."""
+        twin = copy.copy(self)
+        twin.service = service
+        twin.read_services = (service,)
+        return twin
+
+    def _readers(self) -> list[Self]:
+        """The store under each service a read looks at, in that order."""
+        return [self if s == self.service else self._under(s) for s in self.read_services]
+
+    def _shadows(self) -> list[Self]:
+        """The names newer than the one written (SERVICES), where this store reads more than
+        one: a saved value removes its entry there, so no stale or planted value waits under a
+        name a later release reads first. Never an older name, which a release still reads."""
+        if self.service not in SERVICES or len(self.read_services) == 1:
+            return []
+        return [self._under(s) for s in SERVICES[:SERVICES.index(self.service)]]
 
     @staticmethod
     def _check(name: str) -> str:
@@ -371,6 +393,9 @@ class MacKeychain(_Keychain):
                           "-a", self._check(name), *extra], None, self.timeout)
 
     def exists(self, name: str) -> bool:
+        return any(store._exists_item(name) for store in self._readers())
+
+    def _exists_item(self, name: str) -> bool:
         r = self._find(name)  # no -w: attributes only, never the value
         if r.code in (0, _MAC_NOT_FOUND):
             return r.code == 0
@@ -381,7 +406,10 @@ class MacKeychain(_Keychain):
         long_value = self._overflow.load(name)
         if long_value is not None:
             return long_value
-        return self._load_item(name)
+        for store in self._readers():
+            if (value := store._load_item(name)) is not None:
+                return value
+        return None
 
     def _load_item(self, name: str) -> str | None:
         """The keychain item alone, past the overflow file."""
@@ -410,17 +438,30 @@ class MacKeychain(_Keychain):
         if len(line) > _MAC_MAX_LINE:
             log.warning("key store: %s is too long for the keychain, kept in the 0600 file", name)
             self._overflow.save(name, value)
-            self._delete_item(name)
+            for store in self._readers():
+                store._delete_item(name)
             return
         r = self._run([self.tool, "-i"], line.encode("ascii"), self.timeout)
         if r.code != 0 or self._load_item(name) != value:
             raise KeyStoreError(f"{name}: keychain write failed")  # a long value kept stays
         self._overflow.delete(name)
+        for store in self._shadows():
+            _lift(name, store._delete_item)
 
     def delete(self, name: str) -> None:
         self._check(name)
         self._overflow.delete(name)
-        self._delete_item(name)
+        for store in self._readers():
+            store._delete_item(name)
+
+
+def _lift(name: str, delete: Callable[[str], None]) -> None:
+    """Remove a saved entry's older twin under a service read before the written one (#356).
+    A failure leaves the save standing: a warning names the entry, never a value."""
+    try:
+        delete(name)
+    except KeyStoreError as exc:
+        log.warning("key store: %s saved, its entry under the newer service not removed (%s)", name, exc)
 
 
 class SecretTool(_Keychain):
@@ -442,16 +483,20 @@ class SecretTool(_Keychain):
 
     def exists(self, name: str) -> bool:
         # secret-tool has no lookup without the value: it reaches this pipe and is dropped
-        return self._lookup(name) is not None
+        return any(store._lookup(name) is not None for store in self._readers())
 
     def load(self, name: str) -> str | None:
-        r = self._lookup(name)
-        if r is None:
-            return None
-        try:
-            return r.out.decode("utf-8").strip() or None
-        except UnicodeDecodeError:
-            raise KeyStoreError(f"{name}: not a value of this store") from None
+        for store in self._readers():
+            r = store._lookup(name)
+            if r is None:
+                continue
+            try:
+                value = r.out.decode("utf-8").strip() or None
+            except UnicodeDecodeError:
+                raise KeyStoreError(f"{name}: not a value of this store") from None
+            if value is not None:
+                return value
+        return None
 
     def save(self, name: str, value: str) -> None:
         attrs = self._attrs(name)
@@ -460,8 +505,14 @@ class SecretTool(_Keychain):
                       value.encode("utf-8"), self.timeout)
         if r.code != 0:
             raise KeyStoreError(f"{name}: secret service write failed (exit {r.code})")
+        for store in self._shadows():
+            _lift(name, store._clear)
 
     def delete(self, name: str) -> None:
+        for store in self._readers():
+            store._clear(name)
+
+    def _clear(self, name: str) -> None:
         r = self._run([self.tool, "clear", *self._attrs(name)], None, self.timeout)
         if r.code != 0 and not (r.code == 1 and not r.err.strip()):
             raise KeyStoreError(f"{name}: secret service delete failed (exit {r.code})")
@@ -482,16 +533,52 @@ def under_corral(environ: Mapping[str, str] | None = None) -> bool:
     return bool(env.get("CORRAL_SANDBOX", "").strip())
 
 
-def store_directory(environ: Mapping[str, str] | None = None) -> Path:
+def store_directory(environ: Mapping[str, str] | None = None, folder: str | None = None) -> Path:
     """The 0700 directory of the file store and of every store's locks: under
     corral (`CORRAL_SANDBOX`) in the sandbox's own home, whose $HOME is the
     sandbox's private one; else `login/` in the host's one per-user state
-    directory (`session_file.host_state_dir`, from the process environment)."""
+    directory (`session_file.host_state_dir`, from the process environment).
+    `folder`: the state folder's name, by default the one this release writes
+    (session_file.STATE_DIR_NAME); carry_login names an older one."""
     env = os.environ if environ is None else environ
+    name = folder or session_file.STATE_DIR_NAME
     if under_corral(env):
         home = env.get("HOME") or str(Path.home())
-        return Path(home) / ".local" / "state" / "mm-agent-bus" / "login"
-    return session_file.host_state_dir() / "login"
+        return Path(home) / ".local" / "state" / name / "login"
+    return session_file.state_base() / name / "login"
+
+
+def carry_login(environ: Mapping[str, str] | None = None) -> list[str]:
+    """Once the state folder's name changes (#356), copy the login store of each older
+    folder into this release's, once (session_file.copy_dir_once: the source stays for a
+    release that still reads it, only a newer source replaces a file); its long values
+    (`overflow/`) too. Nothing while this release writes the oldest name, as it does until
+    the rename flips session_file.STATE_DIR_NAME. The entries copied."""
+    # The flip's PR must take each entry's lock (try_lock) around its copy.
+    new = store_directory(environ)
+    done: list[str] = []
+    for old in session_file.older_state_names():
+        src = store_directory(environ, old)
+        if not src.is_dir() or not _login_target(new):
+            continue
+        done += session_file.copy_dir_once(src, new)
+        done += session_file.copy_dir_once(src / "overflow", new / "overflow")
+    return done
+
+
+def _login_target(new: Path) -> bool:
+    """The target `login/` and its state folder exist (0700, made if missing) and both are
+    this user's real directories that nobody else can write, checked before anything is
+    written: a link there would take the refresh token behind it."""
+    try:
+        new.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        new.mkdir(exist_ok=True, mode=0o700)
+    except OSError:
+        return False
+    if all(session_file.trusted_dir(d) for d in (new.parent, new)):
+        return True
+    log.warning("key store: %s is not this user's own directory: the older login store is not copied", new)
+    return False
 
 
 def _find_tool(name: str) -> str | None:
@@ -503,7 +590,10 @@ def _find_tool(name: str) -> str | None:
 def _usable(store: _Keychain) -> bool:
     """Read first: an existing nkey seed item (attributes only) says the
     keychain works. Without one, write, read and remove a worthless value
-    under a name of this process's own, so two starts never race on it."""
+    under a name of this process's own, so two starts never race on it. Under the
+    service it writes alone: the question is whether the keychain answers, not where
+    an older entry lies (#356)."""
+    store = store._under(store.service)
     try:
         if store.exists(NKEY_SEED):
             return True
@@ -624,6 +714,11 @@ def _choose(environ: Mapping[str, str] | None = None, *, platform: str = sys.pla
     the lock or the marker cannot be written, the 0600 file of that directory,
     unrecorded, with a warning and without a probe: never an exception."""
     directory = store_directory(environ)
+    try:
+        carry_login(environ)
+    except OSError as exc:  # the copy is a convenience: a store that cannot take it starts empty
+        log.warning("key store: the login store of the older state folder was not copied (%s)",
+                    type(exc).__name__)
     files = HostFile(directory)
     if under_corral(environ):
         return files, "corral sandbox"
@@ -718,7 +813,7 @@ def _choose_recorded(files: HostFile, candidate: _Keychain | None,
             # may still decide, else the next start tries again.
             log.info("key store: the default keychain is not known (%s), no write probe", detail)
             try:
-                seeded = candidate.exists(NKEY_SEED)
+                seeded = candidate._under(candidate.service).exists(NKEY_SEED)  # as _usable
             except KeyStoreError:
                 seeded = False
             if seeded:

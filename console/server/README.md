@@ -319,7 +319,7 @@ uv run python -m console_server
 
 # the tests (the NATS ones run against a real nats-server, as mcp's:
 # CI downloads it; locally point MM_NATS_SERVER at one)
-MM_NATS_SERVER=./nats-server MM_TEST_NATS=1 uv run pytest -q
+MM_NATS_SERVER=./nats-server CB_TEST_NATS=1 uv run pytest -q
 ```
 
 The image (`Dockerfile`, built from the repository root) carries the

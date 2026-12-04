@@ -61,7 +61,9 @@ BROADCAST = ("@channel", "@all", "@here")
 _TAG = re.compile(r"<(?=/?channel)", re.I)
 
 
-PLUGIN = "plugin:ai-agent-bus@"
+# The channel entries that name this plugin: today's name and its name after the rename to
+# Choirbus (#356), so a session started with `--channels plugin:choirbus@…` is one as well.
+PLUGINS = ("plugin:ai-agent-bus@", "plugin:choirbus@")
 FLAGS = ("--channels", "--dangerously-load-development-channels")
 
 
@@ -93,7 +95,7 @@ def names_this_plugin(argv: list[str]) -> bool:
         elif arg.startswith("-"):
             on = False
             continue
-        if on and any(v.startswith(PLUGIN) for v in arg.replace(",", " ").split()):
+        if on and any(v.startswith(PLUGINS) for v in arg.replace(",", " ").split()):
             return True
     return False
 

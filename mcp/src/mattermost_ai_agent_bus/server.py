@@ -69,9 +69,11 @@ def _is_our_plugin_key(key: Any) -> bool:
     """Whether an installed_plugins.json key names this plugin: the keys are
     "<plugin>@<marketplace>", so the name is what decides, never the install
     path. The name before 0.96.0 counts too, so an install of the old plugin is
-    still found."""
+    still found, and so does the name after the rename to Choirbus (#356), so a
+    release that installs as `choirbus` counts as this plugin before that rename:
+    for the update notice (RT-6.2) and the stale-copy guard (RT-6.10) alike."""
     return isinstance(key, str) and re.fullmatch(
-        r"(mattermost-)?ai-agent-bus(@.*)?", key) is not None
+        r"((mattermost-)?ai-agent-bus|choirbus)(@.*)?", key) is not None
 
 
 def _versions_under(node: Any) -> list[str]:

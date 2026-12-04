@@ -73,6 +73,25 @@ def test_an_install_under_the_old_plugin_name_counts(home):
     assert server._stale_reason(_code(old_name), "0.95.0") == ""
 
 
+def test_an_install_under_the_name_after_the_rename_counts(home):
+    """RT-6.10 step 1, #356: a release that installs as `choirbus` is this plugin. An old
+    copy is stale against it, and a session on its tree is current."""
+    renamed, old = _cache(home, "0.112.0", "choirbus"), _cache(home, "0.111.0")
+    _registry(home, **{"choirbus@choirbus": [("user", renamed)]})
+    assert server._registered_trees() == [(renamed.resolve(), "0.112.0")]
+    assert server._stale_reason(_code(renamed), "0.112.0") == ""
+    assert server._stale_reason(_code(old), "0.111.0").endswith("installed is 0.112.0")
+
+
+def test_the_new_name_counts_under_any_marketplace_as_the_old_one_does(home):
+    """RT-6.10, #356: the key's plugin name decides, the marketplace does not, as for
+    `ai-agent-bus@<any>` before: `choirbus@other` is this plugin's install."""
+    other = _cache(home, "0.112.0", "other")
+    _registry(home, **{"choirbus@other": [("user", other)]})
+    assert server._registered_trees() == [(other.resolve(), "0.112.0")]
+    assert server._stale_reason(_code(_cache(home, "0.111.0")), "0.111.0").endswith("installed is 0.112.0")
+
+
 def test_another_plugin_is_not_this_one(home):
     """The key names the plugin: a decoy whose path holds the name is not ours."""
     decoy = _plugin(home / "cache" / "ai-agent-bus" / "9.9.9", "9.9.9")

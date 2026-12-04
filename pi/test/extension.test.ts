@@ -930,6 +930,7 @@ test("RT-6.9 step 2: a wait_for_events result by its items (amendment A1)", () =
 test("RT-6.9 step 2: exact bus tool names, Python's JSON sizes, code points without an array", () => {
   assert.equal(busTool("mcp__ai_agent_bus__reply_in_thread"), "reply_in_thread")
   assert.equal(busTool("mcp__mattermost-agent-bus__get_me"), "get_me")
+  assert.equal(busTool("mcp__choirbus__get_me"), "get_me") // the name after the rename (#356)
   assert.equal(busTool("mcp__ai_agent_bus_x__get_me"), null)
   assert.equal(busTool("post_message"), null)
   assert.equal(pyJson({ a: [1, true, null], b: { c: "\u00e9\n" } }), '{"a": [1, true, null], "b": {"c": "\u00e9\\n"}}')

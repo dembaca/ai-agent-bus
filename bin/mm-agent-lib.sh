@@ -38,10 +38,16 @@ CB_ENV_HOOK_WRITTEN="${CB_ENV_HOOK_WRITTEN//$'\n'/ }"
 # New names nothing on a host reads any more (config.UNREAD, the same set; a test holds both
 # to it): an old name of one set alone refuses with "remove it", not "set <NEW> instead".
 CB_ENV_UNREAD=" CB_RELEASE_SIGNERS CB_RELEASE_URL "
+# The state folder's names under ${XDG_STATE_HOME:-~/.local/state}, newest first, and the one
+# this release writes (#356, session_file.STATE_DIR_NAMES and STATE_DIR_NAME, the same names):
+# what looks for another process's file (mm_state_pick) looks in every one; `mm-agent-bus` is
+# read until 0.113.0 (proposed). The rename flips mm_state_name alone.
+mm_state_names="choirbus mm-agent-bus"
+mm_state_name=mm-agent-bus
 mm_env_warn() {
   local f
   if [[ "${CB_ENV_QUIET:-}" == 1 ]]; then
-    f="${XDG_STATE_HOME:-$HOME/.local/state}/mm-agent-bus"
+    f="${XDG_STATE_HOME:-$HOME/.local/state}/$mm_state_name"
     { mkdir -p "$f" && printf '%s %s: %s\n' "$(date -u +%FT%TZ)" "${0##*/}" "$1" >>"$f/env-names.log"; } 2>/dev/null || true
   else
     printf 'mm-bus: %s\n' "$1" >&2
@@ -335,8 +341,42 @@ mm_read_file() {
   return "$rc"
 }
 
+# The state folder this release writes (mm_state_name).
 mm_state_dir() {
-  printf '%s' "${XDG_STATE_HOME:-$HOME/.local/state}/mm-agent-bus"
+  printf '%s' "${XDG_STATE_HOME:-$HOME/.local/state}/$mm_state_name"
+}
+
+# Every state folder a reader trusts, one per line, newest name first (mm_state_names, #356):
+# the one this release writes, as before, and each other one that is a real directory (not a
+# link) of this user that group and others cannot write (session_file.other_state_dirs, the
+# same rule): where a file of another process may lie, a server of a release that writes the
+# other folder included.
+mm_state_dirs() {
+  local n d
+  for n in $mm_state_names; do
+    d="${XDG_STATE_HOME:-$HOME/.local/state}/$n"
+    if [[ "$n" != "$mm_state_name" ]]; then
+      [[ -d "$d" && ! -L "$d" && -O "$d" ]] || continue
+      [[ -z "$(find "$d" -maxdepth 0 \( -perm -020 -o -perm -002 \) 2>/dev/null)" ]] || continue
+    fi
+    printf '%s\n' "$d"
+  done
+}
+
+# mm_state_pick NAME: the file NAME of another process in the state folders (mm_state_dirs),
+# the newest by mtime in whole seconds where several hold it, a tie going to the newer folder
+# name (#356; busFile in the OpenCode and pi plugins keeps the same rule); fails without one.
+mm_state_pick() {
+  local d f t best="" at=-1
+  while IFS= read -r d; do
+    f="$d/$1"
+    [[ -f "$f" ]] || continue
+    t="$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null)" || continue
+    [[ "$t" =~ ^[0-9]+$ ]] || continue
+    if (( t > at )); then best="$f" at="$t"; fi
+  done < <(mm_state_dirs)
+  [[ -n "$best" ]] || return 1
+  printf '%s' "$best"
 }
 
 # The session file of THIS session: CB_AGENT_SESSION_FILE when set, else one
@@ -577,15 +617,15 @@ mm_load_session_file() {
 # (mm_bus_tie_ok): another session in the same checkout is refused, never
 # spoken for. --any-tie skips that check, for mm_bus_explain's reason only.
 mm_bus_file() {
-  local prefix=endpoint dir state key f sid v any=""
+  local prefix=endpoint dir key f sid v any=""
   [[ "${1:-}" == --any-tie ]] && any=1
-  state="${XDG_STATE_HOME:-$HOME/.local/state}/mm-agent-bus"
   sid="${CLAUDE_CODE_SESSION_ID:-}"
   sid="${sid//[[:space:]]/}"
+  # In every state folder, the newest file where several hold it (mm_state_pick, #356).
   if [[ -n "$sid" ]]; then
     key="$(printf '%s' "$sid" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
-    f="${state}/${prefix}-sid-${key}.env"
-    [[ -n "$key" && -f "$f" ]] || return 1
+    [[ -n "$key" ]] || return 1
+    f="$(mm_state_pick "${prefix}-sid-${key}.env")" || return 1
     printf '%s' "$f"
     return 0
   fi
@@ -593,8 +633,8 @@ mm_bus_file() {
     [[ -n "${!v:-}" ]] || continue
     dir="$(cd "${!v}" 2>/dev/null && pwd -P)" || return 1
     key="$(printf '%s' "$dir" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
-    f="${state}/${prefix}-${key}.env"
-    [[ -n "$key" && -f "$f" ]] || return 1
+    [[ -n "$key" ]] || return 1
+    f="$(mm_state_pick "${prefix}-${key}.env")" || return 1
     [[ -n "$any" ]] || mm_bus_tie_ok "$f" || return 1
     printf '%s' "$f"
     return 0
@@ -602,8 +642,7 @@ mm_bus_file() {
   dir="$(pwd -P 2>/dev/null)" || return 1
   while :; do
     key="$(printf '%s' "$dir" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
-    f="${state}/${prefix}-${key}.env"
-    if [[ -n "$key" && -f "$f" ]]; then
+    if [[ -n "$key" ]] && f="$(mm_state_pick "${prefix}-${key}.env")"; then
       [[ -n "$any" ]] || mm_bus_tie_ok "$f" || return 1
       printf '%s' "$f"
       return 0
@@ -922,12 +961,14 @@ mm_newest_plugin_version() {
     # The plugin is named by the registry key, "<plugin>@<marketplace>", not by
     # its directory: a checkout in /src/bus or a worktree called ci-robustness
     # counts as much as one called ai-agent-bus. The name before 0.96.0 is
-    # matched too, so an install of the old plugin is still seen. A path
+    # matched too, so an install of the old plugin is still seen, and the name
+    # after the rename to Choirbus (#356), so a release that installs as
+    # choirbus is seen before that rename. A path
     # substring guessed at this and also caught other plugins whose directory
     # happened to contain the name.
     mm_read_file "$f" 1048576 | jq -r '
       (.plugins // {}) | objects | to_entries
-      | map(select(.key | test("^(mattermost-)?ai-agent-bus(@|$)")))
+      | map(select(.key | test("^((mattermost-)?ai-agent-bus|choirbus)(@|$)")))
       | .[].value | .. | objects | select(has("installPath")) | .installPath
       | select(type == "string")' 2>/dev/null || true
   done | head -n 64 | while read -r d; do

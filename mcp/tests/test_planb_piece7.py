@@ -7,7 +7,7 @@ asked on Mattermost before the switch, and the link `🙋 ask <id>` in a person'
 
 The switch is planb.on(7, channel) (RT-6.39 step 5); CB_PLANB_TEST="7" turns it on here. Unit
 tests drive a NatsPort over a fake bus beside a chat that records every Mattermost call; with
-MM_TEST_NATS=1 and CB_NATS_SERVER a real nats-server carries the reply and the reaction as the
+CB_TEST_NATS=1 and CB_NATS_SERVER a real nats-server carries the reply and the reaction as the
 bridge reads them.
 """
 

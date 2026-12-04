@@ -5,7 +5,7 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import { homedir, tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -282,6 +282,42 @@ test("the module is a V2 plugin: default {id, setup}", () => {
   assert.equal(plugin.setup, setup)
   assert.equal(Object.keys(plugin).sort().join(), "id,setup")
   assert.equal(entry, plugin) // opencode/server.ts: the entry of a `plugins` entry naming the directory
+})
+
+test("RT-6.20, #356: the endpoint file in either state folder, the newer one where both hold it", () => {
+  const state = mkdtempSync(join(tmpdir(), "oc-356-"))
+  const env = { XDG_STATE_HOME: state }
+  const at = (name: string, t: number) => {
+    const f = join(state, name, `endpoint-${sha16(ws)}.env`)
+    mkdirSync(dirname(f), { recursive: true })
+    writeFileSync(f, "x=y\n")
+    utimesSync(f, t, t)
+    return f
+  }
+  try {
+    assert.equal(busFile(env, ws), null)
+    const old = at("mm-agent-bus", 1000) // an old-only host
+    assert.equal(busFile(env, ws), old)
+    const fresh = at("choirbus", 2000) // a server of the renamed release
+    assert.equal(busFile(env, ws), fresh)
+    utimesSync(old, 3000, 3000)
+    assert.equal(busFile(env, ws), old)
+    utimesSync(fresh, 3000, 3000) // a tie: the newer name
+    assert.equal(busFile(env, ws), fresh)
+    utimesSync(old, 3000.4, 3000.4) // whole seconds, as mm_state_pick: still a tie
+    assert.equal(busFile(env, ws), fresh)
+    // Another folder counts only as this user's real directory nobody else can write.
+    for (const mode of [0o777, 0o775, 0o757]) {
+      chmodSync(join(state, "choirbus"), mode)
+      assert.equal(busFile(env, ws), old, mode.toString(8))
+    }
+    chmodSync(join(state, "choirbus"), 0o755)
+    renameSync(join(state, "choirbus"), join(state, "real"))
+    symlinkSync(join(state, "real"), join(state, "choirbus"))
+    assert.equal(busFile(env, ws), old)
+  } finally {
+    rmSync(state, { recursive: true, force: true })
+  }
 })
 
 test("RT-6.20: finds only its own server: the file keyed on OpenCode's directory", () => {

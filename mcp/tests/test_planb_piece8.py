@@ -6,7 +6,7 @@ file in) everything is as before: byte-identical, a test pins it.
 The put flow sends a file in parts on `<req>.file.<agent>`, the first declaring the length and
 the SHA-256 hash of the whole; the get flow reads the bridge's parts and checks them before
 anything is served. Unit tests run against a scripted bridge (the `request` call), and with
-MM_TEST_NATS=1 (CB_NATS_SERVER) against a real nats-server (the rig of test_natsbus.py).
+CB_TEST_NATS=1 (CB_NATS_SERVER) against a real nats-server (the rig of test_natsbus.py).
 """
 
 import base64
@@ -501,7 +501,7 @@ async def test_attach_upload_goes_through_the_port_and_stays_refused_before_any_
     assert inner.uploads == []
 
 
-# --- against a real nats-server (MM_TEST_NATS=1) -------------------------------------------------
+# --- against a real nats-server (CB_TEST_NATS=1) -------------------------------------------------
 
 
 async def test_upload_and_fetch_over_a_real_nats(rig: Any,

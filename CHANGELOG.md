@@ -5,6 +5,19 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+- **The bus also finds the names Choirbus will use (#356, first step of the rename).** Every
+  reader of another process's files looks in the state folder `choirbus` beside
+  `mm-agent-bus` and takes the newer file (the hooks' and scripts' endpoint lookup, the status
+  line, the sweep's live sessions, the OpenCode and pi plugins, the second-server check,
+  `read_file`'s deny list); the login's keychain entries are read under `mm-agent-bus-login`,
+  the service still written, then under `choirbus-login`; an install, a channel entry, MCP
+  tool names and the skill under the name `choirbus` count as the bus's (update notice,
+  stale-copy guard RT-6.10, channel detection, token split). Everything is still written under
+  today's names, and a copy of the login store waits for the release that switches the folder.
+  How long the old names stay read is proposed as until 0.113.0 and waits for the owner's
+  decision (#356). The live NATS tests take `CB_TEST_NATS=1` (`MM_TEST_NATS` still read). No
+  behaviour change for today's installs.
+
 - **CI: a hang in the live-NATS MCP job names its test (#589).** The job runs pytest with a
   per-test timeout of 180 s (`pytest-timeout` 2.4.0, a pinned dev dependency, thread method),
   so a stuck test fails with its id and every thread's stack instead of the job's 20-minute

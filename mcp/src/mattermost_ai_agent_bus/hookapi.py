@@ -412,7 +412,10 @@ class HookAPI:
             self.conflict = None
             log.warning("hook API: %s", self.warning())
             return
-        self.conflict = self._foreign(path)
+        # The twin of this file in the other state folders too (#356): a server of a release
+        # that writes another folder is just as much a second server of this workspace.
+        self.conflict = self._foreign(path) or next(
+            (c for other in session_file.elsewhere(path) if (c := self._foreign(other))), None)
         if self.conflict:
             log.warning("hook API: %s", self.warning())
             return

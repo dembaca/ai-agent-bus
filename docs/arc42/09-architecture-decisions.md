@@ -7695,7 +7695,9 @@ What the build decided:
   commit's `start.py`, so a fork's workflow fails at pack. The list holds only a
   repository that exists: the agents' `gh` acts with the owner's account today, so an
   allow-listed name not yet created is only as safe as that account. The rename's PR
-  adds `dembaca/choirbus` in that one place, and a later one drops the old name. A
+  adds `dembaca/choirbus` in that one place, and a later one drops the old name; the
+  first step of the rename (#356), which makes the code find the new names, leaves the
+  list alone for that reason, since `dembaca/choirbus` does not exist yet. A
   rewritten `build-info.json` can therefore name a commit of the writer's choice from
   one listed repository, nothing else (RISK-37).
 - **Names in the tree, version only in the package.** `opencode/package.json` and
