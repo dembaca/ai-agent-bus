@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -434,8 +436,8 @@ func TestTheBridgeInsertsOnlyItsOwnLink(t *testing.T) {
 	}
 }
 
-// The custom emoji: looked up once, again at most hourly while missing (the
-// bus symbol meanwhile), never again once found; a failure counts as missing.
+// The custom emoji: looked up once, then at most hourly, missing or found (the
+// bus symbol while missing, again once it is removed); a failure counts as missing.
 func TestTheEmojiCheck(t *testing.T) {
 	at := now
 	e := &emojiAt{}
@@ -453,14 +455,60 @@ func TestTheEmojiCheck(t *testing.T) {
 	if emoji.Mark(ctx) != MarkCustom || e.asked != 2 {
 		t.Fatalf("after the hour: asked %d", e.asked)
 	}
-	at = now.Add(10 * EmojiRecheck)
+	at = now.Add(2*EmojiRecheck - time.Second)
 	if emoji.Mark(ctx) != MarkCustom || e.asked != 2 {
-		t.Fatalf("found: asked %d", e.asked)
+		t.Fatalf("found, within the hour: asked %d", e.asked)
+	}
+	e.found = false // someone removes it
+	at = now.Add(2 * EmojiRecheck)
+	if emoji.Mark(ctx) != MarkFallback || e.asked != 3 {
+		t.Fatalf("removed: asked %d", e.asked)
 	}
 	// the Writer: a line that came with either mark gets the check's
 	w := &Writer{Emoji: &Emoji{Exists: func(context.Context) bool { return false }}}
 	if got := w.Written(ctx, direct, "home"); got != MarkFallback+strings.TrimPrefix(direct, MarkCustom) {
 		t.Fatalf("missing: %q", got)
+	}
+}
+
+// A slow lookup holds no lock: a Mark meanwhile answers at once with the state
+// as it stands, and starts no second lookup (run with -race).
+func TestASlowLookupBlocksNoMark(t *testing.T) {
+	var mu sync.Mutex
+	at := now
+	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return at }
+	started, release := make(chan struct{}), make(chan struct{})
+	var asked atomic.Int32
+	emoji := &Emoji{Clock: clock, Exists: func(context.Context) bool {
+		if asked.Add(1) == 2 {
+			close(started)
+			<-release
+		}
+		return true
+	}}
+	ctx := context.Background()
+	if emoji.Mark(ctx) != MarkCustom {
+		t.Fatal("the first lookup found it")
+	}
+	mu.Lock()
+	at = now.Add(EmojiRecheck)
+	mu.Unlock()
+	done := make(chan string)
+	go func() { done <- emoji.Mark(ctx) }() // the slow second lookup
+	<-started
+	quick := make(chan string)
+	go func() { quick <- emoji.Mark(ctx) }()
+	select {
+	case got := <-quick:
+		if got != MarkCustom {
+			t.Fatalf("meanwhile %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a Mark waited for the lookup")
+	}
+	close(release)
+	if got := <-done; got != MarkCustom || asked.Load() != 2 {
+		t.Fatalf("got %q, asked %d", got, asked.Load())
 	}
 }
 

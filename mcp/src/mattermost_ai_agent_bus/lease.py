@@ -2636,11 +2636,16 @@ _header_logged = False
 # the crown passes to this agent. Any other failure leaves it, so the next
 # heartbeat tries again.
 _header_line: dict[str, str] = {}
-# The custom emoji's lookup: found (kept for the process), else when it was last looked up.
+# The custom emoji's lookup: whether it was found, and when it was last looked up.
 _emoji_found = False
 _emoji_looked = 0.0
 _link_logged = ""
 _old_bridge_logged = False
+# home -> when the bridge last took this line in the new form (piece 9): the line goes to it
+# again at most every BRIDGE_RESEND_SEC though unchanged, so the bridge's own mark (its
+# emoji check) and link show without a change of the line. Not for a bridge before #541.
+_bridge_took: dict[str, float] = {}
+BRIDGE_RESEND_SEC = 3600
 
 
 def _mandate_end(end_ms: int) -> str:
@@ -2698,12 +2703,12 @@ def _over_bridge(client: ChatPort) -> bool:
 
 async def custom_emoji(client: ChatPort, now: float | None = None) -> bool:
     """Whether the custom emoji `:choirbus:` exists (RT-6.6 step 7), asked with the bot
-    this server writes the header with: once, then at most every EMOJI_RECHECK_SEC while
-    it reads missing; found, it is not asked again. A refusal (403, 404), a 5xx or any
-    other failure counts as missing. Never raises."""
+    this server writes the header with: once, then at most every EMOJI_RECHECK_SEC, found
+    or missing, so an emoji removed later falls back to the bus symbol. A refusal (403,
+    404), a 5xx or any other failure counts as missing. Never raises."""
     global _emoji_found, _emoji_looked
     now = time.time() if now is None else now
-    if _emoji_found or (_emoji_looked and now - _emoji_looked < EMOJI_RECHECK_SEC):
+    if _emoji_looked and now - _emoji_looked < EMOJI_RECHECK_SEC:
         return _emoji_found
     _emoji_looked = now
     try:
@@ -2711,6 +2716,7 @@ async def custom_emoji(client: ChatPort, now: float | None = None) -> bool:
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 — missing, shown as the bus symbol
+        _emoji_found = False
         log.debug("custom emoji: %s", exc)
     return _emoji_found
 
@@ -2775,16 +2781,17 @@ def _not_a_bus_line(exc: Exception) -> bool:
     return getattr(exc, "code", "") == "not_a_bus_line" or "not a bus line" in str(exc)
 
 
-async def _to_bridge(home: str, line: str) -> None:
-    """Plan B piece 9: the line to the bridge. A bridge before #541 refuses the new form
-    as "not a bus line": then the old form for the same facts, once per change of line
-    (the caller records the line either way); refused too, it is logged once and left
-    until the line changes. Any other refusal raises: tried again at the next heartbeat."""
+async def _to_bridge(home: str, line: str) -> bool:
+    """Plan B piece 9: the line to the bridge; True when it took the new form. A bridge
+    before #541 refuses the new form as "not a bus line": then the old form for the same
+    facts, once per change of line (the caller records the line either way); refused too,
+    it is logged once and left until the line changes. Any other refusal raises: tried
+    again at the next heartbeat."""
     global _old_bridge_logged
     assert _nats_source is not None
     try:
         await _nats_source.header_line(home, line)
-        return
+        return True
     except Exception as exc:  # noqa: BLE001 — sorted below
         old = old_line_of(line)
         if not _not_a_bus_line(exc) or old is None:
@@ -2797,6 +2804,7 @@ async def _to_bridge(home: str, line: str) -> None:
         if not _old_bridge_logged:
             _old_bridge_logged = True
             log.warning("the bridge refuses both forms of the header line; left until the line changes")
+    return False
 
 
 async def _header(client: ChatPort, cid: str, uid: str, line: str | None = None,
@@ -2817,9 +2825,13 @@ async def _header(client: ChatPort, cid: str, uid: str, line: str | None = None,
             # Plan B piece 9: the bridge writes the line with this agent's bridge bot, only
             # while the claims say it holds the crown, and keeps the rest of the header; no
             # Mattermost read or write here. A refusal is tried again at the next heartbeat.
-            await _to_bridge(client.work_channel_name.lower(), line)
+            if await _to_bridge(client.work_channel_name.lower(), line):
+                _bridge_took[cid] = time.time() if now is None else now
+            else:
+                _bridge_took.pop(cid, None)
             _header_line[cid] = line
             return
+        _bridge_took.pop(cid, None)  # the direct path: nothing to resend
         current = await client.channel_header(cid)
         new = with_bus_header(current, line)
         if new != current:
@@ -2844,7 +2856,10 @@ async def header_tick(client: ChatPort, uid: str, now: float | None = None) -> f
     """RT-6.6 step 7, the new trigger: the holder's server re-checks the header
     when the bus line it would write differs from the one it last put or found
     there: a switch kept, a record read on the heartbeat, a mandate's start,
-    end or expiry. On the heartbeat (stall.watch) and after a kept switch
+    end or expiry, the custom emoji found or gone at an hourly look. Over the
+    bridge (piece 9) also an unchanged line the bridge took, at most every
+    BRIDGE_RESEND_SEC, so its own mark and link show (it writes only when the
+    header changes). On the heartbeat (stall.watch) and after a kept switch
     (askroute.observe); no read of its own beyond the header's, and that only
     on a change. Without the crown nothing. Never raises; brings no beat
     forward (None)."""
@@ -2853,8 +2868,10 @@ async def header_tick(client: ChatPort, uid: str, now: float | None = None) -> f
     try:
         cid = await client.work_channel_id()
         line = await _bus_line(client, uid, now)
-        if _header_line.get(cid) != line:
-            await _header(client, cid, uid, line)
+        at = time.time() if now is None else now
+        resend = cid in _bridge_took and at - _bridge_took[cid] >= BRIDGE_RESEND_SEC
+        if _header_line.get(cid) != line or resend:
+            await _header(client, cid, uid, line, now)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 — the next heartbeat tries again

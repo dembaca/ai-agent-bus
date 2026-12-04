@@ -30,8 +30,12 @@ before 0.5.0 are described in the git history.
   direct path the MCP server builds it from its own `CB_SETTINGS_URL`. One address rule on both
   sides, pinned by a shared vector file (`https://`, `http://` only to loopback, the origin
   only); the bridge refuses a bad address at its start, the MCP server logs once and writes no
-  link. Each writer looks up the custom emoji (`GET /api/v4/emoji/name/choirbus`) once and at
-  most hourly while it is missing, and writes 🚌 in its place meanwhile. The operator uploads
+  link. Each writer looks up the custom emoji (`GET /api/v4/emoji/name/choirbus`) once and then
+  at most hourly, found or missing, and writes 🚌 in its place while it is missing; over the
+  bridge the holder's server sends its unchanged line again at most hourly so the bridge's mark
+  shows. The console applies a header's deep link for that page load only and never stores it.
+  The mark proves nothing: the operator uploads the emoji before the bridge starts, or lets
+  only admins create emoji. The operator uploads
   the emoji once per Mattermost server (operator guide, chapter 5; a placeholder image is
   `docs/assets/choirbus.png`, the owner may replace it). Both writers replace every older form
   of the line, and a header with an old and a new line gets one.

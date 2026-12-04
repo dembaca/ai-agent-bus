@@ -86,14 +86,35 @@ export function savePrefs(person: string | null, prefs: Prefs): void {
   }
 }
 
-/** The prefs with a deep link's choice (RT-6.6 step 7, #541): its grouping, and its
- * group unfolded under it, as if the operator had picked them; `prefs` itself when
- * there is no link. */
-export function linkedPrefs(prefs: Prefs, link: { group: GroupBy; open?: string } | null): Prefs {
+/** A channel header's deep link as the prefs read it (nav.ts DeepLink). */
+export type Linked = { group: GroupBy; open?: string }
+
+/** The prefs shown with a deep link's choice (RT-6.6 step 7, #541): its grouping, and
+ * its group unfolded under it, for this page load only: never stored, since anyone who
+ * may edit a channel header can write such a link. `prefs` itself without a link. */
+export function linkedPrefs(prefs: Prefs, link: Linked | null): Prefs {
   if (!link) return prefs
   const next: Prefs = { ...prefs, by: link.group }
   if (link.open !== undefined) next.folded = { ...prefs.folded, [`${link.group}:${link.open}`]: false }
   return next
+}
+
+/** An operator's pick while a deep link shows (`patch` made from the shown prefs):
+ * what is stored, the stored prefs with the pick but never the link's own choice, and
+ * what is left of the link. A new grouping ends the link; folding its group is the
+ * operator's pick and ends its unfold; its unfold left as it was is not stored. */
+export function picked(stored: Prefs, link: Linked | null, patch: Partial<Prefs>):
+  { stored: Prefs; link: Linked | null } {
+  const next: Prefs = { ...stored, ...patch }
+  if (!link) return { stored: next, link }
+  if (patch.by !== undefined) return { stored: next, link: null }
+  if (patch.folded === undefined || link.open === undefined) return { stored: next, link }
+  const key = `${link.group}:${link.open}`
+  if (patch.folded[key] !== false) return { stored: next, link: { group: link.group } }
+  const folded = { ...patch.folded }
+  if (key in stored.folded) folded[key] = stored.folded[key]
+  else delete folded[key]
+  return { stored: { ...next, folded }, link }
 }
 
 /** The group's folded state: the operator's pick, else the scope's default —

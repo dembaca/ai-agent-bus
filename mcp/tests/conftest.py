@@ -170,6 +170,7 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     for name, value in (("_emoji_found", False), ("_emoji_looked", 0.0), ("_link_logged", ""),
                         ("_old_bridge_logged", False)):
         monkeypatch.setattr(lease, name, value)
+    monkeypatch.setattr(lease, "_bridge_took", {})
     monkeypatch.delenv("CB_SETTINGS_URL", raising=False)
     # The home crown_held compares CROWN_HOME with (ADR-002, #258).
     monkeypatch.setattr(lease, "_home", [""])

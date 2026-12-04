@@ -235,6 +235,32 @@ async def test_a_bridge_before_541_gets_the_old_form_once_per_change(
     assert lease._header_line[WORK] == coord
 
 
+async def test_an_unchanged_line_goes_to_the_bridge_again_at_most_hourly(
+        world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.6 step 7: over the bridge the line is the same whatever the emoji, so the
+    holder's server sends it again at most hourly though unchanged; the bridge puts in
+    its own mark and link and writes only when the header changes. Not to a bridge
+    before #541 (it took only the old form)."""
+    monkeypatch.setenv("CB_PLANB_TEST", "2,9")
+    _no_mattermost_status(world.inner)
+    header = Header()
+    world.port.header_line = header  # type: ignore[method-assign]
+    monkeypatch.setattr(lease, "crown_held", lambda uid: True)
+    t = 1_800_000_000.0
+    for at in (t, t + 600, t + 3599):
+        await lease.header_tick(world.port, BOT, now=at)  # type: ignore[arg-type]
+    assert header.sent == [(HOME, NEW)]
+    await lease.header_tick(world.port, BOT, now=t + 3600)  # type: ignore[arg-type]
+    await lease.header_tick(world.port, BOT, now=t + 4000)  # type: ignore[arg-type]
+    assert header.sent == [(HOME, NEW)] * 2
+    header.refuse = lambda line: None if line.startswith(lease.OLD_BUS_HEADER) else NOT_A_BUS_LINE
+    await lease.header_tick(world.port, BOT, now=t + 7200)  # type: ignore[arg-type]
+    assert header.sent[2:] == [(HOME, NEW), (HOME, lease.OLD_BUS_HEADER)]
+    for at in (t + 10_800, t + 20_000):
+        await lease.header_tick(world.port, BOT, now=at)  # type: ignore[arg-type]
+    assert len(header.sent) == 4  # an old bridge: no hourly resend
+
+
 async def test_a_bridge_that_refuses_both_forms_is_logged_once_and_left(
         world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     """RT-6.6 step 7: both forms refused as no bus line: logged once, nothing more is

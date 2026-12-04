@@ -122,20 +122,39 @@ func CheckLine(line string) bool { return LineForm(line) != NoLine }
 
 // Emoji says which mark the line shows: the custom emoji when the server has
 // it, else the fallback. Looked up once (at the bridge's start and the first
-// line), then at most every EmojiRecheck while missing; found, it is not looked
-// up again. Exists counts a refusal (403, 404), a 5xx or a failure as missing.
+// line), then at most every EmojiRecheck, found or missing, so an emoji removed
+// later falls back to the bus symbol. Exists counts a refusal (403, 404), a 5xx
+// or a failure as missing. The lock is never held across the lookup: one lookup
+// at a time, and a Mark meanwhile gives the state as it stands.
 type Emoji struct {
 	Exists func(ctx context.Context) bool
 	Every  time.Duration    // EmojiRecheck when 0
 	Clock  func() time.Time // time.Now when nil
 
-	mu     sync.Mutex
-	found  bool
-	looked time.Time
+	mu      sync.Mutex
+	found   bool
+	looked  time.Time
+	looking bool
 }
 
 // Mark is MarkCustom while the custom emoji exists, else MarkFallback.
 func (e *Emoji) Mark(ctx context.Context) string {
+	due, found := e.due()
+	if due {
+		found = e.Exists(ctx)
+		e.mu.Lock()
+		e.found, e.looking = found, false
+		e.mu.Unlock()
+	}
+	if found {
+		return MarkCustom
+	}
+	return MarkFallback
+}
+
+// due says, under the lock, whether this caller looks the emoji up now (and
+// marks the lookup as running), and what is known meanwhile.
+func (e *Emoji) due() (bool, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	now := time.Now()
@@ -146,14 +165,11 @@ func (e *Emoji) Mark(ctx context.Context) string {
 	if every == 0 {
 		every = EmojiRecheck
 	}
-	if !e.found && (e.looked.IsZero() || now.Sub(e.looked) >= every) {
-		e.looked = now
-		e.found = e.Exists(ctx)
+	if e.looking || (!e.looked.IsZero() && now.Sub(e.looked) < every) {
+		return false, e.found
 	}
-	if e.found {
-		return MarkCustom
-	}
-	return MarkFallback
+	e.looked, e.looking = now, true
+	return true, e.found
 }
 
 // refusal is an answer's error with a code (requests.Coder): an MCP server tells

@@ -5553,9 +5553,11 @@ The console is the operators' view of the bus itself.
    (`?agent=<name>`), so a link or a reload opens the same drawer. A
    channel header's link (#541, RT-6.6 step 7) opens the Agents page with
    `?group=home&open=<home>`: the list grouped by home and that home
-   unfolded, as if the operator had picked both (remembered like a pick); a
-   home no group has just shows the page, and the next move drops both from
-   the address. The
+   unfolded, for that page load only: never stored, since anyone who may
+   edit a header can write such a link, so the remembered choices stay the
+   operator's own (a later pick of the operator's is stored without the
+   link's; a new grouping ends the link). A home no group has just shows
+   the page, and the next move drops both from the address. The
    browser's Back and Forward move between views and drawers; the list's
    search stays. The
    detail shows the item's data and, where it has one, its thread as the

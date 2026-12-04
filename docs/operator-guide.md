@@ -232,8 +232,15 @@ setting stops it at the start with a message naming the variable.
    mmctl emoji create --name choirbus --image docs/assets/choirbus.png
    ```
 
-   Until it exists the writers put 🚌 in its place and look again at most hourly; once
-   they find it, the header shows it at the next look. Nothing else depends on it.
+   Until it exists the writers put 🚌 in its place and look again at most hourly (also
+   once found, so a removed emoji falls back to 🚌). A session without the bridge shows
+   it at its next heartbeat after that look; over the bridge it shows within about an
+   hour (the holder's server sends its line again hourly) or with the next change of
+   the line or the crown. Nothing else depends on it, and it proves nothing: with
+   Mattermost's default rights any member may create custom emoji, so upload
+   `choirbus` before the bridge starts and the agents take the crown, or restrict
+   emoji creation to admins (*System Console → Site Configuration → Emoji*, or the
+   permission scheme's emoji rights).
 
 ## 6. The bridge
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type {
   AgentCard, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, GroupsAnswer, Operator, TheftNotice,
 } from "./api/types"
@@ -18,7 +18,7 @@ import { Stats } from "./ui/Stats"
 import { Progress } from "./ui/Progress"
 import { isOpen, statsByAgent } from "./ui/agents"
 import { agentOf, asPlace, loadedDeepLink, loadedPlace, neighbour, pushPlace, replacePlace, type Place } from "./nav"
-import { DEFAULT_PREFS, linkedPrefs, loadPrefs, savePrefs, type Prefs } from "./prefs"
+import { DEFAULT_PREFS, linkedPrefs, loadPrefs, picked, savePrefs, type Linked, type Prefs } from "./prefs"
 import { useTheme } from "./theme"
 
 /** The whole console (the agreed design, 2026-11-25; #283): a top bar with the
@@ -288,20 +288,17 @@ export function App({ api }: { api: ConsoleApi }) {
   const person = me?.username ?? null
   const personNow = useRef(person)
   personNow.current = person
-  const [prefs, setPrefsState] = useState<Prefs>(DEFAULT_PREFS)
-  // a channel header's deep link (`?group=home&open=<home>`, RT-6.6 step 7) picks the
-  // grouping and unfolds the home, as the operator's own pick would
-  const [deepLink] = useState(loadedDeepLink)
-  useEffect(() => {
-    const loaded = loadPrefs(person)
-    const linked = linkedPrefs(loaded, deepLink)
-    if (linked !== loaded) savePrefs(person, linked)
-    setPrefsState(linked)
-  }, [person, deepLink])
+  // A channel header's deep link (`?group=home&open=<home>`, RT-6.6 step 7) shows the
+  // list grouped by home with that home unfolded, for this page load only: the stored
+  // prefs stay the operator's own picks (prefs.picked), never the link's.
+  const [held, setHeld] = useState<{ stored: Prefs; link: Linked | null }>(
+    () => ({ stored: DEFAULT_PREFS, link: loadedDeepLink() }))
+  useEffect(() => { setHeld((was) => ({ stored: loadPrefs(person), link: was.link })) }, [person])
+  const prefs = useMemo(() => linkedPrefs(held.stored, held.link), [held])
   const setPrefs = useCallback((patch: Partial<Prefs>) => {
-    setPrefsState((was) => {
-      const next = { ...was, ...patch }
-      savePrefs(personNow.current, next)
+    setHeld((was) => {
+      const next = picked(was.stored, was.link, patch)
+      savePrefs(personNow.current, next.stored)
       return next
     })
   }, [])

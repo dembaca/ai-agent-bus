@@ -162,10 +162,11 @@ async def test_the_default_writes_nothing_when_the_header_has_it(holder):
     assert c.writes == [] and c.reads == 1  # read once to compare, then not again
 
 
-async def test_the_custom_emoji_is_looked_up_and_again_hourly_while_missing(holder):
-    """RT-6.6 step 7: the writer asks whether `:choirbus:` exists, once, and again
-    at most hourly while it is missing; meanwhile the bus symbol stands in. Once
-    found it shows, the line changes and is written, and it is not asked again."""
+async def test_the_custom_emoji_is_looked_up_and_again_hourly(holder):
+    """RT-6.6 step 7: the writer asks whether `:choirbus:` exists, once, then at most
+    hourly, missing or found; meanwhile the bus symbol stands in. Found, it shows and
+    the line is written; removed later, the next hourly look falls back to the bus
+    symbol, never the literal shortcode."""
     c = _Chat()
     c.header = DIRECT
     _no_mandate()
@@ -178,8 +179,11 @@ async def test_the_custom_emoji_is_looked_up_and_again_hourly_while_missing(hold
     assert c.emoji_asked == ["choirbus"] and c.writes == []
     await lease.header_tick(c, BOT, now=t + 3600)
     assert c.emoji_asked == ["choirbus"] * 2 and c.writes == [_line(mark=":choirbus:")]
-    await lease.header_tick(c, BOT, now=t + 9000)
+    await lease.header_tick(c, BOT, now=t + 7199)
     assert len(c.emoji_asked) == 2 and len(c.writes) == 1
+    c.emojis.clear()  # someone removes it
+    await lease.header_tick(c, BOT, now=t + 7200)
+    assert len(c.emoji_asked) == 3 and c.writes[-1] == DIRECT and c.header == DIRECT
 
 
 async def test_an_emoji_lookup_that_fails_counts_as_missing(holder, monkeypatch):
