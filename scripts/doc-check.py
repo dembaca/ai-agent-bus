@@ -513,6 +513,23 @@ CONFLICT_MARKER = re.compile(r"^(?:" + "<" * 7 + "|" + ">" * 7 + r") ")
 
 
 def check_conflict_markers(files: list[str] | None = None) -> None:
+    """Every text file in the tree: no line begins with a merge conflict marker.
+
+    Deliberately plain, and the three consequences are the rule, not an oversight:
+
+    - **No fence awareness.** A doc that must show a marker inside a ``` block fails
+      with every other file; write it escaped (`\\<<<<<<<`), with more than seven
+      characters, or not at all, rather than deleting the fence to make the check pass.
+    - **Untracked files count.** `repo_files()` is `git ls-files --cached --others
+      --exclude-standard`, so a scratch file in the tree is scanned too — the same
+      call every other check makes, and how a marker in a new file is caught before
+      it is committed.
+    - **The middle `=======` is not a marker here.** It is also a Markdown heading
+      underline (setext) and a table's separator row, so matching it would refuse
+      ordinary docs; Git always writes `<<<<<<<` and `>>>>>>>` beside it, and either
+      of those is what this refuses. A hand-resolution that deletes only those two
+      lines therefore slips through — a case for review, not for the check.
+    """
     for f in repo_files() if files is None else files:
         try:
             text = (ROOT / f).read_text(encoding="utf-8")
