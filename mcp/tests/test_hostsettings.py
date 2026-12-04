@@ -254,7 +254,7 @@ def test_the_default_store_under_corral_is_in_the_sandbox_home(tmp_path, monkeyp
     home = tmp_path / "home"
     env = given(CORRAL_SANDBOX="1", HOME=str(home))
     assert hostsettings.start(env, transport=answering()).reason == ""
-    assert (home / ".local/state/mm-agent-bus/login" / hostsettings.CONFIRMED_ENTRY).is_file()
+    assert (home / ".local/state/choirbus/login" / hostsettings.CONFIRMED_ENTRY).is_file()
 
 
 def test_a_store_owned_by_someone_else_is_refused(store, monkeypatch):

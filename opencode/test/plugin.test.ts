@@ -151,7 +151,7 @@ beforeEach(() => {
   dropped = 0
   answers = { "/v1/presence": { ok: true }, "/v1/stat": { ok: true }, "/v1/turn-end": idleIn(),
               "/v1/wake": HOLD, "/v1/handoff": { context: "" } }
-  const dir = join(tmp, "state", "mm-agent-bus")
+  const dir = join(tmp, "state", "choirbus")
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(dir, { recursive: true })
   process.env.XDG_STATE_HOME = join(tmp, "state")
@@ -307,14 +307,22 @@ test("RT-6.20, #356: the endpoint file in either state folder, the newer one whe
     utimesSync(old, 3000.4, 3000.4) // whole seconds, as mm_state_pick: still a tie
     assert.equal(busFile(env, ws), fresh)
     // Another folder counts only as this user's real directory nobody else can write.
+    utimesSync(old, 4000, 4000)
+    assert.equal(busFile(env, ws), old)
     for (const mode of [0o777, 0o775, 0o757]) {
-      chmodSync(join(state, "choirbus"), mode)
-      assert.equal(busFile(env, ws), old, mode.toString(8))
+      chmodSync(join(state, "mm-agent-bus"), mode)
+      assert.equal(busFile(env, ws), fresh, mode.toString(8))
     }
-    chmodSync(join(state, "choirbus"), 0o755)
+    chmodSync(join(state, "mm-agent-bus"), 0o755)
+    assert.equal(busFile(env, ws), old)
+    // The folder this release writes may be open to the group (a shell's mkdir -p under
+    // umask 002), never a link (session_file.written_dir_problem).
+    chmodSync(join(state, "mm-agent-bus"), 0o777)
+    chmodSync(join(state, "choirbus"), 0o775)
+    assert.equal(busFile(env, ws), fresh)
     renameSync(join(state, "choirbus"), join(state, "real"))
     symlinkSync(join(state, "real"), join(state, "choirbus"))
-    assert.equal(busFile(env, ws), old)
+    assert.equal(busFile(env, ws), null)
   } finally {
     rmSync(state, { recursive: true, force: true })
   }
@@ -322,11 +330,11 @@ test("RT-6.20, #356: the endpoint file in either state folder, the newer one whe
 
 test("RT-6.20: finds only its own server: the file keyed on OpenCode's directory", () => {
   const env = { XDG_STATE_HOME: join(tmp, "state") }
-  const want = join(tmp, "state", "mm-agent-bus", `endpoint-${sha16(ws)}.env`)
+  const want = join(tmp, "state", "choirbus", `endpoint-${sha16(ws)}.env`)
   assert.equal(busFile(env, ws), want)
   assert.equal(busFile(env, join(ws, "sub", "deeper")), null) // no walk-up
   // A Claude Code shell's session and project lead elsewhere: not looked at.
-  writeFileSync(join(tmp, "state", "mm-agent-bus", `endpoint-sid-${sha16("abc")}.env`), "x=y\n")
+  writeFileSync(join(tmp, "state", "choirbus", `endpoint-sid-${sha16("abc")}.env`), "x=y\n")
   const claude = { ...env, CLAUDE_CODE_SESSION_ID: "abc", CLAUDE_PROJECT_DIR: join(ws, "sub"), CB_WORKSPACE: join(ws, "sub") }
   assert.equal(busFile(claude, ws), want)
   // The name the server and the shell write (bin/mm-agent-lib.sh) for that workspace.
@@ -1180,7 +1188,7 @@ test("RT-6.20: a hand-configured server without CB_WORKSPACE that cannot be foun
     const fx = fakeCtx()
     fx.mcpServers.set("bus", { type: "local", command: ["mattermost-ai-agent-bus-mcp"] })
     const cleanup: any = await setup(fx.ctx)
-    rmSync(join(tmp, "state", "mm-agent-bus"), { recursive: true, force: true })
+    rmSync(join(tmp, "state", "choirbus"), { recursive: true, force: true })
     await fx.hooks.prompt({ sessionID: "s1", prompt: { text: "hi" }, delivery: "steer" })
     await settle()
     await fx.emit("session.execution.succeeded", { sessionID: "s1" })
@@ -1213,7 +1221,7 @@ test("RT-6.20: subagent sessions, other locations, refused input and no server c
   calls = []
   await fx.ended("s2")
   assert.deepEqual(paths().slice(1), ["POST /v1/stat", "POST /v1/stat", "POST /v1/stat", "POST /v1/presence"])
-  rmSync(join(tmp, "state", "mm-agent-bus"), { recursive: true, force: true }) // no server
+  rmSync(join(tmp, "state", "choirbus"), { recursive: true, force: true }) // no server
   calls = []
   await fx.prompt("s1")
   await fx.ended("s1")

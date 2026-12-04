@@ -24,7 +24,7 @@ def _file(kind: str, key: str, tmp_path) -> subprocess.CompletedProcess:
 def test_a_bot_id_and_a_nats_name_name_a_state_file(tmp_path, key):
     r = _file("listen", key, tmp_path)
     assert r.returncode == 0
-    assert r.stdout == f"{tmp_path}/s/mm-agent-bus/listen-{key}.env"
+    assert r.stdout == f"{tmp_path}/s/choirbus/listen-{key}.env"
 
 
 @pytest.mark.parametrize("key", ["", "../x", "a/b", "a.b", "-a", "a b", "a" * 129, "Agent-x", "A" * 26, NATS])
@@ -41,7 +41,7 @@ SID = "sess-14c"
 
 
 def _key_env(tmp_path, endpoint: str | None, **extra: str) -> dict[str, str]:
-    state = tmp_path / "s" / "mm-agent-bus"
+    state = tmp_path / "s" / "choirbus"
     state.mkdir(parents=True, exist_ok=True)
     if endpoint is not None:
         key = hashlib.sha1(SID.encode()).hexdigest()[:16]
@@ -59,7 +59,7 @@ def test_the_key_is_the_bot_id_while_the_server_names_none(tmp_path):
     """Switch off: the endpoint file has no CB_STATE_KEY, every file keeps its bot id name."""
     env = _key_env(tmp_path, "CB_BUS_ENDPOINT=http://127.0.0.1:1\nCB_BUS_KEY=k\n")
     assert _lib("mm_state_key", env).stdout == BOT
-    state = f"{tmp_path}/s/mm-agent-bus"
+    state = f"{tmp_path}/s/choirbus"
     assert _lib("mm_turn_state_file", env).stdout == f"{state}/turn-{BOT}.env"
     assert _lib("mm_bot_state_file listen", env).stdout == f"{state}/listen-{BOT}.env"
 
@@ -67,7 +67,7 @@ def test_the_key_is_the_bot_id_while_the_server_names_none(tmp_path):
 def test_the_key_is_the_name_the_endpoint_file_names(tmp_path):
     env = _key_env(tmp_path, f"CB_BUS_ENDPOINT=http://127.0.0.1:1\nCB_BUS_KEY=k\nCB_BUS_PID={os.getpid()}\n"
                              f"CB_STATE_KEY={NATS25}\n")
-    state = f"{tmp_path}/s/mm-agent-bus"
+    state = f"{tmp_path}/s/choirbus"
     assert _lib("mm_state_key", env).stdout == NATS25
     assert _lib("mm_turn_state_file", env).stdout == f"{state}/turn-{NATS25}.env"
     for kind in ("listen", "update", "presence", "coord", "channel"):
@@ -76,7 +76,7 @@ def test_the_key_is_the_name_the_endpoint_file_names(tmp_path):
     assert _lib('mm_state_key "$1"', env, "y" * 26).stdout == NATS25
     r = _lib("mm_stat wake reason=digest", env)
     assert r.returncode == 0
-    assert '"k":"wake"' in (tmp_path / "s" / "mm-agent-bus" / f"stats-{NATS25}.jsonl").read_text()
+    assert '"k":"wake"' in (tmp_path / "s" / "choirbus" / f"stats-{NATS25}.jsonl").read_text()
 
 
 @pytest.mark.parametrize("pid", ["999999", "", "x"])
@@ -173,7 +173,7 @@ def test_the_prompt_and_the_stop_hook_name_the_same_files(tmp_path, me_names_it)
         stop = _lib(f"{_STOP_START}; {names}", env)
     finally:
         srv.shutdown()
-    state = f"{tmp_path}/s/mm-agent-bus"
+    state = f"{tmp_path}/s/choirbus"
     assert prompt.stdout == stop.stdout == f"{state}/turn-{NATS25}.env\n{state}/listen-{NATS25}.env"
 
 
@@ -195,7 +195,7 @@ def test_the_prompt_hook_clears_the_name_keyed_turn_from_the_endpoint_file(tmp_p
     file's CB_STATE_KEY and removes them."""
     env = _key_env(tmp_path, f"CB_BUS_ENDPOINT=http://127.0.0.1:9\nCB_BUS_KEY=x\nCB_BUS_PID={os.getpid()}\n"
                              f"CB_MM_BOT_USER_ID={BOT}\nCB_STATE_KEY={NATS25}\n", CB_MM_BOT_USER_ID="")
-    state = tmp_path / "s" / "mm-agent-bus"
+    state = tmp_path / "s" / "choirbus"
     (state / f"turn-{NATS25}.env").write_text("DRAINS=1\n")
     (state / f"listen-{NATS25}.env").write_text("UNTIL=1\nENDED=\n")
     r = subprocess.run(["bash", str(ROOT / "hooks" / "turn-status.sh")], input="{}", env=env,

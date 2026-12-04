@@ -166,7 +166,7 @@ async def test_posts_for_all_agents_count_without_a_mention(mm, client, tmp_path
         post("plain", "just talk"),
     ])
     watermark.advance(UID, CHAN, "x", mark)
-    d = tmp_path / "mm-agent-bus"
+    d = tmp_path / "choirbus"
     (d / f"gate-{UID}.env").write_text(f"GATED=g {int(time.time())}\n")
     assert await pending(client) == [(CHAN, 2)]
     assert mm.read == [(CHAN, mark)]

@@ -126,7 +126,7 @@ def test_a_quiet_hook_logs_to_its_file_and_decides_itself(tmp_path):
     assert r.returncode == 0 and r.stderr == ""
     assert r.stdout.strip() == ("err=CB_MM_CHANNEL, MM_CHANNEL are set to different values; set only CB_MM_CHANNEL;"
                                 " MM_OWNER is no longer read since 0.106.0; set CB_OWNER instead")
-    log = (tmp_path / "state" / "mm-agent-bus" / "env-names.log").read_text()
+    log = (tmp_path / "state" / "choirbus" / "env-names.log").read_text()
     assert "MM_TEAM is no longer read since 0.106.0 and holds the same value as CB_MM_TEAM" in log
     assert "refused: CB_MM_CHANNEL, MM_CHANNEL" in log and "MM_OWNER is no longer read" in log
 
@@ -137,7 +137,7 @@ def test_a_turn_hook_with_an_old_name_stays_quiet(tmp_path):
                             "XDG_STATE_HOME": str(tmp_path / "state"), "MM_LISTEN_SEC": "60"},
                        capture_output=True, text=True, timeout=30)
     assert r.returncode == 0 and r.stdout == "" and r.stderr == ""
-    log = (tmp_path / "state" / "mm-agent-bus" / "env-names.log").read_text()
+    log = (tmp_path / "state" / "choirbus" / "env-names.log").read_text()
     assert "refused: MM_LISTEN_SEC is no longer read since 0.106.0; set CB_LISTEN_SEC instead" in log
 
 

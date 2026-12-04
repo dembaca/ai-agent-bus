@@ -31,6 +31,7 @@ import stat
 import tempfile
 import time
 from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -118,9 +119,9 @@ def read_transcript(path: str | os.PathLike[str]) -> str | None:
 # and one that writes `mm-agent-bus` find each other. `mm-agent-bus` is read until 0.113.0 (proposed).
 # The same names: bin/mm-agent-lib.sh (mm_state_names), opencode/plugin and pi (STATE_NAMES).
 STATE_DIR_NAMES = ("choirbus", "mm-agent-bus")
-# The folder this release writes. The rename flips this one line; the login store of the
-# folder before it is then copied over once (older_state_names, keystore.carry_login).
-STATE_DIR_NAME = "mm-agent-bus"
+# The folder this release writes (#356, flipped in its second step); the login store of the
+# folder before it is copied over once (older_state_names, keystore.carry_login).
+STATE_DIR_NAME = "choirbus"
 
 
 def state_dir() -> Path:
@@ -184,10 +185,30 @@ def trusted_dir(path: Path, mask: int = 0o022) -> bool:
         return False
 
 
+def written_dir_problem(path: Path) -> str:
+    """Why the state folder this release writes is refused, '' when it is not (#356): owner
+    only, a real directory (not a link) of this user; the group's write bit stays allowed,
+    since a shell's `mkdir -p` under umask 002 makes it 0775. Without this, someone who can
+    write the state base could make the new folder first and have it taken as this user's.
+    The same rule: mm_state_dirs in bin/mm-agent-lib.sh (`-O`), busFile in the OpenCode and
+    pi plugins. The other folders keep trusted_dir's stricter one."""
+    try:
+        return dir_problem(os.lstat(path), 0)
+    except OSError as exc:
+        return f"cannot be read ({type(exc).__name__})"
+
+
+def judge_written(d: Path) -> None:
+    """Before a write into directory `d`: when it is the state folder this release writes,
+    refuse it (OSError) unless written_dir_problem passes it (#356)."""
+    if d == host_state_dir() and (why := written_dir_problem(d)):
+        raise OSError(errno.EPERM, f"the state folder {why}", str(d))
+
+
 def other_state_dirs() -> list[Path]:
     """The state folders of the names this release does not write that a reader may trust,
     newest name first (#356): a real directory of this user that group and others cannot
-    write. The folder this release writes is not judged here: it is its own, as before."""
+    write. The folder this release writes is judged by written_dir_problem instead."""
     base = state_base()
     return [base / n for n in STATE_DIR_NAMES if n != STATE_DIR_NAME and trusted_dir(base / n)]
 
@@ -225,7 +246,8 @@ def read_private(path: Path) -> tuple[bytes, os.stat_result] | None:
 COPIED_MARK = ".copied-from"
 
 
-def copy_dir_once(src: Path, dst: Path) -> list[str]:
+def copy_dir_once(src: Path, dst: Path,
+                  held: Callable[[str], AbstractContextManager[bool]] | None = None) -> list[str]:
     """Copy the files directly in `src` into `dst` (0700, made if missing), once (#356: the
     login store, when the state folder's name changes; modelled on copy_state_once). The
     source stays where it is, so a release that still reads it finds it. Only what the
@@ -236,7 +258,9 @@ def copy_dir_once(src: Path, dst: Path) -> list[str]:
     made from its source, unless the marker `dst/.copied-from` says it was copied and the
     source is not newer than then (the store deleted it since); an existing one is replaced
     only by a source with a newer mtime. Hidden files (the locks) are not copied. The marker
-    holds the source and, per copied file, the source's mtime. The names copied."""
+    holds the source and, per copied file, the source's mtime. `held(name)`: a context around
+    one file's copy, False to leave that file (keystore._entry_lock, the entry's lock). The
+    names copied."""
     try:
         if dir_problem(os.lstat(src), 0o077):
             return []
@@ -248,9 +272,12 @@ def copy_dir_once(src: Path, dst: Path) -> list[str]:
     seen = _copied_marks(marker)
     done: list[str] = []
     for f in sorted(src.iterdir()):
+        if f.name.startswith("."):
+            continue
         try:
-            if not f.name.startswith(".") and _copy_one(f, dst, seen):
-                done.append(f.name)
+            with held(f.name) if held else nullcontext(True) as ok:
+                if ok and _copy_one(f, dst, seen):
+                    done.append(f.name)
         except OSError:
             continue
     if done:
@@ -386,10 +413,29 @@ def ensure_private_dir(path: Path) -> None:
         raise OSError(errno.EPERM, "writable by others", str(path))
 
 
+def make_state_dir() -> str:
+    """Make the state folder this release writes, 0700, at the server's start before
+    anything else writes there (#356): a shell's `mkdir -p` under umask 002 would make it
+    0775, and the login store's copy (keystore.carry_login) skips a folder open to the group.
+    One that is there already is judged, never tightened (another may have put files in it):
+    ensure_private_dir's reason, '' when it passes."""
+    d = host_state_dir()
+    try:
+        d.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.mkdir(d, 0o700)
+        except FileExistsError:
+            pass
+        ensure_private_dir(d)
+    except OSError as exc:
+        return exc.strerror or type(exc).__name__
+    return ""
+
+
 def _state_parent(path: Path) -> Path:
     d = path.parent
     d.mkdir(parents=True, exist_ok=True, mode=0o700)
-    # The state dir is the user's own and may be a symlink (a dotfiles setup).
+    judge_written(d)
     if os.path.islink(path):
         raise OSError(errno.ELOOP, "state file is a symlink", str(path))
     return d

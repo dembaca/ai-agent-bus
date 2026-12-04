@@ -101,7 +101,7 @@ def client(mm):
 
 
 def _dir(tmp_path):
-    return tmp_path / "mm-agent-bus"
+    return tmp_path / "choirbus"
 
 
 def coord(tmp_path) -> dict[str, int]:

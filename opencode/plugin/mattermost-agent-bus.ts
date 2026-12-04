@@ -201,18 +201,20 @@ function real(dir: string): string | null {
 // directory's file, they may name another session's server.
 // The state folder's names, newest first (#356, session_file.STATE_DIR_NAMES), and the one this
 // release writes (STATE_DIR_NAME): a server of a release that writes `choirbus` is found as well
-// as one that writes `mm-agent-bus`, which is read until 0.113.0 (proposed). A folder other than the one
-// this release writes counts only as a real directory of this user that group and others cannot
-// write (session_file.other_state_dirs). Where several hold the file, the newer by mtime in
-// whole seconds, a tie going to the newer name (mm_state_pick, the same rule).
+// as one that writes `mm-agent-bus`, which is read until 0.113.0 (proposed). Each folder counts
+// only as a real directory of this user; the one this release writes may be open to the group (a
+// shell's `mkdir -p` under umask 002 makes it 0775: session_file.written_dir_problem), every other
+// one must be closed to group and others (session_file.other_state_dirs). Where several hold the
+// file, the newer by mtime in whole seconds, a tie going to the newer name (mm_state_pick, the
+// same rule).
 export const STATE_NAMES = ["choirbus", "mm-agent-bus"]
-export const STATE_NAME = "mm-agent-bus"
+export const STATE_NAME = "choirbus"
 
-const trustedDir = (dir: string): boolean => {
+const trustedDir = (dir: string, mask: number): boolean => {
   try {
     const st = lstatSync(dir)
     const uid = typeof process.geteuid === "function" ? process.geteuid() : st.uid
-    return st.isDirectory() && st.uid === uid && (st.mode & 0o022) === 0
+    return st.isDirectory() && st.uid === uid && (st.mode & mask) === 0
   } catch {
     return false
   }
@@ -225,7 +227,7 @@ export function busFile(env: Env, directory: string, prefix = "endpoint"): strin
   let best: string | null = null
   let bestAt = -1
   for (const name of STATE_NAMES) {
-    if (name !== STATE_NAME && !trustedDir(join(base, name))) continue
+    if (!trustedDir(join(base, name), name === STATE_NAME ? 0 : 0o022)) continue
     const f = join(base, name, `${prefix}-${sha16(dir)}.env`)
     let at: number
     try {

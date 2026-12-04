@@ -41,9 +41,9 @@ CB_ENV_UNREAD=" CB_RELEASE_SIGNERS CB_RELEASE_URL "
 # The state folder's names under ${XDG_STATE_HOME:-~/.local/state}, newest first, and the one
 # this release writes (#356, session_file.STATE_DIR_NAMES and STATE_DIR_NAME, the same names):
 # what looks for another process's file (mm_state_pick) looks in every one; `mm-agent-bus` is
-# read until 0.113.0 (proposed). The rename flips mm_state_name alone.
+# read until 0.113.0 (proposed). The rename's second step flipped mm_state_name.
 mm_state_names="choirbus mm-agent-bus"
-mm_state_name=mm-agent-bus
+mm_state_name=choirbus
 mm_env_warn() {
   local f
   if [[ "${CB_ENV_QUIET:-}" == 1 ]]; then
@@ -347,17 +347,19 @@ mm_state_dir() {
 }
 
 # Every state folder a reader trusts, one per line, newest name first (mm_state_names, #356):
-# the one this release writes, as before, and each other one that is a real directory (not a
-# link) of this user that group and others cannot write (session_file.other_state_dirs, the
-# same rule): where a file of another process may lie, a server of a release that writes the
-# other folder included.
+# each a real directory (not a link) of this user. The one this release writes may be open to
+# the group (a `mkdir -p` under umask 002 makes it 0775: session_file.written_dir_problem, the
+# same rule); each other one must be closed to group and others (session_file.other_state_dirs).
+# A mode that stat cannot tell fails closed. Where a file of another process may lie, a server
+# of a release that writes the other folder included.
 mm_state_dirs() {
-  local n d
+  local n d m
   for n in $mm_state_names; do
     d="${XDG_STATE_HOME:-$HOME/.local/state}/$n"
+    [[ -d "$d" && ! -L "$d" && -O "$d" ]] || continue
     if [[ "$n" != "$mm_state_name" ]]; then
-      [[ -d "$d" && ! -L "$d" && -O "$d" ]] || continue
-      [[ -z "$(find "$d" -maxdepth 0 \( -perm -020 -o -perm -002 \) 2>/dev/null)" ]] || continue
+      m="$(stat -c %a "$d" 2>/dev/null || stat -f %Lp "$d" 2>/dev/null)" || continue
+      [[ "$m" =~ ^[0-7]+$ ]] && (( (8#$m & 8#022) == 0 )) || continue
     fi
     printf '%s\n' "$d"
   done

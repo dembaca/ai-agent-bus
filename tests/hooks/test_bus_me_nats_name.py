@@ -27,7 +27,7 @@ def test_me_takes_the_nats_name_and_keys_the_files_by_it(tmp_path):
                  '"$CB_MM_BOT_USERNAME" "$CB_BUS_CHANNEL"; mm_turn_state_file; echo; mm_bot_state_file listen', env)
     finally:
         srv.shutdown()
-    state = f"{tmp_path}/s/mm-agent-bus"
+    state = f"{tmp_path}/s/choirbus"
     assert r.returncode == 0, r.stderr
     assert r.stdout == f"{NATS25}||nats-x|1\n{state}/turn-{NATS25}.env\n{state}/listen-{NATS25}.env"
 
@@ -51,7 +51,7 @@ def test_mm_bus_uid_ignores_a_nats_name(tmp_path):
 
 def test_the_status_line_takes_no_nats_name_for_a_bot_id(tmp_path):
     """A NATS name in CB_MM_BOT_USER_ID shows no crown, even with a crown file keyed by it."""
-    state = tmp_path / "s" / "mm-agent-bus"
+    state = tmp_path / "s" / "choirbus"
     state.mkdir(parents=True)
     (state / f"coord-{NATS25}.env").write_text(f"CROWN_UNTIL={int(time.time()) + 600}\n")
     env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "XDG_STATE_HOME": str(tmp_path / "s"),

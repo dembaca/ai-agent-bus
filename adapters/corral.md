@@ -110,7 +110,7 @@ Grant by grant:
   from the marketplace (Claude Code) or as the OpenCode or pi package. No `paths` entry
   names a checkout or a host copy of the bus.
 - **The login store** needs none either. It lies in the sandbox's private home
-  (corral's home provider, on by default) under `~/.local/state/mm-agent-bus/login/`,
+  (corral's home provider, on by default) under `~/.local/state/choirbus/login/` (`mm-agent-bus/login/` before 0.111.0, copied over once),
   beside the console's cached answer and the confirmed set. An agent in the sandbox can
   read and write all of it: it can copy the login
   ([the risks](../docs/arc42/11-risks-and-technical-debt.md), RISK-26) and change what

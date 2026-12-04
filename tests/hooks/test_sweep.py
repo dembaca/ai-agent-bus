@@ -579,7 +579,7 @@ def test_the_sweep_runs_no_command_from_the_workdir(tmp_path):
     """arc42 §7.3: `.`, empty and relative PATH entries and the workdir are
     dropped, and the sweep works from /, so a workdir's command is never run."""
     wd, marker, path = _workdir(tmp_path, absolute=False)
-    state = tmp_path / "state" / "mm-agent-bus"
+    state = tmp_path / "state" / "choirbus"
     state.mkdir(parents=True)
     (state / "gone.env").write_text("MM_REG_BOT_NAME=gone\nMM_BOT_USERNAME=agent-gone\n"
                                     "MM_BOT_TOKEN=bot-token-for-tests\nMM_SESSION_PID=999999\n")

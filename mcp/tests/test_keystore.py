@@ -36,7 +36,7 @@ def test_hostfile_writes_0600_in_a_0700_directory(tmp_path):
 
 def test_hostfile_default_directory_is_login_under_the_host_state_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    assert keystore.HostFile().directory == tmp_path / "mm-agent-bus" / "login"
+    assert keystore.HostFile().directory == tmp_path / "choirbus" / "login"
 
 
 def test_hostfile_replaces_atomically_and_leaves_no_temp_file(tmp_path):
@@ -282,7 +282,7 @@ def test_mac_keychain_uses_the_system_tool_and_account_is_the_entry(tmp_path):
     argv, stdin, _ = cli.calls[0]
     assert argv == ["/usr/bin/security", "-i"]
     assert stdin is not None and stdin.endswith(b"\n") and stdin.count(b"\n") == 1
-    assert ("mm-agent-bus-login", "refresh_a") in cli.items
+    assert ("choirbus-login", "refresh_a") in cli.items
 
 
 def test_mac_keychain_write_that_did_not_take_is_an_error(tmp_path):
@@ -445,7 +445,7 @@ def test_choose_reads_first_and_takes_a_keychain_that_holds_the_seed(state):
                                           keystore.SERVICE, "-a", "nkey_seed"]]  # no -w, no write
     assert cli.calls[0][2] == keystore.DEFAULT_KEYCHAIN_TIMEOUT
     assert all(t == keystore.PROBE_TIMEOUT for _, _, t in cli.calls[1:])
-    assert (state / "mm-agent-bus" / "login" / "store_backend").read_text() == "keychain"
+    assert (state / "choirbus" / "login" / "store_backend").read_text() == "keychain"
 
 
 def test_choose_writes_a_probe_of_its_own_name_only_when_there_is_nothing_to_read(state):
@@ -484,7 +484,7 @@ def test_choose_without_a_keychain_takes_the_file(state, platform, tools):
         raise AssertionError("no keychain tool may run")
     s = keystore.choose({}, platform=platform, runner=never, find_tool=_tools(**tools))
     assert isinstance(s, keystore.HostFile)
-    assert s.directory == state / "mm-agent-bus" / "login"
+    assert s.directory == state / "choirbus" / "login"
 
 
 def test_choose_falls_back_to_the_file_when_the_keychain_is_denied(state, caplog):
@@ -522,7 +522,7 @@ def test_the_first_choice_sticks_so_sessions_never_split(state):
     def never(*a):
         raise AssertionError("a recorded choice probes nothing")
     assert isinstance(keystore.choose({}, runner=never, **MAC), keystore.HostFile)
-    marker = state / "mm-agent-bus" / "login" / "store_backend"
+    marker = state / "choirbus" / "login" / "store_backend"
     assert marker.read_text() == "file" and stat.S_IMODE(marker.stat().st_mode) == 0o600
 
 
@@ -536,7 +536,7 @@ def test_a_keychain_once_chosen_stays_chosen_even_when_it_is_slow_at_a_start(sta
     # without the tool any more: the file, with a warning, the marker kept
     assert isinstance(keystore.choose({}, runner=never, platform="darwin", find_tool=_tools()),
                       keystore.HostFile)
-    assert (state / "mm-agent-bus" / "login" / "store_backend").read_text() == "keychain"
+    assert (state / "choirbus" / "login" / "store_backend").read_text() == "keychain"
 
 
 def test_choose_under_corral_takes_the_file_in_the_sandbox_home_never_a_keychain(state, tmp_path):
@@ -547,7 +547,7 @@ def test_choose_under_corral_takes_the_file_in_the_sandbox_home_never_a_keychain
         raise AssertionError("no keychain under corral")
     s = keystore.choose(env, runner=never, **MAC)
     assert isinstance(s, keystore.HostFile)
-    assert s.directory == home / ".local" / "state" / "mm-agent-bus" / "login"
+    assert s.directory == home / ".local" / "state" / "choirbus" / "login"
     s.save("refresh_a", SECRET)
     assert stat.S_IMODE((s.directory / "refresh_a").stat().st_mode) == 0o600
     assert not state.exists()  # the host state dir (XDG_STATE_HOME) stays untouched
@@ -569,14 +569,14 @@ def test_two_corral_sandboxes_never_share_an_entry_or_a_keychain_item(state, tmp
 def test_without_corral_the_keychain_locks_in_the_one_host_state_dir(state):
     k = keystore.choose({}, runner=FakeCli(), **MAC)
     assert isinstance(k, keystore.MacKeychain)
-    assert k._locks.directory == state / "mm-agent-bus" / "login"
-    other = keystore.HostFile(state / "mm-agent-bus" / "login")
+    assert k._locks.directory == state / "choirbus" / "login"
+    other = keystore.HostFile(state / "choirbus" / "login")
     h = k.try_lock("refresh_a")
     assert h is not None and other.try_lock("refresh_a") is None
     k.unlock(h)
 
 
-MARKER = ("mm-agent-bus", "login", "store_backend")
+MARKER = ("choirbus", "login", "store_backend")
 
 
 def _never(*a):
@@ -601,7 +601,7 @@ def test_a_failed_or_timed_out_probe_is_recorded_and_never_repeated(state, failu
     assert isinstance(keystore.choose({}, runner=_never, **MAC), keystore.HostFile)
 
 
-WHY = ("mm-agent-bus", "login", "store_backend_why")
+WHY = ("choirbus", "login", "store_backend_why")
 
 
 def _killed(state, seen):
@@ -647,8 +647,8 @@ def test_a_marker_the_store_refuses_to_write_means_the_file_and_no_probe(state, 
     and every later use of the store chose (and probed) again."""
     real = state / "elsewhere"
     real.mkdir(parents=True, mode=0o700)
-    (state / "mm-agent-bus").mkdir()
-    (state / "mm-agent-bus" / "login").symlink_to(real)
+    (state / "choirbus").mkdir()
+    (state / "choirbus" / "login").symlink_to(real)
     with caplog.at_level("WARNING"):
         s = keystore.choose({}, runner=_never, **MAC)
     assert isinstance(s, keystore.HostFile)
@@ -739,7 +739,7 @@ def test_a_foreign_home_leaves_the_one_more_probe_after_an_ended_start(state, tm
 
 def test_a_recorded_reason_of_unknown_text_shows_as_recorded(state, monkeypatch, caplog):
     """RT-6.34 step 8: bus_info and the log never echo what the reason file holds."""
-    d = state / "mm-agent-bus" / "login"
+    d = state / "choirbus" / "login"
     keystore.HostFile(d).save(keystore.BACKEND_ENTRY, "file")
     keystore.HostFile(d).save(keystore.WHY_ENTRY, "SECRETISH text")
     monkeypatch.setattr(keystore, "_file_warned", False)
@@ -975,7 +975,7 @@ def test_choose_falls_back_to_the_unrecorded_file_when_the_marker_cannot_be_writ
         raise AssertionError("no probe without a recorded choice")
     with caplog.at_level("WARNING"):
         s = keystore.choose({}, runner=never, **MAC)
-    assert isinstance(s, keystore.HostFile) and s.directory == state / "mm-agent-bus" / "login"
+    assert isinstance(s, keystore.HostFile) and s.directory == state / "choirbus" / "login"
     assert "the choice cannot be recorded (PermissionError)" in caplog.text
     assert not (s.directory / "store_backend").exists()
 

@@ -4285,6 +4285,9 @@ def _hide_lifecycle_tools() -> None:
 def main() -> None:
     _hide_lifecycle_tools()
     logging.basicConfig(level=logging.INFO)
+    # The state folder 0700 before anything else writes there (#356, RT-6.17).
+    if problem := session_file.make_state_dir():
+        log.warning("state folder %s: %s", session_file.host_state_dir(), problem)
     _install_exit_handlers()
     why = "stdin closed"
     try:

@@ -420,6 +420,7 @@ class HookAPI:
             log.warning("hook API: %s", self.warning())
             return
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        session_file.judge_written(path.parent)  # the key goes only into this user's folder (#356)
         tmp = path.with_name(path.name + ".tmp")
         tmp.unlink(missing_ok=True)
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

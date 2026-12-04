@@ -157,7 +157,7 @@ def test_rt_6_9_end_says_where_the_last_part_went_and_posts_nothing(monkeypatch,
     stats.record("turn")
     monkeypatch.setattr(stats, "final_nats", "published")
     assert stats.end(stats.final("0.110.0")) == "last part on NATS"
-    assert not (state / "mm-agent-bus" / f"stats-{UID}.jsonl").exists()  # does not pile up
+    assert not (state / "choirbus" / f"stats-{UID}.jsonl").exists()  # does not pile up
     for answer in (None, "kept"):
         stats.record("turn")
         monkeypatch.setattr(stats, "final_nats", answer)
@@ -1343,7 +1343,7 @@ def test_rt_6_43_piece_13_the_last_part_is_not_posted_and_the_files_go(monkeypat
     stats.record("turn")
     data = stats.summary("0.104.0")
     assert stats.end(data) == "last part on NATS"
-    assert not (state / "mm-agent-bus" / f"stats-{UID}.jsonl").exists()
+    assert not (state / "choirbus" / f"stats-{UID}.jsonl").exists()
 
 
 async def test_rt_6_43_piece_13_tick_logs_by_the_answer(monkeypatch, caplog):

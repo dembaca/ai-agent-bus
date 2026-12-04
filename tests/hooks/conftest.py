@@ -386,7 +386,7 @@ def run(mm, tmp_path):
                                capture_output=True, text=True, timeout=60, cwd=cwd)
         return Result(p.returncode, p.stdout, p.stderr)
 
-    _run.state_dir = state / "mm-agent-bus"
+    _run.state_dir = state / "choirbus"
     yield _run
     kill_host_processes(_run.state_dir)
 

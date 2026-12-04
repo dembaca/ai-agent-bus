@@ -532,7 +532,7 @@ async def test_the_bus_own_state_never_leaves_through_the_outbox(tmp_path, monke
     await _held("kohry2", tmp_path, monkeypatch)  # type: ignore[attr-defined]
     from mattermost_ai_agent_bus import outbox
 
-    state = tmp_path / "state" / "mm-agent-bus" / "login" / "overflow"
+    state = tmp_path / "state" / "choirbus" / "login" / "overflow"
     state.mkdir(parents=True)
     seed = state / "overflow-key"
     seed.write_text("k")
@@ -547,7 +547,7 @@ async def test_the_identity_check_covers_subdirs_of_the_denied(tmp_path, monkeyp
     """#508's second read, 7, kept: a hardlink of a file inside a
     subdirectory of a denied dir is refused, not only a top-level entry."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    state = tmp_path / "state" / "mm-agent-bus" / "login" / "overflow"
+    state = tmp_path / "state" / "choirbus" / "login" / "overflow"
     state.mkdir(parents=True)
     seed = state / "overflow-key"
     seed.write_text("k")

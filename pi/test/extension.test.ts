@@ -512,7 +512,7 @@ test("RT-6.27 step 4 (ADR-008): the context use for the status, when it moved or
 
 test("RT-6.27 step 2: the server is found like the OpenCode plugin finds it", async () => {
   const env = { XDG_STATE_HOME: join(tmp, "state") }
-  const dir = join(tmp, "state", "mm-agent-bus")
+  const dir = join(tmp, "state", "choirbus")
   mkdirSync(dir, { recursive: true })
   assert.equal(busFile(env, ws), null)
   assert.equal(await hookApi(env, ws)("GET", "/v1/handoff"), null, "no file: no call")
