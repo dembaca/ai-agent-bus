@@ -7651,7 +7651,11 @@ RISK-42). `.github/workflows/publish.yml` publishes the OpenCode plugin as
 tag. The scope `@choirbus` is the owner's answer of 2026-12-04 on the bus (ask
 n1:ai-agent-bus-dev:8155), the name the repository will be renamed to. Not run yet: the
 first publish waits for the owner's setup (the operator guide, *Publishing the
-packages*). What the build decided:
+packages*). From 0.110.0 every version comes only from the workflow, with provenance; the
+one exception is a placeholder `0.0.0` of each package, with no code and no provenance,
+which the owner publishes by hand once because npm takes a trusted publisher only for a
+package that exists (the owner's decision of 2026-12-04, bus ask n1:ai-agent-bus-dev:8490).
+What the build decided:
 
 - **Three jobs, each with its own rights, none at the top** (`permissions: {}`). The
   tag check (`contents: read`) runs `scripts/verify-release-tag.sh`: the name exactly
@@ -7660,8 +7664,13 @@ packages*). What the build decided:
   keys of the repository variable `RELEASE_SIGNERS` (bare keys, the form of the
   console's signers file; a file inside the checkout is refused, so no key from the
   tagged tree counts), `.claude-plugin/plugin.json` at the commit naming the version,
-  and the commit an ancestor of `main`; and the run's own commit and ref must be the
-  tag's. The pack job (`contents: read`, no `id-token`) checks out that commit, never
+  and the commit an ancestor of `main`, named only by its full ref
+  `refs/remotes/origin/main` (a short `origin/main` would resolve a tag or branch of that
+  name first); no system or global configuration, no `GIT_CONFIG_*` variable, no replace
+  object or graft takes part, and the verify call fixes `ssh-keygen` as its program on its
+  command line, above the repository's own configuration; and the run's own commit and
+  ref must be the tag's. The pack and publish jobs run exact versions of Node, npm and uv
+  (the pack job's uv resolves the build pins). The pack job (`contents: read`, no `id-token`) checks out that commit, never
   the tag's name again, runs `scripts/pack-packages.sh` and `npm pack`, and hands on
   the two tarballs' sha256 as job outputs. The publish job (`id-token: write` only, in
   the environment `npm-publish`) checks nothing out and builds nothing: it takes the

@@ -807,28 +807,27 @@ there), before the first tag after the rename.
    in place the agents' `gh` acts with the owner's token, and the ruleset and the
    reviewer are rules the agents keep, not limits
    ([RISK-42](arc42/11-risks-and-technical-debt.md)).
-6. **The first version of each package, by hand** (to be confirmed at the first
-   publish): npm takes a trusted publisher only for a package that exists. For the
-   first signed tag, the owner verifies it as the workflow does, packs that commit and
-   publishes both by hand from his own machine:
+6. **A placeholder `0.0.0` of each package, by hand, once** (the owner's decision of
+   2026-12-04, bus ask n1:ai-agent-bus-dev:8490): npm takes a trusted publisher only for a
+   package that exists. The owner publishes a tiny package of each name from his own
+   machine, with no code in it: a `package.json` (`name` `@choirbus/opencode` or
+   `@choirbus/pi`, `version` `0.0.0`, a description that names it a placeholder, the
+   license) and a README that points to the project, nothing else:
 
    ```bash
-   printf '%s\n' "<the release keys>" > "$TMPDIR/release-signers"
-   commit=$(scripts/verify-release-tag.sh v0.110.0 "$TMPDIR/release-signers" origin/main)
-   scripts/pack-packages.sh "$commit" 0.110.0 "$TMPDIR/packages" dembaca/ai-agent-bus
-   (cd "$TMPDIR/packages/opencode" && npm publish --access public)
-   (cd "$TMPDIR/packages/pi" && npm publish --access public)
+   npm publish --tag bootstrap --ignore-scripts --access public
    ```
 
-   (or `npm stage publish`, where the registry offers it). That first version carries no
-   provenance.
+   in each of the two directories. These two placeholders are the one exception to "only
+   by the workflow": no code, no provenance. Version 0.110.0 and every later one comes
+   only from the workflow, with provenance.
 7. **The trusted publisher, per package** (on npmjs.com, the package's settings,
    Trusted publishing, GitHub Actions; or `npm trust github <package> …
    --allow-publish`, to be confirmed against `npm help trust`): the repository
    (`dembaca/ai-agent-bus`, after the rename `dembaca/choirbus`), the workflow file
-   `publish.yml`, the environment `npm-publish`, publishing allowed. Then, in the
-   package's Publishing access, "Require two-factor authentication and disallow
-   tokens", so no token publishes beside the workflow.
+   `publish.yml`, the environment `npm-publish`, publishing allowed; set up after the
+   rename. Then, in the package's Publishing access, "Require two-factor authentication
+   and disallow tokens", so no token publishes beside the workflow.
 
 **Reading the settings back** (read-only; `{owner}/{repo}` is the repository `gh` is in):
 

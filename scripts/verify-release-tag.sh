@@ -16,14 +16,27 @@
 #     console's CB_CONSOLE_RELEASE_SIGNERS_FILE. The file comes from the repository's
 #     settings, never from the tagged tree: one inside the checkout is refused;
 #   - on a commit whose .claude-plugin/plugin.json names that version;
-#   - on a commit that is an ancestor of <main ref> (default origin/main): a release is
-#     tagged on its merge into main.
+#   - on a commit that is an ancestor of <main ref>, a full ref name (default
+#     refs/remotes/origin/main; a short name such as origin/main would resolve a tag or
+#     branch of that name first): a release is tagged on its merge into main.
+#
+# No configuration chooses how it verifies: the system and global git configuration
+# and every GIT_CONFIG_* variable are left out, replace objects and grafts are off,
+# and the verify call fixes the program (ssh-keygen), the format, the signers file and
+# an empty revocation list on its command line, which outranks a repository's own
+# configuration.
 #
 # Prints the tag's 40-hex commit on stdout and exits 0; otherwise one reason on stderr
 # and exit 1 (2 for a usage error). It checks the tag; it cannot vouch for itself: the
 # workflow runs this file from the tagged commit, so the guard against a tag pushed by
 # someone else is GitHub's tag ruleset and the publish environment's reviewer.
 set -euo pipefail
+
+for name in $(compgen -e); do
+  case $name in GIT_CONFIG_KEY_* | GIT_CONFIG_VALUE_*) unset "$name" ;; esac
+done
+unset GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null
 
 refuse() {
   echo "verify-release-tag: $*" >&2
@@ -36,11 +49,12 @@ refuse() {
 }
 tag=$1
 signers=$2
-main=${3:-origin/main}
+main=${3:-refs/remotes/origin/main}
 
 [[ $tag =~ ^v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$ ]] ||
   refuse "the tag ${tag:0:80} is not v<x.y.z> (no leading zeros, no suffix)"
 version=${tag#v}
+[[ $main == refs/* ]] || refuse "the main ref ${main:0:80} is not a full ref name (refs/…)"
 
 top=$(git rev-parse --show-toplevel 2>/dev/null) || refuse "not inside a git checkout"
 top=$(cd "$top" && pwd -P)
@@ -57,6 +71,7 @@ n=0
 keys=0
 while IFS= read -r line || [[ -n $line ]]; do
   n=$((n + 1))
+  line=${line%$'\r'}   # a line ending CRLF (a value pasted from another system)
   read -r -a f <<<"$line" || true
   [[ ${#f[@]} -eq 0 || ${f[0]} == \#* ]] && continue
   if [[ ${f[0]} != ssh-ed25519 && ${f[0]} != sk-ssh-ed25519@openssh.com ]] || [[ ${#f[@]} -lt 2 ]] ||
@@ -79,7 +94,8 @@ header() { sed -n "1,/^\$/s/^$1 //p" "$work/tag" | head -n 1; }
 [[ $(header type) == commit ]] || refuse "$tag does not point at a commit"
 grep -qx -- '-----BEGIN SSH SIGNATURE-----' "$work/tag" || refuse "$tag carries no SSH signature"
 
-if ! git -c gpg.format=ssh -c "gpg.ssh.allowedSignersFile=$allowed" verify-tag "$ref" >"$work/out" 2>&1; then
+if ! git -c gpg.format=ssh -c gpg.ssh.program=ssh-keygen -c gpg.ssh.revocationFile=/dev/null \
+  -c "gpg.ssh.allowedSignersFile=$allowed" verify-tag "$ref" >"$work/out" 2>&1; then
   echo "verify-release-tag: git verify-tag says:" >&2
   sed 's/^/  /' "$work/out" | head -n 5 >&2
   refuse "the signature of $tag does not verify against the release keys given"

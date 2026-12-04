@@ -304,10 +304,17 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
         with:
           persist-credentials: false
+      # The versions publish.yml's pack job uses.
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
+        with:
+          version: "0.13.4"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with:
-          node-version: 24
+          node-version: "24.22.3"
+      - name: npm 11.21.2
+        run: |
+          npm install -g npm@11.21.2
+          [ "$(npm --version)" = 11.21.2 ] || { echo "::error::npm is $(npm --version), not 11.21.2"; exit 1; }
       - name: pack-packages.sh, then npm pack --dry-run
         env:
           REPOSITORY: ${{ github.repository }}

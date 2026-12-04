@@ -65,7 +65,7 @@ jobs:
           fi
           signers="$RUNNER_TEMP/release-signers"
           printf '%s\n' "$RELEASE_SIGNERS" > "$signers"
-          commit="$(scripts/verify-release-tag.sh "$TAG" "$signers" origin/main)"
+          commit="$(scripts/verify-release-tag.sh "$TAG" "$signers" refs/remotes/origin/main)"
           if [ "$commit" != "$GITHUB_SHA" ]; then
             echo "::error::the tag's commit $commit is not this run's $GITHUB_SHA"; exit 1
           fi
@@ -91,10 +91,17 @@ jobs:
         with:
           ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
+      # Exact versions: this job's uv resolves build-pins.txt, and npm writes the tarballs.
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
+        with:
+          version: "0.13.4"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with:
-          node-version: 24
+          node-version: "24.22.3"
+      - name: npm 11.21.2
+        run: |
+          npm install -g npm@11.21.2
+          [ "$(npm --version)" = 11.21.2 ] || { echo "::error::npm is $(npm --version), not 11.21.2"; exit 1; }
       - name: lay out and npm pack both packages
         id: pack
         env:
@@ -121,6 +128,9 @@ jobs:
           name: packages
           path: ${{ runner.temp }}/tarballs/
           if-no-files-found: error
+          # A full re-run packs again and replaces the artifact of the attempt before;
+          # a re-run of the failed jobs only keeps the pack job's artifact and outputs.
+          overwrite: true
           retention-days: 7
 
   publish:
@@ -139,14 +149,12 @@ jobs:
           path: ${{ runner.temp }}/tarballs
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with:
-          node-version: 24
-      - name: npm 11.5.1 or later (trusted publishing)
+          node-version: "24.22.3"
+      # Trusted publishing needs npm 11.5.1 or later; an exact one, checked.
+      - name: npm 11.21.2
         run: |
-          have="$(npm --version)"
-          if [ "$(printf '%s\n' 11.5.1 "$have" | sort -V | head -n 1)" != 11.5.1 ]; then
-            npm install -g npm@11
-          fi
-          npm --version
+          npm install -g npm@11.21.2
+          [ "$(npm --version)" = 11.21.2 ] || { echo "::error::npm is $(npm --version), not 11.21.2"; exit 1; }
       - name: the tarballs the pack job hashed, nothing else
         env:
           VERSION: ${{ needs.verify.outputs.version }}

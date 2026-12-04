@@ -61,9 +61,10 @@ class Repo:
     def sign(self, tag: str, key: str = "release", at: str = "HEAD") -> None:
         self.git("-c", "gpg.format=ssh", "-c", f"user.signingkey={self.base / key}", "tag", "-s", tag, "-m", tag, at)
 
-    def verify(self, tag: str, signers: Path | None = None, *more: str) -> subprocess.CompletedProcess[str]:
+    def verify(self, tag: str, signers: Path | None = None, *more: str,
+               env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run(["bash", str(SCRIPT), tag, str(signers or self.signers), *more], cwd=self.dir,
-                              capture_output=True, text=True, env=ENV)
+                              capture_output=True, text=True, env=env or ENV)
 
 
 @pytest.fixture
@@ -90,6 +91,10 @@ def test_rt_6_20_a_signed_tag_on_main_naming_its_version_passes(repo: Repo) -> N
     repo.signers.write_text(SK + " " + "A" * 68 + " yubikey\n"
                             + (repo.base / "release.pub").read_text())
     assert repo.verify("v1.2.3", None, "refs/remotes/origin/main").returncode == 0
+    # a signers file with CRLF line ends (a value pasted from another system) is taken
+    repo.signers.write_text((repo.base / "release.pub").read_text().replace("\n", "\r\n"), newline="")
+    assert b"\r\n" in repo.signers.read_bytes()
+    assert repo.verify("v1.2.3").returncode == 0, repo.verify("v1.2.3").stderr
 
 
 def test_rt_6_20_names_that_are_not_v_x_y_z_are_refused_before_any_git_call(repo: Repo) -> None:
@@ -156,7 +161,7 @@ def test_rt_6_20_a_tag_off_main_is_refused(repo: Repo) -> None:
     repo.git("checkout", "-q", "-b", "side")
     repo.commit("1.2.3", {"side.txt": "not merged"})
     repo.sign("v1.2.3")
-    refused(repo.verify("v1.2.3"), "is not on origin/main: a release is tagged on its merge into main")
+    refused(repo.verify("v1.2.3"), "is not on refs/remotes/origin/main: a release is tagged on its merge into main")
     refused(repo.verify("v1.2.3", None, "refs/remotes/origin/nothing"), "no refs/remotes/origin/nothing")
     # once merged into main, the same tag passes
     repo.git("checkout", "-q", "main")
@@ -168,3 +173,58 @@ def test_rt_6_20_a_tag_off_main_is_refused(repo: Repo) -> None:
 def test_rt_6_20_usage(repo: Repo) -> None:
     got = subprocess.run(["bash", str(SCRIPT), "v1.2.3"], cwd=repo.dir, capture_output=True, text=True, env=ENV)
     assert got.returncode == 2 and "usage" in got.stderr
+
+
+def test_rt_6_20_a_tag_or_branch_named_origin_main_does_not_put_a_tag_on_main(repo: Repo) -> None:
+    """The cross-review of PR #570: git resolves the short name origin/main through
+    refs/tags/ and refs/heads/ before refs/remotes/, and a full clone brings such a tag
+    along. The script checks against the full ref only and refuses a short main ref."""
+    repo.git("checkout", "-q", "-b", "side")
+    side = repo.commit("1.2.3", {"side.txt": "not merged"})
+    repo.sign("v1.2.3")
+    repo.git("tag", "origin/main", side)
+    repo.git("branch", "origin/main", side)
+    # the trap: the short name now means the side commit
+    assert subprocess.run(["git", "merge-base", "--is-ancestor", side, "origin/main"], cwd=repo.dir,
+                          env=ENV, capture_output=True).returncode == 0
+    refused(repo.verify("v1.2.3"), "is not on refs/remotes/origin/main")
+    refused(repo.verify("v1.2.3", None, "origin/main"), "the main ref origin/main is not a full ref name")
+    refused(repo.verify("v1.2.3", None, "main"), "is not a full ref name")
+
+
+FAKE_PROGRAM = """#!/bin/sh
+echo 'Good "git" signature for release with ED25519 key SHA256:fake'
+exit 0
+"""
+
+
+def test_rt_6_20_no_configuration_swaps_the_verifying_program(repo: Repo) -> None:
+    """The cross-review of PR #570: a gpg.ssh.program that always says yes, from the
+    repository's own configuration or from GIT_CONFIG_* variables, does not make a tag
+    signed by another key pass."""
+    repo.sign("v1.2.3", key="other")
+    fake = repo.base / "fake-ssh-keygen"
+    fake.write_text(FAKE_PROGRAM)
+    fake.chmod(0o755)
+    allowed = repo.base / "allowed"
+    allowed.write_text("release " + (repo.base / "release.pub").read_text())
+    plain = ["git", "-c", f"gpg.ssh.allowedSignersFile={allowed}", "verify-tag", "v1.2.3"]
+    by_count = {**ENV, "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "gpg.ssh.program", "GIT_CONFIG_VALUE_0": str(fake)}
+    by_params = {**ENV, "GIT_CONFIG_PARAMETERS": f"'gpg.ssh.program'='{fake}'"}
+    for env in (by_count, by_params):
+        # the trap: plain git believes the fake
+        assert subprocess.run(plain, cwd=repo.dir, env=env, capture_output=True).returncode == 0
+        refused(repo.verify("v1.2.3", env=env), "does not verify against the release keys given")
+    repo.git("config", "gpg.ssh.program", str(fake))
+    assert subprocess.run(plain, cwd=repo.dir, env=ENV, capture_output=True).returncode == 0
+    refused(repo.verify("v1.2.3"), "does not verify against the release keys given")
+    # a global configuration file is not read either
+    glob = repo.base / "gitconfig"
+    glob.write_text(f"[gpg \"ssh\"]\n\tprogram = {fake}\n")
+    repo.git("config", "--unset", "gpg.ssh.program")
+    refused(repo.verify("v1.2.3", env={**ENV, "GIT_CONFIG_GLOBAL": str(glob)}), "does not verify")
+    # the good tag still passes under the same environments
+    repo.git("tag", "-d", "v1.2.3")
+    repo.sign("v1.2.3")
+    for env in (by_count, by_params, {**ENV, "GIT_CONFIG_GLOBAL": str(glob)}):
+        assert repo.verify("v1.2.3", env=env).returncode == 0

@@ -34,7 +34,13 @@ before 0.5.0 are described in the git history.
   commit on `main`), the pack of exactly that commit with the tarballs' sha256 as its outputs,
   and the publish in the environment `npm-publish`, which the owner approves, of the tarballs
   that match them, through npm's trusted publishing with provenance and no npm token. It has not
-  run yet: the owner's setup comes first (the operator guide's *Publishing the packages*). The
+  run yet: the owner's setup comes first (the operator guide's *Publishing the packages*). From
+  0.110.0 every version comes only from the workflow, with provenance; the one exception is a
+  placeholder `0.0.0` of each package that the owner publishes by hand once, with no code and no
+  provenance, so npm can take the trusted publisher (the owner's decision of 2026-12-04, bus ask
+  n1:ai-agent-bus-dev:8490). The tag check takes `main` only as a full ref name, and no git
+  configuration or `GIT_CONFIG_*` variable chooses its verifying program; the pack and publish
+  jobs run exact versions of Node, npm and uv. The
   informational `release-tag.yml` is gone; its name check is in the tag check.
   `scripts/pack-packages.sh` takes the repository as a fourth argument (the workflow passes
   GitHub's own, because of the planned rename), writes it into `build-info.json` and each packed
