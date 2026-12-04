@@ -979,6 +979,12 @@ class WaitingLogin:
     def shown(self) -> None:
         self.shown_calls += 1
 
+    def carries(self, text: str) -> bool:
+        """The outbound check reads `_current` too (RT-6.34 step 11): the real one for this grant."""
+        grant = login_mod.DeviceGrant(verification_uri=self.link, verification_uri_complete=self.link,
+                                      user_code=self.code, expires_in=600)
+        return bool(text) and login_mod.grant_in(grant, text)
+
 
 def test_the_line_rides_on_a_block_and_is_marked(mm, run, monkeypatch):
     """RT-6.34 step 4, RT-6.2 step 2: a block keeps its decision and carries the

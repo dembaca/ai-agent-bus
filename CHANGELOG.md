@@ -452,6 +452,21 @@ before 0.5.0 are described in the git history.
   one: the agents', the persons', the bridge's and the metrics service's consumers are made
   without flow control.
 
+- **Tests and CI: the older-host proof on Python 3.11, and the test rig's stand-in login.**
+  The older readers' digest (`mcp/tests/older_hosts.py`) hashed `ast.dump`, whose text
+  differs between Python versions (3.12 added `type_params`, 3.13 leaves out empty fields),
+  so the proof made on 3.13 failed the 3.11 job. It now hashes a canonical text of its own
+  (node types and sorted fields, empty ones left out), the same on 3.11 to 3.14; the
+  readers were proven again with the tags' own code. Every MCP test job (also the 3.11
+  one) fetches the tags `v0.108.0` and `v0.109.0`, so CI runs the older hosts' own readers,
+  and a test shows that an edited reader still fails the guard. The test rig's
+  `FakeLogin` lacked `carries` (#556's outbound check), so every full-nats scenario failed;
+  it now has every member of `login.Running`, with `carries` the real check for a grant it
+  holds (none in the rig's runs), and a rig test keeps it in step with `login.Running` and
+  shows the server refusing a post with a waiting grant's link or code. The rig's Mattermost
+  stub answers the channel header's lookup of the custom emoji `:choirbus:` (#541), which
+  every run reported as an unknown call. No behaviour change.
+
 ## 0.109.0
 
 Needs: bridge on this release before the login service.
