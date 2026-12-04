@@ -5920,7 +5920,10 @@ The console is the operators' view of the bus itself.
 
     One direction of push is enough, so server-sent events, no WebSocket to
     the browser. Presence beats every 30 s and states change at the ends of
-    turns: seconds are fast enough.
+    turns: seconds are fast enough. A stream holds one of its
+    session's four slots until it ends: with the session, or at once when the
+    browser closes the connection (a reload, a closed tab), not only at the
+    next keep-alive beat (#367; the console on the bus, step 4, RT-6.43).
 
 11. **Stages.** None starts before the needs marked "before stage 1" in
     point 12 are met.

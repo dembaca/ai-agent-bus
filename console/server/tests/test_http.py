@@ -266,18 +266,190 @@ async def test_a_fleet_stream_counts_per_session() -> None:
         token = c.sessions.issue(auth.Operator(username="dion", display="d",
                                                groups=("operators",)), 3600)
         cookie = f"choirbus_session={token}"
-        for _ in range(4):
-            status, _h, _b = await get(c, "/v1/fleet", cookie=cookie)
-            assert status in (200, None)  # the stream stays open
+        # four open tabs: each holds its stream (a closed one would free
+        # its slot at once, RT-6.43 step 4)
+        tabs = [await _open_stream(c, cookie) for _ in range(4)]
+        assert all(status == 200 for status, _w in tabs)
         # the fifth stream of the same operator answers 429
-        reader, writer = await asyncio.open_connection("127.0.0.1",
-                                                      c._http.bound_port)
-        writer.write(f"GET /v1/fleet HTTP/1.1\r\nHost: x\r\nCookie: {cookie}\r\n\r\n".encode())
-        head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5.0)
-        assert b"429" in head.split(b"\r\n")[0]
+        status, writer = await _open_stream(c, cookie)
+        assert status == 429
         writer.close()
+        for _s, w in tabs:
+            w.close()
     finally:
         await c.stop()
+
+
+async def _open_stream(c: Console, cookie: str) -> tuple[int, asyncio.StreamWriter]:
+    """A browser tab's fleet stream: its status once the head is in; the
+    connection stays open until the caller closes it."""
+    reader, writer = await asyncio.open_connection("127.0.0.1", c._http.bound_port)
+    writer.write(f"GET /v1/fleet HTTP/1.1\r\nHost: x\r\nCookie: {cookie}\r\n\r\n".encode())
+    head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5.0)
+    return int(head.split(b"\r\n")[0].split()[1]), writer
+
+
+async def _until(cond, timeout: float = 3.0) -> None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not cond():
+        assert loop.time() < deadline, "condition not met in time"
+        await asyncio.sleep(0.01)
+
+
+async def test_a_closed_tab_frees_its_stream_slot_at_once() -> None:
+    """RT-6.43 step 4, #367: a browser sends nothing after its request on a
+    stream, so its close (a reload, a closed tab) ends the stream at once,
+    not at the next keep-alive beat: the session's stream count goes back
+    down within well under SSE_KEEPALIVE_SEC, and the next page's streams
+    get no 429."""
+    from console_server import httpd
+    settings = config.Settings(public_url="http://127.0.0.1:8747",
+                               issuer="http://127.0.0.1:8747/kc",
+                               client_id="console", operator_group="operators",
+                               nats_url="")
+    c = Console(settings)
+    c.endpoints = auth.Endpoints(issuer=settings.issuer,
+                                 authorization="http://127.0.0.1:8747/kc/auth",
+                                 token="http://127.0.0.1:8747/kc/token",
+                                 jwks="http://127.0.0.1:8747/kc/certs")
+
+    async def fake_discover(issuer: str) -> auth.Endpoints:
+        return c.endpoints  # type: ignore[return-value]
+    await c.start(discover=fake_discover)
+    try:
+        token = c.sessions.issue(auth.Operator(username="dion", display="d",
+                                               groups=("operators",)), 3600)
+        cookie = f"choirbus_session={token}"
+        tabs = [await _open_stream(c, cookie) for _ in range(4)]
+        assert all(status == 200 for status, _w in tabs)
+        assert c._streams[token] == 4
+        loop = asyncio.get_running_loop()
+        start = loop.time()
+        for _s, w in tabs:  # four reloads: each closes right after the head
+            w.close()
+        await _until(lambda: token not in c._streams, httpd.SSE_KEEPALIVE_SEC / 3)
+        assert loop.time() - start < httpd.SSE_KEEPALIVE_SEC / 3
+        # the next page's streams: four again, no 429; the cap still holds
+        tabs = [await _open_stream(c, cookie) for _ in range(4)]
+        assert [status for status, _w in tabs] == [200] * 4
+        status, writer = await _open_stream(c, cookie)
+        assert status == 429
+        writer.close()
+        for _s, w in tabs:
+            w.close()
+    finally:
+        await c.stop()
+
+
+class _Writer:
+    """A stream writer that keeps what it was given; ``drain`` as told."""
+
+    def __init__(self, drain=None) -> None:
+        self.out = bytearray()
+        self._drain = drain
+
+    def write(self, data: bytes) -> None:
+        self.out += data
+
+    async def drain(self) -> None:
+        if self._drain is not None:
+            await self._drain()
+
+    def close(self) -> None:
+        pass
+
+    async def wait_closed(self) -> None:
+        pass
+
+    def get_extra_info(self, name: str, default=None):
+        return ("127.0.0.1", 1) if name == "peername" else default
+
+
+async def _reset() -> None:
+    raise ConnectionResetError("the browser reset the connection")
+
+
+async def _stall() -> None:
+    await asyncio.Event().wait()
+
+
+@pytest.mark.parametrize("drain", [_reset, _stall], ids=["reset", "drain past DRAIN_SEC"])
+async def test_a_browser_gone_before_the_first_event_still_tears_down(
+        drain, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#367: the head and the first event sit inside the teardown's reach, so
+    a browser gone before them leaves no stream counted (RT-6.43 step 4)."""
+    from console_server import httpd
+    monkeypatch.setattr(httpd, "DRAIN_SEC", 0.05)
+    torn: list[int] = []
+
+    async def handler(route, query, headers):
+        return httpd.SSE(first={"type": "snapshot", "cards": []},
+                         changes=asyncio.Event(), teardown=lambda: torn.append(1))
+    server = httpd.Httpd(handler=handler)
+    reader = asyncio.StreamReader()
+    reader.feed_data(b"GET /v1/fleet HTTP/1.1\r\nHost: x\r\n\r\n")
+    await asyncio.wait_for(server._serve(reader, _Writer(drain)), 2.0)  # type: ignore[arg-type]
+    assert torn == [1]
+
+
+async def test_the_stream_loop_ends_when_the_reader_ends() -> None:
+    """RT-6.43 step 4: EOF on the reader (a closed tab) ends the stream at
+    once, with nothing more written; a reset likewise, and its error is
+    retrieved, never logged as "never retrieved"."""
+    from console_server import httpd
+    loop = asyncio.get_running_loop()
+    logged: list[dict] = []
+    old = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _l, ctx: logged.append(ctx))
+    try:
+        for end in ("eof", "reset"):
+            reader = asyncio.StreamReader()
+            writer = _Writer()
+            sse = httpd.SSE(first={}, changes=asyncio.Event())
+            task = asyncio.create_task(httpd.stream_loop(writer, sse, reader))  # type: ignore[arg-type]
+            await asyncio.sleep(0.05)
+            assert not task.done()
+            if end == "eof":
+                reader.feed_eof()
+            else:
+                reader.set_exception(ConnectionResetError())
+            await asyncio.wait_for(task, 1.0)
+            assert bytes(writer.out) == b"", end
+            del task
+        import gc
+        gc.collect()
+        await asyncio.sleep(0)
+        assert logged == []
+    finally:
+        loop.set_exception_handler(old)
+
+
+@pytest.mark.parametrize("with_reader", [True, False], ids=["reader", "no reader"])
+async def test_the_stream_loop_keeps_its_beat_events_and_alive(
+        with_reader: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Watching the reader changes nothing else: the plain keep-alive beat,
+    the beat's events, a change's snapshot, and ``alive`` ending the stream
+    at a beat — with an open reader as without one (other callers)."""
+    from console_server import httpd
+    monkeypatch.setattr(httpd, "SSE_KEEPALIVE_SEC", 0.05)
+    state = {"alive": True}
+    aged: list[dict] = []
+    sse = httpd.SSE(first={}, changes=asyncio.Event(),
+                    snapshot=lambda: [{"type": "snapshot", "cards": []}],
+                    alive=lambda: state["alive"],
+                    beat=lambda: [aged.pop()] if aged else [])
+    writer = _Writer()
+    reader = asyncio.StreamReader() if with_reader else None
+    task = asyncio.create_task(httpd.stream_loop(writer, sse, reader))  # type: ignore[arg-type]
+    await _until(lambda: b": keep-alive\n\n" in writer.out)
+    aged.append({"type": "card", "card": {"name": "a", "state": "offline"}})
+    await _until(lambda: b'data: {"type":"card"' in writer.out)
+    sse.changes.set()
+    await _until(lambda: b'data: {"type":"snapshot"' in writer.out)
+    assert not task.done()
+    state["alive"] = False
+    await asyncio.wait_for(task, 1.0)
 
 
 async def test_unknown_route_is_not_found(console: Console) -> None:

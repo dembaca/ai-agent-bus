@@ -403,6 +403,15 @@ before 0.5.0 are described in the git history.
 - **A host without a NATS link counts but publishes nothing** (#542): its STATS reached the
   chat alone before.
 
+### Fixed
+
+- **A closed console tab frees its stream slot at once (#367).** The console's server noticed a
+  browser gone from its fleet stream only when a write failed, at the next keep-alive beat (15 s)
+  or later, and until then the stream counted against its session's cap of four: a few reloads
+  got the next page's stream a 429. The stream now also watches its connection, so a closed or
+  reloaded tab ends it at once, and a browser gone before the first event (a reset, a stalled
+  write) no longer leaves its stream counted ([the console on the bus, step 4 (RT-6.43)](docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
+
 ## 0.109.0
 
 Needs: bridge on this release before the login service.
