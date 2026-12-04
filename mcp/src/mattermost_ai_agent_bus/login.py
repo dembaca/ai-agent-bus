@@ -21,9 +21,11 @@ corral that file is in the sandbox's own home).
 
 After every approval and every refresh the token's issuer and client are
 checked and its `preferred_username` must be the session's responsible human
-(`owners.responsible_human`): whoever opened the approval link and logged in
-becomes the owner, so another person's refresh token is revoked in Keycloak,
-dropped here and reported. The refresh token is stored per (issuer, client,
+(`owners.responsible_human`): only that human can approve the login. Another
+person's token (or any, should no responsible human be set) is refused: its
+refresh token is revoked in Keycloak, the tokens are dropped here, the refusal
+is logged and told to the human, and `WrongHuman` is raised. Without a
+responsible human no approval starts in the first place (`LoginError`). The refresh token is stored per (issuer, client,
 human) under a file lock, so sessions of one OS user take turns. The host does not check the token's
 signature; the login service does.
 

@@ -5,6 +5,7 @@ real Keycloak is in test_login_keycloak.py."""
 import asyncio
 import base64
 import errno
+import io
 import json
 import logging
 
@@ -392,6 +393,35 @@ async def test_a_refusal_goes_to_the_dm_without_a_name_or_token(state):
     await login_notice.DMNotifier(lambda: asyncio.sleep(0, chat), lambda: "alice").refused()
     (dm,) = chat.posted
     assert dm["channel_id"] == "dmu1" and "not you" in dm["message"]
+
+
+# What a person reads (RT-6.34 steps 4 and 5): only the agent's own human can approve; the
+# old "whoever approves becomes this agent's owner" was never what the code does.
+OWN_HUMAN_ONLY = ("Only the agent's own human can approve its login; anyone else's approval is "
+                  "refused and revoked. So approve only a login you just started yourself: one "
+                  "started elsewhere would run in your name.")
+
+
+async def test_the_dm_says_only_the_own_human_can_approve(state):
+    chat = FakeChat(people={"u1": "alice"}, post_id="ask1")
+    note = login_notice.DMNotifier(lambda: asyncio.sleep(0, chat), lambda: "alice")
+    await note.waiting(login.DeviceGrant("https://kc/device", "https://kc/device?user_code=ABCD-EFGH",
+                                         "ABCD-EFGH", 600))
+    dm = chat.posted[0]["message"]
+    assert OWN_HUMAN_ONLY in dm and "Do not forward or share the link" in dm
+    assert "becomes this agent's owner" not in dm and "Whoever" not in dm
+
+
+async def test_the_machine_notice_says_only_the_own_human_can_approve():
+    err = io.StringIO()
+    shown = login_notice.Shown("https://kc", opener=lambda link: False, err=err)
+    await shown.waiting(login.DeviceGrant("https://kc/device", "https://kc/device?user_code=ABCD-EFGH",
+                                          "ABCD-EFGH", 600))
+    line = err.getvalue()
+    assert OWN_HUMAN_ONLY in line and "ABCD-EFGH" in line
+    assert "becomes this agent's owner" not in line and "Whoever" not in line
+    for text in (login_notice.STDERR_TEXT, login_notice.DM_TEXT):
+        assert "becomes this agent's owner" not in text and "Whoever approves" not in text
 
 
 # --- sessions of one OS user: one lock, one token per (issuer, client, human) ----
