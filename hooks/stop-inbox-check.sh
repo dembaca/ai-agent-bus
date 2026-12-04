@@ -78,12 +78,9 @@ read_login() {
     if [[ -z "$LOGIN_LINE" ]]; then
       _link="$(jq -r '.link // empty | strings' <<<"$CB_BUS_BODY" 2>/dev/null)"
       _code="$(jq -r '.user_code // empty | strings' <<<"$CB_BUS_BODY" 2>/dev/null)"
-      if [[ -n "$_link" ]]; then
-        if [[ -n "$_code" ]]; then
-          LOGIN_LINE="Bus login: open ${_link} — the page shows the code ${_code}. Approve only if it matches."
-        else
-          LOGIN_LINE="Bus login: open ${_link}. Approve only if it is your agent's login."
-        fi
+      # The link and the code together, or nothing: the person types the code at the link.
+      if [[ -n "$_link" && -n "$_code" ]]; then
+        LOGIN_LINE="Bus login: open ${_link}, log in and type the code ${_code} shown here."
       fi
     fi
     # The theft warning (RT-6.34): not yet shown at a turn end of this server process.

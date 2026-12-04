@@ -415,6 +415,24 @@ before 0.5.0 are described in the git history.
   change.
 - **A host without a NATS link counts but publishes nothing** (#542): its STATS reached the
   chat alone before.
+- **The login asks you to type the code (the owner's go of 2026-12-04).** Approving the bus's
+  login now means: open the link, log in, and type the code shown at your own machine. Every
+  place that hands out the link (the browser the MCP server opens, its stderr line, the terminal
+  line of Claude Code, OpenCode and pi, `bus_info`'s `login`, `GET /v1/login` and
+  `GET /v1/login/state`, `/ai-agent-bus:login`, the direct message) gives Keycloak's plain
+  `verification_uri` with the code, never `verification_uri_complete`; so does `authd dir`. A walk
+  on the development stack found that stock Keycloak 26.4.2, opened with the complete link, skips
+  its code page, so the texts' "the page shows the code, approve only if it matches" never
+  happened. With the plain link Keycloak asks for the code, and a link someone else sends cannot
+  be approved without the code only your machine shows: the device flow's own defence against
+  phishing, now real. A device answer without the plain link (none, or one with a query or the
+  code in it) or without a well-formed code is refused, never answered with the complete one. The
+  outbound check still refuses the code in every spelling, the plain link and a complete link a
+  model builds. `dev/compose/approve.py` takes `--code` and, like
+  `play_human` of the Keycloak tests, asks for HTML as a browser does: Keycloak answers a POST
+  to its code page without `Accept: text/html` as a client's device request (`invalid_client`).
+  The development stack's `dir.sh`, `smoke.py`, `opencode-469.sh` and the Vibe probe pass the code
+  ([the host's login, steps 3, 4 and 11 (RT-6.34)](docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
 
 ### Fixed
 
@@ -424,6 +442,21 @@ before 0.5.0 are described in the git history.
   refused and revoked (`login.py`'s person check). The texts now say so, and tell the human to
   approve only a login they just started themselves, since one started elsewhere would run in
   their name ([the host's login, steps 4 and 5 (RT-6.34)](docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
+- **The login's failure reads whole again.** The word gate of a tool's error line took
+  "Keycloak" for a key, so every login error naming it ("Keycloak's discovery document not
+  read (ConnectError)", "Keycloak not reachable") showed as `LoginError (details hidden: the
+  message may carry a credential)` in `bus_info`'s `login`. The gate now reads past the name
+  (`key(?!cloak)`); a key, a secret or a token beside it still hides the line, and a
+  credential-shaped value is still redacted.
+- **Docs: the state of a login that failed at the start.** Keycloak not reachable at the start
+  reads `cooling` with its cause for 60 s, then `error`, on purpose: any failure cools down, so
+  neither `again` nor the next reconnect hammers Keycloak. The quick start and the runtime view
+  said `error` alone; they now say so
+  ([steps 3 and 9 (RT-6.34)](docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
+- **Docs: a console behind a private CA needs `SSL_CERT_FILE`.** The host fetches its served
+  settings with the trust store `SSL_CERT_FILE` (or `SSL_CERT_DIR`) names, else the default one;
+  the quick start's third step and the operator guide's hand-out now say so beside
+  `CB_NATS_CA_FILE`.
 
 - **A closed console tab frees its stream slot at once (#367).** The console's server noticed a
   browser gone from its fleet stream only when a write failed, at the next keep-alive beat (15 s)

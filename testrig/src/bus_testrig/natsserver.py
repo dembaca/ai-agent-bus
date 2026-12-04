@@ -84,7 +84,7 @@ class FakeLogin:
 
     def pending_line(self) -> tuple[str, str, int] | None:
         g = self.pending()
-        return None if g is None else (g.verification_uri_complete or g.verification_uri, g.user_code, g.expires_in)
+        return None if g is None else (g.verification_uri, g.user_code, g.expires_in)
 
     def shown(self) -> None:
         self._shown = True
@@ -96,7 +96,7 @@ class FakeLogin:
         if g is None:
             return LoginState("token")
         return LoginState("waiting", by="link", left=g.expires_in,
-                          link=g.verification_uri_complete or g.verification_uri, code=g.user_code)
+                          link=g.verification_uri, code=g.user_code)
 
     def again(self) -> str:
         return ""  # as `Login.again` while a grant waits or a token is held: refused by the state

@@ -3950,7 +3950,9 @@ decided against it (Context).
    consumer reconcile aborts that one CONNECT, and the next connection
    retries it as the login service lets a client retry a refused login;
    only a last connection still refused makes a run untrustworthy, its
-   aborted CONNECTs counted (since #218).
+   aborted CONNECTs counted (since #218). Its stand-in login
+   (`natsserver.FakeLogin`) shows a waiting grant as the real login does: the
+   plain link and the code to type there, never the complete link (RT-6.34).
    `coord-run` hard-stops the crown holder and reads the take-over from the
    successor's crown log (RT-6.6 step 11). `coord-run --no-bot` runs the same
    stops with sessions that hold no Mattermost token (RT-6.18 step 13; the rig

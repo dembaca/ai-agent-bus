@@ -2,8 +2,8 @@
 # Spike #532, question 3: do the bus's MCP tools work under -p, and does --resume keep the MCP
 # server's session? Runs inside the container (`VIBE_NAME=vibe-probe ./run.sh cmd bash
 # /repo/dev/vibe/probe-mcp.sh`), in a scratch project; never reads ~/.vibe. The server's device
-# login is approved from the host while run one waits: `docker exec vibe-probe cat /tmp/link`,
-# then `dev/compose/approve.py <link> alice`. Bounded by --max-turns and --max-price.
+# login is approved from the host while run one waits: `docker exec vibe-probe cat /tmp/link /tmp/code`,
+# then `dev/compose/approve.py <link> alice --code <code>`. Bounded by --max-turns and --max-price.
 set -euo pipefail
 
 proj="$(mktemp -d /tmp/mcp.XXXXXX)"
@@ -25,8 +25,10 @@ watch_link() {
     if [[ -n "$ep" ]]; then
       url="$(sed -nE 's/^CB_BUS_ENDPOINT=//p' "$ep" | tail -n1)"
       key="$(sed -nE 's/^CB_BUS_KEY=//p' "$ep" | tail -n1)"
-      link="$(printf 'Authorization: Bearer %s\n' "$key" | curl -s --max-time 5 -H @- "$url/v1/login" | jq -r '.link // empty' 2>/dev/null || true)"
-      if [[ -n "$link" ]]; then printf '%s\n' "$link" >/tmp/link; return; fi
+      login="$(printf 'Authorization: Bearer %s\n' "$key" | curl -s --max-time 5 -H @- "$url/v1/login" || true)"
+      link="$(jq -r '.link // empty' <<<"$login" 2>/dev/null || true)"
+      code="$(jq -r '.user_code // empty' <<<"$login" 2>/dev/null || true)"
+      if [[ -n "$link" && -n "$code" ]]; then printf '%s\n' "$link" >/tmp/link; printf '%s\n' "$code" >/tmp/code; return; fi
     fi
     sleep 1
   done

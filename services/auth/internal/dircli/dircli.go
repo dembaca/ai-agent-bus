@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -486,7 +487,6 @@ func (c *cli) login() error {
 		DeviceCode string `json:"device_code"`
 		UserCode   string `json:"user_code"`
 		URI        string `json:"verification_uri"`
-		Complete   string `json:"verification_uri_complete"`
 		ExpiresIn  int    `json:"expires_in"`
 		Interval   int    `json:"interval"`
 	}
@@ -496,17 +496,13 @@ func (c *cli) login() error {
 	if st != http.StatusOK || json.Unmarshal(body, &dev) != nil || dev.DeviceCode == "" {
 		return fmt.Errorf("the device authorization was refused (%s)", errCode(body, st))
 	}
+	if err := plainLink(dev.URI, dev.UserCode); err != nil {
+		return err
+	}
 	if err := sameSite(dev.URI, "the verification URI"); err != nil {
 		return err
 	}
-	show := dev.URI
-	if dev.Complete != "" {
-		if err := sameSite(dev.Complete, "the verification URI"); err != nil {
-			return err
-		}
-		show = dev.Complete
-	}
-	fmt.Fprintf(c.err, "Open %s and confirm code %s\n", clean(show), clean(dev.UserCode))
+	fmt.Fprintf(c.err, "Open %s, log in and type the code %s\n", clean(dev.URI), clean(dev.UserCode))
 
 	life := time.Duration(dev.ExpiresIn) * time.Second
 	if life <= 0 {
@@ -1097,4 +1093,34 @@ func (c *cli) printStatsImport(r reply) error {
 		fmt.Fprintf(c.out, "older lines were not published (the run's bound); %s to take them\n", again)
 	}
 	return nil
+}
+
+// userCodeRE is a device flow's user code as Keycloak prints it: 4-10 alphanumerics, optionally a
+// second group after a hyphen.
+var userCodeRE = regexp.MustCompile(`^[A-Za-z0-9]{4,10}(?:-[A-Za-z0-9]{4,10})?$`)
+
+// plainLink checks a device answer: a code the person can type, and the plain verification link,
+// with no query and without the code in it. Never verification_uri_complete instead: opened with
+// that, Keycloak skips its code page, and the typed code is what stops a link someone else sends.
+func plainLink(uri, code string) error {
+	if !userCodeRE.MatchString(code) {
+		return errors.New("Keycloak gave no usable user code: the login needs a code the person types")
+	}
+	if uri == "" || strings.Contains(uri, "?") || strings.Contains(foldCode(uri), foldCode(code)) {
+		return errors.New("Keycloak gave no plain verification URI: the login needs the plain link, where the person types the code")
+	}
+	return nil
+}
+
+// foldCode lowers s and keeps only its letters and digits, after one percent-decoding.
+func foldCode(s string) string {
+	if u, err := url.PathUnescape(s); err == nil {
+		s = u
+	}
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return unicode.ToLower(r)
+		}
+		return -1
+	}, s)
 }

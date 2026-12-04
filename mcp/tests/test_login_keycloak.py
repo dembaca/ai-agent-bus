@@ -107,7 +107,11 @@ class _Browser:
 
     async def go(self, method: str, url: str, data: dict | None = None) -> httpx.Response:
         for _ in range(10):
-            headers = {"Cookie": "; ".join(f"{k}={v}" for k, v in self.cookies.items())} if self.cookies else {}
+            # A browser's Accept: Keycloak answers a POST to /device as a client's device request
+            # (invalid_client) unless HTML is asked for, as on its code page's form.
+            headers = {"Accept": "text/html"}
+            if self.cookies:
+                headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
             resp = await self.client.request(method, url, data=data, headers=headers)
             for raw in resp.headers.get_list("set-cookie"):
                 name, _, rest = raw.partition("=")
@@ -124,11 +128,13 @@ class _Browser:
         raise AssertionError("too many redirects")
 
 
-async def play_human(link: str, user: str, *, approve: bool = True) -> None:
-    """Open the approval link, log in and answer the consent page, as a person in a browser."""
+async def play_human(link: str, user: str, *, approve: bool = True, code: str = "") -> None:
+    """Open the approval link, type the code, log in and answer the consent page, as a person in a
+    browser. The bus hands out only the plain link, where Keycloak asks for the code (RT-6.34)."""
     async with httpx.AsyncClient(follow_redirects=False, timeout=30) as client:
         browser = _Browser(client)
         page = await browser.go("GET", link)
+        typed = False
         for _ in range(8):
             parser = _Form()
             parser.feed(page.text)
@@ -146,7 +152,10 @@ async def play_human(link: str, user: str, *, approve: bool = True) -> None:
                 return
             form = parser.forms[0]
             data = dict(form["fields"])
-            if "username" in data or "password" in data:
+            if "device_user_code" in data:  # Keycloak's code page: the code the server showed
+                assert code and not typed, "Keycloak asked for the code again: refused"
+                data["device_user_code"], typed = code, True
+            elif "username" in data or "password" in data:
                 data["username"], data["password"] = user, PASSWORDS[user]
             elif form["buttons"]:
                 want = "accept" if approve else "cancel"
@@ -167,9 +176,10 @@ class Human:
 
     async def waiting(self, grant: login.DeviceGrant) -> None:
         self.events.append("waiting")
-        self.links.append(grant.verification_uri_complete)
+        self.links.append(grant.verification_uri)
         if self.answer:
-            task = asyncio.create_task(play_human(grant.verification_uri_complete, self.user, approve=self.approve))
+            task = asyncio.create_task(play_human(grant.verification_uri, self.user, approve=self.approve,
+                                                      code=grant.user_code))
             # A failure in the forms shows in the log at once, not only as an
             # expired code later.
             task.add_done_callback(lambda t: t.cancelled() or t.exception() is None

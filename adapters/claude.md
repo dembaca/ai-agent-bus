@@ -59,7 +59,7 @@ Mattermost token.
 
 The plugin's command `/ai-agent-bus:login` ([`commands/login.md`](../commands/login.md))
 shows the login's state with its reason, and a waiting approval's link and code with the
-time they have left. `/ai-agent-bus:login again` asks for a new approval, never while one
+time they have left: open the link, log in and type the code. `/ai-agent-bus:login again` asks for a new approval, never while one
 waits, a token is held or the cooldown runs, and at most four times an hour. The link and
 the code are yours: the agent never posts them, and the server refuses a post that
 carries them.

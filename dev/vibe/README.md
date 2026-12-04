@@ -27,7 +27,8 @@ survives the container. No agent sees it. Remove it with `docker volume rm vibe-
    To try the plugin as Vibe loads it, use `/plugins` in the TUI on `/repo`
    (`.claude-plugin/plugin.json`).
 4. The bus login of the MCP server is a Keycloak device login: approve it as alice with
-   `dev/compose/approve.py <link> alice` on the host (the container has no secret).
+   `dev/compose/approve.py <link> alice --code <code>` on the host (the container has no
+   secret), with the link and the code the server shows.
 
 ## Runs without a terminal (agents)
 
@@ -39,7 +40,8 @@ the container so a second shell can `docker exec` into it. The two probes of the
   `PROBE_PROMPT`, `PROBE_REASON` and `PROBE_AGENTS` (an `AGENTS.md`) vary the run.
 - `VIBE_NAME=vibe-probe run.sh cmd bash /repo/dev/vibe/probe-mcp.sh`: the bus tools under `-p`,
   then `--resume` of that session. While run one waits, approve the server's device login from
-  the host: `docker exec vibe-probe cat /tmp/link`, then `dev/compose/approve.py <link> alice`.
+  the host: `docker exec vibe-probe cat /tmp/link /tmp/code`, then
+  `dev/compose/approve.py <link> alice --code <code>`.
 
 Both read nothing from `~/.vibe` and stop at `--max-turns`/`--max-price`. The answers are on
 #532.

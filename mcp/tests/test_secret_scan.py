@@ -116,6 +116,9 @@ READABLE = [
     "3 tests failed", "no such channel: ~web-app", "see https://www.npmjs.com/package/@scope/x",
     "3 tests passed", "bypass mode is off", "the compass points north", "passing 2 of 3",  # read in 0.108.0
     "find . -path ./x -print failed", "tar -pxf a.tar failed",  # a glued -p without a digit or symbol
+    # the login's own errors: Keycloak's name is no key (it hid them whole before)
+    "Keycloak's discovery document not read (ConnectError)", "Keycloak not reachable (ConnectError)",
+    "KEYCLOAK's discovery document names another issuer",
 ]
 # What it hides now, by the gate's words inside a word: the cost, as in 0.108.0 (the crown's cut).
 HIDDEN_COST = [
@@ -123,6 +126,9 @@ HIDDEN_COST = [
     ("the design of the page", "sig"), ("session_start failed: no home channel", "sess"),
     ("MM_REG_SECRET is required for session_start", "secret: only a BusError reads whole"),
     ("origin ssh://" + "git" + "@github.com/org/repo.git", "userinfo, as the old gate"),
+    # Keycloak's name is no key, but a key, secret or token beside it still hides the line
+    ("Keycloak key: abc", "key"), ("Keycloak's client secret is wrong", "secret"),
+    ("keycloakkey=xyz", "key after the name"), ("Keycloak's discovery document has no token_endpoint", "token"),
 ]
 
 
@@ -136,6 +142,13 @@ def test_a_foreign_line_without_a_secret_s_word_reads_whole(text: str) -> None:
 def test_a_foreign_line_with_a_secret_s_word_hides_whole(text: str, why: str) -> None:
     assert secret_scan.error_text(text) is None, why
     assert srv._cause_text(RuntimeError(text)) == "RuntimeError (details hidden: the message may carry a credential)"
+
+
+def test_a_credential_beside_keycloaks_name_is_still_redacted() -> None:
+    """The gate reads past Keycloak's name; the detectors still take a value beside it."""
+    value = "eyJhbGciOiJIUzI1NiJ9" + ".eyJzdWIiOiJhbGljZSJ9" + ".c2lnbmF0dXJlLXZhbHVl"
+    got = secret_scan.error_text(f"Keycloak's answer was {value}")
+    assert got is not None and R in got and _no_char(got, value), got
 
 
 def test_a_named_id_in_a_not_found_is_shown() -> None:

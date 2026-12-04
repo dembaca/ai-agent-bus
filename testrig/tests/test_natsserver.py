@@ -50,11 +50,12 @@ def refused(text):
         return login.OUTBOUND_REFUSAL in str(exc)
     return False
 
-link = "https://kc.example.test/realms/bus/device?user_code=WXYZ-BCDF"
+link = "https://kc.example.test/realms/bus/device"
 login._current = fake
 out = {"members": members, "gaps": gaps, "idle": [fake.state().state, refused(f"approve at {link}")]}
-fake.grant = login.DeviceGrant(verification_uri="https://kc.example.test/realms/bus/device",
-                               verification_uri_complete=link, user_code="WXYZ-BCDF", expires_in=600)
+fake.grant = login.DeviceGrant(verification_uri=link, verification_uri_complete=link + "?user_code=WXYZ-BCDF",
+                               user_code="WXYZ-BCDF", expires_in=600)
+out["shown"] = [fake.pending_line()[0], fake.state().link]
 out["waiting"] = [fake.state().state, refused(f"approve at {link}"), refused("the code is wxyz bcdf"),
                   refused("nothing to approve here")]
 print(json.dumps(out))
@@ -75,3 +76,5 @@ def test_the_fake_login_has_what_the_server_calls_and_refuses_its_grant():
     assert out["gaps"] == []
     assert out["idle"] == ["token", False]  # the rig's runs: nothing waits, nothing refused
     assert out["waiting"] == ["waiting", True, True, False]
+    # the plain link only, never the complete one (the owner's go of 2026-12-04)
+    assert out["shown"] == ["https://kc.example.test/realms/bus/device"] * 2

@@ -517,8 +517,9 @@ server knows one issuer at a time.
 
 `authd dir <command>` is the command line for the channel directory's admin
 API (RT-6.40); the same binary, no service is started. It logs in with
-Keycloak's device flow on every run: it prints a link and a code, the person
-confirms them in the browser, and the access token lives only in that
+Keycloak's device flow on every run: it prints Keycloak's plain verification link
+and a code, the person opens the link, logs in and types the code (never the
+complete link, with which Keycloak would skip its code page), and the access token lives only in that
 process's memory: never on disk, never printed, never in the environment.
 
 | Setting | Flag | Environment |

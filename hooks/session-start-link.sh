@@ -48,10 +48,9 @@ text="$(jq -r '.line // empty | strings' <<<"$CB_BUS_BODY" 2>/dev/null)" || exit
 if [[ -z "$text" ]]; then
   link="$(jq -r '.link // empty | strings' <<<"$CB_BUS_BODY" 2>/dev/null)" || exit 0
   code="$(jq -r '.user_code // empty | strings' <<<"$CB_BUS_BODY" 2>/dev/null)" || exit 0
+  # The link and the code together, or nothing: the person types the code at the link.
   if [[ -n "$link" && -n "$code" ]]; then
-    text="Bus login: open ${link} — the page shows the code ${code}. Approve only if it matches."
-  elif [[ -n "$link" ]]; then
-    text="Bus login: open ${link}. Approve only if it is your agent's login."
+    text="Bus login: open ${link}, log in and type the code ${code} shown here."
   fi
 fi
 # What is wrong with the settings (#261, RT-6.34 step 4): every unknown CB_ name and why

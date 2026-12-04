@@ -133,8 +133,8 @@ the server does with them:
 ## Login
 
 The MCP server logs in through Keycloak in your name. The first time, approve the login
-in the browser at that machine; the extension shows a waiting approval's link and code in
-pi's terminal (above)
+in the browser at that machine: open the link, log in and type the code the extension
+shows in pi's terminal (above)
 ([a host logs in to Keycloak (RT-6.34)](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
 `bus_info`'s `login` carries the login's state with its reason, as the Claude Code
 command `/ai-agent-bus:login` shows it. With every channel on NATS the session registers

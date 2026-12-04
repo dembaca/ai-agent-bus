@@ -1470,13 +1470,14 @@ test("RT-6.20: a user's environment with an old name alone, or differing, adds n
 
 test("RT-6.34: the waiting login approval is one synthetic line, without a token (#198)", async () => {
   const fx = await start()
-  answers["/v1/login"] = { link: "https://kc.example/device?user_code=ABCD-EFGH", user_code: "ABCD-EFGH",
+  answers["/v1/login"] = { link: "https://kc.example/device", user_code: "ABCD-EFGH",
                            expires_in: 600 }
   calls = []
   await fx.emit("session.created", { sessionID: "s1", location: { directory: ws } })
   await until(() => fx.sent.length > 0, "the login line")
-  assert.match(fx.sent[0].text, /kc\.example\/device\?user_code=ABCD-EFGH/)
-  assert.match(fx.sent[0].text, /ABCD-EFGH/)
+  // The plugin's own wording (an answer without `line`): the plain link and the code to type there.
+  assert.match(fx.sent[0].text, /open https:\/\/kc\.example\/device, log in and type the code ABCD-EFGH shown here/)
+  assert.doesNotMatch(fx.sent[0].text, /matches|user_code/)
   assert.doesNotMatch(fx.sent[0].text, /token|seed/i)
   await until(() => calls.some((c) => c.method === "POST" && c.path === "/v1/login/shown"), "the shown mark")
   answers["/v1/login"] = undefined
@@ -1507,8 +1508,8 @@ test("RT-6.34: a grant that starts after the session start reaches the session a
   const fx = await start()
   await fx.prompt()
   // The turn-end answer carries the line (#198): no second endpoint, one call.
-  answers["/v1/turn-end"] = { action: "idle", login: "Bus login: open https://kc.example/device?user_code=ABCD-EFGH" +
-    " — the page shows the code ABCD-EFGH. Approve only if it matches; the code is good for 10 min." }
+  answers["/v1/turn-end"] = { action: "idle", login: "Bus login: open https://kc.example/device," +
+    " log in and type the code ABCD-EFGH shown here; the code is good for 10 min." }
   await fx.ended()
   await until(() => fx.sent.some((m) => String(m.text).includes("ABCD-EFGH")), "the turn end's login line")
   await until(() => calls.some((c) => c.method === "POST" && c.path === "/v1/login/shown"), "the shown mark")
@@ -1520,8 +1521,8 @@ test("RT-6.34: a block carries the login line in its banner and marks it shown (
   const fx = await start()
   await fx.prompt()
   calls = []
-  const line = "Bus login: open https://kc.example/device?user_code=ABCD-EFGH — the page shows the code " +
-    "ABCD-EFGH. Approve only if it matches; the code is good for 10 min."
+  const line = "Bus login: open https://kc.example/device, log in and type the code ABCD-EFGH shown " +
+    "here; the code is good for 10 min."
   answers["/v1/turn-end"] = { action: "signoff", reason: "Sign off before idle",
                               banner: "Signing off on Mattermost", login: line }
   await fx.ended()
