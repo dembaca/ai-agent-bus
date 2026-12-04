@@ -31,7 +31,7 @@ class Bus:
     """The inbox of agent-me against a fake Mattermost: agent-old said BYE
     and has no status left,
     agent-idle is 💤 on a live lease, agent-w works. Not in the channel:
-    agent-far, live with its home ~bgl-infra, and agent-bob, a person."""
+    agent-far, live with its home ~team-b, and agent-bob, a person."""
 
     def __init__(self, monkeypatch):
         self.client = MattermostAdapter(base_url="https://chat.example", token="bot", team_name="team",
@@ -46,7 +46,7 @@ class Bus:
         }
         self.others = {
             FAR: {"id": FAR, "username": "agent-far", "create_at": 5, "is_bot": True,
-                  "props": _status("hammer_and_wrench", 10, "on #12 · ~bgl-infra")},
+                  "props": _status("hammer_and_wrench", 10, "on #12 · ~team-b")},
             BOB: {"id": BOB, "username": "agent-bob", "create_at": 6, "props": {}},
         }
         self.calls = []
@@ -267,17 +267,17 @@ async def test_a_live_agent_not_in_the_channel_is_told_with_its_home(bus):
     its membership."""
     _crown()
     e = await bus.arrive("q" * 26, "@agent-far wäre das")
-    assert e.not_here == "agent-far (~bgl-infra)" and not e.departed
+    assert e.not_here == "agent-far (~team-b)" and not e.departed
     assert "q" * 26 in gate.absent(ME)  # for the listener and /v1/wake (RT-6.2 step 4)
     [reply] = bus.posted
     assert reply["root_id"] == "q" * 26
-    assert reply["message"] == ("\U0001F451 agent-far is not in ~proj (home ~bgl-infra): "
+    assert reply["message"] == ("\U0001F451 agent-far is not in ~proj (home ~team-b): "
                                 "add it to the channel, or I forward it.")
     assert bus.calls.count(NAMED) == 1 and bus.calls.count(MEMBERS + FAR) == 1
     [item] = await server._event_items([e])
-    assert item["not_here"] == "agent-far (~bgl-infra)" and "departed" not in item
+    assert item["not_here"] == "agent-far (~team-b)" and "departed" not in item
     assert channel.wakes(item, coordinator=True, in_my_thread=False)
-    assert channel.notification(item)["meta"]["not_here"] == "agent-far (~bgl-infra)"
+    assert channel.notification(item)["meta"]["not_here"] == "agent-far (~team-b)"
 
 
 @pytest.mark.asyncio
@@ -323,12 +323,12 @@ async def test_gone_keeps_its_answer_beside_one_not_here(bus):
     bus.others[OLD] = dict(bus.users.pop(OLD), is_bot=True,
                            props=_status("hammer_and_wrench", 10, "x · ~other"))
     e = await bus.arrive("q" * 26, "@agent-old and @agent-far?")
-    assert e.departed == "agent-old" and e.not_here == "agent-far (~bgl-infra)"
+    assert e.departed == "agent-old" and e.not_here == "agent-far (~team-b)"
     [reply] = bus.posted
     assert reply["message"].startswith("\U0001F451 agent-old is gone since ")
     assert reply["message"].endswith(
         f"(BYE), see its handoff: {BASE}{BYE}. I route this instead. "
-        "agent-far is not in ~proj (home ~bgl-infra): add it to the channel, or I forward it.")
+        "agent-far is not in ~proj (home ~team-b): add it to the channel, or I forward it.")
     assert MEMBERS + OLD not in bus.calls
 
 
@@ -383,7 +383,7 @@ async def test_an_outgoing_task_names_who_is_not_reachable(bus):
         "agent-me", PROJ)
     assert got[0].startswith("agent-old (gone since ") and "BYE" in got[0]
     assert got[1:] == ["agent-idle (idle, until its human resumes)",
-                       "agent-far (live in ~bgl-infra, not in this channel)"]
+                       "agent-far (live in ~team-b, not in this channel)"]
     # #402: a name no agent has is no unreachable agent, but an unknown name
     assert unknown == ["agent-nobody (no agent of this bus by that name that I can see)"]
 

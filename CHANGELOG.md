@@ -391,6 +391,19 @@ before 0.5.0 are described in the git history.
   that is in neither, another bridge's for one, is never swept by this bridge. A list that cannot
   be read or holds a bad value is logged by its key, never its value, and that bot waits for the
   next pass. No new NATS right.
+- **Docs: a real installation's home names leave the tree (#576), and the cutover's NATS
+  name in the keyless host-managed session (RT-6.18 step 13, from #417).** The test fixtures
+  and running docs name the two homes of one installation they showed as the made-up
+  `team-a` and `team-b`, as the login's example message does since #575; a reference to
+  the lab's infrastructure repository names no path. The ADR history and released entries
+  here keep a decision's wording and replace only the name with a neutral term ("a lab
+  home", "the lab's infrastructure repository"); an example there takes a made-up name.
+  The keyless session's runtime scenario no longer promises a new NATS name at every start:
+  a session without a bot keeps its key by default (`CB_LOGIN_NKEY=host`, #412) and its own
+  part of the name per harness session, so a restart or `--resume` keeps the name, and a
+  second server of the same session running at the same time gets a name of its own
+  ([RT-6.18 step 13](docs/arc42/06-runtime-view.md#618-keyless-host-managed-session)). No
+  behaviour change.
 
 ### Breaking
 
@@ -3007,7 +3020,7 @@ What changes for everyone, with every switch off:
     Before plan B piece 4 is switched on in a home,
     the bridge needs `CB_BRIDGE_MM_ADMIN_TOKEN_FILE`, or nobody there is
     bound. For the
-    LDAP proof in the lab (bgl-infra): a Keycloak protocol mapper of the
+    LDAP proof in the lab (the lab's infrastructure repository): a Keycloak protocol mapper of the
     user attribute `LDAP_ID` into the claim `ldap_id` on the bus's and the
     console's client, and Mattermost's LDAP ID attribute set to the same
     LDAP attribute as the federation's UUID attribute (`entryUUID` or
@@ -3692,7 +3705,7 @@ Needs: MM_BRIDGE_BOT kept on every host, and this release on all hosts before th
   in any account, without both rules, and logs an agent in through the
   callout with these rights. The lab should compare its NATS configuration
   with the example: a user there without both rules is the same hole
-  (bgl-infra's ask).
+  (a lab home's ask).
 
 - **The OpenCode plugin registers the bus server as direct tools, not Code
   Mode** (#152). The model sees the bus tools and their docs as written, as in
@@ -6736,7 +6749,7 @@ nothing changes. `cryptography` is now a direct dependency of the MCP server
 - **The corral note names guest channels as `~name`**
   ([RT-6.22 step 1](docs/arc42/06-runtime-view.md#622-guest-channels)).
   Bash 5 tilde-expanded the `~` in the note's guest list, so the agent read
-  `Guest channels /Users/youbgl-infra`.
+  `Guest channels /Users/youteam-b`.
 - **town-square and off-topic are no guest channels unless named**
   ([RT-6.22 step 1](docs/arc42/06-runtime-view.md#622-guest-channels)).
   The bot is in the team's default channels only because it joined the team;
