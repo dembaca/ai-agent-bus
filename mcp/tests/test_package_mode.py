@@ -307,7 +307,9 @@ def test_rt_6_20_the_check_runs_before_any_third_party_import():
     """The coordinator's read of #557, point 2: pins.py is the standard library only, and
     entry imports nothing else before the check. What the interpreter itself loaded before
     the probe's first import (a `sitecustomize`, as Homebrew's Python has, #568) is taken as
-    the baseline: only what importing entry and pins adds counts."""
+    the baseline: only what importing entry and pins adds counts. Its limit: a module such a
+    `sitecustomize` already loaded (httpx, say) is not seen if entry imports it too; CI's
+    Python has no `sitecustomize`, so the guard there stays whole."""
     probe = ("import sys\n"
              "def third():\n"
              "    mods = {m.split('.')[0] for m in sys.modules}\n"
