@@ -7703,7 +7703,11 @@ What the build decided:
   the import name `choirbus` that the operator console's server and the fault-run rig
   use too) and the files a package lays out (`opencode/plugin/choirbus.ts`,
   `pi/choirbus.ts`, `skills/choirbus/`; the start's `DIST`, `ENTRY` and `MARKER`
-  follow). A rewritten `build-info.json` can therefore name a commit of the writer's choice from
+  follow). The third step leaves the list alone too: it renames the Go modules, the
+  images (`ghcr.io/dembaca/choirbus-auth`, `-bridge`, `-console`; the operator console's
+  image is built from `console/server/Dockerfile` as before) and the console's web package
+  (`choirbus-console-web`), none of which a package's start reads. A rewritten
+  `build-info.json` can therefore name a commit of the writer's choice from
   one listed repository, nothing else (RISK-37).
 - **Names in the tree, version only in the package.** `opencode/package.json` and
   `pi/package.json` carry the final names, a `files` list and `publishConfig.access`
