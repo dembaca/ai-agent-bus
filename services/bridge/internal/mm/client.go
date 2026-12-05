@@ -224,16 +224,23 @@ func (c *Client) Username(ctx context.Context, userID string) (string, error) {
 	return "", err
 }
 
-// PropPosted says whether a post of the channel, created or changed since
-// sinceMs, carries the prop key with value: a console answer's note posted
-// before a restart (RT-6.42 step 14).
+// PropPosted says whether a post of this client's own user in the channel,
+// created or changed since sinceMs, carries the prop key with value: a console
+// answer's note posted before a restart (RT-6.42 step 14). Only the bridge
+// bot's own post counts: anyone in the channel can set a prop, and the value
+// is guessable. PostsSince stops at a thousand posts; a note it misses is
+// posted a second time, the safe direction.
 func (c *Client) PropPosted(ctx context.Context, channelID, key, value string, sinceMs int64) (bool, error) {
+	me, err := c.Me(ctx)
+	if err != nil {
+		return false, err
+	}
 	posts, err := c.PostsSince(ctx, channelID, sinceMs)
 	if err != nil {
 		return false, err
 	}
 	for _, p := range posts {
-		if v, ok := p.Props[key].(string); ok && v == value {
+		if v, ok := p.Props[key].(string); ok && v == value && p.UserID == me {
 			return true, nil
 		}
 	}

@@ -10,8 +10,9 @@
 // and emoji), `j.<name>.<channel>` that an agent's bot was joined to a
 // channel (#434) and `u.<name>` the readable usernames the bridge made for an
 // agent's bot (#525, RT-6.44 steps 3 and 8), and `ans.<home>.<ask>.<token>`
-// a person's last answer to an ask, from the console or the chat (RT-6.42
-// step 14). The keys of people's events it
+// a person's last answer to an ask, from the console or the chat, and
+// `fold.<home>` the answers counted beyond a person's notes of a minute
+// (RT-6.42 step 14). The keys of people's events it
 // carried live in a bucket of their own with an age limit (Seen).
 package store
 
@@ -451,6 +452,33 @@ func (s *KV) SetAnswer(ctx context.Context, home string, ask uint64, token strin
 		return err
 	}
 	_, err = s.kv.Put(ctx, answerKey(home, ask, token), raw)
+	return err
+}
+
+// Folds is the home's console answers counted beyond a person's notes of a
+// minute, not yet listed (RT-6.42 step 14): one key, fold.<home>.
+func (s *KV) Folds(ctx context.Context, home string) (map[string]mirror.Fold, error) {
+	e, err := s.kv.Get(ctx, "fold."+home)
+	if errors.Is(err, jetstream.ErrKeyNotFound) {
+		return map[string]mirror.Fold{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]mirror.Fold{}
+	if err := json.Unmarshal(e.Value(), &out); err != nil {
+		return nil, fmt.Errorf("store: %s: %w", e.Key(), err)
+	}
+	return out, nil
+}
+
+// SetFolds writes the home's counted answers whole.
+func (s *KV) SetFolds(ctx context.Context, home string, f map[string]mirror.Fold) error {
+	raw, err := json.Marshal(f)
+	if err != nil {
+		return err
+	}
+	_, err = s.kv.Put(ctx, "fold."+home, raw)
 	return err
 }
 

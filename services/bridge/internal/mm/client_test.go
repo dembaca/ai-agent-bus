@@ -917,24 +917,36 @@ func TestUsername(t *testing.T) {
 	}
 }
 
-// A note posted before a crash is found by its nats_id prop (RT-6.42 step 14).
+// A note posted before a crash is found by its nats_id prop on the bridge
+// bot's own post; anyone else's post with the prop counts for nothing
+// (RT-6.42 step 14).
 func TestPropPosted(t *testing.T) {
 	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v4/users/me" {
+			json.NewEncoder(w).Encode(map[string]any{"id": "bridgebot"})
+			return
+		}
 		if r.URL.Path != "/api/v4/channels/ch1/posts" || r.URL.Query().Get("since") != "1000" {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		json.NewEncoder(w).Encode(map[string]any{"order": []string{"p1", "p2"}, "posts": map[string]any{
-			"p1": map[string]any{"id": "p1", "create_at": 1001, "props": map[string]any{"x_nats_id": "n1:home:8"}},
-			"p2": map[string]any{"id": "p2", "create_at": 1002, "props": map[string]any{"x_nats_id": "n1:home:9"}},
+		json.NewEncoder(w).Encode(map[string]any{"order": []string{"p1", "p2", "p3"}, "posts": map[string]any{
+			"p1": map[string]any{"id": "p1", "user_id": "bridgebot", "create_at": 1001,
+				"props": map[string]any{"x_nats_id": "n1:home:8"}},
+			"p2": map[string]any{"id": "p2", "user_id": "bridgebot", "create_at": 1002,
+				"props": map[string]any{"x_nats_id": "n1:home:9"}},
+			"p3": map[string]any{"id": "p3", "user_id": "mallory", "create_at": 1003,
+				"props": map[string]any{"x_nats_id": "n1:home:11"}},
 		}})
 	})
 	ctx := context.Background()
 	if ok, err := c.PropPosted(ctx, "ch1", "x_nats_id", "n1:home:9", 1000); err != nil || !ok {
 		t.Fatalf("posted: %v %v", ok, err)
 	}
-	if ok, err := c.PropPosted(ctx, "ch1", "x_nats_id", "n1:home:10", 1000); err != nil || ok {
-		t.Fatalf("not posted: %v %v", ok, err)
+	for _, id := range []string{"n1:home:10", "n1:home:11"} { // none, and a person's forged prop
+		if ok, err := c.PropPosted(ctx, "ch1", "x_nats_id", id, 1000); err != nil || ok {
+			t.Fatalf("%s not posted by the bot: %v %v", id, ok, err)
+		}
 	}
 	if _, err := c.PropPosted(ctx, "ch2", "x_nats_id", "n1:home:9", 1000); err == nil {
 		t.Fatal("a failed read was no error")

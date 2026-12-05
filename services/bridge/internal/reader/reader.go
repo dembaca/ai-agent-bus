@@ -41,6 +41,10 @@ type Reader struct {
 	StuckAfter time.Duration
 }
 
+// foldTick is how often the reader lists the console answers counted beyond a
+// person's notes of a minute whose minute is over.
+const foldTick = 10 * time.Second
+
 // ConsumerName is the operator's consumer for a home: bridge_<home>, with
 // anything but letters, digits, - and _ replaced.
 func ConsumerName(home string) string {
@@ -85,10 +89,19 @@ func (r *Reader) Run(ctx context.Context, nc *nats.Conn,
 		close(r.Ready)
 	}
 	r.Log.Info("bridge: reading a home", "home", r.Home, "deliver", r.Deliver)
+	// The console answers counted beyond a person's notes of a minute are
+	// listed once that minute is over (RT-6.42 step 14), on this goroutine
+	// between messages.
+	tick := time.NewTicker(foldTick)
+	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-tick.C:
+			if err := r.Mirror.FlushFolded(ctx, channelID); err != nil {
+				r.Log.Warn("bridge: the counted console answers not listed yet", "home", r.Home, "error", err)
+			}
 		case m := <-ch:
 			if !r.delivery(m) {
 				r.Log.Warn("bridge: not a delivery, dropped", "home", r.Home, "subject", m.Subject)

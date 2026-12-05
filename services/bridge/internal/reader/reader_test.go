@@ -353,7 +353,7 @@ func TestAConsoleAnswerIsNotedInTheAsksThreadOverARealServer(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 	if a, ok, err := kv.Answer(context.Background(), "home", 3, "alice~k"); err != nil || !ok ||
-		a != (mirror.Answer{Post: person, Choice: "no"}) {
+		a != (mirror.Answer{Post: person, Choice: "no", Noted: true}) {
 		t.Fatalf("the last answer kept: %+v %v %v", a, ok, err)
 	}
 }

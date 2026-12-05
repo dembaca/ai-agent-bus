@@ -27,11 +27,12 @@ before 0.5.0 are described in the git history.
   agents; the bridge now copies each into the ask's Mattermost thread as a note of its bot,
   `answered in the console by @<username>: <choice> at <time> UTC`, the person taken from the
   subject's anchor through the login service's account records, never from the body's name,
-  as a live mention so the person is told (an unbound anchor shown itself, an unknown ask's
+  as a live mention on their first note per ask (an unbound anchor shown itself, an unknown ask's
   thread a root post naming `n1:<home>:<ask>`). The same answer again by the same person,
   from the console or as a reaction in the chat (one taken back clears it), makes no second
-  note; a changed one makes a new note. At most 5 notes a minute per person and home, the
-  rest counted and named in the next; a name not looked up within a minute (account records
+  note; a changed one makes a new note. At most 5 notes a minute per person and home; the
+  rest of the minute is kept in the bridge's bucket and listed, each ask with its choice, in
+  one note once the minute is over, also across a restart; a name not looked up within a minute (account records
   not read, Mattermost failing) is shown as the anchor, so one answer never holds the home.
   The bridge takes every body the MCP server takes, checked by shared cases in
   `tests/vectors/console-answer.json` (RT-6.42 step 14). **Operators must add the filter to each home's bridge consumer before the console's

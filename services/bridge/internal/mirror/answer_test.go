@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 	"testing"
@@ -38,14 +39,26 @@ func (f fakeUsernames) Username(_ context.Context, uid string) (string, error) {
 	return f.names[uid], f.err
 }
 
-type fakeAnswers map[string]Answer
+// fakeAnswers is the bucket's ans. and fold. keys; a mirror made anew on it
+// is a restart.
+type fakeAnswers struct {
+	m     map[string]Answer
+	folds map[string]map[string]Fold
+}
 
-func (f fakeAnswers) Answer(_ context.Context, home string, ask uint64, token string) (Answer, bool, error) {
-	a, ok := f[fmt.Sprint(home, ask, token)]
+func (f *fakeAnswers) Answer(_ context.Context, home string, ask uint64, token string) (Answer, bool, error) {
+	a, ok := f.m[fmt.Sprint(home, ask, token)]
 	return a, ok, nil
 }
-func (f fakeAnswers) SetAnswer(_ context.Context, home string, ask uint64, token string, a Answer) error {
-	f[fmt.Sprint(home, ask, token)] = a
+func (f *fakeAnswers) SetAnswer(_ context.Context, home string, ask uint64, token string, a Answer) error {
+	f.m[fmt.Sprint(home, ask, token)] = a
+	return nil
+}
+func (f *fakeAnswers) Folds(_ context.Context, home string) (map[string]Fold, error) {
+	return maps.Clone(f.folds[home]), nil
+}
+func (f *fakeAnswers) SetFolds(_ context.Context, home string, folds map[string]Fold) error {
+	f.folds[home] = maps.Clone(folds)
 	return nil
 }
 
@@ -73,9 +86,9 @@ func answerBody(ask int, choice string) []byte {
 // answerMirror has the ask n1:home:7 mirrored as the Mattermost post "askpost",
 // and the anchor alice.k bound to the account alice; its clock stands still
 // until a test moves it.
-func answerMirror(t *testing.T) (*Mirror, *fakeSink, *fakeStore, fakeAnswers) {
+func answerMirror(t *testing.T) (*Mirror, *fakeSink, *fakeStore, *fakeAnswers) {
 	m, sink, st := newMirror(t)
-	answers := fakeAnswers{}
+	answers := &fakeAnswers{m: map[string]Answer{}, folds: map[string]map[string]Fold{}}
 	m.Owners = fakeOwners{ids: map[string]string{"alice.k": "uid-alice"}}
 	m.Usernames = fakeUsernames{names: map[string]string{"uid-alice": "alice"}}
 	m.Answers = answers
@@ -179,8 +192,8 @@ func TestAChatReactionBetweenTwoConsoleAnswersCounts(t *testing.T) {
 	}
 	// taking back a reaction that is not the last answer changes nothing
 	if err := m.ChatAnswer(ctx, "alice~k", 7, "askpost", "no", false); err != nil ||
-		answers[fmt.Sprint("home", uint64(7), "alice~k")].Choice != "go" {
-		t.Fatalf("another reaction taken back: %v %+v", err, answers)
+		answers.m[fmt.Sprint("home", uint64(7), "alice~k")].Choice != "go" {
+		t.Fatalf("another reaction taken back: %v %+v", err, answers.m)
 	}
 	for emoji, want := range map[string]string{"one": "A", "four": "D", "white_check_mark": "go", "x": "no", "eyes": ""} {
 		if got := ChoiceOf(emoji); got != want {
@@ -188,14 +201,14 @@ func TestAChatReactionBetweenTwoConsoleAnswersCounts(t *testing.T) {
 		}
 	}
 	// an unbound person's reaction is no answer of anyone
-	if err := m.ChatAnswer(ctx, "-", 7, "askpost", "no", true); err != nil || len(answers) != 1 {
-		t.Fatalf("an unbound person's reaction was kept: %v %+v", err, answers)
+	if err := m.ChatAnswer(ctx, "-", 7, "askpost", "no", true); err != nil || len(answers.m) != 1 {
+		t.Fatalf("an unbound person's reaction was kept: %v %+v", err, answers.m)
 	}
 }
 
 func TestAConsoleAnswerAfterAStreamResetIsNew(t *testing.T) {
 	m, sink, _, answers := answerMirror(t)
-	answers[fmt.Sprint("home", uint64(7), "alice~k")] = Answer{Post: "oldpost", Choice: "go"}
+	answers.m[fmt.Sprint("home", uint64(7), "alice~k")] = Answer{Post: "oldpost", Choice: "go"}
 	consoleAnswer(t, m, "alice~k", 9, answerBody(7, "go"))
 	if len(sink.posts) != 1 || sink.posts[0].root != "askpost" {
 		t.Fatalf("an answer kept for another post under the number: %+v", sink.posts)
@@ -301,7 +314,7 @@ func TestARedeliveredConsoleAnswerMakesNoSecondNote(t *testing.T) {
 	consoleAnswer(t, m, "alice~k", 9, answerBody(7, "go"))
 	// the same sequence again (an ack lost): no second note, even with the
 	// answer kept forgotten
-	clear(answers)
+	clear(answers.m)
 	consoleAnswer(t, m, "alice~k", 9, answerBody(7, "go"))
 	if len(sink.posts) != 1 {
 		t.Fatalf("a redelivery: %d notes", len(sink.posts))
@@ -309,15 +322,15 @@ func TestARedeliveredConsoleAnswerMakesNoSecondNote(t *testing.T) {
 	// a crash after the note, before the key and the position: the pending
 	// mark finds the note in Mattermost, no second one
 	key := fmt.Sprint("home", uint64(7), "alice~k")
-	answers[key] = Answer{Post: "askpost", Choice: "no", Pending: 10}
+	answers.m[key] = Answer{Post: "askpost", Choice: "no", Pending: 10}
 	sink.posts = append(sink.posts, sink.posts[0])
 	sink.posts[1].props = map[string]any{"a2a.nats_id": "n1:home:10"}
 	consoleAnswer(t, m, "alice~k", 10, answerBody(7, "no"))
-	if len(sink.posts) != 2 || answers[key] != (Answer{Post: "askpost", Choice: "no"}) || st.pos != 10 {
-		t.Fatalf("after a crash past the note: %+v %+v %d", sink.posts, answers[key], st.pos)
+	if len(sink.posts) != 2 || answers.m[key] != (Answer{Post: "askpost", Choice: "no", Noted: true}) || st.pos != 10 {
+		t.Fatalf("after a crash past the note: %+v %+v %d", sink.posts, answers.m[key], st.pos)
 	}
 	// a crash before the note: posted now
-	answers[key] = Answer{Post: "askpost", Choice: "go", Pending: 11}
+	answers.m[key] = Answer{Post: "askpost", Choice: "go", Pending: 11}
 	consoleAnswer(t, m, "alice~k", 11, answerBody(7, "go"))
 	if len(sink.posts) != 3 || sink.posts[2].props["a2a.nats_id"] != "n1:home:11" {
 		t.Fatalf("after a crash before the note: %+v", sink.posts)
@@ -362,48 +375,117 @@ func TestALookupThatKeepsFailingEndsInANoteNamingTheAnchor(t *testing.T) {
 	}
 }
 
-// A person's notes are bounded: AnswerNotesPerMinute a minute, the rest
-// counted and named in their next note; an unknown ask's root notes alike.
+// A person's notes are bounded: AnswerNotesPerMinute a minute, top-level ones
+// included; the rest are kept and listed in one root note once the minute is
+// over, without waiting for the person's next answer.
 func TestAPersonsNotesAreBoundedPerMinute(t *testing.T) {
-	m, sink, _, _ := answerMirror(t)
+	m, sink, _, answers := answerMirror(t)
 	now := answeredAt
 	m.clock = func() time.Time { return now }
 	seq := uint64(100)
-	answer := func(token string, ask int, choice string) {
+	answer := func(m *Mirror, token string, ask int, choice string) {
 		seq++
 		consoleAnswer(t, m, token, seq, answerBody(ask, choice))
 	}
-	choices := []string{"go", "no"}
-	for i := range 12 { // changes each time, to unknown asks: root notes
-		answer("alice~k", 1000+i, choices[i%2])
+	// a captured console: five answers as alice on decoy asks, then the target
+	for i := range AnswerNotesPerMinute {
+		answer(m, "alice~k", 1000+i, "go")
 	}
+	answer(m, "alice~k", 7, "go")
 	if len(sink.posts) != AnswerNotesPerMinute {
 		t.Fatalf("%d notes in a minute, want %d", len(sink.posts), AnswerNotesPerMinute)
 	}
-	if !strings.Contains(sink.posts[AnswerNotesPerMinute-1].text, "further answers by the same person within it are counted") {
+	if !strings.Contains(sink.posts[AnswerNotesPerMinute-1].text, "listed in one note when the minute is over") {
 		t.Fatalf("the minute's last note: %q", sink.posts[AnswerNotesPerMinute-1].text)
 	}
 	// another person has their own
-	answer("bob", 7, "go")
+	answer(m, "bob", 7, "go")
 	if len(sink.posts) != AnswerNotesPerMinute+1 {
 		t.Fatalf("another person's note: %d", len(sink.posts))
 	}
-	// the next minute: the counted ones are named
-	now = now.Add(time.Minute)
-	answer("alice~k", 7, "A")
-	last := sink.posts[len(sink.posts)-1].text
-	if !strings.Contains(last, "by @alice: A") || !strings.Contains(last, "and 7 more console answers by the same person") {
-		t.Fatalf("the next minute's note: %q", last)
+	// within the minute nothing is listed yet
+	now = answeredAt.Add(59 * time.Second)
+	if err := m.FlushFolded(context.Background(), channel); err != nil || len(sink.posts) != AnswerNotesPerMinute+1 {
+		t.Fatalf("listed early: %v %d", err, len(sink.posts))
 	}
-	// a note that fails gives its count back for its retry
+	// the minute is over: one root note names the target with its choice
+	now = answeredAt.Add(time.Minute)
+	if err := m.FlushFolded(context.Background(), channel); err != nil {
+		t.Fatal(err)
+	}
+	list := sink.posts[len(sink.posts)-1]
+	want := "more console answers by @alice within a minute than 5 notes, the rest counted: n1:home:7 go"
+	if len(sink.posts) != AnswerNotesPerMinute+2 || list.text != want || list.root != "" ||
+		list.props["a2a.nats_id"] != "n1:home:106" /* the target's answer */ {
+		t.Fatalf("the list: %d posts, %+v", len(sink.posts), list)
+	}
+	if err := m.FlushFolded(context.Background(), channel); err != nil || len(sink.posts) != AnswerNotesPerMinute+2 {
+		t.Fatalf("listed twice: %v %d", err, len(sink.posts))
+	}
+	// the target's answer was kept: its repeat makes no note
+	answer(m, "alice~k", 7, "go")
+	if len(sink.posts) != AnswerNotesPerMinute+2 || len(answers.folds["home"]) != 0 {
+		t.Fatalf("after the list: %d posts, folds %+v", len(sink.posts), answers.folds)
+	}
+}
+
+// The counted answers survive a restart (fold.<home> in the bucket), and the
+// list names the first foldList asks, counting the rest.
+func TestTheCountedAnswersSurviveARestart(t *testing.T) {
+	m, sink, st, answers := answerMirror(t)
+	seq := uint64(100)
+	for i := range AnswerNotesPerMinute + foldList + 3 {
+		seq++
+		consoleAnswer(t, m, "alice~k", seq, answerBody(2000+i, "no"))
+	}
+	if len(sink.posts) != AnswerNotesPerMinute {
+		t.Fatalf("%d notes", len(sink.posts))
+	}
+	// a new mirror on the same bucket, a minute later
+	m2 := &Mirror{Home: "home", Prefix: "a2a.", Log: m.Log, Sink: sink, Store: st, Links: LinksNone{},
+		Owners: m.Owners, Usernames: m.Usernames, Answers: answers, Notes: m.Notes}
+	m2.clock = func() time.Time { return answeredAt.Add(time.Minute) }
+	if err := m2.FlushFolded(context.Background(), channel); err != nil {
+		t.Fatal(err)
+	}
+	list := sink.posts[len(sink.posts)-1].text
+	if len(sink.posts) != AnswerNotesPerMinute+1 || !strings.Contains(list, "n1:home:2005 no, ") ||
+		!strings.Contains(list, "n1:home:2014 no, and answers to 3 more asks") || strings.Contains(list, "2015") {
+		t.Fatalf("the list after a restart: %d posts, %q", len(sink.posts), list)
+	}
+	// a list Mattermost cannot take now waits for the next call
+	m3 := &Mirror{Home: "home", Prefix: "a2a.", Log: m.Log, Sink: sink, Store: st, Links: LinksNone{},
+		Owners: m.Owners, Usernames: m.Usernames, Answers: answers}
+	answers.folds["home"] = map[string]Fold{"bob": {Due: 1, Seq: 5, Asks: []FoldedAsk{{Ask: 7, Choice: "go"}}}}
 	sink.err = errors.New("mattermost down")
-	seq++
-	if err := m.ConsoleAnswer(context.Background(), channel, "alice~k", seq, answeredAt, answerBody(7, "B")); err == nil {
-		t.Fatal("a failed note was no error")
+	if err := m3.FlushFolded(context.Background(), channel); err == nil || len(answers.folds["home"]) != 1 {
+		t.Fatalf("a failed list: %v %+v", err, answers.folds)
 	}
 	sink.err = nil
-	consoleAnswer(t, m, "alice~k", seq, answerBody(7, "B"))
-	if len(sink.posts) != AnswerNotesPerMinute+3 {
-		t.Fatalf("the retried note: %d", len(sink.posts))
+	if err := m3.FlushFolded(context.Background(), channel); err != nil || len(answers.folds["home"]) != 0 ||
+		!strings.HasSuffix(sink.posts[len(sink.posts)-1].text, "counted: n1:home:7 go") {
+		t.Fatalf("the retried list: %v %+v", err, sink.posts[len(sink.posts)-1])
+	}
+}
+
+// The person is mentioned live once per ask: their first note on it tells
+// them; later notes on it are defused.
+func TestTheLiveMentionIsTheFirstNotePerAsk(t *testing.T) {
+	m, sink, _, _ := answerMirror(t)
+	ctx := context.Background()
+	consoleAnswer(t, m, "alice~k", 9, answerBody(7, "go"))
+	consoleAnswer(t, m, "alice~k", 10, answerBody(7, "no"))
+	if err := m.ChatAnswer(ctx, "alice~k", 7, "askpost", "go", true); err != nil { // keeps the mark
+		t.Fatal(err)
+	}
+	consoleAnswer(t, m, "alice~k", 11, answerBody(7, "no"))
+	consoleAnswer(t, m, "alice~k", 12, answerBody(99, "go"))
+	texts := []string{}
+	for _, p := range sink.posts {
+		texts = append(texts, p.text)
+	}
+	if len(texts) != 4 || !strings.Contains(texts[0], "by @alice: go") || !strings.Contains(texts[1], "by @\u200balice: no") ||
+		!strings.Contains(texts[2], "by @\u200balice: no") || !strings.Contains(texts[3], "by @alice: go") {
+		t.Fatalf("the mentions: %q", texts)
 	}
 }

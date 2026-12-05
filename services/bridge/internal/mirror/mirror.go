@@ -154,6 +154,8 @@ type Mirror struct {
 	mentions    mentionLimit
 	answerDrops answerDropLog
 	noteLimit   noteLimit
+	folds       map[string]Fold // fold.<home>, read once (loadFolds)
+	foldsRead   bool
 	lookup      lookupState
 	clock       func() time.Time // tests: the lookup bound's and the note limit's clock
 }

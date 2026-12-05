@@ -20,7 +20,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,9 +42,13 @@ const (
 	// behind one answer for longer.
 	AnswerLookupWait = time.Minute
 	// AnswerNotesPerMinute bounds the notes per person and home: answers
-	// beyond it within a minute are counted and named in that person's next
-	// note, never posted one by one.
+	// beyond it within a minute are kept (fold.<home>) and listed in one note
+	// once that minute is over, never posted one by one.
 	AnswerNotesPerMinute = 5
+	// foldList is how many asks that one note names; the rest it counts.
+	foldList = 10
+	// foldPeople bounds the people whose counted answers wait in a home.
+	foldPeople = 256
 	// noteSkew is how far before the answer's stream time a note of it is
 	// looked for after a crash: the NATS server's and Mattermost's clocks.
 	noteSkew = 5 * time.Minute
@@ -58,17 +64,40 @@ type ConsoleAnswer struct {
 // console or as a reaction in the chat: Post is the ask's Mattermost post when
 // it was known (a stream reset gives the number another post), "" when not;
 // Choice is "" after the person took their reaction back. Pending is the
-// console answer's stream sequence while its note is being posted.
+// console answer's stream sequence while its note is being posted; Noted says
+// a note named this person for this ask already (the later ones mention them
+// defused).
 type Answer struct {
 	Post    string `json:"post"`
 	Choice  string `json:"choice"`
 	Pending uint64 `json:"pending,omitempty"`
+	Noted   bool   `json:"noted,omitempty"`
 }
 
-// Answers keeps the last Answer per ask and person in the bridge's bucket.
+// Fold is one person's console answers counted beyond their notes of a
+// minute, listed in one note once Due (unix ms) is past: the first foldList
+// asks with their last choice, More the asks beyond them, Seq the last such
+// answer's stream sequence.
+type Fold struct {
+	Due  int64       `json:"due"`
+	Seq  uint64      `json:"seq"`
+	Asks []FoldedAsk `json:"asks"`
+	More int         `json:"more,omitempty"`
+}
+
+// FoldedAsk is an ask a counted answer named, with its last choice.
+type FoldedAsk struct {
+	Ask    uint64 `json:"ask"`
+	Choice string `json:"choice"`
+}
+
+// Answers keeps the last Answer per ask and person, and a home's Folds by
+// anchor token, in the bridge's bucket.
 type Answers interface {
 	Answer(ctx context.Context, home string, ask uint64, token string) (Answer, bool, error)
 	SetAnswer(ctx context.Context, home string, ask uint64, token string, a Answer) error
+	Folds(ctx context.Context, home string) (map[string]Fold, error)
+	SetFolds(ctx context.Context, home string, f map[string]Fold) error
 }
 
 // Owners is the login service's account records (inbound.Accounts): the
@@ -212,14 +241,18 @@ func (m *Mirror) ChatAnswer(ctx context.Context, token string, ask uint64, post,
 	if m.Answers == nil || choice == "" || presence.OwnerAnchor(token) == "" {
 		return nil
 	}
-	if added {
-		return m.Answers.SetAnswer(ctx, m.Home, ask, token, Answer{Post: post, Choice: choice})
-	}
-	last, ok, err := m.Answers.Answer(ctx, m.Home, ask, token)
-	if err != nil || !ok || last.Post != post || last.Choice != choice {
+	last, _, err := m.Answers.Answer(ctx, m.Home, ask, token)
+	if err != nil {
 		return err
 	}
-	return m.Answers.SetAnswer(ctx, m.Home, ask, token, Answer{Post: post})
+	noted := last.Noted && last.Post == post
+	if added {
+		return m.Answers.SetAnswer(ctx, m.Home, ask, token, Answer{Post: post, Choice: choice, Noted: noted})
+	}
+	if last.Post != post || last.Choice != choice {
+		return nil
+	}
+	return m.Answers.SetAnswer(ctx, m.Home, ask, token, Answer{Post: post, Noted: noted})
 }
 
 // ConsoleAnswer copies the console answer data of the stream sequence seq,
@@ -250,20 +283,35 @@ func (m *Mirror) ConsoleAnswer(ctx context.Context, channelID func(context.Conte
 	if err != nil {
 		return err
 	}
-	now := Answer{Post: post, Choice: a.Choice}
-	note, err := m.needsNote(ctx, channelID, token, seq, a.Ask, now, at)
+	last, _, err := m.Answers.Answer(ctx, m.Home, a.Ask, token)
 	if err != nil {
 		return err
 	}
-	if note {
-		if err := m.limitedNote(ctx, channelID, token, seq, a, now, who, thread, at); err != nil {
-			return err
-		}
+	// a pending mark of this very message: its note was being posted
+	now := Answer{Post: post, Choice: a.Choice, Noted: last.Noted && last.Post == post || last.Pending == seq}
+	if now.Noted, err = m.noteAnswer(ctx, channelID, token, seq, a, last, now, who, thread, at); err != nil {
+		return err
 	}
 	if err := m.Answers.SetAnswer(ctx, m.Home, a.Ask, token, now); err != nil {
 		return err
 	}
 	return m.save(ctx, seq, Post{})
+}
+
+// noteAnswer posts the note the answer needs, if any, and says whether a note
+// named the person for this ask by now.
+func (m *Mirror) noteAnswer(ctx context.Context, channelID func(context.Context) (string, error),
+	token string, seq uint64, a ConsoleAnswer, last, now Answer, who, thread string, at time.Time) (bool, error) {
+	note, err := m.needsNote(ctx, channelID, seq, a.Ask, last, now, at)
+	if err != nil || !note {
+		return now.Noted, err
+	}
+	if now.Noted && !strings.HasPrefix(who, "@\u200b") {
+		// the person was told with the first note on this ask
+		who = DefuseMentions(who)
+	}
+	noted, err := m.limitedNote(ctx, channelID, token, seq, a, now, who, thread, at)
+	return now.Noted || noted, err
 }
 
 // answerOf decodes a console answer of the anchor token; the reason is why
@@ -300,11 +348,7 @@ func (m *Mirror) askThread(ctx context.Context, ask uint64) (string, string, err
 // (a crash after it, before the key was written), only when Mattermost holds
 // none with its nats_id.
 func (m *Mirror) needsNote(ctx context.Context, channelID func(context.Context) (string, error),
-	token string, seq, ask uint64, now Answer, at time.Time) (bool, error) {
-	last, ok, err := m.Answers.Answer(ctx, m.Home, ask, token)
-	if err != nil || !ok {
-		return err == nil, err
-	}
+	seq, ask uint64, last, now Answer, at time.Time) (bool, error) {
 	if last.Pending == seq {
 		if m.Notes == nil {
 			return true, nil
@@ -326,37 +370,147 @@ func (m *Mirror) needsNote(ctx context.Context, channelID func(context.Context) 
 	return true, nil
 }
 
-// limitedNote posts the note within the person's bound: the key marks it
-// pending first, so a crash after the post is found again (needsNote).
+// limitedNote posts the note within the person's bound, true when it did:
+// the key marks it pending first, so a crash after the post is found again
+// (needsNote). Beyond the bound the answer is kept for the minute's list.
 func (m *Mirror) limitedNote(ctx context.Context, channelID func(context.Context) (string, error),
-	token string, seq uint64, a ConsoleAnswer, now Answer, who, thread string, at time.Time) error {
-	ok, folded, last := m.noteLimit.take(token, m.now())
+	token string, seq uint64, a ConsoleAnswer, now Answer, who, thread string, at time.Time) (bool, error) {
+	ok, last, end := m.noteLimit.take(token, m.now())
 	if !ok {
 		m.Log.Info("bridge: a console answer counted, not noted: the person's notes of this minute are out",
 			"home", m.Home, "seq", seq, "ask", a.Ask)
-		return nil
+		return false, m.fold(ctx, token, seq, a, end)
 	}
 	pending := now
 	pending.Pending = seq
 	err := m.Answers.SetAnswer(ctx, m.Home, a.Ask, token, pending)
 	if err == nil {
-		err = m.answerNote(ctx, channelID, seq, a, AnswerNote(who, a.Choice, at)+limitNote(folded, last), thread)
+		line := AnswerNote(who, a.Choice, at)
+		if last {
+			line += fmt.Sprintf(" (%d notes this minute: further answers by the same person within it are "+
+				"listed in one note when the minute is over)", AnswerNotesPerMinute)
+		}
+		err = m.answerNote(ctx, channelID, seq, a, line, thread)
 	}
 	if err != nil {
-		m.noteLimit.giveBack(token, folded)
+		m.noteLimit.giveBack(token)
+	}
+	return err == nil, err
+}
+
+// loadFolds reads the home's waiting counted answers once (after a restart,
+// those of the bridge before it).
+func (m *Mirror) loadFolds(ctx context.Context) error {
+	if m.foldsRead {
+		return nil
+	}
+	f, err := m.Answers.Folds(ctx, m.Home)
+	if err != nil {
+		return err
+	}
+	m.folds, m.foldsRead = f, true
+	return nil
+}
+
+// fold keeps a counted answer for the person's list, due when their minute
+// ends; written before the answer's position moves.
+func (m *Mirror) fold(ctx context.Context, token string, seq uint64, a ConsoleAnswer, due time.Time) error {
+	if err := m.loadFolds(ctx); err != nil {
+		return err
+	}
+	f, ok := m.folds[token]
+	if !ok && len(m.folds) >= foldPeople {
+		m.Log.Error("bridge: too many people's counted console answers wait, this one is not listed",
+			"home", m.Home, "seq", seq, "ask", a.Ask)
+		return nil
+	}
+	if !ok {
+		f.Due = due.UnixMilli()
+	}
+	f.Seq = seq
+	f.Asks = slices.Clone(f.Asks)
+	if i := slices.IndexFunc(f.Asks, func(x FoldedAsk) bool { return x.Ask == a.Ask }); i >= 0 {
+		f.Asks[i].Choice = a.Choice
+	} else if len(f.Asks) < foldList {
+		f.Asks = append(f.Asks, FoldedAsk{Ask: a.Ask, Choice: a.Choice})
+	} else {
+		f.More++
+	}
+	next := maps.Clone(m.folds)
+	if next == nil {
+		next = map[string]Fold{}
+	}
+	next[token] = f
+	if err := m.Answers.SetFolds(ctx, m.Home, next); err != nil {
+		return err
+	}
+	m.folds = next
+	return nil
+}
+
+// FlushFolded lists each person's counted answers whose minute is over in
+// one root note of the home (RT-6.42 step 14), not waiting for their next
+// answer; the reader calls it between messages. A note Mattermost refuses
+// for good is dropped, logged; any other failure is tried at the next call.
+func (m *Mirror) FlushFolded(ctx context.Context, channelID func(context.Context) (string, error)) error {
+	if m.Answers == nil || m.Owners == nil || m.Usernames == nil {
+		return nil
+	}
+	if err := m.loadFolds(ctx); err != nil {
+		return err
+	}
+	now := m.now().UnixMilli()
+	for _, token := range slices.Sorted(maps.Keys(m.folds)) {
+		f := m.folds[token]
+		if f.Due > now {
+			continue
+		}
+		if err := m.foldNote(ctx, channelID, token, f); err != nil {
+			return err
+		}
+		next := maps.Clone(m.folds)
+		delete(next, token)
+		if err := m.Answers.SetFolds(ctx, m.Home, next); err != nil {
+			return err
+		}
+		m.folds = next
+	}
+	return nil
+}
+
+// foldNote posts one person's list.
+func (m *Mirror) foldNote(ctx context.Context, channelID func(context.Context) (string, error),
+	token string, f Fold) error {
+	anchor := presence.OwnerAnchor(token)
+	who, err := m.lookupName(ctx, anchor)
+	if err != nil {
+		m.Log.Error("bridge: the counted console answers' person not looked up, the note names the anchor",
+			"home", m.Home, "error", err)
+		who = "`" + anchor + "`"
+	}
+	cid, err := channelID(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = m.Sink.Create(ctx, cid, FoldNote(m.Home, who, f), "",
+		map[string]any{m.Prefix + "nats_id": m.natsID(f.Seq)})
+	if refused(err) {
+		m.Log.Error("bridge: the list of counted console answers refused", "home", m.Home, "error", err)
+		return nil
 	}
 	return err
 }
 
-// limitNote is what a note adds about its person's bound.
-func limitNote(folded int, last bool) string {
-	s := ""
-	if folded > 0 {
-		s += fmt.Sprintf(" (and %d more console answers by the same person before it, counted, not noted one by one)", folded)
+// FoldNote is the text of a person's list: each ask with its last choice.
+func FoldNote(home, who string, f Fold) string {
+	asks := make([]string, 0, len(f.Asks))
+	for _, a := range f.Asks {
+		asks = append(asks, fmt.Sprintf("n1:%s:%d %s", home, a.Ask, a.Choice))
 	}
-	if last {
-		s += fmt.Sprintf(" (%d notes this minute: further answers by the same person within it are counted and named in their next note)",
-			AnswerNotesPerMinute)
+	s := fmt.Sprintf("more console answers by %s within a minute than %d notes, the rest counted: %s",
+		who, AnswerNotesPerMinute, strings.Join(asks, ", "))
+	if f.More > 0 {
+		s += fmt.Sprintf(", and answers to %d more asks", f.More)
 	}
 	return s
 }
@@ -457,14 +611,14 @@ type noteLimit struct {
 }
 
 type noteWindow struct {
-	start        time.Time
-	used, folded int
+	start time.Time
+	used  int
 }
 
 // take spends one of the person's notes of the minute: false when they are
-// out (the answer is counted); else the answers counted since their last note
-// and whether this is the minute's last note.
-func (l *noteLimit) take(token string, now time.Time) (bool, int, bool) {
+// out (the answer is kept for the list); whether this is the minute's last
+// note; and when the minute ends.
+func (l *noteLimit) take(token string, now time.Time) (bool, bool, time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	w := l.by[token]
@@ -478,23 +632,20 @@ func (l *noteLimit) take(token string, now time.Time) (bool, int, bool) {
 	if now.Sub(w.start) >= time.Minute {
 		w.start, w.used = now, 0
 	}
+	end := w.start.Add(time.Minute)
 	if w.used >= AnswerNotesPerMinute {
-		w.folded++
-		return false, 0, false
+		return false, false, end
 	}
 	w.used++
-	folded := w.folded
-	w.folded = 0
-	return true, folded, w.used == AnswerNotesPerMinute
+	return true, w.used == AnswerNotesPerMinute, end
 }
 
 // giveBack undoes a take whose note failed, so its retry counts once.
-func (l *noteLimit) giveBack(token string, folded int) {
+func (l *noteLimit) giveBack(token string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if w := l.by[token]; w != nil {
 		w.used--
-		w.folded += folded
 	}
 }
 
