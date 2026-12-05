@@ -13,6 +13,7 @@ import dataclasses
 import json
 import logging
 import time
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -62,6 +63,25 @@ def test_the_protocols_body_decodes_and_drops_the_name() -> None:
     got = decode_console_answer(_body())
     assert got == ConsoleAnswer(SEQ, "go", "a" * 64)
     assert "Ann" not in repr(got) and not hasattr(got, "name")
+
+
+# The vectors the MCP server and the bridge share (#603, `tests/vectors/console-answer.json`):
+# `accepted` is this decoder's verdict; the bridge takes `accepted or rule == "name"`, so a body
+# the agent counts always reaches the bridge's note (RISK-12).
+VECTORS = json.loads((Path(__file__).parents[2] / "tests" / "vectors" / "console-answer.json").read_text())
+
+
+@pytest.mark.parametrize("case", VECTORS, ids=[c["why"] for c in VECTORS])
+def test_the_shared_vectors_hold_for_this_decoder(case: dict[str, Any]) -> None:
+    """RT-6.11 step 8: each shared case decodes or is refused exactly as the file says."""
+    body = bytes.fromhex(case["body_hex"]) if "body_hex" in case else case["body"].encode("utf-8")
+    try:
+        decode_console_answer(body)
+        accepted = True
+    except MessageError:
+        accepted = False
+    assert accepted == case["accepted"], case["why"]
+    assert (case["rule"] == "ok") == case["accepted"], case["why"]
 
 
 @pytest.mark.parametrize("body", [
