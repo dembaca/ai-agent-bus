@@ -265,13 +265,26 @@ What it does, every setting and its NATS rights:
    # for each home of CB_BRIDGE_HOMES:
    nats consumer add BUS bridge_payments-dev \
        --filter 'bus.ch.payments-dev.*' --filter 'bus.hu.payments-dev.*' \
+       --filter 'bus.ans.payments-dev.*' \
        --target 'deliver.bridge.payments-dev' --deliver new --ack explicit --wait 5m \
        --heartbeat=-1 --defaults
    nats consumer add PRESENCE bridge_presence --filter 'presence.*.*' \
        --target 'deliver.bridge.presence' --deliver last_per_subject --ack none --defaults
    ```
 
-   Its other consumers it makes itself at every start.
+   Its other consumers it makes itself at every start. The third filter,
+   `bus.ans`, carries a person's answers from the console: the bridge copies each
+   into the ask's thread as a note that mentions the person, so they see every
+   answer given in their name (at most 5 notes a minute per person, the rest listed
+   in one note once the minute is over). A home's consumer made before it gets the filter, before the console's
+   answer endpoint is used, with all three filters named again (the edit replaces
+   the list):
+
+   ```bash
+   nats consumer edit BUS bridge_payments-dev \
+       --filter 'bus.ch.payments-dev.*' --filter 'bus.hu.payments-dev.*' \
+       --filter 'bus.ans.payments-dev.*'
+   ```
 3. **Its signing key**, made with the bridge's own tool, which writes the seed to a
    file (mode 0600) and never to the terminal:
 
