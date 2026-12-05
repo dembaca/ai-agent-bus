@@ -214,7 +214,7 @@ async def elsewhere(client: ChatPort, channel_id: str, names: list[str]) -> list
                 # A NATS name (no Mattermost account), by its membership (RT-6.37): fresh,
                 # but no member of this home.
                 if await _whereabouts(client, channel_id, name) == "elsewhere":
-                    out.append(Elsewhere(name, ""))
+                    out.append(Elsewhere(name, _nats_home(client, name)))
                 continue
             home = lease.live_home(user) if user is not None else None
             if user is None or home is None or await client.is_member(channel_id, user.id):
@@ -289,6 +289,14 @@ async def _whereabouts(client: Any, channel_id: str, name: str) -> str | None:
         return None
     res = await ask(channel_id, name)
     return res if isinstance(res, str) else None
+
+
+def _nats_home(client: Any, name: str) -> str:
+    """The home of a NATS name as the login service's attestation states it (the port's
+    agent_home, RT-6.41), '' when the client is no NATS port or no record names one (#599)."""
+    home = getattr(client, "agent_home", None)
+    got = home(name) if callable(home) else ""
+    return got if isinstance(got, str) else ""
 
 
 async def unreachable(client: ChatPort, message: str, me: str, channel_id: str,
