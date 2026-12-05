@@ -200,8 +200,8 @@ memory only, so a restarted session takes whatever the bridge serves.
   configured `CB_AUTH_NAME_PREFIX`: such a session keeps the bot-id key and never
   latches, which fails safe; a deployment that sets a name prefix widens the key rule
   and the sweep's name pattern first (the lab sets none, #274). The rest:
-  [the list on #244](https://github.com/dembaca/ai-agent-bus/issues/244#issuecomment-7241115154).
-  Also open there: [how the theft notice reaches a human without a bot](https://github.com/dembaca/ai-agent-bus/issues/244#issuecomment-7239188497).
+  [the list on #244](https://github.com/dembaca/choirbus/issues/244#issuecomment-7241115154).
+  Also open there: [how the theft notice reaches a human without a bot](https://github.com/dembaca/choirbus/issues/244#issuecomment-7239188497).
   **Blockers of the flip (14c-2c):** the console's confirmation of the theft notice
   (#373; the owner's decision of 2026-11-28 22:50, ask `kmctukxmuiytxdbctbcbi1s8go`:
   without a bot the notice stays in the console until the owner confirms it) and the

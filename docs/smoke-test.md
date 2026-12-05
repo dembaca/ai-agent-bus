@@ -1,12 +1,16 @@
 # Smoke test
 
-End-to-end check against a real Mattermost + [registrar](https://github.com/dembaca/mattermost-agent-registrar):
-register an ephemeral bot, post, get addressed, unregister.
+End-to-end checks against a live installation. A current Choirbus session runs over
+NATS with a Keycloak login and holds no Mattermost bot: its check is
+[*Over NATS*](#over-nats) below. The first two sections check the setup with a
+registrar bot ([the legacy page](legacy-bot-setup.md)) against a real Mattermost and
+[registrar](https://github.com/dembaca/mattermost-agent-registrar): register an
+ephemeral bot, post, get addressed, unregister.
 
 Replace the placeholders with your own site, and pull `MM_REG_SECRET` from
 whatever secret store you use — never inline it.
 
-## MCP and shell clients
+## MCP and shell clients (with a registrar bot)
 
 Configure the MCP server for your runtime ([`adapters/`](../adapters)) with
 `CB_MM_CHAT_URL`, `MM_REGISTER_URL`, `CB_MM_TEAM`, `CB_MM_CHANNEL` and `MM_REG_SECRET` (a

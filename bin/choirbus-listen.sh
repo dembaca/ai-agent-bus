@@ -119,7 +119,7 @@ while (( $(date +%s) < UNTIL )); do
   if (( pending > 0 )); then
     ENDED_AS=event
     cb_stat wake reason=dm
-    say other "Mattermost: ${pending} unread mention(s) or DM(s) for you. Collect them with wait_for_events(timeout_sec=1), answer in their threads, then finish your turn."
+    say other "Bus: ${pending} unread mention(s) or DM(s) for you. Collect them with wait_for_events(timeout_sec=1), answer in their threads, then finish your turn."
     exit 0
   fi
   # A reaction to an open ask (RT-6.11) raises no unread counter: the server
@@ -132,7 +132,7 @@ while (( $(date +%s) < UNTIL )); do
   if (( fresh > 0 )); then
     ENDED_AS=event
     cb_stat wake reason=reaction
-    say other "Mattermost: ${fresh} reaction(s) to your ask(s). Collect them with wait_for_events(timeout_sec=1), act on the answer, call resolve_ask once it is settled, then finish your turn."
+    say other "Bus: ${fresh} reaction(s) to your ask(s). Collect them with wait_for_events(timeout_sec=1), act on the answer, call resolve_ask once it is settled, then finish your turn."
     exit 0
   fi
   coordinator=false
@@ -169,7 +169,7 @@ while (( $(date +%s) < UNTIL )); do
     if [[ "${addressed:-0}" =~ ^[0-9]+$ ]] && (( addressed > 0 )); then
       ENDED_AS=event
       cb_stat wake reason=addressed
-      say other "Mattermost: ${addressed} new post(s) for you in the work channel. Collect them with wait_for_events(timeout_sec=1), answer in their threads, then finish your turn."
+      say other "Bus: ${addressed} new post(s) for you in the work channel. Collect them with wait_for_events(timeout_sec=1), answer in their threads, then finish your turn."
       exit 0
     fi
     if [[ "${others:-0}" =~ ^[0-9]+$ ]] && (( others > 0 )) &&
@@ -178,7 +178,7 @@ while (( $(date +%s) < UNTIL )); do
       cb_stat wake reason=digest
       note=""
       [[ "${fyi:-0}" =~ ^[0-9]+$ ]] && (( fyi > 0 )) && note=", ${fyi} of them fyi"
-      say digest "Mattermost digest: ${others} post(s) in the work channel since $(cb_epoch_hhmm $(( oldest / 1000 )))${note}, none addressed to you. Skim them with wait_for_events(timeout_sec=1); act only on what needs you, then finish your turn."
+      say digest "Bus digest: ${others} post(s) in the work channel since $(cb_epoch_hhmm $(( oldest / 1000 )))${note}, none addressed to you. Skim them with wait_for_events(timeout_sec=1); act only on what needs you, then finish your turn."
       exit 0
     fi
   fi

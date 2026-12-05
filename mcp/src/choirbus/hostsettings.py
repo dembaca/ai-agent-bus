@@ -339,5 +339,5 @@ def note() -> str:
     """The session start's line while the gate is closed (hookapi.start_notes); no value."""
     if not _state.reason:
         return ""
-    return ("the AI agent bus is off in this session: the console's settings are not confirmed "
+    return ("Choirbus is off in this session: the console's settings are not confirmed "
             "(bus_info's settings say why); tell your human")

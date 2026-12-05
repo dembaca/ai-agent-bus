@@ -33,7 +33,7 @@ import pytest
 OLDER_HOSTS = ("v0.108.0", "v0.109.0")
 PKG = "choirbus"
 # The package's directory in the older hosts' tags, from before the rename to Choirbus (#356).
-TAG_PKG = "mattermost_ai_agent_bus"  # rename-choirbus: keep
+TAG_PKG = "mattermost_ai_agent_bus"  # the old name, on purpose
 SRC = Path(__file__).resolve().parents[1] / "src" / PKG
 TESTDATA = Path(__file__).parent / "testdata"
 FETCH = "git fetch origin tag v0.108.0 tag v0.109.0 --no-tags"

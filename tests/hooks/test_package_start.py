@@ -125,12 +125,17 @@ def test_rt_6_20_the_repository_comes_from_build_info_and_only_from_the_list(tmp
     from GitHub at publish time, and only one of REPOSITORIES, compared as written. Every
     other value refuses the start before any uv or git call."""
     uv, log = fake_uv
-    assert start.REPOSITORIES == ("dembaca/ai-agent-bus",)  # the rename's PR changes this one place
+    # The name before and after the repository's rename (#356, its fourth step): a package
+    # built from the release tag after the rename names the new one.
+    assert start.REPOSITORIES == ("dembaca/ai-agent-bus", "dembaca/choirbus")
+    for good in start.REPOSITORIES:
+        assert start.source(package(tmp_path / good.replace("/", "-"), repository=good), COMMIT) == good
     ran: list[object] = []
     real_run = subprocess.run
     monkeypatch.setattr(start.subprocess, "run", lambda *a, **k: ran.append(a) or real_run(*a, **k))
     venv = tmp_path / "venvs" / COMMIT
-    for i, bad in enumerate(("someone/ai-agent-bus", "dembaca/choirbus", "dembaca/ai-agent-bus.git",
+    for i, bad in enumerate(("someone/ai-agent-bus", "someone/choirbus", "dembaca/choirbus.git", "Dembaca/choirbus",
+                             "dembaca/choirbus/", "dembaca/ai-agent-bus.git",
                              "dembaca/ai-agent-bus/x", "dembaca/ai-agent-bus/", "Dembaca/ai-agent-bus",
                              "dembaca/AI-agent-bus", "DEMBACA/AI-AGENT-BUS", "", " dembaca/ai-agent-bus",
                              "dembaca/ai-agent-bus\n", "dembaca/../ai-agent-bus", "dembaca/ai-agent-bus/..",
@@ -140,7 +145,7 @@ def test_rt_6_20_the_repository_comes_from_build_info_and_only_from_the_list(tmp
                              "gitlab.com/dembaca/ai-agent-bus", "dembaca/ai-agent-bus.", "dembaca", None, 7,
                              ["dembaca/ai-agent-bus"])):
         pkg = package(tmp_path / f"bad{i}", repository=bad)
-        with pytest.raises(start.Refused, match=r"the repository .* is not one of dembaca/ai-agent-bus$"):
+        with pytest.raises(start.Refused, match=r"the repository .* is not one of dembaca/ai-agent-bus, dembaca/choirbus$"):
             start.prepare([COMMIT, str(pkg), str(venv), start.ENTRY], env_with(uv, log))
     pkg = package(tmp_path / "nokey")
     (pkg / start.BUILD_INFO).write_text(json.dumps({"commit": COMMIT, "version": "0.110.0"}))
@@ -224,11 +229,11 @@ def test_rt_6_20_a_failed_step_refuses_with_uv_s_reason_and_leaves_no_marker(tmp
     assert run.returncode == 1
     assert run.stdout == "", "uv's output never reaches the MCP stream"
     assert "Hash mismatch for `httpx==0.28.1`" in run.stderr
-    assert "ai-agent-bus: no MCP server: `uv pip install` failed (exit 1); uv's reason is above" in run.stderr
+    assert "choirbus: no MCP server: `uv pip install` failed (exit 1); uv's reason is above" in run.stderr
     assert not (venv / start.MARKER).exists()
     old = subprocess.run([sys.executable, "-I", str(SCRIPT), COMMIT, str(pkg), str(venv), start.ENTRY],
                          env=env_with(uv, log, FAKE_UV_VERSION="uv 0.12.24 (fake)"), capture_output=True, text=True)
-    assert "ai-agent-bus: no MCP server: uv 0.12.24 is older than 0.13.0" in old.stderr
+    assert "choirbus: no MCP server: uv 0.12.24 is older than 0.13.0" in old.stderr
 
 
 def test_rt_6_20_a_made_environment_runs_the_server_with_the_stdout_clean(tmp_path: Path, fake_uv) -> None:
