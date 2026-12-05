@@ -15,9 +15,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import httpx
 import pytest
 
-from mattermost_ai_agent_bus import askroute, attest, debug, gate, lease, mandate, release, server
-from mattermost_ai_agent_bus.client import MattermostAdapter
-from mattermost_ai_agent_bus.model import NoDebugEndpoint, NoMandateEndpoint
+from choirbus import askroute, attest, debug, gate, lease, mandate, release, server
+from choirbus.client import MattermostAdapter
+from choirbus.model import NoDebugEndpoint, NoMandateEndpoint
 
 from fakes import BOT, WORK
 from test_ask_mode_signed import _key, _sign, _x, record as mode_record

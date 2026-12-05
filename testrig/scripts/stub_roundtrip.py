@@ -17,7 +17,7 @@ from bus_testrig.stub import CHANNEL, M, POST, MattermostStub  # noqa: E402
 
 
 async def main() -> int:
-    from mattermost_ai_agent_bus.client import MattermostAdapter
+    from choirbus.client import MattermostAdapter
 
     async with MattermostStub() as stub:
         adapter = MattermostAdapter(base_url=stub.url, token="t", team_name="agents",

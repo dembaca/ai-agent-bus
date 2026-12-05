@@ -47,10 +47,11 @@ BUS = ("ai-agent-bus", "mattermost-agent-bus", "choirbus")
 CHANNEL = ('<channel source="plugin:ai-agent-bus:', '<channel source="plugin:mattermost-ai-agent-bus:',
            '<channel source="plugin:choirbus:')
 TRUSTED = 'from_trusted_human="true"'
-SKILL = "ai-agent-bus"
-# The skill's names: today's and the one after the rename (#356).
-SKILLS = (SKILL, "choirbus")
-LISTENER = "mm-agent-listen.sh"
+SKILL = "choirbus"
+# The skill's names: today's and the one before the rename (#356).
+SKILLS = (SKILL, "ai-agent-bus")
+# The listener under its name and under its name before the rename (#356).
+LISTENERS = ("choirbus-listen.sh", "mm-agent-listen.sh")
 CHARS_PER_TOKEN = 4
 KEYS = ("in", "read", "w5m", "w1h", "out")
 _FUNCTION = re.compile(r"<function>.*?</function>", re.S)
@@ -60,7 +61,7 @@ _TAG_KIND = re.compile(r'\bkind="([^"]*)"')
 # tag (channel.inert breaks one up), so several tags in one message split apart.
 _TAG = re.compile(r"(<channel\b[^>]*>)(.*?)(</channel>)", re.S)
 # The first line of the bus skill's text, naming its directory: the skill's own
-# folder in the plugin (`…/skills/ai-agent-bus`); its side files lie there.
+# folder in the plugin (`…/skills/choirbus`); its side files lie there.
 _SKILL_DIR = re.compile(r"^Base directory for this skill: (\S*/skills/(?:ai-agent-bus|choirbus))/?\s*$")
 
 # The token split (RT-6.9 step 2): its method number on the line, its categories, and
@@ -120,7 +121,7 @@ def _text(content: Any) -> str:
 
 def _ours(text: str) -> bool:
     """A Stop hook's feedback or a hook text from this plugin."""
-    return "Mattermost" in text or "HELLO thread" in text or LISTENER in text
+    return "Mattermost" in text or "HELLO thread" in text or any(s in text for s in LISTENERS)
 
 
 def _tool_category(name: str, inp: dict[str, Any]) -> int:
@@ -551,7 +552,7 @@ class _Scan:
         if _bus(name):
             self.ids[tid] = "wait" if name.endswith("__wait_for_events") else "bus"
             self.cats[tid] = _try(self.count, _tool_category, name, inp if isinstance(inp, dict) else {}) or OVERHEAD
-        elif name == "Bash" and LISTENER in str(inp.get("command", "")):
+        elif name == "Bash" and any(s in str(inp.get("command", "")) for s in LISTENERS):
             self.ids[tid] = "listener"
             self.cats[tid] = OVERHEAD
         else:

@@ -7,7 +7,7 @@
 #
 # Run inside the repository's checkout. The tag must be:
 #   - named exactly v<x.y.z>, without leading zeros, at most six digits a number (the
-#     console's pin rule, PIN_TAG_RE in mcp/src/mattermost_ai_agent_bus/served.py);
+#     console's pin rule, PIN_TAG_RE in mcp/src/choirbus/served.py);
 #   - an annotated tag object under refs/tags/<tag> whose own name is <tag> and which
 #     points at a commit directly;
 #   - SSH-signed, and `git verify-tag` passes against the keys of <signers file> only:

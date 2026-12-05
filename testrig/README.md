@@ -4,7 +4,7 @@ The harness that measures the bus under injected faults, so that the acceptance
 of phase 4 can compare against **today's** bus rather than memory.
 
 **What it measures:** the bus itself. `bus-run` starts two real
-`mattermost_ai_agent_bus` MCP servers — one posts with `post_message`, one
+`choirbus` MCP servers — one posts with `post_message`, one
 receives with `wait_for_events` — in front of the Mattermost stand-in
 (`stub.MattermostStub`, on `gateway.Gateway`) and, when a fault is asked for,
 the proxy (`proxy.GatewayProxy`). Every number it prints is about that path:

@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-from mattermost_ai_agent_bus.natsbus import (
+from choirbus.natsbus import (
     MAX_AGE_SEC, NAME_HASH_LEN, PRESENCE_FRESH_SEC, PresenceCard, encode_presence,
 )
 from console_server.fleet import LAST_POST_SKEW_SEC, Fleet, last_post_at, short_name
@@ -278,7 +278,7 @@ def test_cards_show_the_bot_name_the_presence_states_not_the_bus_id() -> None:
     coordinator("who"). The presence an MCP server publishes in a NATS home
     states the bot's username beside its id (natsbus.encode_presence, sent by
     NatsBus each heartbeat): the card shows it, the bus name stays the key."""
-    from mattermost_ai_agent_bus.natsbus import agent_name, owner_token
+    from choirbus.natsbus import agent_name, owner_token
     f = Fleet()
     one = agent_name("dion", "UHOSTONE")
     two = agent_name("dion", "UHOSTTWO")
@@ -513,7 +513,7 @@ def test_the_home_is_a_claim_of_its_own_not_only_the_holders() -> None:
     """716d72's finding 3: the login service grants a crown claim in the home alone
     (RT-6.38), so any claim of the agent's own names the home — a non-holder's included;
     only without one does the alphabetical first membership answer."""
-    from mattermost_ai_agent_bus.natsbus import encode_claim
+    from choirbus.natsbus import encode_claim
 
     f = Fleet()
     feed(f,
@@ -533,7 +533,7 @@ def test_the_home_is_a_claim_of_its_own_not_only_the_holders() -> None:
 def test_an_ask_records_channel_is_a_home_only_beside_a_membership() -> None:
     """716d72's finding 4: a record can outlive a lost channel; a home it names that the
     agent is no member of is no home, and every membership is then a guest of the real one."""
-    from mattermost_ai_agent_bus.natsbus import OpenAsk, encode_ask_record, encode_claim
+    from choirbus.natsbus import OpenAsk, encode_ask_record, encode_claim
 
     f = Fleet()
     feed(f,
@@ -558,7 +558,7 @@ def test_a_claim_of_a_channel_it_left_is_no_home() -> None:
     """Fable's delta review: claims never age out (the pruning takes members, asks and
     attestations), so a claim in a channel the agent has since left must not name a home
     — else the card shows a home with no coordinates edge."""
-    from mattermost_ai_agent_bus.natsbus import encode_claim
+    from choirbus.natsbus import encode_claim
 
     f = Fleet()
     feed(f,
@@ -741,7 +741,7 @@ def _stated(state: str | None, at: float = 1000.0, seq: int = 1) -> tuple[str, b
 
 
 def _ask_record(at: float, seq: int, answered: bool = False) -> tuple[str, bytes, str]:
-    from mattermost_ai_agent_bus.natsbus import OpenAsk, encode_ask_record
+    from choirbus.natsbus import OpenAsk, encode_ask_record
     record = encode_ask_record([OpenAsk(mm="a" * 26, kind="question", human="-", title="x",
                                         asked=int(at), answered=answered)], int(at))
     return f"presence.ask.dev.{AGENT_A}", record, ack("PRESENCE", "console", seq, seq, at)

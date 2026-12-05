@@ -42,7 +42,7 @@ import sys
 import tempfile
 import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, Self
@@ -53,12 +53,12 @@ log = logging.getLogger(__name__)
 
 NKEY_SEED = "nkey_seed"
 # The keychain's service of every entry this release writes; the account is the entry name.
-# The rename to Choirbus (#356) flips this one line to "choirbus-login".
-SERVICE = "mm-agent-bus-login"
+# The rename to Choirbus (#356) flipped it from "mm-agent-bus-login" in its second step.
+SERVICE = "choirbus-login"
 # Every service name of the login's entries, newest first (#356). A read looks under the one
 # this release writes first, then under the others, so a release that writes the new one and
 # one that writes the old one find each other's entries; reading the written one first leaves
-# no shadow to plant under a name nothing writes yet. The old one is read until 0.113.0 (proposed).
+# no shadow to plant under a name nothing writes yet. The old one is read until 0.113.0.
 SERVICES = ("choirbus-login", "mm-agent-bus-login")
 # How long a keychain call may take: one that hangs (a locked keychain's dialog,
 # a sandbox that denies the Mach lookup) is killed and counts as an error.
@@ -158,6 +158,10 @@ class HostFile:
         d = self.directory
         if create:
             d.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                session_file.judge_written(d.parent)  # before login/ is made in it (#356)
+            except OSError as exc:
+                raise KeyStoreError(exc.strerror or "the state folder is refused") from None
             try:
                 os.mkdir(d, 0o700)
             except FileExistsError:
@@ -553,29 +557,58 @@ def carry_login(environ: Mapping[str, str] | None = None) -> list[str]:
     folder into this release's, once (session_file.copy_dir_once: the source stays for a
     release that still reads it, only a newer source replaces a file); its long values
     (`overflow/`) too. Nothing while this release writes the oldest name, as it does until
-    the rename flips session_file.STATE_DIR_NAME. The entries copied."""
-    # The flip's PR must take each entry's lock (try_lock) around its copy.
+    the rename flips session_file.STATE_DIR_NAME. Each entry's copy holds that entry's lock
+    (_entry_lock), so a copy never overwrites a refresh written meanwhile. The entries copied."""
     new = store_directory(environ)
+    locks = HostFile(new)
+
+    def held(name: str) -> AbstractContextManager[bool]:  # one lock dir for both copies
+        return _entry_lock(locks, name)
+
     done: list[str] = []
     for old in session_file.older_state_names():
         src = store_directory(environ, old)
         if not src.is_dir() or not _login_target(new):
             continue
-        done += session_file.copy_dir_once(src, new)
-        done += session_file.copy_dir_once(src / "overflow", new / "overflow")
+        done += session_file.copy_dir_once(src, new, held)
+        done += session_file.copy_dir_once(src / "overflow", new / "overflow", held)
     return done
 
 
+@contextmanager
+def _entry_lock(locks: HostFile, name: str) -> Iterator[bool]:
+    """The lock load, refresh and store take for entry `name` (HostFile.try_lock, the file a
+    keychain store of that directory locks too), held around its copy (#356). True when held,
+    or where the file system has no locks (the store goes on without them too); False while
+    another process holds it: that entry is left, and a refresh it writes is newer anyway."""
+    try:
+        handle = locks.try_lock(name)
+    except (KeyStoreError, OSError):  # a file no entry name locks (the marker), or no locks here
+        yield True
+        return
+    if handle is None:
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        locks.unlock(handle)
+
+
 def _login_target(new: Path) -> bool:
-    """The target `login/` and its state folder exist (0700, made if missing) and both are
-    this user's real directories that nobody else can write, checked before anything is
-    written: a link there would take the refresh token behind it."""
+    """The target `login/` and its state folder exist (0700, made if missing), checked before
+    anything is written: the state folder by the rule of the folder this release writes (this
+    user's real directory, its group may write it: a shell's `mkdir -p` under umask 002 makes
+    it 0775, session_file.written_dir_problem), judged before `login/` is made in it; `login/`
+    itself this user's real directory that nobody else can write. A link there would take the
+    refresh token behind it."""
     try:
         new.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        new.mkdir(exist_ok=True, mode=0o700)
+        if not session_file.written_dir_problem(new.parent):
+            new.mkdir(exist_ok=True, mode=0o700)
     except OSError:
         return False
-    if all(session_file.trusted_dir(d) for d in (new.parent, new)):
+    if not session_file.written_dir_problem(new.parent) and session_file.trusted_dir(new):
         return True
     log.warning("key store: %s is not this user's own directory: the older login store is not copied", new)
     return False

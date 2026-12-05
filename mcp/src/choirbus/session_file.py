@@ -3,7 +3,7 @@
 session_start writes it (0600), session_end removes it; the server's exit
 touches it, and the next server of the same Claude Code session takes the bot
 over from it (RT-6.10). It lives next to the corral session files, so
-``mm-agent-sweep.sh`` sees it too: it records CB_SESSION_PID, which the sweep
+``choirbus-sweep.sh`` sees it too: it records CB_SESSION_PID, which the sweep
 uses to tell a live session from an abandoned one. No shell reads its token:
 hooks and scripts ask the server's hook API (RT-6.17), whose endpoint file is
 keyed the same way (keyed_path).
@@ -31,6 +31,7 @@ import stat
 import tempfile
 import time
 from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -46,7 +47,7 @@ def agent_prefix(values: Mapping[str, str] | None = None) -> str:
     MM_AGENT_PREFIX when set; else CB_MM_BOT_USERNAME minus the name it was
     registered with (MM_REG_BOT_NAME); else "agent-". ``values`` is the
     environment by default, or a session file's keys. Must match
-    mm_agent_prefix in bin/mm-agent-lib.sh.
+    cb_agent_prefix in bin/choirbus-lib.sh.
     """
     v = os.environ if values is None else values
     if v.get("MM_AGENT_PREFIX"):
@@ -115,12 +116,12 @@ def read_transcript(path: str | os.PathLike[str]) -> str | None:
 # rename to Choirbus). A server writes STATE_DIR_NAME; whatever looks for another process's
 # files (an endpoint file, a second server of the workspace, the hooks, the status line, the
 # sweep, the OpenCode and pi plugins) looks in every one, so a release that writes `choirbus`
-# and one that writes `mm-agent-bus` find each other. `mm-agent-bus` is read until 0.113.0 (proposed).
-# The same names: bin/mm-agent-lib.sh (mm_state_names), opencode/plugin and pi (STATE_NAMES).
+# and one that writes `mm-agent-bus` find each other. `mm-agent-bus` is read until 0.113.0.
+# The same names: bin/choirbus-lib.sh (cb_state_names), opencode/plugin and pi (STATE_NAMES).
 STATE_DIR_NAMES = ("choirbus", "mm-agent-bus")
-# The folder this release writes. The rename flips this one line; the login store of the
-# folder before it is then copied over once (older_state_names, keystore.carry_login).
-STATE_DIR_NAME = "mm-agent-bus"
+# The folder this release writes (#356, flipped in its second step); the login store of the
+# folder before it is copied over once (older_state_names, keystore.carry_login).
+STATE_DIR_NAME = "choirbus"
 
 
 def state_dir() -> Path:
@@ -184,10 +185,30 @@ def trusted_dir(path: Path, mask: int = 0o022) -> bool:
         return False
 
 
+def written_dir_problem(path: Path) -> str:
+    """Why the state folder this release writes is refused, '' when it is not (#356): owner
+    only, a real directory (not a link) of this user; the group's write bit stays allowed,
+    since a shell's `mkdir -p` under umask 002 makes it 0775. Without this, someone who can
+    write the state base could make the new folder first and have it taken as this user's.
+    The same rule: cb_state_dirs in bin/choirbus-lib.sh (`-O`), busFile in the OpenCode and
+    pi plugins. The other folders keep trusted_dir's stricter one."""
+    try:
+        return dir_problem(os.lstat(path), 0)
+    except OSError as exc:
+        return f"cannot be read ({type(exc).__name__})"
+
+
+def judge_written(d: Path) -> None:
+    """Before a write into directory `d`: when it is the state folder this release writes,
+    refuse it (OSError) unless written_dir_problem passes it (#356)."""
+    if d == host_state_dir() and (why := written_dir_problem(d)):
+        raise OSError(errno.EPERM, f"the state folder {why}", str(d))
+
+
 def other_state_dirs() -> list[Path]:
     """The state folders of the names this release does not write that a reader may trust,
     newest name first (#356): a real directory of this user that group and others cannot
-    write. The folder this release writes is not judged here: it is its own, as before."""
+    write. The folder this release writes is judged by written_dir_problem instead."""
     base = state_base()
     return [base / n for n in STATE_DIR_NAMES if n != STATE_DIR_NAME and trusted_dir(base / n)]
 
@@ -225,7 +246,8 @@ def read_private(path: Path) -> tuple[bytes, os.stat_result] | None:
 COPIED_MARK = ".copied-from"
 
 
-def copy_dir_once(src: Path, dst: Path) -> list[str]:
+def copy_dir_once(src: Path, dst: Path,
+                  held: Callable[[str], AbstractContextManager[bool]] | None = None) -> list[str]:
     """Copy the files directly in `src` into `dst` (0700, made if missing), once (#356: the
     login store, when the state folder's name changes; modelled on copy_state_once). The
     source stays where it is, so a release that still reads it finds it. Only what the
@@ -236,7 +258,9 @@ def copy_dir_once(src: Path, dst: Path) -> list[str]:
     made from its source, unless the marker `dst/.copied-from` says it was copied and the
     source is not newer than then (the store deleted it since); an existing one is replaced
     only by a source with a newer mtime. Hidden files (the locks) are not copied. The marker
-    holds the source and, per copied file, the source's mtime. The names copied."""
+    holds the source and, per copied file, the source's mtime. `held(name)`: a context around
+    one file's copy, False to leave that file (keystore._entry_lock, the entry's lock). The
+    names copied."""
     try:
         if dir_problem(os.lstat(src), 0o077):
             return []
@@ -248,9 +272,12 @@ def copy_dir_once(src: Path, dst: Path) -> list[str]:
     seen = _copied_marks(marker)
     done: list[str] = []
     for f in sorted(src.iterdir()):
+        if f.name.startswith("."):
+            continue
         try:
-            if not f.name.startswith(".") and _copy_one(f, dst, seen):
-                done.append(f.name)
+            with held(f.name) if held else nullcontext(True) as ok:
+                if ok and _copy_one(f, dst, seen):
+                    done.append(f.name)
         except OSError:
             continue
     if done:
@@ -319,7 +346,7 @@ def workspace() -> tuple[str, str]:
     first file:// root the client named (roots), else the server's working
     directory (cwd; OpenCode starts its servers there). Resolved, so a shell
     that walks up from its real directory meets the same name. Must match
-    mm_bus_file in bin/mm-agent-lib.sh (RT-6.17 step 2)."""
+    cb_bus_file in bin/choirbus-lib.sh (RT-6.17 step 2)."""
     for var in WORKSPACE_VARS:
         value = config.env(var).strip()
         if value:
@@ -386,10 +413,29 @@ def ensure_private_dir(path: Path) -> None:
         raise OSError(errno.EPERM, "writable by others", str(path))
 
 
+def make_state_dir() -> str:
+    """Make the state folder this release writes, 0700, at the server's start before
+    anything else writes there (#356): a shell's `mkdir -p` under umask 002 would make it
+    0775, and the login store's copy (keystore.carry_login) skips a folder open to the group.
+    One that is there already is judged, never tightened (another may have put files in it):
+    ensure_private_dir's reason, '' when it passes."""
+    d = host_state_dir()
+    try:
+        d.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.mkdir(d, 0o700)
+        except FileExistsError:
+            pass
+        ensure_private_dir(d)
+    except OSError as exc:
+        return exc.strerror or type(exc).__name__
+    return ""
+
+
 def _state_parent(path: Path) -> Path:
     d = path.parent
     d.mkdir(parents=True, exist_ok=True, mode=0o700)
-    # The state dir is the user's own and may be a symlink (a dotfiles setup).
+    judge_written(d)
     if os.path.islink(path):
         raise OSError(errno.ELOOP, "state file is a symlink", str(path))
     return d
@@ -430,7 +476,7 @@ def session_id() -> str:
 def keyed_path(prefix: str) -> Path:
     """A file of this session in the state dir: <prefix>-sid-<key>.env keyed on
     the session id, else <prefix>-<key>.env keyed on the workspace.
-    Must match mm_bus_file in bin/mm-agent-lib.sh."""
+    Must match cb_bus_file in bin/choirbus-lib.sh."""
     sid = session_id()
     if sid:
         return state_dir() / f"{prefix}-sid-{hashlib.sha1(sid.encode()).hexdigest()[:16]}.env"
@@ -478,7 +524,7 @@ def use_nats_name(name: str, home: str) -> None:
 
 
 # Told once the key is latched: the hook API writes it into its endpoint file (CB_STATE_KEY),
-# so mm-agent-sweep.sh keeps the name's files while this server runs (RT-6.1 step 7).
+# so choirbus-sweep.sh keeps the name's files while this server runs (RT-6.1 step 7).
 _key_listener: Callable[[], None] | None = None
 
 
@@ -533,14 +579,14 @@ def nats_state_key() -> str:
     return _nats_name[0] if _nats_name else ""
 
 
-# A state key's two forms (RT-6.2 step 9), the same as mm_state_key_re in bin/mm-agent-lib.sh:
+# A state key's two forms (RT-6.2 step 9), the same as cb_state_key_re in bin/choirbus-lib.sh:
 # a Mattermost bot id (26 [a-z0-9]) or a NATS name (25 lower-case base32, natsbus.agent_name).
 _STATE_KEY_RE = re.compile(r"[a-z0-9]{26}|[a-z2-7]{25}")
 
 
 def key_ok(key: str) -> bool:
     """Whether `key` may name a state file: exactly a Mattermost bot id (26 [a-z0-9]) or a
-    NATS name (25 [a-z2-7]), as the scripts' mm_state_key checks it. The key names files, so
+    NATS name (25 [a-z2-7]), as the scripts' cb_state_key checks it. The key names files, so
     nothing looser: no capitals (on a case-insensitive file system two names differing in
     case would share one file), no path part, dot, underscore or dash."""
     return isinstance(key, str) and bool(_STATE_KEY_RE.fullmatch(key))
@@ -1240,7 +1286,7 @@ def _copy_source(bot_id: str, name: str) -> tuple[str | None, list[int]]:
 def latch(name: str, home: str, uid: str) -> list[str]:
     """The bus has the session's NATS name `name` in `home` (RT-6.2 step 9): with plan B piece 2
     on there, take the name's lock, write the marker with the tie and the bot id even without
-    a copy (so mm-agent-sweep.sh's day rule applies to the name's files), copy the state the
+    a copy (so choirbus-sweep.sh's day rule applies to the name's files), copy the state the
     predecessor or the bot `uid` kept (_take, the intent in the marker before the copy), move
     this process's channel confirmation, and only then latch the key (use_nats_name): a hook
     that learns the key appends to a file that already holds the copy. A second process with

@@ -15,9 +15,9 @@ import httpx
 import pytest
 from fakes import BOT, WORK, FakeBus, FakeEvents, FakeRegistrar
 
-from mattermost_ai_agent_bus import asks, compose, hookapi, ownpost, sandbox, server, stats
-from mattermost_ai_agent_bus.events import ReactionEvent
-from mattermost_ai_agent_bus.model import Reaction
+from choirbus import asks, compose, hookapi, ownpost, sandbox, server, stats
+from choirbus.events import ReactionEvent
+from choirbus.model import Reaction
 
 HUMAN = "h" * 26
 MENTION = "m" * 26

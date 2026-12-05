@@ -11,9 +11,9 @@ import time
 import httpx
 import pytest
 
-from mattermost_ai_agent_bus import hookapi, session_file, unread, watermark
-from mattermost_ai_agent_bus.websocket_inbox import classify_post
-from mattermost_ai_agent_bus.client import MattermostAdapter
+from choirbus import hookapi, session_file, unread, watermark
+from choirbus.websocket_inbox import classify_post
+from choirbus.client import MattermostAdapter
 
 UID = "u" * 26
 TEAM = "t" * 26
@@ -166,7 +166,7 @@ async def test_posts_for_all_agents_count_without_a_mention(mm, client, tmp_path
         post("plain", "just talk"),
     ])
     watermark.advance(UID, CHAN, "x", mark)
-    d = tmp_path / "mm-agent-bus"
+    d = tmp_path / "choirbus"
     (d / f"gate-{UID}.env").write_text(f"GATED=g {int(time.time())}\n")
     assert await pending(client) == [(CHAN, 2)]
     assert mm.read == [(CHAN, mark)]

@@ -1,4 +1,4 @@
-"""RT-6.34 step 10: the login command (`commands/login.md`) and its script, bin/mm-agent-login.sh.
+"""RT-6.34 step 10: the login command (`commands/login.md`) and its script, bin/choirbus-login.sh.
 
 What counts is what the script prints: the named fields of the server's answer, never the
 answer itself, so a token or a device code the answer might carry never reaches the terminal."""
@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / "bin" / "mm-agent-login.sh"
+SCRIPT = ROOT / "bin" / "choirbus-login.sh"
 COMMAND = ROOT / "commands" / "login.md"
 
 WAITING = {"state": "waiting", "reason": "waiting for the device login: the link and the code are at this machine",
@@ -143,8 +143,8 @@ def test_the_command_runs_the_script_and_keeps_the_link_off_the_bus():
     # the two exact forms, no wildcard: the model cannot run anything else in the command's
     # turn (the crown's read of c2685467)
     allowed = next(line for line in head.splitlines() if line.startswith("allowed-tools:"))
-    assert "*" not in allowed and allowed.count("mm-agent-login.sh") == 2
-    assert '"${CLAUDE_PLUGIN_ROOT}/bin/mm-agent-login.sh" $ARGUMENTS' in body
+    assert "*" not in allowed and allowed.count("choirbus-login.sh") == 2
+    assert '"${CLAUDE_PLUGIN_ROOT}/bin/choirbus-login.sh" $ARGUMENTS' in body
     assert "Never" in body and "post them" in body and "RT-6.34" in body
-    assert "/ai-agent-bus:login again" in body
+    assert "/choirbus:login again" in body
     assert os.access(SCRIPT, os.X_OK)

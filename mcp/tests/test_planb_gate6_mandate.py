@@ -8,9 +8,9 @@ everything is as before, the pinned-post read included."""
 
 import pytest
 
-from mattermost_ai_agent_bus import attest, gate, lease, mandate, planb, server
-from mattermost_ai_agent_bus.client import post_of
-from mattermost_ai_agent_bus.model import ChannelUser
+from choirbus import attest, gate, lease, mandate, planb, server
+from choirbus.client import post_of
+from choirbus.model import ChannelUser
 
 from fakes import BOT, WORK
 from test_ask_mode_signed import _key, _x
@@ -329,7 +329,7 @@ GUEST_ID = "j" * 26
 
 def _nats_session(monkeypatch, c) -> None:
     """The client has a NATS port (a home configured over NATS), whatever its bus does."""
-    from mattermost_ai_agent_bus import compose
+    from choirbus import compose
 
     monkeypatch.setattr(compose, "nats_port_of", lambda client: object() if client is c else None)
 
@@ -373,7 +373,7 @@ async def test_the_test_switch_stands_in_only_for_both_pieces(monkeypatch, piece
 
 async def test_a_plain_mattermost_session_keeps_the_old_path(monkeypatch):
     """No NATS port and no source: the old path, the pinned post read as before."""
-    from mattermost_ai_agent_bus import compose
+    from choirbus import compose
 
     monkeypatch.delenv(planb.TEST_ENV, raising=False)
     monkeypatch.setattr(planb, "_source", None)

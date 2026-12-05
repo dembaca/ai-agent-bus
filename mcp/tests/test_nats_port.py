@@ -18,12 +18,12 @@ import pytest
 from fakes import BOT, WORK, FakeBus, FakeEvents, FakeRegistrar
 from test_natsbus import FakeLogin, Rig, _login_service, _unit_bus, until  # the rig fixture comes from conftest.py
 
-from mattermost_ai_agent_bus import a2a, compose, files, gate, identity, login, natsbus, owners, server
-from mattermost_ai_agent_bus import nats_port
-from mattermost_ai_agent_bus.events import PostEvent, ReactionEvent
-from mattermost_ai_agent_bus.ids import _ID, post_id_arg
-from mattermost_ai_agent_bus.model import ChannelUser, NotFound, Post, Reaction
-from mattermost_ai_agent_bus.nats_port import (
+from choirbus import a2a, compose, files, gate, identity, login, natsbus, owners, server
+from choirbus import nats_port
+from choirbus.events import PostEvent, ReactionEvent
+from choirbus.ids import _ID, post_id_arg
+from choirbus.model import ChannelUser, NotFound, Post, Reaction
+from choirbus.nats_port import (
     MergedEvents,
     NatsEvents,
     NatsPort,
@@ -35,7 +35,7 @@ from mattermost_ai_agent_bus.nats_port import (
     read_props,
     wire_props,
 )
-from mattermost_ai_agent_bus.natsbus import (
+from choirbus.natsbus import (
     Attestation,
     Event,
     Message,
@@ -44,7 +44,7 @@ from mattermost_ai_agent_bus.natsbus import (
     PersonEvent,
     PersonMessage,
 )
-from mattermost_ai_agent_bus.websocket_inbox import WebSocketInbox
+from choirbus.websocket_inbox import WebSocketInbox
 
 OTHER = "o" * 26
 HUMAN = "h" * 26
@@ -317,7 +317,7 @@ def chat_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_without_nats_homes_the_client_is_what_it_was(chat_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    from mattermost_ai_agent_bus.client import MattermostAdapter
+    from choirbus.client import MattermostAdapter
 
     client = compose.client_from_env()
     assert type(client) is compose.Remembered and type(client.port) is MattermostAdapter
@@ -330,7 +330,7 @@ def test_without_nats_homes_the_client_is_what_it_was(chat_env: None, monkeypatc
 
 def test_a_nats_home_without_login_or_url_stays_on_mattermost(
         chat_env: None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    from mattermost_ai_agent_bus.client import MattermostAdapter
+    from choirbus.client import MattermostAdapter
 
     monkeypatch.setenv("CB_NATS_HOMES", "agents")
     monkeypatch.setenv("CB_NATS_URL", "tls://nats.example:4222")
@@ -354,7 +354,7 @@ def test_a_nats_home_without_login_or_url_stays_on_mattermost(
 
 def test_a_nats_home_with_login_and_url_wraps_the_adapter_inside_remembered(
         chat_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    from mattermost_ai_agent_bus.client import MattermostAdapter
+    from choirbus.client import MattermostAdapter
 
     monkeypatch.setenv("CB_NATS_HOMES", "agents")
     monkeypatch.setenv("CB_NATS_URL", "tls://nats.example:4222")
@@ -375,7 +375,7 @@ async def test_the_event_source_is_merged_only_with_a_nats_home() -> None:
     port, inner, _ = make()
     merged = compose.event_source(compose.Remembered(port))  # type: ignore[arg-type]
     assert isinstance(merged, MergedEvents)
-    from mattermost_ai_agent_bus.mattermost_ws import MattermostEvents
+    from choirbus.mattermost_ws import MattermostEvents
 
     plain = compose.event_source(compose.Remembered(inner))  # type: ignore[arg-type]
     assert isinstance(plain, MattermostEvents)
@@ -438,7 +438,7 @@ async def test_a_server_that_is_not_reachable_is_no_end_the_bus_goes_on_trying(
 
 async def test_a_name_mismatch_at_start_is_final_and_a_passing_failure_is_tried_again(
         monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    from mattermost_ai_agent_bus import nats_port
+    from choirbus import nats_port
 
     starts: list[str] = []
 
@@ -672,7 +672,7 @@ async def test_threads_and_reads_come_from_the_memory() -> None:
     with pytest.raises(NotFound) as missing:
         await port.thread("n1:home:99")
     # #408: the bus wrote it, so the error line reads whole (0.108.0's gate hid it for "session")
-    from mattermost_ai_agent_bus.server import _cause_text
+    from choirbus.server import _cause_text
     assert _cause_text(missing.value) == "BusNotFound: the post is not in this session's NATS memory"
     # the unread count sees the newest NATS post, which Mattermost does not know
     (home,) = [c for c in await port.member_channels() if c.channel_id == WORK]
@@ -907,7 +907,7 @@ async def test_a_nats_message_claiming_trust_reaches_the_inbox_without_it(
 async def test_a_reaction_over_nats_approves_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     """An open ask is a Mattermost post (kind ask): a NATS reaction names a NATS post, so it can
     never be an answer to one (asks.is_open by the ask's own id)."""
-    from mattermost_ai_agent_bus import asks
+    from choirbus import asks
 
     port, inner, _ = make(trusted={HUMAN: "dembaca"})
     await arrive(port, "home", ALICE, 10, Message("post", "root"))
@@ -1019,7 +1019,7 @@ async def test_the_reads_of_a_nats_home_hold_a_persons_mattermost_posts_too() ->
 
 
 async def test_the_catch_up_of_the_inbox_finds_a_task_posted_while_the_websocket_was_down() -> None:
-    from mattermost_ai_agent_bus import unread
+    from choirbus import unread
 
     port, inner, _ = make()
     await arrive(port, "home", ALICE, 10, Message("post", "old"))
@@ -1030,7 +1030,7 @@ async def test_the_catch_up_of_the_inbox_finds_a_task_posted_while_the_websocket
 
 
 async def test_the_bye_reaches_the_people_of_a_nats_home_through_the_exit_handler() -> None:
-    from mattermost_ai_agent_bus import ownpost
+    from choirbus import ownpost
 
     port, inner, _ = make()
     hello = await port.post("`HELLO` · hi", props=a2a.props("`HELLO` · hi", kind="hello"))
@@ -1226,7 +1226,7 @@ async def test_a_stream_given_out_and_never_read_leaves_no_entry() -> None:
 async def test_the_nats_lane_has_no_floor_of_this_hosts_clock(monkeypatch: pytest.MonkeyPatch) -> None:
     """unread.after lays the floor (the bot's creation, a day back) only on Mattermost's
     lane: a NATS post whose server clock is two days behind still counts."""
-    from mattermost_ai_agent_bus import unread
+    from choirbus import unread
 
     port, inner, _ = make()
     await port._on_event(Event("home", ALICE, 10, time.time() - 2 * 86400, Message("post", "behind")))
@@ -1322,7 +1322,7 @@ async def test_a_nats_sender_is_never_mandated_even_under_the_holders_name(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.36 step 5, RT-6.26: over NATS nothing is mandated, explicitly, not only because
     the names do not match: here the mandate's holder has the NATS sender's very name."""
-    from mattermost_ai_agent_bus import mandate
+    from choirbus import mandate
 
     port, inner, _ = make()
     client = compose.Remembered(port)  # type: ignore[arg-type]
@@ -1377,7 +1377,7 @@ async def test_the_presence_of_a_nats_sender_is_its_nats_presence() -> None:
 async def test_a_nats_agent_mentioned_is_gone_only_when_its_presence_is_not_fresh() -> None:
     """RT-6.21 for an agent whose HELLO came over NATS: no lease on Mattermost, its NATS
     presence says whether it is here (RT-6.37)."""
-    from mattermost_ai_agent_bus import departed
+    from choirbus import departed
 
     port, inner, fake = make()
     assert fake is not None
@@ -1393,7 +1393,7 @@ async def test_a_nats_agent_mentioned_is_gone_only_when_its_presence_is_not_fres
 
 
 async def test_the_crown_flag_of_a_nats_sender_changes_nothing() -> None:
-    from mattermost_ai_agent_bus import tasks
+    from choirbus import tasks
 
     port, _ = _split_port()
     await arrive(port, "home", ALICE, 10, Message("post", "`TASK` · do it", props={"x_a2a_kind": "task"}))
@@ -1409,7 +1409,7 @@ async def test_the_crown_flag_of_a_nats_sender_changes_nothing() -> None:
 # --- bounds -----------------------------------------------------------------------------------------------
 
 async def test_the_reactions_of_a_post_are_capped(caplog: pytest.LogCaptureFixture) -> None:
-    from mattermost_ai_agent_bus.nats_port import MAX_REACTIONS
+    from choirbus.nats_port import MAX_REACTIONS
 
     port, _, _ = make()
     await arrive(port, "home", ALICE, 10, Message("post", "root"))
@@ -1429,7 +1429,7 @@ async def test_the_reactions_of_a_post_are_capped(caplog: pytest.LogCaptureFixtu
 
 async def test_the_queues_are_bounded_and_drop_with_a_log_line(
         monkeypatch: pytest.LogCaptureFixture, caplog: pytest.LogCaptureFixture) -> None:
-    from mattermost_ai_agent_bus import nats_port
+    from choirbus import nats_port
 
     monkeypatch.setattr(nats_port, "MAX_QUEUE", 3)  # type: ignore[attr-defined]
     port, _, _ = make()
@@ -1560,7 +1560,7 @@ def test_a_channel_name_must_match_whole_not_up_to_a_newline() -> None:
 def test_a_start_failure_is_final_only_when_waiting_does_not_cure_it() -> None:
     import json
 
-    from mattermost_ai_agent_bus.nats_port import _final
+    from choirbus.nats_port import _final
 
     for final in (NameMismatch("x"), ValueError("wrong settings"), NatsPortError("x"),
                   login.ApprovalDenied("no"), login.WrongHuman("w"), login.ConfigError("c")):
@@ -1575,7 +1575,7 @@ async def test_the_nats_posts_of_a_home_have_a_read_mark_of_their_own(monkeypatc
     """The NATS server's clock runs ahead of Mattermost's: a NATS post handed over moves only
     the NATS lane's mark, so a person's post that comes later with an earlier time still
     counts as waiting and is caught up (RT-6.2, RT-6.36)."""
-    from mattermost_ai_agent_bus import unread, watermark
+    from choirbus import unread, watermark
 
     port, inner, _ = make()
     client = compose.Remembered(port)  # type: ignore[arg-type]
@@ -1611,7 +1611,7 @@ async def test_the_nats_posts_of_a_home_have_a_read_mark_of_their_own(monkeypatc
 async def test_a_quiet_nats_home_is_not_read_for_the_count(monkeypatch: pytest.MonkeyPatch) -> None:
     """Each lane's newest post against its own mark: agents talking over NATS while nobody
     posts on Mattermost cost the pending count no request."""
-    from mattermost_ai_agent_bus import unread, watermark
+    from choirbus import unread, watermark
 
     port, inner, _ = make()
     await arrive(port, "home", ALICE, 10, Message("post", "from nats"))
@@ -1633,7 +1633,7 @@ async def test_a_quiet_nats_home_is_not_read_for_the_count(monkeypatch: pytest.M
 
 
 def test_a_post_moves_the_mark_of_its_own_lane() -> None:
-    from mattermost_ai_agent_bus import watermark
+    from choirbus import watermark
 
     assert watermark.lane(WORK, "n1:home:7") == f"{WORK}:nats"
     assert watermark.lane(WORK, "h" * 26) == WORK
@@ -1778,7 +1778,7 @@ async def test_the_bridges_copies_and_reactions_wake_no_one() -> None:
 async def _had(port: NatsPort, inner: FakeBus, *seqs: int) -> None:
     """The session received these NATS posts (their own lane read), and Mattermost's clock
     is a minute back, so the copies after are settled (COPY_SETTLE_SEC)."""
-    from mattermost_ai_agent_bus import watermark
+    from choirbus import watermark
 
     for seq in seqs:
         await arrive(port, "home", ALICE, seq, Message("post", f"nats {seq}"))
@@ -1794,7 +1794,7 @@ def _copy(inner: FakeBus, pid: str, seq: int, home: str = "home") -> None:
 async def test_the_count_passes_the_bridges_copies(monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.36 step 4: copies leave nothing in the read, so the Mattermost lane's mark passes
     them: the next count does not read them again."""
-    from mattermost_ai_agent_bus import unread, watermark
+    from choirbus import unread, watermark
 
     port, inner = bridged()
     await _had(port, inner, 10)
@@ -1821,7 +1821,7 @@ async def test_the_count_never_passes_a_post_the_read_did_not_show(monkeypatch: 
     """RT-6.36 step 4: the mark passes only posts the port identified as the bridge's copies, up to
     the first post that is none: a person's post behind copies, which the merged read does not show,
     stops it; never the lane's newest."""
-    from mattermost_ai_agent_bus import unread, watermark
+    from choirbus import unread, watermark
 
     port, inner = bridged()
     await _had(port, inner, 10, 11)
@@ -1875,7 +1875,7 @@ async def test_a_copy_at_the_same_time_as_a_persons_post_is_not_passed() -> None
 async def test_a_cut_read_or_a_young_copy_is_not_passed(monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.36 step 4: a read of COPY_READ_CAP posts may be cut and passes nothing; a copy younger
     than COPY_SETTLE_SEC is not passed (a replica may still lack a post before it)."""
-    from mattermost_ai_agent_bus import nats_port
+    from choirbus import nats_port
 
     port, inner = bridged()
     await _had(port, inner, 10, 11)
@@ -1909,7 +1909,7 @@ async def test_a_copy_of_a_post_the_session_never_had_stays_in_the_reads() -> No
 
 async def test_a_bridge_bot_found_later_is_read_again_after_the_ttl(monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.36 step 4: "no bot account" holds BRIDGE_TTL_SEC, not for the process's life."""
-    from mattermost_ai_agent_bus import nats_port
+    from choirbus import nats_port
 
     port, inner, _ = make(bridge_bot="bridge-bot")
     await _had(port, inner, 10)
@@ -2112,7 +2112,7 @@ async def test_a_direct_message_goes_between_two_agents_over_nats(
     `<bus>.dm.<bob>.<alice>` and reaches bob as a DM event with no channel. carol, the third
     agent of the home, is not the recipient: her consumer carries only her own
     `deliver.<carol>.dm`, so nothing of that DM reaches her."""
-    from mattermost_ai_agent_bus import nats_port
+    from choirbus import nats_port
 
     monkeypatch.setattr(nats_port.planb, "on", lambda piece, channel: piece == 3)  # the switch
     alice, a_inner = await _agent(rig, "alice")
@@ -2233,7 +2233,7 @@ async def test_whereabouts_of_a_name_in_a_nats_home() -> None:
 async def test_start_links_the_bot_and_announces_membership_of_every_channel_not_the_crown(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.37: membership of the homes and the guests, never a crown claim."""
-    from mattermost_ai_agent_bus import lease, nats_port
+    from choirbus import lease, nats_port
 
     made: list[FakeNats] = []
 
@@ -2268,7 +2268,7 @@ async def test_start_links_the_bot_and_announces_membership_of_every_channel_not
 
 async def test_a_bad_bot_id_does_not_stop_the_nats_home(monkeypatch: pytest.MonkeyPatch,
                                                          caplog: pytest.LogCaptureFixture) -> None:
-    from mattermost_ai_agent_bus import lease, nats_port
+    from choirbus import lease, nats_port
 
     made: list[FakeNats] = []
 
@@ -2300,8 +2300,8 @@ def test_the_since_cursor_comes_from_the_read_marks_nats_lane() -> None:
     `n1:<channel>:<seq>`; its sequence and the post's server time are the first CONNECT's
     cursor. A lane for another channel, a malformed id and a seq past 2^63-1 are ignored, and
     a post that never reached a mark (only queued) gives no cursor."""
-    from mattermost_ai_agent_bus import watermark
-    from mattermost_ai_agent_bus.nats_port import _since_from_read_mark
+    from choirbus import watermark
+    from choirbus.nats_port import _since_from_read_mark
 
     assert watermark.advance(BOT, f"{WORK}:nats", "n1:home:7", 5_000)
     assert watermark.advance(BOT, f"{OTHER}:nats", "n1:other:9", 6_000)
@@ -2350,7 +2350,7 @@ async def test_the_first_connect_names_the_read_marks_cursor_and_a_bye_keeps_it(
     """#213, RT-6.35 step 3: the first CONNECT's cursor comes from the read mark's NATS lane.
     A graceful bye deletes nothing, so the next server of a kept bot sends it again and the
     consumer it recreates replays the absence."""
-    from mattermost_ai_agent_bus import lease, nats_port, watermark
+    from choirbus import lease, nats_port, watermark
 
     made: list[dict[str, Any]] = []
 
@@ -2400,7 +2400,7 @@ async def test_the_bot_name_falls_back_to_the_environment_then_to_nothing(
 
 def _dm_switch(monkeypatch: pytest.MonkeyPatch, on: bool = True) -> None:
     """The home's DM switch, `planb.on(3, home)`: piece 1 brings the channel directory's."""
-    from mattermost_ai_agent_bus import nats_port
+    from choirbus import nats_port
 
     monkeypatch.setattr(nats_port.planb, "on", lambda piece, channel: on and piece == 3)
 
@@ -2524,7 +2524,7 @@ async def test_a_dm_relay_is_for_a_session_without_a_bot_only(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.47: with a bot of its own a session DMs on Mattermost; without one the bridge sends
     with the agent's own bot, and the answer names the recipient's username."""
-    from mattermost_ai_agent_bus import requests
+    from choirbus import requests
 
     sent: list[dict[str, Any]] = []
 
@@ -2724,7 +2724,7 @@ async def test_a_relay_refuses_an_ask_a_bridge_agent_bot_and_says_no_relay_yet(
     """RT-6.36 step 7, #465 cross-review: an ask is for a person, never relayed; a bridge
     agent bot's agent is on NATS without a lane, so the relay is no way to it; and a bridge
     without the kind says so in plain words."""
-    from mattermost_ai_agent_bus import requests
+    from choirbus import requests
 
     sent: list[Any] = []
 
@@ -2814,7 +2814,7 @@ async def test_post_message_through_the_bridge_answers_with_the_relay(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.47: a session with no Mattermost path sends through the bridge with its own bot,
     and the answer says so; the bridge's refusal is the tool's, in its words."""
-    from mattermost_ai_agent_bus.requests import RequestError
+    from choirbus.requests import RequestError
 
     port, _, _ = make()
     monkeypatch.setattr(identity, "bot_less", lambda client: True)
@@ -2928,7 +2928,7 @@ async def test_a_direct_message_has_no_thread_to_answer_in(monkeypatch: pytest.M
 async def test_a_dm_over_nats_clears_the_open_dms_from_that_agent(monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.2 step 2: a DM answered by a DM is settled - it has no thread to clear it, so the
     send clears that agent's open DMs, or the turn end reminds of an id that cannot be answered."""
-    from mattermost_ai_agent_bus import unanswered
+    from choirbus import unanswered
 
     _dm_switch(monkeypatch)
     port, inner, fake = make()
@@ -2962,7 +2962,7 @@ async def test_a_dm_back_on_mattermost_settles_the_open_nats_dm(monkeypatch: pyt
     """RT-6.2 step 2: the answer to a NATS DM may itself stay on Mattermost (the recipient takes
     no DMs over NATS). That record has no channel to match, so it is cleared by the agent the
     DM goes to - and a status-only DM answers nothing, as in a thread."""
-    from mattermost_ai_agent_bus import unanswered
+    from choirbus import unanswered
 
     _dm_switch(monkeypatch)  # the piece is on here, the recipient's own flag is off
     port, inner, fake = make()
@@ -3008,8 +3008,8 @@ async def test_with_the_piece_off_dm_agent_still_reads_the_link(monkeypatch: pyt
 def test_with_links_keeps_what_the_port_attached_beside_the_json() -> None:
     """#503: with_links reads a post again from its JSON; its reactions, reply count and files are the
     port's own and stay as the post has them, and a bare Post gets its ask title from the JSON."""
-    from mattermost_ai_agent_bus.client import post_of, with_links
-    from mattermost_ai_agent_bus.model import FileInfo, Reaction
+    from choirbus.client import post_of, with_links
+    from choirbus.model import FileInfo, Reaction
 
     raw = {"id": "p" * 26, "channel_id": "c" * 26, "user_id": "hu:bob", "create_at": 1, "message": "see x",
            "props": {"a2a": {"v": 1, "kind": a2a.ASK}, "attachments": [{"title": "deploy?"}]}}
@@ -3031,7 +3031,7 @@ def test_with_links_keeps_what_the_port_attached_beside_the_json() -> None:
     assert got.reply_count == 4 and [f.id for f in got.files] == ["f1", "f2"]
     # a reaction the port attached none of comes back from the JSON with Mattermost's own user id, and a
     # session over NATS names its trusted humans `hu:<anchor>` (piece 4): it is shown, never trusted
-    from mattermost_ai_agent_bus import slim
+    from choirbus import slim
     mm_user = "m" * 26
     with_json = post_of({**raw, "metadata": {"reactions": [
         {"user_id": mm_user, "post_id": base.id, "emoji_name": "+1", "create_at": 5}]}})

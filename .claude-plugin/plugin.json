@@ -1,5 +1,5 @@
 {
-  "name": "ai-agent-bus",
+  "name": "choirbus",
   "displayName": "AI agent bus",
   "description": "AI agent bus: coordinate coding agents in a team's Mattermost channels, over NATS with a bridge to Mattermost or over Mattermost itself: an MCP server with an inbox for mentions, DMs and watched channels, and a shell CLI.",
   "version": "0.110.0",
@@ -18,14 +18,14 @@
     "coordination"
   ],
   "mcpServers": {
-    "ai-agent-bus": {
+    "choirbus": {
       "command": "uv",
       "args": [
         "run",
         "--locked",
         "--directory",
         "${CLAUDE_PLUGIN_ROOT}/mcp",
-        "mattermost-ai-agent-bus-mcp"
+        "choirbus-mcp"
       ]
     }
   }

@@ -1,4 +1,4 @@
-"""RT-6.6 the status by hand and from the host session hooks: mm-agent-status.sh
+"""RT-6.6 the status by hand and from the host session hooks: choirbus-status.sh
 (docs/arc42/06-runtime-view.md). The lease and the crown are the MCP server's
 (mcp/tests/test_lease.py). By hand the script is the server's client (RT-6.17);
 only the host hooks, with the token on fd 3, write a status themselves."""
@@ -11,9 +11,9 @@ import time
 
 import pytest
 from conftest import CHANNEL, ME, TEAM, VSEG, hook_api
-from mattermost_ai_agent_bus import lease
+from choirbus import lease
 
-STATUS = "bin/mm-agent-status.sh"
+STATUS = "bin/choirbus-status.sh"
 
 
 def live_crown(run) -> None:

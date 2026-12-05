@@ -1,5 +1,5 @@
 """The console's NATS side against a real nats-server (2.15.3, as the mcp
-transport tests: ``CB_TEST_NATS=1`` (``MM_TEST_NATS``, its old name, read until 0.113.0 (proposed)) and a binary in ``MM_NATS_SERVER``;
+transport tests: ``CB_TEST_NATS=1`` (``MM_TEST_NATS``, its old name, read until 0.113.0) and a binary in ``MM_NATS_SERVER``;
 CI downloads it).
 
 The lab in miniature, without the login service: an admin makes the
@@ -32,8 +32,8 @@ from nats.aio.client import Client as NatsClient
 
 from console_server import auth, config, notices
 from console_server.nats_read import PersonReader, View
-from mattermost_ai_agent_bus import natsbus
-from mattermost_ai_agent_bus.natsbus import decode_presence, encode_presence
+from choirbus import natsbus
+from choirbus.natsbus import decode_presence, encode_presence
 
 pytestmark = pytest.mark.skipif(
     (os.environ.get("CB_TEST_NATS") or os.environ.get("MM_TEST_NATS")) != "1" or not (
@@ -249,7 +249,7 @@ async def test_a_line_with_hourly_buckets_passes_the_real_stream(rig) -> None:
     """#290, RT-6.43 steps 7 and 8: a part with `post_hours` for a whole day, every bus word
     in every hour, as the MCP server publishes it (stats.nats_body), passes the STATS
     stream's 8 KiB per message and reaches the console's book with its hours."""
-    from mattermost_ai_agent_bus import stats
+    from choirbus import stats
 
     admin: NatsClient = rig["admin"]
     r: PersonReader = rig["good"]

@@ -1,7 +1,7 @@
 """Hook API: the turn hooks and the shell scripts ask the MCP server, not
 Mattermost (RT-6.17 in docs/arc42/06-runtime-view.md).
 
-The hooks (hooks/*.sh) and the scripts an agent runs (bin/mm-agent-listen.sh,
+The hooks (hooks/*.sh) and the scripts an agent runs (bin/choirbus-listen.sh,
 -post, -poll, -status) hold no bot token. They call this small HTTP API
 instead, served next to the WebSocket inbox in the server's event loop:
 
@@ -44,7 +44,7 @@ instead, served next to the WebSocket inbox in the server's event loop:
                             channel: the home, a guest channel or the lobby by
                             name (RT-6.22), any other a 400, nothing joined
     POST /v1/reply          {root_id, message, channel_id?, to?, kind?, files?} → what
-                            reply_in_thread returns (mm-agent-post.sh): the tools'
+                            reply_in_thread returns (choirbus-post.sh): the tools'
                             own code (server.py), not a second implementation
     GET  /v1/turn-end       {action: drain|answer|signoff|idle, reason?, banner?, pending?,
                             posts?, listen_since?, listen_until?} (?drains=N&signoff_asked=0|1
@@ -237,7 +237,7 @@ def served(client: ChatPort) -> bool:
 
 
 def file_path() -> Path:
-    """Where the hooks find endpoint and key (mm_bus in bin/mm-agent-lib.sh)."""
+    """Where the hooks find endpoint and key (cb_bus in bin/choirbus-lib.sh)."""
     return session_file.keyed_path(FILE_PREFIX)
 
 
@@ -283,7 +283,7 @@ class HookAPI:
 
     def _note_state_key(self) -> None:
         """The kept state's key became the NATS name (RT-6.2 step 9): into the file, while
-        it is this server's, so mm-agent-sweep.sh keeps that name's files (RT-6.1 step 7)."""
+        it is this server's, so choirbus-sweep.sh keeps that name's files (RT-6.1 step 7)."""
         if self._file is None:
             return
         try:
@@ -420,6 +420,7 @@ class HookAPI:
             log.warning("hook API: %s", self.warning())
             return
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        session_file.judge_written(path.parent)  # the key goes only into this user's folder (#356)
         tmp = path.with_name(path.name + ".tmp")
         tmp.unlink(missing_ok=True)
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -437,7 +438,7 @@ class HookAPI:
                       **({"CB_BUS_CLIENT": self.client} if self.client else {}),
                       # The harness session this server serves, hashed as the latch's marker
                       # (#469): a shell of another session in the same workspace finds this
-                      # file and must refuse it (mm_bus_file, RT-6.17 step 2).
+                      # file and must refuse it (cb_bus_file, RT-6.17 step 2).
                       "CB_TIE": session_file.tie()}
             fh.write("".join(f"{k}={v}\n" for name, value in values.items()
                              for k, v in config.both(name, value).items()))
@@ -782,7 +783,7 @@ async def me(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]
                  "project": project, "crown_until": lease.crown_until(uid),
                  "channel": session_file.key_ok(uid) and channel.confirmed(uid),
                  # The key of the kept state when it is not the bot id (RT-6.2 step 9): the NATS
-                 # name with plan B piece 2 on; the hooks' files follow it (mm_state_key).
+                 # name with plan B piece 2 on; the hooks' files follow it (cb_state_key).
                  **({"state_key": key} if (key := session_file.state_key(uid)) != uid else {})}
 
 
@@ -988,7 +989,7 @@ async def posts(client: ChatPort, query: Mapping[str, str], body: Mapping[str, A
     thread this agent posted in / started, read from the whole thread
     (gate.in_thread: one read per root, kept), so the listener and /v1/wake
     see their threads beyond the last MAX_POSTS posts; they add to what
-    those posts show, never remove. mm-agent-poll.sh reads them too."""
+    those posts show, never remove. choirbus-poll.sh reads them too."""
     since, limit = query.get("since", ""), query.get("limit", "60")
     if not (since or limit).isdigit():
         raise BadRequest("since: epoch ms, limit: a count")
@@ -1014,7 +1015,7 @@ async def posts(client: ChatPort, query: Mapping[str, str], body: Mapping[str, A
         mine = await _my_threads(client, raw, uid) if since else {}
         agent_threads = await _agent_threads(client, raw, uid) if lease.crown_held(uid) else set()
     gated, absent = gate.gated(uid), gate.absent(uid)
-    # Which channel this is, for mm-agent-poll.sh to say: as asked, else the work channel's name.
+    # Which channel this is, for choirbus-poll.sh to say: as asked, else the work channel's name.
     return 200, {"channel": query.get("channel", "") or client.work_channel_name,
                  "posts": [_slim(p, agents, gated, absent, agent_threads, mine) for p in raw]}
 
@@ -1106,7 +1107,7 @@ async def usage_route(client: ChatPort, query: Mapping[str, str],
     return 200, {"ok": True}
 
 
-# The counters the hooks and the listener note (bin/mm-agent-lib.sh mm_stat).
+# The counters the hooks and the listener note (bin/choirbus-lib.sh cb_stat).
 STAT_KINDS = frozenset({"turn", "turn_end", "block", "compact", "wake", "transcript", "inject", "usage"})
 MAX_STAT_FIELDS = 4
 MAX_STAT_VALUE = 4096
@@ -1131,7 +1132,7 @@ async def reminded(client: ChatPort, query: Mapping[str, str], body: Mapping[str
 
 async def stat(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
     """One overhead counter for this session (RT-6.9) into the server's own
-    stats file. Names and values only, as mm_stat writes them; a transcript
+    stats file. Names and values only, as cb_stat writes them; a transcript
     path is read at session end only where stats.transcript allows."""
     kind = body.get("k")
     if kind not in STAT_KINDS:
@@ -1202,7 +1203,7 @@ def _tools() -> Any:
 
 async def post_route(client: ChatPort, query: Mapping[str, str],
                      body: Mapping[str, Any]) -> Reply:
-    """post_message for the shell (mm-agent-post.sh): the tool's own code,
+    """post_message for the shell (choirbus-post.sh): the tool's own code,
     its result, refusals included (RT-6.17)."""
     tools = _tools()
     if tools is None:
@@ -1229,7 +1230,7 @@ async def _post_channel(client: ChatPort, name: str) -> str:
 
 async def reply_route(client: ChatPort, query: Mapping[str, str],
                       body: Mapping[str, Any]) -> Reply:
-    """reply_in_thread for the shell (mm-agent-post.sh --root)."""
+    """reply_in_thread for the shell (choirbus-post.sh --root)."""
     tools = _tools()
     if tools is None:
         return 503, {"error": "the MCP server is not loaded yet"}

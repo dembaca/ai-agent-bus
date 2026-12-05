@@ -1,7 +1,7 @@
 """Tests for classify_post."""
 
-from mattermost_ai_agent_bus.client import post_of
-from mattermost_ai_agent_bus.websocket_inbox import classify_post
+from choirbus.client import post_of
+from choirbus.websocket_inbox import classify_post
 
 BOT_ID = "botuserid123"
 BOT_USER = "agent-cursor-1"

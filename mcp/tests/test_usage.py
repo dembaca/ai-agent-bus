@@ -9,9 +9,9 @@ import time
 import httpx
 import pytest
 
-from mattermost_ai_agent_bus import a2a, hookapi, lease, ownpost, tasks, turnend, usage
-from mattermost_ai_agent_bus.model import Refused
-from mattermost_ai_agent_bus.model import RosterEntry
+from choirbus import a2a, hookapi, lease, ownpost, tasks, turnend, usage
+from choirbus.model import Refused
+from choirbus.model import RosterEntry
 
 from fakes import FakeChat, HookClient, post_of
 
@@ -65,7 +65,7 @@ async def test_the_endpoint_keeps_the_last_report_and_logs_once(api, caplog):
     """RT-6.17 /v1/usage: 200 {ok}; the last report per session in memory;
     one log line whether rate_limits came (ADR-008 open question)."""
     h = await api(HookClient(uid=UID))
-    caplog.set_level(logging.INFO, logger="mattermost_ai_agent_bus.usage")
+    caplog.set_level(logging.INFO, logger="choirbus.usage")
     r = await h.post("/v1/usage", json={"ctx": 30, "ctx_size": 200000})
     assert r.status_code == 200 and r.json() == {"ok": True}
     assert (await h.post("/v1/usage", json={"ctx": 31})).status_code == 200
@@ -259,7 +259,7 @@ def test_the_roster_row_carries_the_numbers_of_its_status_text():
 
 
 async def test_the_roster_reads_others_from_their_status_and_the_own_row_from_memory():
-    from mattermost_ai_agent_bus import server
+    from choirbus import server
 
     usage.reset()
     usage.record({"ctx": 11, "cost_usd": 3.0}, now=time.time())
@@ -510,7 +510,7 @@ async def test_a_4xx_ends_the_line_for_this_window(api, monkeypatch, caplog):
 
     c = Refusing(uid=UID)
     h = await api(c)
-    with caplog.at_level(logging.INFO, logger="mattermost_ai_agent_bus.lease"):
+    with caplog.at_level(logging.INFO, logger="choirbus.lease"):
         for ctx in (86, 87, 88, 89):
             await h.post("/v1/usage", json={"ctx": ctx})
     assert c.tries == 1 and not usage.ctx_line_due()

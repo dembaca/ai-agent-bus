@@ -6,10 +6,10 @@ import time
 import pytest
 
 from fakes import FakeEvents, frames
-from mattermost_ai_agent_bus.client import post_of, with_links
-from mattermost_ai_agent_bus import watermark
-from mattermost_ai_agent_bus.model import Me, UnreadChannel
-from mattermost_ai_agent_bus.websocket_inbox import WebSocketInbox
+from choirbus.client import post_of, with_links
+from choirbus import watermark
+from choirbus.model import Me, UnreadChannel
+from choirbus.websocket_inbox import WebSocketInbox
 
 
 class _FakeClient:
@@ -92,7 +92,7 @@ async def test_a_channel_given_only_by_id_is_watched_and_counted(monkeypatch):
     """RT-6.2 step 1: with only MM_PROJECT_CHANNEL_ID set (no project channel
     name), the inbox watches that channel, and the hook API counts from the
     same list: what the Stop hook counts is what wait_for_events delivers."""
-    from mattermost_ai_agent_bus import hookapi
+    from choirbus import hookapi
 
     proj = "p" * 26
     monkeypatch.setenv("CB_MM_PROJECT_CHANNEL_ID", proj)
@@ -226,7 +226,7 @@ async def test_newer_wait_supersedes_pending_one():
     """RT-6.2 step 4: a backgrounded listener must not swallow the next event."""
     import asyncio
 
-    from mattermost_ai_agent_bus.websocket_inbox import ClassifiedEvent
+    from choirbus.websocket_inbox import ClassifiedEvent
 
     inbox = WebSocketInbox(client=_FakeClient(), source=FakeEvents())  # pretend connected
     stale = asyncio.create_task(inbox.wait_for_events(timeout_sec=30))
@@ -311,7 +311,7 @@ async def test_a_post_queued_behind_the_watermark_holds_it_back():
     """RT-6.2: a post on its way while the bot posted in the same channel
     reaches the queue behind the mark, which the bot's own post moved: the mark
     goes back before it, so the pending count still sees it until handed over."""
-    from mattermost_ai_agent_bus.websocket_inbox import ClassifiedEvent
+    from choirbus.websocket_inbox import ClassifiedEvent
     client = _BackfillClient([])
     inbox = WebSocketInbox(client=client, source=FakeEvents())
     inbox._bot_user_id = "bot1"
@@ -331,7 +331,7 @@ async def test_a_post_queued_behind_the_watermark_holds_it_back():
 async def test_mentions_and_dms_come_first_and_the_rest_stays_unread():
     """RT-6.2: max_events must not cut off the message that wants an answer, and
     a channel with posts still queued must not be marked read."""
-    from mattermost_ai_agent_bus.websocket_inbox import ClassifiedEvent
+    from choirbus.websocket_inbox import ClassifiedEvent
     client = _BackfillClient([])
     inbox = WebSocketInbox(client=client, watched_channel_ids={"proj"}, source=FakeEvents())
     inbox._bot_user_id = "bot1"

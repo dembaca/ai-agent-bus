@@ -14,9 +14,9 @@ import time
 
 import pytest
 
-from mattermost_ai_agent_bus import attest, lease, mandate, owners, release
-from mattermost_ai_agent_bus.client import post_of
-from mattermost_ai_agent_bus.model import CrownNotKnown
+from choirbus import attest, lease, mandate, owners, release
+from choirbus.client import post_of
+from choirbus.model import CrownNotKnown
 
 from fakes import WORK
 from test_ask_mode_signed import _key, _sign

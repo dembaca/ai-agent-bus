@@ -1,7 +1,9 @@
-"""#356, the rename to Choirbus, first step: the MCP server finds the names `choirbus` will use
-beside today's, and still writes today's. The state folder (`mm-agent-bus`, read until 0.113.0 (proposed))
-and `choirbus`; the keychain service `mm-agent-bus-login` and `choirbus-login`; the plugin, the
-channel entry, the MCP server key and the skill under the name `choirbus`."""
+"""#356, the rename to Choirbus: the first step made the MCP server find the names `choirbus`
+beside the old ones, the second flipped what it writes. The state folder `choirbus` (and
+`mm-agent-bus`, read until 0.113.0); the keychain service `choirbus-login` (and
+`mm-agent-bus-login`); the plugin, the channel entry, the MCP server key and the skill under the
+name `choirbus`. The folder written is judged for this user only, the login store is copied
+once under each entry's lock (RT-6.17, RT-6.34)."""
 
 from __future__ import annotations
 
@@ -11,7 +13,7 @@ from pathlib import Path
 import pytest
 from test_keystore import FakeCli, _encoded
 
-from mattermost_ai_agent_bus import attach, channel, hookapi, keystore, overhead, server, session_file
+from choirbus import attach, channel, hookapi, keystore, overhead, server, session_file
 
 
 @pytest.fixture
@@ -33,56 +35,82 @@ def _at(path: Path, text: str, mtime: int) -> Path:
 
 # --- the state folders --------------------------------------------------------------------
 
-def test_this_release_writes_the_old_folder_and_reads_both(base):
+def test_this_release_writes_the_new_folder_and_reads_both(base):
     assert session_file.STATE_DIR_NAMES == ("choirbus", "mm-agent-bus")
-    assert session_file.state_dir() == base / "mm-agent-bus"
-    assert session_file.state_dirs() == [base / "choirbus", base / "mm-agent-bus"]
-    assert session_file.older_state_names() == ()  # nothing to copy while the oldest is written
-
-
-def test_after_the_flip_the_old_folder_is_the_older_one(base, monkeypatch):
-    monkeypatch.setattr(session_file, "STATE_DIR_NAME", "choirbus")
     assert session_file.state_dir() == base / "choirbus"
+    assert session_file.state_dirs() == [base / "choirbus", base / "mm-agent-bus"]
     assert session_file.older_state_names() == ("mm-agent-bus",)
 
 
 def test_a_file_s_twin_lies_in_the_other_folder_only(base, tmp_path):
     own = session_file.state_dir() / "endpoint-sid-0123456789abcdef.env"
     assert session_file.elsewhere(own) == []  # no other folder yet
-    (base / "choirbus").mkdir(parents=True, mode=0o700)
-    assert session_file.elsewhere(own) == [base / "choirbus" / own.name]
+    (base / "mm-agent-bus").mkdir(parents=True, mode=0o700)
+    assert session_file.elsewhere(own) == [base / "mm-agent-bus" / own.name]
     assert session_file.elsewhere(tmp_path / "x" / own.name) == []  # not in a state folder
 
 
 @pytest.mark.parametrize("mode", [0o777, 0o775, 0o757])
 def test_another_folder_open_to_group_or_world_is_not_trusted(base, mode):
     own = session_file.state_dir() / "endpoint-sid-0123456789abcdef.env"
-    (base / "choirbus").mkdir(parents=True)
-    os.chmod(base / "choirbus", mode)
+    (base / "mm-agent-bus").mkdir(parents=True)
+    os.chmod(base / "mm-agent-bus", mode)
     assert session_file.other_state_dirs() == [] and session_file.elsewhere(own) == []
-    os.chmod(base / "choirbus", 0o755)  # readable is fine, writable is not
-    assert session_file.other_state_dirs() == [base / "choirbus"]
+    os.chmod(base / "mm-agent-bus", 0o755)  # readable is fine, writable is not
+    assert session_file.other_state_dirs() == [base / "mm-agent-bus"]
 
 
 def test_another_folder_that_is_a_link_or_another_user_s_is_not_trusted(base, tmp_path, monkeypatch):
     (tmp_path / "real").mkdir(mode=0o700)
     base.mkdir()
-    (base / "choirbus").symlink_to(tmp_path / "real")
+    (base / "mm-agent-bus").symlink_to(tmp_path / "real")
     assert session_file.other_state_dirs() == []
-    (base / "choirbus").unlink()
-    (base / "choirbus").mkdir(mode=0o700)
-    assert session_file.other_state_dirs() == [base / "choirbus"]
+    (base / "mm-agent-bus").unlink()
+    (base / "mm-agent-bus").mkdir(mode=0o700)
+    assert session_file.other_state_dirs() == [base / "mm-agent-bus"]
     monkeypatch.setattr(os, "geteuid", lambda: os.getuid() + 1)  # someone else's folder
     assert session_file.other_state_dirs() == []
 
 
-def test_after_the_flip_the_old_folder_is_judged_and_the_new_one_is_not(base, monkeypatch):
-    monkeypatch.setattr(session_file, "STATE_DIR_NAME", "choirbus")
-    (base / "mm-agent-bus").mkdir(parents=True)
-    os.chmod(base / "mm-agent-bus", 0o777)
-    assert session_file.other_state_dirs() == []
-    os.chmod(base / "mm-agent-bus", 0o700)
-    assert session_file.other_state_dirs() == [base / "mm-agent-bus"]
+def test_the_written_folder_may_be_open_to_the_group_but_must_be_this_user_s_real_one(base, tmp_path, monkeypatch):
+    """Owner only (session_file.written_dir_problem): a shell's 0775 passes; a link or another
+    user's folder is never written into, so one made first by someone else is not taken."""
+    own = base / "choirbus"
+    own.mkdir(parents=True)
+    os.chmod(own, 0o775)
+    assert session_file.written_dir_problem(own) == ""
+    session_file.write_private(own / "a.env", "A=1\n")
+    os.chmod(own, 0o777)
+    assert session_file.written_dir_problem(own) == ""  # the mode is not judged, the owner is
+    os.chmod(own, 0o700)
+    monkeypatch.setattr(os, "geteuid", lambda: os.getuid() + 1)  # someone else made it first
+    assert session_file.written_dir_problem(own) == "is not owned by this user"
+    with pytest.raises(OSError, match="not owned by this user"):
+        session_file.write_private(own / "b.env", "B=1\n")
+    with pytest.raises(keystore.KeyStoreError, match="not owned by this user"):
+        keystore.HostFile(own / "login").save("nkey_seed", "SEED")
+    assert not (own / "b.env").exists() and not (own / "login").exists()
+    monkeypatch.undo()
+    monkeypatch.setenv("XDG_STATE_HOME", str(base))
+    own.rename(tmp_path / "real")
+    own.symlink_to(tmp_path / "real")
+    assert session_file.written_dir_problem(own) == "is a link or not a directory"
+    with pytest.raises(OSError, match="link"):
+        session_file.write_private(own / "b.env", "B=1\n")
+
+
+def test_the_server_makes_the_written_folder_private_and_never_tightens_one_found(base):
+    """make_state_dir, at the server's start: 0700 even under umask 002; one a shell made
+    first (0775) is left as it is and named, the login store then not copied."""
+    old = os.umask(0o002)
+    try:
+        assert session_file.make_state_dir() == ""
+    finally:
+        os.umask(old)
+    assert oct((base / "choirbus").stat().st_mode & 0o777) == "0o700"
+    os.chmod(base / "choirbus", 0o775)
+    assert session_file.make_state_dir() == "writable by others"
+    assert oct((base / "choirbus").stat().st_mode & 0o777) == "0o775"
 
 
 # --- the copy, once ------------------------------------------------------------------------
@@ -181,7 +209,6 @@ def test_a_linked_target_login_takes_neither_the_store_nor_its_overflow(base, tm
     behind.mkdir(mode=0o700)
     (base / "choirbus").mkdir(mode=0o700)
     (base / "choirbus" / "login").symlink_to(behind)
-    monkeypatch.setattr(session_file, "STATE_DIR_NAME", "choirbus")
     assert keystore.carry_login({}) == []
     assert list(behind.iterdir()) == []
 
@@ -191,9 +218,10 @@ def test_the_login_store_is_carried_over_only_once_the_folder_changes(base, monk
     _at(old / "nkey_seed", "SEED", 1000)
     _at(old / "overflow" / "refresh_a", "LONG", 1000)
     os.chmod(old, 0o700)
-    assert keystore.carry_login({}) == []  # this release writes the old folder: nothing
+    with monkeypatch.context() as m:  # a release before the flip: nothing
+        m.setattr(session_file, "STATE_DIR_NAME", "mm-agent-bus")
+        assert keystore.carry_login({}) == []
     assert not (base / "choirbus").exists()
-    monkeypatch.setattr(session_file, "STATE_DIR_NAME", "choirbus")  # what the rename flips
     assert keystore.store_directory({}) == base / "choirbus" / "login"
     assert keystore.carry_login({}) == ["nkey_seed", "refresh_a"]
     assert (base / "choirbus" / "login" / "overflow" / "refresh_a").read_text() == "LONG"
@@ -202,8 +230,57 @@ def test_the_login_store_is_carried_over_only_once_the_folder_changes(base, monk
 
 def test_under_corral_the_login_store_follows_the_folder_too(tmp_path, monkeypatch):
     env = {"CORRAL_SANDBOX": "1", "HOME": str(tmp_path)}
-    assert keystore.store_directory(env) == tmp_path / ".local" / "state" / "mm-agent-bus" / "login"
-    assert keystore.store_directory(env, "choirbus") == tmp_path / ".local" / "state" / "choirbus" / "login"
+    assert keystore.store_directory(env) == tmp_path / ".local" / "state" / "choirbus" / "login"
+    assert keystore.store_directory(env, "mm-agent-bus") == tmp_path / ".local" / "state" / "mm-agent-bus" / "login"
+
+
+@pytest.mark.parametrize("bad", ["foreign", "link"])
+def test_the_state_folder_is_judged_before_login_is_made_in_it(base, tmp_path, monkeypatch, bad):
+    """keystore._login_target: nothing is made in a target state folder it would refuse."""
+    _at(base / "mm-agent-bus" / "login" / "nkey_seed", "SEED", 1000)
+    if bad == "foreign":
+        inside = base / "choirbus"
+        inside.mkdir(mode=0o700)
+        monkeypatch.setattr(os, "geteuid", lambda: os.getuid() + 1)  # someone else made it first
+    else:
+        inside = tmp_path / "behind"
+        inside.mkdir(mode=0o700)
+        (base / "choirbus").symlink_to(inside)
+    assert keystore._login_target(base / "choirbus" / "login") is False
+    assert keystore.carry_login({}) == []
+    assert list(inside.iterdir()) == []
+
+
+def test_a_written_folder_a_shell_made_0775_still_takes_the_login(base):
+    """A shell's `mkdir -p` under umask 002 made `choirbus/` before the server: the copy still
+    runs (the folder written is judged for this user only); `login/` itself is made 0700."""
+    _at(base / "mm-agent-bus" / "login" / "nkey_seed", "SEED", 1000)
+    (base / "choirbus").mkdir()
+    os.chmod(base / "choirbus", 0o775)
+    assert keystore.carry_login({}) == ["nkey_seed"]
+    assert oct((base / "choirbus" / "login").stat().st_mode & 0o777) == "0o700"
+
+
+def test_an_entry_whose_lock_another_holds_is_left_for_later(base):
+    """Each entry's copy holds that entry's lock (keystore._entry_lock): while a refresh
+    holds it, that entry is not copied; the others are."""
+    old = base / "mm-agent-bus" / "login"
+    _at(old / "nkey_seed", "SEED", 1000)
+    _at(old / "refresh_a", "R", 1000)
+    _at(old / "overflow" / "refresh_a", "LONG", 1000)
+    os.chmod(old, 0o700)
+    new = keystore.store_directory({})
+    new.mkdir(parents=True, mode=0o700)
+    os.chmod(new.parent, 0o700)
+    locks = keystore.HostFile(new)
+    held = locks.try_lock("refresh_a")
+    assert held is not None
+    try:
+        assert keystore.carry_login({}) == ["nkey_seed"]  # refresh_a and its overflow wait
+    finally:
+        locks.unlock(held)
+    assert keystore.carry_login({}) == ["refresh_a", "refresh_a"]
+    assert (new / "overflow" / "refresh_a").read_text() == "LONG"
 
 
 # --- the keychain's services ---------------------------------------------------------------
@@ -215,29 +292,21 @@ def _mac(tmp_path, cli, **kw):
 def test_the_written_service_is_read_first_then_the_other_one(tmp_path):
     cli = FakeCli()
     s = _mac(tmp_path, cli)
-    assert s.service == keystore.SERVICE == "mm-agent-bus-login"
+    assert s.service == keystore.SERVICE == "choirbus-login"
     assert keystore.SERVICES == ("choirbus-login", "mm-agent-bus-login")
-    assert s.read_services == ("mm-agent-bus-login", "choirbus-login")
-    cli.items[("choirbus-login", "nkey_seed")] = _encoded("NEW").encode()
-    assert s.load("nkey_seed") == "NEW" and s.exists("nkey_seed")  # set up by a newer release
-    cli.items[("mm-agent-bus-login", "nkey_seed")] = _encoded("OWN").encode()
-    assert s.load("nkey_seed") == "OWN"  # an entry under the unwritten name never shadows
-
-
-def test_after_the_flip_the_new_service_is_read_first(tmp_path, monkeypatch):
-    monkeypatch.setattr(keystore, "SERVICE", "choirbus-login")
-    cli = FakeCli()
-    s = _mac(tmp_path, cli, service="choirbus-login")
     assert s.read_services == ("choirbus-login", "mm-agent-bus-login")
     cli.items[("mm-agent-bus-login", "nkey_seed")] = _encoded("OLD").encode()
-    assert s.load("nkey_seed") == "OLD"
+    assert s.load("nkey_seed") == "OLD" and s.exists("nkey_seed")  # written by an older release
     cli.items[("choirbus-login", "nkey_seed")] = _encoded("NEW").encode()
     assert s.load("nkey_seed") == "NEW"
 
 
-def test_a_save_goes_to_this_release_s_service_and_lifts_the_newer_one_s_entry(tmp_path):
+def test_before_the_flip_a_save_lifts_the_newer_service_s_entry(tmp_path, monkeypatch):
+    """What a release that writes the old service does (kept while older ones run)."""
+    monkeypatch.setattr(keystore, "SERVICE", "mm-agent-bus-login")
     cli = FakeCli()
-    s = _mac(tmp_path, cli)
+    s = _mac(tmp_path, cli, service="mm-agent-bus-login")
+    assert s.read_services == ("mm-agent-bus-login", "choirbus-login")
     cli.items[("choirbus-login", "refresh_a")] = _encoded("stale").encode()
     s.save("refresh_a", "fresh")
     assert ("choirbus-login", "refresh_a") not in cli.items
@@ -248,14 +317,15 @@ def test_a_save_goes_to_this_release_s_service_and_lifts_the_newer_one_s_entry(t
     assert not cli.items
 
 
-def test_after_the_flip_a_save_leaves_the_old_service_alone(tmp_path, monkeypatch):
-    monkeypatch.setattr(keystore, "SERVICE", "choirbus-login")
+def test_a_save_leaves_the_old_service_alone(tmp_path):
     cli = FakeCli()
-    s = _mac(tmp_path, cli, service="choirbus-login")
+    s = _mac(tmp_path, cli)
     cli.items[("mm-agent-bus-login", "refresh_a")] = _encoded("old").encode()
     s.save("refresh_a", "new")
     assert cli.items[("mm-agent-bus-login", "refresh_a")] == _encoded("old").encode()
     assert s.load("refresh_a") == "new"
+    s.delete("refresh_a")  # gone under every service
+    assert not cli.items
 
 
 def _failing_deletes(cli, service):
@@ -268,15 +338,17 @@ def _failing_deletes(cli, service):
     return runner
 
 
-def test_a_failed_removal_of_the_newer_entry_leaves_the_save_standing(tmp_path, caplog):
+def test_a_failed_removal_of_the_newer_entry_leaves_the_save_standing(tmp_path, caplog, monkeypatch):
+    monkeypatch.setattr(keystore, "SERVICE", "mm-agent-bus-login")  # a release before the flip
     cli = FakeCli()
     cli.items[("choirbus-login", "refresh_a")] = _encoded("stale").encode()
-    s = _mac(tmp_path, _failing_deletes(cli, "choirbus-login"))
+    s = _mac(tmp_path, _failing_deletes(cli, "choirbus-login"), service="mm-agent-bus-login")
     s.save("refresh_a", "fresh-secret")
     assert cli.items[("mm-agent-bus-login", "refresh_a")] == _encoded("fresh-secret").encode()
     assert "refresh_a saved, its entry under the newer service not removed" in caplog.text
     assert "fresh-secret" not in caplog.text and "stale" not in caplog.text
-    t = keystore.SecretTool(tmp_path / "locks2", runner=_failing_deletes(cli, "choirbus-login"))
+    t = keystore.SecretTool(tmp_path / "locks2", runner=_failing_deletes(cli, "choirbus-login"),
+                            service="mm-agent-bus-login")
     cli.items[("choirbus-login", "nkey_seed")] = b"OLD\n"
     t.save("nkey_seed", "SAVED")
     assert cli.items[("mm-agent-bus-login", "nkey_seed")] == b"SAVED"
@@ -293,19 +365,20 @@ def test_another_service_is_read_alone(tmp_path):
 def test_the_secret_service_reads_both_names_too(tmp_path):
     cli = FakeCli()
     s = keystore.SecretTool(tmp_path / "locks", runner=cli)
-    cli.items[("choirbus-login", "nkey_seed")] = b"NEW\n"
-    assert s.load("nkey_seed") == "NEW" and s.exists("nkey_seed")
-    cli.items[("mm-agent-bus-login", "nkey_seed")] = b"OWN\n"
+    cli.items[("mm-agent-bus-login", "nkey_seed")] = b"OLD\n"
+    assert s.load("nkey_seed") == "OLD" and s.exists("nkey_seed")
+    cli.items[("choirbus-login", "nkey_seed")] = b"OWN\n"
     assert s.load("nkey_seed") == "OWN"
     s.save("nkey_seed", "SAVED")
-    assert ("choirbus-login", "nkey_seed") not in cli.items and s.load("nkey_seed") == "SAVED"
+    assert cli.items[("mm-agent-bus-login", "nkey_seed")] == b"OLD\n"  # left for older releases
+    assert s.load("nkey_seed") == "SAVED"
     s.delete("nkey_seed")
     assert not cli.items
 
 
 # --- a second server under the other folder (RT-6.17) --------------------------------------
 
-async def test_a_server_writing_the_new_folder_is_a_second_server_too(base, monkeypatch):
+async def test_a_server_writing_the_old_folder_is_a_second_server_too(base, monkeypatch):
     async def get():
         return None
 
@@ -316,8 +389,8 @@ async def test_a_server_writing_the_new_folder_is_a_second_server_too(base, monk
     first = hookapi.HookAPI(get)
     await first.start(write_file=True)
     mine = hookapi.file_path()
-    twin = base / "choirbus" / mine.name  # where a server of the renamed release writes it
-    twin.parent.mkdir(parents=True)
+    twin = base / "mm-agent-bus" / mine.name  # where a server of a release before it writes it
+    twin.parent.mkdir(parents=True, mode=0o700)
     os.replace(mine, twin)
     second = hookapi.HookAPI(get)
     try:
@@ -333,7 +406,7 @@ async def test_a_server_writing_the_new_folder_is_a_second_server_too(base, monk
 
 def test_read_file_refuses_both_state_folders(base, monkeypatch):
     monkeypatch.setattr(keystore, "store_directory", lambda environ=None, folder=None: (
-        base / (folder or "mm-agent-bus") / "login"))
+        base / (folder or "choirbus") / "login"))
     denied = attach._denied_dirs()
     for name in ("choirbus", "mm-agent-bus"):
         assert (base / name).resolve() in denied and (base / name / "login").resolve() in denied
@@ -350,7 +423,7 @@ def test_an_install_under_the_new_name_is_this_plugin():
 
 def test_a_channel_entry_under_the_new_name_opts_in():
     assert channel.names_this_plugin(["claude", "--channels", "plugin:choirbus@choirbus"])
-    assert channel.names_this_plugin(["claude", "--channels", "plugin:ai-agent-bus@ai-agent-bus"])
+    assert channel.names_this_plugin(["claude", "--channels", "plugin:choirbus@choirbus"])
     assert not channel.names_this_plugin(["claude", "--channels", "plugin:choirbusy@x"])
 
 
@@ -360,3 +433,12 @@ def test_the_token_split_knows_the_new_names():
     assert overhead._skill_dir("Base directory for this skill: /p/skills/choirbus\n") == "/p/skills/choirbus"
     assert overhead._skill_dir("Base directory for this skill: /p/skills/ai-agent-bus\n") == "/p/skills/ai-agent-bus"
     assert overhead._skill_dir("Base directory for this skill: /p/skills/other\n") is None
+
+
+def test_after_the_second_step_the_old_names_are_still_read():
+    """The plugin, tools, skill and listener go by `choirbus` now; what a release before wrote
+    (a transcript, a hand-written MCP key) still counts as the bus's."""
+    assert overhead._bus("mcp__plugin_ai-agent-bus_ai-agent-bus__get_me") and overhead._bus("mcp__plugin_choirbus_choirbus__get_me")
+    assert '<channel source="plugin:ai-agent-bus:ai-agent-bus">'.startswith(overhead.CHANNEL) and "choirbus" in overhead.SKILL
+    assert overhead.SKILLS == ("choirbus", "ai-agent-bus")
+    assert overhead.LISTENERS == ("choirbus-listen.sh", "mm-agent-listen.sh")

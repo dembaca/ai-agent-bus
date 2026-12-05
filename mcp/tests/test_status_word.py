@@ -3,7 +3,7 @@ its headline; every reader of the first word takes both forms."""
 
 import pytest
 
-from mattermost_ai_agent_bus import a2a, ownpost, tasks, turnend
+from choirbus import a2a, ownpost, tasks, turnend
 
 
 @pytest.mark.parametrize("given, written", [

@@ -5,8 +5,8 @@ import json
 
 import pytest
 
-from mattermost_ai_agent_bus import nats_port, natsbus, server
-from mattermost_ai_agent_bus import requests as bridge_requests
+from choirbus import nats_port, natsbus, server
+from choirbus import requests as bridge_requests
 
 
 def _record(home="home", percent=40):

@@ -19,8 +19,8 @@ import json
 import re
 from dataclasses import dataclass
 
-from mattermost_ai_agent_bus import natsbus
-from mattermost_ai_agent_bus.natsbus import agent_ok
+from choirbus import natsbus
+from choirbus.natsbus import agent_ok
 
 BUCKET = "BUS_NOTICES"
 STREAM = "KV_" + BUCKET

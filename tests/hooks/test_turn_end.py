@@ -9,7 +9,7 @@ import subprocess
 import time
 
 from conftest import CHANNEL, ME, PROJECT, ROOT, TEAM, VSEG, hook_api
-from mattermost_ai_agent_bus import hookapi, login as login_mod
+from choirbus import hookapi, login as login_mod
 
 STOP = "hooks/stop-inbox-check.sh"
 PROMPT = "hooks/turn-status.sh"
@@ -23,7 +23,7 @@ def turn_state(run) -> dict[str, int]:
     return {k: int(v) for k, v in (l.split("=") for l in f.read_text().split())}
 
 
-LISTEN = "bin/mm-agent-listen.sh"
+LISTEN = "bin/choirbus-listen.sh"
 
 
 def window(run) -> dict[str, str]:
@@ -74,7 +74,7 @@ def test_signoff_from_a_server_without_signed_off(mm, run, monkeypatch):
     """RT-6.2 step 2 (reported 0.65.1): a server before 0.65.1 still runs after a
     plugin update and sends /v1/last-post without signed_off; the hook falls
     back to the old rule, an IDLE or BYE as the latest own post (👑 or not)."""
-    from mattermost_ai_agent_bus import hookapi
+    from choirbus import hookapi
 
     async def old_last_post(client, query, body):
         at, message, _ = await hookapi._last(client, query, body)
@@ -99,7 +99,7 @@ def test_no_window_after_a_bye_in_backticks(mm, run):
         assert r.passed and window(run) == {}, bye
 
 
-BUS_PROMPT = json.dumps({"prompt": '<channel source="plugin:ai-agent-bus:ai-agent-bus" kind="dm">hi</channel>'})
+BUS_PROMPT = json.dumps({"prompt": '<channel source="plugin:choirbus:choirbus" kind="dm">hi</channel>'})
 
 
 def test_turn_woken_by_the_channel_needs_no_signoff(mm, run):
@@ -148,14 +148,14 @@ def test_the_turn_is_reported_before_anything_else(run):
     counters) can use up the hook's 5 s and leave a running turn unknown."""
     lines = (ROOT / PROMPT).read_text().splitlines()
     code = [n for n, ln in enumerate(lines) if ln.strip() and not ln.lstrip().startswith("#")]
-    first_call = next(n for n in code if "mm_bus_uid" in lines[n])
+    first_call = next(n for n in code if "cb_bus_uid" in lines[n])
     presence = next(n for n in code if "POST /v1/presence" in lines[n])
     assert [n for n in code if first_call < n < presence] == []
-    assert all("mm_stat" not in lines[n] and "kill" not in lines[n] for n in code if n < presence)
+    assert all("cb_stat" not in lines[n] and "kill" not in lines[n] for n in code if n < presence)
 
 
 def last_post(run, msg: str, at: int = 1000, hello: str = "h1") -> None:
-    """The file whoever posts as the agent keeps (ownpost.py, mm-agent-post.sh)."""
+    """The file whoever posts as the agent keeps (ownpost.py, choirbus-post.sh)."""
     run.state_dir.mkdir(parents=True, exist_ok=True)
     (run.state_dir / f"last-{ME}.env").write_text(
         f"CHANNEL={CHANNEL}\nID=p1\nAT={at}\nMSG={msg}\nHELLO={hello}\n")
@@ -185,7 +185,7 @@ def test_listen_window_follows_the_files_post_time(mm, run):
     # the window opened with an earlier post (POST): this one is another
     set_window(run, UNTIL=int(time.time()) + 600, SINCE=int(time.time()) - 60, POST=1)
     r = run(STOP, **IN_PROJECT)
-    assert r.blocked and "mm-agent-listen.sh" in r.reason
+    assert r.blocked and "choirbus-listen.sh" in r.reason
     assert int(window(run)["SINCE"]) >= int(time.time()) - 5
 
 
@@ -217,21 +217,21 @@ def test_listen_window_opens_afresh_for_another_post_and_compares_no_clock(mm, r
         last_post(run, f"IDLE · {label}", at=at)
         set_window(run, UNTIL=now + 600, SINCE=now - 60, POST=at, ASKED_AT=0, STARTED=0, PID=0, ENDED="event")
         r = run(STOP, **IN_PROJECT)
-        assert r.blocked and "mm-agent-listen.sh" in r.reason, label
+        assert r.blocked and "choirbus-listen.sh" in r.reason, label
         assert int(window(run)["UNTIL"]) == now + 600 and int(window(run)["POST"]) == at, label
         # Another post since: a fresh window that remembers it, also when its time is behind.
         last_post(run, f"RESULT · {label}", at=at + 1)
         set_window(run, UNTIL=now + 600, SINCE=now - 60, POST=at, ASKED_AT=0, STARTED=0, PID=0, ENDED="event")
         r = run(STOP, **IN_PROJECT)
-        assert r.blocked and "mm-agent-listen.sh" in r.reason, label
+        assert r.blocked and "choirbus-listen.sh" in r.reason, label
         assert int(window(run)["SINCE"]) >= now - 5 and int(window(run)["POST"]) == at + 1, label
 
 
 def test_the_cli_post_keeps_the_file(mm, run):
-    """RT-6.2, RT-6.17: a post through bin/mm-agent-post.sh (the server's
+    """RT-6.2, RT-6.17: a post through bin/choirbus-post.sh (the server's
     POST /v1/post) keeps the same file for the work channel, with the HELLO
     thread; a post in another channel leaves it alone."""
-    post = "bin/mm-agent-post.sh"
+    post = "bin/choirbus-post.sh"
     assert run(post, PROJECT, "HELLO @agent-test\nproject: x", **IN_PROJECT).code == 0
     f = run.state_dir / f"last-{ME}.env"
     text = f.read_text()
@@ -254,7 +254,7 @@ def test_listen_window_opens_in_project_channel(mm, run):
     background listener for the window; waiting costs no model calls."""
     mm.own_post("IDLE done x", 1000)
     r = run(STOP, **IN_PROJECT)
-    assert r.blocked and "mm-agent-listen.sh" in r.reason and "run_in_background" in r.reason
+    assert r.blocked and "choirbus-listen.sh" in r.reason and "run_in_background" in r.reason
     # The runtime's 30 min default would cut the window short.
     assert "timeout 5460000" in r.reason
     assert int(until_in(r.reason) - time.time()) in range(5390, 5401)
@@ -283,7 +283,7 @@ def test_unconfirmed_channel_keeps_the_listener(mm, run):
     the check the stop asks for a listener as without a channel."""
     mm.own_post("IDLE done x", 1000)
     r = run(STOP, MM_CHANNEL_PUSH="1", **IN_PROJECT)
-    assert r.blocked and "mm-agent-listen.sh" in r.reason
+    assert r.blocked and "choirbus-listen.sh" in r.reason
 
 
 def test_running_listener_lets_the_turn_end(mm, run):
@@ -620,7 +620,7 @@ def test_coordinator_leaves_a_reply_in_an_agents_thread_to_it(mm, run, monkeypat
     trusted human's reply is the agent's; an untrusted one, which the gate
     holds back from that agent, stays the 👑's. An agent that has gone from
     the roster leaves the reply to the 👑."""
-    from mattermost_ai_agent_bus import gate
+    from choirbus import gate
 
     fyi_authors(mm)  # OTHER is an agent, PERSON a person
     mm.agent(OTHER, "agent-other", 1000, emoji="hammer_and_wrench")
@@ -667,7 +667,7 @@ def test_listener_knows_its_threads_beyond_the_last_posts(mm, run, monkeypatch):
     API reads the whole thread (my_thread), so a reply there wakes it. Holding
     the 👑 in a thread a reachable peer answered that far back, the reply is
     the peer's (agent_thread): the 👑's listener does not wake."""
-    from mattermost_ai_agent_bus import gate
+    from choirbus import gate
 
     monkeypatch.setattr(gate, "_roots", {})
     monkeypatch.setattr(gate, "_reach", None)
@@ -901,7 +901,7 @@ def test_an_answer_that_cannot_be_marked_does_not_block(mm, run, monkeypatch):
     """RT-6.2 step 2: the hook marks the posts it blocks for (POST
     /v1/reminded); when that fails it lets the answer alone go, so it never
     blocks in a loop, and the post stays due."""
-    from mattermost_ai_agent_bus import hookapi
+    from choirbus import hookapi
 
     async def broken(client, query, body):
         raise RuntimeError("cannot write")
@@ -927,11 +927,11 @@ def test_answer_and_signoff_share_one_block(mm, run):
 
 def test_an_answer_in_the_thread_clears_it(mm, run):
     """RT-6.2 step 2: the agent's reply in that thread (here through
-    mm-agent-post.sh, the server's reply_in_thread) answers it: no answer
+    choirbus-post.sh, the server's reply_in_thread) answers it: no answer
     block, only the sign-off its post asks for."""
     last_post(run, "IDLE · done: x")
     unanswered(run, root_id="r" * 26)
-    assert run("bin/mm-agent-post.sh", PROJECT, "Yes, merged.", "r" * 26, **IN_PROJECT).code == 0
+    assert run("bin/choirbus-post.sh", PROJECT, "Yes, merged.", "r" * 26, **IN_PROJECT).code == 0
     assert not (run.state_dir / f"unanswered-{ME}.env").exists()
     r = run(STOP, CB_LISTEN_SEC="0")
     assert r.blocked and "no answer in its thread" not in r.reason and "\U0001F4AC" not in r.banner
@@ -944,9 +944,9 @@ def test_an_fyi_post_waits_for_no_answer(mm, run, monkeypatch):
     mention only."""
     import asyncio
 
-    from mattermost_ai_agent_bus import server
-    from mattermost_ai_agent_bus.client import post_of
-    from mattermost_ai_agent_bus.websocket_inbox import ClassifiedEvent
+    from choirbus import server
+    from choirbus.client import post_of
+    from choirbus.websocket_inbox import ClassifiedEvent
 
     async def my_id(_client):
         return ME

@@ -8,9 +8,9 @@ import time
 import httpx
 import pytest
 
-from mattermost_ai_agent_bus import hookapi, lease, ownpost, release, session_file, stall, turnend, unread
-from mattermost_ai_agent_bus.client import post_of
-from mattermost_ai_agent_bus.model import UnreadChannel
+from choirbus import hookapi, lease, ownpost, release, session_file, stall, turnend, unread
+from choirbus.client import post_of
+from choirbus.model import UnreadChannel
 
 from fakes import HookClient
 
@@ -252,7 +252,7 @@ def test_pi_keys_on_the_workspace_the_extension_looks_at(monkeypatch, tmp_path):
     root pi names, the same directory (a symlink resolved), where the extension
     looks. pi's MCP client names itself "pi" (RT-6.9)."""
     from pathlib import Path
-    from mattermost_ai_agent_bus import stats
+    from choirbus import stats
 
     ws = tmp_path / "ws"
     ws.mkdir()
@@ -371,7 +371,7 @@ async def test_handoff_reloads_a_skill_the_cap_would_cut(api, monkeypatch):
     h = await api(client)
     text = (await h.get("/v1/handoff?runtime=claude-code")).json()["context"]
     assert len(text) <= turnend.CAPPED["claude-code"][0]
-    assert "Load the skill `ai-agent-bus:ai-agent-bus` with the Skill tool" in text
+    assert "Load the skill `choirbus:choirbus` with the Skill tool" in text
     assert "there is no `question` argument" in text and "one question per ask" in text
     assert "reply_in_thread" in text and "`**done:**`" in text and "one sentence" in text
     assert "## Contract" not in text and text.count("] RESULT · ") == 3
@@ -399,7 +399,7 @@ async def test_a_block_counts_its_kind(api):
     """RT-6.20 (RT-6.9): the plugin and the Stop hook count a block with its
     kind= (drain, signoff); the field must not collide with stats.record's own
     argument, which made the route answer 502."""
-    from mattermost_ai_agent_bus import stats
+    from choirbus import stats
 
     h = await api(FakeClient())
     assert (await h.post("/v1/stat", json={"k": "block", "kind": "drain"})).json() == {"ok": True}
@@ -414,8 +414,8 @@ async def test_turn_end_asks_only_when_the_bus_changed_since_the_idle(api, unrea
     """RT-6.20, RT-6.2 step 2 (0.65.1): after an IDLE and nothing on the bus
     since, the turn ends without a sign-off, however long the agent worked in
     its terminal; an addressed event delivered since asks for one."""
-    from mattermost_ai_agent_bus import ownpost
-    from mattermost_ai_agent_bus.client import post_of
+    from choirbus import ownpost
+    from choirbus.client import post_of
 
     h = await api(FakeClient(posts=[]))
     ownpost.record(UID, "c", post_of({"id": "i" * 26, "message": "IDLE · done: x", "create_at": 2000}))

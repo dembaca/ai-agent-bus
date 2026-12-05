@@ -2,8 +2,8 @@
 
 import pytest
 
-from mattermost_ai_agent_bus import a2a, symbols
-from mattermost_ai_agent_bus.model import MAX_CHOICES, Answer, Mark, StatusMark
+from choirbus import a2a, symbols
+from choirbus.model import MAX_CHOICES, Answer, Mark, StatusMark
 
 KEYCAP = chr(0xFE0F) + chr(0x20E3)
 

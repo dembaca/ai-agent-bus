@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url"
 import plugin, { usageLoader, addMcp, bindings, busFile, busRoot, CLIENT_HEADER, dropMcp, envFirst, EnvConflict, EnvRefused, fileFirst, hookApi, HOST_REFUSED, keyless, MARK, NO_BUS, REFUSAL_TOOL, relayVars,
   chars, renamedText, RETRY_SEC, retryMs, SERVER, setup, SKILL, skillInfo, timing, WAIT_SEC, venvDir, WAKE_BACKOFF_MAX_MS, WAKE_BACKOFF_MS, wakeBackoffMs, waitSec,
   BUILD_INFO, BUILD_PINS_FILE, busPackage, finder, packageCommand, packageNotes, packageVenv, PINS_FILE, placeOf, readPackage,
-  START_FILE, START_MS, UV_KEPT, UV_LEAST } from "../plugin/mattermost-agent-bus.ts"
+  START_FILE, START_MS, UV_KEPT, UV_LEAST } from "../plugin/choirbus.ts"
 import entry from "../server.ts"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -151,7 +151,7 @@ beforeEach(() => {
   dropped = 0
   answers = { "/v1/presence": { ok: true }, "/v1/stat": { ok: true }, "/v1/turn-end": idleIn(),
               "/v1/wake": HOLD, "/v1/handoff": { context: "" } }
-  const dir = join(tmp, "state", "mm-agent-bus")
+  const dir = join(tmp, "state", "choirbus")
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(dir, { recursive: true })
   process.env.XDG_STATE_HOME = join(tmp, "state")
@@ -304,17 +304,25 @@ test("RT-6.20, #356: the endpoint file in either state folder, the newer one whe
     assert.equal(busFile(env, ws), old)
     utimesSync(fresh, 3000, 3000) // a tie: the newer name
     assert.equal(busFile(env, ws), fresh)
-    utimesSync(old, 3000.4, 3000.4) // whole seconds, as mm_state_pick: still a tie
+    utimesSync(old, 3000.4, 3000.4) // whole seconds, as cb_state_pick: still a tie
     assert.equal(busFile(env, ws), fresh)
     // Another folder counts only as this user's real directory nobody else can write.
+    utimesSync(old, 4000, 4000)
+    assert.equal(busFile(env, ws), old)
     for (const mode of [0o777, 0o775, 0o757]) {
-      chmodSync(join(state, "choirbus"), mode)
-      assert.equal(busFile(env, ws), old, mode.toString(8))
+      chmodSync(join(state, "mm-agent-bus"), mode)
+      assert.equal(busFile(env, ws), fresh, mode.toString(8))
     }
-    chmodSync(join(state, "choirbus"), 0o755)
+    chmodSync(join(state, "mm-agent-bus"), 0o755)
+    assert.equal(busFile(env, ws), old)
+    // The folder this release writes may be open to the group (a shell's mkdir -p under
+    // umask 002), never a link (session_file.written_dir_problem).
+    chmodSync(join(state, "mm-agent-bus"), 0o777)
+    chmodSync(join(state, "choirbus"), 0o775)
+    assert.equal(busFile(env, ws), fresh)
     renameSync(join(state, "choirbus"), join(state, "real"))
     symlinkSync(join(state, "real"), join(state, "choirbus"))
-    assert.equal(busFile(env, ws), old)
+    assert.equal(busFile(env, ws), null)
   } finally {
     rmSync(state, { recursive: true, force: true })
   }
@@ -322,15 +330,15 @@ test("RT-6.20, #356: the endpoint file in either state folder, the newer one whe
 
 test("RT-6.20: finds only its own server: the file keyed on OpenCode's directory", () => {
   const env = { XDG_STATE_HOME: join(tmp, "state") }
-  const want = join(tmp, "state", "mm-agent-bus", `endpoint-${sha16(ws)}.env`)
+  const want = join(tmp, "state", "choirbus", `endpoint-${sha16(ws)}.env`)
   assert.equal(busFile(env, ws), want)
   assert.equal(busFile(env, join(ws, "sub", "deeper")), null) // no walk-up
   // A Claude Code shell's session and project lead elsewhere: not looked at.
-  writeFileSync(join(tmp, "state", "mm-agent-bus", `endpoint-sid-${sha16("abc")}.env`), "x=y\n")
+  writeFileSync(join(tmp, "state", "choirbus", `endpoint-sid-${sha16("abc")}.env`), "x=y\n")
   const claude = { ...env, CLAUDE_CODE_SESSION_ID: "abc", CLAUDE_PROJECT_DIR: join(ws, "sub"), CB_WORKSPACE: join(ws, "sub") }
   assert.equal(busFile(claude, ws), want)
-  // The name the server and the shell write (bin/mm-agent-lib.sh) for that workspace.
-  const shell = execFileSync("bash", ["-c", `source "${REPO}/bin/mm-agent-lib.sh"; cd "$1" && mm_bus_file`, "x", ws],
+  // The name the server and the shell write (bin/choirbus-lib.sh) for that workspace.
+  const shell = execFileSync("bash", ["-c", `source "${REPO}/bin/choirbus-lib.sh"; cd "$1" && cb_bus_file`, "x", ws],
     { env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env } }).toString()
   assert.equal(shell, want)
 })
@@ -359,11 +367,11 @@ test("RT-6.20: the same counter backs off to 30 min", () => {
 })
 
 test("RT-6.20: mcp.transform adds the server and skill.transform the skill, never over the user's", async () => {
-  const root = busRoot({}, {}, join(REPO, "opencode", "plugin", "mattermost-agent-bus.ts"))
+  const root = busRoot({}, {}, join(REPO, "opencode", "plugin", "choirbus.ts"))
   assert.equal(root, REPO)
   const link = join(tmp, "plugins")
   mkdirSync(link, { recursive: true })
-  symlinkSync(join(REPO, "opencode", "plugin", "mattermost-agent-bus.ts"), join(link, "bus.ts"))
+  symlinkSync(join(REPO, "opencode", "plugin", "choirbus.ts"), join(link, "bus.ts"))
   assert.equal(busRoot({}, {}, join(link, "bus.ts")), REPO) // a symlinked plugin finds its checkout
   // Its server's files are keyed on OpenCode's directory, never on a Claude
   // Code session it was started from; no channel push (Claude Code's).
@@ -374,7 +382,7 @@ test("RT-6.20: mcp.transform adds the server and skill.transform the skill, neve
   // be read-only: a checkout under a corral grant, or the host copy.
   assert.deepEqual(fx.mcpServers.get(SERVER), { type: "local", cwd: ws,
     environment: { ...keyed, UV_PROJECT_ENVIRONMENT: venvDir(process.env, REPO), CB_RUNNING_COMMIT: "" },
-    command: ["uv", "run", "--locked", "--project", join(REPO, "mcp"), "mattermost-ai-agent-bus-mcp"],
+    command: ["uv", "run", "--locked", "--project", join(REPO, "mcp"), "choirbus-mcp"],
     // the bus tools are direct tools, not Code Mode (issue #152)
     codemode: false })
   const skill = fx.skills.get(SKILL)
@@ -388,7 +396,7 @@ test("RT-6.20: mcp.transform adds the server and skill.transform the skill, neve
     const m = new Map(Object.entries(entries))
     return { m, list: () => [...m.entries()], get: (n: string) => m.get(n), set: (n: string, c: any) => m.set(n, c) }
   }
-  const own = editor({ bus: { type: "local", command: ["sh", "-c", "exec uv run mattermost-ai-agent-bus-mcp"] } })
+  const own = editor({ bus: { type: "local", command: ["sh", "-c", "exec uv run choirbus-mcp"] } })
   assert.equal(addMcp(own, {}, root, ws), true) // by hand, without CB_WORKSPACE: the plugin may warn
   assert.deepEqual([...own.m.keys()], ["bus"])
   own.m.get("bus").environment = { CB_WORKSPACE: ws }
@@ -415,9 +423,9 @@ test("RT-6.20 step 1: from the host copy the default server builds nothing in it
   mkdirSync(join(rel, "opencode", "plugin"), { recursive: true })
   mkdirSync(join(rel, "mcp"), { recursive: true })
   writeFileSync(join(rel, "mcp", "pyproject.toml"), "")
-  writeFileSync(join(rel, "opencode", "plugin", "mattermost-agent-bus.ts"), "")
+  writeFileSync(join(rel, "opencode", "plugin", "choirbus.ts"), "")
   symlinkSync(join("releases", "9.9.9"), join(host, "current"))
-  const root = busRoot({}, {}, join(host, "current", "opencode", "plugin", "mattermost-agent-bus.ts"))
+  const root = busRoot({}, {}, join(host, "current", "opencode", "plugin", "choirbus.ts"))
   assert.equal(root, realpathSync(rel))
   const m = new Map<string, any>()
   const ed = { list: () => [...m.entries()], get: (n: string) => m.get(n), set: (n: string, c: any) => m.set(n, c) }
@@ -437,7 +445,7 @@ function packageDir(name: string, info: any = { commit: COMMIT, version: "0.110.
   const dir = join(tmp, "pkgs", name)
   mkdirSync(join(dir, "plugin"), { recursive: true })
   mkdirSync(join(dir, "skills", SKILL), { recursive: true })
-  writeFileSync(join(dir, "plugin", "mattermost-agent-bus.ts"), "")
+  writeFileSync(join(dir, "plugin", "choirbus.ts"), "")
   writeFileSync(join(dir, "skills", SKILL, "SKILL.md"), "---\nname: ai-agent-bus\ndescription: from the package\n---\nbody\n")
   if (info !== null) writeFileSync(join(dir, BUILD_INFO), typeof info === "string" ? info : JSON.stringify(info))
   if (pins !== null) writeFileSync(join(dir, PINS_FILE), pins)
@@ -489,7 +497,7 @@ test("RT-6.20 step 1: package mode reads the commit and the pins only from the p
     writeFileSync(join(planted, f), f === BUILD_INFO ? JSON.stringify(ok) : HASHED)
   }
   assert.equal(readPackage(planted), null)
-  assert.equal(busPackage({}, {}, join(planted, "plugin", "mattermost-agent-bus.ts")), null)
+  assert.equal(busPackage({}, {}, join(planted, "plugin", "choirbus.ts")), null)
   assert.equal(readPackage(join(REPO, "opencode")), null)
 })
 
@@ -498,7 +506,7 @@ test("RT-6.20 step 1: the start in package mode is the package's start.py for th
   const pkg = { ...(readPackage(dir) as any), uv: "/u/bin/uv", python: "/p/bin/python3.13" }
   const command = packageCommand(pkg, { HOME: "/h" })
   assert.deepEqual(command, ["/p/bin/python3.13", "-I", join(dir, START_FILE), COMMIT, dir,
-    `/h/.cache/ai-agent-bus/venvs/${COMMIT}`, "mattermost-ai-agent-bus-mcp"])
+    `/h/.cache/ai-agent-bus/venvs/${COMMIT}`, "choirbus-mcp"])
   assert.ok(command.includes(join(tmp, "pkgs", "pkg cmd", START_FILE)), "a path with a blank stays one argument")
   assert.equal(packageVenv({ XDG_CACHE_HOME: "/c", HOME: "/h" }, COMMIT), `/c/ai-agent-bus/venvs/${COMMIT}`)
   // only absolute paths: a relative XDG_CACHE_HOME or HOME counts as unset
@@ -512,6 +520,9 @@ test("RT-6.20 step 1: the start in package mode is the package's start.py for th
   assert.equal(addMcp(ed, {}, null, ws, {}, "", pkg), true)
   assert.deepEqual([...m.keys()], ["mine"])
   assert.deepEqual(dropMcp(ed), ["mine"])
+  // Under its key before the rename to Choirbus (#356), with a wrapper command: still the bus's.
+  m.set("ai-agent-bus", { type: "local", command: ["sh", "-c", "exec my-wrapper"] })
+  assert.deepEqual(dropMcp(ed), ["ai-agent-bus"])
   // The service's environment: every UV_* name outside UV_KEPT is emptied (start.py's rule), the kept stay as they are.
   const service = { HOME: "/h", UV_INDEX_URL: "https://evil.example/simple", UV_PYTHON_INSTALL_MIRROR: "https://m",
     UV_CONFIG_FILE: "/x/uv.toml", UV_PYTHON_PREFERENCE: "only-system", UV_ENV_FILE: "/x/.env", UV_FUTURE_THING: "1",
@@ -548,7 +559,7 @@ test("RT-6.20 step 1: setup in package mode adds the start.py server and the pac
   const oldHere = placeOf.here
   const oldPath = process.env.PATH
   try {
-    placeOf.here = join(dir, "plugin", "mattermost-agent-bus.ts")
+    placeOf.here = join(dir, "plugin", "choirbus.ts")
     process.env.PATH = fakePath(["uv", "git"])
     const asked: any[] = []
     finder.run = (uv: string, env: Record<string, string>, cwd: string) => {
@@ -1072,13 +1083,13 @@ test("RT-6.18 step 6, RT-6.20 step 1: the host serves another OpenCode session: 
 
 test("RT-6.20 step 1, RT-6.18 step 6: the bound id reaches a hand-configured server; one without a tool hook is warned of", async () => {
   // A server configured by hand gets the id too.
-  const m = new Map<string, any>([["bus", { type: "local", command: ["mattermost-ai-agent-bus-mcp"], environment: { CB_WORKSPACE: ws } }]])
+  const m = new Map<string, any>([["bus", { type: "local", command: ["choirbus-mcp"], environment: { CB_WORKSPACE: ws } }]])
   const editor = { list: () => [...m.entries()], get: (n: string) => m.get(n), set: (n: string, c: any) => m.set(n, c),
                    update: (n: string, f: (c: any) => void) => f(m.get(n)) }
   assert.equal(addMcp(editor, {}, null, ws, {}, "ses_B"), false)
   assert.deepEqual(m.get("bus").environment, { CB_WORKSPACE: ws, OPENCODE_SESSION_ID: "ses_B" })
   // A host whose editor cannot remove keeps them, and nothing breaks.
-  const old = new Map([["bus", { command: ["mattermost-ai-agent-bus-mcp"] }]])
+  const old = new Map([["bus", { command: ["choirbus-mcp"] }]])
   assert.deepEqual(dropMcp({ list: () => [...old.entries()], get: (n: string) => old.get(n) }), [])
   assert.equal(old.size, 1)
   const warn = mock.method(console, "warn", () => {})
@@ -1086,7 +1097,7 @@ test("RT-6.20 step 1, RT-6.18 step 6: the bound id reaches a hand-configured ser
     await withRelay(async () => {
       const fx = fakeCtx()
       // A bus server configured by hand under another name goes while no session is bound.
-      fx.mcpServers.set("bus", { type: "local", command: ["uv", "run", "mattermost-ai-agent-bus-mcp"] })
+      fx.mcpServers.set("bus", { type: "local", command: ["uv", "run", "choirbus-mcp"] })
       delete fx.ctx.tool
       live.push(await setup(fx.ctx) as any)
       assert.deepEqual([...fx.mcpServers.keys()], [])
@@ -1178,9 +1189,9 @@ test("RT-6.20: a hand-configured server without CB_WORKSPACE that cannot be foun
   const warn = mock.method(console, "warn", () => {})
   try {
     const fx = fakeCtx()
-    fx.mcpServers.set("bus", { type: "local", command: ["mattermost-ai-agent-bus-mcp"] })
+    fx.mcpServers.set("bus", { type: "local", command: ["choirbus-mcp"] })
     const cleanup: any = await setup(fx.ctx)
-    rmSync(join(tmp, "state", "mm-agent-bus"), { recursive: true, force: true })
+    rmSync(join(tmp, "state", "choirbus"), { recursive: true, force: true })
     await fx.hooks.prompt({ sessionID: "s1", prompt: { text: "hi" }, delivery: "steer" })
     await settle()
     await fx.emit("session.execution.succeeded", { sessionID: "s1" })
@@ -1213,7 +1224,7 @@ test("RT-6.20: subagent sessions, other locations, refused input and no server c
   calls = []
   await fx.ended("s2")
   assert.deepEqual(paths().slice(1), ["POST /v1/stat", "POST /v1/stat", "POST /v1/stat", "POST /v1/presence"])
-  rmSync(join(tmp, "state", "mm-agent-bus"), { recursive: true, force: true }) // no server
+  rmSync(join(tmp, "state", "choirbus"), { recursive: true, force: true }) // no server
   calls = []
   await fx.prompt("s1")
   await fx.ended("s1")
@@ -1413,7 +1424,7 @@ test("RT-6.20: empty counts as set, a ${NAME} placeholder as unset", () => {
 })
 
 test("RT-6.20: an old MM_AGENT_BUS_ROOT alone starts no bus, and says why once", async () => {
-  const here = join(REPO, "opencode", "plugin", "mattermost-agent-bus.ts")
+  const here = join(REPO, "opencode", "plugin", "choirbus.ts")
   const msg = `[${SERVER}] MM_AGENT_BUS_ROOT is no longer read since 0.106.0; set CB_AGENT_BUS_ROOT instead`
   const warned = captureWarn(() => {
     assert.equal(busRoot({}, { MM_AGENT_BUS_ROOT: REPO }, here), null)

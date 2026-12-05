@@ -3,7 +3,7 @@
 Two readers ask what the agent last said there: the Stop hook, whether it signed
 off, and the exit handler, whether it left without. Finding it in the channel
 cost the hook a 100-post fetch on every turn, so whoever posts as the agent keeps
-it in ``last-<uid>.env`` in the state directory (``mm_bot_state_file last``):
+it in ``last-<uid>.env`` in the state directory (``cb_bot_state_file last``):
 
     CHANNEL=<channel id>   the work channel
     ID=<post id>           its latest post there, any thread
@@ -22,7 +22,7 @@ A reminder the server sends on its own (remind.py, RT-6.19), or its context
 line (lease.ctx_line, RT-6.6 step 9), is not the agent's post: it is not
 remembered, so it neither undoes a sign-off nor opens a new listen window.
 
-Written by the MCP server (client.post) and bin/mm-agent-post.sh; a reader
+Written by the MCP server (client.post) and bin/choirbus-post.sh; a reader
 without a file asks the channel as before.
 
 The threads the agent took part in in guest channels (RT-6.22) live next to
@@ -50,7 +50,7 @@ from .model import Post
 if TYPE_CHECKING:
     from .port import ChatPort
 
-log = logging.getLogger("mattermost_ai_agent_bus.ownpost")
+log = logging.getLogger("choirbus.ownpost")
 
 # What the Stop hook counts as a sign-off (a HANDOVER is not: the agent is
 # still there). Same words as `^(IDLE|BYE)` in hooks/stop-inbox-check.sh.
@@ -152,7 +152,7 @@ def signed_off(message: str, rec: dict[str, str] | None = None) -> bool:
 def remove(uid: str) -> None:
     """Forget the bot's records: under the state key and under the bot id (the copy, RT-6.2).
     The marker copied-<name>.env stays (piece 14c-1): it ties the name's other files to the
-    bot, which is gone now, so mm-agent-sweep.sh removes them by its day rule (RT-6.1 step 7)."""
+    bot, which is gone now, so choirbus-sweep.sh removes them by its day rule (RT-6.1 step 7)."""
     if uid:
         path(uid).unlink(missing_ok=True)
         (session_file.state_dir() / f"last-{uid}.env").unlink(missing_ok=True)

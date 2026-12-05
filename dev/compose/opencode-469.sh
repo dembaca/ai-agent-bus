@@ -6,7 +6,7 @@
 #   2. the second session is told "No bus in this session", and its bus tool call is
 #      refused with that text (RT-6.20 step 1);
 #   3. a shell of that checkout without the first session's id gets exit 3 from
-#      mm-agent-post.sh, with the reason, and the home shows no post of it (RT-6.17 step 2);
+#      choirbus-post.sh, with the reason, and the home shows no post of it (RT-6.17 step 2);
 #   4. the reload left an endpoint file: the new server's, naming the session
 #      (CB_TIE), alive and answering (RT-6.17 error handling, no race).
 #
@@ -185,7 +185,7 @@ done
 
 # 1. The bound session's bus tools.
 run --session "$ONE" --format json \
-  "Call the tool ai-agent-bus_bus_info exactly once, then reply with its version field only." >"$WORK/one-b.out" 2>&1
+  "Call the tool choirbus_bus_info exactly once, then reply with its version field only." >"$WORK/one-b.out" 2>&1
 if [[ "$(kv "$ENDPOINT" CB_TIE)" == "$TIE" ]] && grep -qE 'on_bus[\\"]*[[:space:]]*:[[:space:]]*true' "$WORK/one-b.out" &&
    ! grep -q 'No bus in this session' "$WORK/one-b.out"; then
   result 1 PASS "session one binds; its server serves it ($TIE) and bus_info answers"
@@ -195,14 +195,14 @@ fi
 
 # 2. The second session: told once, its bus tool call refused.
 run --title oc469-two \
-  "Call the tool ai-agent-bus_bus_info exactly once, then reply with what it returned." >"$WORK/two.out" 2>&1
+  "Call the tool choirbus_bus_info exactly once, then reply with what it returned." >"$WORK/two.out" 2>&1
 TWO="$(session_id oc469-two)"
 notes=0 refusals=0
 if [[ -n "$TWO" ]]; then
   (cd "$WS" && oce opencode session export "$TWO" --server "$URL") >"$WORK/two-export.json" 2>/dev/null
   notes="$(grep -o 'No bus in this session: this OpenCode server already carries the bus' "$WORK/two-export.json" | wc -l | tr -d ' ')"
   # The refusal: the call went to the plugin's refusal tool, by its name.
-  refusals="$(grep -o 'ai_agent_bus_not_in_this_session' "$WORK/two-export.json" | wc -l | tr -d ' ')"
+  refusals="$(grep -o 'choirbus_not_in_this_session' "$WORK/two-export.json" | wc -l | tr -d ' ')"
 fi
 if [[ -n "$TWO" ]] && (( notes >= 1 )) && (( refusals >= 1 )) &&
    ! grep -qE 'on_bus[\\"]*[[:space:]]*:[[:space:]]*(true|false)' "$WORK/two-export.json"; then
@@ -212,7 +212,7 @@ else
 fi
 
 # 3. A shell of the checkout without session one's id: exit 3, and the home shows no post of it.
-(cd "$WS" && env -i "${OCENV[@]}" bash "$REPO/bin/mm-agent-post.sh" "opencode-469 probe: must not be posted") >"$WORK/post.out" 2>"$WORK/post.err"
+(cd "$WS" && env -i "${OCENV[@]}" bash "$REPO/bin/choirbus-post.sh" "opencode-469 probe: must not be posted") >"$WORK/post.out" 2>"$WORK/post.err"
 rc=$?
 home_raw="$(api "$ONE" GET '/v1/posts?channel=web-app&limit=50' 2>/dev/null)"
 home_code="${home_raw##*$'\n'}"
@@ -220,9 +220,9 @@ home_posts="${home_raw%$'\n'*}"
 [[ "$home_code" == 200 ]] || home_posts=""
 if (( rc == 3 )) && grep -q "belongs to another session (opencode)" "$WORK/post.err" &&
    [[ -n "$home_posts" ]] && ! grep -q 'opencode-469 probe' <<<"$home_posts"; then
-  result 3 PASS "mm-agent-post.sh exits 3 ($(head -n1 "$WORK/post.err")) and the home shows no probe"
+  result 3 PASS "choirbus-post.sh exits 3 ($(head -n1 "$WORK/post.err")) and the home shows no probe"
 else
-  result 3 FAIL "mm-agent-post.sh exit $rc (want 3): $(head -n1 "$WORK/post.err"); the home read $([[ -n "$home_posts" ]] && echo worked || echo "failed (HTTP ${home_code:-none})")"
+  result 3 FAIL "choirbus-post.sh exit $rc (want 3): $(head -n1 "$WORK/post.err"); the home read $([[ -n "$home_posts" ]] && echo worked || echo "failed (HTTP ${home_code:-none})")"
 fi
 
 # 4. The endpoint file after the reload: the live server of session one.

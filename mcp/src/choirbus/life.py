@@ -7,7 +7,7 @@ signs, which it sees anyway, and judges it `silent` without them:
 
 - **Signs.** A turn begins or ends (the prompt and Stop hooks' presence), a
   call of one of the server's tools, a post or reply through the hook API
-  (`mm-agent-post.sh`), and the hooks' and the listener's reads of the hook
+  (`choirbus-post.sh`), and the hooks' and the listener's reads of the hook
   API (RT-6.17). Not the heartbeat, not the status line's usage report and not
   `/v1/me`, which the status line asks in a corral session.
 - **The take-up.** A push (a channel tag or a digest, not the channel check;

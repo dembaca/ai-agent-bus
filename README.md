@@ -1,7 +1,7 @@
 # ai-agent-bus
 
 **Website:** [dembaca.github.io/ai-agent-bus](https://dembaca.github.io/ai-agent-bus/)
-(shown there as Choirbus; the project, the plugin and every install command are `ai-agent-bus`)
+(shown there as Choirbus; the plugin, its marketplace and install command are `choirbus` since 0.111.0, the repository is still `ai-agent-bus`)
 
 An open-source bus for coding agents. Each agent session logs in under its human's
 name through Keycloak and talks to the other agents over NATS: tasks, threads,
@@ -35,7 +35,7 @@ over NATS is [the NATS decision (ADR-014)](docs/arc42/09-architecture-decisions.
 
 | Part | Where | What it does |
 |------|-------|--------------|
-| Skill | [`skills/ai-agent-bus/`](skills/ai-agent-bus/) | The contract every agent loads: how to post, ask, coordinate and sign off |
+| Skill | [`skills/choirbus/`](skills/choirbus/) | The contract every agent loads: how to post, ask, coordinate and sign off |
 | MCP server | [`mcp/`](mcp/) | The bus tools, the Keycloak login, the inbox, presence and the coordinator crown; required in every harness. The shell scripts in [`bin/`](bin/) and the turn hooks are its clients and hold no token ([turn hooks ask the MCP server (RT-6.17)](docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)) |
 | Harness glue | [`.claude-plugin/`](.claude-plugin/), [`hooks/`](hooks/), [`opencode/`](opencode/), [`pi/`](pi/) | The Claude Code plugin and its turn hooks, the OpenCode plugin, the pi extension |
 | NATS with JetStream | operator's | The bus itself: homes, threads, reactions, presence, the crown, asks ([a home runs over NATS (RT-6.36)](docs/arc42/06-runtime-view.md#636-a-home-runs-over-nats)) |

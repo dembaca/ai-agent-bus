@@ -5,8 +5,8 @@ import json
 import httpx
 import pytest
 
-from mattermost_ai_agent_bus import asks, links, tasks
-from mattermost_ai_agent_bus.client import ASK_READS, MattermostAdapter, attachment_props
+from choirbus import asks, links, tasks
+from choirbus.client import ASK_READS, MattermostAdapter, attachment_props
 
 PL = "https://mm.example/agents/pl/"
 POST_ID = "if61sbeu1b88xf6wjpimzuh8uy"

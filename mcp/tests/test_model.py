@@ -7,7 +7,7 @@ this module and the suite; this test fails if the plain default comes back.
 
 import dataclasses
 
-from mattermost_ai_agent_bus import model
+from choirbus import model
 
 
 def test_empty_defaults_are_factories_not_plain_defaults() -> None:

@@ -27,9 +27,9 @@ from test_natsbus import _api, until
 import test_planb_gate9_audit as gate9
 from test_planb_gate9_audit import HOME, KNOWN, PIECES, switched
 
-from mattermost_ai_agent_bus import asks, crownlog, identity, lease, natsbus, nobot, server, session_file
-from mattermost_ai_agent_bus.nats_port import parse_post_id
-from mattermost_ai_agent_bus.natsbus import NatsBus, NatsSettings
+from choirbus import asks, crownlog, identity, lease, natsbus, nobot, server, session_file
+from choirbus.nats_port import parse_post_id
+from choirbus.natsbus import NatsBus, NatsSettings
 
 PEOPLE = "dembaca"
 # Three logins of one owner, the trusted person: the session, a peer of its home, the

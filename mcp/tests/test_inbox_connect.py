@@ -7,7 +7,7 @@ import asyncio
 
 import pytest
 
-from mattermost_ai_agent_bus.websocket_inbox import WebSocketInbox
+from choirbus.websocket_inbox import WebSocketInbox
 
 from fakes import FakeEvents, HookClient
 

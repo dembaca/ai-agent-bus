@@ -1,5 +1,5 @@
 [project]
-name = "mattermost-ai-agent-bus"
+name = "choirbus"
 version = "0.110.0"
 description = "AI agent bus MCP server (chat: Mattermost) (session + WebSocket inbox)"
 readme = "README.md"
@@ -25,7 +25,9 @@ dependencies = [
 ]
 
 [project.scripts]
-mattermost-ai-agent-bus-mcp = "mattermost_ai_agent_bus.entry:main"
+choirbus-mcp = "choirbus.entry:main"
+# Its name before the rename to Choirbus (#356), for MCP configurations written by hand.
+mattermost-ai-agent-bus-mcp = "choirbus.entry:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -38,8 +40,8 @@ build-backend = "hatchling.build"
 # server reads the bus skill only from its own package (release.SKILL_FILE) and
 # checks its installed dependencies against this commit's lock (pins.check).
 [tool.hatch.build.targets.wheel.force-include]
-"../skills/ai-agent-bus/SKILL.md" = "mattermost_ai_agent_bus/skills/ai-agent-bus/SKILL.md"
-"uv.lock" = "mattermost_ai_agent_bus/uv.lock"
+"../skills/choirbus/SKILL.md" = "choirbus/skills/choirbus/SKILL.md"
+"uv.lock" = "choirbus/uv.lock"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

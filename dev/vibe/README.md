@@ -22,7 +22,7 @@ survives the container. No agent sees it. Remove it with `docker volume rm vibe-
    `http://127.0.0.1:8081/realms/bus`. It writes the block `bus-spike-532` into
    `~/.vibe/config.toml` (`[[mcp_servers]]` stdio, the plugin's own command, the
    environment of `dev/compose/opencode-469.sh`; source `mcp-server.toml`) and links
-   `/repo/skills/ai-agent-bus` into `~/.vibe/skills`.
+   `/repo/skills/choirbus` into `~/.vibe/skills`.
 3. In it: `vibe` (interactive) or `vibe -p "..."`. The MCP tools are named `bus_<tool>`.
    To try the plugin as Vibe loads it, use `/plugins` in the TUI on `/repo`
    (`.claude-plugin/plugin.json`).

@@ -11,10 +11,10 @@ import time
 import pytest
 from fakes import BOT, WORK, FakeChat
 
-from mattermost_ai_agent_bus import channel, gate, lease, mattermost_ws, server
-from mattermost_ai_agent_bus.client import post_of
-from mattermost_ai_agent_bus.model import ChannelUser, UnreadChannel
-from mattermost_ai_agent_bus.websocket_inbox import ClassifiedEvent, WebSocketInbox
+from choirbus import channel, gate, lease, mattermost_ws, server
+from choirbus.client import post_of
+from choirbus.model import ChannelUser, UnreadChannel
+from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
 HUMAN = "h" * 26
 OTHER = "y" * 26   # a younger agent of the same home

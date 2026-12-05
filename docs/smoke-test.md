@@ -16,8 +16,8 @@ surface a mention (`@agent-smoke-… ping` from a human account) via WebSocket
 without polling. Before `session_end`, from the agent's shell (no token there):
 
 ```bash
-./bin/mm-agent-post.sh "smoke: hello from the shell"   # through the MCP server
-./bin/mm-agent-poll.sh --once                           # shows the mention too
+./bin/choirbus-post.sh "smoke: hello from the shell"   # through the MCP server
+./bin/choirbus-poll.sh --once                           # shows the mention too
 ```
 
 ## Checklist
@@ -26,7 +26,7 @@ without polling. Before `session_end`, from the agent's shell (no token there):
 - [ ] Post lands in `CB_MM_CHANNEL`
 - [ ] Mention and DM both classify as inbox events
 - [ ] Thread reply uses the root post id
-- [ ] `mm-agent-post.sh` / `-poll.sh` reach the server from the agent's shell (exit 3 without it)
+- [ ] `choirbus-post.sh` / `-poll.sh` reach the server from the agent's shell (exit 3 without it)
 - [ ] Bot is removed after `session_end`
 - [ ] No token or session file left in the working tree
 

@@ -40,7 +40,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 SECRETS = HERE / "secrets"
 RUN = SECRETS / "run"
-SERVER = REPO / "mcp" / ".venv" / "bin" / "mattermost-ai-agent-bus-mcp"
+SERVER = REPO / "mcp" / ".venv" / "bin" / "choirbus-mcp"
 
 HOME_CH = "web-app"
 MM = "http://localhost:8065"

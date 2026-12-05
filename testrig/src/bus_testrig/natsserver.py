@@ -57,7 +57,7 @@ class FakeLogin:
     def __init__(self, seed: str, owner: str) -> None:
         import nkeys
 
-        from mattermost_ai_agent_bus import login
+        from choirbus import login
 
         self.settings = login.settings_from_env()
         self._kp = nkeys.from_seed(seed.encode())
@@ -71,7 +71,7 @@ class FakeLogin:
         return self._token
 
     def nkey(self) -> Any:
-        from mattermost_ai_agent_bus.login import NKey
+        from choirbus.login import NKey
 
         kp = self._kp
         return NKey(public_key=bytes(kp.public_key).decode(), sign=lambda n: bytes(kp.sign(n)))
@@ -90,7 +90,7 @@ class FakeLogin:
         self._shown = True
 
     def state(self) -> Any:
-        from mattermost_ai_agent_bus.login import LoginState
+        from choirbus.login import LoginState
 
         g = self.grant
         if g is None:
@@ -102,7 +102,7 @@ class FakeLogin:
         return ""  # as `Login.again` while a grant waits or a token is held: refused by the state
 
     def carries(self, text: str) -> bool:
-        from mattermost_ai_agent_bus.login import grant_in
+        from choirbus.login import grant_in
 
         return bool(text) and self.grant is not None and grant_in(self.grant, text)
 
@@ -110,7 +110,7 @@ class FakeLogin:
 def install() -> FakeLogin:
     """Put a `FakeLogin` where `login.start` (and the host's `start_relayed`) would
     put the real one. Returns it."""
-    from mattermost_ai_agent_bus import login
+    from choirbus import login
 
     seed = os.environ.pop("TESTRIG_NKEY_SEED", "")
     if not seed:
@@ -128,7 +128,7 @@ def install() -> FakeLogin:
 
 def main() -> None:
     install()
-    from mattermost_ai_agent_bus.entry import main as serve
+    from choirbus.entry import main as serve
 
     serve(sys.argv[1:])
 

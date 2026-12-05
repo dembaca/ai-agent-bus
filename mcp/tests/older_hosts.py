@@ -31,7 +31,9 @@ from types import ModuleType
 import pytest
 
 OLDER_HOSTS = ("v0.108.0", "v0.109.0")
-PKG = "mattermost_ai_agent_bus"
+PKG = "choirbus"
+# The package's directory in the older hosts' tags, from before the rename to Choirbus (#356).
+TAG_PKG = "mattermost_ai_agent_bus"  # rename-choirbus: keep
 SRC = Path(__file__).resolve().parents[1] / "src" / PKG
 TESTDATA = Path(__file__).parent / "testdata"
 FETCH = "git fetch origin tag v0.108.0 tag v0.109.0 --no-tags"
@@ -57,7 +59,7 @@ def older_source(have_tags: bool, proven: bool, environ: Mapping[str, str]) -> s
 def tag_source(tag: str, name: str) -> str | None:
     """The source of the package's module `name` at `tag`, None without the tag."""
     try:
-        out = subprocess.run(["git", "show", f"{tag}:mcp/src/{PKG}/{name}.py"], cwd=Path(__file__).parent,
+        out = subprocess.run(["git", "show", f"{tag}:mcp/src/{TAG_PKG}/{name}.py"], cwd=Path(__file__).parent,
                              capture_output=True, text=True, timeout=30, check=False)
     except (OSError, subprocess.SubprocessError):
         return None

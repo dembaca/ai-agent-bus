@@ -329,7 +329,7 @@ def test_the_missing_interpreter_is_a_start_failure(monkeypatch, capsys):
     """No interpreter, no run: 2, with the sentence that says what to do, not a
     traceback (and not 0, which the review found on every path)."""
     async def boom(*, count, fault, send_interval):
-        raise RuntimeError("no interpreter here imports mattermost_ai_agent_bus: "
+        raise RuntimeError("no interpreter here imports choirbus: "
                            "run `uv sync --directory mcp` first")
 
     monkeypatch.setattr("bus_testrig.bus.bus_run", boom)

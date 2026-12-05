@@ -5,7 +5,7 @@ is open it names the login it waits for, and once the decision needs a bot it gi
 import asyncio
 import json
 
-from mattermost_ai_agent_bus import nobot, server
+from choirbus import nobot, server
 
 
 class _NoBotClient:

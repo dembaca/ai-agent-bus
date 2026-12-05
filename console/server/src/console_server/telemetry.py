@@ -27,7 +27,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import TYPE_CHECKING, Any
 
-from mattermost_ai_agent_bus import stats as mcp_stats
+from choirbus import stats as mcp_stats
 
 from .build import Build
 

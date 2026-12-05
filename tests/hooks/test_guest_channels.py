@@ -1,5 +1,5 @@
 """RT-6.22 on the shell side: CB_MM_PROJECT_CHANNEL is a list, its first entry
-the home (mm_home_channel, mm_work_channel_id), the others guest channels (the
+the home (cb_home_channel, cb_work_channel_id), the others guest channels (the
 join itself is the MCP server's, RT-6.22). One entry behaves as before."""
 
 from __future__ import annotations
@@ -10,15 +10,15 @@ import time
 
 from conftest import CHANNEL, GUEST, PROJECT, ROOT, TEAM
 
-STATUS = "bin/mm-agent-status.sh"
+STATUS = "bin/choirbus-status.sh"
 STOP = "hooks/stop-inbox-check.sh"
 
 
 def _lib(value: str) -> list[str]:
-    """mm_project_channels, then mm_home_channel, under a C locale (as in CI)."""
+    """cb_project_channels, then cb_home_channel, under a C locale (as in CI)."""
     p = subprocess.run(
-        ["bash", "-c", 'source "$1"; mm_project_channels; mm_home_channel', "_",
-         str(ROOT / "bin" / "mm-agent-lib.sh")],
+        ["bash", "-c", 'source "$1"; cb_project_channels; cb_home_channel', "_",
+         str(ROOT / "bin" / "choirbus-lib.sh")],
         env={"PATH": os.environ["PATH"], "LC_ALL": "C", "LANG": "C",
              "CB_MM_PROJECT_CHANNEL": value, "CB_MM_CHANNEL": "agents"},
         capture_output=True, text=True, timeout=30)
@@ -53,11 +53,11 @@ def test_the_lobby_counts_only_what_wakes_there(mm, run):
     assert r.blocked and "1 unread message(s)" in r.reason
 
 
-POST = "bin/mm-agent-post.sh"
+POST = "bin/choirbus-post.sh"
 
 
 def test_the_shell_posts_in_a_guest_channel_by_name(mm, run):
-    """RT-6.22 step 4, RT-6.17: mm-agent-post.sh --channel NAME posts in a
+    """RT-6.22 step 4, RT-6.17: choirbus-post.sh --channel NAME posts in a
     channel of the bot by name, with props.a2a.home on a guest post; a channel
     that does not exist is refused, exit 1, and nothing is posted or joined."""
     mm.members.append({"channel_id": GUEST, "msg_count": 0, "mention_count": 0, "last_viewed_at": 0})
@@ -77,9 +77,9 @@ def test_the_shell_posts_in_a_guest_channel_by_name(mm, run):
 
 
 def _work_channel_id(mm, **env: str) -> tuple[str, str]:
-    """mm_work_channel_id against the fake server: (stdout, stderr)."""
+    """cb_work_channel_id against the fake server: (stdout, stderr)."""
     p = subprocess.run(
-        ["bash", "-c", 'source "$1"; mm_work_channel_id', "_", str(ROOT / "bin" / "mm-agent-lib.sh")],
+        ["bash", "-c", 'source "$1"; cb_work_channel_id', "_", str(ROOT / "bin" / "choirbus-lib.sh")],
         env={"PATH": os.environ["PATH"], "LC_ALL": "C", "LANG": "C", "CB_MM_CHAT_URL": mm.url,
              "CB_MM_BOT_TOKEN": "bot-token-for-tests", "CB_MM_TEAM_ID": TEAM, "CB_MM_CHANNEL": "agents",
              "CB_MM_PROJECT_CHANNEL": "proj-x"} | env,

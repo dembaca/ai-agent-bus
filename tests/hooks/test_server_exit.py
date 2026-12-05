@@ -94,7 +94,7 @@ def start(mm, tmp_path):
         log = tmp_path / f"stderr-{len(logs)}.log"
         logs.append(log)
         with log.open("wb") as sink:
-            p = subprocess.Popen([str(PY), "-m", "mattermost_ai_agent_bus"],
+            p = subprocess.Popen([str(PY), "-m", "choirbus"],
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=sink,
                                  cwd=_project(tmp_path), env=_env(mm, tmp_path, **extra))
         procs.append(p)
@@ -143,8 +143,8 @@ def test_the_server_ends_when_its_client_dies(mm, tmp_path):
     server notices its parent is gone and leaves, file and all."""
     fifo = tmp_path / "stdin"
     script = (f'mkfifo "{fifo}"; sleep 60 >"{fifo}" & SL=$!; '
-              f'"{PY}" -m mattermost_ai_agent_bus <"{fifo}" >/dev/null 2>&1 & echo "$! $SL"; '
-              'while ! ls "$XDG_STATE_HOME"/mm-agent-bus/endpoint-*.env >/dev/null 2>&1; do sleep 0.1; done; '
+              f'"{PY}" -m choirbus <"{fifo}" >/dev/null 2>&1 & echo "$! $SL"; '
+              'while ! ls "$XDG_STATE_HOME"/choirbus/endpoint-*.env >/dev/null 2>&1; do sleep 0.1; done; '
               'exit 0')
     shell = subprocess.run(["bash", "-c", script], cwd=_project(tmp_path), env=_env(mm, tmp_path),
                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=30)

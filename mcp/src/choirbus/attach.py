@@ -9,7 +9,7 @@ the workspace, `outbox.py`), into which the agent's own shell copies the
 file — never a path the agent names. The server reads only what the
 agent's own shell put there: with corral the sandbox bounds what can be
 attached; without corral the reach is that of the agent's shell, the same
-as `mm-agent-post.sh --file` today — a read deny rule or an ignore file
+as `choirbus-post.sh --file` today — a read deny rule or an ignore file
 does not bind `cp`, so no text may say it does. The credential scan is
 the only guard on content. The deny list is a best-effort backstop: the
 server's own files —

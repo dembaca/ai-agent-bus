@@ -72,8 +72,8 @@ class StubSocket:
 
 
 async def main() -> int:
-    from mattermost_ai_agent_bus.client import MattermostAdapter
-    from mattermost_ai_agent_bus.mattermost_ws import MattermostEvents
+    from choirbus.client import MattermostAdapter
+    from choirbus.mattermost_ws import MattermostEvents
 
     client = MattermostAdapter(base_url="https://stub.example", token="tok", team_name="agents")
     sock = StubSocket(list(UNDERSTOOD.values()))
@@ -82,7 +82,7 @@ async def main() -> int:
     async def dial(_url: str) -> StubSocket:
         return sock
 
-    import mattermost_ai_agent_bus.mattermost_ws as ws
+    import choirbus.mattermost_ws as ws
 
     ws.ws_connect = dial  # type: ignore[assignment]
     await events.open()

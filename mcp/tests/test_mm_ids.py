@@ -8,9 +8,9 @@ import json
 import httpx
 import pytest
 
-from mattermost_ai_agent_bus import hookapi, server
-from mattermost_ai_agent_bus.client import InvalidId, MattermostAdapter, mm_id, mm_name
-from mattermost_ai_agent_bus.model import Me
+from choirbus import hookapi, server
+from choirbus.client import InvalidId, MattermostAdapter, mm_id, mm_name
+from choirbus.model import Me
 
 ME = "m" * 26
 BAD = ["../users/me", "abc", "%2e%2e", "a" * 12 + "/" + "b" * 13, "A" * 26, "a" * 25 + "\n", ""]

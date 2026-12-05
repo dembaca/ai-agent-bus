@@ -19,8 +19,8 @@ from test_nats_port import arrive
 from test_planb_piece14c2b import HOME_ID, BotLess
 
 import test_planb_piece14c2b as p14c2b
-from mattermost_ai_agent_bus import nats_port
-from mattermost_ai_agent_bus.natsbus import Message
+from choirbus import nats_port
+from choirbus.natsbus import Message
 
 _clean = p14c2b._clean  # the clean state (autouse)
 

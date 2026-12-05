@@ -447,7 +447,7 @@ def test_agent_name_is_the_bus_s_own():
     except RuntimeError as exc:
         pytest.skip(str(exc))
     who = natsrig.identity("probe")
-    out = subprocess.run(argv + ["-c", "import sys; from mattermost_ai_agent_bus.natsbus import agent_name; "
+    out = subprocess.run(argv + ["-c", "import sys; from choirbus.natsbus import agent_name; "
                                        "print(agent_name(sys.argv[1], sys.argv[2]))",
                                  natsrig.OWNER, who.public_key],
                          capture_output=True, text=True, check=True,

@@ -5,7 +5,7 @@ n1:ai-agent-bus-dev:8036: an own environment with hashes).
 scripts/pack-packages.sh copies this file into each package as `start.py`. The OpenCode
 plugin and the pi extension run it, with no shell, as
 
-    <python> -I <package>/start.py <commit> <package dir> <environment dir> mattermost-ai-agent-bus-mcp
+    <python> -I <package>/start.py <commit> <package dir> <environment dir> choirbus-mcp
 
 where <python> is what `uv python find --no-config --no-project --system '>=3.11'` names
 (never a virtual environment of the workspace) and <environment dir> an absolute path.
@@ -19,7 +19,7 @@ start's own commit) at the commit (a git URL takes no hash: it is pinned by its 
 and last a marker that
 names the commit and the digest of both pin files. A later start reuses the environment
 only when that marker matches; a half-made or foreign one is made again. Then it hands
-the process to `<environment>/bin/mattermost-ai-agent-bus-mcp` (exec), whose stdio is
+the process to `<environment>/bin/choirbus-mcp` (exec), whose stdio is
 the harness's. uv's own output goes to stderr, never to stdout, which is the MCP stream.
 
 The standard library only; every uv call gets `--no-config` and an environment without
@@ -48,11 +48,11 @@ from pathlib import Path
 REPOSITORIES = ("dembaca/ai-agent-bus",)
 GITHUB = "git+https://github.com/"
 BUILD_INFO = "build-info.json"
-DIST = "mattermost-ai-agent-bus"
-ENTRY = "mattermost-ai-agent-bus-mcp"
+DIST = "choirbus"
+ENTRY = "choirbus-mcp"
 PINS = "pins.txt"
 BUILD_PINS = "build-pins.txt"
-MARKER = ".ai-agent-bus-ready"
+MARKER = ".choirbus-ready"
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
 # The least uv with every flag used here (`uv pip install --require-build-hashes`,
 # measured for #464: 0.12.24 lacks it, 0.13.0 has it).

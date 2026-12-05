@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from mattermost_ai_agent_bus import askroute, lease, ownpost, planb, session_file, unanswered
-from mattermost_ai_agent_bus import websocket_inbox as _wi  # noqa: F401 — the wake rule's module
-from mattermost_ai_agent_bus.model import Post
+from choirbus import askroute, lease, ownpost, planb, session_file, unanswered
+from choirbus import websocket_inbox as _wi  # noqa: F401 — the wake rule's module
+from choirbus.model import Post
 
 UID = "b" * 26
 NAME = "a2c4e6g7" * 3 + "h"  # 25 base32 characters, as natsbus.agent_name makes them (#276)

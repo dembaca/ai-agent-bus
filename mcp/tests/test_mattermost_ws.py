@@ -14,10 +14,10 @@ import pytest
 from websockets.exceptions import ConnectionClosedError
 
 from fakes import FakeChat, FakeEvents, read_frames
-from mattermost_ai_agent_bus import compose, mattermost_ws, websocket_inbox
-from mattermost_ai_agent_bus.client import MattermostAdapter, post_of, reaction_of, read_links
-from mattermost_ai_agent_bus.events import MembershipEvent, PostEvent, ReactionEvent
-from mattermost_ai_agent_bus.mattermost_ws import MattermostEvents, event_of
+from choirbus import compose, mattermost_ws, websocket_inbox
+from choirbus.client import MattermostAdapter, post_of, reaction_of, read_links
+from choirbus.events import MembershipEvent, PostEvent, ReactionEvent
+from choirbus.mattermost_ws import MattermostEvents, event_of
 
 BASE = "https://mm.example/team/pl/"
 HUMAN, BOT, CH = "h" * 26, "u" * 26, "c" * 26

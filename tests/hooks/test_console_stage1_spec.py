@@ -161,7 +161,7 @@ def test_ask_records_carry_exactly_the_fields_of_the_table():
 def test_the_card_bounds_are_the_decoders():
     """The table's bounds are the MCP server's (natsbus.ASK_*_MAX), which the console's
     strict decoder holds too."""
-    from mattermost_ai_agent_bus import natsbus
+    from choirbus import natsbus
 
     assert (natsbus.ASK_CONTEXT_MAX, natsbus.ASK_RECOMMENDATION_MAX, natsbus.ASK_WHERE_MAX,
             natsbus.ASK_DECISION_MAX, natsbus.ASK_ANSWER_MAX) == (*ASK_CARD.values(), 120)

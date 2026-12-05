@@ -9,7 +9,7 @@ from conftest import ME, PROJECT
 
 STOP = "hooks/stop-inbox-check.sh"
 PROMPT = "hooks/turn-status.sh"
-LISTEN = "bin/mm-agent-listen.sh"
+LISTEN = "bin/choirbus-listen.sh"
 IN_PROJECT = {"CB_MM_PROJECT_CHANNEL_ID": PROJECT}
 
 

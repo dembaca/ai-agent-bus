@@ -5,7 +5,7 @@ delivering onto the two deliver subjects, so the **server** publishes the
 round's grammar finding). What it proves, on the wire, with no fakes: the
 dial in nats-py's own shape (`nkeys_seed_str`, coroutine callbacks), both
 consumer names in the ack metadata, and the two subjects feeding the service
-view's books. Needs ``CB_TEST_NATS=1`` (``MM_TEST_NATS``, its old name, read until 0.113.0 (proposed)) and a binary in ``MM_NATS_SERVER``
+view's books. Needs ``CB_TEST_NATS=1`` (``MM_TEST_NATS``, its old name, read until 0.113.0) and a binary in ``MM_NATS_SERVER``
 (the same gate as test_nats_live.py)."""
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from console_server.metrics_service import MetricsService
 from console_server.nats_read import View
 
 from test_metrics_service import _settings_unit  # the unit settings
-from mattermost_ai_agent_bus.natsbus import agent_name, encode_presence
+from choirbus.natsbus import agent_name, encode_presence
 from test_asks_stats import LINE, SPLIT    # the house STATS line and its split
 
 
@@ -98,7 +98,7 @@ async def test_live_deliveries_feed_both_books(live_nats, tmp_path) -> None:
     through the push consumers onto the wire — the server's own `$JS.ACK`
     replies, the two consumer names — and land in the service view's fleet
     and stats book."""
-    from mattermost_ai_agent_bus import stats as mcp_stats
+    from choirbus import stats as mcp_stats
     from nats.js.api import ConsumerConfig
 
     port, proc, publisher_seed = live_nats

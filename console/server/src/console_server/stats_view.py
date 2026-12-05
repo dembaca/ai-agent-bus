@@ -29,8 +29,8 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable, Collection
 
-from mattermost_ai_agent_bus import stats
-from mattermost_ai_agent_bus.natsbus import agent_ok, parse_ack
+from choirbus import stats
+from choirbus.natsbus import agent_ok, parse_ack
 
 log = logging.getLogger(__name__)
 

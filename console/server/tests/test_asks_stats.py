@@ -9,8 +9,8 @@ import logging
 
 import pytest
 
-from mattermost_ai_agent_bus import stats
-from mattermost_ai_agent_bus.natsbus import OpenAsk, agent_name, encode_ask_record, encode_presence
+from choirbus import stats
+from choirbus.natsbus import OpenAsk, agent_name, encode_ask_record, encode_presence
 
 from console_server.fleet import ASK_EXPIRED_SEC, Fleet
 from console_server.stats_view import StatsBook
@@ -714,7 +714,7 @@ def test_the_graph_shows_the_lists_scope_and_nothing_beyond_it() -> None:
     """#353, RT-6.43 step 12: the graph beside the list takes the list's scope on the server: its agents are
     the list's agents of that scope, and only their owners and channels are nodes, so no
     other owner's agent, person or channel shows beyond what the list shows."""
-    from mattermost_ai_agent_bus.natsbus import encode_claim
+    from choirbus.natsbus import encode_claim
     from console_server.fleet import person_id
     f = fleet_with()
     for seq, (channel, agent) in enumerate((("dev", A), ("ops", B), ("shared", A), ("shared", B)), 100):
@@ -758,7 +758,7 @@ def test_the_graph_hands_out_no_anchor_and_no_two_ids_meet() -> None:
     id per person across answers), so the graph names no owner's anchor the cards do not;
     the label is the name the cards show. Ids carry their kind, so a channel named like an
     agent or `owner` is no other node's or edge's twin."""
-    from mattermost_ai_agent_bus.natsbus import encode_claim
+    from choirbus.natsbus import encode_claim
     f = fleet_with()
     for seq, (channel, agent) in enumerate(((A, A), ("owner", A), ("owner", B)), 100):
         f.on_delivery(f"presence.member.{channel}.{agent}", encode_claim(),

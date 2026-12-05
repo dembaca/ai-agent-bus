@@ -31,7 +31,7 @@ from pathlib import Path
 from . import a2a, session_file
 from .model import Post
 
-log = logging.getLogger("mattermost_ai_agent_bus.unanswered")
+log = logging.getLogger("choirbus.unanswered")
 
 MAX = 10
 MAX_AGE_SEC = 24 * 3600

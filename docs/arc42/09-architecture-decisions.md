@@ -7697,8 +7697,13 @@ What the build decided:
   allow-listed name not yet created is only as safe as that account. The rename's PR
   adds `dembaca/choirbus` in that one place, and a later one drops the old name; the
   first step of the rename (#356), which makes the code find the new names, leaves the
-  list alone for that reason, since `dembaca/choirbus` does not exist yet. A
-  rewritten `build-info.json` can therefore name a commit of the writer's choice from
+  list alone for that reason, since `dembaca/choirbus` does not exist yet, and so does
+  the second, which moves the Python package to `choirbus` (the distribution `choirbus`,
+  the console script `choirbus-mcp` and still `mattermost-ai-agent-bus-mcp` beside it,
+  the import name `choirbus` that the operator console's server and the fault-run rig
+  use too) and the files a package lays out (`opencode/plugin/choirbus.ts`,
+  `pi/choirbus.ts`, `skills/choirbus/`; the start's `DIST`, `ENTRY` and `MARKER`
+  follow). A rewritten `build-info.json` can therefore name a commit of the writer's choice from
   one listed repository, nothing else (RISK-37).
 - **Names in the tree, version only in the package.** `opencode/package.json` and
   `pi/package.json` carry the final names, a `files` list and `publishConfig.access`

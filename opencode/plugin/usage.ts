@@ -1,7 +1,7 @@
 // The token split of an OpenCode session (RT-6.9 step 2, ADR-017; the
 // contract of stage 2b, #139): which share of each model request's tokens is
 // task work, bus overhead or multi-agent coordination, per token type. The
-// same rules as Claude Code's method 1 (mcp/src/mattermost_ai_agent_bus/overhead.py),
+// same rules as Claude Code's method 1 (mcp/src/choirbus/overhead.py),
 // fed from OpenCode's event stream instead of a transcript, in process: it
 // adds no text anywhere the model reads.
 //
@@ -88,9 +88,9 @@ export function toolCategory(tool: string, input: Record<string, unknown>): Cat 
 // The bus skill: loading it (OpenCode's `skill` tool, input `{id}`) or reading one of
 // its side files (the `read` tool, input `{path}`) is overhead; other tools under that
 // path (write, edit, grep) are task work.
-export const SKILL = "ai-agent-bus"
-// The skill's names: today's and the one after the rename to Choirbus (#356).
-const SKILLS = [SKILL, "choirbus"]
+export const SKILL = "choirbus"
+// The skill's names: today's and the one before the rename to Choirbus (#356).
+const SKILLS = [SKILL, "ai-agent-bus"]
 const isSkill = (x: unknown): boolean => {
   const s = String(x ?? "")
   return SKILLS.some((k) => s === k || s.endsWith(`:${k}`))

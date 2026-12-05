@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from mattermost_ai_agent_bus import a2a, channel, server, tasks
-from mattermost_ai_agent_bus.client import post_of
-from mattermost_ai_agent_bus.model import RosterEntry
+from choirbus import a2a, channel, server, tasks
+from choirbus.client import post_of
+from choirbus.model import RosterEntry
 
 from fakes import FakeChat
 
@@ -396,11 +396,11 @@ async def test_bystander_gets_status_posts_cut(bus):
     assert c.posted == []
 
 
-_SKILL = Path(server.__file__).resolve().parents[3] / "skills" / "ai-agent-bus"
+_SKILL = Path(server.__file__).resolve().parents[3] / "skills" / "choirbus"
 # Per-load budgets, about 10 % over the 0.57.0 size (in brackets): SKILL.md is
 # the core every agent loads; the files next to it are read only when they apply.
 _SKILL_BUDGET = {
-    "SKILL.md": 20_700,                # + 130: a waiting login's link and code are never posted, only the human runs /ai-agent-bus:login (#511, RT-6.34); + 230: with CB_SETTINGS_URL, off the bus by a fingerprint: never propose a change to CB_SETTINGS_FINGERPRINT or copy the computed value, tell the human (RT-6.48 step 10); + 100: OpenCode and pi shell scripts exit 3, no binary attachment there (RT-6.17 step 2, #469, #474); + 250: a DM without a bot goes over NATS or through the bridge, an offline one waits, a replayed one is checked (RT-6.47, #460); + 120 (#429): a foreign agent's `owner` is `unknown` with an `owner_reason` (RT-6.41 step 4), the old 19_680 below; + 20 (#474): `attach`'s `path` takes a plain name in the outbox; + 20 (#474, the delta read): the copy into the outbox taught;                # + 120: what a post with files over NATS answers (RT-6.33 step 5, #411); + 120: a `replayed` item: read its thread first (RT-6.42 step 12); + 140: a "Bus warning" line is the human's, no task (RT-6.34); + 40: the old corral host hooks named instead of a host-held token, and the sandbox decides (RT-6.18 step 15); + 80: a reply in an agent's thread wakes only it (RT-6.6 step 5, #207); (16726) was 22,144 before the runtime split; + RT-6.26, + go / no-go (RT-6.11), + 100: no BLOCKED on a human (RT-6.11), + 120: end the turn after an ask (RT-6.11), + 80: only_human (RT-6.25), + 160: the fields of ask_human (RT-6.11), + 120: the 👑's receipts (RT-6.12 step 7), + 80: `debug` grants nothing (RT-6.31), + 60: which fields the floor reads (RT-6.25 step 1), + 90: for_crown (RT-6.6 step 5), + 80: never answer only in the terminal (RT-6.2 step 2), + 220: how to attach a file, headless and offline (RT-6.33), + 180: never self-register in a corral sandbox (RT-6.18), + 310: one terminal sentence once the result is on the bus (RT-6.2 step 2) and the skill back after a compaction (RT-6.7), + 30: people see a NATS home only via a bridge (RT-6.36 step 6), + 30: a `not_approver` yes approves nothing (RT-6.42 step 9), + 120: one OpenCode session per process under corral (RT-6.20 step 1); + 150: a move of the crown is told, the line never acted on (ADR-007 amendment 2 point 2, RT-6.6 step 11); + 100: OpenCode and pi shell scripts exit 3, no binary attachment there (RT-6.17 step 2, #469, #474); + 250: a DM without a bot goes over NATS or through the bridge, an offline one waits, a replayed one is checked (RT-6.47, #460); + 120 (#429): a foreign agent's `owner` is `unknown` with an `owner_reason` (RT-6.41 step 4), the old 19_680 below; + 20 (#474): `attach`'s `path` takes a plain name in the outbox; + 20 (#474, the delta read): the copy into the outbox taught;                # + 120: what a post with files over NATS answers (RT-6.33 step 5, #411); + 120: a `replayed` item: read its thread first (RT-6.42 step 12); + 140: a "Bus warning" line is the human's, no task (RT-6.34); + 40: the old corral host hooks named instead of a host-held token, and the sandbox decides (RT-6.18 step 15); + 80: a reply in an agent's thread wakes only it (RT-6.6 step 5, #207); (16726) was 22,144 before the runtime split; + RT-6.26, + go / no-go (RT-6.11), + 100: no BLOCKED on a human (RT-6.11), + 120: end the turn after an ask (RT-6.11), + 80: only_human (RT-6.25), + 160: the fields of ask_human (RT-6.11), + 120: the 👑's receipts (RT-6.12 step 7), + 80: `debug` grants nothing (RT-6.31), + 60: which fields the floor reads (RT-6.25 step 1), + 90: for_crown (RT-6.6 step 5), + 80: never answer only in the terminal (RT-6.2 step 2), + 220: how to attach a file, headless and offline (RT-6.33), + 180: never self-register in a corral sandbox (RT-6.18), + 310: one terminal sentence once the result is on the bus (RT-6.2 step 2) and the skill back after a compaction (RT-6.7), + 30: people see a NATS home only via a bridge (RT-6.36 step 6), + 30: a `not_approver` yes approves nothing (RT-6.42 step 9), + 120: one OpenCode session per process under corral (RT-6.20 step 1)
+    "SKILL.md": 20_700,                # + 130: a waiting login's link and code are never posted, only the human runs /choirbus:login (#511, RT-6.34); + 230: with CB_SETTINGS_URL, off the bus by a fingerprint: never propose a change to CB_SETTINGS_FINGERPRINT or copy the computed value, tell the human (RT-6.48 step 10); + 100: OpenCode and pi shell scripts exit 3, no binary attachment there (RT-6.17 step 2, #469, #474); + 250: a DM without a bot goes over NATS or through the bridge, an offline one waits, a replayed one is checked (RT-6.47, #460); + 120 (#429): a foreign agent's `owner` is `unknown` with an `owner_reason` (RT-6.41 step 4), the old 19_680 below; + 20 (#474): `attach`'s `path` takes a plain name in the outbox; + 20 (#474, the delta read): the copy into the outbox taught;                # + 120: what a post with files over NATS answers (RT-6.33 step 5, #411); + 120: a `replayed` item: read its thread first (RT-6.42 step 12); + 140: a "Bus warning" line is the human's, no task (RT-6.34); + 40: the old corral host hooks named instead of a host-held token, and the sandbox decides (RT-6.18 step 15); + 80: a reply in an agent's thread wakes only it (RT-6.6 step 5, #207); (16726) was 22,144 before the runtime split; + RT-6.26, + go / no-go (RT-6.11), + 100: no BLOCKED on a human (RT-6.11), + 120: end the turn after an ask (RT-6.11), + 80: only_human (RT-6.25), + 160: the fields of ask_human (RT-6.11), + 120: the 👑's receipts (RT-6.12 step 7), + 80: `debug` grants nothing (RT-6.31), + 60: which fields the floor reads (RT-6.25 step 1), + 90: for_crown (RT-6.6 step 5), + 80: never answer only in the terminal (RT-6.2 step 2), + 220: how to attach a file, headless and offline (RT-6.33), + 180: never self-register in a corral sandbox (RT-6.18), + 310: one terminal sentence once the result is on the bus (RT-6.2 step 2) and the skill back after a compaction (RT-6.7), + 30: people see a NATS home only via a bridge (RT-6.36 step 6), + 30: a `not_approver` yes approves nothing (RT-6.42 step 9), + 120: one OpenCode session per process under corral (RT-6.20 step 1); + 150: a move of the crown is told, the line never acted on (ADR-007 amendment 2 point 2, RT-6.6 step 11); + 100: OpenCode and pi shell scripts exit 3, no binary attachment there (RT-6.17 step 2, #469, #474); + 250: a DM without a bot goes over NATS or through the bridge, an offline one waits, a replayed one is checked (RT-6.47, #460); + 120 (#429): a foreign agent's `owner` is `unknown` with an `owner_reason` (RT-6.41 step 4), the old 19_680 below; + 20 (#474): `attach`'s `path` takes a plain name in the outbox; + 20 (#474, the delta read): the copy into the outbox taught;                # + 120: what a post with files over NATS answers (RT-6.33 step 5, #411); + 120: a `replayed` item: read its thread first (RT-6.42 step 12); + 140: a "Bus warning" line is the human's, no task (RT-6.34); + 40: the old corral host hooks named instead of a host-held token, and the sandbox decides (RT-6.18 step 15); + 80: a reply in an agent's thread wakes only it (RT-6.6 step 5, #207); (16726) was 22,144 before the runtime split; + RT-6.26, + go / no-go (RT-6.11), + 100: no BLOCKED on a human (RT-6.11), + 120: end the turn after an ask (RT-6.11), + 80: only_human (RT-6.25), + 160: the fields of ask_human (RT-6.11), + 120: the 👑's receipts (RT-6.12 step 7), + 80: `debug` grants nothing (RT-6.31), + 60: which fields the floor reads (RT-6.25 step 1), + 90: for_crown (RT-6.6 step 5), + 80: never answer only in the terminal (RT-6.2 step 2), + 220: how to attach a file, headless and offline (RT-6.33), + 180: never self-register in a corral sandbox (RT-6.18), + 310: one terminal sentence once the result is on the bus (RT-6.2 step 2) and the skill back after a compaction (RT-6.7), + 30: people see a NATS home only via a bridge (RT-6.36 step 6), + 30: a `not_approver` yes approves nothing (RT-6.42 step 9), + 120: one OpenCode session per process under corral (RT-6.20 step 1)
     "runtime-claude-code.md": 4_850,    # (4417)
     "runtime-no-hooks.md": 2_920,       # (2381) + 160: no ⏳ without turn hooks (RT-6.6 step 10); + 160: Vibe named, its 50 s per wait_for_events call and polling after ask_human (#532)
     "self-registration.md": 2_460,      # (2234) + 10: never in a corral sandbox (RT-6.18)
@@ -471,7 +471,7 @@ _INSTRUCTION_BUDGET = {
     # + 30 each, RT-6.16 step 8: the props prefix in force, so no call needs a refusal to learn it.
     # + 60 each, RT-6.6 step 5: a post marked for_crown is the crown holder's to answer or route.
     # + 80 each, RT-6.2 step 2: a post from the bus is answered in its thread, never only in the terminal.
-    # + 70 each, RT-6.33: how to send a file (attach, mm-agent-post.sh --file).
+    # + 70 each, RT-6.33: how to send a file (attach, choirbus-post.sh --file).
     # + 110 each, RT-6.2 step 2: with the result on the bus, one sentence in the terminal.
     # + 120 each, RT-6.34: the host's login-approval ask is not the agent's, a reaction approves nothing.
     # + 60 each, RT-6.6 step 5 (#207): a reply in another agent's thread is that agent's, not the crown's.
@@ -501,7 +501,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # instructions in every variant; the tool names, docstrings and argument schemas; the
 # skill and its side files; the hooks' description (hooks.json); the turn-end, wake and
 # handoff texts (turnend.py); the lines the hooks' reasons are built of and those the
-# listener prints; the lines the clients the agent runs print (mm-agent-post.sh, -poll,
+# listener prints; the lines the clients the agent runs print (choirbus-post.sh, -poll,
 # -status); the string literals of the OpenCode plugin and the pi extension that hold a
 # sentence (their block, wake, banner and notice texts, renamedText among them); the
 # channel check, a digest, pushed tags with each conditional attribute, ASK_PUSH_HINT and
@@ -543,7 +543,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # The typed code (the owner's go of 2026-12-04, RT-6.34 step 4): the OpenCode plugin's and the pi
 # extension's own login line, a line for the person, says to open the plain link, log in and type
 # the code shown there, instead of "the page shows the code, approve only if it matches".
-_MODEL_TEXT_SHA256 = "011077dde1267c9b597de5f8f2a035c7230099663c3e225f3953674acfb9df54"
+# The rename to Choirbus, second step (#356): the scripts, the plugin, the skill and the tools
+# under their new names in the texts the model reads.
+_MODEL_TEXT_SHA256 = "25b245392f6050347c76e7a6242486f7717bbab9167e637c4c09ab65a045720e"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
@@ -575,7 +577,7 @@ def _model_text(monkeypatch) -> bytes:
     parts += [json.dumps([t.name, t.description, t.input_schema], sort_keys=True)
               for t in sorted(tools, key=lambda t: t.name)]
     files = sorted((_ROOT / "skills").rglob("*.md")) + [
-        _ROOT / "hooks" / "hooks.json", _ROOT / "mcp" / "src" / "mattermost_ai_agent_bus" / "turnend.py"]
+        _ROOT / "hooks" / "hooks.json", _ROOT / "mcp" / "src" / "choirbus" / "turnend.py"]
     parts += [f.read_text() for f in files]
     # Pushed tags: the channel check, a digest, and one tag per conditional attribute.
     parts.append(json.dumps(channel.check("0" * 8), sort_keys=True))
@@ -592,20 +594,20 @@ def _model_text(monkeypatch) -> bytes:
     held = [base, base | {"intent": "fyi"}, base | {"gated": "untrusted"}, {"kind": "stall", "post": {"message": "s"}}]
     parts.append(re.sub(r"\d\d:\d\d", "<t>", json.dumps(channel.digest(held * 6, 0.0), sort_keys=True)))
     parts.append(server.ASK_PUSH_HINT)
-    parts += [line.strip() for line in (_ROOT / "mcp" / "src" / "mattermost_ai_agent_bus" / "server.py")
+    parts += [line.strip() for line in (_ROOT / "mcp" / "src" / "choirbus" / "server.py")
               .read_text().splitlines() if '"kind": "more_pending"' in line]
     # The hooks' and the listener's sentences: what a hook's reason is built of, what the
     # listener prints; the lines the agent's clients print.
-    for f in sorted((_ROOT / "hooks").glob("*.sh")) + [_ROOT / "bin" / "mm-agent-listen.sh"]:
+    for f in sorted((_ROOT / "hooks").glob("*.sh")) + [_ROOT / "bin" / "choirbus-listen.sh"]:
         for line in f.read_text().splitlines():
             if m := re.match(r"\s*((?:answer_)?reason\+?=.*)", line):
                 parts.append(m[1])
             parts += re.findall(r'(?:echo|say [a-z]+) ("[^"]*")', line)
-    for name in ("mm-agent-post.sh", "mm-agent-poll.sh", "mm-agent-status.sh"):
+    for name in ("choirbus-post.sh", "choirbus-poll.sh", "choirbus-status.sh"):
         parts += [line.strip() for line in (_ROOT / "bin" / name).read_text().splitlines()
                   if re.search(r"\b(echo|printf)\b", line)]
     # The plugins' sentences.
-    for f in (_ROOT / "opencode" / "plugin" / "mattermost-agent-bus.ts", _ROOT / "pi" / "mattermost-agent-bus.ts"):
+    for f in (_ROOT / "opencode" / "plugin" / "choirbus.ts", _ROOT / "pi" / "choirbus.ts"):
         parts += _sentences(f.read_text())
     text = "\x00".join(parts).replace(server.VERSION, "<version>")
     return hashlib.sha256(text.encode()).hexdigest().encode()
@@ -615,7 +617,7 @@ def test_counting_costs_no_model_tokens(monkeypatch):
     """RT-6.9 (the token split's first stage): what the model reads of the bus is
     byte-identical to what _MODEL_TEXT_SHA256 pins, so the measurement runs in code only:
     the instructions, the tool docs and schemas, the skill, hooks.json, turnend.py, the
-    hooks' reasons and the listener's lines, the lines of mm-agent-post.sh, -poll and
+    hooks' reasons and the listener's lines, the lines of choirbus-post.sh, -poll and
     -status, the OpenCode plugin's and the pi extension's sentences, the channel check, a
     digest, pushed tags with each conditional attribute, ASK_PUSH_HINT and more_pending."""
     got = _model_text(monkeypatch).decode()
@@ -779,7 +781,7 @@ async def test_a_crashing_tool_names_its_cause():
     that carries the cause to the client."""
     from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 
-    from mattermost_ai_agent_bus import server as srv
+    from choirbus import server as srv
 
     test_server = srv._StrictServer("crash-test")
 
@@ -797,7 +799,7 @@ async def test_a_crashing_tool_names_its_cause():
 
 
 def test_a_cause_that_may_hold_a_credential_names_the_type_only():
-    from mattermost_ai_agent_bus import server as srv
+    from choirbus import server as srv
 
     # #408: a secret's word hides the text, a value without one is redacted (secret_scan.error_text;
     # the full corpus in test_secret_scan, the bus's own refusals in test_bus_error)
@@ -822,7 +824,7 @@ def test_a_cause_that_may_hold_a_credential_names_the_type_only():
 def test_an_id_in_a_cause_is_no_credential():
     """#429 point 2: a plain NotFound was hidden because the post id in it matched the
     long-run guard. The bus's own ids are shown with their message; a key-like run is not."""
-    from mattermost_ai_agent_bus import server as srv
+    from choirbus import server as srv
 
     not_found = type("NotFound", (Exception,), {})  # the type decides, not the message
     for text in ("NotFound: post 9qftuuwr6tdm5gzfjjx3x1wu6r",
@@ -851,7 +853,7 @@ def test_a_http_status_error_names_the_status_and_hides_the_query_and_body(monke
     path (also decoded) and the reason phrase are guarded like any other message."""
     import httpx
 
-    from mattermost_ai_agent_bus import server as srv
+    from choirbus import server as srv
 
     monkeypatch.setenv("CB_MM_CHAT_URL", "https://chat.example.org")
     monkeypatch.delenv("MM_REGISTER_URL", raising=False)
@@ -891,7 +893,7 @@ def test_a_token_in_the_path_method_or_reason_hides_the_whole_line(monkeypatch):
 
     import httpx
 
-    from mattermost_ai_agent_bus import server as srv
+    from choirbus import server as srv
 
     monkeypatch.setenv("CB_MM_CHAT_URL", "https://chat.example.org")
     for path in ("/hooks/SECRETSECRET", "/hooks/SECRET%53ECRET"):
@@ -916,7 +918,7 @@ def test_a_token_in_the_path_method_or_reason_hides_the_whole_line(monkeypatch):
 
 def test_a_class_merely_named_http_status_error_is_no_http_cause():
     """#263: the class is httpx's, checked with `isinstance` - a look-alike keeps the old path."""
-    from mattermost_ai_agent_bus import server as srv
+    from choirbus import server as srv
 
     class HTTPStatusError(Exception):
         request = type("R", (), {"method": "GET", "url": "https://chat.example.org/x"})()
@@ -927,7 +929,7 @@ def test_a_class_merely_named_http_status_error_is_no_http_cause():
 
 
 def test_a_cause_is_one_bounded_line():
-    from mattermost_ai_agent_bus import server as srv
+    from choirbus import server as srv
 
     got = srv._cause_text(RuntimeError("word " * 200))
     assert len(got) <= srv.CAUSE_MAX + 1, len(got)
@@ -941,7 +943,7 @@ async def test_a_wrong_argument_is_no_crash(caplog):
     traceback and a cut or hidden text."""
     from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 
-    from mattermost_ai_agent_bus import server as srv
+    from choirbus import server as srv
 
     # a *missing* argument: this is the case that took the crash path before
     with pytest.raises(ToolError) as err:

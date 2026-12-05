@@ -204,7 +204,7 @@ def test_every_cb_name_the_page_lists_is_known_to_the_servers_unknown_name_warni
     """#261: the MCP server warns about a CB_ name it does not know; a name that
     docs/env-names.md lists must never be one of them (the server's own list is in
     config.py: RENAMED, INTERNAL, OTHER and the other components' prefixes)."""
-    from mattermost_ai_agent_bus import config
+    from choirbus import config
 
     page = doc_check.env_page()
     missing = sorted(n for n in page["new"] | page["not_env"]

@@ -8,11 +8,11 @@ import time
 
 import pytest
 
-from mattermost_ai_agent_bus import askroute, asks, channel, lease, remind, server
-from mattermost_ai_agent_bus.client import post_of
-from mattermost_ai_agent_bus.websocket_inbox import ClassifiedEvent
+from choirbus import askroute, asks, channel, lease, remind, server
+from choirbus.client import post_of
+from choirbus.websocket_inbox import ClassifiedEvent
 
-from mattermost_ai_agent_bus.model import ChannelUser
+from choirbus.model import ChannelUser
 
 from fakes import WORK, FakeChat
 

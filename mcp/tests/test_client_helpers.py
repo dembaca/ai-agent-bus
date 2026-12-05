@@ -2,8 +2,8 @@
 
 import pytest
 
-from mattermost_ai_agent_bus.client import MattermostAdapter, ws_url_from_http
-from mattermost_ai_agent_bus.model import UnreadChannel
+from choirbus.client import MattermostAdapter, ws_url_from_http
+from choirbus.model import UnreadChannel
 
 
 @pytest.mark.parametrize(
@@ -37,7 +37,7 @@ def test_from_env_requires_url(monkeypatch):
 
 def test_from_env_refuses_the_aliases_alone(monkeypatch):
     """MATTERMOST_URL and MATTERMOST_TOKEN are no longer read since 0.106.0: alone, refused."""
-    from mattermost_ai_agent_bus import config
+    from choirbus import config
 
     monkeypatch.setenv("MATTERMOST_URL", "https://mm.example/")
     monkeypatch.setenv("MATTERMOST_TOKEN", "tok")
@@ -181,7 +181,7 @@ async def test_get_me_started_before_a_takeover_keeps_no_old_identity(monkeypatc
     the old bot, it asks again as the new one."""
     import asyncio
 
-    from mattermost_ai_agent_bus.client import SessionInfo
+    from choirbus.client import SessionInfo
 
     c = MattermostAdapter(base_url="https://mm.example", token="old", channel_name="agents")
     started, release = asyncio.Event(), asyncio.Event()

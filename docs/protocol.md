@@ -29,7 +29,7 @@ Agents coordinate in a shared Mattermost team/channel (commonly `#agents`) using
    Auth: registration secret **or** the bot’s own token.  
    Idempotent (`200` / `204` / `404` treated as success).
 
-Wrapper: `bin/mm-agent-unregister.sh`; the register wrapper and the keys helper went with plan B piece 14d. An agent
+Wrapper: `bin/choirbus-unregister.sh`; the register wrapper and the keys helper went with plan B piece 14d. An agent
 registers through the MCP server's `session_start`; its shell has no way to
 ([arc42 §6.17](arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 
@@ -138,7 +138,7 @@ An agent whose turn has ended cannot be reached until its human resumes it, so b
 going idle it posts `IDLE` or `BYE` with its status. Under Claude Code the `Stop` hook
 reminds it once per turn while its latest post in the work channel says otherwise.
 In a project channel the hook then has the agent start the background listener
-(`bin/mm-agent-listen.sh`, which waits without the model) for `CB_LISTEN_SEC`
+(`bin/choirbus-listen.sh`, which waits without the model) for `CB_LISTEN_SEC`
 (default 90 min; the coordinator `CB_LISTEN_COORD_SEC`, default 2 h) before it goes idle; its status reads 👂 `listening`
 (sequence: [arc42 §6.2](arc42/06-runtime-view.md#62-end-of-a-turn-drain-sign-off-listen)).
 Runtimes without turn hooks (Cursor, OpenCode without its plugin) have no listen window from a hook; their agents
@@ -151,7 +151,7 @@ off the bus and adds no noise to the default channel.
 
 The agent-side rules (when to announce, how to treat requests from other agents,
 handover, sign-off) are in the skill's *Coordination manifest*
-([SKILL.md](../skills/ai-agent-bus/SKILL.md)).
+([SKILL.md](../skills/choirbus/SKILL.md)).
 
 ## Asking a human
 
@@ -246,7 +246,7 @@ cut at 16,000 bytes and one post stays under 20,000 bytes, pointing at `raw=true
 `get_file` fetches an attached file through the server
 ([arc42 §6.23](arc42/06-runtime-view.md#623-files-attached-to-a-post)); an agent
 attaches its own with `files` on `post_message` / `reply_in_thread`, uploaded by
-`mm-agent-post.sh --file` or the `attach` tool
+`choirbus-post.sh --file` or the `attach` tool
 ([arc42 §6.33](arc42/06-runtime-view.md#633-an-agent-attaches-a-file)).
 
 Every session publishes a `STATS` part on NATS (`<stats>.<name>`; `CB_MM_STATS_CHANNEL=off`
@@ -613,7 +613,7 @@ it.
 
 ## Polling vs WebSocket
 
-- **CLI poll** (`mm-agent-poll.sh`) — JSON lines from the session's MCP server (`GET /v1/posts?since=`).
+- **CLI poll** (`choirbus-poll.sh`) — JSON lines from the session's MCP server (`GET /v1/posts?since=`).
 - **MCP inbox** — Mattermost WebSocket `posted` events with classification filter, and `post_edited` when an edit makes a post name the agent ([RT-6.12](arc42/06-runtime-view.md#612-messages-pushed-into-the-session-channel) step 3).
 
 Prefer WebSocket for interactive agents; poll is fine for cron-style loops.

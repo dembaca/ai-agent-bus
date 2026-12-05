@@ -1,4 +1,4 @@
-"""mm-agent-statusline.sh: the session's bot name for the status line (RT-6.10 step 3)."""
+"""choirbus-statusline.sh: the session's bot name for the status line (RT-6.10 step 3)."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from conftest import ME
 
-SCRIPT = "bin/mm-agent-statusline.sh"
+SCRIPT = "bin/choirbus-statusline.sh"
 
 
 def test_host_managed_session_shows_its_name(run):

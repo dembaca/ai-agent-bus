@@ -11,9 +11,9 @@ import time
 import httpx
 import pytest
 
-from mattermost_ai_agent_bus import channel, gate, hookapi, lease, life, ownpost, session_file, stats, unread
-from mattermost_ai_agent_bus.client import post_of
-from mattermost_ai_agent_bus.model import NotFound, UnreadChannel
+from choirbus import channel, gate, hookapi, lease, life, ownpost, session_file, stats, unread
+from choirbus.client import post_of
+from choirbus.model import NotFound, UnreadChannel
 
 from fakes import HookClient
 
@@ -154,7 +154,7 @@ async def test_pending_counts_and_details_when_asked(api, monkeypatch):
 async def test_the_served_instructions_are_handed_out(api):
     """RT-6.27 step 1, #153: pi's exposure direct drops an MCP server's own instructions, so
     the extension asks for them here — the text this server serves its model, not a copy."""
-    from mattermost_ai_agent_bus import server
+    from choirbus import server
 
     _, h = await api(FakeClient())
     got = (await h.get("/v1/instructions")).json()
@@ -165,7 +165,7 @@ async def test_the_served_instructions_are_handed_out(api):
 async def test_the_route_serves_the_text_in_force(api, monkeypatch):
     """#155: the *served* text, not one built anew. Under corral the host rewrites it for a
     channel session (RT-6.12), and pi must get that variant, not the one of its import."""
-    from mattermost_ai_agent_bus import server
+    from choirbus import server
 
     # The rewrite the server does for a channel session (server.py: `mcp._lowlevel_server.instructions`).
     monkeypatch.setattr(server.mcp._lowlevel_server, "instructions", "AI agent bus · channel mode")
@@ -177,7 +177,7 @@ async def test_the_instructions_need_no_bus_session(api):
     """#155: pi asks at its first run, which can come before a bot is registered (outside
     corral the server starts after session_start): the route answers without a chat client,
     where everything else keeps its 503."""
-    from mattermost_ai_agent_bus import server
+    from choirbus import server
 
     _, h = await api(None)
     assert (await h.get("/v1/me")).status_code == 503
@@ -362,7 +362,7 @@ async def test_posts_say_what_the_listener_needs(api):
     (d / f"gate-{UID}.env").write_text(f"GATED=p3 {int(time.time())}\nABSENT=p5 {int(time.time())}\n")
     _, h = await api(client)
     body = (await h.get("/v1/posts?limit=500")).json()
-    assert body["channel"] == "agents"  # the work channel's name, for mm-agent-poll.sh
+    assert body["channel"] == "agents"  # the work channel's name, for choirbus-poll.sh
     got = body["posts"]
     assert client.calls == [("posts", 200, None)]
     assert [p["id"] for p in got] == ["p1", "p2", "p3", "p4", "p5"]
@@ -383,7 +383,7 @@ async def test_posts_say_what_the_listener_needs(api):
 
 async def test_posts_name_their_files(api):
     """RT-6.23 step 1: a post with attachments names them as a slim post does,
-    for mm-agent-poll.sh and the compaction hook; one without has no `files`."""
+    for choirbus-poll.sh and the compaction hook; one without has no `files`."""
     fid = "f" * 26
     shot = {"id": fid, "name": "shot.png", "extension": "png", "size": 9, "mime_type": "image/png"}
     client = FakeClient(posts=[post("p1", "see this") | {"file_ids": [fid], "metadata": {"files": [shot]}},
@@ -581,9 +581,9 @@ async def test_the_file_names_the_session_it_serves(api, monkeypatch):
 
 async def test_the_file_names_the_state_key_for_the_sweep(api, monkeypatch):
     """RT-6.1 step 7, RT-6.2 step 9: once the kept state is keyed by the NATS name, the
-    endpoint file names it (CB_STATE_KEY), so mm-agent-sweep.sh keeps that name's files while
+    endpoint file names it (CB_STATE_KEY), so choirbus-sweep.sh keeps that name's files while
     the server runs, whichever bot it runs as; before that the file names none."""
-    from mattermost_ai_agent_bus import planb
+    from choirbus import planb
 
     monkeypatch.setattr(session_file, "_nats_name", None)
     monkeypatch.setattr(session_file, "_key_listener", None)
@@ -781,7 +781,7 @@ async def test_post_and_reply_run_the_tools_code(api, monkeypatch):
 
 
 async def test_post_by_channel_name_only_in_the_bots_channels(api, monkeypatch):
-    """RT-6.22 step 4, RT-6.17: mm-agent-post.sh --channel NAME posts in the
+    """RT-6.22 step 4, RT-6.17: choirbus-post.sh --channel NAME posts in the
     home, a guest channel or the lobby by name; a channel of the team the bot
     is not in, or none of that name, is a 400 and nothing is posted or joined."""
     lobby, guest = "l" * 26, "g" * 26
@@ -827,7 +827,7 @@ async def test_post_by_channel_name_only_in_the_bots_channels(api, monkeypatch):
 
 
 async def test_posts_only_of_the_channels_the_bus_watches(api, monkeypatch):
-    """RT-6.17, arc42 §7.3: mm-agent-poll.sh --channel reads the work, the
+    """RT-6.17, arc42 §7.3: choirbus-poll.sh --channel reads the work, the
     project or the default channel, by id or name; a DM, a group channel or
     another channel the bot is in is a 403, read from nowhere."""
     proj, default = "p" * 26, "d" * 26
@@ -942,7 +942,7 @@ async def test_the_last_post_fallback_skips_the_context_line(api):
 async def test_the_terminal_login_line_is_one_per_login(api, monkeypatch):
     """#198: the approval waiting right now goes to the harness's TUI through the hook
     API — link and code only, an empty object when nothing waits, and once per login."""
-    from mattermost_ai_agent_bus import login as login_mod
+    from choirbus import login as login_mod
 
     _, h = await api(FakeClient())
     assert (await h.get("/v1/login")).json() == {}  # no login: nothing waits, not a 503
@@ -990,7 +990,7 @@ async def test_the_terminal_login_line_is_one_per_login(api, monkeypatch):
 async def test_a_turn_end_without_a_bus_session_still_carries_the_login_line(api, monkeypatch):
     """#198, plan B: a session with no bot and no decision to run without one gets 503
     for its turn's end, and the waiting approval's line rides with it instead of being lost."""
-    from mattermost_ai_agent_bus import login as login_mod
+    from choirbus import login as login_mod
 
     class Running:
         def pending_line(self):
@@ -1008,7 +1008,7 @@ async def test_the_turn_end_carries_the_waiting_login_line(api, monkeypatch):
     """#198, RT-6.20: one call per turn end — the answer carries the line a grant that
     started after the session start needs, with the time left, and nothing once the
     line went out."""
-    from mattermost_ai_agent_bus import login as login_mod
+    from choirbus import login as login_mod
 
     _, h = await api(FakeClient())
 

@@ -17,9 +17,9 @@ from fakes import BOT, WORK, FakeBus
 from test_nats_port import ME as NAME_ME_SHORT  # noqa: F401 — the module's own name, unused here
 from test_nats_port import FakeNats, make
 
-from mattermost_ai_agent_bus import a2a, compose, crownlog, debug, lease, natsbus, owners, receipt, server, usage
-from mattermost_ai_agent_bus.model import ChannelUser, Mark, Post, Reaction, StatusMark
-from mattermost_ai_agent_bus.nats_port import NatsPort
+from choirbus import a2a, compose, crownlog, debug, lease, natsbus, owners, receipt, server, usage
+from choirbus.model import ChannelUser, Mark, Post, Reaction, StatusMark
+from choirbus.nats_port import NatsPort
 
 HOME = "home"
 HUMAN = "h" * 26
@@ -551,8 +551,8 @@ async def test_a_holder_whose_post_gets_no_receipt_yields_within_the_wait_plus_a
     needs it for 45 s claims again, once: the next candidate holds. A receipt ends the wait."""
     from types import SimpleNamespace
 
-    from mattermost_ai_agent_bus import life
-    from mattermost_ai_agent_bus.client import post_of
+    from choirbus import life
+    from choirbus.client import post_of
     now = [time.time()]
     monkeypatch.setattr(receipt, "time", SimpleNamespace(time=lambda: now[0]))
     monkeypatch.delenv("CB_ACK_WAIT_SEC", raising=False)
@@ -699,8 +699,8 @@ async def test_the_holder_yields_within_the_wait_plus_one_crown_beat_through_the
     import asyncio
     from types import SimpleNamespace
 
-    from mattermost_ai_agent_bus import life
-    from mattermost_ai_agent_bus.client import post_of
+    from choirbus import life
+    from choirbus.client import post_of
     now = [time.time()]
     monkeypatch.setattr(receipt, "time", SimpleNamespace(time=lambda: now[0]))
     monkeypatch.delenv("CB_ACK_WAIT_SEC", raising=False)
@@ -864,7 +864,7 @@ async def test_a_link_tag_that_fits_two_fresh_names_is_logged_once_and_reported(
 
 
 def natsbus_tag(name: str) -> str:
-    from mattermost_ai_agent_bus import natsbus
+    from choirbus import natsbus
     return natsbus.link_tag(name)
 
 
@@ -887,8 +887,8 @@ async def test_a_nats_sender_is_shown_by_its_proven_bot_but_stays_the_author(
     the one test of a link (lease._linked_owned, owner included), on the post and on its
     reactions; agents DM by it, so nothing is cached. `author`, which decisions read, stays
     the NATS name."""
-    from mattermost_ai_agent_bus import slim
-    from mattermost_ai_agent_bus.model import Post
+    from choirbus import slim
+    from choirbus.model import Post
 
     await _roster_world(w)
     post = Post(id="n1:home:7", channel_id=WORK, user_id=NAME_A, message="hi",
@@ -935,7 +935,7 @@ async def test_a_silent_holder_yields_only_after_its_last_crown_lease(
         w: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.38 step 5, RT-6.6 step 6 (#64): a silent holder keeps the crown one crown lease
     from the moment it turned silent; only after it does its own server yield."""
-    from mattermost_ai_agent_bus import life
+    from choirbus import life
     await _two(w, me_first=True)
     await w.tick()
     assert lease.crown_held(BOT)
@@ -956,8 +956,8 @@ async def test_a_silent_holder_in_its_last_lease_does_not_yield_over_a_missing_r
     holder yield while it is silent within its last crown lease; past that lease it yields."""
     from types import SimpleNamespace
 
-    from mattermost_ai_agent_bus import life
-    from mattermost_ai_agent_bus.client import post_of
+    from choirbus import life
+    from choirbus.client import post_of
     now = [time.time()]
     monkeypatch.setattr(receipt, "time", SimpleNamespace(time=lambda: now[0]))
     monkeypatch.delenv("CB_ACK_WAIT_SEC", raising=False)

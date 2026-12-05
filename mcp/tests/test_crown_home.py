@@ -19,11 +19,11 @@ from test_ask_route import _Client, _switch
 from test_homes import Home
 from test_mandate_signed import _pinned_post, chat, pinned  # noqa: F401 — fixtures
 
-from mattermost_ai_agent_bus import askroute, departed, lease, mandate, server
-from mattermost_ai_agent_bus.client import MattermostAdapter
-from mattermost_ai_agent_bus.homes import watched_channel_ids
-from mattermost_ai_agent_bus.lease import crown_held as real_crown_held
-from mattermost_ai_agent_bus.model import Channel
+from choirbus import askroute, departed, lease, mandate, server
+from choirbus.client import MattermostAdapter
+from choirbus.homes import watched_channel_ids
+from choirbus.lease import crown_held as real_crown_held
+from choirbus.model import Channel
 
 A = "a" * 26       # the home, ~chat-next
 B = "z" * 26       # another team channel, ~ai-agent-bus-dev
@@ -87,7 +87,7 @@ async def test_a_matching_project_channel_id_is_the_home(monkeypatch):
 async def test_a_refused_project_channel_id_is_passed_over_once_and_not_read_again(monkeypatch):
     """RT-6.6, ADR-002: an id the chat refuses (gone, not allowed) is no home:
     the name decides, and the refusal is kept, no read per call."""
-    from mattermost_ai_agent_bus.model import NotFound
+    from choirbus.model import NotFound
     monkeypatch.setenv("CB_MM_PROJECT_CHANNEL_ID", B)
     c = _adapter(monkeypatch, "unused")
 
@@ -194,7 +194,7 @@ async def test_a_claim_records_its_home(home):
 async def test_departed_answers_outside_the_home_without_the_crown(home):
     """RT-6.21, ADR-002: the departed note in B's thread is plain, in the home 👑."""
     _claim()
-    from mattermost_ai_agent_bus.client import post_of
+    from choirbus.client import post_of
     for channel_id, crowned in ((B, False), (WORK, True)):
         home.posted.clear()
         await departed.tell(home, post_of({"id": "p" * 26, "channel_id": channel_id}), BOT,

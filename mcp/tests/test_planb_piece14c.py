@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from mattermost_ai_agent_bus import (
+from choirbus import (
     askroute, asks, channel, crownlog, gate, lease, nats_port, permission, remind, session_file, stall, stats,
     watermark,
 )
@@ -194,7 +194,7 @@ def test_session_end_forgets_both_keys_and_keeps_the_marker(state: Path, monkeyp
 
 async def test_the_latch_names_the_key_in_the_endpoint_file(state: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Every hook reads one key (CB_STATE_KEY), from the endpoint file alone too."""
-    from mattermost_ai_agent_bus import hookapi
+    from choirbus import hookapi
 
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-14c")
 
@@ -607,7 +607,7 @@ def test_a_counters_file_that_is_not_utf8_is_skipped(state: Path, tmp_path: Path
 # replace, unlink, truncate or write), or in "half" mode halfway through that write.
 _KILLED_LATCH = r'''
 import os, signal, sys
-from mattermost_ai_agent_bus import session_file
+from choirbus import session_file
 at, half, name, uid = int(sys.argv[1]), sys.argv[2] == "half", sys.argv[3], sys.argv[4]
 count = 0
 def step(data=None, fd=None):

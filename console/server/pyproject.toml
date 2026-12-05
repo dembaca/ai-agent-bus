@@ -5,7 +5,7 @@ description = "The operator console's server (ADR-015 pilot): reads the NATS hom
 license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
-    "mattermost-ai-agent-bus",
+    "choirbus",
     "httpx>=0.27",
     "cryptography>=42",
 ]
@@ -22,7 +22,7 @@ build-backend = "hatchling.build"
 packages = ["src/console_server"]
 
 [tool.uv.sources]
-mattermost-ai-agent-bus = { path = "../../mcp", editable = true }
+choirbus = { path = "../../mcp", editable = true }
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -40,5 +40,5 @@ python_version = "3.11"
 # the mcp package ships no py.typed marker (its own repo checks it):
 # import it as an untyped dependency, never skip its use unexamined
 [[tool.mypy.overrides]]
-module = "mattermost_ai_agent_bus.*"
+module = "choirbus.*"
 ignore_missing_imports = true

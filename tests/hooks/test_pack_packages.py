@@ -71,10 +71,10 @@ def test_rt_6_20_the_packages_carry_the_commit_s_files_build_info_and_pins(outsi
     out = outside / "out with blank"
     got = pack(commit, version, str(out), REPOSITORY)
     assert got.returncode == 0, got.stderr
-    for pkg, files in (("opencode", ["server.ts", "plugin/mattermost-agent-bus.ts", "plugin/usage.ts", "package.json"]),
-                       ("pi", ["mattermost-agent-bus.ts", "package.json"])):
+    for pkg, files in (("opencode", ["server.ts", "plugin/choirbus.ts", "plugin/usage.ts", "package.json"]),
+                       ("pi", ["choirbus.ts", "package.json"])):
         d = out / pkg
-        for f in [*files, "README.md", "LICENSE", "skills/ai-agent-bus/SKILL.md", "skills/ai-agent-bus/coordinator.md",
+        for f in [*files, "README.md", "LICENSE", "skills/choirbus/SKILL.md", "skills/choirbus/coordinator.md",
                   "start.py", "build-pins.txt"]:
             assert (d / f).is_file(), f"{pkg}/{f}"
         assert (d / "start.py").read_text() == git("show", f"{commit}:scripts/package-start.py")
@@ -105,7 +105,7 @@ def test_rt_6_20_the_packages_carry_the_commit_s_files_build_info_and_pins(outsi
                             pins, re.M)
         names = [b[0] for b in blocks]
         assert len(names) == len(re.findall(r"^[A-Za-z0-9]", pins, re.M)), "a pin without a hash"
-        assert "nats-py" in names and "mattermost-ai-agent-bus" not in names
+        assert "nats-py" in names and "choirbus" not in names
         build = (d / "build-pins.txt").read_text()
         built = re.findall(r"^([A-Za-z0-9._-]+)==", build, re.M)
         assert "hatchling" in built and "setuptools" in built, build  # the project's backend, nkeys's
@@ -115,8 +115,8 @@ def test_rt_6_20_the_packages_carry_the_commit_s_files_build_info_and_pins(outsi
         probe = ("import { readPackage as a } from %s; import { readPackage as b } from %s;"
                  "const x = a(process.argv[1]), y = b(process.argv[2]);"
                  "console.log(JSON.stringify([x.commit, y.commit, typeof x, typeof y]))") % (
-            json.dumps(str(ROOT / "opencode" / "plugin" / "mattermost-agent-bus.ts")),
-            json.dumps(str(ROOT / "pi" / "mattermost-agent-bus.ts")))
+            json.dumps(str(ROOT / "opencode" / "plugin" / "choirbus.ts")),
+            json.dumps(str(ROOT / "pi" / "choirbus.ts")))
         ran = subprocess.run(["node", "--input-type=module", "-e", probe, str(out / "opencode"), str(out / "pi")],
                              capture_output=True, text=True)
         assert ran.returncode == 0, ran.stderr

@@ -28,13 +28,13 @@ from test_planb_gate5_replay import History
 from test_planb_piece12 import rig  # noqa: F401 — the real nats-server's fixture
 from test_planb_piece14 import _real
 
-from mattermost_ai_agent_bus import (
+from choirbus import (
     channel, hookapi, identity, lease, natsbus, nobot, ownpost, server, session_file, unread, watermark,
 )
-from mattermost_ai_agent_bus import nats_port
-from mattermost_ai_agent_bus.events import PostEvent, ReactionEvent
-from mattermost_ai_agent_bus.model import Post, Reaction
-from mattermost_ai_agent_bus.natsbus import PersonEvent, PersonMessage
+from choirbus import nats_port
+from choirbus.events import PostEvent, ReactionEvent
+from choirbus.model import Post, Reaction
+from choirbus.natsbus import PersonEvent, PersonMessage
 
 ALL = ",".join(str(p) for p in range(1, 14))
 HOME_ID = "h" * 26
@@ -298,7 +298,7 @@ async def test_without_the_mirror_nothing_runs_and_bus_info_says_why(
     """RT-6.6 step 13: piece 9 off (or not readable) for a session without a bot: no status,
     no crown, no heartbeat (each would need Mattermost), logged once, and bus_info names it."""
     b = await BotLess(monkeypatch, pieces=",".join(str(p) for p in range(1, 14) if p != 9)).ready()
-    with caplog.at_level(logging.WARNING, logger="mattermost_ai_agent_bus.lease"):
+    with caplog.at_level(logging.WARNING, logger="choirbus.lease"):
         await lease.set_status(b.port, "working", "proj")  # type: ignore[arg-type]
         assert await lease.command(b.port, "tick") == ""  # type: ignore[arg-type]
         await lease.nats_beat(b.port)  # type: ignore[arg-type]
@@ -371,7 +371,7 @@ async def test_the_start_cursor_without_a_bot_is_the_read_mark_of_the_nats_name(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.2 step 9, #213: a session without a bot (piece 14a's deferred start) restarts its
     consumers after the read mark keyed by its NATS name, as a bot's after its bot id."""
-    from mattermost_ai_agent_bus import nats_port
+    from choirbus import nats_port
 
     made: list[dict[str, Any]] = []
     port, inner, _ = make(bus=False)
@@ -538,7 +538,7 @@ async def test_the_counters_of_a_session_without_a_bot_are_keyed_by_its_name(
         bl: BotLess, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.9, RT-6.2 step 9 (review of #342): a stale CB_MM_BOT_USER_ID must not key the counters of
     a session decided without a bot; before the decision, and with a bot, the env still comes first."""
-    from mattermost_ai_agent_bus import stats
+    from choirbus import stats
 
     monkeypatch.setenv("CB_MM_BOT_USER_ID", "u" * 26)
     assert stats.bot_id() == NAME_ME  # held without a bot: the name nobot.hold set

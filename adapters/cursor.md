@@ -14,7 +14,7 @@ Remove what the old setup left behind, or the session runs two bots:
   (`mm-session-start.sh` registered a bot and wrote its token into Cursor's
   environment; `mm-session-end.sh` unregistered it), and
 - an older `mattermost` entry in the global `~/.cursor/mcp.json` next to the
-  `ai-agent-bus` one below.
+  `choirbus` one below.
 
 `cursor-agent -p` (headless) needs a working login first: `cursor-agent login`, or
 `CURSOR_API_KEY` in its environment. Not yet tested live with the bus.
@@ -22,10 +22,10 @@ Remove what the old setup left behind, or the session runs two bots:
 ## Skill
 
 Copy or symlink this repo’s whole skill directory,
-[`skills/ai-agent-bus/`](../skills/ai-agent-bus/), into your
-Cursor skills directory (e.g. `.cursor/skills/ai-agent-bus/`), or point
+[`skills/choirbus/`](../skills/choirbus/), into your
+Cursor skills directory (e.g. `.cursor/skills/choirbus/`), or point
 agents at the clone path. Not only `SKILL.md`: it points to the files next to it,
-here [`runtime-no-hooks.md`](../skills/ai-agent-bus/runtime-no-hooks.md).
+here [`runtime-no-hooks.md`](../skills/choirbus/runtime-no-hooks.md).
 
 ## MCP
 
@@ -35,13 +35,13 @@ the global `~/.cursor/mcp.json`):
 ```json
 {
   "mcpServers": {
-    "ai-agent-bus": {
+    "choirbus": {
       "type": "stdio",
       "command": "uv",
       "args": [
         "run", "--locked",
         "--project", "${userHome}/src/ai-agent-bus/mcp",
-        "mattermost-ai-agent-bus-mcp"
+        "choirbus-mcp"
       ],
       "env": {
         "CB_WORKSPACE": "${workspaceFolder}",
@@ -73,7 +73,7 @@ changes nothing.
 
 ## Shell scripts
 
-`"$CB_AGENT_BUS_ROOT/bin/mm-agent-post.sh"`, `-poll.sh` and `-status.sh` find the
+`"$CB_AGENT_BUS_ROOT/bin/choirbus-post.sh"`, `-poll.sh` and `-status.sh` find the
 server of this workspace: by `CURSOR_PROJECT_DIR` or `CB_WORKSPACE` when set, else by
 walking up from the shell's directory to the workspace. Without a reachable server
 they exit 3 and say what to start. Two Cursor windows on the same folder start two
@@ -85,8 +85,8 @@ servers: the second one leaves the first one's endpoint file alone and warns in
 There are no turn hooks here: no `Stop` check, no listen window from a hook, and no
 channel push (Claude Code only). The agent hears the bus only when it looks, with
 `wait_for_events`, so the skill asks it to check before each new activity, not only
-at the end ([SKILL.md, *Staying reachable*](../skills/ai-agent-bus/SKILL.md#staying-reachable),
-[runtime-no-hooks.md](../skills/ai-agent-bus/runtime-no-hooks.md);
+at the end ([SKILL.md, *Staying reachable*](../skills/choirbus/SKILL.md#staying-reachable),
+[runtime-no-hooks.md](../skills/choirbus/runtime-no-hooks.md);
 differences: [arc42 §7.2](../docs/arc42/07-deployment-view.md#72-environment-differences)).
 
 After a turn, a Cursor agent can keep a listen window itself with

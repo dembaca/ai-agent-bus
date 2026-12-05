@@ -18,7 +18,7 @@ import httpx
 import pytest
 from older_hosts import OLDER_HOSTS, SRC, TESTDATA, check_proven, file_digest, older, older_source
 
-from mattermost_ai_agent_bus import attest, release
+from choirbus import attest, release
 
 FIXTURE = (TESTDATA / "release_record.txt").read_text().strip()
 WITHDRAWN = (TESTDATA / "release_record_withdrawn.txt").read_text().strip()
@@ -84,7 +84,7 @@ def test_a_withdrawn_claim_added_after_signing_is_refused() -> None:
 # attest.py and release.py are proven whole, as #559 did.
 PROVEN = {
     "attest.py": "05bd34a1d6683fc9c57ad9172fad19d2dfca0f3a21d68e49c51a67b260da6ce0",
-    "release.py": "5e457de29088a4d8d00e280b8a391fa89ff0ef4c3173d96818f9146b5a3105b1",
+    "release.py": "a37dce5b14440383b930d1f52c123bd38a6c167bc9b0c9b367c97d23cb7c965f",
     "release_record.txt": "ff63346d2a4439ed08d430d58cf3e69ee8af642cfbff5f533bd91111629b8950",
     "release_record_withdrawn.txt": "41a5222600f780ed095452f5a5b5ebe496855dd3d4e8e72f6abe4895c308dfa2",
 }

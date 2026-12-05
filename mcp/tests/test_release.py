@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from mattermost_ai_agent_bus import hookapi, lease, release, server, tasks, usage
-from mattermost_ai_agent_bus.model import RosterEntry
+from choirbus import hookapi, lease, release, server, tasks, usage
+from choirbus.model import RosterEntry
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -138,7 +138,7 @@ def test_without_the_record_the_last_post_answer_has_no_release(monkeypatch, tmp
     """RT-6.30, RT-6.2 step 8: no CB_RECORDS_URL, no banner line; a release.env left on
     the host is not read (plan B piece 14d)."""
     monkeypatch.delenv(release.RECORDS_ENV, raising=False)
-    d = tmp_path / "state" / "mm-agent-bus"
+    d = tmp_path / "state" / "choirbus"
     d.mkdir(parents=True)
     (d / "release.env").write_text("NEWEST=99.0.0\nVERIFIED=yes\n")
     assert hookapi._release() == {}

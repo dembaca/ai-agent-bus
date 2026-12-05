@@ -9,7 +9,7 @@ import json
 import httpx
 import pytest
 
-from mattermost_ai_agent_bus import served
+from choirbus import served
 
 VALUES = {
     "CB_LOGIN_ISSUER": "https://id.example.org/realms/bus",

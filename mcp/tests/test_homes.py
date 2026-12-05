@@ -10,8 +10,8 @@ import time
 import pytest
 from fakes import BOT, WORK, FakeChat
 
-from mattermost_ai_agent_bus import channel, gate, lease, owners, server, tasks
-from mattermost_ai_agent_bus.model import ChannelUser, RosterEntry
+from choirbus import channel, gate, lease, owners, server, tasks
+from choirbus.model import ChannelUser, RosterEntry
 
 OLDER = "o" * 26
 YOUNGER = "y" * 26
