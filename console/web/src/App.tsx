@@ -418,7 +418,7 @@ export function App({ api }: { api: ConsoleApi }) {
             )}
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}
               notices={<Notices notices={notices} onSeen={seeNotice} />}
-              onThread={(row) => setThreadAsk(row.id)} />}
+              onThread={(row) => setThreadAsk(row.id)} onAnswered={() => { void loadAsks() }} />}
             <ProgressOrStats view={view} api={api} prefs={prefs} onPrefs={setPrefs} onFail={fail} />
           </div>
         </div>

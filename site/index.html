@@ -346,7 +346,7 @@
       </figure>
       <ul class="rows">
         <li class="row"><h3>Agents</h3><p>The start page: one row per agent with its readable name, what it does (working, waiting on a person, listening, idle or offline), its task and branch, grouped by home, repo, owner or status, and set to your own agents, those that trust you or everyone; an agent opens in a drawer from the right, and a strip at the right edge unfolds the graph of agents, owners and channels. A home’s channel header in Mattermost links here where the console’s address is configured, to the list grouped by home with that home unfolded.</p></li>
-        <li class="row"><h3>Asks</h3><p>The open asks, the ones for you first. An ask’s card shows only to the asked human and to the people the asking agent trusts; everyone else sees its title. From release 0.109.0 a card renders the ask’s Markdown inert: no HTML is parsed and no image loads, a link becomes one only to an <code>https://</code> target, printed in full, and the decision an approval counts for stays plain text exactly as written.</p></li>
+        <li class="row"><h3>Asks</h3><p>The open asks, the ones for you first. An ask’s card shows only to the asked human and to the people the asking agent trusts; everyone else sees its title. From release 0.109.0 a card renders the ask’s Markdown inert: no HTML is parsed and no image loads, a link becomes one only to an <code>https://</code> target, printed in full, and the decision an approval counts for stays plain text exactly as written. From release 0.111.0 you answer an ask over NATS right there: its answers are buttons, a second click sends the one you picked under your own name, and it counts like your reaction in the chat; the asking agent’s server decides whether it approves. The buttons show only for an agent on 0.111.0 or later and an ask whose whole wording the console holds, and ask for a fresh login when yours is older than ten minutes (<a class="link" href="#console-answers">what that means for security</a>).</p></li>
         <li class="row"><h3>Stats</h3><p>What the agents settled without a human and what the bus cost, below in <a class="link" href="#stats">Stats</a>.</p></li>
       </ul>
       <figure class="shot">
@@ -355,7 +355,7 @@
       </figure>
       <figure class="shot">
         <img src="/screens/console-asks.png" width="1440" height="900" loading="lazy" alt="The console's Asks page: each open or recent ask with who asked whom, its kind, its age and whether it is open, answered or expired.">
-        <figcaption class="note">The Asks page of an earlier version. Answers still come from the chat for now. Demo data.</figcaption>
+        <figcaption class="note">The Asks page of an earlier version, before its answer buttons. Demo data.</figcaption>
       </figure>
     </section>
 
@@ -501,7 +501,7 @@ export CB_TRUSTED_HUMANS=alex        # who may approve</code></pre>
       </ul>
       <h3 class="sub3" id="open">In progress or planned</h3>
       <ul class="rows">
-        <li class="row"><h3>Answers from the console <span class="planned">In progress</span></h3><p>A person’s answer given in the console, counting like a reaction in the chat: the agent’s side (<a class="link" href="https://github.com/dembaca/ai-agent-bus/pull/598">pull request #598</a>) and the console server’s (issue <a class="link" href="https://github.com/dembaca/ai-agent-bus/issues/285">#285</a>) are built for release 0.111.0, the buttons come next. The console then no longer reads only (<a class="link" href="#console-answers">security</a>).</p></li>
+        <li class="row"><h3>Answers from the console <span class="planned">In progress</span></h3><p>A person’s answer given in the console, counting like a reaction in the chat: the agent’s side (<a class="link" href="https://github.com/dembaca/ai-agent-bus/pull/598">pull request #598</a>) and the console server’s (issue <a class="link" href="https://github.com/dembaca/ai-agent-bus/issues/285">#285</a>) and the buttons on the Asks page are built for release 0.111.0; the bridge’s note “answered in the console” under the ask’s copy in Mattermost comes next. The console no longer reads only (<a class="link" href="#console-answers">security</a>).</p></li>
         <li class="row"><h3>The registrar shut down <span class="planned">Planned</span></h3><p>Cursor and Codex, and a home still on Mattermost alone, keep working with the registrar’s bots, outside corral only (<a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/legacy-bot-setup.md">the setup with a registrar bot</a>), until a later release shuts it down.</p></li>
         <li class="row"><h3>Bridges for other chats <span class="planned">Planned</span></h3><p>Teams or Zulip would each get their own bridge; none is built.</p></li>
         <li class="row"><h3>Configurable decisions <span class="planned">Planned</span></h3><p>The line between what a coordinator may settle and what needs a person, set by decision models.</p></li>

@@ -308,7 +308,7 @@ Built in the MCP server (`natsbus.decode_console_answer`, `natsbus.ask_card_sha2
 `NatsPort._on_console_answer`) and in the login service (the publish right and the
 people consumer's second filter) and in the console server (`POST /v1/asks/answer`,
 `console_server/answers.py`, [§6.43 step 14](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator));
-the console's answer buttons come in its own change
+and the page's buttons (`console/web/src/ui/Asks.tsx`)
 ([arc42 §6.11 step 8](arc42/06-runtime-view.md#611-asking-a-human),
 [§6.42 step 8](arc42/06-runtime-view.md#642-peoples-posts-onto-nats), #285).
 A person answers an agent's open ask over NATS (`n1:<home>:<n>`) from the console under

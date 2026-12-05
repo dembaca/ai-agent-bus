@@ -20,7 +20,6 @@
   "console/web/src/prefs.ts::loadPrefs": [18],
   "console/web/src/ui/AgentList.tsx::AgentList": [28],
   "console/web/src/ui/AgentList.tsx::AgentRow": [35],
-  "console/web/src/ui/Asks.tsx::Unfolded": [17],
   "console/web/src/ui/Detail.tsx::Detail": [39],
   "console/web/src/ui/Detail.tsx::Today": [17],
   "console/web/src/ui/graph/model.ts::toFlow": [30],
