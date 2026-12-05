@@ -181,14 +181,18 @@ func mustSeq(m *nats.Msg) uint64 {
 func (r *Reader) one(ctx context.Context, m *nats.Msg,
 	channelID func(context.Context) (string, error)) error {
 	parts := strings.Split(m.Subject, ".")
-	// <prefix>.ch.<home>.<sender>, or <prefix>.hu.<home>.<anchor> for a
-	// person's event the bridge carried itself; anything else under the
-	// consumer's filter is not this home's post and must not stop the reader
-	// (a sub-subject).
-	if len(parts) == 4 && parts[0] == r.Prefix && parts[1] == "hu" && parts[2] == r.Home {
-		return r.person(ctx, m)
-	}
-	if len(parts) != 4 || parts[0] != r.Prefix || parts[1] != "ch" || parts[2] != r.Home {
+	// <prefix>.ch.<home>.<sender>, <prefix>.hu.<home>.<anchor> for a person's
+	// event the bridge carried itself, or <prefix>.ans.<home>.<anchor> for a
+	// person's answer from the console; anything else under the consumer's
+	// filter is not this home's post and must not stop the reader (a
+	// sub-subject).
+	switch r.kind(parts) {
+	case "hu":
+		return r.person(ctx, m, parts[3])
+	case "ans":
+		return r.answer(ctx, m, parts[3], channelID)
+	case "ch":
+	default:
 		r.Log.Warn("bridge: unexpected subject skipped", "subject", m.Subject)
 		return r.save(ctx, mustSeq(m), mirror.Post{})
 	}
@@ -212,32 +216,72 @@ func (r *Reader) one(ctx context.Context, m *nats.Msg,
 	return r.Mirror.Handle(ctx, channelID, parts[3], seq, msg)
 }
 
+// kind is the second token of a subject <prefix>.<kind>.<home>.<sender> of
+// this home, "" for any other subject.
+func (r *Reader) kind(parts []string) string {
+	if len(parts) != 4 || parts[0] != r.Prefix || parts[2] != r.Home {
+		return ""
+	}
+	return parts[1]
+}
+
 // person reads a person's event the bridge carried (RT-6.42 step 6): never
 // mirrored back into Mattermost (the post is already there, point 17), only
 // its stream sequence is remembered with its Mattermost post, so a person's
 // reply or reaction can name its `root` or `ref`, and an agent's reply or
-// reaction by that sequence lands on the person's post.
-func (r *Reader) person(ctx context.Context, m *nats.Msg) error {
+// reaction by that sequence lands on the person's post. A bound person's
+// reaction that answers an ask is kept as their last answer to it, beside a
+// console answer (RT-6.42 step 14).
+func (r *Reader) person(ctx context.Context, m *nats.Msg, token string) error {
 	seq := mustSeq(m)
-	pos, ok, err := r.Store.Position(ctx, r.Home)
-	if err != nil {
+	if done, err := r.handled(ctx, seq); err != nil || done {
 		return err
-	}
-	if ok && seq <= pos {
-		return nil
 	}
 	var body struct {
 		V      int    `json:"v"`
 		Kind   string `json:"kind"`
 		MM     string `json:"mm"`
 		MMRoot string `json:"mm_root"`
+		Emoji  string `json:"emoji"`
+		Ref    uint64 `json:"ref"`
 	}
-	if err := json.Unmarshal(m.Data, &body); err != nil || body.V != 1 || body.Kind != "post" ||
+	err := json.Unmarshal(m.Data, &body)
+	if err == nil && body.V == 1 && body.Kind == "reaction" && body.Ref > 0 && mmID.MatchString(body.MM) {
+		if err := r.Mirror.ChatAnswer(ctx, token, body.Ref, body.MM, mirror.ChoiceOf(body.Emoji)); err != nil {
+			return err
+		}
+	}
+	if err != nil || body.V != 1 || body.Kind != "post" ||
 		!mmID.MatchString(body.MM) || (body.MMRoot != "" && !mmID.MatchString(body.MMRoot)) {
 		// a reaction, or nothing the bridge wrote: only the position moves
 		return r.save(ctx, seq, mirror.Post{})
 	}
 	return r.save(ctx, seq, mirror.Post{ID: body.MM, RootID: body.MMRoot})
+}
+
+// answer hands a person's answer from the console to the mirror, which notes
+// it in the ask's thread (RT-6.42 step 14), with the stream's time.
+func (r *Reader) answer(ctx context.Context, m *nats.Msg, token string,
+	channelID func(context.Context) (string, error)) error {
+	seq := mustSeq(m)
+	if done, err := r.handled(ctx, seq); err != nil || done {
+		return err
+	}
+	at := time.Now()
+	if md, err := m.Metadata(); err == nil {
+		at = md.Timestamp
+	}
+	return r.Mirror.ConsoleAnswer(ctx, channelID, token, seq, at, m.Data)
+}
+
+// handled says the home's position is at or past seq: a message delivered
+// again (a restart, an ack that timed out) is done already.
+func (r *Reader) handled(ctx context.Context, seq uint64) (bool, error) {
+	pos, ok, err := r.Store.Position(ctx, r.Home)
+	if err != nil {
+		return false, err
+	}
+	return ok && seq <= pos, nil
 }
 
 // mmID is a Mattermost id: 26 characters of [a-z0-9].

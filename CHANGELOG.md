@@ -22,6 +22,20 @@ before 0.5.0 are described in the git history.
   so a stuck test fails with its id and every thread's stack instead of the job's 20-minute
   limit cutting a line of dots, as on `83a621f3`'s first attempt. No behaviour change.
 
+- **The bridge notes every answer given in the operator console in the ask's thread (#285,
+  RISK-12).** A person's answer from the console (`bus.ans.<home>.<anchor>`) reaches only the
+  agents; the bridge now copies each into the ask's Mattermost thread as a note of its bot,
+  `answered in the console by @<username>: <choice> at <time> UTC`, the person taken from the
+  subject's anchor through the login service's account records, never from the body's name
+  (an unbound anchor shown itself, an unknown ask's thread a root post naming
+  `n1:<home>:<ask>`). The same answer again by the same person, from the console or as a
+  reaction in the chat, makes no second note; a changed one makes a new note (RT-6.42 step
+  14). **Operators must add the filter to each home's bridge consumer before the console's
+  answer endpoint is used**, naming all three, since the edit replaces the list:
+  `nats consumer edit BUS bridge_<HOME> --filter 'bus.ch.<HOME>.*' --filter 'bus.hu.<HOME>.*' --filter 'bus.ans.<HOME>.*'`
+  (no new right: the bridge's delivery and ack rights cover it). For the 0.111.0 entry's head:
+  `Needs: bridge consumer filter for answers.`
+
 
 ### Breaking
 

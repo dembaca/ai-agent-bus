@@ -142,8 +142,15 @@ type Mirror struct {
 	Copies *Copies
 	// PostLinks links the post ids in a mirrored text; nil leaves them text.
 	PostLinks PostLinks
-	people    personCache
-	mentions  mentionLimit
+	// A person's answers from the console (answer.go, RT-6.42 step 14): the
+	// account records, the usernames and the last answers; without all three
+	// no note is posted, logged.
+	Owners      Owners
+	Usernames   Usernames
+	Answers     Answers
+	people      personCache
+	mentions    mentionLimit
+	answerDrops answerDropLog
 }
 
 // Handle mirrors one message; sender is the subject's last token, seq the

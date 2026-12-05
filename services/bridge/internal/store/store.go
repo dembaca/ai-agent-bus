@@ -9,7 +9,9 @@
 // agents reacted with that emoji (the bridge's bot holds one reaction per post
 // and emoji), `j.<name>.<channel>` that an agent's bot was joined to a
 // channel (#434) and `u.<name>` the readable usernames the bridge made for an
-// agent's bot (#525, RT-6.44 steps 3 and 8). The keys of people's events it
+// agent's bot (#525, RT-6.44 steps 3 and 8), and `ans.<home>.<ask>.<token>`
+// a person's last answer to an ask, from the console or the chat (RT-6.42
+// step 14). The keys of people's events it
 // carried live in a bucket of their own with an age limit (Seen).
 package store
 
@@ -423,6 +425,39 @@ func isWrongSequence(err error) bool {
 		return jsErr.ErrorCode == jetstream.JSErrCodeStreamWrongLastSequence
 	}
 	return false
+}
+
+// Answer is the last answer of the person with the anchor token to the ask
+// of a home (RT-6.42 step 14), false when none is kept.
+func (s *KV) Answer(ctx context.Context, home string, ask uint64, token string) (mirror.Answer, bool, error) {
+	e, err := s.kv.Get(ctx, answerKey(home, ask, token))
+	if errors.Is(err, jetstream.ErrKeyNotFound) {
+		return mirror.Answer{}, false, nil
+	}
+	if err != nil {
+		return mirror.Answer{}, false, err
+	}
+	var a mirror.Answer
+	if err := json.Unmarshal(e.Value(), &a); err != nil {
+		return mirror.Answer{}, false, fmt.Errorf("store: %s: %w", e.Key(), err)
+	}
+	return a, true, nil
+}
+
+// SetAnswer keeps a person's last answer to an ask, over the one before.
+func (s *KV) SetAnswer(ctx context.Context, home string, ask uint64, token string, a mirror.Answer) error {
+	raw, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	_, err = s.kv.Put(ctx, answerKey(home, ask, token), raw)
+	return err
+}
+
+// answerKey is ans.<home>.<ask>.<the token in hex>: the token's "~" is no
+// key character.
+func answerKey(home string, ask uint64, token string) string {
+	return "ans." + home + "." + strconv.FormatUint(ask, 10) + "." + hex.EncodeToString([]byte(token))
 }
 
 func postKey(home string, seq uint64) string {

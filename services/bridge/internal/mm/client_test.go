@@ -878,3 +878,32 @@ func TestBotOwner(t *testing.T) {
 		t.Fatal("a refused read")
 	}
 }
+
+// RT-6.42 step 14: the console note's username; a gone account is "" (the
+// note shows the anchor), a failed read or a rate limit an error to retry.
+func TestUsername(t *testing.T) {
+	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v4/users/u42":
+			json.NewEncoder(w).Encode(map[string]any{"id": "u42", "username": "alice"})
+		case "/api/v4/users/busy":
+			w.WriteHeader(http.StatusTooManyRequests)
+		case "/api/v4/users/broken":
+			w.WriteHeader(http.StatusBadGateway)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	ctx := context.Background()
+	if name, err := c.Username(ctx, "u42"); err != nil || name != "alice" {
+		t.Fatalf("u42: %q %v", name, err)
+	}
+	if name, err := c.Username(ctx, "gone"); err != nil || name != "" {
+		t.Fatalf("gone: %q %v", name, err)
+	}
+	for _, uid := range []string{"busy", "broken"} {
+		if _, err := c.Username(ctx, uid); err == nil {
+			t.Fatalf("%s: no error", uid)
+		}
+	}
+}

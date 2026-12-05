@@ -206,6 +206,23 @@ func (c *Client) GetUser(ctx context.Context, userID string) (User, error) {
 		AuthData: raw.AuthData}, nil
 }
 
+// Username is an account's username for a note (the console answer's,
+// RT-6.42 step 14): "" for an account Mattermost does not show (gone, or a
+// refusal other than 429), an error for a failed read, which is tried again.
+func (c *Client) Username(ctx context.Context, userID string) (string, error) {
+	u, err := c.GetUser(ctx, userID)
+	var st *StatusError
+	switch {
+	case err == nil:
+		return u.Username, nil
+	case errors.Is(err, errNoUser):
+		return "", nil
+	case errors.As(err, &st) && st.Status >= 400 && st.Status < 500 && st.Status != http.StatusTooManyRequests:
+		return "", nil
+	}
+	return "", err
+}
+
 // UserByName reads one user by username, as GetUser by id, with a bot's
 // description (its user object's bot_description). An unknown name is
 // ErrNoSuchUser, so a caller tells it from a failed read (the DM relay,
