@@ -8,6 +8,8 @@ import (
 
 	"github.com/nats-io/nats.go"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/config"
+	"github.com/dembaca/choirbus/services/bridge/internal/goal"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 )
 
@@ -51,6 +53,23 @@ func (c *crownClaims) run(ctx context.Context, wg *sync.WaitGroup, nc *nats.Conn
 			c.log.Error("bridge: the crown claims stopped", "error", err)
 		}
 	}()
+}
+
+// newClaims are the crown claims with the claim order's own rule over the
+// presences and memberships the bridge reads, and the hosts' crown beat, so a
+// handover names its taker the holder for piece 9's crown and header line and
+// for the goal record (RT-6.38 step 12, #597).
+func newClaims(cfg config.Config, snapshot *presence.Snapshot) *presence.Claims {
+	return &presence.Claims{Presence: snapshot, Member: snapshot.CrownMember, MembersRead: snapshot.MembersRead,
+		Beat: cfg.CrownBeat}
+}
+
+// goalWriter is the goal record's writer (RT-6.46): the home's crown holder by
+// the claims, a member of the home as the crown records count it (#597).
+func goalWriter(cfg config.Config, claims *presence.Claims, snapshot *presence.Snapshot,
+	pub goal.Publisher) *goal.Writer {
+	return &goal.Writer{Homes: cfg.Homes, Claims: claims, Presence: snapshot, Member: snapshot.CrownMember,
+		MembersRead: snapshot.MembersRead, Prefix: cfg.GoalsPrefix, Publisher: pub}
 }
 
 // crownView is the crown records' view (RT-6.26, RT-6.38 step 11): the claims,

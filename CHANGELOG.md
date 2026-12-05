@@ -69,6 +69,19 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **The bridge names the taker of a handover the crown holder from the release on (#597).**
+  The bridge's 👑 on the agents' own bots, its header line check and the goal record's check
+  read the plain claim order, so for up to a crown beat after a handover they showed the 👑
+  on the agent first in that order and refused the taker's header line and goal record. The
+  bridge now mirrors the sessions' view of #588 and #593 (RT-6.38 step 12, RT-6.6): it reads
+  `take` and `to` in a claim, records a handover live (not from a replay) from the claim
+  order's first, and while it counts names its taker for two crown beats from the later of
+  the release and the take. It reads the hosts' own `CB_CROWN_BEAT_SEC` for that, with no
+  setting of its own: set it alike on the hosts and the bridge (operator guide, chapter 6).
+  The status mirror, the header line and the goal record now also count a membership of the
+  home as the crown record does, so a claimant that is no member is skipped. The crown
+  record itself stays the raw claim order.
+
 - **Over NATS the taker holds the crown from the release on (#588).** When the holder released
   to an agent whose take was pending, every view kept the plain claim order until the agents
   ahead of the taker stepped aside at their next heartbeat (up to 60 s): a third agent older
@@ -89,9 +102,8 @@ before 0.5.0 are described in the git history.
   agent's `take` answers `taken` until its next tick, as before this fix. During a rollout an
   agent of 0.110.0 or older ahead of the taker keeps its 👑 until its tick steps aside: two
   crowns for up to a beat on every handover, which ends once every host runs this release.
-  The bridge still shows the 👑 on the claim order's first and refuses the taker's header line
-  and goal record until the others stepped aside (up to a beat). A taker that releases again
-  before the others stepped aside does not reach its target: the claim order decides.
+  A taker that releases again before the others stepped aside does not reach its target: the
+  claim order decides.
 
 ## 0.110.0
 

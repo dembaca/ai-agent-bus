@@ -81,3 +81,50 @@ func TestTheClaimsReaderWaitsForPiece9(t *testing.T) {
 		t.Fatal("piece 9 on in a served home reads off")
 	}
 }
+
+// #597: the status mirror, the header writer, the goal writer and the claims
+// count a membership as the crown records do, so a claimant first in the claim
+// order that is no member of the home is skipped; the claims carry the claim
+// order's rule for their handovers and the hosts' crown beat.
+func TestTheCrownsMembershipIsWired(t *testing.T) {
+	now := time.Now()
+	snap := presence.New()
+	snap.Observed("a", "o", "", presence.Online, now)
+	snap.Observed("b", "o", "", presence.Online, now)
+	snap.ObservedMember("home", "b", now, 1)
+	cfg := config.Config{Homes: []string{"home"}, CrownBeat: 30 * time.Second}
+	claims := newClaims(cfg, snap)
+	if claims.Presence == nil || claims.Member == nil || claims.MembersRead == nil || claims.Beat != 30*time.Second {
+		t.Fatalf("claims %+v", claims)
+	}
+	claims.Clock = func() time.Time { return now }
+	claims.Begin()
+	claims.Observed("home", "a", 1, now.Add(-2*time.Hour)) // first, no member
+	claims.Observed("home", "b", 2, now.Add(-time.Hour))
+	claims.Seed(now)
+	claims.Commit()
+	p := newPiece9(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), mm.New("http://127.0.0.1:1", "x"),
+		&agentbots.Bots{}, snap, &presence.Switches{}, claims)
+	gw := goalWriter(cfg, claims, snap, nil)
+	for what, read := range map[string]func() bool{
+		"claims": claims.MembersRead, "status": p.mirror.MembersRead, "header": p.writer.MembersRead, "goal": gw.MembersRead,
+	} {
+		if read == nil || read() {
+			t.Fatalf("%s: the memberships' read is not wired", what)
+		}
+	}
+	snap.MarkMembersRead()
+	if !claims.MembersRead() {
+		t.Fatal("the memberships read but not seen")
+	}
+	for what, member := range map[string]func(string, string) bool{
+		"claims": claims.Member, "status": p.mirror.Member, "header": p.writer.Member, "goal": gw.Member,
+	} {
+		if member == nil {
+			t.Fatalf("%s: no membership", what)
+		}
+		if got := claims.Holder("home", snap, presence.CrownWindow, member); got != "b" {
+			t.Errorf("%s: holder %q", what, got)
+		}
+	}
+}

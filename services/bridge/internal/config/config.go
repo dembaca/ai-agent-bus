@@ -77,6 +77,22 @@ type Config struct {
 	// disables a bot the bridge made once its agent showed no presence for
 	// longer (RT-6.44 step 8). Only with AdminToken.
 	BotKeep time.Duration
+	// CrownBeat is CB_CROWN_BEAT_SEC, the hosts' own setting, no CB_BRIDGE_ one:
+	// how often a crown holder renews its crown, read as lease.crown_beat_sec
+	// reads it (digits only, at least 15 s, otherwise 60 s). A handover names its
+	// taker the holder for two beats (RT-6.38 step 12, #597); set it alike on the
+	// hosts and the bridge, or the bridge's bound is longer or shorter than theirs.
+	CrownBeat time.Duration
+}
+
+// CrownBeat reads CB_CROWN_BEAT_SEC as the MCP server's lease.crown_beat_sec:
+// a value of digits only is seconds, at least 15; anything else is 60.
+func CrownBeat(v string) time.Duration {
+	n, err := strconv.Atoi(v)
+	if v == "" || strings.Trim(v, "0123456789") != "" || err != nil {
+		return 60 * time.Second
+	}
+	return time.Duration(max(15, n)) * time.Second
 }
 
 // The keep time's default and minimum (RT-6.44 step 8), the one source the
@@ -119,6 +135,7 @@ func Load(env *Env) (Config, error) {
 	// new in #151 step 2: no old spelling
 	botKeep := strings.TrimSpace(get("CB_BRIDGE_MM_BOT_KEEP", ""))
 	consoleURL := strings.TrimSpace(get("CB_BRIDGE_CONSOLE_URL", ""))
+	crownBeat := get("CB_CROWN_BEAT_SEC", "")
 	c := Config{
 		NATSURL:     strings.TrimSpace(get("CB_BRIDGE_NATS_URL", "BRIDGE_NATS_URL")),
 		SeedFile:    strings.TrimSpace(get("CB_BRIDGE_NATS_SEED_FILE", "BRIDGE_NATS_SEED_FILE")),
@@ -148,6 +165,7 @@ func Load(env *Env) (Config, error) {
 		ReleaseSignersFile:  releaseSigners,
 		ReleaseVersion:      releaseVersion,
 		ReleaseWithdrawn:    releaseWithdrawn,
+		CrownBeat:           CrownBeat(crownBeat),
 	}
 	if bad != nil {
 		return Config{}, bad

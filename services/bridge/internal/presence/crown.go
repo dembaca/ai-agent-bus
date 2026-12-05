@@ -39,19 +39,53 @@ func ClaimSubject(subject string) (channel, name string, ok bool) {
 	return parts[2], parts[3], true
 }
 
-// DecodeClaim checks a claim's body: a JSON object ({"v":1} today), as the MCP
-// server reads it.
-func DecodeClaim(body []byte) error {
+// HandoverKeep is how long a recorded handover counts: the MCP server's
+// natsbus.HANDOVER_SEC (RT-6.38 step 12).
+const HandoverKeep = 300 * time.Second
+
+// TakePending is how long a claim marked take stays a pending take: the MCP
+// server's natsbus.TAKE_PENDING_SEC (RT-6.38 step 12).
+const TakePending = 900 * time.Second
+
+// DefaultBeat is the hosts' crown beat when CB_CROWN_BEAT_SEC is not set
+// (lease.crown_beat_sec).
+const DefaultBeat = 60 * time.Second
+
+// Claim is what a claim's body says beside {"v":1} (RT-6.38 step 12): Take
+// marks a pending take, To names the agent a holder's re-claim hands the
+// crown to ("" none).
+type Claim struct {
+	Take bool
+	To   string
+}
+
+// DecodeClaim reads a claim's body: a JSON object, as the MCP server reads it
+// (natsbus.decode_claim). A take that is not true, or a to that is no agent's
+// name, reads as absent, never as an error: the claim still counts, or the
+// claim order would differ from an older agent's.
+func DecodeClaim(body []byte) (Claim, error) {
 	var obj map[string]any
 	if err := json.Unmarshal(body, &obj); err != nil || obj == nil {
-		return errors.New("a claim is no JSON object")
+		return Claim{}, errors.New("a claim is no JSON object")
 	}
-	return nil
+	c := Claim{Take: obj["take"] == true}
+	if to, ok := obj["to"].(string); ok && nameRE.MatchString(to) {
+		c.To = to
+	}
+	return c, nil
 }
 
 type claim struct {
 	seq uint64
 	at  time.Time // the stream's time of the claim
+	Claim
+}
+
+// handover is one recorded by Observed (RT-6.38 step 12): the holder that
+// released, the agent it named, and the stream's time of its claim.
+type handover struct {
+	from, to string
+	at       time.Time
 }
 
 // Claims keeps the newest crown claim per channel and name, as the bridge's
@@ -62,11 +96,26 @@ type Claims struct {
 	mu      sync.RWMutex
 	by      map[string]map[string]claim // channel -> name -> claim
 	staging map[string]map[string]claim // a new consumer's replay until it caught up
-	srvNow  time.Time
-	seenAt  time.Time
-	read    bool // a replay was read to its end
+	// handovers is the latest handover recorded per channel; a replay keeps it.
+	handovers map[string]handover
+	srvNow    time.Time
+	seenAt    time.Time
+	read      bool // a replay was read to its end
 	// Clock is the local clock; nil is time.Now (tests set it).
 	Clock func() time.Time
+	// Presence and Member are the claim order's own rule (Qualified, with
+	// CrownWindow) by which Observed tells whether a claim naming a taker comes
+	// from the holder (RT-6.38 step 12, #597); without Presence no handover is
+	// recorded, and the holder is the claim order's first.
+	Presence PresenceOf
+	Member   func(channel, name string) bool
+	// MembersRead says the memberships Member reads were read to their end
+	// (Snapshot.MembersRead); before that no handover is recorded, as every
+	// claimant would read as no member. nil waits for nothing.
+	MembersRead func() bool
+	// Beat is the hosts' crown beat (CB_CROWN_BEAT_SEC); 0 is DefaultBeat.
+	// A handover names its taker the holder for two beats (HolderClaim).
+	Beat time.Duration
 }
 
 func (c *Claims) clock() time.Time {
@@ -125,9 +174,19 @@ func (c *Claims) see(at time.Time) {
 	}
 }
 
-// Observed takes a claim of name in channel, its stream sequence and time.
-// A claim older than the one kept (by time, then sequence) changes nothing.
+// Observed takes a claim of name in channel with a body that says nothing
+// beside {"v":1}: ObservedClaim with no take and no taker.
 func (c *Claims) Observed(channel, name string, seq uint64, at time.Time) {
+	c.ObservedClaim(channel, name, seq, at, Claim{})
+}
+
+// ObservedClaim takes a claim of name in channel, its stream sequence, time
+// and body. A claim older than the one kept (by time, then sequence) changes
+// nothing. A claim naming a taker records a handover (RT-6.38 step 12, #597),
+// as natsbus does: only outside a replay (an earlier claim may be missing in
+// one), only once the claims were read, only from the claimer that was first
+// of the claim order (Qualified) just before this claim, and never to itself.
+func (c *Claims) ObservedClaim(channel, name string, seq uint64, at time.Time, body Claim) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.see(at)
@@ -147,7 +206,30 @@ func (c *Claims) Observed(channel, name string, seq uint64, at time.Time) {
 	if old, ok := ch[name]; ok && (at.Before(old.at) || at.Equal(old.at) && seq <= old.seq) {
 		return
 	}
-	ch[name] = claim{seq: seq, at: at}
+	first := c.first(ch, channel, body)
+	ch[name] = claim{seq: seq, at: at, Claim: body}
+	if first == name && body.To != name {
+		if c.handovers == nil {
+			c.handovers = map[string]handover{}
+		}
+		c.handovers[channel] = handover{from: name, to: body.To, at: at}
+	}
+}
+
+// first is the claimer that may record a handover by a claim with body in the
+// channel's claims ch, before the claim is applied (ObservedClaim): the first
+// of the claim order, "" for a claim naming no taker, during a replay, before
+// the claims or the memberships were read or without the claim order's rule.
+// c.mu is held.
+func (c *Claims) first(ch map[string]claim, channel string, body Claim) string {
+	if body.To == "" || c.staging != nil || !c.read || c.Presence == nil ||
+		c.MembersRead != nil && !c.MembersRead() {
+		return ""
+	}
+	if q := qualified(ch, channel, c.Presence, CrownWindow, c.Member, c.now()); len(q) > 0 {
+		return q[0].Name
+	}
+	return ""
 }
 
 // Now is the server's time: the newest seen, run on by the local clock since.
@@ -155,10 +237,22 @@ func (c *Claims) Observed(channel, name string, seq uint64, at time.Time) {
 func (c *Claims) Now() time.Time {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
+	return c.now()
+}
+
+// now is Now with c.mu held.
+func (c *Claims) now() time.Time {
 	if c.srvNow.IsZero() {
 		return time.Time{}
 	}
 	return c.srvNow.Add(c.clock().Sub(c.seenAt))
+}
+
+func (c *Claims) beat() time.Duration {
+	if c.Beat > 0 {
+		return c.Beat
+	}
+	return DefaultBeat
 }
 
 // Claimants are the names with a claim in channel younger than ClaimKeep.
@@ -186,7 +280,7 @@ type PresenceOf interface {
 // not offline, not bye) and, with member set, that are members of channel, the
 // first by (claim time, stream sequence, name); "" for none, and before the
 // claims were read. It is the MCP server's natsbus.crown_candidates, first
-// entry. The MCP server's own view also leaves out a claimant that does not
+// entry, except while a handover names its taker (HolderClaim, #597). The MCP server's own view also leaves out a claimant that does not
 // stand by the owner rule (lease.standing): where that differs, the bridge
 // names another holder than the sessions, so no crown shows and no header
 // line is written.
@@ -197,13 +291,57 @@ func (c *Claims) Holder(channel string, p PresenceOf, window time.Duration,
 }
 
 // HolderClaim is Holder with the holder's claim time, the server's time of its
-// latest claim (zero for none); not since when it holds the crown.
+// latest claim (zero for none); not since when it holds the crown. While a
+// handover counts and within its bound (taker) the holder is its taker, from
+// the release on (RT-6.38 step 12, RT-6.6, #597), as the MCP server's
+// nats_port._view_holder; otherwise the first of the claim order.
 func (c *Claims) HolderClaim(channel string, p PresenceOf, window time.Duration,
 	member func(channel, name string) bool) (string, time.Time) {
-	if q := c.Qualified(channel, p, window, member); len(q) > 0 {
-		return q[0].Name, q[0].At
+	q := c.Qualified(channel, p, window, member)
+	if len(q) == 0 {
+		return "", time.Time{}
 	}
-	return "", time.Time{}
+	if k, ok := c.taker(channel, q); ok {
+		return k.Name, k.At
+	}
+	return q[0].Name, q[0].At
+}
+
+// taker is the taker of channel's recorded handover while it names the holder
+// (RT-6.38 step 12, #597), as NatsPort._crown_handover with _handover_of reads
+// it: the handover younger than HandoverKeep, its taker among the qualified q
+// with a pending take (its latest claim marked take, younger than
+// TakePending), and the server's time less than two crown beats past the later
+// of the release claim and the taker's latest claim, so a late take still gets
+// a full bound. The releaser counts within that bound whether it still
+// qualifies or left after its release (its bye, a stale presence: release(to=)
+// and then session_end is the normal way): the handover was recorded only
+// while it was first of the claim order, so it stood when it released
+// (_left_releaser); the bridge applies no standing rule (lease.standing).
+func (c *Claims) taker(channel string, q []Claimant) (Claimant, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	now := c.now()
+	h, ok := c.handovers[channel]
+	if !ok || now.Sub(h.at) >= HandoverKeep {
+		return Claimant{}, false
+	}
+	i := slices.IndexFunc(q, func(k Claimant) bool { return k.Name == h.to })
+	if i < 0 {
+		return Claimant{}, false
+	}
+	cl := c.by[channel][h.to]
+	if !cl.Take || now.Sub(cl.at) >= TakePending {
+		return Claimant{}, false
+	}
+	since := h.at
+	if cl.at.After(since) {
+		since = cl.at
+	}
+	if now.Sub(since) >= 2*c.beat() {
+		return Claimant{}, false
+	}
+	return q[i], true
 }
 
 // Claimant is a crown claimant that qualifies: its NATS name and its claim
@@ -225,19 +363,24 @@ func (c *Claims) Qualified(channel string, p PresenceOf, window time.Duration,
 	if !c.Read() {
 		return nil
 	}
-	now := c.Now()
 	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return qualified(c.by[channel], channel, p, window, member, c.now())
+}
+
+// qualified is Qualified over one channel's claims at the server's time now.
+func qualified(claims map[string]claim, channel string, p PresenceOf, window time.Duration,
+	member func(channel, name string) bool, now time.Time) []Claimant {
 	type cand struct {
 		name string
 		cl   claim
 	}
 	var cands []cand
-	for name, cl := range c.by[channel] {
+	for name, cl := range claims {
 		if now.Sub(cl.at) < ClaimKeep {
 			cands = append(cands, cand{name, cl})
 		}
 	}
-	c.mu.RUnlock()
 	slices.SortFunc(cands, func(a, b cand) int {
 		if d := a.cl.at.Compare(b.cl.at); d != 0 {
 			return d
