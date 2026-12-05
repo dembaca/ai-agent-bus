@@ -399,3 +399,41 @@ func TestANonMemberFirstIsSkipped(t *testing.T) {
 		t.Fatal("a non-member recorded a handover")
 	}
 }
+
+// RT-6.38 step 12 (#597), as natsbus records it: a claim with to from a
+// claimant that is not first of the claim order, or naming the claimer itself,
+// records nothing.
+func TestOnlyTheFirstRecordsAHandoverAndNeverToItself(t *testing.T) {
+	e := newHandover(t)
+	e.at(10 * time.Second)
+	e.claim("c", Claim{Take: true}) // the order is a, b, c
+	e.claim("b", Claim{To: "c"})    // b is not first
+	if len(e.c.handovers) != 0 {
+		t.Fatalf("a claimant not first recorded %v", e.c.handovers)
+	}
+	e.holder("a")
+	e.claim("a", Claim{Take: true, To: "a"}) // first, naming itself
+	if len(e.c.handovers) != 0 {
+		t.Fatalf("a claim naming its claimer recorded %v", e.c.handovers)
+	}
+	e.holder("c") // the claim order: c, b, a
+}
+
+// #597: before the memberships were read every claimant reads as no member,
+// so no handover is recorded; once they are, it is.
+func TestNoHandoverBeforeTheMembershipsWereRead(t *testing.T) {
+	e := newHandover(t)
+	read := false
+	e.c.MembersRead = func() bool { return read }
+	e.at(10 * time.Second)
+	e.claim("c", Claim{Take: true})
+	e.claim("a", Claim{To: "c"})
+	if len(e.c.handovers) != 0 {
+		t.Fatalf("recorded before the memberships were read: %v", e.c.handovers)
+	}
+	read = true
+	e.claim("b", Claim{To: "c"}) // b is first now (b, c, a)
+	if h := e.c.handovers["home"]; h.from != "b" || h.to != "c" {
+		t.Fatalf("handover %+v", h)
+	}
+}

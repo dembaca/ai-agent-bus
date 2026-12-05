@@ -115,6 +115,18 @@ func TestClaimsNotReadWriteNothing(t *testing.T) {
 	e.want(t, "a")
 }
 
+// #597: before the memberships were read the mirror writes nothing: every
+// claimant would read as no member and its bot be cleared.
+func TestNothingIsWrittenBeforeTheMembershipsWereRead(t *testing.T) {
+	e := newEnv(t)
+	read := false
+	e.m.MembersRead = func() bool { return read }
+	e.pass(t, 0)
+	e.want(t, "a")
+	read = true
+	e.pass(t, 1)
+}
+
 func TestAFreshAgentShowsItsStatusOnce(t *testing.T) {
 	e := newEnv(t)
 	e.pass(t, 1)

@@ -600,3 +600,19 @@ func TestTheTakersLineIsAcceptedRightAfterTheRelease(t *testing.T) {
 		t.Fatalf("header %q", e.bot.header)
 	}
 }
+
+// #597: before the memberships were read a line is refused as not read yet,
+// never as "not the crown holder".
+func TestALineBeforeTheMembershipsWereReadIsRetried(t *testing.T) {
+	e := newEnv(t)
+	read := false
+	e.w.MembersRead = func() bool { return read }
+	_, err := e.w.Piece(context.Background(), "agent-a", req(t, line(OldBusHeader)))
+	if err == nil || !strings.Contains(err.Error(), "not read yet; try again") || e.bot.header != "" {
+		t.Fatalf("before the memberships: %v, header %q", err, e.bot.header)
+	}
+	read = true
+	if _, err := e.w.Piece(context.Background(), "agent-a", req(t, line(OldBusHeader))); err != nil {
+		t.Fatal(err)
+	}
+}

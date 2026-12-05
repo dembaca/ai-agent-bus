@@ -109,6 +109,10 @@ type Claims struct {
 	// recorded, and the holder is the claim order's first.
 	Presence PresenceOf
 	Member   func(channel, name string) bool
+	// MembersRead says the memberships Member reads were read to their end
+	// (Snapshot.MembersRead); before that no handover is recorded, as every
+	// claimant would read as no member. nil waits for nothing.
+	MembersRead func() bool
 	// Beat is the hosts' crown beat (CB_CROWN_BEAT_SEC); 0 is DefaultBeat.
 	// A handover names its taker the holder for two beats (HolderClaim).
 	Beat time.Duration
@@ -215,9 +219,11 @@ func (c *Claims) ObservedClaim(channel, name string, seq uint64, at time.Time, b
 // first is the claimer that may record a handover by a claim with body in the
 // channel's claims ch, before the claim is applied (ObservedClaim): the first
 // of the claim order, "" for a claim naming no taker, during a replay, before
-// the claims were read or without the claim order's rule. c.mu is held.
+// the claims or the memberships were read or without the claim order's rule.
+// c.mu is held.
 func (c *Claims) first(ch map[string]claim, channel string, body Claim) string {
-	if body.To == "" || c.staging != nil || !c.read || c.Presence == nil {
+	if body.To == "" || c.staging != nil || !c.read || c.Presence == nil ||
+		c.MembersRead != nil && !c.MembersRead() {
 		return ""
 	}
 	if q := qualified(ch, channel, c.Presence, CrownWindow, c.Member, c.now()); len(q) > 0 {

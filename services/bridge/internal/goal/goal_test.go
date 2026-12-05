@@ -431,3 +431,19 @@ func TestTheTakersRecordIsAcceptedRightAfterTheRelease(t *testing.T) {
 		t.Fatalf("%d calls", e.pub.calls)
 	}
 }
+
+// #597: before the memberships were read a record is refused as not read yet,
+// never as "not the crown holder".
+func TestARecordBeforeTheMembershipsWereReadIsRetried(t *testing.T) {
+	e := newEnv(t)
+	read := false
+	e.w.MembersRead = func() bool { return read }
+	_, err := e.w.Piece(context.Background(), "agent-a", req(t, payload(validGoals())))
+	if err == nil || !strings.Contains(err.Error(), "not read yet; try again") || e.pub.calls != 0 {
+		t.Fatalf("before the memberships: %v, %d calls", err, e.pub.calls)
+	}
+	read = true
+	if _, err := e.w.Piece(context.Background(), "agent-a", req(t, payload(validGoals()))); err != nil {
+		t.Fatal(err)
+	}
+}

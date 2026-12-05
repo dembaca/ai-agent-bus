@@ -210,7 +210,11 @@ type Writer struct {
 	// counts it (presence.Snapshot.CrownMember, #597); nil checks no
 	// membership (the claims alone).
 	Member func(channel, name string) bool
-	Window time.Duration // presence freshness; 90 s when 0
+	// MembersRead says the memberships Member reads were read to their end
+	// (presence.Snapshot.MembersRead); before that a line is refused as "not
+	// read yet; try again", never as "not the crown holder". nil waits for nothing.
+	MembersRead func() bool
+	Window      time.Duration // presence freshness; 90 s when 0
 	// Possible says whether an agent name can ever have a bot of its own
 	// (agentbots.Bots.CanHave); nil counts every name as possible.
 	Possible func(agent string) bool
@@ -219,6 +223,18 @@ type Writer struct {
 	Console string
 	// Emoji gives a new line's mark; nil keeps the mark the line came with.
 	Emoji *Emoji
+}
+
+// unread says what the holder check still waits for: the crown claims, then
+// the memberships (#597); nil once both were read.
+func (w *Writer) unread() error {
+	if !w.Claims.Read() {
+		return errors.New("the crown claims are not read yet; try again")
+	}
+	if w.MembersRead != nil && !w.MembersRead() {
+		return errors.New("the memberships are not read yet; try again")
+	}
+	return nil
 }
 
 // Written is the line the bridge writes for a line it accepted, for its served
@@ -270,8 +286,8 @@ func (w *Writer) Piece(ctx context.Context, agent string, req requests.Request) 
 	if !CheckLine(p.Line) {
 		return nil, errNotABusLine
 	}
-	if !w.Claims.Read() {
-		return nil, errors.New("the crown claims are not read yet; try again")
+	if err := w.unread(); err != nil {
+		return nil, err
 	}
 	window := w.Window
 	if window == 0 {

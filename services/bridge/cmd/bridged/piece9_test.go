@@ -94,7 +94,7 @@ func TestTheCrownsMembershipIsWired(t *testing.T) {
 	snap.ObservedMember("home", "b", now, 1)
 	cfg := config.Config{Homes: []string{"home"}, CrownBeat: 30 * time.Second}
 	claims := newClaims(cfg, snap)
-	if claims.Presence == nil || claims.Member == nil || claims.Beat != 30*time.Second {
+	if claims.Presence == nil || claims.Member == nil || claims.MembersRead == nil || claims.Beat != 30*time.Second {
 		t.Fatalf("claims %+v", claims)
 	}
 	claims.Clock = func() time.Time { return now }
@@ -106,6 +106,17 @@ func TestTheCrownsMembershipIsWired(t *testing.T) {
 	p := newPiece9(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), mm.New("http://127.0.0.1:1", "x"),
 		&agentbots.Bots{}, snap, &presence.Switches{}, claims)
 	gw := goalWriter(cfg, claims, snap, nil)
+	for what, read := range map[string]func() bool{
+		"claims": claims.MembersRead, "status": p.mirror.MembersRead, "header": p.writer.MembersRead, "goal": gw.MembersRead,
+	} {
+		if read == nil || read() {
+			t.Fatalf("%s: the memberships' read is not wired", what)
+		}
+	}
+	snap.MarkMembersRead()
+	if !claims.MembersRead() {
+		t.Fatal("the memberships read but not seen")
+	}
 	for what, member := range map[string]func(string, string) bool{
 		"claims": claims.Member, "status": p.mirror.Member, "header": p.writer.Member, "goal": gw.Member,
 	} {

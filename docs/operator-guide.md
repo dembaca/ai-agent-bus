@@ -329,7 +329,10 @@ What it does, every setting and its NATS rights:
    ([RT-6.38 step 12](arc42/06-runtime-view.md#638-the-crown-of-a-home-over-nats)). Set it
    alike on the hosts and the bridge, or leave it unset on both: a different value only
    makes the bridge's two beats longer or shorter than the hosts', so the bridge and the
-   sessions name different holders for that difference after a handover.
+   sessions name different holders for that difference after a handover. The bridge also
+   applies no standing rule: when the releaser does not stand for the hosts (its login
+   record is gone, or it is first only in the raw claim order), the hosts stay on the claim
+   order's first while the bridge names the taker, for up to two beats.
 8. **Start it** after the login service, then check `GET /healthz`.
 
 ## 7. The channel directory
