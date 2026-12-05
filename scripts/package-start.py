@@ -11,7 +11,7 @@ where <python> is what `uv python find --no-config --no-project --system '>=3.11
 (never a virtual environment of the workspace) and <environment dir> an absolute path.
 
 It makes, once per commit, an environment of its own in <environment dir> (the user's
-cache, `ai-agent-bus/venvs/<commit>`): `uv venv`, then the dependencies from the
+cache, `choirbus/venvs/<commit>`): `uv venv`, then the dependencies from the
 package's `pins.txt` with `--require-hashes` and its build pins `build-pins.txt` with
 `--require-build-hashes`, then the project itself with `--no-deps` from the repository
 that the package's `build-info.json` names (only one of REPOSITORIES, and only for the

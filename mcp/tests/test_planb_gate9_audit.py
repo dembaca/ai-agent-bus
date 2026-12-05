@@ -1119,14 +1119,6 @@ async def _(a: Audit) -> None:
     assert out.returncode == 0, out.stderr
 
 
-@row("shell_unread")
-async def _(a: Audit) -> None:
-    """The baseline client exits at its token check without a request; with a bot its direct
-    api/v4 path is what gate 9 watches here (the recording server fails the row on it)."""
-    out = await asyncio.to_thread(a.shell, "choirbus-unread.sh", ["baseline"])
-    assert out.returncode == 0, out.stderr
-
-
 @row("shell_login")
 async def _(a: Audit) -> None:
     """The login command's script (RT-6.34 step 10) asks only the hook API."""

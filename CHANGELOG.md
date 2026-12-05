@@ -43,6 +43,15 @@ before 0.5.0 are described in the git history.
   so a stuck test fails with its id and every thread's stack instead of the job's 20-minute
   limit cutting a line of dots, as on `83a621f3`'s first attempt. No behaviour change.
 
+- **The OpenCode and pi Python environments live under `choirbus` in the cache, and an
+  unused shell script is gone (#599).** A package's environment per commit is now
+  `${XDG_CACHE_HOME:-~/.cache}/choirbus/venvs/<commit>` (was `ai-agent-bus/venvs/`), a
+  checkout's `choirbus/venv-<hash>` (was `mm-agent-bus/venv-`): the first start after the
+  update builds it once more, the old folders can be deleted. `bin/choirbus-unread.sh` and its
+  shim `bin/mm-agent-unread.sh`, with no caller since 0.106.0, are removed, and the shell
+  library drops its branches for the keyless session of corral's old host hooks
+  (`CB_BUS_MCP_ENDPOINT`, refused since the cutover). No other behaviour change.
+
 
 ### Breaking
 

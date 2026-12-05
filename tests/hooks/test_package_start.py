@@ -182,7 +182,7 @@ def test_rt_6_20_uv_s_calls_drop_every_variable_that_could_redirect_or_unhash_th
 def test_rt_6_20_the_environment_is_made_once_with_hashes_and_reused_by_its_marker(tmp_path: Path, fake_uv) -> None:
     uv, log = fake_uv
     pkg = package(tmp_path)
-    venv = tmp_path / "cache" / "ai-agent-bus" / "venvs" / COMMIT
+    venv = tmp_path / "cache" / "choirbus" / "venvs" / COMMIT
     argv = [COMMIT, str(pkg), str(venv), start.ENTRY]
     entry = start.prepare(argv, env_with(uv, log))
     assert entry == venv / "bin" / start.ENTRY
@@ -373,7 +373,7 @@ def test_rt_6_20_the_real_start_from_the_extension_s_own_command_and_environment
                              capture_output=True, text=True, timeout=180)
         assert "a value is required" not in run.stderr, run.stderr
         assert "making the environment for 0123456789ab" in run.stderr, run.stderr
-        venv = root / "cache" / "ai-agent-bus" / "venvs" / COMMIT
+        venv = root / "cache" / "choirbus" / "venvs" / COMMIT
         assert (venv / "bin" / "python").exists()
         assert list(venv.glob("lib/python*/site-packages/tiny")), "the hashed dependency is in the commit's environment"
         assert run.returncode == 1 and run.stdout == ""

@@ -177,7 +177,7 @@ test("RT-6.27 step 1: the MCP server and the skill at session_start, nothing whe
     command: "uv", args: ["run", "--locked", "--project", join(REPO, "mcp"), "choirbus-mcp"],
     env: { CLAUDE_CODE_SESSION_ID: "", CLAUDE_PROJECT_DIR: "", PI_SESSION_ID: "",
            CB_CHANNEL_PUSH: "0", CB_WORKSPACE: ws, // the new names only (0.106.0)
-           UV_PROJECT_ENVIRONMENT: join(homedir(), ".cache", "mm-agent-bus", `venv-${sha16(realpathSync(REPO))}`),
+           UV_PROJECT_ENVIRONMENT: join(homedir(), ".cache", "choirbus", `venv-${sha16(realpathSync(REPO))}`),
            CB_RUNNING_COMMIT: "" },  // a checkout does not know its commit
     cwd: ws, exposure: "direct", timeout: MCP_TIMEOUT_SEC,
     description: f.registered[0].config.description } }])
@@ -578,7 +578,7 @@ test("RT-6.27 step 1: package mode registers the package's start.py for its comm
   assert.equal(f.registered.length, 1)
   const cfg = f.registered[0].config
   assert.equal(cfg.command, process.execPath)
-  assert.deepEqual(cfg.args, ["-I", join(dir, START_FILE), COMMIT, dir, `/h/.cache/ai-agent-bus/venvs/${COMMIT}`,
+  assert.deepEqual(cfg.args, ["-I", join(dir, START_FILE), COMMIT, dir, `/h/.cache/choirbus/venvs/${COMMIT}`,
     "choirbus-mcp"])
   assert.deepEqual(packageCommand({ ...(readPackage(dir) as any), python: process.execPath }, env),
                    [process.execPath, ...cfg.args])
@@ -657,8 +657,8 @@ test("RT-6.27 step 1: a refused package build, no uv or no git: the reason in pi
 test("RT-6.27 step 1: the server's environment in the user's cache, one per checkout, never in it", () => {
   const venv = (env: Record<string, string>, root = REPO) => mcpConfig(root, ws, env).env.UV_PROJECT_ENVIRONMENT
   const id = sha16(realpathSync(REPO))
-  assert.equal(venv({ XDG_CACHE_HOME: "/c", HOME: "/h" }), `/c/mm-agent-bus/venv-${id}`)
-  assert.equal(venv({ XDG_CACHE_HOME: "", HOME: "/h" }), `/h/.cache/mm-agent-bus/venv-${id}`)
+  assert.equal(venv({ XDG_CACHE_HOME: "/c", HOME: "/h" }), `/c/choirbus/venv-${id}`)
+  assert.equal(venv({ XDG_CACHE_HOME: "", HOME: "/h" }), `/h/.cache/choirbus/venv-${id}`)
   // Keyed by the real path: a symlink to the checkout shares its environment, another checkout does not.
   const link = join(tmp, "bus-link")
   symlinkSync(REPO, link)

@@ -76,7 +76,7 @@ What a corral user sees when the entries are still in `~/.config/corral/config.y
   the npm registry to install it, github.com (uv's git fetch of the release's commit,
   with `git` in the sandbox) and PyPI for the server's dependencies, uv 0.13.0 or later,
   and a writable cache in the sandbox's home (uv's, and the commit's own environment in
-  `~/.cache/ai-agent-bus/venvs/<commit>`); no grant of a checkout's path. As with the
+  `~/.cache/choirbus/venvs/<commit>`); no grant of a checkout's path. As with the
   plugin tree, an agent in the sandbox can write that environment, the cache and the
   package's own directory, which the next start runs from (RISK-37); the hashes guard
   the download, not a file changed afterwards; package mode does not widen that.
