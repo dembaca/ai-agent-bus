@@ -49,6 +49,11 @@ const (
 	foldList = 10
 	// foldPeople bounds the people whose counted answers wait in a home.
 	foldPeople = 256
+	// foldMaxBytes bounds the home's one fold key, far below the NATS payload
+	// limit. One bridge writes it: there is no compare-and-set, so two
+	// bridges carrying one home (outside the deployment, one replica) would
+	// overwrite each other's lists.
+	foldMaxBytes = 64 * 1024
 	// noteSkew is how far before the answer's stream time a note of it is
 	// looked for after a crash: the NATS server's and Mattermost's clocks.
 	noteSkew = 5 * time.Minute
@@ -287,8 +292,7 @@ func (m *Mirror) ConsoleAnswer(ctx context.Context, channelID func(context.Conte
 	if err != nil {
 		return err
 	}
-	// a pending mark of this very message: its note was being posted
-	now := Answer{Post: post, Choice: a.Choice, Noted: last.Noted && last.Post == post || last.Pending == seq}
+	now := Answer{Post: post, Choice: a.Choice, Noted: last.Noted && last.Post == post}
 	if now.Noted, err = m.noteAnswer(ctx, channelID, token, seq, a, last, now, who, thread, at); err != nil {
 		return err
 	}
@@ -302,9 +306,10 @@ func (m *Mirror) ConsoleAnswer(ctx context.Context, channelID func(context.Conte
 // named the person for this ask by now.
 func (m *Mirror) noteAnswer(ctx context.Context, channelID func(context.Context) (string, error),
 	token string, seq uint64, a ConsoleAnswer, last, now Answer, who, thread string, at time.Time) (bool, error) {
-	note, err := m.needsNote(ctx, channelID, seq, a.Ask, last, now, at)
+	note, posted, err := m.needsNote(ctx, channelID, seq, a.Ask, last, now, at)
 	if err != nil || !note {
-		return now.Noted, err
+		// a note of this very message found posted named the person
+		return now.Noted || posted, err
 	}
 	if now.Noted && !strings.HasPrefix(who, "@\u200b") {
 		// the person was told with the first note on this ask
@@ -345,29 +350,29 @@ func (m *Mirror) askThread(ctx context.Context, ask uint64) (string, string, err
 
 // needsNote says whether the answer gets a note: not when it repeats the
 // person's last answer; and when a note of this very message was being posted
-// (a crash after it, before the key was written), only when Mattermost holds
-// none with its nats_id.
+// (a crash after it, or a failed post, before the key was written), only when
+// Mattermost holds none with its nats_id, which `posted` then says.
 func (m *Mirror) needsNote(ctx context.Context, channelID func(context.Context) (string, error),
-	seq, ask uint64, last, now Answer, at time.Time) (bool, error) {
+	seq, ask uint64, last, now Answer, at time.Time) (note, posted bool, err error) {
 	if last.Pending == seq {
 		if m.Notes == nil {
-			return true, nil
+			return true, false, nil
 		}
 		cid, err := channelID(ctx)
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
 		posted, err := m.Notes.PropPosted(ctx, cid, m.Prefix+"nats_id", m.natsID(seq), at.Add(-noteSkew).UnixMilli())
 		if posted {
 			m.Log.Info("bridge: the console note was posted before a restart", "home", m.Home, "seq", seq)
 		}
-		return !posted, err
+		return !posted && err == nil, posted, err
 	}
 	if last.Post == now.Post && last.Choice == now.Choice {
 		m.Log.Info("bridge: the same console answer again, no note", "home", m.Home, "seq", seq, "ask", ask)
-		return false, nil
+		return false, false, nil
 	}
-	return true, nil
+	return true, false, nil
 }
 
 // limitedNote posts the note within the person's bound, true when it did:
@@ -441,11 +446,47 @@ func (m *Mirror) fold(ctx context.Context, token string, seq uint64, a ConsoleAn
 		next = map[string]Fold{}
 	}
 	next[token] = f
+	m.trimFolds(next)
 	if err := m.Answers.SetFolds(ctx, m.Home, next); err != nil {
-		return err
+		// A refused write must not hold the home: one try more without the
+		// oldest list, then the answer goes unlisted, logged.
+		m.dropOldestFold(next, err)
+		if err := m.Answers.SetFolds(ctx, m.Home, next); err != nil {
+			m.Log.Error("bridge: the counted console answers not written, this one is not listed",
+				"home", m.Home, "seq", seq, "ask", a.Ask, "error", err)
+			return nil
+		}
 	}
 	m.folds = next
 	return nil
+}
+
+// trimFolds keeps the home's lists within foldMaxBytes, the oldest dropped
+// first, each drop logged.
+func (m *Mirror) trimFolds(folds map[string]Fold) {
+	for len(folds) > 0 {
+		raw, err := json.Marshal(folds)
+		if err == nil && len(raw) <= foldMaxBytes {
+			return
+		}
+		m.dropOldestFold(folds, fmt.Errorf("the lists hold %d bytes, more than %d", len(raw), foldMaxBytes))
+	}
+}
+
+// dropOldestFold drops the list due first, logged as an error.
+func (m *Mirror) dropOldestFold(folds map[string]Fold, why error) {
+	oldest, first := "", true
+	for _, token := range slices.Sorted(maps.Keys(folds)) {
+		if first || folds[token].Due < folds[oldest].Due {
+			oldest, first = token, false
+		}
+	}
+	if first {
+		return
+	}
+	m.Log.Error("bridge: a person's counted console answers dropped unlisted",
+		"home", m.Home, "asks", len(folds[oldest].Asks)+folds[oldest].More, "error", why)
+	delete(folds, oldest)
 }
 
 // FlushFolded lists each person's counted answers whose minute is over in
@@ -470,10 +511,12 @@ func (m *Mirror) FlushFolded(ctx context.Context, channelID func(context.Context
 		}
 		next := maps.Clone(m.folds)
 		delete(next, token)
+		// listed: gone from memory even if the write fails (a restart may list
+		// it once more, the safe side)
+		m.folds = next
 		if err := m.Answers.SetFolds(ctx, m.Home, next); err != nil {
 			return err
 		}
-		m.folds = next
 	}
 	return nil
 }
@@ -510,7 +553,7 @@ func FoldNote(home, who string, f Fold) string {
 	s := fmt.Sprintf("more console answers by %s within a minute than %d notes, the rest counted: %s",
 		who, AnswerNotesPerMinute, strings.Join(asks, ", "))
 	if f.More > 0 {
-		s += fmt.Sprintf(", and answers to %d more asks", f.More)
+		s += fmt.Sprintf(", and answers to %d more asks, not listed: see each ask's thread or the console", f.More)
 	}
 	return s
 }

@@ -32,7 +32,8 @@ before 0.5.0 are described in the git history.
   from the console or as a reaction in the chat (one taken back clears it), makes no second
   note; a changed one makes a new note. At most 5 notes a minute per person and home; the
   rest of the minute is kept in the bridge's bucket and listed, each ask with its choice, in
-  one note once the minute is over, also across a restart; a name not looked up within a minute (account records
+  one note once the minute is over, also across a restart (the home's lists kept under
+  64 KiB, the oldest dropped and logged); a name not looked up within a minute (account records
   not read, Mattermost failing) is shown as the anchor, so one answer never holds the home.
   The bridge takes every body the MCP server takes, checked by shared cases in
   `tests/vectors/console-answer.json` (RT-6.42 step 14). **Operators must add the filter to each home's bridge consumer before the console's

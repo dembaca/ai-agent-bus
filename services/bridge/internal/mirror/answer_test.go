@@ -42,8 +42,9 @@ func (f fakeUsernames) Username(_ context.Context, uid string) (string, error) {
 // fakeAnswers is the bucket's ans. and fold. keys; a mirror made anew on it
 // is a restart.
 type fakeAnswers struct {
-	m     map[string]Answer
-	folds map[string]map[string]Fold
+	m         map[string]Answer
+	folds     map[string]map[string]Fold
+	failFolds int // the next writes of the folds refused
 }
 
 func (f *fakeAnswers) Answer(_ context.Context, home string, ask uint64, token string) (Answer, bool, error) {
@@ -58,6 +59,10 @@ func (f *fakeAnswers) Folds(_ context.Context, home string) (map[string]Fold, er
 	return maps.Clone(f.folds[home]), nil
 }
 func (f *fakeAnswers) SetFolds(_ context.Context, home string, folds map[string]Fold) error {
+	if f.failFolds > 0 {
+		f.failFolds--
+		return errors.New("nats: maximum payload exceeded")
+	}
 	f.folds[home] = maps.Clone(folds)
 	return nil
 }
@@ -487,5 +492,68 @@ func TestTheLiveMentionIsTheFirstNotePerAsk(t *testing.T) {
 	if len(texts) != 4 || !strings.Contains(texts[0], "by @alice: go") || !strings.Contains(texts[1], "by @\u200balice: no") ||
 		!strings.Contains(texts[2], "by @\u200balice: no") || !strings.Contains(texts[3], "by @alice: go") {
 		t.Fatalf("the mentions: %q", texts)
+	}
+}
+
+// A first note whose post failed keeps its live mention on the retry: the
+// pending mark alone does not count as told.
+func TestARetriedFirstNoteKeepsItsLiveMention(t *testing.T) {
+	m, sink, _, answers := answerMirror(t)
+	sink.err = errors.New("mattermost down")
+	if err := m.ConsoleAnswer(context.Background(), channel, "alice~k", 9, answeredAt, answerBody(7, "go")); err == nil {
+		t.Fatal("a failed note was no error")
+	}
+	sink.err = nil
+	consoleAnswer(t, m, "alice~k", 9, answerBody(7, "go"))
+	key := fmt.Sprint("home", uint64(7), "alice~k")
+	if len(sink.posts) != 1 || !strings.Contains(sink.posts[0].text, "by @alice: go") || !answers.m[key].Noted {
+		t.Fatalf("the retried note: %+v %+v", sink.posts, answers.m[key])
+	}
+}
+
+// The home's fold key stays within foldMaxBytes, the oldest lists dropped;
+// a refused write drops the oldest and tries once more, then gives up
+// without holding the home.
+func TestTheFoldKeyIsBoundedAndARefusedWriteHoldsNothing(t *testing.T) {
+	m, sink, st, answers := answerMirror(t)
+	big := map[string]Fold{}
+	for i := range foldPeople - 1 {
+		asks := []FoldedAsk{}
+		for j := range foldList {
+			asks = append(asks, FoldedAsk{Ask: 100000000000000000 + uint64(i*foldList+j), Choice: "go"})
+		}
+		big[fmt.Sprintf("%064d", i)] = Fold{Due: int64(i + 1), Seq: 5, Asks: asks}
+	}
+	answers.folds["home"] = big
+	seq := uint64(100)
+	for range AnswerNotesPerMinute + 1 {
+		seq++
+		consoleAnswer(t, m, "alice~k", seq, answerBody(7+int(seq), "go"))
+	}
+	stored := answers.folds["home"]
+	raw, _ := json.Marshal(stored)
+	if len(raw) > foldMaxBytes || len(stored) >= foldPeople || stored["alice~k"].Seq != seq ||
+		len(stored[fmt.Sprintf("%064d", 0)].Asks) != 0 {
+		t.Fatalf("the fold key: %d bytes, %d people, alice %+v", len(raw), len(stored), stored["alice~k"])
+	}
+	if len(sink.posts) != AnswerNotesPerMinute {
+		t.Fatalf("%d notes", len(sink.posts))
+	}
+	// a refused write: the oldest list goes, the second try holds
+	answers.folds["home"] = map[string]Fold{"old": {Due: 1}, "older": {Due: 0}}
+	m.folds, m.foldsRead = nil, false
+	answers.failFolds = 1
+	seq++
+	consoleAnswer(t, m, "alice~k", seq, answerBody(500, "no"))
+	f := answers.folds["home"]
+	if _, older := f["older"]; older || len(f) != 2 || f["alice~k"].Seq != seq || f["old"].Due != 1 {
+		t.Fatalf("after one refusal: %+v", f)
+	}
+	// refused twice: unlisted, logged, and the home moves on
+	answers.failFolds = 2
+	seq++
+	consoleAnswer(t, m, "alice~k", seq, answerBody(501, "no"))
+	if st.pos != seq {
+		t.Fatalf("the position %d, want %d", st.pos, seq)
 	}
 }
