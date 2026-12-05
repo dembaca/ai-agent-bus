@@ -2,8 +2,10 @@ import { describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import { mockApi } from "../api/mock"
 import type { Ask } from "../api/types"
-import { answeredText, answersOf, askKey, Asks, canAnswer, choiceOf, NewBadge, REFUSED, toggled, Unfolded,
-  whyNotHere } from "./Asks"
+import { ANSWER_START, answeredText, answersOf, answerStep, AnswerView, askKey, Asks, canAnswer, choiceOf,
+  NewBadge, REFUSED, sendAnswer, toggled, Unfolded, whyNotHere } from "./Asks"
+import { AnswerRefused, type ConsoleApi } from "../api/types"
+import { SignedOutError } from "../api/http"
 import css from "./Asks.css?raw"
 import { PostRow } from "./Detail"
 import { ANSWER_DISABLED, ANSWER_IN_MATTERMOST, answerDisabled, overNats, ThreadDrawer } from "./ThreadDrawer"
@@ -304,6 +306,7 @@ describe("answering from the console (RT-6.43 step 14)", () => {
       { ...here, cardSha256: undefined }, { ...here, cardSha256: "short" },
       { ...here, end: "answered" as const }, { ...here, end: "expired" as const },
       { ...here, forMe: false, mayAnswer: false }, { ...here, forMe: null, mayAnswer: null },
+      { ...here, cut: true },
     ]) expect(canAnswer(not)).toBe(false)
   })
 
@@ -326,7 +329,7 @@ describe("answering from the console (RT-6.43 step 14)", () => {
   })
 
   it("names every refusal the server gives in words", () => {
-    for (const state of ["card", "choice", "ambiguous", "cut", "agent_gone", "agent_release", "expired", "unknown",
+    for (const state of ["body", "media_type", "card", "choice", "ambiguous", "cut", "agent_gone", "agent_release", "expired", "unknown",
                          "rate", "unavailable", "cross_site"]) {
       expect(REFUSED[state]).toBeTruthy()
     }
@@ -340,5 +343,86 @@ describe("answering from the console (RT-6.43 step 14)", () => {
     expect(after.end).toBe("answered")
     expect(after.chosen).toBe("no-go")
     expect(canAnswer(after)).toBe(false)
+  })
+})
+
+describe("the answer buttons' steps (the #601 read): a click sends nothing, Send sends", () => {
+  const card = "c".repeat(64)
+  const ask: Ask = { ...base, id: "n1:dev:2105", threadId: "n1:dev:2105", answers: ["go", "no-go"],
+    cardSha256: card, consoleAnswer: true }
+  const spyApi = (answer: () => Promise<"sent" | "confirmed">) => {
+    const calls: { ask: Ask; choice: string }[] = []
+    const api = { ...mockApi(), answerAsk: async (a: Ask, choice: string) => {
+      calls.push({ ask: a, choice }); return await answer() } } as ConsoleApi
+    return { api, calls }
+  }
+  const noop = () => {}
+
+  it("a pick only marks the answer; Cancel clears it; nothing is sent by either", () => {
+    const picked = answerStep(ANSWER_START, { type: "pick", at: 1 })
+    expect(picked).toEqual({ picked: 1, busy: false, outcome: null })
+    expect(answerStep(picked, { type: "cancel" })).toEqual(ANSWER_START)
+    const html = renderToStaticMarkup(<AnswerView answers={["go", "no-go"]} state={picked}
+      onPick={noop} onSend={noop} onCancel={noop} />)
+    expect(html).toContain('aria-pressed="true"')
+    expect(html).toContain("Send “no-go”?")
+    expect(renderToStaticMarkup(<AnswerView answers={["go", "no-go"]} state={ANSWER_START}
+      onPick={noop} onSend={noop} onCancel={noop} />)).not.toContain(">Send<")
+  })
+
+  it("a send under way disables every button and ignores a pick or a Cancel", () => {
+    const busy = answerStep(answerStep(ANSWER_START, { type: "pick", at: 0 }), { type: "sending" })
+    expect(busy.busy).toBe(true)
+    expect(answerStep(busy, { type: "pick", at: 1 })).toBe(busy)
+    expect(answerStep(busy, { type: "cancel" })).toBe(busy)
+    const html = renderToStaticMarkup(<AnswerView answers={["go", "no-go"]} state={busy}
+      onPick={noop} onSend={noop} onCancel={noop} />)
+    expect(html.match(/<button[^>]* disabled/g)).toHaveLength(4)   // two answers, Send, Cancel
+    const sent = answerStep(busy, { type: "done", outcome: { kind: "sent" } })
+    expect(answerStep(sent, { type: "pick", at: 1 })).toBe(sent)     // one went out: no second pick
+  })
+
+  it("Send sends the picked choice with the server's card hash, unchanged", async () => {
+    const { api, calls } = spyApi(async () => "confirmed")
+    expect(await sendAnswer(api, ask, ["go", "no-go"], 1)).toEqual({ kind: "confirmed" })
+    expect(calls).toHaveLength(1)
+    expect(calls[0].choice).toBe("no")
+    expect(calls[0].ask.cardSha256).toBe(card)
+    expect(await sendAnswer(api, { ...ask, answers: ["a", "b", "c"] }, ["a", "b", "c"], 2))
+      .toEqual({ kind: "confirmed" })
+    expect(calls[1].choice).toBe("C")
+  })
+
+  it("a stale login shows the link to log in again; another refusal its words", async () => {
+    const stale = await sendAnswer(spyApi(async () => {
+      throw new AnswerRefused("login_stale", 403, "/login?fresh=1") }).api, ask, ["go", "no-go"], 0)
+    expect(stale).toMatchObject({ kind: "refused", login: "/login?fresh=1" })
+    const html = renderToStaticMarkup(<AnswerView answers={["go", "no-go"]}
+      state={{ ...ANSWER_START, outcome: stale }} onPick={noop} onSend={noop} onCancel={noop} />)
+    expect(html).toContain('href="/login?fresh=1"')
+    expect(html).toContain('role="alert"')
+    const card409 = await sendAnswer(spyApi(async () => {
+      throw new AnswerRefused("card", 409) }).api, ask, ["go", "no-go"], 0)
+    expect(card409).toEqual({ kind: "refused", login: null, text: REFUSED.card })
+  })
+
+  it("a 401 says the session ended; a network failure says it may not have gone", async () => {
+    const gone = await sendAnswer(spyApi(async () => { throw new SignedOutError() }).api,
+                                  ask, ["go", "no-go"], 0)
+    expect(gone).toMatchObject({ kind: "refused" })
+    expect((gone as { text: string }).text).toContain("session ended")
+    const lost = await sendAnswer(spyApi(async () => { throw new TypeError("fetch failed") }).api,
+                                  ask, ["go", "no-go"], 0)
+    expect(lost.kind).toBe("unsure")
+    const html = renderToStaticMarkup(<AnswerView answers={["go", "no-go"]}
+      state={{ ...ANSWER_START, outcome: lost }} onPick={noop} onSend={noop} onCancel={noop} />)
+    expect(html).toContain('role="status"')
+    expect(html).toContain("may not have been sent")
+  })
+
+  it("two answers with the same text are two buttons", () => {
+    const html = renderToStaticMarkup(<AnswerView answers={["same", "same", "other"]}
+      state={ANSWER_START} onPick={noop} onSend={noop} onCancel={noop} />)
+    expect(html.match(/aria-pressed/g)).toHaveLength(3)
   })
 })

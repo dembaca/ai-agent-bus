@@ -1,6 +1,7 @@
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useReducer, useRef, useState, type ReactNode } from "react"
 import { AnswerRefused, isNatsPostId, type AgentCard, type AnswerChoice, type Ask, type ConsoleApi,
   type Operator } from "../api/types"
+import { SignedOutError } from "../api/http"
 import { askerName } from "./agents"
 import { AgentLabel } from "./AgentList"
 import { loadThread } from "./threadPosts"
@@ -156,7 +157,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
                     <span className="asks__meta small muted">
                       <AgentLabel name={askerName(ask, cards)} /> · {ask.home} · asked{" "}
                       {ask.human ?? "no listed human"} · {ask.kind}
-                      {overNats(ask) && <> · <span title="asked over NATS; answer it on its copy in Mattermost">over NATS</span></>}
+                      {overNats(ask) && <> · <span title="asked over NATS; answer it here where its buttons show, else on its copy in Mattermost">over NATS</span></>}
                     </span>
                   </span>
                   <span className="asks__age num muted">{since(ask.at)}</span>
@@ -272,7 +273,7 @@ function AnswerBox({ api, ask, answers, onAnswered }: {
  * it (an ask over NATS, whole, open, of a reachable agent on a release that reads console
  * answers) and gave its card hash. A hint: the server checks every point again. */
 export function canAnswer(ask: Ask): boolean {
-  return ask.consoleAnswer === true && typeof ask.cardSha256 === "string"
+  return ask.consoleAnswer === true && ask.cut !== true && typeof ask.cardSha256 === "string"
     && ask.cardSha256.length === 64 && ask.end === "open"
     && (ask.forMe === true || ask.mayAnswer === true)
 }
@@ -306,49 +307,115 @@ export const REFUSED: Record<string, string> = {
   rate: "Too many answers in a short time: wait a few seconds and try again.",
   unavailable: "The console has no connection to the bus right now: nothing was sent.",
   cross_site: "Refused as a request from another site: nothing was sent.",
+  body: "The console refused the request's form: reload the page and answer again.",
+  media_type: "The console refused the request's form: reload the page and answer again.",
 }
 
-type Outcome = { kind: "sent" | "confirmed" } | { kind: "refused"; text: string; login: string | null }
+export type Outcome =
+  | { kind: "sent" | "confirmed" }
+  | { kind: "refused"; text: string; login: string | null }
+  | { kind: "unsure"; text: string }
+
+/** What the answer buttons hold: the picked answer's position, a send under way, and
+ * what the last send came to. */
+export interface AnswerState { picked: number | null; busy: boolean; outcome: Outcome | null }
+export type AnswerAction =
+  | { type: "pick"; at: number } | { type: "cancel" } | { type: "sending" }
+  | { type: "done"; outcome: Outcome }
+export const ANSWER_START: AnswerState = { picked: null, busy: false, outcome: null }
+
+const sentAlready = (s: AnswerState): boolean =>
+  s.outcome?.kind === "sent" || s.outcome?.kind === "confirmed"
+
+/** The buttons' steps, pure: a pick only marks an answer (nothing is sent), Cancel clears
+ * it, Send marks the send under way, its end records the outcome and clears the pick. A
+ * pick or a Cancel while a send runs, or a pick after one went out, changes nothing. */
+export function answerStep(s: AnswerState, a: AnswerAction): AnswerState {
+  switch (a.type) {
+    case "pick": return s.busy || sentAlready(s) ? s : { ...s, picked: a.at, outcome: null }
+    case "cancel": return s.busy ? s : { ...s, picked: null }
+    case "sending": return s.picked === null || s.busy ? s : { ...s, busy: true }
+    case "done": return { picked: null, busy: false, outcome: a.outcome }
+  }
+}
+
+/** Send the answer at position `at` (the choice by position, the card hash the server
+ * gave), and say what came of it. A refusal names its reason; a stale login carries the
+ * link to log in again; a 401 means the session ended (the page goes to the login); a
+ * failure after the request left may or may not have reached the server, and a second
+ * try within a minute is never sent twice. */
+export async function sendAnswer(api: ConsoleApi, ask: Ask, answers: readonly string[],
+                                 at: number): Promise<Outcome> {
+  try {
+    return { kind: await api.answerAsk(ask, choiceOf(answers, at)) }
+  } catch (err) {
+    if (err instanceof AnswerRefused) {
+      return err.state === "login_stale"
+        ? { kind: "refused", login: err.login,
+            text: "Your login is older than 10 minutes: log in again to answer." }
+        : { kind: "refused", login: null, text: REFUSED[err.state] ?? `Not sent (${err.state}).` }
+    }
+    if (err instanceof SignedOutError) {
+      return { kind: "refused", login: null,
+               text: "Your console session ended: the page goes to the login. Nothing was sent." }
+    }
+    return { kind: "unsure",
+             text: "The answer may not have been sent: try again (the same answer within a minute is not sent twice)." }
+  }
+}
 
 /** The answer buttons that send (RT-6.43 step 14): a click picks an answer, a second
  * step sends it, so a stray click approves nothing. What went out, and what the server
  * refused, is said below the buttons; a login older than 10 minutes gets the link to log
- * in again first. Who answers is never sent: the server takes it from the login. */
+ * in again first. Who answers is never sent: the server takes it from the login. Focus
+ * goes to Send once an answer is picked, and back to that answer after Send or Cancel. */
 function AnswerHere({ api, ask, answers, onAnswered }: {
   api: ConsoleApi
   ask: Ask
   answers: string[]
   onAnswered: () => void
 }) {
-  const [picked, setPicked] = useState<number | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [outcome, setOutcome] = useState<Outcome | null>(null)
+  const [state, dispatch] = useReducer(answerStep, ANSWER_START)
+  const buttons = useRef<(HTMLButtonElement | null)[]>([])
+  const sendButton = useRef<HTMLButtonElement | null>(null)
+  const last = useRef<number | null>(null)
+  useEffect(() => {
+    if (state.picked !== null) sendButton.current?.focus()
+    else if (!state.busy && last.current !== null) buttons.current[last.current]?.focus()
+  }, [state.picked, state.busy])
   const send = async (at: number) => {
-    setBusy(true)
-    try {
-      const state = await api.answerAsk(ask, choiceOf(answers, at))
-      setOutcome({ kind: state })
-      onAnswered()
-    } catch (err) {
-      setOutcome(err instanceof AnswerRefused
-        ? { kind: "refused", login: err.state === "login_stale" ? err.login : null,
-            text: err.state === "login_stale"
-              ? "Your login is older than 10 minutes: log in again to answer."
-              : REFUSED[err.state] ?? `Not sent (${err.state}).` }
-        : { kind: "refused", login: null, text: "Not sent: the console did not answer." })
-      if (err instanceof AnswerRefused && err.state === "card") onAnswered()
-    } finally {
-      setBusy(false)
-      setPicked(null)
-    }
+    dispatch({ type: "sending" })
+    const outcome = await sendAnswer(api, ask, answers, at)
+    dispatch({ type: "done", outcome })
+    if (outcome.kind !== "refused" || outcome.text === REFUSED.card) onAnswered()
   }
-  const sent = outcome?.kind === "sent" || outcome?.kind === "confirmed"
+  return (
+    <AnswerView answers={answers} state={state} buttons={buttons} sendButton={sendButton}
+      onPick={(at) => { last.current = at; dispatch({ type: "pick", at }) }}
+      onSend={(at) => { void send(at) }}
+      onCancel={() => dispatch({ type: "cancel" })} />
+  )
+}
+
+/** What the answer buttons show for a state (AnswerHere keeps the state). */
+export function AnswerView({ answers, state, buttons, sendButton, onPick, onSend, onCancel }: {
+  answers: readonly string[]
+  state: AnswerState
+  buttons?: { current: (HTMLButtonElement | null)[] }
+  sendButton?: { current: HTMLButtonElement | null }
+  onPick: (at: number) => void
+  onSend: (at: number) => void
+  onCancel: () => void
+}) {
+  const { picked, busy, outcome } = state
+  const sent = sentAlready(state)
   return (
     <>
       <div className={`asks__answers asks__answers--${answers.length === 2 ? "side" : "stack"}`}>
         {answers.map((a, i) => (
-          <button key={a} type="button" disabled={busy || sent} aria-pressed={picked === i}
-            onClick={() => { setOutcome(null); setPicked(i) }}>
+          <button key={i} type="button" disabled={busy || sent} aria-pressed={picked === i}
+            ref={(el) => { if (buttons) buttons.current[i] = el }}
+            onClick={() => onPick(i)}>
             {answers.length > 2 && <kbd className="asks__key">{KEYS[i]}</kbd>}<span>{a}</span>
           </button>
         ))}
@@ -359,13 +426,15 @@ function AnswerHere({ api, ask, answers, onAnswered }: {
             Send “{answers[picked]}”? It goes out under your name and counts like your reaction in the
             chat; the agent's server decides whether it approves.
           </p>
-          <button type="button" disabled={busy} onClick={() => { void send(picked) }}>Send</button>
-          <button type="button" disabled={busy} onClick={() => setPicked(null)}>Cancel</button>
+          <button type="button" disabled={busy} ref={(el) => { if (sendButton) sendButton.current = el }}
+            onClick={() => onSend(picked)}>Send</button>
+          <button type="button" disabled={busy} onClick={onCancel}>Cancel</button>
         </div>
       )}
-      {outcome?.kind === "confirmed" && <p className="small asks__why">Answered: the agent took it.</p>}
-      {outcome?.kind === "sent" && <p className="small asks__why">
+      {outcome?.kind === "confirmed" && <p className="small asks__why" role="status">Answered: the agent took it.</p>}
+      {outcome?.kind === "sent" && <p className="small asks__why" role="status">
         Sent under your name. The agent has not shown it yet; its server decides whether it counts.</p>}
+      {outcome?.kind === "unsure" && <p className="small asks__why" role="status">{outcome.text}</p>}
       {outcome?.kind === "refused" && <p className="small asks__why" role="alert">
         {outcome.text}{outcome.login && <> <a className="link" href={outcome.login}>Log in again</a></>}</p>}
     </>
@@ -378,14 +447,14 @@ function AnswerButtons({ answers, why }: { answers: string[]; why: string }) {
   if (answers.length === 2) {
     return (
       <div className="asks__answers asks__answers--side">
-        {answers.map((a) => <button key={a} type="button" disabled title={why}>{a}</button>)}
+        {answers.map((a, i) => <button key={i} type="button" disabled title={why}>{a}</button>)}
       </div>
     )
   }
   return (
     <div className="asks__answers asks__answers--stack">
       {answers.map((a, i) => (
-        <button key={a} type="button" disabled title={why}>
+        <button key={i} type="button" disabled title={why}>
           <kbd className="asks__key">{KEYS[i]}</kbd><span>{a}</span>
         </button>
       ))}
@@ -401,7 +470,7 @@ function AnswersText({ ask, answers }: { ask: Ask; answers: string[] }) {
       <p className="small muted">Answers</p>
       <ul>
         {answers.map((a, i) => (
-          <li key={a}>
+          <li key={i}>
             {answers.length > 2 && <kbd className="asks__key">{KEYS[i]}</kbd>}
             {a === ask.chosen ? <strong>{a}</strong> : a}
           </li>
