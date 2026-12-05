@@ -623,9 +623,10 @@ class WebSocketInbox:
 
     async def _on_reaction(self, event: ReactionEvent) -> None:
         receipt.heard(event.reaction)  # the holder's 👀 or ⏳ on a watched post
-        await self._queue_reaction(event.reaction, event.channel_id, replayed=event.replayed)
+        await self._queue_reaction(event.reaction, event.channel_id, replayed=event.replayed, via=event.via)
 
-    async def _queue_reaction(self, reaction: Reaction, channel_id: str, *, replayed: bool = False) -> None:
+    async def _queue_reaction(self, reaction: Reaction, channel_id: str, *, replayed: bool = False,
+                              via: str = "") -> None:
         """Queue a reaction to one of this bot's open asks (RT-6.11).
 
         Mattermost raises no unread counter for a reaction, and nothing but an
@@ -652,8 +653,9 @@ class WebSocketInbox:
                          "create_at": reaction.create_at, "message": f":{emoji}:"},
                         id=key, root_id=pid, channel_id=channel_id, user_id=user,
                         create_at=reaction.create_at, message=f":{emoji}:")
-        event = ClassifiedEvent(kind="reaction", post=post, raw={"emoji": emoji, "ask": pid},
-                                replayed=replayed)
+        # via: an answer from the operator console (RT-6.11 step 8), the same reaction otherwise
+        raw = {"emoji": emoji, "ask": pid} | ({"via": via} if via else {})
+        event = ClassifiedEvent(kind="reaction", post=post, raw=raw, replayed=replayed)
         await self._gate_reaction(event)
         await self._queue.put(event)
         self._queued()

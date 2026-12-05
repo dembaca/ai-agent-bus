@@ -34,7 +34,7 @@ RECORD_FIELDS = {"v", "asks", "more", "iat", "exp"}
 ASK_FIELDS = {"mm", "kind", "human", "title", "asked", "answered"}
 # the ask's card (the owner's decision of 2026-11-28): each sent only when the ask has it
 ASK_CARD = {"context": 900, "recommendation": 900, "where": 200, "decision": 400}
-ASK_OPTIONAL = set(ASK_CARD) | {"answers", "chosen"}
+ASK_OPTIONAL = set(ASK_CARD) | {"answers", "chosen", "cut"}  # cut: no console answer (RT-6.11 step 8)
 STATS_STRINGS = {
     "v": r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,6}",
     "sid": r"[0-9a-f]{12}",
@@ -149,6 +149,8 @@ def test_ask_records_carry_exactly_the_fields_of_the_table():
                 assert all(0 < len(a) <= 120 and "\n" not in a for a in ask["answers"])
             if "chosen" in ask:
                 assert ask["chosen"] in ask["answers"]
+            if "cut" in ask:
+                assert ask["cut"] is True
     # the example shows an ask over NATS beside the Mattermost ones (#380)
     assert any(NATS_ASK_ID.fullmatch(a["mm"]) for r in records for a in r["asks"])
     # the example shows a card, and the bounds stand in the table as the decoder holds them
