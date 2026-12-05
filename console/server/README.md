@@ -130,9 +130,15 @@ agents and for the whole flock. "Mine" is the agents whose fresh attestation
 names the operator's anchor as owner, "trusting" those that name it as owner or
 trusted (so each scope widens the one before), "everyone" all. The panel's ask
 tiles are `glance.asks`: `forYou`, `mayAnswer` and `open`, counted over all open
-asks in view whoever owns the asking agent. The token sum covers only the
+asks in view whoever owns the asking agent. A `/v1/agent-stats` row's `tok24h` is the raw
+tokens of the last 24 hours, `tok24hEq` the same in input-token equivalents, computed with the
+stats page's `stats.split_summary`, null without the split. The token sum covers only the
 agents the operator may see per-agent numbers of (own or trusted) that state a
-count and says how many (`tokensAgents` of `total`); null where none states a count; without the anchor nothing is mine and
+count and says how many (`tokensAgents` of `total`); null where none states a count. `tokensEq`,
+`tokensEqAgents` are the same in input-token equivalents, as the stats page counts them (null where no
+agent states the split, never 0); `tokensEqRaw` is the raw sum of exactly the agents counted in `tokensEq`
+(null with it), and `tokensSeen` how many of the group's agents the operator may see numbers of, what the
+agent counts are "n of"; the console shows these, the raw sum in the tooltip; without the anchor nothing is mine and
 no ask is for you. An unknown `by` or `scope` is a 400.
 `/v1/graph?scope=mine|trusting|everyone` (#353, RT-6.43 step 12; "mine" without
 it) answers the graph strip beside the agents list: the agents of the scope, by

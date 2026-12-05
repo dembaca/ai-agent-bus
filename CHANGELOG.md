@@ -22,6 +22,13 @@ before 0.5.0 are described in the git history.
   so a stuck test fails with its id and every thread's stack instead of the job's 20-minute
   limit cutting a line of dots, as on `83a621f3`'s first attempt. No behaviour change.
 
+- **The console's "tokens today" in input-token equivalents** (#374, RT-6.43 step 8, the
+  owner's decision of 2026-11-29). The agent row, the group row and the drawer show the
+  equivalents, as the stats page counts them, with the raw count in the tooltip; an agent
+  without the split shows its raw count marked "raw". `GET /v1/agent-stats` rows carry
+  `tok24hEq`, `GET /v1/groups` `tokensEq`, `tokensEqAgents`, `tokensEqRaw` (the raw sum of the
+  same agents) and `tokensSeen`; null without the split, never 0.
+
 
 ### Breaking
 
