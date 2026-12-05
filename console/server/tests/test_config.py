@@ -271,3 +271,19 @@ def test_a_placeholder_refuses_every_setting(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("CB_CONSOLE_NATS_SEED_FILE", "${CB_CONSOLE_NATS_SEED_FILE}")
     with pytest.raises(config.ConfigError, match=r"CB_CONSOLE_NATS_SEED_FILE.*placeholder"):
         config.find()
+
+
+def test_the_bus_prefix_is_one_token_of_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.43 step 14: a person's answer goes out on <CB_CONSOLE_BUS_SUBJECT>.ans.…, default
+    `bus`; a prefix with a dot or a wildcard, or one of the presence or stats prefixes,
+    `deliver` or `notice`, refuses the start."""
+    for k, v in {"CB_CONSOLE_PUBLIC_URL": "https://console.example", "CB_CONSOLE_LOGIN_OFF": "1",
+                 "CB_CONSOLE_NATS_URL": "nats://127.0.0.1:4222"}.items():
+        monkeypatch.setenv(k, v)
+    assert config.find().bus_subject == "bus"
+    monkeypatch.setenv("CB_CONSOLE_BUS_SUBJECT", "lab")
+    assert config.find().bus_subject == "lab"
+    for bad in ("a.b", "bus*", ">", "presence", "stats", "deliver", "notice"):
+        monkeypatch.setenv("CB_CONSOLE_BUS_SUBJECT", bad)
+        with pytest.raises(config.ConfigError, match="CB_CONSOLE_BUS_SUBJECT"):
+            config.find()

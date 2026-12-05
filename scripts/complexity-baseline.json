@@ -4,8 +4,7 @@
  "functions": {
   "console/server/src/console_server/app.py::_route": [46],
   "console/server/src/console_server/auth.py::_check_claims": [19],
-  "console/server/src/console_server/config.py::_check": [22],
-  "console/server/src/console_server/config.py::find": [21],
+  "console/server/src/console_server/config.py::find": [17],
   "console/server/src/console_server/fleet.py::asks": [16],
   "console/server/src/console_server/fleet.py::graph": [19],
   "console/server/src/console_server/fleet.py::on_delivery": [39],
