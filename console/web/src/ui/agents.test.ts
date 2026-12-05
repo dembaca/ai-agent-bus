@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { AGENT_STATES, type AgentCard, type AgentState, type Ask } from "../api/types"
 import { sourceText } from "../sourceText"
-import { agentName, aliasText, askerName, openAsksFirst, readableName, stateClass, tokenCount, tokensToday } from "./agents"
+import { agentName, aliasText, askerName, harnessAndModel, openAsksFirst, readableName, stateClass, tokenCount, tokensToday } from "./agents"
 
 describe("tokenCount (#201)", () => {
   it("shortens for a dense cell and says n/a for null, never 0", () => {
@@ -142,5 +142,31 @@ describe("tokensToday: input-token equivalents, the raw count in the tooltip", (
     expect(raw?.title).toContain("equivalents are n/a")
     expect(tokensToday(null, null)).toBeNull()
     expect(tokensToday(0, 0)?.text).toBe("0")
+  })
+})
+
+describe("the harness and the model (#367: \"Claude Code · Claude Code · Opus 5.5\")", () => {
+  const of = (harness: AgentCard["harness"], model: string) => harnessAndModel({ harness, model })
+  it("drops the harness the model repeats, and nothing else", () => {
+    expect(of("claude-code", "Claude Code · Opus 5.5")).toBe("Claude Code · Opus 5.5")
+    expect(of("claude-code", "claude code / Opus 5.5")).toBe("Claude Code · Opus 5.5")
+    expect(of("claude-code", "Opus 5.5")).toBe("Claude Code · Opus 5.5")
+    expect(of("pi", "pi-agent 2")).toBe("pi · pi-agent 2")
+    expect(of("other", "otherworld")).toBe("other · otherworld")
+  })
+  it("says n/a for what the wire does not carry", () => {
+    expect(of("claude-code", "Claude Code")).toBe("Claude Code · model n/a")
+    expect(of("claude-code", "")).toBe("Claude Code · model n/a")
+    expect(of(null, "harness n/a · x")).toBe("harness n/a · harness n/a · x")
+  })
+})
+
+describe("the drawer on a narrow window (#367)", () => {
+  const css = sourceText("app.css")
+  it("starts below the top bar's real height and never takes 100vw", () => {
+    expect(css).toContain("top: var(--topbar-now, var(--topbar-h));")
+    expect(css).toMatch(/\.drawer \{ left: 0; width: auto; min-width: 0;/)
+    expect(css.slice(css.indexOf(".drawer {"), css.indexOf(".hint {"))).not.toContain("100vw")
+    expect(sourceText("ui/TopBar.tsx")).toContain('setProperty("--topbar-now"')
   })
 })

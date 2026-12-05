@@ -29,6 +29,14 @@ before 0.5.0 are described in the git history.
   `tok24hEq`, `GET /v1/groups` `tokensEq`, `tokensEqAgents`, `tokensEqRaw` (the raw sum of the
   same agents) and `tokensSeen`; null without the split, never 0.
 
+- **Console: five faults of the live check fixed** (#367, ADR-015). The detail of an own agent
+  before its first STATS part no longer says "no per-agent numbers for agents of other owners":
+  it names every reason an agent has no numbers. The list's order holds while the pointer is over
+  it, so a row no longer moves under a click when an ask opens or closes. A model text that
+  repeats the harness shows it once ("Claude Code · Opus 5.5"). On a narrow window the drawer
+  starts below the top bar at its real height and keeps its padding on the left. "1 quiet home",
+  not "1 quiet homes".
+
 
 ### Breaking
 

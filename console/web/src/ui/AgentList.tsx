@@ -1,10 +1,11 @@
 import type { AgentCard, AgentStatsRow, Ask, Group, GroupBy, GroupsAnswer, Scope } from "../api/types"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
 import { since } from "../clock"
 import { DEFAULT_PREFS, isFolded, type Prefs } from "../prefs"
 import {
-  NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, agentName, harnessLabel, readableName, rowTokensToday, stateClass, todayText, tokenCount, tokensToday,
+  NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, agentName, harnessAndModel, harnessLabel, readableName, rowTokensToday,
+  stateClass, todayText, tokenCount, tokensToday,
   type ShownName,
 } from "./agents"
 import { CrownIcon, SearchIcon } from "./icons"
@@ -16,7 +17,14 @@ export const EMPTY = "–"
 export const BY_LABEL: Record<GroupBy, string> = {
   home: "Home", repo: "Repo", owner: "Owner", status: "Status", none: "None",
 }
-const BY_NOUN: Partial<Record<GroupBy, string>> = { home: "homes", repo: "repos", owner: "owners" }
+const BY_NOUN: Partial<Record<GroupBy, [string, string]>> = {
+  home: ["home", "homes"], repo: ["repo", "repos"], owner: ["owner", "owners"],
+}
+/** "1 quiet home", "2 quiet homes" (#367). */
+export function quietLabel(n: number, by: GroupBy): string {
+  const [one, many] = BY_NOUN[by] ?? ["group", "groups"]
+  return `${n} quiet ${n === 1 ? one : many}`
+}
 // The repo grouping is by the agent's own word (#473): two owners' agents saying `bus` share a
 // group, so a group is no proof of one repository; the list says so under itself.
 export const REPO_NOTE = "A repo group is the exact string an agent states: bus and acme/bus are "
@@ -70,6 +78,25 @@ export function foldPatch(prefs: Prefs, key: string, folded: boolean, searching:
  * (those the search holds), or none when the search holds none of them. */
 export interface Shown { group: Group; cards: AgentCard[]; folded: boolean }
 
+/** Where each group ("g:<key>") and agent ("a:<name>") stands in the list shown. */
+export function rankOf(items: Shown[]): Map<string, number> {
+  const rank = new Map<string, number>()
+  for (const s of items) {
+    rank.set(`g:${s.group.key}`, rank.size)
+    for (const c of s.cards) rank.set(`a:${c.name}`, rank.size)
+  }
+  return rank
+}
+
+/** The list in the order it had when the pointer came over it (#367: rows moved
+ * under the cursor as asks opened and closed, and a click hit the wrong agent).
+ * What is new goes last, in the server's order; what left is gone. */
+export function holdOrder(items: Shown[], held: ReadonlyMap<string, number>): Shown[] {
+  const at = (key: string) => held.get(key) ?? Number.MAX_SAFE_INTEGER
+  return [...items].sort((a, b) => at(`g:${a.group.key}`) - at(`g:${b.group.key}`))
+    .map((s) => ({ ...s, cards: [...s.cards].sort((a, b) => at(`a:${a.name}`) - at(`a:${b.name}`)) }))
+}
+
 /** The start page's list (#283, the owner's design in the thread of
  * 2026-11-27): one row per agent in three columns, the agents grouped as the
  * server grouped them (`GET /v1/groups`: the counts, the reachable agents, the
@@ -103,11 +130,14 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
   const byName = useMemo(() => new Map(cards.map((c) => [c.name, c])), [cards])
   const searching = query.trim() !== ""
   const [quietOpen, setQuietOpen] = useState(false)
+  // the order holds while the pointer is over the list, and follows the server again when it leaves
+  const [held, setHeld] = useState<ReadonlyMap<string, number> | null>(null)
+  const lastRank = useRef<ReadonlyMap<string, number>>(new Map())
   const waiting = useMemo(
     () => new Set(asks.filter((a) => a.forMe === true && a.end !== "answered").map((a) => a.by)), [asks])
 
-  const shown: Shown[] = []
-  const quiet: Shown[] = []
+  let shown: Shown[] = []
+  let quiet: Shown[] = []
   for (const group of answer?.groups ?? []) {
     const members = group.agents.flatMap((n) => byName.get(n) ?? [])
       .filter((c) => matches(c, query))
@@ -120,6 +150,12 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
       && prefs.folded[`${prefs.by}:${group.key}`] === undefined
     ;(asleep ? quiet : shown).push(item)
   }
+  if (held) {
+    shown = holdOrder(shown, held)
+    quiet = holdOrder(quiet, held)
+  }
+  const rank = rankOf([...shown, ...quiet])
+  useEffect(() => { lastRank.current = rank })
   const rowsShown = [...shown, ...(quietOpen ? quiet : [])]
   const order = rowsShown.filter((s) => !s.folded).flatMap((s) => s.cards.map((c) => c.name))
   const orderKey = order.join("\n")
@@ -166,7 +202,8 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
         </div>
       </div>
 
-      <section className="agents" aria-label="Agents">
+      <section className="agents" aria-label="Agents"
+        onPointerEnter={() => setHeld(lastRank.current)} onPointerLeave={() => setHeld(null)}>
         {shown.map((s) => (
           <GroupBlock key={s.group.key} item={s} by={prefs.by} stats={stats} waiting={waiting}
             selected={selected} panelFolded={panelFolded}
@@ -176,7 +213,7 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
           <button type="button" className="agents__quiet" aria-expanded={quietOpen}
             onClick={() => setQuietOpen(!quietOpen)}>
             {quietOpen ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
-            {quiet.length} quiet {BY_NOUN[prefs.by] ?? "groups"}
+            {quietLabel(quiet.length, prefs.by)}
             <span className="muted"> · nobody reachable, no open ask</span>
           </button>
         )}
@@ -287,7 +324,7 @@ function AgentRow({ card, by, stats, waits, panelFolded, selected, onOpen }: {
 }) {
   const state = stateClass(card.state)
   const name = agentName(card)
-  const model = `${harnessLabel(card.harness)} · ${card.model || "model n/a"}`
+  const model = harnessAndModel(card)
   const row = stats?.get(card.name) ?? null
   const today = rowTokensToday(row)
   const repo = by === "repo" ? "" : card.project

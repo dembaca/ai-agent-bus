@@ -1,4 +1,5 @@
 import { LogOut } from "lucide-react"
+import { useEffect, useRef } from "react"
 import type { ConnState } from "../api/types"
 import { toggleLabel, type Theme } from "../theme"
 import { Logo, MoonIcon, SunIcon } from "./icons"
@@ -23,6 +24,23 @@ const NAV: readonly View[] = ["agents", "asks", "progress", "stats"]
  * a warning always is, RT-6.34), the flock stream's state (one state for the whole
  * console), the theme toggle, and the logged-in operator with the logout. The console
  * reads; its one write is "Seen" on such a warning. */
+/** Keeps `--topbar-now` at the bar's real height: the drawer starts below it, and the
+ * bar wraps to two or three lines on a narrow window (#367). */
+function useBarHeight() {
+  const bar = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const el = bar.current
+    if (!el || typeof ResizeObserver === "undefined") return
+    const root = document.documentElement
+    const set = () => root.style.setProperty("--topbar-now", `${Math.ceil(el.getBoundingClientRect().height)}px`)
+    set()
+    const watch = new ResizeObserver(set)
+    watch.observe(el)
+    return () => { watch.disconnect(); root.style.removeProperty("--topbar-now") }
+  }, [])
+  return bar
+}
+
 export function TopBar({ view, setView, openAsks, forMe, warnings = 0, conn, operator, theme, onToggleTheme }: {
   view: View
   setView: (view: View) => void
@@ -35,8 +53,9 @@ export function TopBar({ view, setView, openAsks, forMe, warnings = 0, conn, ope
   theme: Theme
   onToggleTheme: () => void
 }) {
+  const barHeight = useBarHeight()
   return (
-    <header className="topbar">
+    <header className="topbar" ref={barHeight}>
       <div className="topbar__inner">
         <button type="button" className="topbar__brand" onClick={() => setView("agents")}
           aria-label="Choirbus, the agents">
