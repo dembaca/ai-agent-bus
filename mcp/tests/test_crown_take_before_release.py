@@ -24,8 +24,8 @@ import pytest
 from test_natsbus import Rig, _api, _consumer_specs, until  # the rig fixture comes from conftest.py
 from test_planb_piece4 import _agent4, _publish
 
-from mattermost_ai_agent_bus import identity, lease, natsbus, planb
-from mattermost_ai_agent_bus.nats_port import NatsPort
+from choirbus import identity, lease, natsbus, planb
+from choirbus.nats_port import NatsPort
 
 HOME = "home"
 WHO = {"H": "alice", "C": "bob", "B": "dave"}
