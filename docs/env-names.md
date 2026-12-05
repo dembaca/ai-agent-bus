@@ -658,7 +658,7 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 have no `MM` in their names; the rename gives them one, as the rule says:
 `CB_BRIDGE_MM_BOT_PREFIX` and `CB_BRIDGE_MM_HIDE_BOT_DM`.
 
-### The console (37)
+### The console (38)
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
 | `CONSOLE_ADDR` | `CB_CONSOLE_ADDR` | no | `console/server/src/console_server/config.py` | |
@@ -678,6 +678,7 @@ have no `MM` in their names; the rename gives them one, as the rule says:
 | `CONSOLE_SESSION_SEC` | `CB_CONSOLE_SESSION_SEC` | no | same | |
 | `CONSOLE_STATS_STREAM` | `CB_CONSOLE_STATS_STREAM` | no | same | |
 | `CONSOLE_STATS_SUBJECT` | `CB_CONSOLE_STATS_SUBJECT` | no | same | |
+| `CB_CONSOLE_BUS_SUBJECT` | `CB_CONSOLE_BUS_SUBJECT` | no | same | new with #285 (RT-6.43 step 14): no old spelling; the bus's subject prefix for a person's answer, the login service's `CB_AUTH_SUBJECT_PREFIX`, default `bus` |
 | `CB_CONSOLE_NAME_PREFIXES` | `CB_CONSOLE_NAME_PREFIXES` | no | same, `fleet.py` | new with #467: no old spelling; the bot username prefixes the agent list strips |
 | `CONSOLE_TOKEN_ALGS` | `CB_CONSOLE_TOKEN_ALGS` | no | same | |
 | `CB_CONSOLE_SERVE_LOGIN_ISSUER` | `CB_CONSOLE_SERVE_LOGIN_ISSUER` | no | `console/server/src/console_server/config.py` | new with 0.110.0 (RT-6.48): no old spelling; served as `CB_LOGIN_ISSUER`; `https://` with a host, no user, query or fragment; never the console's own issuer, client or NATS address, no blank, backslash, control, format (a bidi mark, a zero-width space) or lone surrogate character in any served value |

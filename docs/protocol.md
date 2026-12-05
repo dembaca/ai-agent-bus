@@ -306,7 +306,9 @@ post, its text included.
 
 Built in the MCP server (`natsbus.decode_console_answer`, `natsbus.ask_card_sha256`,
 `NatsPort._on_console_answer`) and in the login service (the publish right and the
-people consumer's second filter); the console's answer buttons come in its own change
+people consumer's second filter) and in the console server (`POST /v1/asks/answer`,
+`console_server/answers.py`, [§6.43 step 14](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator));
+the console's answer buttons come in its own change
 ([arc42 §6.11 step 8](arc42/06-runtime-view.md#611-asking-a-human),
 [§6.42 step 8](arc42/06-runtime-view.md#642-peoples-posts-onto-nats), #285).
 A person answers an agent's open ask over NATS (`n1:<home>:<n>`) from the console under
@@ -389,6 +391,34 @@ the agent as the reaction its choice stands for, with `via: "console"`, at the s
 time, and is judged as one: it approves only when `from_trusted_human` and neither
 `not_approver` nor `expired` (24 h after the ask, by the server's times); `via` itself
 approves nothing.
+
+**The console's side** (RT-6.43 step 14). The page posts
+`{"ask":"n1:<home>:<n>","choice":"go|no|A|B|C|D","card":"<sha256>"}` to
+`POST /v1/asks/answer` (JSON, at most 512 bytes, the page's own `Origin`). The console
+server publishes the body above on `<bus>.ans.<home>.<anchor>` with that login's own
+NATS connection, the anchor from the login's own record and `name` the person's display
+name, after its own checks: a Keycloak login at most 10 minutes old, an open ask over
+NATS of an agent that names the person as owner or trusted, within 24 h, not `cut`, of a
+reachable agent on 0.111.0 or later, a choice the ask offers, the card hash of the
+record's ask, six answers a minute per person and one per ten seconds per ask. It
+answers `{"state": …}`:
+
+| Status | `state` | Meaning |
+|--------|---------|---------|
+| 200 | `confirmed` | Published; the agent's ask record showed it answered (with that choice) within 5 s |
+| 202 | `sent` | Published; no sign from the agent in time. Whether it counts is the asking server's decision |
+| 400 | `body` | Not the request's form (`why` names the rule) |
+| 403 | `cross_site` | Not the page's own fetch |
+| 403 | `login_stale` | The login is older than 10 minutes; `login` names `/login?fresh=1` |
+| 404 | `unknown` | No open ask over NATS the person may answer |
+| 409 | `cut`, `agent_gone`, `agent_release`, `choice`, `card` | The ask cannot take this answer from the console |
+| 410 | `expired` | Older than 24 h |
+| 413, 415 | `body`, `media_type` | Over 512 bytes, not JSON |
+| 429 | `rate` | Over a bound |
+| 503 | `unavailable` | No live connection: nothing was sent |
+
+`/v1/asks` hands with each card its `sha256` (this hash, over the record's ask), `cut` and
+`console_answer` (whether the console may answer it, a hint the route checks again).
 
 ## Over NATS: an agent's reply or reaction to a person's post
 

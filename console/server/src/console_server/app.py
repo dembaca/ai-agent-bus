@@ -33,7 +33,8 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
-from . import auth, build, config, fleet, httpd, notices, pin, served, stats_view, telemetry
+from . import (answers, auth, build, config, fleet, httpd, notices, pin, served, stats_view,
+               telemetry)
 from .metrics_service import MetricsService
 from .auth import Endpoints
 from .fleet import Fleet
@@ -66,9 +67,11 @@ STREAMS_PER_OPERATOR = 4            # every further stream answers 429
 SESSIONS_PER_OPERATOR = 4           # a fifth login closes the oldest (the
                                     # login service allows 8 per person)
 REACH_CACHE_SEC = 5.0               # /healthz asks NATS at most this often
-# What changes state, and so takes POST only: the logout, and the owner's "Seen"
-# on a theft notice (RT-6.34), the console's one write to the bus.
-POST_PATHS = ("/logout", "/v1/notices/confirm")
+# What changes state, and so takes POST only: the logout, the owner's "Seen"
+# on a theft notice (RT-6.34) and a person's answer to an agent's ask (RT-6.43
+# step 14), the console's two writes to the bus.
+POST_PATHS = ("/logout", "/v1/notices/confirm", "/v1/asks/answer")
+ANSWER_PATH = "/v1/asks/answer"
 CONFIRM_BURST = 5                   # "Seen" per session within the window
 CONFIRM_WINDOW_SEC = 5.0
 CONFIRM_SESSIONS_MAX = 1024         # sessions whose "Seen" times are kept
@@ -136,7 +139,9 @@ class Console:
         self.bound = served.Bound.of(settings.trusted_proxies)
         self._own: dict[str, Callable[[dict[str, str], dict[str, str]],
                                       Awaitable[httpd.Response]]] = {
-            "/v1/notices/confirm": self._confirm_notice, served.PATH: self._settings}
+            "/v1/notices/confirm": self._confirm_notice, ANSWER_PATH: self._answer,
+            served.PATH: self._settings}
+        self.answer_bounds = answers.Bounds()  # RT-6.43 step 14: per person
 
     @property
     def fleet(self) -> Fleet:
@@ -291,8 +296,9 @@ class Console:
         if self.settings.login_off:
             # tests and the mock's seam only, loopback by config: the
             # operator is a stand-in, never a logged-in person
+            # (signed in "now": it holds no NATS credential, so it answers nothing)
             return auth.Operator(username="nobody", display="nobody (login off)",
-                                 groups=())
+                                 groups=(), auth_time=time.time())
         return self.sessions.get(self._cookie_value(headers, COOKIE))
 
     def _session_token(self, headers: dict[str, str]) -> str | None:
@@ -327,6 +333,81 @@ class Console:
             return httpd.Response.json({"state": "unavailable"}, status=503, headers=API_HEADERS)
         return httpd.Response.json({"state": state}, status=200 if state == "confirmed" else 202,
                                    headers=API_HEADERS)
+
+    def _same_origin(self, headers: dict[str, str]) -> bool:
+        """The page's own fetch: Origin the console's own, Fetch Metadata same-origin (an
+        older browser that sends none passes on the Origin alone)."""
+        own = urlsplit(self.settings.public_url)
+        return (headers.get("origin", "") == f"{own.scheme}://{own.netloc}"
+                and headers.get("sec-fetch-site", "same-origin") == "same-origin")
+
+    def _answer_refused(self, reason: str, status: int,
+                        extra: dict[str, Any] | None = None) -> httpd.Response:
+        self.telemetry.note_answer_refused(reason)
+        return httpd.Response.json({"state": reason, **(extra or {})}, status=status,
+                                   headers=API_HEADERS)
+
+    async def _answer(self, query: dict[str, str],
+                      headers: dict[str, str]) -> httpd.Response:
+        """`POST /v1/asks/answer` (RT-6.43 step 14, #285): the operator's answer to an agent's
+        open ask over NATS, published under that person's own NATS credential on
+        `<bus>.ans.<home>.<anchor>`. The page's own fetch only (403), a session (401), JSON
+        of at most 512 bytes (415, 413, 400), a Keycloak login of at most 10 minutes (403
+        `login_stale`, with the path of a fresh login); the ask an open ask over NATS of an
+        agent that names the operator as owner or trusted (404), within 24 h (410), its
+        whole wording in the record, its agent reachable and on a release that reads
+        answers, the choice one it offers and the card hash the one the browser showed
+        (409); six answers a minute per person, one per ten seconds per person and ask (429).
+        The same answer again within a minute returns the first result and publishes
+        nothing. 200 `confirmed` when the agent's ask record shows it within 5 s, else 202
+        `sent`: whether it approves is the asking agent's server's decision, never the
+        console's. One INFO line names home, ask, choice and anchor; never the card, a
+        token, a cookie or a key."""
+        if not self._same_origin(headers):
+            return self._answer_refused("cross_site", 403)
+        operator = self._operator(headers)
+        if operator is None:
+            self.telemetry.note_answer_refused("no_session")
+            return _unauthorized()
+        if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            return self._answer_refused("media_type", 415)
+        raw = headers.get(":body", "").encode("latin-1")
+        if len(raw) > answers.REQUEST_MAX:
+            return self._answer_refused("body", 413)
+        try:
+            req = answers.decode_request(raw)
+        except answers.BadRequest as exc:
+            return self._answer_refused("body", 400, {"why": str(exc)})
+        if not answers.login_fresh(operator.auth_time):
+            return self._answer_refused("login_stale", 403, {"login": "/login?fresh=1"})
+        who = operator.sub or operator.username
+        first = self.answer_bounds.repeat(who, req)
+        if first is not None:
+            result = await asyncio.shield(first)
+            return httpd.Response.json(result.doc, status=result.status, headers=API_HEADERS)
+        view = self._view(self._session_token(headers))
+        state, ask = view.answer_check(req)
+        if ask is None:
+            return self._answer_refused(state, {"unknown": 404, "expired": 410}.get(state, 409))
+        slot = self.answer_bounds.take(who, req)
+        if slot is None:
+            return self._answer_refused("rate", 429)
+        try:
+            sent = await view.answer_ask(req, ask, answers.display_name(operator.display,
+                                                                        operator.username))
+        except BaseException:
+            self.answer_bounds.forget(who, req)
+            slot.cancel()
+            raise
+        if sent == "unavailable":
+            self.answer_bounds.forget(who, req)
+            slot.set_result(answers.Result(503, {"state": sent}))
+            return self._answer_refused("unavailable", 503)
+        log.info("console answer: home %s ask %s choice %s by %s: %s", req.home, req.ask,
+                 req.choice, view.anchor(), sent)
+        result = answers.Result(200 if sent == "confirmed" else 202, {"state": sent})
+        slot.set_result(result)
+        return httpd.Response.json(result.doc, status=result.status, headers=API_HEADERS)
 
     def _confirm_allowed(self, token: str) -> bool:
         now = time.monotonic()
@@ -643,8 +724,11 @@ class Console:
             # login state by filling the table (RISK-24)
             return httpd.Response.text("too many logins; wait a minute", 429)
         self._state_rate.append(now)
+        # fresh=1: the realm asks for the password again, for an answer that needs a
+        # login of at most 10 minutes (RT-6.43 step 14)
         url, state, verifier = auth.login_url(self.endpoints, self.settings.client_id,
-                                              f"{self.base()}/callback")
+                                              f"{self.base()}/callback",
+                                              fresh=query.get("fresh") == "1")
         browser, labels = self._flow_list(headers)
         browser = browser or secrets.token_urlsafe(16)
         held = [x for x in labels if x != state[:8]] + [state[:8]]

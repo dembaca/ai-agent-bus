@@ -52,6 +52,14 @@ export interface WireAskCard {
   decision: string
   answers: string[]
   chosen: string | null
+  /** The SHA-256 of the ask's card (docs/protocol.md), which an answer from the console
+   * carries; absent from a server before console answers (RT-6.43 step 14). */
+  sha256?: string
+  /** The record does not carry the ask's whole wording: answer it in the chat. */
+  cut?: boolean
+  /** The console may answer it: an ask over NATS, whole, open, of a reachable agent whose
+   * release reads console answers. A hint; the server checks again. */
+  console_answer?: boolean
 }
 
 /** `GET /v1/me`: the operator in the ADR's spelling, and the console's
