@@ -3,7 +3,7 @@ step 8, #285): the strict decoder of `<bus>.ans.<home>.<anchor>`, the people con
 filter, the card hash both the console and the asking session compute (natsbus.ask_card_sha256,
 over the ask's id and its whole wording), and the matching that approves no more than a chat
 reaction would: only for an open ask of this session, with its card's hash and one of its
-answers, as its person's first answer, judged by the same trust, approver and 24 h rules,
+answers, a repeat of its person's answer dropped, judged by the same trust, approver and 24 h rules,
 `via: console`. A real nats-server carries it with CB_TEST_NATS=1.
 """
 
@@ -22,7 +22,7 @@ from test_natsbus import Rig, _api, _consumer_specs, _unit_bus, until
 
 from choirbus import asks, channel, compose, natsbus, planb, server, stats
 from choirbus.events import ReactionEvent
-from choirbus.nats_port import ALREADY, NatsEvents, NatsPort, console_emoji, person_id
+from choirbus.nats_port import REPEAT, NatsEvents, NatsPort, console_emoji, person_id
 from choirbus.natsbus import (
     AnswerEvent,
     Attestation,
@@ -567,13 +567,13 @@ async def test_a_lone_surrogate_in_the_ask_drops_the_answer_as_handled(
     assert "the card cannot be hashed (UnicodeEncodeError)" in caplog.text
 
 
-# --- one answer per (ask, anchor) -----------------------------------------------------------------
+# --- a repeat is dropped, a changed answer told -------------------------------------------------
 
-async def test_a_second_console_answer_is_already_answered(
+async def test_a_console_answer_sent_twice_is_dropped_a_changed_one_told(
         monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """RT-6.11 step 8: the first answer of a person counts; the same one sent again (idempotent)
-    and a different one later are dropped, logged `already answered` at INFO, once a minute.
-    Another person's answer still counts."""
+    """RT-6.11 step 8: the console's go twice is one answer (the repeat dropped, logged at INFO
+    once a minute); a no after it is a changed answer and is told, so the agent sees the
+    correction. Another person's answer is their own."""
     caplog.set_level(logging.INFO)
     w = World(monkeypatch)
     w.fake.approvers.add("bob")
@@ -581,56 +581,109 @@ async def test_a_second_console_answer_is_already_answered(
         await w.inbox.ensure_connected()
         await w.answer("go")
         await w.answer("go")
+        await w.answer("go")
         await w.answer("no")
         await w.answer("go", anchor="bob")
         got = await w.items()
         assert [(e.post.user_id, i["answer"], i["via"]) for e, i in got] == [
-            (person_id("dembaca"), "yes", "console"), (person_id("bob"), "yes", "console")]
+            (person_id("dembaca"), "yes", "console"), (person_id("dembaca"), "no", "console"),
+            (person_id("bob"), "yes", "console")]
         assert await w.items(timeout=0.3) == []
-        assert caplog.text.count(f"dropped a console answer in ~home: {ALREADY}") == 1
-        assert [r.levelno for r in caplog.records if ALREADY in r.getMessage()] == [logging.INFO]
+        assert caplog.text.count(f"dropped a console answer in ~home: {REPEAT}") == 1
+        assert [r.levelno for r in caplog.records if REPEAT in r.getMessage()] == [logging.INFO]
     finally:
         await w.inbox.close()
 
 
-async def test_a_chat_reaction_after_a_console_answer_is_already_answered(
-        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """A console go, then the same person's 👎 (or 👍) in the chat on the ask's copy: the chat
-    answer is dropped, `already answered`. A remark emoji is no answer and still comes."""
-    caplog.set_level(logging.INFO)
+async def test_a_console_go_corrected_by_a_thumbs_down_in_the_chat_is_told(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The review's row: a mistaken console go, then the same person's 👎 in the chat on the
+    ask's copy: both reach the agent, the change last. A remark emoji still comes."""
     monkeypatch.setenv(planb.TEST_ENV, "6")  # asks over NATS: the bridge's 👍 names the NATS ask by `ref`
     w = World(monkeypatch)
     try:
         await w.inbox.ensure_connected()
         await w.answer("go")
         await w.chat("-1")
-        await w.chat("+1")
         await w.chat("eyes")
         got = await w.items()
-        assert [(i["emoji"], i.get("via")) for _e, i in got] == [("+1", "console"), ("eyes", None)]
-        assert f"dropped a reaction on an ask in ~home: {ALREADY}" in caplog.text
+        assert [(i["emoji"], i["answer"], i.get("via")) for _e, i in got] == [
+            ("+1", "yes", "console"), ("-1", "no", None), ("eyes", None, None)]
     finally:
         await w.inbox.close()
 
 
-async def test_a_console_answer_after_a_chat_reaction_is_already_answered(
-        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """The same person's 👍 in the chat first: their console answer is dropped, `already
-    answered`; a second chat reaction stays as without a console (told)."""
-    caplog.set_level(logging.INFO)
+async def test_a_thumbs_up_in_the_chat_corrected_by_a_console_no_is_told(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The review's row: the same person's 👍 in the chat, then a console no: both are told."""
     monkeypatch.setenv(planb.TEST_ENV, "6")
     w = World(monkeypatch)
     try:
         await w.inbox.ensure_connected()
         await w.chat("+1")
         await w.answer("no")
-        await w.answer("go")
-        await w.chat("-1")
         got = await w.items()
-        assert [(i["answer"], i.get("via")) for _e, i in got] == [("yes", None), ("no", None)]
-        assert f"dropped a console answer in ~home: {ALREADY}" in caplog.text
+        assert [(i["answer"], i.get("via")) for _e, i in got] == [("yes", None), ("no", "console")]
     finally:
         await w.inbox.close()
+
+
+@pytest.mark.parametrize("order", ["console, then chat", "chat, then console"])
+async def test_the_same_answer_from_the_console_and_the_chat_is_one(
+        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, order: str) -> None:
+    """The review's row: the same answer twice, once from the console and once in the chat
+    (✅ is a yes as 👍 is), either way round, reaches the agent once; the repeat is logged."""
+    caplog.set_level(logging.INFO)
+    monkeypatch.setenv(planb.TEST_ENV, "6")
+    w = World(monkeypatch)
+    try:
+        await w.inbox.ensure_connected()
+        if order == "console, then chat":
+            await w.answer("go")
+            await w.chat("white_check_mark")
+            where = "a reaction on an ask"
+        else:
+            await w.chat("+1")
+            await w.answer("go")
+            where = "a console answer"
+        got = await w.items()
+        assert len(got) == 1 and got[0][1]["answer"] == "yes"
+        assert f"dropped {where} in ~home: {REPEAT}" in caplog.text
+    finally:
+        await w.inbox.close()
+
+
+async def test_two_chat_reactions_stay_as_without_a_console(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Chat after chat is told as before, a yes twice (👍, ✅) included: the rule needs the console."""
+    monkeypatch.setenv(planb.TEST_ENV, "6")
+    w = World(monkeypatch)
+    try:
+        await w.inbox.ensure_connected()
+        await w.chat("+1")
+        await w.chat("white_check_mark")
+        assert [i["emoji"] for _e, i in await w.items()] == ["+1", "white_check_mark"]
+    finally:
+        await w.inbox.close()
+
+
+async def test_a_new_ask_under_a_reused_number_starts_afresh(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The review's row: the record is per ask id and the ask's time. After a stream reset in the
+    session's life a new ask gets the old one's number: the person's first go to it is told, not
+    taken for a repeat of their go to the old ask."""
+    t0 = time.time() - 600
+    w = World(monkeypatch, asked=t0)
+    q = NatsEvents(w.port)
+    await q.open()
+    try:
+        await w.answer("go")
+        asks.resolve(BOT, ASK_ID)
+        asks.add(BOT, ASK_ID, "dembaca", ASK_ID, title="Merge PR 118?", card=CARD, at=t0 + 300)
+        await w.answer("go")
+        qq = q._queue
+        assert qq is not None
+        told = [e for e in (qq.get_nowait() for _ in range(qq.qsize())) if isinstance(e, ReactionEvent)]
+        assert [(e.reaction.post_id, e.via) for e in told] == [(ASK_ID, "console"), (ASK_ID, "console")]
+    finally:
+        await q.close()
 
 
 # --- ask mode coordinator (RT-6.25) ---------------------------------------------------------------

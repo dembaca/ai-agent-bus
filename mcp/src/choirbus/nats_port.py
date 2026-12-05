@@ -426,8 +426,15 @@ def person_id(anchor: str) -> str:
 CONSOLE = "console"  # its `via`; a chat reaction has none
 CHAT = "chat"  # a person's reaction in the chat, carried by the bridge, in _answered
 NOT_OWN_ASK = "no open ask of this session"  # every session of the home hears an answer: DEBUG
-ALREADY = "already answered"  # one answer per (ask, anchor) once the console is part of it
+REPEAT = "the same answer again"  # a person's repeat of their last answer, the console part of it
 MAX_ANSWERED_ASKS = 512  # asks whose answerers are remembered (_answered), the oldest forgotten
+
+
+def _answer_key(emoji: str) -> str:
+    """What an answer reaction says, for telling a repeat from a change (RT-6.11 step 8): yes or
+    no (👍, ✅, 👎 …, asks.answer_of), or the alternative a keycap picks."""
+    answer = a2a.answer_of(emoji)
+    return answer.value if answer is not None else f"choice {a2a.choice_of(emoji)}"
 
 
 def console_emoji(choice: str, answers: int) -> str | None:
@@ -729,9 +736,10 @@ class NatsPort:
         self._posts: dict[str, OrderedDict[int, Post]] = {}  # channel -> seq -> post
         self._where: dict[int, str] = {}  # seq -> channel (stream sequences are global)
         self._reacts: dict[int, dict[tuple[str, str], int]] = {}  # seq -> (emoji, sender) -> ms
-        # RT-6.11 step 8: who answered an open ask first and how (CONSOLE or CHAT), by (channel,
-        # seq) -> anchor; at most MAX_ANSWERED_ASKS asks, held in memory for the session's life.
-        self._answered: OrderedDict[tuple[str, int], dict[str, str]] = OrderedDict()
+        # RT-6.11 step 8: each person's last answer to an open ask and how it came (CONSOLE or
+        # CHAT), by (ask id, its time) -> anchor; at most MAX_ANSWERED_ASKS asks, held in memory
+        # for the session's life. The ask's time keeps a new ask under a reused number apart.
+        self._answered: OrderedDict[tuple[str, int], dict[str, tuple[str, str]]] = OrderedDict()
         self._answer_drops = natsbus.DropLog(log)  # once a minute per reason and home (RT-6.11 step 8)
         self._children: dict[str, set[int]] = {}  # root post id -> seqs of its replies (the count of _shown)
         self._echoes: dict[str, tuple[str, asyncio.Future[Post]]] = {}  # nonce -> (channel, future)
@@ -3304,8 +3312,8 @@ class NatsPort:
 
     def _on_person_reaction(self, ev: natsbus.PersonEvent, cid: str) -> None:
         """_on_person's reaction or its removal: judged, kept for the reads and told, unless its
-        key is held. A chat answer on an open ask of this session that its person already
-        answered from the console is dropped (RT-6.11 step 8, _chat_answer_first)."""
+        key is held. A chat answer on an open ask of this session that repeats its person's
+        console answer is dropped (RT-6.11 step 8, _chat_answer_new)."""
         m, ch = ev.message, ev.where
         uid, ms = person_id(ev.anchor), int(ev.time * 1000)
         assert m.emoji is not None
@@ -3328,7 +3336,7 @@ class NatsPort:
             return
         target = post_id(ch, seq)
         self._judge(("reaction", target, m.emoji, ev.anchor), ev.anchor)
-        if not self._chat_answer_first(ch, seq, m.emoji, ev.anchor):
+        if not self._chat_answer_new(ch, seq, m.emoji, ev.anchor):
             return
         self._keep_reaction(ch, seq, m.emoji, uid, ms)
         self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=target, emoji_name=m.emoji, create_at=ms), cid))
@@ -3386,33 +3394,42 @@ class NatsPort:
             return ask
         return ask if self._own_at(ch, seq, ask) else None
 
-    def _first_answer(self, ch: str, seq: int, anchor: str, via: str) -> bool:
-        """RT-6.11 step 8: one answer per (ask, anchor) once the console is part of it. The first
-        counts and is remembered with how it came (CONSOLE or CHAT); a later console answer, or
-        a chat answer after a console one, does not (False). Chat after chat stays as before:
-        each reaction is told, as without a console."""
-        key = (ch, seq)
+    def _new_answer(self, ask: natsbus.OpenAsk, anchor: str, emoji: str, via: str) -> bool:
+        """RT-6.11 step 8: whether a person's answer to an open ask is told. A repeat of that
+        person's last answer to it (the same yes, no or alternative, asks.answer_of and
+        choice_of), when it or the last one came from the console, is not (False): the console's
+        resend, or a 👍 in the chat after a console go. A changed answer is told, as two chat
+        reactions are, so the agent sees a correction; chat after chat stays as without a
+        console. Remembered per ask id and the ask's time, so a new ask under a reused number
+        starts afresh."""
+        answer = _answer_key(emoji)
+        key = (ask.mm, int(ask.asked))
         held = self._answered.get(key)
         if held is None:
             held = self._answered[key] = {}
             while len(self._answered) > MAX_ANSWERED_ASKS:
                 self._answered.popitem(last=False)
-        first = held.get(anchor)
-        if first is None:
-            if len(held) < MAX_REACTIONS:
-                held[anchor] = via
-            return True
-        return first == CHAT and via == CHAT
+        last = held.get(anchor)
+        if last is not None and last[0] == answer and CONSOLE in (last[1], via):
+            return False
+        if last is not None or len(held) < MAX_REACTIONS:
+            held[anchor] = (answer, via)
+        return True
 
-    def _chat_answer_first(self, ch: str, seq: int, emoji: str, anchor: str) -> bool:
-        """Whether a person's chat reaction on the NATS post `seq` is told: always, but for an
-        answer (👍, 👎, a keycap, asks.is_answer) on an open ask of this session whose person
-        answered it from the console before (RT-6.11 step 8), which is logged and dropped."""
+    def _chat_answer_new(self, ch: str, seq: int, emoji: str, anchor: str) -> bool:
+        """Whether a person's chat reaction on the NATS post `seq` is told: always, but for the
+        repeat of a console answer to an open ask of this session by the same person
+        (_new_answer, RT-6.11 step 8), which is logged and dropped. A remark is no answer."""
         if a2a.answer_of(emoji) is None and a2a.choice_of(emoji) is None:
             return True  # a remark, no answer
-        if not self._own_ask(post_id(ch, seq)) or self._first_answer(ch, seq, anchor, CHAT):
+        try:
+            ask = next((a for a in self._asks() if a.mm == post_id(ch, seq)), None)
+        except Exception as exc:  # noqa: BLE001 — unknown: told, as without a console
+            log.info("nats: the open asks were not read (%s)", type(exc).__name__)
             return True
-        self._answer_drops.warn(ALREADY, ch, "nats: dropped a reaction on an ask in ~%s: %s", ch, ALREADY,
+        if ask is None or self._new_answer(ask, anchor, emoji, CHAT):
+            return True
+        self._answer_drops.warn(REPEAT, ch, "nats: dropped a reaction on an ask in ~%s: %s", ch, REPEAT,
                                 level=logging.INFO)
         return False
 
@@ -3423,7 +3440,7 @@ class NatsPort:
         since every session of the home hears it, an answer already given at INFO."""
         why = await self._console_answer(ev)
         if why:
-            level = logging.DEBUG if why == NOT_OWN_ASK else logging.INFO if why == ALREADY else logging.WARNING
+            level = logging.DEBUG if why == NOT_OWN_ASK else logging.INFO if why == REPEAT else logging.WARNING
             self._answer_drops.warn(why, ev.where, "nats: dropped a console answer in ~%s: %s", ev.where, why,
                                     level=level)
 
@@ -3432,8 +3449,8 @@ class NatsPort:
         It counts only for an open ask of this session (_own_open_ask; a resolved one is none)
         in its home, whose whole wording the record carried (not `cut`), whose card hash it
         carries (natsbus.ask_card_sha256 of the session's own ask, over its id and wording,
-        compared in constant time), with a choice the ask offers (console_emoji), and as its
-        person's first answer (_first_answer). The author is the subject's anchor, the time the
+        compared in constant time), with a choice the ask offers (console_emoji), and unless it
+        repeats its person's last answer (_new_answer). The author is the subject's anchor, the time the
         stream's. Then it goes the reaction's way, `via: console`: trust, approver and the 24 h
         are judged as for a chat reaction (server._event_items)."""
         ch, got = ev.where, ev.answer
@@ -3460,8 +3477,8 @@ class NatsPort:
         emoji = console_emoji(got.choice, len(shown.answers))
         if emoji is None:
             return "the choice is none of the ask's answers"
-        if not self._first_answer(ch, got.ask, ev.anchor, CONSOLE):
-            return ALREADY
+        if not self._new_answer(ask, ev.anchor, emoji, CONSOLE):
+            return REPEAT
         uid, ms, target = person_id(ev.anchor), int(ev.time * 1000), post_id(ch, got.ask)
         self._people_at[ch] = max(self._people_at.get(ch, 0), ms)
         # Judged and kept for the reads as a person's reaction on the NATS ask (_on_person).

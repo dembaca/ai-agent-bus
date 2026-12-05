@@ -375,12 +375,16 @@ such an ask, whatever hash it carries; a console disables its buttons and says t
 answer in the chat.
 
 **What counts.** An answer counts only for an open ask of the asking session in its
-home (a resolved ask is none), with the ask's card hash and a choice the ask offers,
-and only as its person's first answer to that ask: a second console answer (the same
-one sent again included), a console answer after the same person's 👍 or other
-answer reaction in the chat, and such a chat reaction after a console answer are
-dropped and logged `already answered` (held in the session's memory, the last 512
-asks; two chat reactions stay as without a console). An answer that counts reaches
+home (a resolved ask is none), with the ask's card hash and a choice the ask offers.
+A repeat is dropped, a change is told: the same answer (yes, no or the same
+alternative) by the same person again, when it or their last answer came from the
+console (the console's resend, a 👍 or ✅ in the chat after a console `go`, a console
+`go` after a 👍), is dropped and logged `the same answer again`; a changed answer (a
+console `go`, then a 👎 in the chat) reaches the agent as two chat reactions do, so it
+sees the correction. This is held in the session's memory per ask id and the ask's
+time (the last 512 asks); two chat reactions stay as without a console. An answer
+published while the asking session is down is lost: the people consumer starts with
+new messages. An answer that counts reaches
 the agent as the reaction its choice stands for, with `via: "console"`, at the stream's
 time, and is judged as one: it approves only when `from_trusted_human` and neither
 `not_approver` nor `expired` (24 h after the ask, by the server's times); `via` itself

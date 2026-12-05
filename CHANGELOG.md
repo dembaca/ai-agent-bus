@@ -34,9 +34,11 @@ before 0.5.0 are described in the git history.
   takes it only for an open ask of its own session in its home, with `card` the SHA-256 of
   the ask's id and whole wording (`natsbus.ask_card_sha256`, compared in constant time; its
   canonical form is in `docs/protocol.md`, so the same wording under another ask, or after
-  `resolve_ask`, answers nothing), a choice the chat offers there (go or no, A to D), and as
-  that person's first answer to the ask: a second one, or a chat reaction after it (and the
-  reverse), is dropped, `already answered`. An ask whose wording the record cut or shed is
+  `resolve_ask`, answers nothing) and a choice the chat offers there (go or no, A to D). A
+  repeat is dropped, a change is told: the same answer again by the same person with the
+  console part of it (a resend, a 👍 after a console go) is dropped, `the same answer again`;
+  a changed one (a console go, then a 👎 in the chat) reaches the agent, which sees the
+  correction. An answer sent while the session is down is lost. An ask whose wording the record cut or shed is
   marked `cut` in the ask record and takes no console answer. The answer reaches the agent
   as the same `reaction` event a chat reaction gives, plus `via: "console"`, judged alike:
   trusted anchors, `not_approver`, `expired` 24 h after the ask by the server's times; `via`
