@@ -91,7 +91,8 @@ before 0.5.0 are described in the git history.
 - **Moving to Choirbus: what changes by hand, and the release order (#356).** What the two
   entries above rename, nobody's setup follows by itself:
   - *Each person:* `/plugin marketplace add dembaca/choirbus` and `/plugin install
-    choirbus@choirbus`, then uninstall `ai-agent-bus@ai-agent-bus` and remove the marketplace
+    choirbus@choirbus` once the owner renamed the repository (before that only
+    `dembaca/ai-agent-bus` resolves, see the order below), then uninstall `ai-agent-bus@ai-agent-bus` and remove the marketplace
     `ai-agent-bus`, or the session runs two servers; permission rules naming
     `mcp__plugin_ai-agent-bus_ai-agent-bus__*` become `mcp__plugin_choirbus_choirbus__*`; a
     channel start is `--channels plugin:choirbus@choirbus`; the status-line command names
@@ -105,9 +106,8 @@ before 0.5.0 are described in the git history.
   - *The owner, in this order:* merge the release PR; rename the GitHub repository to
     `dembaca/choirbus`; run the site's workflow once more (`gh workflow run pages.yml --ref
     main`, see below); point npm's trusted publisher of `@choirbus/opencode` and `@choirbus/pi`
-    at the new repository; change the principal in the repository variable `RELEASE_SIGNERS`
-    from `mm-release` to `cb-release`; set the new GHCR packages' visibility (the merge pushes
-    the images for the first time); tag. The merge publishes the site built for
+    at the new repository; set the new GHCR packages' visibility (the merge pushes the images
+    for the first time); tag. The merge publishes the site built for
     `/choirbus/` (the pages workflow runs on every push to `main` that touches `site/`), so
     until the rename the old address shows the page without its styles and scripts; the
     rename ends `dembaca.github.io/ai-agent-bus/` for good, since GitHub Pages does not

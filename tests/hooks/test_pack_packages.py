@@ -66,10 +66,13 @@ def head() -> tuple[str, str]:
 
 
 @needs_pypi
-def test_rt_6_20_the_packages_carry_the_commit_s_files_build_info_and_pins(outside: Path, head) -> None:
+# The repository's name before and after its rename (#356): both are on start.py's list.
+@pytest.mark.parametrize("repository", ["dembaca/ai-agent-bus", "dembaca/choirbus"])
+def test_rt_6_20_the_packages_carry_the_commit_s_files_build_info_and_pins(outside: Path, head,
+                                                                          repository: str) -> None:
     commit, version = head
     out = outside / "out with blank"
-    got = pack(commit, version, str(out), REPOSITORY)
+    got = pack(commit, version, str(out), repository)
     assert got.returncode == 0, got.stderr
     for pkg, files in (("opencode", ["server.ts", "plugin/choirbus.ts", "plugin/usage.ts", "package.json"]),
                        ("pi", ["choirbus.ts", "package.json"])):
@@ -82,7 +85,7 @@ def test_rt_6_20_the_packages_carry_the_commit_s_files_build_info_and_pins(outsi
         assert (d / files[0]).read_text() == git("show", f"{commit}:{pkg}/{files[0]}")
         assert not (d / "test").exists() and not (d / "bin").exists()  # the bin/ scripts need a checkout
         assert json.loads((d / "build-info.json").read_text()) == {"commit": commit, "version": version,
-                                                                   "repository": REPOSITORY}
+                                                                   "repository": repository}
         # the packed package.json (plan row 11): publishable, with the version and the repository npm's
         # provenance compares; the checkout's own copy stays private and without a version
         manifest = json.loads((d / "package.json").read_text())
@@ -90,7 +93,7 @@ def test_rt_6_20_the_packages_carry_the_commit_s_files_build_info_and_pins(outsi
         assert source["private"] is True and "version" not in source
         assert manifest["name"] == source["name"] == f"@choirbus/{pkg}"
         assert manifest["version"] == version and "private" not in manifest
-        assert manifest["repository"] == {"type": "git", "url": f"git+https://github.com/{REPOSITORY}.git",
+        assert manifest["repository"] == {"type": "git", "url": f"git+https://github.com/{repository}.git",
                                           "directory": pkg}
         assert manifest["publishConfig"] == {"access": "public"}
         assert {k: v for k, v in manifest.items() if k not in ("version", "repository")} == \
