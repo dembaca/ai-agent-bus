@@ -763,7 +763,8 @@ class Fleet:
         card["cut"] = ask.cut
         card["console_answer"] = (
             ask.mm.startswith(f"n1:{home}:") and not ask.cut and not row["agent_gone"]
-            and row["end"] != "expired" and answers.release_answers(self.release_of(agent)))
+            and row["end"] != "expired" and answers.release_answers(self.release_of(agent))
+            and self.holders(ask.mm) == [agent])
         return card
 
     def answer_target(self, anchor: str | None, ask_id: str
@@ -786,6 +787,22 @@ class Fleet:
                 if ask.mm == ask_id and ask_id.startswith(f"n1:{home}:"):
                     return agent, ask
         return None
+
+    def holders(self, ask_id: str) -> list[str]:
+        """Every agent whose fresh record lists `ask_id` (any reader's view, trusted or not).
+        More than one: some record claims another agent's ask, so the console answers it
+        from nowhere (a 409; the person answers in the chat): an agent could otherwise
+        shadow an honest one's ask with its own wording (RT-6.43 step 14)."""
+        now = self.server_now
+        return sorted(agent for agent, row in self._asks.items()
+                      if self._ask_exp(row) > now and any(a.mm == ask_id for a in row[3].asks))
+
+    def open_ask(self, agent: str, ask_id: str) -> natsbus.OpenAsk | None:
+        """`agent`'s own fresh record's ask `ask_id`, None when it lists none."""
+        row = self._asks.get(agent)
+        if row is None or self._ask_exp(row) <= self.server_now:
+            return None
+        return next((a for a in row[3].asks if a.mm == ask_id), None)
 
     def release_of(self, agent: str) -> str:
         """The release version an agent's presence states, "" for none."""

@@ -94,8 +94,8 @@ class Telemetry:
               "stats_line_refused", "fleet_record_refused")
     # a console answer refused before it was published, by reason (RT-6.43 step 14)
     ANSWER_REFUSALS = ("cross_site", "no_session", "media_type", "body", "login_stale",
-                       "unknown", "expired", "cut", "agent_gone", "agent_release", "choice",
-                       "card", "rate", "unavailable")
+                       "unknown", "ambiguous", "expired", "cut", "agent_gone", "agent_release",
+                       "choice", "card", "rate", "unavailable")
 
     def note_answer_refused(self, reason: str) -> None:
         """One answer refused, by one of ANSWER_REFUSALS."""

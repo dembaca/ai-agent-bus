@@ -2230,7 +2230,9 @@ The rule that an operator reads the guest channels of agents that trust them onl
     asks the realm for the password again with `prompt=login` and `max_age=0`); the
     ask an open ask over NATS of a fresh record, filed in its own home, by an agent
     whose fresh attestation names the operator's anchor as owner or trusted (the
-    "I may answer" of step 6); younger than 24 h by the stream's time; not `cut`; its
+    "I may answer" of step 6); listed by that agent's record alone (an id another
+    agent's record lists too is answered from nowhere, so no agent shadows another's
+    ask with its own wording); younger than 24 h by the stream's time; not `cut`; its
     agent reachable and on a release that reads console answers (0.111.0 or later, as
     its presence states it); the choice one the ask offers (go and no for no answers
     or two, A to D by position for three or four); the card's SHA-256
@@ -2238,9 +2240,12 @@ The rule that an operator reads the guest channels of agents that trust them onl
     compared in constant time. Then the bounds, per person over all their logins (the
     token's `sub`): six answers a minute, one per ten seconds per ask; the same
     answer (person, ask, choice) again within a minute returns the first result and
-    publishes nothing. After the publish the server waits up to 5 s for the agent's
-    ask record to show the ask answered (with the chosen answer where it has
-    answers): 200 `confirmed`, else 202 `sent`. Whether the answer approves is the
+    publishes nothing. An ask already answered is not refused: a changed answer
+    reaches the agent as a correction, a repeat is dropped there (RT-6.11 step 8).
+    After the publish the server waits up to 5 s for that agent's own record to show
+    the ask answered with the answer this choice stands for: 200 `confirmed`, else
+    202 `sent`; an ask without answers of its own is always 202, since its record
+    names no chosen answer and a go would look like a no. Whether the answer approves is the
     asking agent's server's decision (RT-6.11 step 8: the trusted list, the
     approver's record, the 24 h, its own open ask, the card hash), never the
     console's: a person who is no approver gets a 200 or 202 all the same, and the
@@ -2307,6 +2312,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
 | 14 | An ask of an agent that does not name the operator as owner or trusted, an unknown one, or one filed in another home | 404, the same as for an ask that does not exist; nothing published |
 | 14 | The ask is older than 24 h | 410; nothing published; the agent asks again (RT-6.11 step 5) |
 | 14 | A `cut` ask, an agent gone or on a release before 0.111.0, a choice the ask does not offer, or a card whose wording changed since the page showed it | 409 naming the reason; nothing published; the page says to answer in the chat or to read the ask again |
+| 14 | Another agent's record lists the same ask id (an agent shadowing another's ask) | 409 `ambiguous`; nothing published; no row offers the buttons for that id; the person answers in the chat |
 | 14 | More than six answers a minute by one person, or a second answer to one ask within 10 s | 429; nothing published. The same answer again within a minute is no new answer: the first result, nothing published again |
 | 14 | The login has no live connection or no own record yet | 503 `unavailable`; nothing published, and the next try is no repeat |
 | 14 | The agent's record does not show the answer within 5 s (the agent busy, the person no approver, or the answer dropped by the asking server) | 202 `sent`: the console does not know whether it counts; the asking server decides and logs a drop by reason (RT-6.11 step 8) |

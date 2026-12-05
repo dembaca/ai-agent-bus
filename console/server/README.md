@@ -234,6 +234,7 @@ never reads the file.
 | `CB_CONSOLE_NATS_CA_FILE` | the CA for `tls://` |
 | `CB_CONSOLE_PRESENCE_SUBJECT`, `CB_CONSOLE_PRESENCE_STREAM` | defaults `presence`, `PRESENCE` |
 | `CB_CONSOLE_STATS_SUBJECT`, `CB_CONSOLE_STATS_STREAM` | the STATS lines' prefix (the login service's `CB_AUTH_STATS_PREFIX`) and stream, defaults `stats`, `STATS` |
+| (the realm) | the console client's access token must carry `auth_time` (Keycloak 25 and later: the `basic` client scope, a default scope), else nobody can answer an ask from the console (403 `login_stale`, fail closed; RT-6.43 step 14) |
 | `CB_CONSOLE_BUS_SUBJECT` | the bus's subject prefix (the login service's `CB_AUTH_SUBJECT_PREFIX`), default `bus`: a person's answer to an ask goes out on `<it>.ans.<home>.<anchor>` (RT-6.43 step 14); one plain token, none of the presence or stats prefixes, `deliver` or `notice` |
 | `CB_CONSOLE_NAME_PREFIXES` | the bot username prefixes the agent list strips for an agent's short name, comma-separated, the longest first (#467); unset: none, names are shown whole |
 | `CB_CONSOLE_NATS_SEED_FILE` | **gone**: set, it refuses the start (the static account's secret goes with it) |

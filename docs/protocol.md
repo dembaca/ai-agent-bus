@@ -405,20 +405,22 @@ answers `{"state": …}`:
 
 | Status | `state` | Meaning |
 |--------|---------|---------|
-| 200 | `confirmed` | Published; the agent's ask record showed it answered (with that choice) within 5 s |
-| 202 | `sent` | Published; no sign from the agent in time. Whether it counts is the asking server's decision |
+| 200 | `confirmed` | Published; the asking agent's own record showed it answered with this choice's answer within 5 s |
+| 202 | `sent` | Published; no sign from the agent in time, or none possible (an ask without answers of its own records no chosen answer). Whether it counts is the asking server's decision |
 | 400 | `body` | Not the request's form (`why` names the rule) |
 | 403 | `cross_site` | Not the page's own fetch |
 | 403 | `login_stale` | The login is older than 10 minutes; `login` names `/login?fresh=1` |
 | 404 | `unknown` | No open ask over NATS the person may answer |
-| 409 | `cut`, `agent_gone`, `agent_release`, `choice`, `card` | The ask cannot take this answer from the console |
+| 409 | `ambiguous`, `cut`, `agent_gone`, `agent_release`, `choice`, `card` | The ask cannot take this answer from the console (`ambiguous`: another agent's record lists the same id) |
 | 410 | `expired` | Older than 24 h |
 | 413, 415 | `body`, `media_type` | Over 512 bytes, not JSON |
 | 429 | `rate` | Over a bound |
 | 503 | `unavailable` | No live connection: nothing was sent |
 
 `/v1/asks` hands with each card its `sha256` (this hash, over the record's ask), `cut` and
-`console_answer` (whether the console may answer it, a hint the route checks again).
+`console_answer` (whether the console may answer it, a hint the route checks again). An ask
+already answered is not refused: a changed answer reaches the agent as a correction, a repeat
+is dropped there.
 
 ## Over NATS: an agent's reply or reaction to a person's post
 

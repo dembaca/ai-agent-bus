@@ -276,10 +276,12 @@ class View:
         finally:
             self.wakes.discard(wake)
 
-    def answer_check(self, req: answers.Request) -> tuple[str, natsbus.OpenAsk | None]:
+    def answer_check(self, req: answers.Request
+                     ) -> tuple[str, tuple[str, natsbus.OpenAsk] | None]:
         """Whether this login may answer `req` now (RT-6.43 step 14), from this session's own
-        reading: ("ok", the ask), or a refusal: `unknown` (no open ask over NATS of an agent
-        that names the operator's anchor as owner or trusted), `expired` (24 h, by the
+        reading: ("ok", (the asking agent, its ask)), or a refusal: `unknown` (no open ask
+        over NATS of an agent that names the operator's anchor as owner or trusted),
+        `ambiguous` (another agent's record lists the same id), `expired` (24 h, by the
         stream's time), `cut` (the record does not carry the whole wording), `agent_gone`,
         `agent_release` (its release reads no console answer), `choice` (not one the ask
         offers) or `card` (the wording changed since the browser showed it)."""
@@ -287,6 +289,8 @@ class View:
         if target is None:
             return "unknown", None
         agent, ask = target
+        if self.fleet.holders(req.ask) != [agent]:
+            return "ambiguous", None   # another record claims the same ask id
         if self.fleet.server_now - ask.asked >= ASK_EXPIRED_SEC:
             return "expired", None
         if ask.cut:
@@ -299,28 +303,30 @@ class View:
             return "choice", None
         if not hmac.compare_digest(natsbus.ask_card_sha256(ask), req.card):
             return "card", None
-        return "ok", ask
+        return "ok", (agent, ask)
 
-    async def answer_ask(self, req: answers.Request, ask: natsbus.OpenAsk, name: str,
-                         wait: float | None = None) -> str:
-        """Publish the operator's answer to `ask` (checked by answer_check) and wait up to
-        `wait` seconds (answers.CONFIRM_WAIT_SEC) for the agent's ask record to show it:
-        `confirmed` (answered, with the chosen answer where the ask has answers), `sent`
-        (no sign in time: the agent's server decides whether it counts, never the console),
-        or `unavailable` (no live connection or no own record: nothing was sent)."""
+    async def answer_ask(self, req: answers.Request, target: tuple[str, natsbus.OpenAsk],
+                         name: str, wait: float | None = None) -> str:
+        """Publish the operator's answer to the asking agent's ask `target` (checked by
+        answer_check) and wait up to `wait` seconds (answers.CONFIRM_WAIT_SEC) for that
+        agent's own record to show it: `confirmed` (answered, its `chosen` the answer this
+        choice stands for), `sent` (no sign in time, or none possible: an ask without
+        answers of its own, whose record names no `chosen`, so a 👎 would look the same; the
+        agent's server decides whether it counts, never the console), or `unavailable` (no
+        live connection or no own record: nothing was sent)."""
         wait = answers.CONFIRM_WAIT_SEC if wait is None else wait
+        agent, ask = target
         want = answers.chosen_text(ask.answers, req.choice)
 
         def shown() -> bool:
-            target = self.fleet.answer_target(self.anchor(), req.ask)
-            now = target[1] if target else None
-            return now is not None and now.answered and (not want or now.chosen == want)
+            now = self.fleet.open_ask(agent, req.ask)
+            return now is not None and now.answered and now.chosen == want
 
         before = shown()
         if self.reader is None or not await self.reader.answer(req, name):
             return "unavailable"
-        if before:
-            return "sent"   # the record showed this answer already: nothing to tell apart
+        if before or not want:
+            return "sent"   # shown already, or the record cannot tell this answer apart
         loop = asyncio.get_running_loop()
         deadline = loop.time() + wait
         wake = asyncio.Event()

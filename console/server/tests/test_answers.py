@@ -26,6 +26,7 @@ NOW = time.time()
 NKEY = "UDXU4RCSJNZOIQHZNWXHXORDPRTGNJAHAHFRGZNEEJCPQTT2M7NFCNF4"
 A = agent_name("dion", NKEY)     # owner dion, trusts carol; home dev
 B = agent_name("erin", NKEY)     # owner erin, trusts nobody; home ops
+C = agent_name("mallory", NKEY)  # owner mallory, trusts nobody; home dev (a shadow)
 GO_ASK = "n1:dev:2105"
 ABC_ASK = "n1:dev:2106"
 B_ASK = "n1:ops:7"
@@ -70,7 +71,7 @@ class Feed:
 
 
 def fleet_of(asks_a: list[OpenAsk] | None = None, release: str = "v0.111.0",
-             state: str = "online") -> tuple[Fleet, Feed]:
+             state: str = "online", shadow: OpenAsk | None = None) -> tuple[Fleet, Feed]:
     f = Fleet()
     feed = Feed(f)
     feed(f"presence.dion.{A}", encode_presence(state, "", "agent-a",
@@ -83,6 +84,11 @@ def fleet_of(asks_a: list[OpenAsk] | None = None, release: str = "v0.111.0",
         asks_a if asks_a is not None else [go_ask(), abc_ask()], int(NOW), home="dev"))
     feed(f"presence.ask.ops.{B}", encode_ask_record(
         [OpenAsk(B_ASK, "approval", "erin", "Deploy?", int(NOW) - 10)], int(NOW), home="ops"))
+    if shadow is not None:   # another agent of the home lists the same ask id
+        feed(f"presence.mallory.{C}", encode_presence("online", "", "agent-c",
+                                                      PresenceCard(release="v0.111.0")))
+        feed(f"presence.attest.{C}.v1", attestation(C, "mallory", []))
+        feed(f"presence.ask.dev.{C}", encode_ask_record([shadow], int(NOW), home="dev"))
     return f, feed
 
 
@@ -250,8 +256,24 @@ def test_answer_check_names_its_refusal(case: str, expect: str) -> None:
     r = req(choice="A" if case == "choice" else "go",
             card="0" * 64 if case == "card" else None,
             of=go_ask(decision="Merge PR 119 into main") if case == "other wording" else None)
-    state, ask = view.answer_check(r)
-    assert state == expect and (ask is not None) == (expect == "ok")
+    state, target = view.answer_check(r)
+    assert state == expect and (target is not None) == (expect == "ok")
+    if target is not None:
+        assert target == (A, go_ask())
+
+
+def test_an_ask_id_two_records_list_is_answered_from_nowhere() -> None:
+    """The coordinator's read of #600: an agent whose record lists another agent's ask id
+    (in the same home, so the decoder takes it) could shadow it with its own wording. Such
+    an id takes no console answer (409 `ambiguous`), and no row offers the buttons, also
+    not for a reader the shadowing agent does not name."""
+    f, _feed = fleet_of(shadow=go_ask(decision="Delete the main branch"))
+    assert f.holders(GO_ASK) == sorted([A, C])
+    view, _r = view_of(f)
+    assert view.answer_check(req())[0] == "ambiguous"
+    rows = {r["id"]: r for r in f.asks("dion") if r["by"] == A}
+    assert rows[GO_ASK]["card"]["console_answer"] is False
+    assert rows[ABC_ASK]["card"]["console_answer"] is True
 
 
 async def test_answer_ask_waits_for_the_record_to_show_it() -> None:
@@ -260,15 +282,35 @@ async def test_answer_ask_waits_for_the_record_to_show_it() -> None:
     f, feed = fleet_of()
     view, reader = view_of(f)
     r = req(choice="no")
-    assert await view.answer_ask(r, go_ask(), "dion", wait=0.05) == "sent"
+    target = (A, go_ask())
+    assert await view.answer_ask(r, target, "dion", wait=0.05) == "sent"
+    # the record shows another answer (a 👍 in the chat): not this one
+    reader.on_send = lambda: (feed(f"presence.ask.dev.{A}", encode_ask_record(
+        [go_ask(answered=True, chosen="go"), abc_ask()], int(NOW), home="dev")), view.fire())
+    assert await view.answer_ask(r, target, "dion", wait=0.1) == "sent"
     reader.on_send = lambda: (feed(f"presence.ask.dev.{A}", encode_ask_record(
         [go_ask(answered=True, chosen="no-go"), abc_ask()], int(NOW), home="dev")), view.fire())
-    assert await view.answer_ask(r, go_ask(), "dion", wait=2) == "confirmed"
+    assert await view.answer_ask(r, target, "dion", wait=2) == "confirmed"
     # the record already shows that answer (a 👎 in the chat): nothing to tell apart
     reader.on_send = None
-    assert await view.answer_ask(r, go_ask(), "dion", wait=2) == "sent"
+    assert await view.answer_ask(r, target, "dion", wait=2) == "sent"
     reader.ok = False
-    assert await view.answer_ask(r, go_ask(), "dion", wait=0.05) == "unavailable"
+    assert await view.answer_ask(r, target, "dion", wait=0.05) == "unavailable"
+
+
+async def test_an_ask_without_answers_is_never_confirmed() -> None:
+    """The coordinator's read of #600: an ask without answers of its own records no
+    `chosen`, so `answered` alone cannot tell a go from a no: such an answer is `sent`,
+    never a false `confirmed`."""
+    bare = go_ask(answers=())
+    f, feed = fleet_of([bare])
+    view, reader = view_of(f)
+    reader.on_send = lambda: (feed(f"presence.ask.dev.{A}", encode_ask_record(
+        [go_ask(answers=(), answered=True)], int(NOW), home="dev")), view.fire())
+    r = req(choice="go", of=bare)
+    assert view.answer_check(r)[0] == "ok"
+    assert await view.answer_ask(r, (A, bare), "dion", wait=2) == "sent"
+    assert len(reader.sent) == 1
 
 
 # --- the route ------------------------------------------------------------------------------

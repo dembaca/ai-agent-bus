@@ -386,15 +386,15 @@ class Console:
             result = await asyncio.shield(first)
             return httpd.Response.json(result.doc, status=result.status, headers=API_HEADERS)
         view = self._view(self._session_token(headers))
-        state, ask = view.answer_check(req)
-        if ask is None:
+        state, target = view.answer_check(req)
+        if target is None:
             return self._answer_refused(state, {"unknown": 404, "expired": 410}.get(state, 409))
         slot = self.answer_bounds.take(who, req)
         if slot is None:
             return self._answer_refused("rate", 429)
         try:
-            sent = await view.answer_ask(req, ask, answers.display_name(operator.display,
-                                                                        operator.username))
+            sent = await view.answer_ask(req, target, answers.display_name(operator.display,
+                                                                           operator.username))
         except BaseException:
             self.answer_bounds.forget(who, req)
             slot.cancel()
