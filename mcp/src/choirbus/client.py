@@ -231,19 +231,7 @@ def attachment_texts(props: Mapping[str, Any], edit: Callable[[str], str]) -> di
     cards = out.get("attachments")
     if not isinstance(cards, list):
         return out
-    edited: list[Any] = []
-    for card in cards:
-        if isinstance(card, Mapping):
-            card = dict(card)
-            for key in ("title", "pretext", "text"):
-                if isinstance(card.get(key), str):
-                    card[key] = edit(card[key])
-            if isinstance(card.get("fields"), list):
-                card["fields"] = [{**f, "value": edit(f["value"])}
-                                  if isinstance(f, Mapping) and isinstance(f.get("value"), str) else f
-                                  for f in card["fields"]]
-        edited.append(card)
-    out["attachments"] = edited
+    out["attachments"] = links.card_texts(cards, edit)
     return out
 
 

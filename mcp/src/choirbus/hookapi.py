@@ -820,8 +820,8 @@ def _release() -> dict[str, Any]:
     riding on the read the Stop hook makes every turn end: the bridge's signed
     record when CB_RECORDS_URL is set (plan B piece 14b), else none.
     older: the newest is older than this server's version, decided where the
-    line is (RT-6.30 step 6).
-    source: "record", so the hook names the harness's marketplace (RT-6.30 step 8)."""
+    line is (RT-6.30 step 3).
+    source: "record", so the hook names the harness's marketplace (RT-6.30 step 6)."""
     if not release.records_configured():
         return {}
     state, _why = release.cached_record()

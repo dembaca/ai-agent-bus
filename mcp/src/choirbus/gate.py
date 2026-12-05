@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING
 
 from . import a2a, channel, identity, lease, owners, session_file, tasks
 from .model import Mark, Post
+from .natsbus import is_nats_user
 
 log = logging.getLogger(__name__)
 
@@ -319,9 +320,13 @@ async def names_coordinator(client: ChatPort, post: Post, guest: str = "") -> bo
 async def mentioned_agent_trusts(client: ChatPort, post: Post, author: str, me: str) -> bool:
     """RT-6.16 step 3: another agent the post @-mentions trusts its author (its
     description names them as owner or trusted): that one wakes and answers,
-    a "Not woken" here would only add noise. Reads the roster, never fails."""
-    prefix = re.escape(session_file.agent_prefix())
-    named = {n.lower() for n in re.findall(rf"@({prefix}[\w.-]*\w)", post.message)}
+    a "Not woken" here would only add noise. Reads the roster, never fails. A mention
+    counts by the registrar's prefix or as a NATS name, which has none since #274 (#599);
+    a NATS row matches by its username or its NATS name. Only the notice depends on it:
+    the trust is the mentioned agent's own circle, read below."""
+    prefix = session_file.agent_prefix().lower()
+    named = {n for m in re.findall(r"@([\w.-]*\w)", post.message)
+             if (n := m.lower()).startswith(prefix) or is_nats_user(n)}
     if not named or post.from_webhook:
         return False
     try:
@@ -331,7 +336,7 @@ async def mentioned_agent_trusts(client: ChatPort, post: Post, author: str, me: 
         return False
     own = lease.roster_self(client, me)  # its NATS name on plan B piece 2
     for r in rows:
-        if r.user_id and r.user_id != own and r.username.lower() in named:
+        if r.user_id and r.user_id != own and named & {r.username.lower(), r.user_id.lower()}:
             agent = await owners.read(client, r.user_id)
             if agent is not None and author.lower() in agent.display_circle():
                 return True

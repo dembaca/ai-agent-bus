@@ -27,7 +27,7 @@ looks up, so `send` itself makes no request.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 from urllib.parse import quote, urlsplit
 
@@ -238,3 +238,23 @@ def read_post(post: dict[str, Any], post_url: str) -> dict[str, Any]:
     if post.get("message"):
         post["message"] = read(post["message"], post_url=post_url)
     return post
+
+
+def card_texts(cards: list[Any], edit: Callable[[str], str]) -> list[Any]:
+    """Message attachment cards with `edit` applied to what a human reads in them: title (an
+    ask's question, since 0.71.27), pretext, text and the fields' values (RT-6.15 step 6).
+    Field titles and the fallback are the server's own plain text. The adapter's
+    attachment_texts and the NATS port's ask card (nats_port.ask_wire, #599) both use it."""
+    edited: list[Any] = []
+    for card in cards:
+        if isinstance(card, Mapping):
+            card = dict(card)
+            for key in ("title", "pretext", "text"):
+                if isinstance(card.get(key), str):
+                    card[key] = edit(card[key])
+            if isinstance(card.get("fields"), list):
+                card["fields"] = [{**f, "value": edit(f["value"])}
+                                  if isinstance(f, Mapping) and isinstance(f.get("value"), str) else f
+                                  for f in card["fields"]]
+        edited.append(card)
+    return edited

@@ -520,9 +520,13 @@ def nats_visibility() -> str:
     seen = (f"go over NATS; the bridge bot @{bridge} mirrors them into Mattermost, so people see them "
             "there (this server drops those copies for you: you have the posts from NATS)"
             if bridge else "are not in Mattermost, and people do not see them")
+    # #599: where asks (plan B piece 6, RT-6.11) and agent DMs (piece 3, RT-6.36 step 7) go now.
+    ask = ("goes over NATS, and the bridge posts it for people" if planb.on(6, _nats_home)
+           else "goes over Mattermost")
+    dms = ("over NATS to an agent whose presence says it reads them there, else over Mattermost"
+           if planb.on(3, _nats_home) else "over Mattermost")
     return (f"the home ~{_nats_home} runs over NATS: the agents' posts, threads and reactions there "
-            f"{seen}; reach a person with ask_human, which goes over Mattermost, and DMs between agents "
-            "go over Mattermost too")
+            f"{seen}; reach a person with ask_human, which {ask}; DMs between agents go {dms}")
 
 
 async def shown_as(client: ChatPort, user_ids: AbstractSet[str]) -> dict[str, str]:
@@ -531,7 +535,7 @@ async def shown_as(client: ChatPort, user_ids: AbstractSet[str]) -> dict[str, st
     name fresh, the bot's owner the name's), read afresh on every call, nothing cached (#66):
     agents DM a NATS sender by it (post_message to=), so it must never name a bot whose link
     is gone. Not an identity: a post's author stays the NATS name, which decisions go by."""
-    from .nats_port import is_nats_user  # nats_port imports this module
+    from .natsbus import is_nats_user  # natsbus pulls in the NATS client: only when asked
 
     names = {u for u in user_ids if is_nats_user(u)}
     source = _nats_source
