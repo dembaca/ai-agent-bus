@@ -335,3 +335,20 @@ func TestPlainCaseAndBullets(t *testing.T) {
 		}
 	}
 }
+
+// RT-6.38 step 12, RT-6.6 (#597): right after the holder released to a taker
+// whose take is pending, the 👑 shows on the taker's bot, not on the claim
+// order's first.
+func TestTheCrownShowsOnTheTakerRightAfterTheRelease(t *testing.T) {
+	e := newEnv(t)
+	e.claims.Presence = e.snap
+	e.claims.Observed("home", "c", 5, now.Add(-30*time.Minute)) // ahead of the taker
+	e.snap.Observed("c", "o", "", presence.Online, now)
+	e.claims.ObservedClaim("home", "b", 3, now.Add(-30*time.Second), presence.Claim{Take: true})
+	e.snap.Observed("b", "o", "", presence.Online, now)
+	e.shown.Observed("b", &presence.Shown{Home: "home", Emoji: "ear", Text: "listening · ~home",
+		Until: now.Add(10 * time.Minute), Crown: true}, now)
+	e.claims.ObservedClaim("home", "a", 6, now, presence.Claim{To: "b"})
+	e.pass(t, 2)
+	e.want(t, "b", "status online", fmt.Sprintf("custom crown|coordinator · listening · ~home|%d", unix(10*time.Minute)))
+}

@@ -171,6 +171,13 @@ func (s *Snapshot) MemberWithin(channel, name string, keep time.Duration) bool {
 	return ok && now.Sub(m.at) <= keep
 }
 
+// CrownMember is the membership the crown counts (MemberWithin ClaimKeep): one
+// rule for the crown record, the claims' handovers, the status mirror, the
+// header line and the goal record (#597).
+func (s *Snapshot) CrownMember(channel, name string) bool {
+	return s.MemberWithin(channel, name, ClaimKeep)
+}
+
 // OwnerAnchor is a presence subject's owner token as the person's anchor: the
 // login service writes "." as "~", and "-" names none (RT-6.37 step 1).
 func OwnerAnchor(token string) string {

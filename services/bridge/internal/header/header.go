@@ -206,8 +206,9 @@ type Writer struct {
 	Presence  presence.PresenceOf
 	Switches  Switches
 	Bots      Bots
-	// Member says whether an agent is a member of a channel; nil checks no
-	// membership (the claims alone), until the bridge reads memberships.
+	// Member says whether an agent is a member of a channel, as the crown
+	// counts it (presence.Snapshot.CrownMember, #597); nil checks no
+	// membership (the claims alone).
 	Member func(channel, name string) bool
 	Window time.Duration // presence freshness; 90 s when 0
 	// Possible says whether an agent name can ever have a bot of its own

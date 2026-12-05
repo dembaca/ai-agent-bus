@@ -408,3 +408,26 @@ func TestARefusalDoesNotOutliveTheGrant(t *testing.T) {
 		}
 	}
 }
+
+// RT-6.38 step 12, RT-6.46 (#597): right after the holder released to a taker
+// whose take is pending, the taker's record is accepted, the claim order's
+// first refused.
+func TestTheTakersRecordIsAcceptedRightAfterTheRelease(t *testing.T) {
+	e := newEnv(t)
+	e.w.Claims.Presence = e.snap
+	e.w.Claims.Observed("home", "agent-c", 3, now.Add(-30*time.Minute))
+	e.w.Claims.ObservedClaim("home", "agent-b", 4, now.Add(-30*time.Second), presence.Claim{Take: true})
+	e.snap.Observed("agent-b", "o", "", presence.Online, now)
+	e.snap.Observed("agent-c", "o", "", presence.Online, now)
+	e.w.Claims.ObservedClaim("home", "agent-a", 5, now, presence.Claim{To: "agent-b"})
+	if _, err := e.w.Piece(context.Background(), "agent-c", req(t, payload(validGoals()))); err == nil ||
+		!strings.Contains(err.Error(), "crown holder") {
+		t.Fatalf("the claim order's first: %v", err)
+	}
+	if _, err := e.w.Piece(context.Background(), "agent-b", req(t, payload(validGoals()))); err != nil {
+		t.Fatal(err)
+	}
+	if e.pub.calls != 1 {
+		t.Fatalf("%d calls", e.pub.calls)
+	}
+}

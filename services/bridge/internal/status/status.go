@@ -83,8 +83,9 @@ type Mirror struct {
 	Claims   *presence.Claims
 	Switches Switches
 	Bots     Bots
-	// Member says whether an agent is a member of a channel; nil checks no
-	// membership (the claims alone), until the bridge reads memberships.
+	// Member says whether an agent is a member of a channel, as the crown
+	// counts it (presence.Snapshot.CrownMember, #597); nil checks no
+	// membership (the claims alone).
 	Member func(channel, name string) bool
 	Window time.Duration // DefaultWindow when 0
 	Log    *slog.Logger

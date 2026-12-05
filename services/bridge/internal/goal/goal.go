@@ -207,7 +207,7 @@ type Writer struct {
 	Presence  presence.PresenceOf
 	Prefix    string // the goals subject prefix; "" takes DefaultPrefix
 	Window    time.Duration
-	Member    func(channel, name string) bool // nil checks no membership, until piece 5
+	Member    func(channel, name string) bool // as the crown counts it (Snapshot.CrownMember, #597); nil: none
 	Publisher Publisher
 }
 

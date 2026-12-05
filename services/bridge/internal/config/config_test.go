@@ -233,3 +233,29 @@ func TestTheAdminTokenIsNotThePostingToken(t *testing.T) {
 		}
 	}
 }
+
+// #597: the bridge reads the hosts' own CB_CROWN_BEAT_SEC as
+// lease.crown_beat_sec does: digits only, at least 15 s, else 60 s.
+func TestTheCrownBeatIsTheHostsSetting(t *testing.T) {
+	base := map[string]string{
+		"CB_BRIDGE_NATS_URL": "tls://nats.example:4222", "CB_BRIDGE_NATS_SEED_FILE": "/run/seed",
+		"CB_BRIDGE_MM_URL": "https://chat.example", "CB_BRIDGE_MM_TOKEN_FILE": "/run/token",
+		"CB_BRIDGE_MM_TEAM": "ai-agents", "CB_BRIDGE_HOMES": "nats-pilot",
+	}
+	for v, want := range map[string]time.Duration{"": 60 * time.Second, "30": 30 * time.Second,
+		"5": 15 * time.Second, "15": 15 * time.Second, "-30": 60 * time.Second, "+30": 60 * time.Second,
+		"30s": 60 * time.Second, " 30": 60 * time.Second, "abc": 60 * time.Second, "0": 15 * time.Second,
+		"99999999999999999999": 60 * time.Second} {
+		env := map[string]string{}
+		for k, val := range base {
+			env[k] = val
+		}
+		if v != "" {
+			env["CB_CROWN_BEAT_SEC"] = v
+		}
+		c, err := Load(mapEnv(env, nil))
+		if err != nil || c.CrownBeat != want {
+			t.Errorf("%q: %s %v, want %s", v, c.CrownBeat, err, want)
+		}
+	}
+}
