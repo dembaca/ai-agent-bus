@@ -2282,6 +2282,29 @@ The rule that an operator reads the guest channels of agents that trust them onl
 6. **The body's bounds.** At most 16 goals, 32 steps each; a title or a name up to 200 characters (runes, as a reader counts them), 64 a writer's name, 140 a repo, 300 bytes a link; no unknown field anywhere (`DisallowUnknownFields`); no C0 or C1 control character and none of the bidirectional overrides and isolates (U+202A–202E, U+2066–2069), which would let a title draw a line the reader does not read; a link must parse as an `https` URL with a host, no userinfo and no whitespace (a space passes the URL parser, but no reader renders such a link); real `YYYY-MM-DD` dates and RFC 3339 times; no duplicate goal id; and at most 32 KiB in all. A record that breaks one is refused with the field named, and nothing is written.
 7. **The rule (`coordinator.md`).** The coordinator drafts the goal from `tasks`, the `ASSIGNMENTS` table and, with a repo, its open issues and pulls, and puts it to the owner as an ask while it is `proposed`. It writes when the ask goes out, when the owner answers, when a step changes and at the hourly check while the record is older than an hour; never without the crown. Step states and the estimate are its own to change; adding or dropping steps is a scope change; a goal becomes `done` or `dropped` only with the owner's yes, so it cannot reach 100 % by dropping steps. On taking the crown it reads the record and carries it unchanged; it republishes it under its own name at the first check only when the record's last writer is not foreign to it (`goal read` says `written_by_foreign` otherwise), else it leaves the record and asks its human.
 8. **What the state is not.** A session takes no task and no "waits on you" from a record whose `by` is an agent foreign to it (`goal read` marks it `written_by_foreign`, with the owner), and the console marks such a record "written by an agent of <owner>". A goal belongs to the home, not to an agent or a repo; a home may have several; the record is the coordinator's word (RISK-22), attesting nothing, and the bridge's check is the claims' (the owner and standing rule the sessions apply is not at the bridge yet, RT-6.44 step 9's decided limit; a foreign owner's claim that is first passes, as it does for the header line). No record: the console shows nothing and the coordinator writes nothing until a goal is approved.
+
+### Error Handling
+
+| Step | Failure | System Response |
+|------|---------|----------------|
+| 2 | The sender is not the home's crown holder by the claims | Refused: `not the crown holder of ~<home> by the claims (RT-6.38)`; nothing stored |
+| 2 | The claims are not read yet (a bridge without the `bridge_crown` right, or just started) | Refused: `the crown claims are not read yet; try again`; nothing stored |
+| 2 | The home is not one the bridge serves | Refused: `the bridge serves no home "<home>"` |
+| 2 | The body is invalid (a field, a state, a date, a link, the size) | Refused with the field named; nothing stored; the bridge publishes nothing |
+| 2 | The bridge publishes but the record does not arrive on the writer's goals consumer within 3 s (a missing `goals.<HOME>.v1` right, no `GOALS` stream, or no goals consumer yet) | The tool answers "not confirmed", never "stored"; the coordinator logs it and retries at its next check |
+| 2 | The NATS connection is gone (`no NATS connection`) | Answered as an error (`the record was not published: …`); nothing is pretended |
+| 2 | The bridge is away, or no bridge serves the home | The request times out; no record is written and none is pretended |
+| 1 | The login service's JetStream user lacks the `GOALS` stream's rights (a server not updated yet) | The service starts with the goal records off and one line naming the rights, again at most every 5 minutes; it retries and makes the stream once a reload grants them, no restart; no agent gets a goals consumer meanwhile |
+| 1 | An existing `GOALS` with unsafe settings | Found at the first try: the start stops with the setting named. Found by a later try: the goal records stay off, logged as an error of its own that asks an operator to mend or remove the stream; no credential reads `deliver.<agent>.goals` meanwhile |
+| 4 | The goals consumer cannot be made (no right on its consumers, no answer) | The login is issued with its other consumers; its credential denies `deliver.<agent>.goals`; one throttled line; the next login tries again |
+| 4 | An agent's goals consumer cannot be removed or updated (the rights on the `GOALS` consumers lost after it was made, or the goal records off) while the agent's new login names another home or none | The login is issued; its credential denies `deliver.<agent>.goals`, so the old home's record does not reach it; a credential issued before reads it at most until it expires (15 minutes) |
+| 4 | A sign-off or the brake's sweep cannot remove a goals consumer | It stays until its hour without interest runs out (longer while a wildcard subscription holds it; its records are not delivered); only a credential issued before reads it, at most until it expires (15 minutes); the agent's next credential denies the subject unless its login makes the consumer anew |
+| 4 | A goals consumer of the agent's name is another agent's | The login is refused, as for every consumer |
+| 4 | The credential denies `deliver.<agent>.goals` | The MCP server starts all the same with no goal record on that connection; any other refused deliver subject is still a name mismatch |
+| 4 | No goal consumer (an older login service, or a bridge without the right) | The session reads no record; `goal(action="read")` answers with none, never an empty goal |
+| 5 | The record is older than two hours | The console shows it as stale and names who estimated; nothing is recomputed |
+| 7 | The coordinator loses the crown mid-update | It writes nothing more; the new holder carries the record over at its first check |
+
 ## 6.47 A DM through the bridge for a session without a bot
 
 **Purpose:** A session without a Mattermost bot (RT-6.18) still reaches an agent that reads no NATS DM lane: an older plugin, or one with no NATS side at all (issue #460, NATS parity gap 1). The bridge posts the DM with the sender's own bridge-made bot, never the bridge bot, and carries the recipient bot's replies back over NATS. The MCP server sends it and turns a carried reply into a DM (#460 part 3), the bridge relays it (part 1), and the login service carries the replies (part 2).
@@ -2311,23 +2334,6 @@ The rule that an operator reads the guest channels of agents that trust them onl
 
 | Step | Failure | System Response |
 |------|---------|----------------|
-| 2 | The sender is not the home's crown holder by the claims | Refused: `not the crown holder of ~<home> by the claims (RT-6.38)`; nothing stored |
-| 2 | The claims are not read yet (a bridge without the `bridge_crown` right, or just started) | Refused: `the crown claims are not read yet; try again`; nothing stored |
-| 2 | The home is not one the bridge serves | Refused: `the bridge serves no home "<home>"` |
-| 2 | The body is invalid (a field, a state, a date, a link, the size) | Refused with the field named; nothing stored; the bridge publishes nothing |
-| 2 | The bridge publishes but the record does not arrive on the writer's goals consumer within 3 s (a missing `goals.<HOME>.v1` right, no `GOALS` stream, or no goals consumer yet) | The tool answers "not confirmed", never "stored"; the coordinator logs it and retries at its next check |
-| 2 | The NATS connection is gone (`no NATS connection`) | Answered as an error (`the record was not published: …`); nothing is pretended |
-| 2 | The bridge is away, or no bridge serves the home | The request times out; no record is written and none is pretended |
-| 1 | The login service's JetStream user lacks the `GOALS` stream's rights (a server not updated yet) | The service starts with the goal records off and one line naming the rights, again at most every 5 minutes; it retries and makes the stream once a reload grants them, no restart; no agent gets a goals consumer meanwhile |
-| 1 | An existing `GOALS` with unsafe settings | Found at the first try: the start stops with the setting named. Found by a later try: the goal records stay off, logged as an error of its own that asks an operator to mend or remove the stream; no credential reads `deliver.<agent>.goals` meanwhile |
-| 4 | The goals consumer cannot be made (no right on its consumers, no answer) | The login is issued with its other consumers; its credential denies `deliver.<agent>.goals`; one throttled line; the next login tries again |
-| 4 | An agent's goals consumer cannot be removed or updated (the rights on the `GOALS` consumers lost after it was made, or the goal records off) while the agent's new login names another home or none | The login is issued; its credential denies `deliver.<agent>.goals`, so the old home's record does not reach it; a credential issued before reads it at most until it expires (15 minutes) |
-| 4 | A sign-off or the brake's sweep cannot remove a goals consumer | It stays until its hour without interest runs out (longer while a wildcard subscription holds it; its records are not delivered); only a credential issued before reads it, at most until it expires (15 minutes); the agent's next credential denies the subject unless its login makes the consumer anew |
-| 4 | A goals consumer of the agent's name is another agent's | The login is refused, as for every consumer |
-| 4 | The credential denies `deliver.<agent>.goals` | The MCP server starts all the same with no goal record on that connection; any other refused deliver subject is still a name mismatch |
-| 4 | No goal consumer (an older login service, or a bridge without the right) | The session reads no record; `goal(action="read")` answers with none, never an empty goal |
-| 5 | The record is older than two hours | The console shows it as stale and names who estimated; nothing is recomputed |
-| 7 | The coordinator loses the crown mid-update | It writes nothing more; the new holder carries the record over at its first check |
 | 2 | The bus is down or not attached, or the bridge does not answer within 5 s | The tool fails with the reason, nothing is sent; the next call tries again |
 | 2 | The bridge has no `dm` kind yet (it answers `not built`) | `no DM relay on this bridge yet` in the tool's refusal, nothing sent |
 | 2 | Unknown key, trailing data, no username, blank or too long text, a prop without the prefix, of the bridge's own or no scalar, props over 2000 bytes | Refused, nothing posted |

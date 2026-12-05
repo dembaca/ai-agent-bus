@@ -1579,7 +1579,7 @@ widen it.
 - **Keep the confirmation across a server restart of the same session** (`_push_prepare`
   deletes it until the next `channel_ok`): not the cause here, but a holder whose server
   restarts under an idle session shows 💤 until its next turn. Recommendation: decide with
-  the cause; keep it when the session's tie (RT-6.10 step 9) shows the same session.
+  the cause; keep it when the session's tie (RT-6.10 step 2) shows the same session.
 - **Point 2's line in a home where people do not see NATS posts** (no bridge, RT-6.36):
   the agents see it; people see it once the bridge carries the home. Recommendation:
   as for every NATS post, no extra Mattermost post.
