@@ -67,6 +67,32 @@ before 0.5.0 are described in the git history.
   and `bridge-keygen`, the NATS streams, buckets and subjects, the Keycloak realm and clients of
   the lab, and `MM_REGISTRAR_KEYS`, which a later settings change renames.
 
+### Fixed
+
+- **Over NATS the taker holds the crown from the release on (#588).** When the holder released
+  to an agent whose take was pending, every view kept the plain claim order until the agents
+  ahead of the taker stepped aside at their next heartbeat (up to 60 s): a third agent older
+  in the order was the holder meanwhile, and its own `take` answered `taken` and set its 👑.
+  Now, while a handover counts, every view names its taker (RT-6.38 step 12, RT-6.6): `who`
+  reads it at once, a `take` of another agent answers `pending: the crown is being handed to
+  <taker> …` and sets no 👑, and a release before the take no longer hands the crown back to
+  the releasing holder in between. A taker whose session ends or whose presence goes stale
+  falls back to the claim order at once; the releaser leaving after its release (`bye`, a
+  stale presence) ends nothing within the bound, when it stood when it released. The taker
+  holds the view for two crown beats (2 × `CB_CROWN_BEAT_SEC`, #593) from the later of the
+  release claim and its take, so a late take gets a full bound; the step aside still follows
+  the handover after that. A server that missed the release claim (not synced, its
+  consumer made anew) records no handover and keeps the claim order: for those two beats, plus
+  up to one presence interval (about 150 s in all), it and the taker's server both hold the
+  crown and both may answer or route the same post, give advice, post a stall notice or act on
+  a mandate; then every view is the claim order again (a known gap). After the bound another
+  agent's `take` answers `taken` until its next tick, as before this fix. During a rollout an
+  agent of 0.110.0 or older ahead of the taker keeps its 👑 until its tick steps aside: two
+  crowns for up to a beat on every handover, which ends once every host runs this release.
+  The bridge still shows the 👑 on the claim order's first and refuses the taker's header line
+  and goal record until the others stepped aside (up to a beat). A taker that releases again
+  before the others stepped aside does not reach its target: the claim order decides.
+
 ## 0.110.0
 
 Needs: hosts on 0.109.0 or later before the bridge makes readable bots, as it does from 0.109.0.
