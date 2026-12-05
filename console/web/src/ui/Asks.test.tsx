@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import { mockApi } from "../api/mock"
 import type { Ask } from "../api/types"
-import { answeredText, answersOf, askKey, Asks, NewBadge, toggled, Unfolded } from "./Asks"
+import { answeredText, answersOf, askKey, Asks, canAnswer, choiceOf, NewBadge, REFUSED, toggled, Unfolded,
+  whyNotHere } from "./Asks"
 import css from "./Asks.css?raw"
 import { PostRow } from "./Detail"
 import { ANSWER_DISABLED, ANSWER_IN_MATTERMOST, answerDisabled, overNats, ThreadDrawer } from "./ThreadDrawer"
@@ -37,7 +38,7 @@ describe("Asks (#285)", () => {
   })
 
   const unfolded = (ask: Ask) =>
-    renderToStaticMarkup(<Unfolded ask={ask} fresh={0} onThread={() => {}} />)
+    renderToStaticMarkup(<Unfolded api={mockApi()} ask={ask} fresh={0} onThread={() => {}} />)
   const three = ["Ship it", "Hold until Monday", "Ask the owner"]
 
   it("answer 1: shows exactly the ask's own answers in order; an approval with none reads go / no-go", () => {
@@ -178,11 +179,11 @@ describe("Asks (#285)", () => {
     expect(html.match(/<button type="button" disabled/g)?.length).toBe(3)
   })
 
-  it("says answering comes with its own build, the human review being done", () => {
+  it("says where an ask is answered here and that it goes out under the operator's name", () => {
     const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[base]} onThread={() => {}} />)
-    expect(html).toContain("the human review of the console is done")
-    expect(html).toContain("answering here comes with its own build (#285)")
-    expect(html).not.toContain("until the human security review")
+    expect(html).toContain("answer here where an ask shows its buttons")
+    expect(html).toContain("goes out under your own")
+    expect(html).not.toContain("answering here comes with its own build")
   })
 })
 
@@ -192,7 +193,7 @@ describe("an ask over NATS (#380)", () => {
     context: "Asked over NATS.", decision: "Turn piece 6 on for dev", answers: ["go", "no-go"],
   }
   const unfolded = (ask: Ask) =>
-    renderToStaticMarkup(<Unfolded ask={ask} fresh={0} onThread={() => {}} />)
+    renderToStaticMarkup(<Unfolded api={mockApi()} ask={ask} fresh={0} onThread={() => {}} />)
 
   it("is a row of the same list, keyed by its NATS post id, marked over NATS", () => {
     const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[base, nats]} onThread={() => {}} />)
@@ -248,12 +249,14 @@ describe("an ask over NATS (#380)", () => {
     expect(toggled(both, askKey(mine)).has(askKey(theirs))).toBe(true)  // folding one keeps the other
   })
 
-  it("the mock's ask over NATS shows its two answers disabled, saying to answer in Mattermost", async () => {
+  it("the mock's ask over NATS may be answered here: its two answers enabled", async () => {
     const nats = (await mockApi().asks()).find((a) => overNats(a))!
     expect(nats.answers).toEqual(["go", "no-go"])
+    expect(canAnswer(nats)).toBe(true)
     const html = unfolded(nats)
-    expect(html.match(/<button type="button" disabled/g)).toHaveLength(2)
-    expect(html).toContain(`title="${ANSWER_IN_MATTERMOST}"`)
+    expect(html).not.toContain("<button type=\"button\" disabled")
+    expect(html.match(/aria-pressed="false"/g)).toHaveLength(2)
+    expect(html).not.toContain("Disabled:")
   })
 
   it("the reader the API gives the title only sees no card of it", () => {
@@ -282,5 +285,60 @@ describe("the mock's threads match its asks (#285, owner review)", () => {
     const html = renderToStaticMarkup(<>{page.posts.map((p) => <PostRow key={p.id} post={p} />)}</>)
     expect(html).toContain("documented")
     expect(html).toContain(page.posts[0].author)
+  })
+})
+
+describe("answering from the console (RT-6.43 step 14)", () => {
+  const card = "c".repeat(64)
+  const here: Ask = {
+    ...base, id: "n1:dev:2105", threadId: "n1:dev:2105", decision: "Turn piece 6 on for dev",
+    answers: ["go", "no-go"], cardSha256: card, cut: false, consoleAnswer: true,
+  }
+  const unfolded = (ask: Ask) =>
+    renderToStaticMarkup(<Unfolded api={mockApi()} ask={ask} fresh={0} onThread={() => {}} />)
+
+  it("sends only where the server says so, the card hash in hand, open, the operator's to answer", () => {
+    expect(canAnswer(here)).toBe(true)
+    for (const not of [
+      { ...here, consoleAnswer: false }, { ...here, consoleAnswer: undefined },
+      { ...here, cardSha256: undefined }, { ...here, cardSha256: "short" },
+      { ...here, end: "answered" as const }, { ...here, end: "expired" as const },
+      { ...here, forMe: false, mayAnswer: false }, { ...here, forMe: null, mayAnswer: null },
+    ]) expect(canAnswer(not)).toBe(false)
+  })
+
+  it("says where to answer instead, by the reason", () => {
+    expect(whyNotHere({ ...here, id: "8xqk3b1zwtrd5mfy6nqpe4hc1o" })).toContain("answered in the chat")
+    expect(whyNotHere({ ...here, consoleAnswer: undefined })).toBe(ANSWER_IN_MATTERMOST)
+    expect(whyNotHere({ ...here, consoleAnswer: false, cut: true })).toContain("whole wording")
+    expect(whyNotHere({ ...here, consoleAnswer: false, agentGone: true })).toContain("gone")
+    expect(whyNotHere({ ...here, consoleAnswer: false })).toContain("release")
+    const html = unfolded({ ...here, consoleAnswer: false, cut: true })
+    expect(html.match(/<button type="button" disabled/g)).toHaveLength(2)
+    expect(html).toContain("Disabled: the console does not hold this ask")
+  })
+
+  it("maps a position to the protocol's choice", () => {
+    expect(choiceOf(["go", "no-go"], 0)).toBe("go")
+    expect(choiceOf(["Yes", "No"], 1)).toBe("no")
+    expect(choiceOf(["a", "b", "c"], 2)).toBe("C")
+    expect(choiceOf(["a", "b", "c", "d"], 0)).toBe("A")
+  })
+
+  it("names every refusal the server gives in words", () => {
+    for (const state of ["card", "choice", "cut", "agent_gone", "agent_release", "expired", "unknown",
+                         "rate", "unavailable", "cross_site"]) {
+      expect(REFUSED[state]).toBeTruthy()
+    }
+  })
+
+  it("the mock takes an answer and shows the ask answered with it", async () => {
+    const api = mockApi()
+    const ask = (await api.asks()).find((a) => a.consoleAnswer === true)!
+    expect(await api.answerAsk(ask, "no")).toBe("confirmed")
+    const after = (await api.asks()).find((a) => a.id === ask.id)!
+    expect(after.end).toBe("answered")
+    expect(after.chosen).toBe("no-go")
+    expect(canAnswer(after)).toBe(false)
   })
 })

@@ -222,6 +222,31 @@ export interface Ask {
   answers?: string[]
   /** The answer a reaction picked; null for none or a reply. */
   chosen?: string | null
+  /** The SHA-256 of the ask's card as the server holds it (docs/protocol.md), which an
+   * answer from the console carries; absent from a server before console answers. */
+  cardSha256?: string
+  /** The record does not carry the ask's whole wording: answer it in the chat. */
+  cut?: boolean
+  /** The console may answer it (RT-6.43 step 14): an ask over NATS, whole, open, of a
+   * reachable agent whose release reads console answers. A hint; the server checks again. */
+  consoleAnswer?: boolean
+}
+
+/** What an answer from the console sends (docs/protocol.md): go or no for an ask with
+ * no answers or two (the first or the second), A to D by position for three or four. */
+export type AnswerChoice = "go" | "no" | "A" | "B" | "C" | "D"
+
+/** `POST /v1/asks/answer` went out: `confirmed` once the agent's record showed it,
+ * `sent` when the agent did not show it within 5 s (its server decides whether it counts). */
+export type AnswerSent = "confirmed" | "sent"
+
+/** Why the server sent no answer (RT-6.43 step 14), its `state` word. `login` names the
+ * path of a fresh login when the operator's login is older than 10 minutes. */
+export class AnswerRefused extends Error {
+  constructor(readonly state: string, readonly status: number, readonly login: string | null = null) {
+    super(`the answer was not sent: ${state}`)
+    this.name = "AnswerRefused"
+  }
 }
 
 /** A thread from the server's memory, paged, when the detail opens
@@ -531,6 +556,9 @@ export interface ConsoleApi {
   /** `POST /v1/notices/confirm?id=`: the owner's "Seen" on one of them (RT-6.34), the
    * console's one write; it is gone in every browser of that owner. */
   confirmNotice(id: string): Promise<NoticeSeen>
+  /** `POST /v1/asks/answer`: the operator's answer to an ask over NATS, published under
+   * their own name (RT-6.43 step 14); throws AnswerRefused when nothing was sent. */
+  answerAsk(ask: Ask, choice: AnswerChoice): Promise<AnswerSent>
   /** `GET /v1/groups`: the groups of the list and the panel's numbers (#283). */
   groups(by: GroupBy, scope: Scope): Promise<GroupsAnswer>
   /** `GET /v1/graph`: the graph beside the list, over the same scope (#353). */

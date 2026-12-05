@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react"
-import type { AgentCard, Ask, ConsoleApi, Operator } from "../api/types"
+import { AnswerRefused, isNatsPostId, type AgentCard, type AnswerChoice, type Ask, type ConsoleApi,
+  type Operator } from "../api/types"
 import { askerName } from "./agents"
 import { AgentLabel } from "./AgentList"
 import { loadThread } from "./threadPosts"
@@ -82,13 +83,16 @@ export function answeredText(ask: Ask): string {
  * the operator last opened the thread. A click on the
  * row unfolds it: the need's decision, the answer box and "Chat with agent". Asks
  * older than 24 h are expired; those of an agent without fresh presence "agent
- * gone" (RT-6.43 step 6). Everything that writes is disabled (ADR-015, addition of
- * 2026-11-28): the answer buttons say "answer in the chat for now", and for an ask
- * over NATS (#380, marked "over NATS" in its meta line) "answer in Mattermost, where
- * the bridge copies the ask". The need is plain text, never markup. */
-export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThread, notices = null }: {
+ * gone" (RT-6.43 step 6). The answer buttons send (RT-6.43 step 14) only where the server
+ * says the console may answer (`consoleAnswer`: an ask over NATS, whole, open, of a
+ * reachable agent on 0.111.0 or later); elsewhere they are disabled and say where to
+ * answer (whyNotHere). The need is plain text, never markup. */
+export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThread, notices = null,
+  onAnswered = () => {} }: {
   api: ConsoleApi
   asks: Ask[]
+  /** An answer went out from here: the asks are read again (RT-6.43 step 14). */
+  onAnswered?: () => void
   /** The warnings about the operator's own login key (Notices, RT-6.34): under the heading,
    * above the asks. */
   notices?: ReactNode
@@ -114,9 +118,10 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
         <div className="page-head__title">
           <h1>Asks</h1>
           <span className="page-head__sub">
-            {open} open · answer in the chat for now: the human review of the console is done
-            (2026-11-29), and answering here comes with its own build (#285); the console shows an
-            ask until the agent ends it.
+            {open} open · answer here where an ask shows its buttons (an ask over NATS of an agent
+            on release 0.111.0 or later), else in the chat; an answer here goes out under your own
+            name and counts like your reaction in the chat. The console shows an ask until the agent
+            ends it.
             {unmarked && <> "For you" is n/a until your own credential on the bus gives your anchor.</>}
           </span>
         </div>
@@ -170,7 +175,8 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
                     <NewBadge n={fresh} />
                   </button>
                 </div>
-                {isOpen && <Unfolded ask={ask} fresh={fresh} onThread={onThread} />}
+                {isOpen && <Unfolded api={api} ask={ask} fresh={fresh} onThread={onThread}
+                  onAnswered={onAnswered} />}
               </li>
             )
           })}
@@ -193,17 +199,17 @@ const CARD_PARTS = [["Context", "context"], ["Recommendation", "recommendation"]
  * recommendation and where are the ask's Markdown, rendered inert (#519,
  * markdown.tsx); the decision's wording, which an approval counts for, is plain
  * text exactly as written, white space and line breaks kept. Long texts wrap,
- * never cut. The box's buttons are disabled. */
-export function Unfolded({ ask, fresh, onThread }: {
+ * never cut. The box's buttons send where the console may answer (AnswerHere). */
+export function Unfolded({ api, ask, fresh, onThread, onAnswered = () => {} }: {
+  api: ConsoleApi
   ask: Ask
   fresh: number
   onThread: (ask: Ask) => void
+  onAnswered?: () => void
 }) {
   const mine = ask.forMe === true || ask.mayAnswer === true
-  const expired = ask.end === "expired"
   const answered = ask.end === "answered"
   const list = answersOf(ask)
-  const decision = ask.decision?.trim() ?? ""
   return (
     <div className="asks__unfolded">
       <div className="asks__unfolded-main">
@@ -216,24 +222,7 @@ export function Unfolded({ ask, fresh, onThread }: {
             </div>
           ) : null
         })}
-        {mine && !answered && (
-          <div className="asks__box" aria-label="Answer">
-            {ask.kind === "approval" && (decision
-              ? <div className="asks__counts">
-                  <p>This counts as your approval of:</p>
-                  <p className="asks__text asks__decision">{ask.decision}</p>
-                </div>
-              : <p className="asks__counts muted">The ask states no decision of its own; read its thread before you answer.</p>
-            )}
-            {!ask.forMe && ask.human &&
-              <p className="muted small">Meant for {ask.human}; you may answer because the asking agent trusts you.</p>}
-            {!expired && list.length > 0 && <AnswerButtons answers={list} why={answerDisabled(ask)} />}
-            <p className="muted small asks__why">
-              {expired ? "Expired: older than 24 hours, an answer approves nothing."
-                : `Disabled: ${answerDisabled(ask)}.`}
-            </p>
-          </div>
-        )}
+        {mine && !answered && <AnswerBox api={api} ask={ask} answers={list} onAnswered={onAnswered} />}
         {(!mine || answered) && list.length > 0 && <AnswersText ask={ask} answers={list} />}
         {answered && <p className="muted">{answeredText(ask)}; the answer stands in the thread.</p>}
         {!mine && <p className="muted">This ask is not meant for you; you read it.</p>}
@@ -245,8 +234,145 @@ export function Unfolded({ ask, fresh, onThread }: {
   )
 }
 
+/** The answer box of an ask the operator may answer: the decision's wording an approval
+ * counts for, plain text exactly as written; for whom it is meant; the answers as buttons
+ * that send (AnswerHere) where the console may answer, else disabled with the reason. */
+function AnswerBox({ api, ask, answers, onAnswered }: {
+  api: ConsoleApi
+  ask: Ask
+  answers: string[]
+  onAnswered: () => void
+}) {
+  const expired = ask.end === "expired"
+  const decision = ask.decision?.trim() ?? ""
+  const here = canAnswer(ask)
+  return (
+    <div className="asks__box" aria-label="Answer">
+      {ask.kind === "approval" && (decision
+        ? <div className="asks__counts">
+            <p>This counts as your approval of:</p>
+            <p className="asks__text asks__decision">{ask.decision}</p>
+          </div>
+        : <p className="asks__counts muted">The ask states no decision of its own; read its thread before you answer.</p>
+      )}
+      {!ask.forMe && ask.human &&
+        <p className="muted small">Meant for {ask.human}; you may answer because the asking agent trusts you.</p>}
+      {!expired && answers.length > 0 && (here
+        ? <AnswerHere api={api} ask={ask} answers={answers} onAnswered={onAnswered} />
+        : <AnswerButtons answers={answers} why={whyNotHere(ask)} />)}
+      {(expired || !here) && <p className="muted small asks__why">
+        {expired ? "Expired: older than 24 hours, an answer approves nothing."
+          : `Disabled: ${whyNotHere(ask)}.`}
+      </p>}
+    </div>
+  )
+}
+
+/** Whether the console may answer this ask here (RT-6.43 step 14): the server said so for
+ * it (an ask over NATS, whole, open, of a reachable agent on a release that reads console
+ * answers) and gave its card hash. A hint: the server checks every point again. */
+export function canAnswer(ask: Ask): boolean {
+  return ask.consoleAnswer === true && typeof ask.cardSha256 === "string"
+    && ask.cardSha256.length === 64 && ask.end === "open"
+    && (ask.forMe === true || ask.mayAnswer === true)
+}
+
+/** Why an ask's buttons are disabled, and where to answer instead. */
+export function whyNotHere(ask: Ask): string {
+  if (!isNatsPostId(ask.id)) return "an ask in Mattermost is answered in the chat"
+  if (ask.consoleAnswer === undefined) return answerDisabled(ask)   // a server before console answers
+  if (ask.cut) return "the console does not hold this ask's whole wording: answer it in Mattermost"
+  if (ask.agentGone) return "the asking agent is gone, so an answer would be lost: answer in Mattermost"
+  return "the asking agent's release does not take answers from the console: answer in Mattermost"
+}
+
+/** The choice an answer at position `at` sends (docs/protocol.md): go or no for two
+ * answers (the first or the second), A to D by position for three or four. */
+export function choiceOf(answers: readonly string[], at: number): AnswerChoice {
+  if (answers.length === 2) return at === 0 ? "go" : "no"
+  return (["A", "B", "C", "D"] as const)[at]
+}
+
+/** What a refusal of the server (its `state`) means for the person. */
+export const REFUSED: Record<string, string> = {
+  card: "The ask changed since this page showed it. It is read again: check it and answer again.",
+  choice: "That answer is not one this ask offers.",
+  cut: "The console does not hold this ask's whole wording: answer it in Mattermost.",
+  agent_gone: "The asking agent is gone, so an answer now would be lost.",
+  agent_release: "The asking agent's release does not take answers from the console: answer in Mattermost.",
+  expired: "Older than 24 hours: an answer approves nothing.",
+  unknown: "This ask is no longer open for you.",
+  rate: "Too many answers in a short time: wait a few seconds and try again.",
+  unavailable: "The console has no connection to the bus right now: nothing was sent.",
+  cross_site: "Refused as a request from another site: nothing was sent.",
+}
+
+type Outcome = { kind: "sent" | "confirmed" } | { kind: "refused"; text: string; login: string | null }
+
+/** The answer buttons that send (RT-6.43 step 14): a click picks an answer, a second
+ * step sends it, so a stray click approves nothing. What went out, and what the server
+ * refused, is said below the buttons; a login older than 10 minutes gets the link to log
+ * in again first. Who answers is never sent: the server takes it from the login. */
+function AnswerHere({ api, ask, answers, onAnswered }: {
+  api: ConsoleApi
+  ask: Ask
+  answers: string[]
+  onAnswered: () => void
+}) {
+  const [picked, setPicked] = useState<number | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [outcome, setOutcome] = useState<Outcome | null>(null)
+  const send = async (at: number) => {
+    setBusy(true)
+    try {
+      const state = await api.answerAsk(ask, choiceOf(answers, at))
+      setOutcome({ kind: state })
+      onAnswered()
+    } catch (err) {
+      setOutcome(err instanceof AnswerRefused
+        ? { kind: "refused", login: err.state === "login_stale" ? err.login : null,
+            text: err.state === "login_stale"
+              ? "Your login is older than 10 minutes: log in again to answer."
+              : REFUSED[err.state] ?? `Not sent (${err.state}).` }
+        : { kind: "refused", login: null, text: "Not sent: the console did not answer." })
+      if (err instanceof AnswerRefused && err.state === "card") onAnswered()
+    } finally {
+      setBusy(false)
+      setPicked(null)
+    }
+  }
+  const sent = outcome?.kind === "sent" || outcome?.kind === "confirmed"
+  return (
+    <>
+      <div className={`asks__answers asks__answers--${answers.length === 2 ? "side" : "stack"}`}>
+        {answers.map((a, i) => (
+          <button key={a} type="button" disabled={busy || sent} aria-pressed={picked === i}
+            onClick={() => { setOutcome(null); setPicked(i) }}>
+            {answers.length > 2 && <kbd className="asks__key">{KEYS[i]}</kbd>}<span>{a}</span>
+          </button>
+        ))}
+      </div>
+      {picked !== null && !sent && (
+        <div className="asks__confirm" role="group" aria-label="Send the answer">
+          <p className="small">
+            Send “{answers[picked]}”? It goes out under your name and counts like your reaction in the
+            chat; the agent's server decides whether it approves.
+          </p>
+          <button type="button" disabled={busy} onClick={() => { void send(picked) }}>Send</button>
+          <button type="button" disabled={busy} onClick={() => setPicked(null)}>Cancel</button>
+        </div>
+      )}
+      {outcome?.kind === "confirmed" && <p className="small asks__why">Answered: the agent took it.</p>}
+      {outcome?.kind === "sent" && <p className="small asks__why">
+        Sent under your name. The agent has not shown it yet; its server decides whether it counts.</p>}
+      {outcome?.kind === "refused" && <p className="small asks__why" role="alert">
+        {outcome.text}{outcome.login && <> <a className="link" href={outcome.login}>Log in again</a></>}</p>}
+    </>
+  )
+}
+
 /** Exactly two answers stand side by side, without letters; more stand below each
- * other with a key cap A to D and the full text. Always disabled. */
+ * other with a key cap A to D and the full text. Disabled, with the reason. */
 function AnswerButtons({ answers, why }: { answers: string[]; why: string }) {
   if (answers.length === 2) {
     return (
