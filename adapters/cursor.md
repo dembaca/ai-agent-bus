@@ -16,6 +16,12 @@ Remove what the old setup left behind, or the session runs two bots:
 - an older `mattermost` entry in the global `~/.cursor/mcp.json` next to the
   `choirbus` one below.
 
+**Coming from ai-agent-bus** (0.110.0 or older): rename the `ai-agent-bus` entry in
+`mcp.json` to `choirbus`, start `choirbus-mcp` (`mattermost-ai-agent-bus-mcp` still works
+until 0.113.0) from a checkout of `dembaca/choirbus`, and call the scripts as
+`bin/choirbus-*.sh`; the rest is in the
+[0.111.0 entry of the CHANGELOG](../CHANGELOG.md#01110).
+
 `cursor-agent -p` (headless) needs a working login first: `cursor-agent login`, or
 `CURSOR_API_KEY` in its environment. Not yet tested live with the bus.
 
@@ -40,7 +46,7 @@ the global `~/.cursor/mcp.json`):
       "command": "uv",
       "args": [
         "run", "--locked",
-        "--project", "${userHome}/src/ai-agent-bus/mcp",
+        "--project", "${userHome}/src/choirbus/mcp",
         "choirbus-mcp"
       ],
       "env": {

@@ -545,7 +545,12 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # the code shown there, instead of "the page shows the code, approve only if it matches".
 # The rename to Choirbus, second step (#356): the scripts, the plugin, the skill and the tools
 # under their new names in the texts the model reads.
-_MODEL_TEXT_SHA256 = "25b245392f6050347c76e7a6242486f7717bbab9167e637c4c09ab65a045720e"
+# The rename's fourth step (#356): the instructions start "Choirbus <version>, agent bus";
+# the skill's description and headings say Choirbus, NATS and a bridge to Mattermost; the
+# hooks', the listener's and turnend.py's lines say "bus" where they said Mattermost or "AI
+# agent bus"; hooks.json's first sentence and the turn plugins' notice titles say Choirbus;
+# SKILL.md no longer names the gone host hooks' MM_REGISTER=always.
+_MODEL_TEXT_SHA256 = "3b5d8a009347757c70d1a982a469f9c170494a194f685637fac9431aca2dd124"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

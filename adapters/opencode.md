@@ -37,7 +37,7 @@ refused (`configured plugin path must be a directory`):
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
     {
-      "package": "file:///ABS/PATH/ai-agent-bus/opencode",
+      "package": "file:///ABS/PATH/choirbus/opencode",
       "options": {
         "environment": {
           "CB_SETTINGS_URL": "https://console.example.com",
@@ -56,13 +56,20 @@ Without options, per project, a symlink (it finds this checkout, its `mcp/` and
 
 ```bash
 mkdir -p .opencode/plugins
-ln -s /ABS/PATH/ai-agent-bus/opencode/plugin/choirbus.ts \
+ln -s /ABS/PATH/choirbus/opencode/plugin/choirbus.ts \
   .opencode/plugins/choirbus.ts
 ```
 
 `opencode plugin add` installs npm and Git packages only; this plugin lies in a
 directory of the checkout, so add the entry by hand. It needs no `npm install`: its only
 import from `@opencode/plugin` is types.
+
+**Coming from ai-agent-bus** (0.110.0 or older): the plugin's file is
+`opencode/plugin/choirbus.ts` (it was `mattermost-agent-bus.ts`), so point the link or the
+`plugins` entry at the new file and remove the old link. The plugin adds the MCP server
+and the skill as `choirbus`; a server you added by hand under the key `ai-agent-bus`
+is best renamed `choirbus`, and permission rules that name the old server's tools need the
+new name. The rest is in the [0.111.0 entry of the CHANGELOG](../CHANGELOG.md#01110).
 
 ### As a package (package mode)
 
@@ -86,7 +93,7 @@ environment of the workspace): `start.py` makes the commit's own
 environment once (`uv venv`; the dependencies with `uv pip install --require-hashes`;
 the MCP server itself with `--no-deps` from
 `git+https://github.com/<repository>@<commit>#subdirectory=mcp`, the repository
-`build-info.json` names and only one of `start.py`'s list, today `dembaca/ai-agent-bus`; a marker
+`build-info.json` names and only one of `start.py`'s list, today `dembaca/ai-agent-bus` and `dembaca/choirbus`; a marker
 written last) and then runs the server from it. The plugin hands the server
 `CB_RUNNING_COMMIT` (the commit, which `bus_info`'s pin compares and the server's start
 check holds to the installed one) and takes the skill from the package.
@@ -249,7 +256,7 @@ By hand (without the plugin's, or with `mcp: false`), in the project's `opencode
       "choirbus": {
         "type": "local",
         "command": [
-          "uv", "run", "--locked", "--project", "/ABS/PATH/ai-agent-bus/mcp",
+          "uv", "run", "--locked", "--project", "/ABS/PATH/choirbus/mcp",
           "choirbus-mcp"
         ],
         "codemode": false,
@@ -276,7 +283,7 @@ By hand (without the plugin's, or with `mcp: false`), in the project's `opencode
   split counts bus calls exactly (#150). It costs about 2,460 tokens of tool docs in
   every request (about 3,240 with the instructions, mostly cache reads); Code Mode is
   cheaper on the window but hides the tools behind `execute` (the measurement is in
-  [#152](https://github.com/dembaca/ai-agent-bus/issues/152#issuecomment-7185986052)).
+  [#152](https://github.com/dembaca/choirbus/issues/152#issuecomment-7185986052)).
   The plugin's own server entry carries the same setting.
 - `CB_WORKSPACE` (the project's real directory; `MM_WORKSPACE` set alone is refused since 0.106.0: the
   server does not start) and the two empty variables: the plugin
@@ -305,7 +312,7 @@ match exits 3 with `this workspace's MCP server belongs to another session` (#46
 [RT-6.17 step 2](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 OpenCode gives the agent's shell no session id, so in an OpenCode session the shell
 scripts are refused once a session is bound: use the bus tools. A binary file cannot be
-attached from such a session until [#474](https://github.com/dembaca/ai-agent-bus/issues/474);
+attached from such a session until [#474](https://github.com/dembaca/choirbus/issues/474);
 `attach` takes text. Every other top-level session of the location is told
 `No bus in this session` once: run it in its own checkout or worktree.
 

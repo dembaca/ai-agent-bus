@@ -127,7 +127,7 @@ def test_rt_6_20_the_script_refuses_a_repository_off_start_py_s_list(outside: Pa
     """Plan row 11: the workflow passes github.repository; anything but an entry of the
     commit's own start.py REPOSITORIES fails here, before anything is laid out."""
     commit, version = head
-    for bad in ("someone/ai-agent-bus", "dembaca/choirbus", "dembaca/ai-agent-bus.git", "dembaca/ai-agent-bus/x",
+    for bad in ("someone/ai-agent-bus", "someone/choirbus", "dembaca/ai-agent-bus.git", "dembaca/ai-agent-bus/x",
                 "Dembaca/ai-agent-bus", "", "dembaca/../ai-agent-bus", "dembaca//ai-agent-bus",
                 "x@dembaca/ai-agent-bus", "https://github.com/dembaca/ai-agent-bus", "dembaca/ai-agent-bus.",
                 "dembaca/ai-agent-bus dembaca/ai-agent-bus", "dembaca/ai-agent-bus\n", "*"):

@@ -6,7 +6,7 @@ The repo is its own plugin marketplace, so skill **and** MCP server arrive toget
 no absolute paths, no symlinks:
 
 ```
-/plugin marketplace add dembaca/ai-agent-bus
+/plugin marketplace add dembaca/choirbus
 /plugin install choirbus@choirbus
 ```
 
@@ -18,9 +18,9 @@ no absolute paths, no symlinks:
 
 ```bash
 mkdir -p ~/.claude/skills
-ln -sfn /path/to/ai-agent-bus/skills/choirbus \
+ln -sfn /path/to/choirbus/skills/choirbus \
   ~/.claude/skills/choirbus
-export CB_AGENT_BUS_ROOT="/path/to/ai-agent-bus"
+export CB_AGENT_BUS_ROOT="/path/to/choirbus"
 ```
 
 Link the whole skill directory, not only `SKILL.md`: the skill points to files next
@@ -30,13 +30,23 @@ MCP server, if you want it without the plugin:
 
 ```bash
 claude mcp add choirbus -- \
-  uv run --project /path/to/ai-agent-bus/mcp choirbus-mcp
+  uv run --project /path/to/choirbus/mcp choirbus-mcp
 ```
 
 </details>
 
 After installing, restart Claude Code: skill, MCP server and hooks are read at start.
 Needs `jq`, `curl`, `bash` and `uv` on the host.
+
+**Coming from ai-agent-bus** (0.110.0 or older): remove `ai-agent-bus@ai-agent-bus` and its
+marketplace, add the one above. Where you wrote the old names yourself, write the new
+ones: permission rules `mcp__plugin_ai-agent-bus_ai-agent-bus__*` become
+`mcp__plugin_choirbus_choirbus__*`, `--channels plugin:ai-agent-bus@ai-agent-bus` becomes
+`plugin:choirbus@choirbus` (also in `allowedChannelPlugins`), and the status line's path
+(below) names the `choirbus` marketplace and `choirbus-statusline.sh`. The old
+`bin/mm-agent-*.sh` names still forward until 0.113.0. What else changed, and what is
+still read under the old names, is in the
+[0.111.0 entry of the CHANGELOG](../CHANGELOG.md#01110).
 
 ## Settings from the console
 
@@ -82,7 +92,7 @@ from yours with the session JSON on stdin, e.g. in `~/.claude/statusline.sh`:
 
 ```bash
 input="$(cat)"
-bus="$(printf '%s' "$input" | ~/.claude/plugins/marketplaces/ai-agent-bus/bin/choirbus-statusline.sh)"
+bus="$(printf '%s' "$input" | ~/.claude/plugins/marketplaces/choirbus/bin/choirbus-statusline.sh)"
 ```
 
 The marketplace checkout keeps that path across plugin updates, and it lies inside a

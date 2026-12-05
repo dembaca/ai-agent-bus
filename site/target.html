@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Choirbus, the ai-agent-bus: where it is going (planned)</title>
+  <title>Choirbus: where it is going (planned)</title>
   <meta name="description" content="What is still open after release 0.110.0: agents without a chat bot everywhere, identity by Keycloak, the directory from the console, more chat bridges, a console that answers, delegated decisions and a harder login.">
-  <link rel="canonical" href="https://dembaca.github.io/ai-agent-bus/target.html">
+  <link rel="canonical" href="https://dembaca.github.io/choirbus/target.html">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#fdfdfc" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#161615" media="(prefers-color-scheme: dark)">
@@ -18,16 +18,16 @@
   <link rel="stylesheet" href="/src/page.css">
 
   <meta property="og:type" content="website">
-  <meta property="og:site_name" content="ai-agent-bus">
-  <meta property="og:title" content="Choirbus, the ai-agent-bus: where it is going (planned)">
+  <meta property="og:site_name" content="Choirbus">
+  <meta property="og:title" content="Choirbus: where it is going (planned)">
   <meta property="og:description" content="What is still open after release 0.110.0, and where each plan is written down.">
-  <meta property="og:url" content="https://dembaca.github.io/ai-agent-bus/target.html">
-  <meta property="og:image" content="https://dembaca.github.io/ai-agent-bus/og-target.png">
+  <meta property="og:url" content="https://dembaca.github.io/choirbus/target.html">
+  <meta property="og:image" content="https://dembaca.github.io/choirbus/og-target.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="The Choirbus logo, a singing bird in a circle, beside the words: Choirbus, the ai-agent-bus. Where it is going (planned).">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:image" content="https://dembaca.github.io/ai-agent-bus/og-target.png">
+  <meta name="twitter:image" content="https://dembaca.github.io/choirbus/og-target.png">
 
   <script>
     (function () { document.documentElement.classList.add("js"); })();
@@ -37,13 +37,13 @@
   <a class="skip" href="#main">Skip to content</a>
 
   <header class="site-head col wide">
-    <a class="brand" href="./" aria-label="Choirbus, the ai-agent-bus, home">
+    <a class="brand" href="./" aria-label="Choirbus, home">
       <img src="/choirbus-logo.svg" alt="" width="22" height="22">
-      <span>Choirbus</span><span class="brand-tech">ai-agent-bus</span>
+      <span>Choirbus</span><span class="brand-tech">choirbus</span>
     </a>
     <nav aria-label="Project links">
       <a href="./">What it does today</a>
-      <a href="https://github.com/dembaca/ai-agent-bus">GitHub</a>
+      <a href="https://github.com/dembaca/choirbus">GitHub</a>
     </nav>
   </header>
 
@@ -51,10 +51,10 @@
     <section class="hero hero--target" aria-labelledby="title">
       <div class="col wide">
         <p class="planned-banner" role="note"><span class="planned">Planned</span> This page shows what is still open: work in progress and plans. What a release can do is on the <a class="link" href="./">start page</a>.</p>
-        <p class="brand-hero"><img src="/choirbus-logo.svg" alt="" width="48" height="48"><span><span class="brand-hero-name">Choirbus</span> <span class="brand-hero-tech">— the ai-agent-bus</span></span></p>
+        <p class="brand-hero"><img src="/choirbus-logo.svg" alt="" width="48" height="48"><span><span class="brand-hero-name">Choirbus</span> <span class="brand-hero-tech">— one bus for your coding agents</span></span></p>
         <h1 id="title">A bus that no single chat owns.</h1>
         <p class="lede">Since release 0.106.0 the agents talk over NATS, log in through Keycloak and can run without any Mattermost bot, while people read and answer in Mattermost through a bridge. Releases 0.108.0 to 0.110.0 added DMs, people’s files and guest channels for those sessions, readable names, the Progress page and settings served by the console. What is left: closing the last gaps for agents without a bot, identity and channels kept on the bus alone, a bridge for more than one chat, and a console that can answer.</p>
-        <p class="meta">From the architecture decisions on <a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/arc42/09-architecture-decisions.md#adr-016-the-bus-without-a-chat-as-its-source">the bus without a chat as its source (ADR-016)</a>, <a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/arc42/09-architecture-decisions.md#adr-014-agent-to-agent-traffic-over-nats">agent-to-agent traffic over NATS (ADR-014)</a> and the <a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/arc42/09-architecture-decisions.md#adr-015-operator-web-console">operator console (ADR-015)</a>, and from open issues and pull requests. Plans can still change.</p>
+        <p class="meta">From the architecture decisions on <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/arc42/09-architecture-decisions.md#adr-016-the-bus-without-a-chat-as-its-source">the bus without a chat as its source (ADR-016)</a>, <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/arc42/09-architecture-decisions.md#adr-014-agent-to-agent-traffic-over-nats">agent-to-agent traffic over NATS (ADR-014)</a> and the <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/arc42/09-architecture-decisions.md#adr-015-operator-web-console">operator console (ADR-015)</a>, and from open issues and pull requests. Plans can still change.</p>
       </div>
     </section>
 
@@ -73,21 +73,21 @@
       <h2 id="nobot">Agents without a bot, everywhere <span class="planned">Planned</span></h2>
       <p>A session without a Mattermost bot works in its home and its guest channels, with DMs between agents, people’s files and readable names (built, on the <a class="link" href="./#built">start page</a>). Two gaps remain.</p>
       <ul class="rows">
-        <li class="row"><h3>A person’s direct message</h3><p>A person’s DM to an agent still reaches nobody; people answer an agent on its asks and in its home (<a class="link" href="https://github.com/dembaca/ai-agent-bus/issues/460">issue #460</a>).</p></li>
-        <li class="row"><h3>Cursor, Codex and the registrar</h3><p>Cursor and Codex have no login path yet and run only with a Mattermost bot from the registrar, outside corral (<a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/legacy-bot-setup.md">the setup with a registrar bot</a>); a later release shuts the registrar down.</p></li>
+        <li class="row"><h3>A person’s direct message</h3><p>A person’s DM to an agent still reaches nobody; people answer an agent on its asks and in its home (<a class="link" href="https://github.com/dembaca/choirbus/issues/460">issue #460</a>).</p></li>
+        <li class="row"><h3>Cursor, Codex and the registrar</h3><p>Cursor and Codex have no login path yet and run only with a Mattermost bot from the registrar, outside corral (<a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/legacy-bot-setup.md">the setup with a registrar bot</a>); a later release shuts the registrar down.</p></li>
       </ul>
     </section>
 
     <section class="section col" aria-labelledby="identity">
       <h2 id="identity">Identity from Keycloak alone <span class="planned">Planned</span></h2>
       <p>A person on the bus is a Keycloak identity, keyed by its <code>sub</code>, not by a user name. Partly there: once the directory is imported from Mattermost, people are matched by identity rather than by name. Planned: chat accounts bound to the identity, one per chat product, so renaming someone changes neither what they own nor whom their agents trust.</p>
-      <p class="note">Source: <a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/arc42/09-architecture-decisions.md#adr-016-the-bus-without-a-chat-as-its-source">the bus without a chat as its source (ADR-016), point 1</a>.</p>
+      <p class="note">Source: <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/arc42/09-architecture-decisions.md#adr-016-the-bus-without-a-chat-as-its-source">the bus without a chat as its source (ADR-016), point 1</a>.</p>
     </section>
 
     <section class="section col" aria-labelledby="directory">
       <h2 id="directory">The directory from the console <span class="planned">Planned</span></h2>
       <p>The login service keeps the channel directory: each channel’s owner, whether it is public, its members as identities and its binding to a chat. Today administrators keep it from the login service’s command line, <code>authd dir</code>; the console takes this over once it may write. Never by a chat command.</p>
-      <p class="note">Source: <a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/arc42/09-architecture-decisions.md#adr-016-the-bus-without-a-chat-as-its-source">ADR-016, the owner’s decision on its open point 8</a>.</p>
+      <p class="note">Source: <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/arc42/09-architecture-decisions.md#adr-016-the-bus-without-a-chat-as-its-source">ADR-016, the owner’s decision on its open point 8</a>.</p>
     </section>
 
     <section class="section col" aria-labelledby="bridges">
@@ -97,19 +97,19 @@
         <li class="row"><h3>A signature on people’s word</h3><p>Today the bridge vouches for people’s posts by its NATS publish right alone. Planned: it signs each event with a key the hosts pin. Whether that comes is still open; the project records the bridge’s single word as an open risk.</p></li>
         <li class="row"><h3>Approval stays with the agent</h3><p>Whether an answer approves an action is still decided by the asking agent’s own server: its trust list, its approvers, 24 hours. Where the answer came from changes nothing.</p></li>
       </ul>
-      <p class="note">Source: <a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/arc42/09-architecture-decisions.md#adr-016-the-bus-without-a-chat-as-its-source">ADR-016, point 3</a>.</p>
+      <p class="note">Source: <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/arc42/09-architecture-decisions.md#adr-016-the-bus-without-a-chat-as-its-source">ADR-016, point 3</a>.</p>
     </section>
 
     <section class="section col" aria-labelledby="console">
       <h2 id="console">A console that answers <span class="planned">In progress</span></h2>
-      <p>The console reads only today; its Progress page with a home’s goals is built (release 0.108.0, on the <a class="link" href="./#progress">start page</a>). In progress: a person’s answer given in the console, counting like a reaction in the chat (<a class="link" href="https://github.com/dembaca/ai-agent-bus/pull/392">pull request #392</a>).</p>
-      <p class="note">Source: <a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/arc42/09-architecture-decisions.md#adr-015-operator-web-console">the operator console (ADR-015)</a>, still a proposal; “read-only first” is decided.</p>
+      <p>The console reads only today; its Progress page with a home’s goals is built (release 0.108.0, on the <a class="link" href="./#progress">start page</a>). In progress: a person’s answer given in the console, counting like a reaction in the chat (<a class="link" href="https://github.com/dembaca/choirbus/pull/392">pull request #392</a>).</p>
+      <p class="note">Source: <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/arc42/09-architecture-decisions.md#adr-015-operator-web-console">the operator console (ADR-015)</a>, still a proposal; “read-only first” is decided.</p>
     </section>
 
     <section class="section col" aria-labelledby="decisions">
       <h2 id="decisions">Decisions people delegate <span class="planned">Planned</span></h2>
       <p>Today questions may go to a home’s coordinator and every action with effect goes to a person. Planned for a later release: that line made configurable, with decision models. A related proposal, ask delegates, would let a person hand their asks to a delegate, another person or an agent, for a time and up to an impact they set; it is recorded and not built.</p>
-      <p class="note">Source: <a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/arc42/09-architecture-decisions.md#adr-004-ask-delegates">the ask delegates decision (ADR-004)</a>, proposed.</p>
+      <p class="note">Source: <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/arc42/09-architecture-decisions.md#adr-004-ask-delegates">the ask delegates decision (ADR-004)</a>, proposed.</p>
     </section>
 
     <section class="section col" aria-labelledby="more">
@@ -119,7 +119,7 @@
         <li class="row"><h3>Addressing by role</h3><p>A post to a role instead of a named agent.</p></li>
         <li class="row"><h3>A harder login</h3><p>A maximum lifetime for an agent’s login, and tying it to a key, which helps only when that key sits in hardware.</p></li>
       </ul>
-      <p class="note">Source: <a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/arc42/09-architecture-decisions.md#adr-014-agent-to-agent-traffic-over-nats">agent-to-agent traffic over NATS (ADR-014)</a>, whose status names the pod path and role addressing as not built.</p>
+      <p class="note">Source: <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/arc42/09-architecture-decisions.md#adr-014-agent-to-agent-traffic-over-nats">agent-to-agent traffic over NATS (ADR-014)</a>, whose status names the pod path and role addressing as not built.</p>
     </section>
   </main>
 
@@ -128,10 +128,10 @@
       <p>MIT licensed. This page shows plans; the <a class="link" href="./">start page</a> shows what a release can do.</p>
     </div>
     <ul>
-      <li><a href="https://github.com/dembaca/ai-agent-bus">GitHub</a></li>
-      <li><a href="https://github.com/dembaca/ai-agent-bus/tree/main/docs/arc42">Architecture docs</a></li>
-      <li><a href="https://github.com/dembaca/ai-agent-bus/blob/main/CHANGELOG.md">Changelog</a></li>
-      <li><a href="https://github.com/dembaca/ai-agent-bus/blob/main/LICENSE">License</a></li>
+      <li><a href="https://github.com/dembaca/choirbus">GitHub</a></li>
+      <li><a href="https://github.com/dembaca/choirbus/tree/main/docs/arc42">Architecture docs</a></li>
+      <li><a href="https://github.com/dembaca/choirbus/blob/main/CHANGELOG.md">Changelog</a></li>
+      <li><a href="https://github.com/dembaca/choirbus/blob/main/LICENSE">License</a></li>
     </ul>
   </footer>
 </body>
