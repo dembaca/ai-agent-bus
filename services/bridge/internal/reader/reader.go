@@ -231,7 +231,7 @@ func (r *Reader) kind(parts []string) string {
 // reply or reaction can name its `root` or `ref`, and an agent's reply or
 // reaction by that sequence lands on the person's post. A bound person's
 // reaction that answers an ask is kept as their last answer to it, beside a
-// console answer (RT-6.42 step 14).
+// console answer, and its removal clears it (RT-6.42 step 14).
 func (r *Reader) person(ctx context.Context, m *nats.Msg, token string) error {
 	seq := mustSeq(m)
 	if done, err := r.handled(ctx, seq); err != nil || done {
@@ -246,8 +246,9 @@ func (r *Reader) person(ctx context.Context, m *nats.Msg, token string) error {
 		Ref    uint64 `json:"ref"`
 	}
 	err := json.Unmarshal(m.Data, &body)
-	if err == nil && body.V == 1 && body.Kind == "reaction" && body.Ref > 0 && mmID.MatchString(body.MM) {
-		if err := r.Mirror.ChatAnswer(ctx, token, body.Ref, body.MM, mirror.ChoiceOf(body.Emoji)); err != nil {
+	if err == nil && body.V == 1 && reacted(body.Kind) && body.Ref > 0 && mmID.MatchString(body.MM) {
+		if err := r.Mirror.ChatAnswer(ctx, token, body.Ref, body.MM, mirror.ChoiceOf(body.Emoji),
+			body.Kind == "reaction"); err != nil {
 			return err
 		}
 	}
@@ -258,6 +259,9 @@ func (r *Reader) person(ctx context.Context, m *nats.Msg, token string) error {
 	}
 	return r.save(ctx, seq, mirror.Post{ID: body.MM, RootID: body.MMRoot})
 }
+
+// reacted says a person's event kind is a reaction or its removal.
+func reacted(kind string) bool { return kind == "reaction" || kind == "unreaction" }
 
 // answer hands a person's answer from the console to the mirror, which notes
 // it in the ask's thread (RT-6.42 step 14), with the stream's time.

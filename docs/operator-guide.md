@@ -274,8 +274,9 @@ What it does, every setting and its NATS rights:
 
    Its other consumers it makes itself at every start. The third filter,
    `bus.ans`, carries a person's answers from the console: the bridge copies each
-   into the ask's thread as a note, so a person sees every answer given in their
-   name. A home's consumer made before it gets the filter, before the console's
+   into the ask's thread as a note that mentions the person, so they see every
+   answer given in their name (at most 5 notes a minute per person, the rest counted
+   into the next). A home's consumer made before it gets the filter, before the console's
    answer endpoint is used, with all three filters named again (the edit replaces
    the list):
 

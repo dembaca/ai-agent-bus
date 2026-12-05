@@ -304,7 +304,7 @@ func answerBody(ask int, choice string) []byte {
 // RT-6.42 step 14 (#285, RISK-12): the home's consumer with its third filter
 // delivers a person's answer from the console; the bridge notes it in the
 // ask's thread, once per changed answer, and a bound person's reaction in the
-// chat counts as their last answer.
+// chat counts as their last answer until it is taken back.
 func TestAConsoleAnswerIsNotedInTheAsksThreadOverARealServer(t *testing.T) {
 	nc, js := lab(t)
 	if _, err := js.CreateOrUpdateConsumer(context.Background(), "BUS", jetstream.ConsumerConfig{
@@ -338,6 +338,14 @@ func TestAConsoleAnswerIsNotedInTheAsksThreadOverARealServer(t *testing.T) {
 	note = until(t, s, "")
 	if !strings.HasPrefix(note[0], "answered in the console by `alice.k`: no at ") || note[1] != person {
 		t.Fatalf("the changed answer's note: %+v", note)
+	}
+	// her 👎 in the chat, taken back, then the console's no again: a change
+	mustPublish(t, nc, "bus.hu.home.alice~k", `{"v":1,"kind":"reaction","emoji":"-1","name":"alice","mm":"`+person+`","ref":3}`)
+	mustPublish(t, nc, "bus.hu.home.alice~k", `{"v":1,"kind":"unreaction","emoji":"-1","name":"alice","mm":"`+person+`","ref":3}`)
+	mustPublish(t, nc, "bus.ans.home.alice~k", string(answerBody(3, "no")))
+	note = until(t, s, "")
+	if !strings.HasPrefix(note[0], "answered in the console by `alice.k`: no at ") || note[1] != person {
+		t.Fatalf("the note after a reaction taken back: %+v", note)
 	}
 	select {
 	case again := <-s.got:

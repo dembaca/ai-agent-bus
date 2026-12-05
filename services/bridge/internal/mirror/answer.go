@@ -6,8 +6,12 @@ package mirror
 // one into the ask's Mattermost thread as a note of its own bot, so a person
 // sees each answer given in their name (RISK-12: a console server taken over
 // could answer as anyone logged in to it). The note names the person the
-// subject's anchor is bound to, the choice and the stream's time; nothing else
-// of the body, whose `name` is never trusted.
+// subject's anchor is bound to, with a live mention so they are told, the
+// choice and the stream's time; nothing else of the body, whose `name` is
+// never trusted.
+//
+// ConsoleAnswer and ChatAnswer run on the home's reader goroutine alone, one
+// message at a time; the lookup bound below relies on that.
 
 import (
 	"bytes"
@@ -18,6 +22,7 @@ import (
 	"io"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -25,9 +30,23 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 )
 
-// MaxAnswer is a console answer's largest body, the person's payload limit
-// (the login service's callout.MaxAnswer).
-const MaxAnswer = 1024
+const (
+	// MaxAnswer is a console answer's largest body, the person's payload
+	// limit (the login service's callout.MaxAnswer).
+	MaxAnswer = 1024
+	// AnswerLookupWait bounds how long one console answer waits for its
+	// person's name (the account records read, the username read): after it
+	// the note goes out naming the anchor, so the home's mirror never waits
+	// behind one answer for longer.
+	AnswerLookupWait = time.Minute
+	// AnswerNotesPerMinute bounds the notes per person and home: answers
+	// beyond it within a minute are counted and named in that person's next
+	// note, never posted one by one.
+	AnswerNotesPerMinute = 5
+	// noteSkew is how far before the answer's stream time a note of it is
+	// looked for after a crash: the NATS server's and Mattermost's clocks.
+	noteSkew = 5 * time.Minute
+)
 
 // ConsoleAnswer is what the note takes from a console answer's body.
 type ConsoleAnswer struct {
@@ -37,10 +56,13 @@ type ConsoleAnswer struct {
 
 // Answer is the last answer of one person to one ask the bridge saw, from the
 // console or as a reaction in the chat: Post is the ask's Mattermost post when
-// it was known (a stream reset gives the number another post), "" when not.
+// it was known (a stream reset gives the number another post), "" when not;
+// Choice is "" after the person took their reaction back. Pending is the
+// console answer's stream sequence while its note is being posted.
 type Answer struct {
-	Post   string `json:"post"`
-	Choice string `json:"choice"`
+	Post    string `json:"post"`
+	Choice  string `json:"choice"`
+	Pending uint64 `json:"pending,omitempty"`
 }
 
 // Answers keeps the last Answer per ask and person in the bridge's bucket.
@@ -57,10 +79,16 @@ type Owners interface {
 	CaughtUp() bool
 }
 
-// Usernames reads an account's username: "" for one Mattermost does not show
-// (gone), an error for a failed read (mm.Client.Username).
+// Usernames reads an account's username: "" for one Mattermost does not have
+// (deleted or deactivated), an error for a failed read (mm.Client.Username).
 type Usernames interface {
 	Username(ctx context.Context, userID string) (string, error)
+}
+
+// NoteCheck finds a post of a channel, created or changed since sinceMs (ms),
+// whose prop key holds value: a note posted before a crash (mm.Client).
+type NoteCheck interface {
+	PropPosted(ctx context.Context, channelID, key, value string, sinceMs int64) (bool, error)
 }
 
 var (
@@ -68,13 +96,21 @@ var (
 	answerChoices = map[string]bool{"go": true, "no": true, "A": true, "B": true, "C": true, "D": true}
 	askSeqRE      = regexp.MustCompile(`^[1-9][0-9]{0,17}$`)
 	cardRE        = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	// anchorRE is an owner's anchor as the login service makes it (callout's ownerRE).
+	// anchorRE is an owner's anchor as the login service makes it (callout's
+	// ownerRE, the MCP server's OWNER_RE).
 	anchorRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	// mentionRE is a username a live mention may name.
+	mentionRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 )
 
-// DecodeAnswer reads a console answer's body as strictly as the MCP server
-// (natsbus.decode_console_answer): format v1, at most MaxAnswer bytes, exactly
-// the six keys, none twice. The reason is fixed text, never the body's.
+// DecodeAnswer reads a console answer's body and takes every body the MCP
+// server's decoder takes (natsbus.decode_console_answer; the shared cases in
+// tests/vectors/console-answer.json): format v1 (`v` the integer 1), at most
+// MaxAnswer bytes of UTF-8, exactly the six keys, none twice, `ask` an integer
+// sequence of at most 18 digits, `choice` one of go, no, A to D, `card` 64
+// lower-case hex. `name` is not checked: it is never shown, and a body the
+// server refuses only for it makes a note too many, never one too few. The
+// reason is fixed text, never the body's.
 func DecodeAnswer(data []byte) (ConsoleAnswer, string) {
 	if len(data) > MaxAnswer {
 		return ConsoleAnswer{}, "answer too big"
@@ -86,26 +122,10 @@ func DecodeAnswer(data []byte) (ConsoleAnswer, string) {
 	if reason != "" {
 		return ConsoleAnswer{}, reason
 	}
-	if !versionOne(fields["v"]) {
+	if string(fields["v"]) != "1" {
 		return ConsoleAnswer{}, "unknown version"
 	}
-	return answerValues(fields)
-}
-
-// versionOne says a raw JSON value is the number 1.
-func versionOne(raw json.RawMessage) bool {
-	var v json.Number
-	if len(raw) == 0 || raw[0] == '"' || json.Unmarshal(raw, &v) != nil {
-		return false
-	}
-	f, err := v.Float64()
-	return err == nil && f == 1
-}
-
-// answerValues checks the answer's fields but its version, each of its type
-// and form.
-func answerValues(fields map[string]json.RawMessage) (ConsoleAnswer, string) {
-	var kind, choice, card, name string
+	var kind, choice, card string
 	if json.Unmarshal(fields["kind"], &kind) != nil || kind != "answer" {
 		return ConsoleAnswer{}, "unknown kind"
 	}
@@ -118,9 +138,6 @@ func answerValues(fields map[string]json.RawMessage) (ConsoleAnswer, string) {
 	}
 	if json.Unmarshal(fields["card"], &card) != nil || !cardRE.MatchString(card) {
 		return ConsoleAnswer{}, "card is not a SHA-256 in hex"
-	}
-	if json.Unmarshal(fields["name"], &name) != nil || !displayLine(name, 64) {
-		return ConsoleAnswer{}, "name is not one line of display text"
 	}
 	return ConsoleAnswer{Ask: ask, Choice: choice}, ""
 }
@@ -164,23 +181,6 @@ func answerFields(data []byte) (map[string]json.RawMessage, string) {
 	return fields, ""
 }
 
-// displayLine is one line of 1 to limit characters without a control or
-// direction character (natsbus._CARD_CONTROL).
-func displayLine(s string, limit int) bool {
-	if n := utf8.RuneCountInString(s); n == 0 || n > limit {
-		return false
-	}
-	for _, r := range s {
-		switch {
-		case r <= 0x1f, r >= 0x7f && r <= 0x9f, r == 0xad, r == 0x61c, r == 0x180e,
-			r >= 0x200b && r <= 0x200f, r >= 0x2028 && r <= 0x202e, r >= 0x2060 && r <= 0x2069,
-			r == 0xfeff, r >= 0xfff9 && r <= 0xfffb, r >= 0xe0000 && r <= 0xe007f:
-			return false
-		}
-	}
-	return true
-}
-
 // ChoiceOf is the console's choice a chat reaction on an ask stands for (the
 // MCP server's symbols: 👍 and ✅ go, 👎 and ❌ no, the keycaps A to D), "" for
 // any other emoji.
@@ -202,24 +202,34 @@ func ChoiceOf(emoji string) string {
 	return ""
 }
 
-// ChatAnswer remembers a bound person's reaction in the chat on the post of
-// the stream sequence ask (its Mattermost id post) as their last answer, so a
-// console answer after it that changes nothing makes no note, and one that
-// changes it makes one (RT-6.42 step 14).
-func (m *Mirror) ChatAnswer(ctx context.Context, token string, ask uint64, post, choice string) error {
+// ChatAnswer keeps a bound person's reaction in the chat on the post of the
+// stream sequence ask (its Mattermost id post) as their last answer, so a
+// console answer after it that changes nothing makes no note and one that
+// changes it does (RT-6.42 step 14). A removal (added false) of the reaction
+// their last answer is clears it, so the console's same answer after it is a
+// change again.
+func (m *Mirror) ChatAnswer(ctx context.Context, token string, ask uint64, post, choice string, added bool) error {
 	if m.Answers == nil || choice == "" || presence.OwnerAnchor(token) == "" {
 		return nil
 	}
-	return m.Answers.SetAnswer(ctx, m.Home, ask, token, Answer{Post: post, Choice: choice})
+	if added {
+		return m.Answers.SetAnswer(ctx, m.Home, ask, token, Answer{Post: post, Choice: choice})
+	}
+	last, ok, err := m.Answers.Answer(ctx, m.Home, ask, token)
+	if err != nil || !ok || last.Post != post || last.Choice != choice {
+		return err
+	}
+	return m.Answers.SetAnswer(ctx, m.Home, ask, token, Answer{Post: post})
 }
 
 // ConsoleAnswer copies the console answer data of the stream sequence seq,
 // published at `at` by the anchor token, into the ask's thread as a note
-// (RT-6.42 step 14). A body that is not format v1 makes no note and is logged
-// once a minute per reason; the same answer again (the console's resend, or
-// after the same reaction in the chat) makes none either. An error is tried
-// again by the reader: the account records not read yet among them, since the
-// note never guesses a name.
+// (RT-6.42 step 14). A body the MCP server would not take makes no note and is
+// logged once a minute per reason; the same answer again (the console's
+// resend, or after the same reaction in the chat) makes none either, and
+// beyond AnswerNotesPerMinute a person's answers are counted, not noted one by
+// one. An error is tried again by the reader; a name not looked up within
+// AnswerLookupWait is shown as the anchor.
 func (m *Mirror) ConsoleAnswer(ctx context.Context, channelID func(context.Context) (string, error),
 	token string, seq uint64, at time.Time, data []byte) error {
 	if seen, done, err := m.Store.Post(ctx, m.Home, seq); err != nil {
@@ -232,7 +242,7 @@ func (m *Mirror) ConsoleAnswer(ctx context.Context, channelID func(context.Conte
 		m.answerDrops.warn(m, reason)
 		return m.save(ctx, seq, Post{})
 	}
-	who, err := m.answerer(ctx, presence.OwnerAnchor(token))
+	who, err := m.answerer(ctx, seq, presence.OwnerAnchor(token))
 	if err != nil {
 		return err
 	}
@@ -240,16 +250,17 @@ func (m *Mirror) ConsoleAnswer(ctx context.Context, channelID func(context.Conte
 	if err != nil {
 		return err
 	}
-	if last, ok, err := m.Answers.Answer(ctx, m.Home, a.Ask, token); err != nil {
-		return err
-	} else if ok && last == (Answer{Post: post, Choice: a.Choice}) {
-		m.Log.Info("bridge: the same console answer again, no note", "home", m.Home, "seq", seq, "ask", a.Ask)
-		return m.save(ctx, seq, Post{})
-	}
-	if err := m.answerNote(ctx, channelID, seq, a, who, thread, at); err != nil {
+	now := Answer{Post: post, Choice: a.Choice}
+	note, err := m.needsNote(ctx, channelID, token, seq, a.Ask, now, at)
+	if err != nil {
 		return err
 	}
-	if err := m.Answers.SetAnswer(ctx, m.Home, a.Ask, token, Answer{Post: post, Choice: a.Choice}); err != nil {
+	if note {
+		if err := m.limitedNote(ctx, channelID, token, seq, a, now, who, thread, at); err != nil {
+			return err
+		}
+	}
+	if err := m.Answers.SetAnswer(ctx, m.Home, a.Ask, token, now); err != nil {
 		return err
 	}
 	return m.save(ctx, seq, Post{})
@@ -262,7 +273,7 @@ func (m *Mirror) answerOf(token string, data []byte) (ConsoleAnswer, string) {
 	switch {
 	case reason != "":
 		return a, reason
-	case !anchorRE.MatchString(presence.OwnerAnchor(token)):
+	case token == "-" || strings.Contains(token, ".") || !anchorRE.MatchString(presence.OwnerAnchor(token)):
 		return a, "no anchor"
 	case m.Owners == nil || m.Usernames == nil || m.Answers == nil:
 		return a, "the bridge reads no account records"
@@ -284,17 +295,82 @@ func (m *Mirror) askThread(ctx context.Context, ask uint64) (string, string, err
 	return p.ID, p.ID, nil
 }
 
+// needsNote says whether the answer gets a note: not when it repeats the
+// person's last answer; and when a note of this very message was being posted
+// (a crash after it, before the key was written), only when Mattermost holds
+// none with its nats_id.
+func (m *Mirror) needsNote(ctx context.Context, channelID func(context.Context) (string, error),
+	token string, seq, ask uint64, now Answer, at time.Time) (bool, error) {
+	last, ok, err := m.Answers.Answer(ctx, m.Home, ask, token)
+	if err != nil || !ok {
+		return err == nil, err
+	}
+	if last.Pending == seq {
+		if m.Notes == nil {
+			return true, nil
+		}
+		cid, err := channelID(ctx)
+		if err != nil {
+			return false, err
+		}
+		posted, err := m.Notes.PropPosted(ctx, cid, m.Prefix+"nats_id", m.natsID(seq), at.Add(-noteSkew).UnixMilli())
+		if posted {
+			m.Log.Info("bridge: the console note was posted before a restart", "home", m.Home, "seq", seq)
+		}
+		return !posted, err
+	}
+	if last.Post == now.Post && last.Choice == now.Choice {
+		m.Log.Info("bridge: the same console answer again, no note", "home", m.Home, "seq", seq, "ask", ask)
+		return false, nil
+	}
+	return true, nil
+}
+
+// limitedNote posts the note within the person's bound: the key marks it
+// pending first, so a crash after the post is found again (needsNote).
+func (m *Mirror) limitedNote(ctx context.Context, channelID func(context.Context) (string, error),
+	token string, seq uint64, a ConsoleAnswer, now Answer, who, thread string, at time.Time) error {
+	ok, folded, last := m.noteLimit.take(token, m.now())
+	if !ok {
+		m.Log.Info("bridge: a console answer counted, not noted: the person's notes of this minute are out",
+			"home", m.Home, "seq", seq, "ask", a.Ask)
+		return nil
+	}
+	pending := now
+	pending.Pending = seq
+	err := m.Answers.SetAnswer(ctx, m.Home, a.Ask, token, pending)
+	if err == nil {
+		err = m.answerNote(ctx, channelID, seq, a, AnswerNote(who, a.Choice, at)+limitNote(folded, last), thread)
+	}
+	if err != nil {
+		m.noteLimit.giveBack(token, folded)
+	}
+	return err
+}
+
+// limitNote is what a note adds about its person's bound.
+func limitNote(folded int, last bool) string {
+	s := ""
+	if folded > 0 {
+		s += fmt.Sprintf(" (and %d more console answers by the same person before it, counted, not noted one by one)", folded)
+	}
+	if last {
+		s += fmt.Sprintf(" (%d notes this minute: further answers by the same person within it are counted and named in their next note)",
+			AnswerNotesPerMinute)
+	}
+	return s
+}
+
 // answerNote posts the note with the bridge's bot: in the ask's thread, or,
 // when its thread is not known or its root refused (deleted), as a root post
 // naming the ask's id.
 func (m *Mirror) answerNote(ctx context.Context, channelID func(context.Context) (string, error),
-	seq uint64, a ConsoleAnswer, who, thread string, at time.Time) error {
+	seq uint64, a ConsoleAnswer, line, thread string) error {
 	cid, err := channelID(ctx)
 	if err != nil {
 		return err
 	}
-	props := map[string]any{m.Prefix + "nats_id": fmt.Sprintf("n1:%s:%d", m.Home, seq)}
-	line := AnswerNote(who, a.Choice, at)
+	props := map[string]any{m.Prefix + "nats_id": m.natsID(seq)}
 	if thread != "" {
 		_, err = m.Sink.Create(ctx, cid, line, thread, props)
 		if !refused(err) {
@@ -303,9 +379,11 @@ func (m *Mirror) answerNote(ctx context.Context, channelID func(context.Context)
 		m.Log.Warn("bridge: the ask's thread refused the console note, it goes top-level",
 			"home", m.Home, "seq", seq, "ask", a.Ask, "mm_root", thread, "error", err)
 	}
-	_, err = m.Sink.Create(ctx, cid, fmt.Sprintf("n1:%s:%d %s", m.Home, a.Ask, line), "", props)
+	_, err = m.Sink.Create(ctx, cid, m.natsID(a.Ask)+" "+line, "", props)
 	return err
 }
+
+func (m *Mirror) natsID(seq uint64) string { return fmt.Sprintf("n1:%s:%d", m.Home, seq) }
 
 // AnswerNote is the note's text: who answered, the choice as given, and the
 // stream's time of the answer in UTC.
@@ -314,23 +392,110 @@ func AnswerNote(who, choice string, at time.Time) string {
 		at.UTC().Format("2006-01-02 15:04:05") + " UTC"
 }
 
-// answerer is how the note names the person: @username of the Mattermost
-// account the anchor is bound to, defused; the anchor itself when none is
-// bound (or more than one, or the account is gone).
-func (m *Mirror) answerer(ctx context.Context, anchor string) (string, error) {
+// answerer is how the note names the person (lookupName). A lookup that keeps
+// failing (the account records not read, Mattermost refusing or down) is tried
+// again for AnswerLookupWait from its first failure; then the note names the
+// anchor, logged, so the home goes on.
+func (m *Mirror) answerer(ctx context.Context, seq uint64, anchor string) (string, error) {
+	who, err := m.lookupName(ctx, anchor)
+	if err == nil {
+		m.lookup = lookupState{}
+		return who, nil
+	}
+	if m.lookup.seq != seq {
+		m.lookup = lookupState{seq: seq, since: m.now()}
+	}
+	if m.now().Sub(m.lookup.since) < AnswerLookupWait {
+		return "", err
+	}
+	m.Log.Error("bridge: the console answer's person not looked up in time, the note names the anchor",
+		"home", m.Home, "seq", seq, "wait", AnswerLookupWait.String(), "error", err)
+	m.lookup = lookupState{}
+	return "`" + anchor + "`", nil
+}
+
+// lookupName is @username of the Mattermost account the anchor is bound to, a
+// live mention so the person is told; the anchor itself when none is bound
+// (or more than one, or the account is gone).
+func (m *Mirror) lookupName(ctx context.Context, anchor string) (string, error) {
 	if !m.Owners.CaughtUp() {
 		return "", errors.New("bridge: the account records are not read yet")
 	}
-	if uid := m.Owners.Owner(anchor); uid != "" {
-		name, err := m.Usernames.Username(ctx, uid)
-		if err != nil {
-			return "", err
-		}
-		if name != "" {
-			return DefuseMentions("@" + name), nil
-		}
+	uid := m.Owners.Owner(anchor)
+	if uid == "" {
+		return "`" + anchor + "`", nil
 	}
-	return "`" + anchor + "`", nil
+	name, err := m.Usernames.Username(ctx, uid)
+	switch {
+	case err != nil:
+		return "", err
+	case name == "":
+		return "`" + anchor + "`", nil
+	case !mentionRE.MatchString(name):
+		return DefuseMentions("@" + name), nil
+	}
+	return "@" + name, nil
+}
+
+func (m *Mirror) now() time.Time {
+	if m.clock != nil {
+		return m.clock()
+	}
+	return time.Now()
+}
+
+// lookupState is the first failed lookup of the message being read.
+type lookupState struct {
+	seq   uint64
+	since time.Time
+}
+
+// noteLimit counts each person's notes in their current minute.
+type noteLimit struct {
+	mu sync.Mutex
+	by map[string]*noteWindow
+}
+
+type noteWindow struct {
+	start        time.Time
+	used, folded int
+}
+
+// take spends one of the person's notes of the minute: false when they are
+// out (the answer is counted); else the answers counted since their last note
+// and whether this is the minute's last note.
+func (l *noteLimit) take(token string, now time.Time) (bool, int, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	w := l.by[token]
+	if w == nil {
+		if l.by == nil || len(l.by) >= 1024 {
+			l.by = map[string]*noteWindow{}
+		}
+		w = &noteWindow{start: now}
+		l.by[token] = w
+	}
+	if now.Sub(w.start) >= time.Minute {
+		w.start, w.used = now, 0
+	}
+	if w.used >= AnswerNotesPerMinute {
+		w.folded++
+		return false, 0, false
+	}
+	w.used++
+	folded := w.folded
+	w.folded = 0
+	return true, folded, w.used == AnswerNotesPerMinute
+}
+
+// giveBack undoes a take whose note failed, so its retry counts once.
+func (l *noteLimit) giveBack(token string, folded int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if w := l.by[token]; w != nil {
+		w.used--
+		w.folded += folded
+	}
 }
 
 // answerDropLog logs a dropped console answer once a minute per reason.

@@ -879,17 +879,24 @@ func TestBotOwner(t *testing.T) {
 	}
 }
 
-// RT-6.42 step 14: the console note's username; a gone account is "" (the
-// note shows the anchor), a failed read or a rate limit an error to retry.
+// RT-6.42 step 14: the console note's username; a gone account (404, or
+// deactivated) is "" (the note shows the anchor), any other failure an error
+// to retry: a broken token (401, 403), a rate limit, a 5xx.
 func TestUsername(t *testing.T) {
 	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v4/users/u42":
 			json.NewEncoder(w).Encode(map[string]any{"id": "u42", "username": "alice"})
+		case "/api/v4/users/left":
+			json.NewEncoder(w).Encode(map[string]any{"id": "left", "username": "bob", "delete_at": 17})
 		case "/api/v4/users/busy":
 			w.WriteHeader(http.StatusTooManyRequests)
 		case "/api/v4/users/broken":
 			w.WriteHeader(http.StatusBadGateway)
+		case "/api/v4/users/unauth":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/api/v4/users/forbidden":
+			w.WriteHeader(http.StatusForbidden)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -898,12 +905,38 @@ func TestUsername(t *testing.T) {
 	if name, err := c.Username(ctx, "u42"); err != nil || name != "alice" {
 		t.Fatalf("u42: %q %v", name, err)
 	}
-	if name, err := c.Username(ctx, "gone"); err != nil || name != "" {
-		t.Fatalf("gone: %q %v", name, err)
+	for _, uid := range []string{"gone", "left"} {
+		if name, err := c.Username(ctx, uid); err != nil || name != "" {
+			t.Fatalf("%s: %q %v", uid, name, err)
+		}
 	}
-	for _, uid := range []string{"busy", "broken"} {
+	for _, uid := range []string{"busy", "broken", "unauth", "forbidden"} {
 		if _, err := c.Username(ctx, uid); err == nil {
 			t.Fatalf("%s: no error", uid)
 		}
+	}
+}
+
+// A note posted before a crash is found by its nats_id prop (RT-6.42 step 14).
+func TestPropPosted(t *testing.T) {
+	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v4/channels/ch1/posts" || r.URL.Query().Get("since") != "1000" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"order": []string{"p1", "p2"}, "posts": map[string]any{
+			"p1": map[string]any{"id": "p1", "create_at": 1001, "props": map[string]any{"x_nats_id": "n1:home:8"}},
+			"p2": map[string]any{"id": "p2", "create_at": 1002, "props": map[string]any{"x_nats_id": "n1:home:9"}},
+		}})
+	})
+	ctx := context.Background()
+	if ok, err := c.PropPosted(ctx, "ch1", "x_nats_id", "n1:home:9", 1000); err != nil || !ok {
+		t.Fatalf("posted: %v %v", ok, err)
+	}
+	if ok, err := c.PropPosted(ctx, "ch1", "x_nats_id", "n1:home:10", 1000); err != nil || ok {
+		t.Fatalf("not posted: %v %v", ok, err)
+	}
+	if _, err := c.PropPosted(ctx, "ch2", "x_nats_id", "n1:home:9", 1000); err == nil {
+		t.Fatal("a failed read was no error")
 	}
 }

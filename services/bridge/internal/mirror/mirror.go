@@ -144,13 +144,18 @@ type Mirror struct {
 	PostLinks PostLinks
 	// A person's answers from the console (answer.go, RT-6.42 step 14): the
 	// account records, the usernames and the last answers; without all three
-	// no note is posted, logged.
+	// no note is posted, logged. Notes finds a note posted before a crash;
+	// nil posts it again.
 	Owners      Owners
 	Usernames   Usernames
 	Answers     Answers
+	Notes       NoteCheck
 	people      personCache
 	mentions    mentionLimit
 	answerDrops answerDropLog
+	noteLimit   noteLimit
+	lookup      lookupState
+	clock       func() time.Time // tests: the lookup bound's and the note limit's clock
 }
 
 // Handle mirrors one message; sender is the subject's last token, seq the
