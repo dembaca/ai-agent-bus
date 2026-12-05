@@ -118,6 +118,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import hmac
 import json
 import logging
 import re
@@ -356,6 +357,8 @@ class BusLike(Protocol):
 
     def asks_changed(self) -> None: ...
 
+    def card_cut(self, ask: str) -> bool: ...
+
     async def publish_stats(self, body: bytes) -> None: ...
 
     async def member(self, channel: str) -> None: ...
@@ -417,6 +420,24 @@ def is_nats_user(user_id: str) -> bool:
 def person_id(anchor: str) -> str:
     """The author id of a person over NATS (RT-6.42): never a Mattermost id or an agent name."""
     return PERSON + anchor
+
+
+# A person's answer from the operator console (RT-6.11 step 8, #285).
+CONSOLE = "console"  # its `via`; a chat reaction has none
+CHAT = "chat"  # a person's reaction in the chat, carried by the bridge, in _answered
+NOT_OWN_ASK = "no open ask of this session"  # every session of the home hears an answer: DEBUG
+ALREADY = "already answered"  # one answer per (ask, anchor) once the console is part of it
+MAX_ANSWERED_ASKS = 512  # asks whose answerers are remembered (_answered), the oldest forgotten
+
+
+def console_emoji(choice: str, answers: int) -> str | None:
+    """The reaction a console answer's `choice` stands for on an ask with `answers` answers, as
+    the chat offers them (asks.marks): go or no for none or two (👍 and 👎), A to D for three or
+    four, by position (the keycaps); None for a choice the chat would not offer there."""
+    if choice in ("go", "no"):
+        return a2a.console_reaction(choice) if answers in (0, 2) else None
+    i = "ABCD".find(choice) if len(choice) == 1 else -1
+    return a2a.console_reaction(choice) if answers in (3, 4) and 0 <= i < answers else None
 
 
 def is_person(user_id: str) -> bool:
@@ -708,6 +729,10 @@ class NatsPort:
         self._posts: dict[str, OrderedDict[int, Post]] = {}  # channel -> seq -> post
         self._where: dict[int, str] = {}  # seq -> channel (stream sequences are global)
         self._reacts: dict[int, dict[tuple[str, str], int]] = {}  # seq -> (emoji, sender) -> ms
+        # RT-6.11 step 8: who answered an open ask first and how (CONSOLE or CHAT), by (channel,
+        # seq) -> anchor; at most MAX_ANSWERED_ASKS asks, held in memory for the session's life.
+        self._answered: OrderedDict[tuple[str, int], dict[str, str]] = OrderedDict()
+        self._answer_drops = natsbus.DropLog(log)  # once a minute per reason and home (RT-6.11 step 8)
         self._children: dict[str, set[int]] = {}  # root post id -> seqs of its replies (the count of _shown)
         self._echoes: dict[str, tuple[str, asyncio.Future[Post]]] = {}  # nonce -> (channel, future)
         self._subs: list[asyncio.Queue[ChatEvent | NatsPortError | None]] = []
@@ -881,6 +906,7 @@ class NatsPort:
                 bus.on_person_gap = self._person_gap
                 bus.on_person_dm = self._on_person_dm  # plan B piece 10 (RT-6.13 step 7)
                 bus.on_relay_dm = self._on_relay_dm  # RT-6.47: a DM the bridge relayed
+                bus.on_answer = self._on_console_answer  # a person's answer from the console (RT-6.11 step 8)
                 bus.card_source = self._card
                 bus.dm_source = self._dm_on  # plan B piece 3: stated in every presence
                 bus.shown_source = lease.presence_shown  # plan B piece 9: None while it is off
@@ -3274,6 +3300,14 @@ class NatsPort:
                     self._person_replies.popitem(last=False)
             self._tell_person(PostEvent(post=post, channel_type=None, edited=False))
             return
+        self._on_person_reaction(ev, cid)
+
+    def _on_person_reaction(self, ev: natsbus.PersonEvent, cid: str) -> None:
+        """_on_person's reaction or its removal: judged, kept for the reads and told, unless its
+        key is held. A chat answer on an open ask of this session that its person already
+        answered from the console is dropped (RT-6.11 step 8, _chat_answer_first)."""
+        m, ch = ev.message, ev.where
+        uid, ms = person_id(ev.anchor), int(ev.time * 1000)
         assert m.emoji is not None
         if not self._keys.take_reaction(m.kind, m.mm, m.emoji, ev.anchor):
             return
@@ -3282,24 +3316,29 @@ class NatsPort:
         else:  # taken back: given again it counts again, also for the replay
             self._replay_seen.pop(("reaction", m.mm, m.emoji, ev.anchor), None)
         self._people_at[ch] = max(self._people_at.get(ch, 0), ms)
-        on_nats = m.ref is not None and self._on_nats(ch, m.ref)
-        if m.kind == "reaction":
-            # Judged under the Mattermost id and, for a NATS post, the id the reads give it.
-            self._judge(("reaction", m.mm, m.emoji, ev.anchor), ev.anchor)
-            if on_nats and m.ref is not None:
-                self._judge(("reaction", post_id(ch, m.ref), m.emoji, ev.anchor), ev.anchor)
+        seq = m.ref if m.ref is not None and self._on_nats(ch, m.ref) else None
         if m.kind == "unreaction":
-            if on_nats and m.ref is not None:
-                self._reacts.get(m.ref, {}).pop((m.emoji, uid), None)
+            if seq is not None:
+                self._reacts.get(seq, {}).pop((m.emoji, uid), None)
             return
-        target = m.mm
-        if on_nats and m.ref is not None:
-            target = post_id(ch, m.ref)
-            if self._where.get(m.ref) == ch:  # kept for the reads only with its post
-                bucket = self._reacts.setdefault(m.ref, {})
-                if (m.emoji, uid) in bucket or len(bucket) < MAX_REACTIONS:
-                    bucket[(m.emoji, uid)] = ms
+        # Judged under the Mattermost id and, for a NATS post, the id the reads give it.
+        self._judge(("reaction", m.mm, m.emoji, ev.anchor), ev.anchor)
+        if seq is None:
+            self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=m.mm, emoji_name=m.emoji, create_at=ms), cid))
+            return
+        target = post_id(ch, seq)
+        self._judge(("reaction", target, m.emoji, ev.anchor), ev.anchor)
+        if not self._chat_answer_first(ch, seq, m.emoji, ev.anchor):
+            return
+        self._keep_reaction(ch, seq, m.emoji, uid, ms)
         self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=target, emoji_name=m.emoji, create_at=ms), cid))
+
+    def _keep_reaction(self, ch: str, seq: int, emoji: str, uid: str, ms: int) -> None:
+        """A person's reaction on the NATS post `seq` of `ch`, kept for the reads only with its post."""
+        if self._where.get(seq) == ch:
+            bucket = self._reacts.setdefault(seq, {})
+            if (emoji, uid) in bucket or len(bucket) < MAX_REACTIONS:
+                bucket[(emoji, uid)] = ms
 
     def _on_nats(self, ch: str, seq: int) -> bool:
         """Whether a person's event names, by the bridge's `root` or `ref`, a NATS post of `ch`:
@@ -3324,10 +3363,113 @@ class NatsPort:
             return ask is not None
         if ask is None:
             return True
+        return self._own_at(ch, seq, ask)
+
+    def _own_at(self, ch: str, seq: int, ask: natsbus.OpenAsk) -> bool:
+        """Whether the memory's post `seq` of `ch` is the session's own, sent at the ask's time:
+        the ask itself, not a post that took its number after a stream reset (RT-6.11 step 7)."""
         post = self._posts[ch][seq]
         me = identity.key_now(self)  # the bot, without one the NATS name (piece 14c-2a)
         own = bool(me) and post.user_id == me
         return own and abs(post.create_at / 1000 - ask.asked) <= ASK_AT_SLACK_SEC
+
+    def _own_open_ask(self, ch: str, seq: int) -> natsbus.OpenAsk | None:
+        """This session's open ask `n1:<ch>:<seq>` (ask_source), None for none: when the memory
+        holds that number it must be the session's own post at the ask's time (_own_at), as for
+        a person's answer after a restart (RT-6.11 step 7); without it the open ask alone counts.
+        A resolved ask is no open ask. Raises when the open asks cannot be read."""
+        at = self._where.get(seq)
+        if at is not None and at != ch:
+            return None
+        ask = next((a for a in self._asks() if a.mm == post_id(ch, seq)), None)
+        if ask is None or at is None:
+            return ask
+        return ask if self._own_at(ch, seq, ask) else None
+
+    def _first_answer(self, ch: str, seq: int, anchor: str, via: str) -> bool:
+        """RT-6.11 step 8: one answer per (ask, anchor) once the console is part of it. The first
+        counts and is remembered with how it came (CONSOLE or CHAT); a later console answer, or
+        a chat answer after a console one, does not (False). Chat after chat stays as before:
+        each reaction is told, as without a console."""
+        key = (ch, seq)
+        held = self._answered.get(key)
+        if held is None:
+            held = self._answered[key] = {}
+            while len(self._answered) > MAX_ANSWERED_ASKS:
+                self._answered.popitem(last=False)
+        first = held.get(anchor)
+        if first is None:
+            if len(held) < MAX_REACTIONS:
+                held[anchor] = via
+            return True
+        return first == CHAT and via == CHAT
+
+    def _chat_answer_first(self, ch: str, seq: int, emoji: str, anchor: str) -> bool:
+        """Whether a person's chat reaction on the NATS post `seq` is told: always, but for an
+        answer (👍, 👎, a keycap, asks.is_answer) on an open ask of this session whose person
+        answered it from the console before (RT-6.11 step 8), which is logged and dropped."""
+        if a2a.answer_of(emoji) is None and a2a.choice_of(emoji) is None:
+            return True  # a remark, no answer
+        if not self._own_ask(post_id(ch, seq)) or self._first_answer(ch, seq, anchor, CHAT):
+            return True
+        self._answer_drops.warn(ALREADY, ch, "nats: dropped a reaction on an ask in ~%s: %s", ch, ALREADY,
+                                level=logging.INFO)
+        return False
+
+    async def _on_console_answer(self, ev: natsbus.AnswerEvent) -> None:
+        """A person's answer from the operator console (RT-6.11 step 8): the reaction a chat
+        answer would be, never more (_console_answer). Anything else is dropped, logged with the
+        reason and the home alone, once a minute (DropLog): another session's ask only at DEBUG,
+        since every session of the home hears it, an answer already given at INFO."""
+        why = await self._console_answer(ev)
+        if why:
+            level = logging.DEBUG if why == NOT_OWN_ASK else logging.INFO if why == ALREADY else logging.WARNING
+            self._answer_drops.warn(why, ev.where, "nats: dropped a console answer in ~%s: %s", ev.where, why,
+                                    level=level)
+
+    async def _console_answer(self, ev: natsbus.AnswerEvent) -> str:
+        """_on_console_answer's checks and its reaction; the reason it was dropped, "" when told.
+        It counts only for an open ask of this session (_own_open_ask; a resolved one is none)
+        in its home, whose whole wording the record carried (not `cut`), whose card hash it
+        carries (natsbus.ask_card_sha256 of the session's own ask, over its id and wording,
+        compared in constant time), with a choice the ask offers (console_emoji), and as its
+        person's first answer (_first_answer). The author is the subject's anchor, the time the
+        stream's. Then it goes the reaction's way, `via: console`: trust, approver and the 24 h
+        are judged as for a chat reaction (server._event_items)."""
+        ch, got = ev.where, ev.answer
+        cid = (await self._people_map()).get(ch)
+        if cid is None:
+            return "the channel is not known"
+        try:
+            ask = self._own_open_ask(ch, got.ask)
+        except Exception as exc:  # noqa: BLE001 — unknown: no answer
+            return f"the open asks were not read ({type(exc).__name__})"
+        if ask is None:
+            return NOT_OWN_ASK
+        if ch != self._s.home:
+            return "the ask is not in this session's home"  # the record lists the home's asks alone
+        try:
+            shown, card = natsbus.clean_ask(ask), natsbus.ask_card_sha256(ask)
+        except (UnicodeError, ValueError) as exc:  # no card a console could hash
+            return f"the card cannot be hashed ({type(exc).__name__})"
+        bus = self._live()
+        if shown.cut or (bus is not None and bus.card_cut(ask.mm)):
+            return "the card was cut"  # the console showed less than its wording: answer in the chat
+        if not hmac.compare_digest(got.card, card):
+            return "the card does not match the ask's"
+        emoji = console_emoji(got.choice, len(shown.answers))
+        if emoji is None:
+            return "the choice is none of the ask's answers"
+        if not self._first_answer(ch, got.ask, ev.anchor, CONSOLE):
+            return ALREADY
+        uid, ms, target = person_id(ev.anchor), int(ev.time * 1000), post_id(ch, got.ask)
+        self._people_at[ch] = max(self._people_at.get(ch, 0), ms)
+        # Judged and kept for the reads as a person's reaction on the NATS ask (_on_person).
+        self._judge(("reaction", target, emoji, ev.anchor), ev.anchor)
+        self._keep_reaction(ch, got.ask, emoji, uid, ms)
+        self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=target, emoji_name=emoji, create_at=ms),
+                                        cid, via=CONSOLE))
+        return ""
 
     def _judge(self, key: tuple[str, ...], anchor: str, approved: bool | None = None, *,
                lift: bool = True) -> None:
