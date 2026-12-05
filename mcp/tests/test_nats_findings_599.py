@@ -199,3 +199,76 @@ async def test_bus_info_without_a_bot_names_trusted_humans_and_the_attestation(
     assert {"id": person_id("u1"), "username": "alice"} in out["trusted_humans"]["humans"]
     assert "attestation" in out["trusted_humans"]["source"]
     assert out["attestation"].startswith("valid (the login service's attestation")
+
+
+# --- RT-6.15 over NATS: the other paths an agent's text takes to people --------------------------
+
+async def test_a_dm_relayed_by_the_bridge_goes_out_guarded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.36 step 7: the bridge posts the text into the DM as it gets it."""
+    from choirbus import requests
+
+    sent: list[dict[str, Any]] = []
+
+    async def fake_request(bus: Any, kind: str, payload: Any = None, **kw: Any) -> Any:
+        sent.append({"kind": kind, **payload})
+        return {"post": "p" * 26, "channel": "d" * 26}
+
+    monkeypatch.setattr(requests, "request", fake_request)
+    monkeypatch.setattr(identity, "bot_less", lambda client: True)
+    port, _inner, _fake = make()
+    assert await port.dm_relay("bob-bot", f"see {EVIL}") == "bob-bot"
+    assert [s["text"] for s in sent] == [f"see {GUARDED}"]
+
+
+async def test_a_permission_prompt_and_its_note_go_out_guarded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Plan B piece 10 (RT-6.42 step 7): the bridge DMs the prompt and its notes to the human."""
+    from choirbus import requests
+
+    sent: list[dict[str, Any]] = []
+
+    async def fake_request(bus: Any, kind: str, payload: Any = None, **kw: Any) -> Any:
+        sent.append({"kind": kind, **payload})
+        return {"v": 1, "post": MM_ID} if payload["op"] == "prompt" else {"v": 1, "posted": True}
+
+    monkeypatch.setattr(requests, "request", fake_request)
+    port, _inner, _fake = make()
+    monkeypatch.setattr(port, "permission_bridge", lambda: True)
+    assert await port.permission_prompt("abcde", "u1", "dembaca", f"Bash: open {EVIL}?") == MM_ID
+    await port.permission_note("abcde", f"allowed: {EVIL}", close=True)
+    assert [(s["op"], s["text"]) for s in sent] == [("prompt", f"Bash: open {GUARDED}?"),
+                                                    ("note", f"allowed: {GUARDED}")]
+
+
+async def test_a_post_with_files_over_nats_goes_out_guarded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Plan B piece 8 (RT-6.33 step 5): the bridge's copy with the files carries the text as sent."""
+    from test_planb_piece8 import FILE_ID, Script, _copied, _world8
+
+    from choirbus import natsfiles
+    port, _inner, fake = _world8(monkeypatch)
+    monkeypatch.setattr(natsfiles, "request", Script(_copied(FILE_ID)))
+    post = await port.post(f"the log {EVIL}", file_ids=[FILE_ID])
+    (sent,) = [s for s in fake.sent if s[0] == "post"]
+    assert sent[2] == f"the log {GUARDED}" and sent[5] == (FILE_ID,)
+    assert post.message == sent[2]
+
+
+async def test_a_reply_to_a_persons_post_over_nats_goes_out_guarded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Plan B piece 7 (RT-6.42 step 13): the bridge posts the reply in the person's thread."""
+    from test_planb_piece7 import PERSON_POST, _world
+
+    port, _inner, fake = _world(monkeypatch)
+    await port.post(f"on it {EVIL}", root_id=PERSON_POST, props=a2a.props(kind="ACK"))
+    (sent,) = [s for s in fake.sent if s[0] == "post_mm"]
+    assert sent[2] == f"on it {GUARDED}" and sent[3] == PERSON_POST
+
+
+# --- the modules import on their own (#599 review: gate -> nats_port -> files -> gate) -----------
+
+@pytest.mark.parametrize("module", ["choirbus.nats_port", "choirbus.gate", "choirbus.files",
+                                    "choirbus.server", "choirbus.natsbus", "choirbus.departed"])
+def test_each_module_imports_first_in_a_fresh_interpreter(module: str) -> None:
+    import subprocess
+    import sys
+    done = subprocess.run([sys.executable, "-c", f"import {module}"], capture_output=True, text=True,
+                          timeout=60, check=False)
+    assert done.returncode == 0, done.stderr[-800:]

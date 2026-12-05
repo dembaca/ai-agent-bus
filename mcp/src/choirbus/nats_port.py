@@ -141,6 +141,7 @@ from . import requests as bridge_requests
 from .buserror import BusError
 from .events import ChatEvent, EventSource, EventStream, MembershipEvent, PostEvent, ReactionEvent
 from .ids import _ID, NATS_POST, dm_seq
+from .natsbus import is_nats_user as is_nats_user  # natsbus's since #599, as before here too
 from .model import BusNotFound, Channel, FileInfo, Post, Reaction, Thread, UnreadChannel
 from .natsbus import BOT_RE, DM_SINCE, Attestation, Event, NameMismatch, NatsBus, NatsBusError, NatsSettings
 from .port import AttestedCircle
@@ -401,21 +402,9 @@ def parse_dm_id(value: str) -> int | None:
     return dm_seq(value)
 
 
-_HASH_PART = re.compile(rf"[a-z2-7]{{{natsbus.NAME_HASH_LEN}}}")  # an agent name's end (#274)
-
-
 # How long a bot id that a presence states and Mattermost lacks is not asked again (bot_rows,
 # #402): the adapter's PEER_TTL_SEC for the bots it reads by name (client.py, not imported here).
 NO_BOT_TTL_SEC = 60.0
-
-
-def is_nats_user(user_id: str) -> bool:
-    """The author id of a post that came over NATS: an agent name (natsbus.agent_ok) that ends
-    in its hash part, NAME_HASH_LEN (25) characters of base32, so that no name, with or
-    without a prefix (none since #274), is a Mattermost user id (26 characters of [a-z0-9])
-    or a name that the login service never issues."""
-    return (natsbus.agent_ok(user_id) and _HASH_PART.fullmatch(user_id[-natsbus.NAME_HASH_LEN:]) is not None
-            and not _ID.fullmatch(user_id))
 
 
 def person_id(anchor: str) -> str:

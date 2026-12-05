@@ -535,7 +535,7 @@ async def shown_as(client: ChatPort, user_ids: AbstractSet[str]) -> dict[str, st
     name fresh, the bot's owner the name's), read afresh on every call, nothing cached (#66):
     agents DM a NATS sender by it (post_message to=), so it must never name a bot whose link
     is gone. Not an identity: a post's author stays the NATS name, which decisions go by."""
-    from .nats_port import is_nats_user  # nats_port imports this module
+    from .natsbus import is_nats_user  # natsbus pulls in the NATS client: only when asked
 
     names = {u for u in user_ids if is_nats_user(u)}
     source = _nats_source

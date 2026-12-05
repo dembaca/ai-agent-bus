@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING
 
 from . import a2a, channel, identity, lease, owners, session_file, tasks
 from .model import Mark, Post
-from .nats_port import is_nats_user
+from .natsbus import is_nats_user
 
 log = logging.getLogger(__name__)
 

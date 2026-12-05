@@ -73,7 +73,8 @@ before 0.5.0 are described in the git history.
   the misleading-link guard and table fix the bot path applies (RT-6.15 step 8): posts,
   replies, posts with files, DMs and their bridge relay, permission prompts and an ask's card
   texts, so `[github.com/x](https://evil)` reaches people as `github.com/x (https://evil)`; post
-  ids stay as written. A session without a bot no longer tries the Mattermost catch-up of a
+  ids stay as written. An ask's answer buttons stay as written on purpose: their labels are
+  plain text, never shown as markdown, as on the bot path. A session without a bot no longer tries the Mattermost catch-up of a
   channel every 10 s, refused before any request: it skips it and logs once (RT-6.42 step 9).
   `bus_info` without a bot carries `trusted_humans` and `attestation` (the login service's
   record of the session over NATS), as SKILL.md promises (RT-6.18 step 13). `over_nats` says

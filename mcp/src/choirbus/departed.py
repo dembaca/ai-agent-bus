@@ -34,8 +34,7 @@ from typing import TYPE_CHECKING, Any
 from . import a2a, gate, identity, lease, session_file, stats
 from .ids import _ID
 from .model import Post
-from .nats_port import is_nats_user
-from .natsbus import NAME_HASH_LEN
+from .natsbus import NAME_HASH_LEN, is_nats_user
 
 if TYPE_CHECKING:
     from .port import ChatPort
