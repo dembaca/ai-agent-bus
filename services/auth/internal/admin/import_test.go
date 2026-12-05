@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/mattermost"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/testrealm"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/mattermost"
+	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
+	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 // fakeMM is a Source that has nothing (handler tests that do no import).

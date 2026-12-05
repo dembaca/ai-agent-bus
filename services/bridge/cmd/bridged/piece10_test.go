@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
+	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 )
 
 // adminOwners, the DM relay's owner check: an owner that is a guest account

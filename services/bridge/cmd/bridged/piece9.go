@@ -6,13 +6,13 @@ import (
 	"log/slog"
 	"sync"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/agentbots"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/config"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/header"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/presence"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/requests"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/status"
+	"github.com/dembaca/choirbus/services/bridge/internal/agentbots"
+	"github.com/dembaca/choirbus/services/bridge/internal/config"
+	"github.com/dembaca/choirbus/services/bridge/internal/header"
+	"github.com/dembaca/choirbus/services/bridge/internal/mm"
+	"github.com/dembaca/choirbus/services/bridge/internal/presence"
+	"github.com/dembaca/choirbus/services/bridge/internal/requests"
+	"github.com/dembaca/choirbus/services/bridge/internal/status"
 )
 
 // piece9 is plan B piece 9 (ADR-014 phase 5; RT-6.6 steps 1 and 7, RT-6.38

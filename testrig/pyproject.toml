@@ -3,7 +3,7 @@ requires = ["hatchling>=1.21"]
 build-backend = "hatchling.build"
 
 [project]
-name = "agent-bus-testrig"
+name = "choirbus-testrig"
 version = "0.1.0"
 description = "Fault-run harness: injects failures into a message channel and measures what the build order compares"
 readme = "README.md"

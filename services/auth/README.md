@@ -201,12 +201,12 @@ curl -s localhost:8080/healthz
 As a container, from the repository root:
 
 ```bash
-docker build -f services/auth/Dockerfile -t ai-agent-bus-auth services/auth
-docker run --rm -p 8080:8080 ai-agent-bus-auth
+docker build -f services/auth/Dockerfile -t choirbus-auth services/auth
+docker run --rm -p 8080:8080 choirbus-auth
 ```
 
 Each merge to `main` that changes this directory publishes the image to
-`ghcr.io/dembaca/ai-agent-bus-auth`, tagged with the full commit SHA (and a
+`ghcr.io/dembaca/choirbus-auth`, tagged with the full commit SHA (and a
 moving `:main`), once the tests in `.github/workflows/auth.yml` passed. Deploy
 it by the digest from that run's job summary, not by a tag; where and how is in
 the [deployment view](../../docs/arc42/07-deployment-view.md).

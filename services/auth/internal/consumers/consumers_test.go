@@ -14,7 +14,7 @@ import (
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
+	"github.com/dembaca/choirbus/services/auth/internal/notices"
 )
 
 // safe returns what the server keeps of the safe configuration of a stream.

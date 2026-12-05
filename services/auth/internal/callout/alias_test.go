@@ -12,8 +12,8 @@ import (
 
 	"github.com/nats-io/nats.go"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/consumers"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
+	"github.com/dembaca/choirbus/services/auth/internal/consumers"
+	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 // fakeAlias is the attester with the reads the alias needs (#413): a map of

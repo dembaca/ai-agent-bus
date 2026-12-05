@@ -20,9 +20,9 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/nats-io/nkeys"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/testrealm"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
+	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 // on is what f published on the subject that ends with suffix, newest last.

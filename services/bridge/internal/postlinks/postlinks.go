@@ -37,7 +37,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mirror"
+	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 )
 
 const (

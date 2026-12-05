@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/netloc"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/signing"
+	"github.com/dembaca/choirbus/services/bridge/internal/netloc"
+	"github.com/dembaca/choirbus/services/bridge/internal/signing"
 )
 
 // Config is the bridge's whole configuration.

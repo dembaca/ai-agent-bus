@@ -14,7 +14,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mirror"
+	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 )
 
 // fake is Mattermost's REST side for one test: the handler answers what

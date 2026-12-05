@@ -22,8 +22,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mirror"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/requests"
+	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
+	"github.com/dembaca/choirbus/services/bridge/internal/requests"
 )
 
 // copyWait is how long the copy op waits for the mirror's copy; the MCP side

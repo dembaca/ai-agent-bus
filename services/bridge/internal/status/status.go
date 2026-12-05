@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/presence"
+	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 )
 
 // Piece is plan B's piece for the status (ADR-014 phase 5).

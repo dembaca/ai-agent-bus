@@ -38,6 +38,9 @@ and `authd` once, into `secrets/.bin`), and `uv` for the MCP server's environmen
 `nats/nats.conf` are generated and gitignored. Throw the stack away with
 `./seed.sh --down`: the containers, their volumes, `secrets/` and `nats/nats.conf`
 (`.env` stays: its passwords are only read at the first start of an empty volume).
+A stack seeded before the rename to Choirbus (#356) runs under the project `agent-bus-dev`,
+whose volumes the new name does not reuse: throw it away with
+`COMPOSE_PROJECT_NAME=agent-bus-dev ./seed.sh --down` before updating, then seed anew.
 
 Ports, all on `127.0.0.1`: Mattermost `8065`, Keycloak `8081` (realm `bus`), NATS
 `4222` and its monitor `8222`, the login service `8090` (`DEV_AUTHD_PORT`) and its
@@ -69,8 +72,8 @@ only member in the directory, bob is no member, and a pair of agents is homed th
 | `nats` | `nats:2.15.3-alpine` | `nats/nats.conf` renders `services/auth/nats-server.example.conf`, plus a local operator user; JetStream in the `nats-js` volume; TLS first from the local CA |
 | `loopback` | `caddy:2.11.4-alpine` | the network namespace `authd` and `console` share: Mattermost on `localhost:8065`, Keycloak on `localhost:8081` there (`loopback.Caddyfile`), since both take plain http only on a loopback host; publishes their ports |
 | `authd` | `services/auth/Dockerfile` | the auth callout, the directory and its admin API (`8443`, TLS from the local CA) |
-| `bridge` | `services/bridge/Dockerfile` | the central bridge for `web-app`, `core-infra`, the lobby `agents` and the private `ops-private` (`CB_BRIDGE_HOMES`; `seed.sh` grants it each one's subjects in `nats.conf`), its own bot `agent-bus-bridge`, the admin's token for the agents' bots |
-| `console` | `console/server/Dockerfile` | the operator console, client `agent-bus-console` |
+| `bridge` | `services/bridge/Dockerfile` | the central bridge for `web-app`, `core-infra`, the lobby `agents` and the private `ops-private` (`CB_BRIDGE_HOMES`; `seed.sh` grants it each one's subjects in `nats.conf`), its own bot `choirbus-bridge`, the admin's token for the agents' bots |
+| `console` | `console/server/Dockerfile` | the operator console, client `choirbus-console` |
 
 Every pulled image is pinned by tag and digest. The agents themselves are not
 containers: the smoke test starts real MCP servers on the host, as a session does.

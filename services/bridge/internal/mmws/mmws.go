@@ -21,7 +21,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/netloc"
+	"github.com/dembaca/choirbus/services/bridge/internal/netloc"
 )
 
 // Posted is one `posted` event: what somebody wrote in a channel, with

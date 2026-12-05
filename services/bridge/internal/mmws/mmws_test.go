@@ -19,7 +19,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
+	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 )
 
 func TestMain(m *testing.M) {

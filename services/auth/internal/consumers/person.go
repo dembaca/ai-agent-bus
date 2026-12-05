@@ -11,7 +11,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/notices"
+	"github.com/dembaca/choirbus/services/auth/internal/notices"
 )
 
 // An operator's consumers (RT-6.43, the addition of 2026-11-25 to ADR-015,

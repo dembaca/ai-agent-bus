@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/registrar/core"
+	"github.com/dembaca/choirbus/services/bridge/internal/registrar/core"
 )
 
 func adapter(t *testing.T, mux *http.ServeMux) *Adapter {

@@ -117,9 +117,9 @@ go vet ./... && go test ./...
 go run ./cmd/bridged
 ```
 
-As a container: `docker build -f services/bridge/Dockerfile -t ai-agent-bus-bridge
+As a container: `docker build -f services/bridge/Dockerfile -t choirbus-bridge
 services/bridge`. Each merge to `main` that changes this directory publishes the
-image to `ghcr.io/dembaca/ai-agent-bus-bridge` once `.github/workflows/bridge.yml`
+image to `ghcr.io/dembaca/choirbus-bridge` once `.github/workflows/bridge.yml`
 passed; deploy it by digest.
 
 ## Its keys for the hosts

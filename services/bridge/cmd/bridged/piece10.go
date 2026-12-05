@@ -4,10 +4,10 @@ import (
 	"context"
 	"strings"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/agentbots"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/dmrelay"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/permission"
+	"github.com/dembaca/choirbus/services/bridge/internal/agentbots"
+	"github.com/dembaca/choirbus/services/bridge/internal/dmrelay"
+	"github.com/dembaca/choirbus/services/bridge/internal/mm"
+	"github.com/dembaca/choirbus/services/bridge/internal/permission"
 )
 
 // permissionBots gives an agent's own bot to the permission DMs (plan B piece

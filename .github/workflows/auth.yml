@@ -72,7 +72,7 @@ jobs:
       - name: image builds
         # The Dockerfile pins its base images by digest; this makes sure it
         # still builds after a change, without pushing anywhere.
-        run: docker build --build-arg VERSION="ci-${GITHUB_SHA::7}" -t ai-agent-bus-auth:ci .
+        run: docker build --build-arg VERSION="ci-${GITHUB_SHA::7}" -t choirbus-auth:ci .
 
   publish:
     name: publish the image to GHCR
@@ -93,7 +93,7 @@ jobs:
       id-token: write        # sign the build provenance (Sigstore, OIDC)
       attestations: write    # store the provenance attestation
     env:
-      IMAGE: ghcr.io/dembaca/ai-agent-bus-auth
+      IMAGE: ghcr.io/dembaca/choirbus-auth
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
         with:

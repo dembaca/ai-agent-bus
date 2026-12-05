@@ -18,7 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/envname"
+	"github.com/dembaca/choirbus/services/auth/internal/envname"
 )
 
 const secretToken = "tok-SECRET-0123456789"

@@ -8,7 +8,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
 )
 
 // Plan B's switches at a credential (ADR-014 phase 5, RT-6.39 step 5). An

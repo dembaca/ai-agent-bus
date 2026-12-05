@@ -24,8 +24,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/registrar/core"
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/registrar/mattermost"
+	"github.com/dembaca/choirbus/services/bridge/internal/registrar/core"
+	"github.com/dembaca/choirbus/services/bridge/internal/registrar/mattermost"
 )
 
 const (

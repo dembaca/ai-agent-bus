@@ -127,7 +127,7 @@ type Record struct {
 func Config() jetstream.KeyValueConfig {
 	return jetstream.KeyValueConfig{
 		Bucket:       Bucket,
-		Description:  "ai-agent-bus theft notices for the console (RT-6.34); written only by the login service",
+		Description:  "Choirbus theft notices for the console (RT-6.34); written only by the login service",
 		History:      1,
 		TTL:          CopiedLife,
 		Storage:      jetstream.FileStorage,

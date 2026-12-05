@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/registrar/core"
+	"github.com/dembaca/choirbus/services/bridge/internal/registrar/core"
 )
 
 // The bot record as a host reads it (#566, RT-6.44 step 3): the bytes

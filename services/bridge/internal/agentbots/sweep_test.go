@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/presence"
+	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 )
 
 // clock is the sweep tests' fake clock, safe for concurrent use.

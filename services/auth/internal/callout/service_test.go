@@ -18,7 +18,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/testrealm"
+	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
 )
 
 // lab is a real nats-server with auth_callout, the callout service

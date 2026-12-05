@@ -15,7 +15,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
 )
 
 // MaxAttestation bounds the encoded body. The PRESENCE stream drops a message

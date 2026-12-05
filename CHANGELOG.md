@@ -52,6 +52,21 @@ before 0.5.0 are described in the git history.
   `mm_*`, calling its `cb_*` name. The old names and these aliases stay until 0.113.0 (the
   owner's decision); that release also removes the old copies of the login. The mechanical part is `scripts/rename-choirbus.py`, rerunnable.
 
+- **The services, images and packages are named Choirbus (#356, third step of the rename).**
+  The images are `ghcr.io/dembaca/choirbus-auth`, `choirbus-bridge` and `choirbus-console`:
+  they are new GHCR packages, so a deployment repins by the digest of the new package (the
+  old packages keep their digests and are not rebuilt). The Go modules of the login service
+  and the bridge are `github.com/dembaca/choirbus/services/auth` and `.../bridge`, with the
+  `-X` version flag of the login service's build pointing at the new path. The npm packages
+  are `choirbus-console-web` and `choirbus-site`, the test rig's package `choirbus-testrig`. The
+  compose dev stack is the project `choirbus-dev` with the CA `choirbus-dev CA`, the bridge bot
+  `choirbus-bridge` and the Keycloak client `choirbus-console`: volumes of an existing dev stack
+  under the old project name are not reused: before updating, throw the old stack away with
+  `COMPOSE_PROJECT_NAME=agent-bus-dev ./seed.sh --down`, then seed anew. The KV bucket descriptions of the channel directory and the
+  theft notices say Choirbus (no check reads them). Kept: the binaries `authd`, `bridged`
+  and `bridge-keygen`, the NATS streams, buckets and subjects, the Keycloak realm and clients of
+  the lab, and `MM_REGISTRAR_KEYS`, which a later settings change renames.
+
 ## 0.110.0
 
 Needs: hosts on 0.109.0 or later before the bridge makes readable bots, as it does from 0.109.0.

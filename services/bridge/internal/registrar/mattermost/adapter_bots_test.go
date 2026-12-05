@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/registrar/core"
+	"github.com/dembaca/choirbus/services/bridge/internal/registrar/core"
 )
 
 // The calls of the bridge's sweep (RT-6.44 step 8).

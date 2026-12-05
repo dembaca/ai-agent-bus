@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/mm"
+	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 )
 
 const promptPost = "bridge-post1"

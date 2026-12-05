@@ -9,12 +9,12 @@
 #
 # The build context is the repository root (the server's uv project has a
 # path dependency on ../..-/mcp):
-#   docker build -t ai-agent-bus-console -f console/server/Dockerfile .
+#   docker build -t choirbus-console -f console/server/Dockerfile .
 # The release version and source commit the console shows (#182) are the
 # build arguments VERSION and REVISION; CI passes both (the version from
 # .claude-plugin/plugin.json):
 #   docker build --build-arg VERSION=<x.y.z> --build-arg REVISION=<commit> \
-#     -t ai-agent-bus-console -f console/server/Dockerfile .
+#     -t choirbus-console -f console/server/Dockerfile .
 # A build without them says "unknown" in the OCI labels and the build_info
 # metric, and "n/a" in the footer: one fallback, never a guess.
 

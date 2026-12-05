@@ -24,8 +24,8 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/theft"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
+	"github.com/dembaca/choirbus/services/auth/internal/theft"
+	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 // Lifetime of an issued user JWT, counted from the check (ADR-014, point 7):

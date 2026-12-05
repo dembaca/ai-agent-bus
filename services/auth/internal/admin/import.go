@@ -10,9 +10,9 @@ import (
 	"sort"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/directory"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/mattermost"
-	"github.com/dembaca/ai-agent-bus/services/auth/internal/token"
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/mattermost"
+	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 // ErrAlreadyImported: the one import has run.

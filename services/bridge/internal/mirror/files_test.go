@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/message"
+	"github.com/dembaca/choirbus/services/bridge/internal/message"
 )
 
 // fileBot is an agent's own bot that posts files, as mm.Client does: it keeps

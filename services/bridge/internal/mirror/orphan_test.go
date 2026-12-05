@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dembaca/ai-agent-bus/services/bridge/internal/message"
+	"github.com/dembaca/choirbus/services/bridge/internal/message"
 )
 
 // RT-6.36 step 4: a root whose copy Mattermost refuses does not lose the reply.
