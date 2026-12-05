@@ -297,6 +297,7 @@ export function choiceOf(answers: readonly string[], at: number): AnswerChoice {
 export const REFUSED: Record<string, string> = {
   card: "The ask changed since this page showed it. It is read again: check it and answer again.",
   choice: "That answer is not one this ask offers.",
+  ambiguous: "Another agent lists the same ask: answer it in the chat.",
   cut: "The console does not hold this ask's whole wording: answer it in Mattermost.",
   agent_gone: "The asking agent is gone, so an answer now would be lost.",
   agent_release: "The asking agent's release does not take answers from the console: answer in Mattermost.",

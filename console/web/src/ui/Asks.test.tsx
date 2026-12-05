@@ -326,7 +326,7 @@ describe("answering from the console (RT-6.43 step 14)", () => {
   })
 
   it("names every refusal the server gives in words", () => {
-    for (const state of ["card", "choice", "cut", "agent_gone", "agent_release", "expired", "unknown",
+    for (const state of ["card", "choice", "ambiguous", "cut", "agent_gone", "agent_release", "expired", "unknown",
                          "rate", "unavailable", "cross_site"]) {
       expect(REFUSED[state]).toBeTruthy()
     }
