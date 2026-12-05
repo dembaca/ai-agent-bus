@@ -386,8 +386,8 @@ each component's pull request renames its own reads.
 | `MM_ASK_REMIND_SEC` | `CB_ASK_REMIND_SEC` | no | `remind.py` | |
 | `MM_ASK_ROUTE` | `CB_ASK_ROUTE` | no | `askroute.py`, `server.py` | |
 | `MM_ASK_ROUTE_WAIT_MIN` | `CB_ASK_ROUTE_WAIT_MIN` | no | `askroute.py` | |
-| `MM_BOT_TOKEN` | `CB_MM_BOT_TOKEN` | yes | `client.py`, `compose.py`, `registration.py`, `sandbox.py`, `server.py`, `session_file.py`; `bin/choirbus-lib.sh`, `bin/choirbus-status.sh`, `bin/choirbus-sweep.sh`, `bin/choirbus-unread.sh`, `bin/choirbus-unregister.sh`, `testrig/src/bus_testrig/bus.py` | |
-| `MATTERMOST_TOKEN` | `CB_MM_BOT_TOKEN` | yes | `client.py`, `server.py`, `session_file.py`; `bin/choirbus-lib.sh`, `bin/choirbus-status.sh`, `bin/choirbus-sweep.sh`, `bin/choirbus-unread.sh`, `bin/choirbus-unregister.sh` | alias of `MM_BOT_TOKEN` today; dropped with the fallbacks |
+| `MM_BOT_TOKEN` | `CB_MM_BOT_TOKEN` | yes | `client.py`, `compose.py`, `registration.py`, `sandbox.py`, `server.py`, `session_file.py`; `bin/choirbus-lib.sh`, `bin/choirbus-status.sh`, `bin/choirbus-sweep.sh`, `bin/choirbus-unregister.sh`, `testrig/src/bus_testrig/bus.py` | |
+| `MATTERMOST_TOKEN` | `CB_MM_BOT_TOKEN` | yes | `client.py`, `server.py`, `session_file.py`; `bin/choirbus-lib.sh`, `bin/choirbus-status.sh`, `bin/choirbus-sweep.sh`, `bin/choirbus-unregister.sh` | alias of `MM_BOT_TOKEN` today; dropped with the fallbacks |
 | `MM_BOT_USER_ID` | `CB_MM_BOT_USER_ID` | yes | `client.py`, `hookapi.py`, `lease.py`, `nats_port.py`, `owners.py`, `server.py`, `session_file.py`, `stats.py`; `bin/choirbus-lib.sh`, `bin/choirbus-listen.sh`, `bin/choirbus-status.sh`, `bin/choirbus-statusline.sh`, `bin/choirbus-sweep.sh` | |
 | `MM_BOT_USERNAME` | `CB_MM_BOT_USERNAME` | yes | `client.py`, `nats_port.py`, `session_file.py`; `bin/choirbus-lib.sh`, `bin/choirbus-listen.sh`, `bin/choirbus-statusline.sh`, `bin/choirbus-sweep.sh` | |
 | `MM_BRIDGE_BOT` | `CB_MM_BRIDGE_BOT` | yes | `compose.py`, `lease.py`, `nats_port.py` | the bridge's Mattermost bot account |
@@ -399,8 +399,8 @@ each component's pull request renames its own reads.
 | `MM_CHANNEL` | `CB_MM_CHANNEL` | yes | `client.py`, `compose.py`, `homes.py`, `port.py`, `server.py`, `session_file.py`, `websocket_inbox.py`; `bin/choirbus-lib.sh`, `bin/choirbus-poll.sh`, `bin/choirbus-post.sh`, `testrig/src/bus_testrig/bus.py` | the lobby's channel name |
 | `MM_CHANNEL_ID` | `CB_MM_CHANNEL_ID` | yes | `client.py`, `homes.py`; `bin/choirbus-lib.sh` | |
 | `MM_CHANNEL_PUSH` | `CB_CHANNEL_PUSH` | no | `channel.py`, `server.py`; `bin/choirbus-lib.sh`, `testrig/src/bus_testrig/bus.py` | Claude Code's channel mode, not a Mattermost channel |
-| `MM_CHAT_URL` | `CB_MM_CHAT_URL` | yes | `client.py`, `compose.py`, `release.py`, `server.py`, `session_file.py`; `bin/choirbus-lib.sh`, `bin/choirbus-status.sh`, `bin/choirbus-unread.sh`, `testrig/src/bus_testrig/bus.py` | |
-| `MATTERMOST_URL` | `CB_MM_CHAT_URL` | yes | `client.py`, `session_file.py`; `bin/choirbus-lib.sh`, `bin/choirbus-status.sh`, `bin/choirbus-unread.sh` | alias of `MM_CHAT_URL` today; dropped with the fallbacks |
+| `MM_CHAT_URL` | `CB_MM_CHAT_URL` | yes | `client.py`, `compose.py`, `release.py`, `server.py`, `session_file.py`; `bin/choirbus-lib.sh`, `bin/choirbus-status.sh`, `testrig/src/bus_testrig/bus.py` | |
+| `MATTERMOST_URL` | `CB_MM_CHAT_URL` | yes | `client.py`, `session_file.py`; `bin/choirbus-lib.sh`, `bin/choirbus-status.sh` | alias of `MM_CHAT_URL` today; dropped with the fallbacks |
 | `MM_CROWN_BEAT_SEC` | `CB_CROWN_BEAT_SEC` | no | `lease.py` | |
 | `MM_CROWN_LEASE_SEC` | `CB_CROWN_LEASE_SEC` | no | `lease.py`, `life.py` | |
 | `MM_HEARTBEAT_SEC` | `CB_HEARTBEAT_SEC` | no | `lease.py` | |
@@ -475,7 +475,7 @@ piece 14d step 4a).
 | `MM_LISTEN_POLL_SEC` | `CB_LISTEN_POLL_SEC` | no | `bin/choirbus-listen.sh` | |
 | `MM_RELEASE_SIGNERS` | `CB_RELEASE_SIGNERS` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `bin/choirbus-lib.sh`) | |
 | `MM_RELEASE_URL` | `CB_RELEASE_URL` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `bin/choirbus-lib.sh`) | |
-| `MM_TEAM_ID` | `CB_MM_TEAM_ID` | yes | `bin/choirbus-lib.sh`, `bin/choirbus-sweep.sh`, `bin/choirbus-unread.sh` | |
+| `MM_TEAM_ID` | `CB_MM_TEAM_ID` | yes | `bin/choirbus-lib.sh`, `bin/choirbus-sweep.sh` | |
 
 #### Keys in the session files (19)
 

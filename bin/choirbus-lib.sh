@@ -808,13 +808,6 @@ cb_bus_explain() {
   fi
 }
 
-# A keyless corral session (RT-6.18): the MCP server runs on the host, the
-# sandbox has its endpoints and no token. The server's state files are not
-# here; what the hooks need of them comes through the hook API.
-cb_bus_keyless() {
-  [[ -n "${CB_BUS_MCP_ENDPOINT:-}" ]]
-}
-
 # This session's bot id without asking anyone: CB_MM_BOT_USER_ID from the
 # environment, else the one the MCP server put into its endpoint file. For the
 # local steps that must not wait on the server (the prompt hook stopping the
@@ -939,8 +932,6 @@ cb_lease_sec() {
 #   cb_stat KIND [key=value …]     e.g. cb_stat wake reason=digest
 # Counted by hooks, listener and MCP server, which publishes the parts on NATS, never
 # to the chat (#542); CB_MM_STATS_CHANNEL=off counts nothing.
-# In a keyless corral session the server's state dir is on the host (RT-6.18):
-# the counter goes to its hook API instead (POST /v1/stat, at most 1 s).
 # Never fails, never prints: a counter must not disturb a session.
 cb_stats_off() { [[ "${CB_MM_STATS_CHANNEL:-agents-stats}" =~ ^(off|none|0|false)$ ]]; }
 # A text's length in Unicode code points, as Python's len and the plugins count it
@@ -958,10 +949,6 @@ cb_stat() {
   kv="$(printf '%s\n' "$@" | jq -cRn --arg k "$kind" --argjson t "$(date +%s)" '
     [inputs | select(contains("=")) | capture("^(?<k>[^=]+)=(?<v>.*)$")
      | {(.k): (.v | tonumber? // .)}] | add // {} | {k: $k, t: $t} + .' 2>/dev/null)" || return 0
-  if cb_bus_keyless; then
-    CB_BUS_MAX_TIME=1 cb_bus POST /v1/stat "$kv" >/dev/null 2>&1 || true
-    return 0
-  fi
   cb_state_mkdir "$(dirname "$f")" || return 0
   printf '%s\n' "$kv" >>"$f" 2>/dev/null || true
   return 0
@@ -1036,18 +1023,12 @@ cb_epoch_hhmm() {
 # Claude Code was started with the MCP server as a channel (RT-6.12): the
 # server pushes bus messages into the session, so no listener is needed. The
 # server finds that out itself; it counts once the agent confirmed the server's
-# check (channel-<uid>.env). CB_CHANNEL_PUSH=0 turns it off. In a keyless
-# session that file is on the host: /v1/me says (CB_BUS_CHANNEL, RT-6.18).
+# check (channel-<uid>.env). CB_CHANNEL_PUSH=0 turns it off.
 cb_channel_push() {
   case "$(printf '%s' "${CB_CHANNEL_PUSH:-}" | tr '[:upper:]' '[:lower:]')" in
     0 | false | no | off) return 1 ;;
   esac
   local f
-  if cb_bus_keyless; then
-    [[ -n "${CB_BUS_CHANNEL:-}" ]] || cb_bus_me || return 1
-    [[ "${CB_BUS_CHANNEL:-0}" == 1 ]]
-    return
-  fi
   f="$(cb_bot_state_file channel "$(cb_state_key "${1:-}")")" && [[ -f "$f" ]]
 }
 

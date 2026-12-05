@@ -431,7 +431,7 @@ test("RT-6.20 step 1: from the host copy the default server builds nothing in it
   const ed = { list: () => [...m.entries()], get: (n: string) => m.get(n), set: (n: string, c: any) => m.set(n, c) }
   addMcp(ed, {}, root, ws, { HOME: "/h", XDG_CACHE_HOME: "" })
   const venv = m.get(SERVER).environment.UV_PROJECT_ENVIRONMENT
-  assert.equal(venv, `/h/.cache/mm-agent-bus/venv-${createHash("sha1").update(realpathSync(rel)).digest("hex").slice(0, 16)}`)
+  assert.equal(venv, `/h/.cache/choirbus/venv-${createHash("sha1").update(realpathSync(rel)).digest("hex").slice(0, 16)}`)
   assert.ok(!venv.startsWith(host))
   assert.equal(venvDir({ XDG_CACHE_HOME: "/c" }, root!), venv.replace("/h/.cache", "/c"))
 })
@@ -506,12 +506,12 @@ test("RT-6.20 step 1: the start in package mode is the package's start.py for th
   const pkg = { ...(readPackage(dir) as any), uv: "/u/bin/uv", python: "/p/bin/python3.13" }
   const command = packageCommand(pkg, { HOME: "/h" })
   assert.deepEqual(command, ["/p/bin/python3.13", "-I", join(dir, START_FILE), COMMIT, dir,
-    `/h/.cache/ai-agent-bus/venvs/${COMMIT}`, "choirbus-mcp"])
+    `/h/.cache/choirbus/venvs/${COMMIT}`, "choirbus-mcp"])
   assert.ok(command.includes(join(tmp, "pkgs", "pkg cmd", START_FILE)), "a path with a blank stays one argument")
-  assert.equal(packageVenv({ XDG_CACHE_HOME: "/c", HOME: "/h" }, COMMIT), `/c/ai-agent-bus/venvs/${COMMIT}`)
+  assert.equal(packageVenv({ XDG_CACHE_HOME: "/c", HOME: "/h" }, COMMIT), `/c/choirbus/venvs/${COMMIT}`)
   // only absolute paths: a relative XDG_CACHE_HOME or HOME counts as unset
-  assert.equal(packageVenv({ XDG_CACHE_HOME: "rel", HOME: "/h" }, COMMIT), `/h/.cache/ai-agent-bus/venvs/${COMMIT}`)
-  assert.equal(packageVenv({ HOME: "rel" }, COMMIT), join(homedir(), ".cache", "ai-agent-bus", "venvs", COMMIT))
+  assert.equal(packageVenv({ XDG_CACHE_HOME: "rel", HOME: "/h" }, COMMIT), `/h/.cache/choirbus/venvs/${COMMIT}`)
+  assert.equal(packageVenv({ HOME: "rel" }, COMMIT), join(homedir(), ".cache", "choirbus", "venvs", COMMIT))
   const m = new Map<string, any>()
   const ed = { list: () => [...m.entries()], get: (n: string) => m.get(n), set: (n: string, c: any) => m.set(n, c),
                remove: (n: string) => void m.delete(n) }

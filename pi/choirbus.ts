@@ -324,7 +324,7 @@ export function presenceQueue(send: (state: string) => Promise<unknown>): (state
 // and the project goes in as an editable install that points at its sources.
 export function venvDir(env: Env, root: string): string {
   const cache = env.XDG_CACHE_HOME || join(env.HOME || homedir(), ".cache")
-  return join(cache, "mm-agent-bus", `venv-${sha16(real(root) || root)}`)
+  return join(cache, "choirbus", `venv-${sha16(real(root) || root)}`)
 }
 
 // Package mode (ADR-015 point 3; RT-6.20 step 1, RT-6.27 step 1): the package's
@@ -390,7 +390,7 @@ export function readPackage(dir: string): Pkg | string | null {
 export function packageVenv(env: Env, commit: string): string {
   const abs = (p: string | undefined) => (p && isAbsolute(p) ? p : "")
   const cache = abs(env.XDG_CACHE_HOME) || join(abs(env.HOME) || homedir(), ".cache")
-  return join(cache, "ai-agent-bus", "venvs", commit)
+  return join(cache, "choirbus", "venvs", commit)
 }
 
 // The UV_* variables a uv call of the package keeps, the same set as start.py's
