@@ -109,3 +109,21 @@ func TestMembershipsAndTheirServerClock(t *testing.T) {
 		}
 	}
 }
+
+// #367 (RT-6.37 step 6): the MCP server's card gains `since`, when its bus
+// started. The bridge's presence readers take only the keys they know and
+// ignore the others (no DisallowUnknownFields), so a body with the whole card,
+// `since` among it, still reads its status, bot and shown status.
+func TestAPresenceWithTheCardsSinceStillDecodes(t *testing.T) {
+	body := []byte(`{"v":1,"status":"online","bot":"bot-1","name":"agent-x","harness":"pi",` +
+		`"last_post":1763980700,"since":1763980000,` +
+		`"shown":{"home":"home","emoji":"ear","text":"listening","until":1900000000}}`)
+	st, bot, err := Decode(body)
+	if err != nil || st != Online || bot != "bot-1" {
+		t.Fatalf("%v %q %v: a body with since must decode", st, bot, err)
+	}
+	s, err := DecodeShown(body)
+	if err != nil || s == nil || s.Home != "home" {
+		t.Fatalf("%+v %v: the shown status must decode beside since", s, err)
+	}
+}

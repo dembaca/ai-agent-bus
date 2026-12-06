@@ -365,7 +365,11 @@ async def _bye_on_nats(timeout: float = ownpost.BYE_TIMEOUT_SEC) -> None:
 def wire_nats(port: Any) -> None:
     """What the NATS bus publishes besides the chat, read from this server (ADR-015, RT-6.37,
     RT-6.43): the HELLO card's data in the presence, the record of the open asks (at once
-    after each change of the asks file) and each STATS part."""
+    after each change of the asks file) and each STATS part; the bus's start, once per
+    process, for the card's `since` (#367)."""
+    global _bus_since
+    if _bus_since is None:
+        _bus_since = int(time.time())
     port.card_source = _presence_card
     port.ask_source = _open_asks
     port.unmention = _unmention_text  # plan B piece 6: a post that goes on to Mattermost (RT-6.11)
@@ -392,6 +396,9 @@ def _open_asks() -> list[natsbus.OpenAsk]:
 # of a NATS home (RT-6.37). Empty until this process announces; the presence then falls
 # back to what an earlier server of the session kept for this home (ownpost.hello_card), else none.
 _hello: dict[str, str] = {}
+# When this process's NATS bus started (wire_nats), epoch seconds: the presence card's `since`,
+# the console's HELLO time (#367, RT-6.37 step 6). None before, and stated as none.
+_bus_since: int | None = None
 
 
 def _presence_card(home: str = "") -> natsbus.PresenceCard:
@@ -400,7 +407,8 @@ def _presence_card(home: str = "") -> natsbus.PresenceCard:
     how many of this session's asks to a human still wait (asks.waiting), and when the agent
     last posted in its home, the channel id `home` (NatsPort.home_id), and the roster's
     numbers and version as the status text states them (`usage.segments`, `release.segment`,
-    read back by the roster of a home on plan B piece 2). natsbus bounds each field."""
+    read back by the roster of a home on plan B piece 2), and when this process's bus
+    started (`since`, #367). natsbus bounds each field."""
     me = stats.bot_id()
     # this process's announce, else the one a server before it kept in the same session
     # (a resumed session announces no more, #352)
@@ -412,7 +420,8 @@ def _presence_card(home: str = "") -> natsbus.PresenceCard:
                                 last_post=_last_post_sec(me, home),
                                 usage=" · ".join(usage.segments()) or None,
                                 release=release.segment() or None,
-                                state=lease.state_word(me) if me else None)
+                                state=lease.state_word(me) if me else None,
+                                since=_bus_since)
 
 
 def _last_post_sec(me: str, home: str) -> int | None:

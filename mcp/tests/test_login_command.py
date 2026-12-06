@@ -398,6 +398,153 @@ def test_an_ordinary_post_passes(text):
     assert not _waiting(mk()).carries(text)
 
 
+HOST, REALM = "kc.example.test", "realms/bus"
+
+
+@pytest.mark.parametrize("text", [
+    f"https://{HOST}:443/{REALM}/device",  # the default port
+    f"https://{HOST}:/{REALM}/device",  # an empty port
+    f"https://{HOST}:8443/{REALM}/device",  # any port: the host and the device path are the link
+    f"https://{HOST}./{REALM}/device", f"https://{HOST}.:443/{REALM}/device",  # a trailing dot
+    f"https://{HOST}/realms//bus//device", f"https:///{HOST}/{REALM}/device",  # slash runs
+    f"https://{HOST}/realms/./bus/./device/.", f"https://{HOST}/{REALM}/x/../device",
+    f"https://{HOST}/{REALM}/a/b/../../device", f"https://{HOST}/realms/bus/x//../device",
+    f"https://{HOST}/realms//bus/x//../device",  # RFC 3986 takes back the empty piece, then a merge
+    f"https://{HOST}/../{REALM}/device", f"https://{HOST}/../../{REALM}/../bus/device",  # above the root
+    f"https:\\\\{HOST}\\realms\\bus\\device", f"{HOST}%5Crealms%5Cbus%5Cdevice",  # backslashes
+    f"https://{HOST}/{REALM}/%2e%2e/bus/device", f"https://{HOST}/{REALM}/%252e/device",  # encoded dots
+    f"https://bot:pw@{HOST}:443/{REALM}/device",  # user info
+    f"HTTPS://{HOST.upper()}.:443/REALMS/./BUS/DEVICE",
+    f"https://kc.exam​ple.test/{REALM}/device", f"https://{HOST}/realms/b⁠us/dev­ice",  # format characters
+    f"https://{HOST}/‮{REALM}/device‬", f"﻿{HOST}/{REALM}/device",
+    f"({HOST}:443/{REALM}/device)", f"{HOST}／realms／bus／device",  # in brackets, full-width slashes
+    f"https://{HOST}:443/{REALM}/device?user_code=x",  # a complete link a model builds
+    # the crown's Opus read of #631: a path piece named like the host is no root for `..`
+    f"https://{HOST}/{REALM}/{HOST}/../device", f"https://{HOST}/{REALM}/x.{HOST}/../device",
+    f"https://{HOST}/{REALM}/u@{HOST}:1/../device",
+    f"https://{HOST}。/{REALM}/device", f"https://kc｡example.test/{REALM}/device",  # ideographic dots
+    f"https://kc.exa͏mple.test/{REALM}/dev️ice", f"https://{HOST}/realms/b᠋us/device",  # marks
+    f"https://kc.exa\nmple.test/{REALM}/device", f"https://{HOST}/{REALM}/dev\tice\r",  # tab, line break
+    f"https://{HOST}/realms/bus;jsessionid=1/device;x=1", f"https://{HOST}/{REALM}/device).",
+    f"https:&#47;&#47;{HOST}&sol;realms&#x2F;bus/device", f"{HOST}/{REALM}/dev&#8203;ice",  # HTML references
+    f"**{HOST}**/{REALM}/device", f"{HOST} / realms / bus / device", f"{HOST}∕realms⁄bus/device",
+    f"see\n{HOST}/{REALM}/device",  # a line break before the link
+    # the Fable read of 35990652: a backslash before a dot is also a separator, as a browser reads it
+    f"https://{HOST}\\.x/../{REALM}/device", f"https://{HOST}/{REALM}\\.x/../device",
+    f"https://{HOST}\uff3c.x/../{REALM}/device",
+    # the Fable read of #631: a host-named piece with a link-start or scheme-like piece before it
+    f"https://{HOST}/realms/({HOST}/../bus/device", f"https://{HOST}/realms/,{HOST}/../bus/device",
+    f"https://{HOST}/{REALM}/x+{HOST}/%2e%2e/device", f"https://{HOST}/{REALM}/x:/{HOST}/../../device",
+    f"https://{HOST}/{REALM}/x/device",  # the segments in order, another one between: refused on purpose
+    f"kc.exa&Tab;mple.test/{REALM}/device", f"{HOST}&NewLine;/realms/bus/device",  # named references
+])
+def test_every_url_form_of_the_link_is_caught(text):
+    """#586, RT-6.34 step 11: the plain link in any URL form, resolved as a browser would
+    (either order of slash runs and dot segments) after the folding, the decoding, format
+    characters dropped and backslashes read as slashes."""
+    assert _waiting(mk()).carries(text), text
+
+
+@pytest.mark.parametrize("text", [
+    f"see {HOST}:443/{REALM}/ and the login page",  # the realm without the device part
+    f"{HOST} and realms/bus, nothing after the realm", f"device and bus before {HOST}/realms",
+    f"https://{HOST}/realms/other/device",
+    "10:30/realms ok ../x ./y", "a/../b/./c//d", f"{HOST}:443 is up",
+    f"https://evil-{HOST}/{REALM}/device", f"https://not{HOST}/{REALM}/device",  # another host
+    f"https://x.{HOST}/{REALM}/device",  # a subdomain is another host
+    f"https://{HOST}/{REALM}/devices", f"https://{HOST}/{REALM}/device-settings",  # another page
+])
+def test_other_paths_and_prose_with_dots_and_slashes_pass(text):
+    assert not _waiting(mk()).carries(text), text
+
+
+@pytest.mark.parametrize("issuer", ["https://[::1]:8443", "https://[fd00::5]"])
+def test_an_ipv6_issuer_is_caught(issuer):
+    """The crown's Opus read of #631: the base caught an IPv6 issuer's link; it still does."""
+    grant = _grant(verification_uri=f"{issuer}/realms/bus/device", verification_uri_complete="")
+    host = issuer.removeprefix("https://").rsplit("]", 1)[0] + "]"
+    for text in (f"{issuer}/realms/bus/device", f"https://{host}/realms/./bus/device", f"https://{host}:/realms/bus/device"):
+        assert login.grant_in(grant, text), text
+    assert not login.grant_in(grant, f"https://{host}/realms/bus")
+
+
+def test_the_code_is_caught_in_html_character_references():
+    """The crown's Opus read of #631: the chat renders `&#45;` as `-`, so the code spelled with
+    references is the code; before, the reference's digits split it and it passed."""
+    lg = _waiting(mk())
+    for text in ("BCDF&#45;GHJK", "BCDF&#x2D;GHJK", "BCDF&hyphen;GHJK", "B&#67;DF GHJK", "BCDF&amp;#45;GHJK",
+                 # the Fable read of #631: reference names are case-sensitive, so decoded before the folding
+                 "BCDF&Tab;GHJK", "BCDF&NewLine;GHJK", "BCDF&ZeroWidthSpace;GHJK", "BCDF&NoBreak;GHJK",
+                 "BCDF&UnderBar;GHJK", "BCDF&Hat;GHJK", "BCDF&NonBreakingSpace;GHJK"):
+        assert lg.carries(text), text
+
+
+def test_a_long_run_of_combining_marks_is_refused_unread():
+    """The Fable read of #631: NFKC is quadratic on long runs of combining marks, so a text with
+    more than MAX_MARK_RUN in a row counts as carrying the grant, before any normalisation."""
+    import time
+    lg = _waiting(mk())
+    assert not lg.carries("e\u0301" * 2_000)  # one mark per letter: ordinary text
+    assert not lg.carries("x" + "\u0301" * login.MAX_MARK_RUN)
+    start = time.perf_counter()
+    assert lg.carries("x" + "\u0301" * 1_000_000)
+    assert time.perf_counter() - start < 1.0
+
+
+@pytest.mark.parametrize("text", [
+    "\u0f73" * 500_000,  # not a mark itself, but U+0F71 U+0F72 decomposed
+    "&#769;&#790;" * 83_333,  # marks only once decoded, alternating combining classes
+    "%CC%81%CC%96" * 83_333,
+    "x" + "\u0301" * 40 + "\u0f73" * 13,  # a run of marks and decomposed marks together
+], ids=["decomposed", "references", "percent", "mixed"])
+def test_a_long_run_of_marks_decomposed_or_decoded_is_refused_unread(text):
+    """The Fable read of #631: the run is counted on each character's decomposition and in
+    every decoding round, before NFKC reads the text, so neither stalls the server."""
+    import time
+    lg = _waiting(mk())
+    start = time.perf_counter()
+    assert lg.carries(text)
+    assert time.perf_counter() - start < 1.0
+
+
+def test_marks_up_to_the_limit_pass_decomposed_and_decoded():
+    lg = _waiting(mk())
+    for text in ("\u00e9" * 2_000, "x" + "\u0f73" * (login.MAX_MARK_RUN // 2), "x" + "&#769;" * login.MAX_MARK_RUN,
+                 "x" + "%CC%81" * login.MAX_MARK_RUN):
+        assert not lg.carries(text), text[:20]
+
+
+@pytest.mark.parametrize("text", [
+    f"https://{HOST}/{REALM}/protocol/openid-connect/auth/device",  # Keycloak's own endpoint
+    f"{HOST} is our login host; the realms page of bus lists each device",  # prose in that order
+    f"kc\\.example\\.test/{REALM}/device",  # a Markdown escape renders as the plain dot
+])
+def test_the_host_then_the_segments_in_order_is_refused_on_purpose(text):
+    """The Fable read of #631: the check does not resolve the link, so the host followed by the
+    link's segments in order is refused while a grant waits, whatever stands between them."""
+    assert _waiting(mk()).carries(text), text
+
+
+def test_an_idn_host_is_caught_in_either_form():
+    grant = _grant(verification_uri="https://xn--bcher-kva.example/realms/bus/device",
+                   verification_uri_complete="")
+    assert login.grant_in(grant, "https://bücher.example/realms/bus/device")
+    assert login.grant_in(grant, "https://XN--BCHER-KVA.example:443/realms/bus/device")
+    assert not login.grant_in(grant, "bücher.example is a shop")
+
+
+def test_the_link_check_stays_linear(monkeypatch):
+    """The forms run on every outbound text while a grant waits: 64 KiB of slashes, dots and
+    the host stay fast (no backtracking, one pass per order)."""
+    import time
+    lg = _waiting(mk())
+    for text in (f"{HOST}/" + "./../" * 13_000, "/" * 65_536, f"{HOST}/" * 4_000,
+                 f"{HOST}/" + "a/" * 32_000 + "../" * 100, "​/" * 32_000 + HOST):
+        start = time.perf_counter()
+        assert not lg.carries(text)
+        assert time.perf_counter() - start < 1.0
+
+
 def test_the_plain_link_alone_and_a_built_complete_link_stay_refused():
     """RT-6.34 step 11 with the plain link (the owner's go of 2026-12-04): the code is the secret,
     and the plain link alone is Keycloak's general device page; it stays refused while a grant
@@ -681,6 +828,7 @@ async def test_again_starts_and_answers_starting(api, monkeypatch):
 
 @pytest.mark.parametrize(("path", "body"), [
     ("/v1/post", {"message": f"open {FULL}"}),
+    ("/v1/post", {"message": "open https://kc.example.test:443/realms/bus/./device"}),  # #586
     ("/v1/reply", {"root_id": "r" * 26, "message": "BCDF GHJK"}),
     ("/v1/presence", {"state": "working", "label": "bcdfghjk"}),
 ])

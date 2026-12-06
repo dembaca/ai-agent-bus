@@ -117,10 +117,11 @@ export interface AgentCard {
    * stated (unknown is never guessed as 0). */
   openAsks: number | null
   asksForOperator: number | null
-  /** Since the HELLO (the server's clock), and the agent's last post in its
-   * home, ms: its presence states it (its clock, never later than that
-   * presence); `null` when not stated (an older MCP server, no post yet). */
-  helloAt: number
+  /** Since the agent's bus started (the MCP server's bus start, not its HELLO post, #367), and its last post
+   * in its home, ms: its presence states each (its clock, never later than
+   * that presence); `null` when not stated (an older MCP server, no post yet),
+   * never the presence's own time. */
+  helloAt: number | null
   lastPostAt: number | null
   /** The post id of its HELLO: opens the HELLO thread in the detail. */
   helloPostId: string

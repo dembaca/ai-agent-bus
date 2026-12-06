@@ -42,6 +42,7 @@ import asyncio
 import base64
 import binascii
 import contextlib
+import html
 import ipaddress
 import json
 import logging
@@ -1207,42 +1208,172 @@ MAX_SCAN_DEPTH = 8  # how deep `texts_in` follows nested arguments
 MIN_CODE_CHARS = 8
 
 
-def _spellings(text: str) -> list[str]:
-    """The text folded (NFKC, case) as written and percent-decoded once and twice."""
-    out = [unicodedata.normalize("NFKC", text).casefold()]
-    for _ in range(2):
-        decoded = unicodedata.normalize("NFKC", unquote_plus(out[-1])).casefold()
-        if decoded == out[-1]:
+MAX_MARK_RUN = 64  # combining marks in a row: Unicode normalisation is quadratic on longer runs
+_NON_ASCII = re.compile(r"[^\x00-\x7f]+")  # no ASCII character decomposes into a mark
+
+
+def _marks_of(c: str) -> tuple[int, int, int]:
+    """One character's compatibility decomposition (NFKD, as NFKC starts) as (its length, the
+    combining marks it starts with, those it ends with); a character that is all marks
+    (U+0F73 is U+0F71 U+0F72) starts and ends with all of them."""
+    d = unicodedata.normalize("NFKD", c)
+    marks = [bool(unicodedata.combining(x)) for x in d]
+    lead = marks.index(False) if False in marks else len(d)
+    trail = marks[::-1].index(False) if False in marks else len(d)
+    return len(d), lead, trail
+
+
+def _mark_run(text: str) -> bool:
+    """Whether `text`, decomposed, holds more than MAX_MARK_RUN combining marks in a row. NFKC
+    (and NFD alike) takes quadratic time on such a run (a 1 MB attachment would stall the server
+    for minutes), so such a text counts as carrying the waiting grant, unread (RT-6.34 step 11).
+    Counted over each character's own decomposition, which is linear, not over the text's
+    (its reordering is the quadratic part); one pass over the non-ASCII stretches."""
+    known: dict[str, tuple[int, int, int]] = {}
+    for m in _NON_ASCII.finditer(text):
+        run = 0
+        for c in m.group():
+            size, lead, trail = known.get(c) or known.setdefault(c, _marks_of(c))
+            if run + lead > MAX_MARK_RUN:
+                return True
+            run = run + size if lead == size else trail
+    return False
+
+
+def _spellings(text: str) -> list[str] | None:
+    """The text folded (NFKC, case) as written, and decoded once and twice: HTML character
+    references (`&#45;`, `&Tab;`, which the chat renders) and percent-encoding. Each round
+    decodes the unfolded text, since reference names are case-sensitive (`&ZeroWidthSpace;`).
+    None when the text or a round's decoding holds a long run of marks (`_mark_run`), checked
+    before NFKC reads it: marks may appear only once decoded (`&#769;`, `%CC%81`)."""
+    out: list[str] = []
+    raw = text
+    for _ in range(3):
+        if _mark_run(raw):
+            return None
+        raw = unicodedata.normalize("NFKC", raw)
+        folded = raw.casefold()
+        if out and folded == out[-1]:
             break
-        out.append(decoded)
+        out.append(folded)
+        raw = unquote_plus(html.unescape(raw))
     return out
 
 
-def _link_keys(grant: DeviceGrant) -> list[str]:
-    """The grant's links as host and path without scheme, query or trailing slash; none for a
-    link without a path, since the issuer's host alone would stop ordinary posts."""
-    keys: list[str] = []
+def _unmarked(text: str) -> str:
+    """`text` without the characters a reader does not see: Unicode format characters
+    (zero-width, bidi, soft hyphen: category Cf) and nonspacing marks (U+034F, variation
+    selectors: Mn)."""
+    if text.isascii():
+        return text
+    return "".join(c for c in text if unicodedata.category(c) not in ("Cf", "Mn"))
+
+
+def _host_forms(host: str) -> set[str]:
+    """A link's host folded, without its trailing dot, with its other IDN form (`xn--…` or
+    Unicode, IDNA 2003 as Python's codec has it) when it has one; an IPv6 address in brackets,
+    as a link writes it."""
+    host = _unmarked(unicodedata.normalize("NFKC", host).casefold()).rstrip(".")
+    if ":" in host:
+        return {f"[{host}]"}
+    forms = {host} if host else set()
+    try:
+        other = host.encode("idna").decode("ascii") if not host.isascii() else host.encode("ascii").decode("idna")
+    except (UnicodeError, ValueError):
+        other = ""
+    if other:
+        forms.add(_unmarked(unicodedata.normalize("NFKC", other).casefold()))
+    return forms
+
+
+def _path_words(path: str) -> list[str]:
+    """A link's path as its segments, dot segments resolved and empty ones dropped."""
+    words: list[str] = []
+    for seg in path.casefold().split("/"):
+        if seg == "..":
+            if words:
+                words.pop()
+        elif seg not in ("", "."):
+            words.append(seg)
+    return words
+
+
+def _link_keys(grant: DeviceGrant) -> set[tuple[str, ...]]:
+    """The grant's links as (host, path segment, …) without scheme, user info, port, query or
+    trailing dot; none for a link without a path, since the issuer's host alone would stop
+    ordinary posts. An IDN host gives one key per form."""
+    keys: set[tuple[str, ...]] = set()
     for link in (grant.verification_uri, grant.verification_uri_complete):
         try:
             parts = urlsplit(link.strip())
         except ValueError:
             continue
-        path = parts.path.rstrip("/").casefold()
-        if not parts.hostname or not path:
+        words = _path_words(parts.path)
+        if not parts.hostname or not words:
             continue
-        for host in {parts.netloc.rpartition("@")[2].casefold(), parts.hostname.casefold()}:
-            keys.append(host + path)
+        keys.update((host, *words) for host in _host_forms(parts.hostname))
     return keys
+
+
+# A name in a link: a host or a path segment (letters, digits, `-._~`), or an IPv6 host in brackets.
+_LINK_NAME = re.compile(r"\[[0-9a-f:.]+\]|[\w~.-]+")
+_LINK_CHARS = str.maketrans({"\u3002": ".", "\uff61": "."})  # ideographic dots, read as dots
+_URL_BLANKS = str.maketrans("", "", "\t\n\r")  # a browser drops them inside a link
+
+
+def _link_texts(spelled: str) -> set[str]:
+    """A spelling as a link reader sees it: the unseen characters dropped (`_unmarked`), the
+    ideographic dots read as dots; once with tabs and line breaks kept (they may end a link)
+    and once without them (a browser drops them inside one). A backslash before a dot is read
+    both ways: as a Markdown escape that renders the plain dot (`kc\\.example\\.test`), and as
+    written, a separator, as a browser reads `\\` in a link (`…/bus\\.x/../device`), so neither
+    reading gets a link past (the Fable read of 35990652)."""
+    text = _unmarked(spelled).translate(_LINK_CHARS)
+    texts = {text, text.replace("\\.", ".")}
+    return texts | {t.translate(_URL_BLANKS) for t in texts}
+
+
+def _in_order(text: str, keys: set[tuple[str, ...]]) -> bool:
+    """Whether `text` holds a key's host as a whole name and after it, anywhere, the key's
+    path segments in order, each a whole name (RT-6.34 step 11, #586; the crown's decision
+    after the Fable read of #631). What stands between them (a scheme, user info, a port,
+    slashes of any kind, dot segments, other segments, blanks, brackets) does not matter, so
+    every way a browser could resolve the link is covered without resolving it. One pass over
+    the names, linear in the text."""
+    done = dict.fromkeys(keys, 0)
+    for m in _LINK_NAME.finditer(text):
+        name = m.group().strip(".")
+        for key in done:
+            if name == key[0]:
+                done[key] = max(done[key], 1)
+            elif done[key] and name == key[done[key]]:
+                done[key] += 1
+                if done[key] == len(key):
+                    return True
+    return False
+
+
+def _link_in(spelled: str, keys: set[tuple[str, ...]]) -> bool:
+    """Whether one spelling of a text carries one of the grant's links in a common URL form
+    (RT-6.34 step 11, #586): `_in_order` on `_link_texts`."""
+    for text in _link_texts(spelled):
+        found = {key for key in keys if key[0] in text}
+        if found and _in_order(text, found):
+            return True
+    return False
 
 
 def grant_in(grant: DeviceGrant, text: str) -> bool:
     """`Login.carries` for one grant (RT-6.34 step 11)."""
+    spellings = _spellings(text)
+    if spellings is None:  # a long run of marks: unread, counted as carrying the grant
+        return True
     code = _SEPARATORS.sub("", unicodedata.normalize("NFKC", grant.user_code).casefold())
     links = _link_keys(grant)
-    for spelled in _spellings(text):
+    for spelled in spellings:
         if len(code) >= MIN_CODE_CHARS and code in _SEPARATORS.sub("", spelled):
             return True
-        if any(key in spelled for key in links):
+        if links and _link_in(spelled, links):
             return True
     return False
 
