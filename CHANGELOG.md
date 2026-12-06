@@ -5,6 +5,20 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+- **The bridge warns about a home whose consumer misses the console answers' filter**
+  (RT-6.42 step 14, RISK-12). At its start and hourly it reads the info of each home's
+  consumer `bridge_<home>` on `BUS`; without `bus.ans.<home>.*` among its filters it logs
+  an error naming the home and the operator guide's `nats consumer edit` command (all
+  three filters, as the edit replaces the list), and `/healthz` gains the body line
+  `answers not noted: ~<home>` (its status unchanged). It never alters a consumer or
+  stops a home. The gap narrows, it does not close: without the right below there is no
+  error line and no `/healthz` line, and answers that passed while the filter was missing
+  are not noted after the fix (the consumer's position is past them). After the update, give the bridge's NATS user the line
+  `"$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>"` (once per home, like its other `<HOME>`
+  lines, `services/auth/nats-server.example.conf`) and reload the server; until then the
+  bridge logs a warning naming that right (beside the connection's own error line
+  `bridge: NATS refused` for the refused request, per home and hour) and mirrors as before.
+
 - **The login service no longer takes a short key listing for the whole bucket (#579, RT-6.39,
   RT-6.34).** nats.go's `Keys` and `ListKeysFiltered` return part of a bucket with no error when
   the listing's subscription closes before its end marker, as when its flow control cannot be
