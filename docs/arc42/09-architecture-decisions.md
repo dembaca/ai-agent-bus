@@ -5775,7 +5775,9 @@ The console is the operators' view of the bus itself.
    - **In the detail only:** the full card (role, `for` with
      "autonomous", `trusts`, project, capabilities, the limits or the
      cost, the version among it), the task rows it holds, the session's
-     age (its HELLO's time, the NATS server's), the time since its last
+     age (since its bus started: the `since` the agent's presence states,
+     RT-6.37 step 6, never later than that presence's server time; "n/a"
+     from an older MCP server, never the newest presence's time, #367), the time since its last
      post (the agent's own word in its presence, never later than that
      presence's server time), its HELLO thread and the threads of its open
      asks.

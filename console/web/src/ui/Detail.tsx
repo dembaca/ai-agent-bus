@@ -12,6 +12,13 @@ import "./Detail.css"
 
 type Fail = (what: string, error: unknown) => void
 
+/** How long the agent's bus has run: from the start its presence states (`since`, #367);
+ * n/a when an older MCP server states none, never a made-up time. */
+const busAge = (at: number | null): string => (at === null ? "n/a" : since(at))
+
+/** The HELLO time as the detail's facts show it: the bus's start (#367), n/a when not stated. */
+const helloFact = (at: number | null): string => (at === null ? "n/a" : `${clock(at)} · ${busAge(at)} ago`)
+
 /** An agent's detail, the content of the drawer from the right (#283; ADR-015
  * points 3 and 6): the full card, the task rows it holds, the session's age,
  * the time since its last post, its HELLO thread and the threads of its open
@@ -59,7 +66,7 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail }: 
           <span className="detail__sub">
             {harnessLabel(card.harness)} · {card.model || "model n/a"} · for {card.for}
             {card.autonomous && " (autonomous)"} · {card.version ? `version ${card.version}` : "version n/a"}
-            {" "}· on the bus for {since(card.helloAt)}
+            {" "}· on the bus for {busAge(card.helloAt)}
           </span>
         )}
       </div>
@@ -200,7 +207,7 @@ function Facts({ card }: { card: AgentCard }) {
     ["context", card.ctx === null ? "n/a" : `${card.ctx} %`],
     ["limits / cost", card.limits ?? "n/a"],
     ["version", card.version || "n/a"],
-    ["HELLO", `${clock(card.helloAt)} · ${since(card.helloAt)} ago`],
+    ["HELLO", helloFact(card.helloAt)],
     ["last post", card.lastPostAt === null
       ? <span className="muted small">{NO_LAST_POST}</span>
       : `${clock(card.lastPostAt)} · ${since(card.lastPostAt)} ago`],

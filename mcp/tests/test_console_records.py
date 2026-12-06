@@ -190,14 +190,39 @@ def test_the_bus_publishes_at_a_change_and_renews_while_an_ask_is_open() -> None
         assert await bus.publish_asks()  # ended: an empty list once
         assert not await bus.publish_asks()
         bus._ask_sent_at -= ASK_RENEW_SEC
-        assert not await bus.publish_asks()  # nothing open: no renewal
+        assert await bus.publish_asks()  # nothing open: renewed too, it states the home (#367)
     asyncio.run(run())
     assert {s for s, _ in sent} == {f"presence.ask.home.{bus.name}"}
     first = decode_ask_record(sent[0][1])
     assert [(a.mm, a.human) for a in first.asks] == [(_id(2), "-"), (_id(1), "carol~x")]
     assert first.exp == first.iat + ASK_VALID_SEC and first.iat == 1764061800
     assert decode_ask_record(sent[2][1]).asks[1].answered
-    assert decode_ask_record(sent[3][1]).asks == () and len(sent) == 4
+    assert decode_ask_record(sent[3][1]).asks == () and len(sent) == 5
+    assert decode_ask_record(sent[4][1]).asks == ()
+
+
+def test_an_idle_agents_empty_record_is_renewed_before_it_runs_out() -> None:
+    """RT-6.43 step 5 (#367): an agent with no ask open renews its empty record every
+    ASK_RENEW_SEC, as one with an open ask does, so the record's subject keeps stating its
+    home before ASK_VALID_SEC runs out (the console forgets an older record and would take the
+    alphabetically first membership, maybe a guest); unchanged and not due, nothing goes out."""
+    assert ASK_RENEW_SEC < ASK_VALID_SEC
+    bus, sent = _bus_with_capture()
+    bus.ask_source = lambda: []
+
+    async def run() -> None:
+        assert await bus.publish_asks()  # the first check: the empty record
+        assert not await bus.publish_asks()
+        bus._ask_sent_at -= ASK_RENEW_SEC - 1
+        assert not await bus.publish_asks()  # not due yet
+        bus._ask_sent_at -= 1
+        assert await bus.publish_asks()  # due: renewed, and the clock starts again
+        assert not await bus.publish_asks()
+        bus._ask_sent_at -= ASK_RENEW_SEC
+        assert await bus.publish_asks()
+    asyncio.run(run())
+    assert [s for s, _ in sent] == [f"presence.ask.home.{bus.name}"] * 3
+    assert all(decode_ask_record(b).asks == () for _, b in sent)
 
 
 def test_the_bus_lists_its_homes_asks_over_nats_in_the_record() -> None:

@@ -22,6 +22,15 @@ before 0.5.0 are described in the git history.
   so a stuck test fails with its id and every thread's stack instead of the job's 20-minute
   limit cutting a line of dots, as on `83a621f3`'s first attempt. No behaviour change.
 
+- **The console's HELLO time and an idle agent's home hold (#367, RT-6.37, RT-6.43).** The
+  presence card states `since`, when the MCP server's NATS bus started (epoch seconds, bounded
+  as `last_post`); the console's drawer shows it as the HELLO time and "on the bus for", and
+  `n/a` for an older MCP server, instead of the newest presence's time, which every heartbeat
+  moved (`helloAt` is null then). The MCP server renews its ask record every 10 minutes when
+  no ask is open too, so an idle agent's home, which the console reads from that record's
+  subject, no longer falls back to its first membership, maybe a guest, after 30 minutes.
+  Older readers ignore the new key.
+
 
 ### Breaking
 

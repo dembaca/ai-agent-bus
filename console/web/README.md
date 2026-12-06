@@ -142,7 +142,8 @@ image.
     next agent of the list. The open agent is part of the address
     (`?agent=<name>`, an ask `&ask=<id>`, a view other than Agents
     `&view=asks`), so a link or reload opens the same drawer (`src/nav.ts`).
-    It shows the full card, the task rows the agent holds, the session's age,
+    It shows the full card, the task rows the agent holds, the session's age
+    (since its bus started, `helloAt`; n/a from an older MCP server, #367),
     the time since its last post, a "Today" block, its HELLO thread and the
     threads of its open asks.
 
