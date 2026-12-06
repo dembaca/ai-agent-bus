@@ -789,13 +789,17 @@ class Fleet:
         return None
 
     def holders(self, ask_id: str) -> list[str]:
-        """Every agent whose fresh record lists `ask_id` (any reader's view, trusted or not).
-        More than one: some record claims another agent's ask, so the console answers it
-        from nowhere (a 409; the person answers in the chat): an agent could otherwise
-        shadow an honest one's ask with its own wording (RT-6.43 step 14)."""
+        """Every agent whose fresh record, filed in the ask's own home, lists `ask_id` (any
+        reader's view, trusted or not). More than one: some record claims another agent's
+        ask, so the console answers it from nowhere (a 409; the person answers in the chat):
+        an agent could otherwise shadow an honest one's ask with its own wording (RT-6.43
+        step 14). Only an agent that may file a record in that home (a member, by its
+        presence right) can switch an ask's console answer off this way; the decoder already
+        keeps a record to its own home's ids, and this checks the home again."""
         now = self.server_now
         return sorted(agent for agent, row in self._asks.items()
-                      if self._ask_exp(row) > now and any(a.mm == ask_id for a in row[3].asks))
+                      if ask_id.startswith(f"n1:{row[2]}:") and self._ask_exp(row) > now
+                      and any(a.mm == ask_id for a in row[3].asks))
 
     def open_ask(self, agent: str, ask_id: str) -> natsbus.OpenAsk | None:
         """`agent`'s own fresh record's ask `ask_id`, None when it lists none."""

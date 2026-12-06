@@ -276,6 +276,18 @@ def test_an_ask_id_two_records_list_is_answered_from_nowhere() -> None:
     assert rows[ABC_ASK]["card"]["console_answer"] is True
 
 
+def test_a_record_of_another_home_does_not_count_as_a_holder() -> None:
+    """The Fable read of #600: `holders` counts only records filed in the ask's own home. The
+    decoder already keeps a record to its home's ids; a row of another home that listed the
+    id anyway (put in by hand here) switches nothing off."""
+    f, _feed = fleet_of()
+    seq, at, _home, record = f._asks[A]
+    f._asks[C] = (seq, at, "ops", record)
+    assert f.holders(GO_ASK) == [A]
+    view, _r = view_of(f)
+    assert view.answer_check(req())[0] == "ok"
+
+
 async def test_answer_ask_waits_for_the_record_to_show_it() -> None:
     """`confirmed` once the agent's record shows the ask answered with the chosen answer,
     `sent` without a sign in time, `unavailable` with nothing sent."""
@@ -433,6 +445,58 @@ async def test_nothing_sent_is_no_repeat(console, monkeypatch) -> None:
     assert (await post(console, body_of()))[0] == 503
     reader.ok = True
     assert (await post(console, body_of()))[0] == 202 and len(reader.sent) == 1
+
+
+async def test_a_repeat_of_a_failed_first_try_goes_on_as_a_new_one(console, monkeypatch) -> None:
+    """The Fable read of #600: a second request waiting on a first try that ends without a
+    result (its publish raised, so its slot is cancelled) is no repeat of it: it is answered
+    as a try of its own, not left without a response."""
+    f, _feed = fleet_of()
+    view, reader = view_of(f)
+    monkeypatch.setattr(console, "_view", lambda token: view)
+    monkeypatch.setattr(answers, "CONFIRM_WAIT_SEC", 0.05)
+    monkeypatch.setattr(answers, "PER_ASK_SEC", 0.0)
+    hold = asyncio.Event()
+    calls = 0
+    real = view.answer_ask
+
+    async def failing_first(*args: Any, **kwargs: Any) -> str:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            await hold.wait()
+            raise RuntimeError("the connection broke mid-way")
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(view, "answer_ask", failing_first)
+    first = asyncio.create_task(post(console, body_of()))
+    await asyncio.sleep(0.05)
+    second = asyncio.create_task(post(console, body_of()))
+    await asyncio.sleep(0.05)
+    hold.set()
+    status, doc = await asyncio.wait_for(second, 5)
+    assert (status, doc) == (202, {"state": "sent"}) and len(reader.sent) == 1 and calls == 2
+    with pytest.raises(IndexError):   # the failed first try's own connection ends without an answer
+        await asyncio.wait_for(first, 5)
+
+
+async def test_a_login_without_auth_time_is_named_in_the_log(console, monkeypatch, caplog) -> None:
+    """The Fable read of #600: a realm whose access token carries no `auth_time` makes every
+    answer 403 `login_stale`; the login's own log line says why, so nobody loops through the
+    password prompt without a cause named."""
+    async def no_auth_time(*_a: Any, **_k: Any) -> auth.Operator:
+        return auth.Operator(username="dion", display="Dion", groups=(), sub="s-1", auth_time=0.0)
+    caplog.set_level(logging.WARNING, logger="console")
+    monkeypatch.setattr(auth, "verify", no_auth_time)
+    monkeypatch.setattr(auth, "exchange", lambda *a, **k: _tokens())
+    console.endpoints = object()  # type: ignore[assignment]
+    monkeypatch.setattr(console, "_open_session", lambda operator, tokens: "t" * 32)
+    await console._finish("code", "verifier", {}, ())
+    assert "carries no auth_time" in caplog.text and "dion" in caplog.text
+
+
+async def _tokens() -> auth.Tokens:
+    return auth.Tokens(access="a")
 
 
 def test_the_bounds_count_per_person_over_their_logins() -> None:

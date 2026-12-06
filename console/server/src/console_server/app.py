@@ -381,10 +381,9 @@ class Console:
         if not answers.login_fresh(operator.auth_time):
             return self._answer_refused("login_stale", 403, {"login": "/login?fresh=1"})
         who = operator.sub or operator.username
-        first = self.answer_bounds.repeat(who, req)
-        if first is not None:
-            result = await asyncio.shield(first)
-            return httpd.Response.json(result.doc, status=result.status, headers=API_HEADERS)
+        repeated = await self._repeated(who, req)
+        if repeated is not None:
+            return httpd.Response.json(repeated.doc, status=repeated.status, headers=API_HEADERS)
         view = self._view(self._session_token(headers))
         state, target = view.answer_check(req)
         if target is None:
@@ -408,6 +407,20 @@ class Console:
         result = answers.Result(200 if sent == "confirmed" else 202, {"state": sent})
         slot.set_result(result)
         return httpd.Response.json(result.doc, status=result.status, headers=API_HEADERS)
+
+    async def _repeated(self, who: str, req: answers.Request) -> answers.Result | None:
+        """The first try's result for the same answer within a minute; None when there is
+        none, also when that first try was cancelled (its request ended without an answer),
+        so this one goes on as a new try rather than dropping its connection."""
+        first = self.answer_bounds.repeat(who, req)
+        if first is None:
+            return None
+        try:
+            return await asyncio.shield(first)
+        except asyncio.CancelledError:
+            if first.cancelled():
+                return None
+            raise
 
     def _confirm_allowed(self, token: str) -> bool:
         now = time.monotonic()
@@ -878,6 +891,12 @@ class Console:
             ("Set-Cookie", self._cookie(COOKIE, token, int(s.session_sec))),
             *done, self._guard(False))
         log.info("console login: %s", operator.username)
+        if operator.auth_time <= 0:
+            # Without it no login is ever fresh, and the person would loop through the
+            # password prompt on every answer (RT-6.43 step 14, console/server/README.md).
+            log.warning("console login: %s: the access token carries no auth_time, so this person"
+                        " cannot answer asks from the console; give the console's client the"
+                        " realm's \"basic\" client scope", operator.username)
         return response
 
     def _fault(self, exc: Exception, done: tuple[tuple[str, str], ...]
