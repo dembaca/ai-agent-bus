@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState, type ReactNode } from "react"
 import type { AgentCard, AgentStatsRow, Ask, ConsoleApi, Post, ThreadPage } from "../api/types"
 import { clock, since } from "../clock"
 import {
-  NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, agentName, askerName, equivalentsFact, harnessLabel, type Fact, isOpen, rowTokensToday, stateClass, tokenCount,
+  NO_AGENT_ROW, NO_LAST_POST, STATS_ROWS_NOTE, agentName, askerName, equivalentsFact, harnessAndModel, type Fact, isOpen,
+  rowTokensToday, stateClass, tokenCount,
 } from "./agents"
 import { AgentLabel, Context, NameSub, SharedMark, nameTitle } from "./AgentList"
 import { CrownIcon } from "./icons"
@@ -57,7 +58,7 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail }: 
         </div>
         {card && (
           <span className="detail__sub">
-            {harnessLabel(card.harness)} · {card.model || "model n/a"} · for {card.for}
+            {harnessAndModel(card)} · for {card.for}
             {card.autonomous && " (autonomous)"} · {card.version ? `version ${card.version}` : "version n/a"}
             {" "}· on the bus for {since(card.helloAt)}
           </span>
@@ -171,7 +172,7 @@ function Today({ row }: { row: AgentStatsRow | null | undefined }) {
     <section className="panel detail__facts" aria-label="Today">
       <h2 className="section-title">Today</h2>
       {row === undefined && <p className="muted small">Not read yet.</p>}
-      {row === null && <p className="muted small">{NO_STATS_ROW} {STATS_ROWS_NOTE}</p>}
+      {row === null && <p className="muted small">{NO_AGENT_ROW}</p>}
       {row && (
         <>
           <dl>

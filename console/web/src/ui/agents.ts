@@ -67,6 +67,19 @@ export function harnessLabel(harness: AgentCard["harness"]): string {
   return harness === null ? "harness n/a" : HARNESS_LABEL[harness]
 }
 
+/** The harness and the model, as "Claude Code · Opus 5.5" (#367): the model is the
+ * agent's own word (RT-6.37) and often starts with the harness already; that
+ * repeat is dropped, never anything else of it. */
+export function harnessAndModel(card: Pick<AgentCard, "harness" | "model">): string {
+  const label = harnessLabel(card.harness)
+  let model = card.model.trim()
+  if (card.harness !== null && model.toLowerCase().startsWith(label.toLowerCase())) {
+    const rest = model.slice(label.length)
+    if (rest === "" || /^[\s·/:,]/.test(rest)) model = rest.replace(/^[\s·/:,]+/, "")
+  }
+  return `${label} · ${model || "model n/a"}`
+}
+
 /** An ask still waiting: open, or past 24 h (a hint, the asking server decides). */
 export function isOpen(ask: Ask): boolean {
   return ask.end === "open" || ask.end === "expired"
@@ -79,6 +92,10 @@ export function isOpen(ask: Ask): boolean {
  * never as "n/a" (that is a number no part states). The README, the
  * CHANGELOG and ADR-015 quote both sentences word for word. */
 export const NO_STATS_ROW = "No per-agent numbers for agents of other owners."
+/** The drawer's word for one agent without a row (#367): the list cannot tell an own
+ * agent before its first STATS part from another owner's, so it names both. */
+export const NO_AGENT_ROW =
+  "No numbers for this agent: it is not yours and does not trust you, or it is offline, or its first STATS part has not arrived yet."
 export const STATS_ROWS_NOTE =
   "Rows are of own or trusted agents running now: one has no row until its first STATS part arrives, and loses it when it goes offline."
 
