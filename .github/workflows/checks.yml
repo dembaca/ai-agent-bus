@@ -125,7 +125,7 @@ jobs:
         run: git fetch --depth=1 origin tag v0.108.0 tag v0.109.0 --no-tags
       - uses: astral-sh/setup-uv@v6
       - name: the MCP server on the oldest Python pyproject allows
-        # pyproject.toml's requires-python is >=3.11. #96 was a dataclass default
+        # pyproject.toml's requires-python is >=3.11,<3.15. #96 was a dataclass default
         # that only Python 3.12 accepts (a mappingproxy as a plain default), so
         # every 3.11 host failed at import. The live NATS tests are the tests
         # job's business; this job is about the interpreter.
