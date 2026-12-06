@@ -21,6 +21,23 @@ before 0.5.0 are described in the git history.
   repository the path is 404. The console now picks the code Claude Code hosts install, and
   the marketplace's address is under no fingerprint: RISK-33.
 
+- **The emergency brake holds the Keycloak identity, not the username (#336).** A line of
+  `CB_AUTH_BRAKE_FILE` is an anchor or `sub:<sub>`, a Keycloak identity: neither changes when
+  a person is renamed in Keycloak, so a rename no longer takes anyone out of the brake's reach
+  (RT-6.39 step 4). Before the directory's import every anchor is the username, so a file of
+  usernames keeps its meaning. The login checks the `sub`, the anchor the directory holds and,
+  until 0.113.0, today's username (the old key, logged as `held by the username alone` with the
+  line to write instead) before it writes anything. The consumers carry `anchor` and `sub` in
+  their metadata (added in place to existing ones at the next login, keeping their position),
+  and the sweep finds them by either and logs the key; a consumer from before 0.111.0 is still
+  found by its owner, also after 0.113.0 (RT-6.35 step 5). A brake line that is neither key is
+  logged once per reading, with its line number.
+
+- **New: the emergency brake also holds a person's console login (#336, RT-6.43 step 1).**
+  Before, only the brake's global stop `*` did; now a person it holds gets no console
+  credential at the next renewal, and the sweep removes that login's consumers. Since the
+  console can answer asks (#600), a person the brake holds must not keep that right.
+
 - **The bus also finds the names Choirbus will use (#356, first step of the rename).** Every
   reader of another process's files looks in the state folder `choirbus` beside
   `mm-agent-bus` and takes the newer file (the hooks' and scripts' endpoint lookup, the status

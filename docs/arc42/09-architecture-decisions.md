@@ -7457,7 +7457,8 @@ login, keys, signing or trust, so they were his alone):
 5. **The emergency brake keyed by the Keycloak identity instead of the
    username** (#336, an open point of ADR-016) comes in 0.111.0, with the limit
    and the rename procedure stated in the operator guide; not later, since the
-   install release invites the first installations outside the lab.
+   install release invites the first installations outside the lab. Built in
+   0.111.0 (RT-6.39 step 4): see ADR-016's settled point on the brake.
 6. **The trust list is not served in 0.110.0.** It stays set by hand on the
    host, as the decision on the bus without a chat as its source has it
    (ADR-016 point 4), which this addition does not amend. A served list would
@@ -8277,15 +8278,20 @@ Mattermost. Two points for the changeover follow from it:
   anchor and peers are compared by anchors. Still open on the host: an
   agent's own name for an anchor from `sub` (see "Agent names" under point
   1).
-- **Open, the emergency brake:** it holds usernames, and the consumers carry
-  the displayed name in their metadata. After the import a brake by name
-  hits an identity only as long as name and `sub` are resolved together; a
-  rename in Keycloak takes the person out of its reach. To be settled before
-  the first import, not in this step. Decided for the lab by the owner on
-  2026-11-28 (ask `6fybr8iemffcibp53j7oh7rfqy`): the lab's import may run
-  with the brake by name; the rename procedure goes into the lab runbook
-  (in the lab's infrastructure repository), and the brake by anchor (#336) comes before the
-  bus leaves the lab.
+- **Settled on 2026-12-06, the emergency brake (#336, 0.111.0):** it held
+  usernames, and the consumers carried the displayed name in their metadata,
+  so a rename in Keycloak took the person out of its reach. Decided for the
+  lab by the owner on 2026-11-28 (ask `6fybr8iemffcibp53j7oh7rfqy`): the lab's
+  import could run with the brake by name, with a rename procedure in the lab
+  runbook, and the brake by anchor before the bus leaves the lab. Since
+  0.111.0 a line holds an anchor or a Keycloak identity (`sub:<sub>`), checked
+  before a login writes anything, for agents and console logins alike, and
+  the consumers carry the anchor and the `sub` (RT-6.39 step 4, RT-6.35
+  step 5, RT-6.43 step 1). The old key, today's username, still holds until
+  0.113.0, so no file of names loses anyone while the keys switch; the
+  sweep's match of a consumer without an identity by its owner stays after
+  that, since a held agent never logs in to have its identity written. The
+  lab runbook's rename step is not needed once 0.111.0 runs there.
 
 Built as well, after 0.97.0: the upkeep through the login service's admin
 API and the one-time import from Mattermost (decisions 1, 2, 3 and 8;
