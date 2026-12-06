@@ -335,7 +335,7 @@ def check_pin(s: Settings) -> None:
 
 # The repositories a marketplace entry may name: a copy of REPOSITORIES in
 # scripts/package-start.py, pinned equal by a test. Compared as written.
-MARKETPLACE_REPOSITORIES = ("dembaca/ai-agent-bus",)
+MARKETPLACE_REPOSITORIES = ("dembaca/ai-agent-bus", "dembaca/choirbus")
 MARKETPLACE_NAME = "choirbus"
 # Claude Code's rule for a marketplace's name, and the names it keeps for itself
 _MARKETPLACE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
