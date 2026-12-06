@@ -31,7 +31,7 @@ The renames, in 0.103.0:
   grammar ([#180](https://github.com/dembaca/choirbus/pull/180));
 - the central bridge ([#176](https://github.com/dembaca/choirbus/pull/176)),
   in `services/bridge`, `internal/config/env.go`; the names of
-  [its table](#the-bridge-36);
+  [its table](#the-bridge-37);
 - the OpenCode and pi plugins ([#181](https://github.com/dembaca/choirbus/pull/181)),
   `envFirst`/`fileFirst` in both files;
 - the console ([#188](https://github.com/dembaca/choirbus/pull/188)),
@@ -401,7 +401,7 @@ each component's pull request renames its own reads.
 | `MM_CHANNEL_PUSH` | `CB_CHANNEL_PUSH` | no | `channel.py`, `server.py`; `bin/choirbus-lib.sh`, `testrig/src/bus_testrig/bus.py` | Claude Code's channel mode, not a Mattermost channel |
 | `MM_CHAT_URL` | `CB_MM_CHAT_URL` | yes | `client.py`, `compose.py`, `release.py`, `server.py`, `session_file.py`; `bin/choirbus-lib.sh`, `bin/choirbus-status.sh`, `bin/choirbus-unread.sh`, `testrig/src/bus_testrig/bus.py` | |
 | `MATTERMOST_URL` | `CB_MM_CHAT_URL` | yes | `client.py`, `session_file.py`; `bin/choirbus-lib.sh`, `bin/choirbus-status.sh`, `bin/choirbus-unread.sh` | alias of `MM_CHAT_URL` today; dropped with the fallbacks |
-| `MM_CROWN_BEAT_SEC` | `CB_CROWN_BEAT_SEC` | no | `lease.py` | |
+| `MM_CROWN_BEAT_SEC` | `CB_CROWN_BEAT_SEC` | no | `lease.py` | the bridge reads it too ([its table](#the-bridge-37), #597) |
 | `MM_CROWN_LEASE_SEC` | `CB_CROWN_LEASE_SEC` | no | `lease.py`, `life.py` | |
 | `MM_HEARTBEAT_SEC` | `CB_HEARTBEAT_SEC` | no | `lease.py` | |
 | `MM_LEASE_SEC` | `CB_LEASE_SEC` | no | `departed.py`, `lease.py`, `life.py`; `bin/choirbus-lib.sh`, `bin/choirbus-status.sh` | |
@@ -605,7 +605,7 @@ same rule for its STATS import (RT-6.45).
 `services/auth/nats-server.example.conf` names several of them in comments;
 it changes with the service.
 
-### The bridge (36)
+### The bridge (37)
 
 All in `services/bridge/`, read in `internal/config/config.go`. The last
 three renames come with the bridge's agent bots
@@ -653,6 +653,7 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 | `CB_BRIDGE_RELEASE_VERSION` | `CB_BRIDGE_RELEASE_VERSION` | no | same | `v<x.y.z>` (each number at most six digits since 0.110.0), `latest`, or empty (keys only) |
 | `CB_BRIDGE_RELEASE_WITHDRAWN` | `CB_BRIDGE_RELEASE_WITHDRAWN` | no | same | new with 0.110.0: the withdrawn releases, comma-separated `v<x.y.z>`, at most 16, none the record's own version or newer; only beside a concrete `CB_BRIDGE_RELEASE_VERSION` (`v<x.y.z>`, not `latest` or unset), with `CB_BRIDGE_RELEASE_SIGNERS_FILE` and `CB_BRIDGE_SIGNING_KEY_FILE`, else the bridge does not start; signed as the record's `withdrawn` claim; unset: no claim |
 | `CB_BRIDGE_CONSOLE_URL` | `CB_BRIDGE_CONSOLE_URL` | no | `internal/config/config.go`, `internal/netloc`, `internal/header` | new with 0.110.0 (#541): the console's address, the origin only (`https://`, `http://` only to `127.0.0.1`, `[::1]` or `localhost`; path empty or `/`; no user, query or fragment; the rule of RT-6.6 step 7); the channel header's words link to its Agents page with the home unfolded; unset: no link; refused: the bridge does not start |
+| `CB_CROWN_BEAT_SEC` | `CB_CROWN_BEAT_SEC` | no | `internal/config/config.go`, `cmd/bridged/crowns.go` | the hosts' own setting, read by the bridge too since #597 (no `CB_BRIDGE_` name of its own, no old spelling here): the crown beat, read as `lease.crown_beat_sec` reads it (unset 60, digits at least 15; any other value or one above a day stops the bridge's start); a handover names its taker the holder for two beats (RT-6.38 step 12), so set it alike on the hosts and the bridge |
 
 `BRIDGE_BOT_PREFIX` and `BRIDGE_HIDE_BOT_DM` (#166) are about Mattermost but
 have no `MM` in their names; the rename gives them one, as the rule says:

@@ -83,14 +83,25 @@ type Mirror struct {
 	Claims   *presence.Claims
 	Switches Switches
 	Bots     Bots
-	// Member says whether an agent is a member of a channel; nil checks no
-	// membership (the claims alone), until the bridge reads memberships.
+	// Member says whether an agent is a member of a channel, as the crown
+	// counts it (presence.Snapshot.CrownMember, #597); nil checks no
+	// membership (the claims alone).
 	Member func(channel, name string) bool
-	Window time.Duration // DefaultWindow when 0
-	Log    *slog.Logger
+	// MembersRead says the memberships Member reads were read to their end
+	// (presence.Snapshot.MembersRead); before that Pass writes nothing, as
+	// every claimant would read as no member and its bot be cleared. nil waits
+	// for nothing.
+	MembersRead func() bool
+	Window      time.Duration // DefaultWindow when 0
+	Log         *slog.Logger
 
 	applied map[string]view // name -> what its bot shows by this process
 	failed  map[string]bool // name -> its last write failed (logged once)
+}
+
+// read says the claims and the memberships were read to their end (#597).
+func (m *Mirror) read() bool {
+	return m.Claims != nil && m.Claims.Read() && (m.MembersRead == nil || m.MembersRead())
 }
 
 func (m *Mirror) window() time.Duration {
@@ -149,7 +160,7 @@ func (m *Mirror) Stop(ctx context.Context) int {
 // no status, and a bot this process set that is no longer shown (the switch
 // off, no status stated, the claim gone) is cleared.
 func (m *Mirror) Pass(ctx context.Context) int {
-	if m.Claims == nil || !m.Claims.Read() {
+	if !m.read() {
 		return 0
 	}
 	if m.applied == nil {

@@ -346,7 +346,19 @@ What it does, every setting and its NATS rights:
    link. An address the rule refuses stops the bridge at its start. The agents never
    send a link: the bridge builds it from this setting alone
    ([RT-6.6 step 7](arc42/06-runtime-view.md#66-coordinator-crown-and-presence-lease)).
-7. **Start it** after the login service, then check `GET /healthz`.
+7. **The crown beat**: `CB_CROWN_BEAT_SEC` is the hosts' own setting (default 60 s, at
+   least 15), no `CB_BRIDGE_` one; the bridge reads it too, and refuses to start on a value
+   other than the digits 0-9 or above a day (86400). When a holder hands the crown
+   to an agent, the bridge shows the 👑 on that agent's bot and takes its header line and
+   goal record from the release on, for two crown beats
+   ([RT-6.38 step 12](arc42/06-runtime-view.md#638-the-crown-of-a-home-over-nats)). Set it
+   alike on the hosts and the bridge, or leave it unset on both: a different value only
+   makes the bridge's two beats longer or shorter than the hosts', so the bridge and the
+   sessions name different holders for that difference after a handover. The bridge also
+   applies no standing rule: when the releaser does not stand for the hosts (its login
+   record is gone, or it is first only in the raw claim order), the hosts stay on the claim
+   order's first while the bridge names the taker, for up to two beats.
+8. **Start it** after the login service, then check `GET /healthz`.
 
 ## 7. The channel directory
 

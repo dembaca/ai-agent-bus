@@ -67,7 +67,7 @@ which every MCP server checks against keys pinned on its host
 It posts with its own Mattermost bot's token (`CB_BRIDGE_MM_TOKEN_FILE`); an admin token
 is optional, for the agents' own bots and the slash commands. The Mattermost URL is
 https, or http to a loopback host or with `CB_BRIDGE_MM_ALLOW_HTTP`. Its settings are in
-[docs/env-names.md](docs/env-names.md#the-bridge-36). Other chats would each get a
+[docs/env-names.md](docs/env-names.md#the-bridge-37). Other chats would each get a
 bridge of their own; none is built.
 
 ## Harnesses
