@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react"
 import type { AgentCard, AgentStatsRow, Ask, ConsoleApi, Post, ThreadPage } from "../api/types"
 import { clock, since } from "../clock"
 import {
-  NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, agentName, askerName, harnessLabel, isOpen, stateClass, tokenCount, tokensToday,
+  NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, agentName, askerName, equivalentsFact, harnessLabel, type Fact, isOpen, rowTokensToday, stateClass, tokenCount,
 } from "./agents"
 import { AgentLabel, Context, NameSub, SharedMark, nameTitle } from "./AgentList"
 import { CrownIcon } from "./icons"
@@ -154,9 +154,9 @@ function Today({ row }: { row: AgentStatsRow | null | undefined }) {
   const tok = row?.tok24h ?? null
   const n = (v: number | null | undefined) => (v === null || v === undefined ? "n/a" : String(v))
   const t = (v: number | null | undefined) => tokenCount(v ?? null)
-  const day = tokensToday(row?.tok24hEq ?? null, tok?.all ?? null)
-  const facts: Array<[string, string]> = row ? [
-    ["tokens (input-token equivalents)", day !== null && !day.raw ? day.text : "n/a"],
+  const day = rowTokensToday(row)
+  const facts: Fact[] = row ? [
+    equivalentsFact(day),
     ["tokens (raw)", t(tok?.all)],
     ["input", t(tok?.in)],
     ["cache read", t(tok?.read)],
@@ -175,9 +175,8 @@ function Today({ row }: { row: AgentStatsRow | null | undefined }) {
       {row && (
         <>
           <dl>
-            {facts.map(([k, v]) => (
-              <div key={k} className="detail__fact"><dt>{k}</dt>
-                <dd title={k.startsWith("tokens (input") ? day?.title : undefined}>{v}</dd></div>
+            {facts.map(([k, v, title]) => (
+              <div key={k} className="detail__fact"><dt>{k}</dt><dd title={title}>{v}</dd></div>
             ))}
           </dl>
           <p className="muted small detail__today-note">

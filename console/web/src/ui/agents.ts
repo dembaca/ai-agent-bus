@@ -114,6 +114,27 @@ export function tokensToday(eq: number | null, raw: number | null, rawOfEq: numb
     title: `${tokenCount(raw)} raw tokens in the last 24 hours: the version states no token split, so input-token equivalents are n/a` }
 }
 
+export type TokensToday = NonNullable<ReturnType<typeof tokensToday>>
+
+/** An agent's tokens today from its `GET /v1/agent-stats` row; null without one or a count. */
+export function rowTokensToday(row: AgentStatsRow | null | undefined): TokensToday | null {
+  return tokensToday(row?.tok24hEq ?? null, row?.tok24h?.all ?? null)
+}
+
+/** The count as the list shows it: " raw" after a raw count. */
+export function todayText(day: TokensToday): string {
+  return day.raw ? `${day.text} raw` : day.text
+}
+
+/** A fact of the drawer: label, value and an optional tooltip. */
+export type Fact = [string, string, string?]
+
+/** The drawer's fact of the equivalents alone, its tooltip naming the raw count; "n/a" when
+ * only the raw count exists. */
+export function equivalentsFact(day: TokensToday | null): Fact {
+  return ["tokens (input-token equivalents)", day !== null && !day.raw ? day.text : "n/a", day?.title]
+}
+
 /** One decimal below 100, none from 100 on. */
 function rounded(x: number): number {
   return x < 100 ? Math.round(x * 10) / 10 : Math.round(x)

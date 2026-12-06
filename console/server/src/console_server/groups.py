@@ -48,16 +48,10 @@ def _counts(cards: list[dict[str, Any]]) -> dict[str, int]:
 
 def _numbers(cards: list[dict[str, Any]], open_asks: list[dict[str, Any]],
              tokens: Mapping[str, int | None], seen: Collection[str],
-             tokens_eq: Mapping[str, float | None] | None = None) -> dict[str, Any]:
+             tokens_eq: Mapping[str, float | None]) -> dict[str, Any]:
     states = _counts(cards)
     names = {c["name"] for c in cards}
     mine = [a for a in open_asks if a["by"] in names]
-    summed = [tokens[n] for n in names if n in seen and tokens.get(n) is not None]
-    eq = tokens_eq or {}
-    summed_eq = [eq[n] for n in names if n in seen and eq.get(n) is not None]
-    # the raw tokens of exactly those agents, so the two numbers cover the same ones
-    raw_eq = [tokens[n] for n in names if n in seen and eq.get(n) is not None
-              and tokens.get(n) is not None]
     return {
         "total": len(cards),
         "states": states,
@@ -66,6 +60,18 @@ def _numbers(cards: list[dict[str, Any]], open_asks: list[dict[str, Any]],
         "asksOpen": len(mine),
         "asksForYou": sum(1 for a in mine if a.get("for_me") is True),
         "asksMayAnswer": sum(1 for a in mine if a.get("may_answer") is True),
+        **_token_sums(names, seen, tokens, tokens_eq),
+    }
+
+
+def _token_sums(names: Collection[str], seen: Collection[str], tokens: Mapping[str, int | None],
+                tokens_eq: Mapping[str, float | None]) -> dict[str, Any]:
+    """A group's token numbers, over only the agents the operator may see numbers of."""
+    summed = _stated(names, seen, tokens)
+    summed_eq = _stated(names, seen, tokens_eq)
+    # the raw tokens of exactly those agents, so the two numbers cover the same ones
+    raw_eq = _stated([n for n in names if tokens_eq.get(n) is not None], seen, tokens)
+    return {
         # the sum of the agents the operator may see numbers of and that state a token count;
         # `tokensAgents` says how many that are (the list says "6 of 7 agents" only when it
         # is fewer than `total`); null (n/a) when none, never 0
@@ -81,6 +87,19 @@ def _numbers(cards: list[dict[str, Any]], open_asks: list[dict[str, Any]],
         # the raw sum of exactly the agents counted in `tokensEq`; null when `tokensEq` is
         "tokensEqRaw": sum(raw_eq) if summed_eq and raw_eq else None,  # type: ignore[arg-type]
     }
+
+
+def _stated(names: Collection[str], seen: Collection[str],
+            counts: Mapping[str, Any]) -> list[Any]:
+    """The counts of the agents the operator may see numbers of that state one."""
+    return [counts[n] for n in names if n in seen and counts.get(n) is not None]
+
+
+def _token_maps(agent_rows: list[dict[str, Any]]
+                ) -> tuple[dict[str, int | None], dict[str, float | None]]:
+    """Each agent's raw tokens of 24 hours and the same in input-token equivalents."""
+    return ({r["agent"]: (r["tok24h"] or {}).get("all") for r in agent_rows},
+            {r["agent"]: r.get("tok24hEq") for r in agent_rows})
 
 
 def _glance_asks(open_asks: list[dict[str, Any]]) -> dict[str, int]:
@@ -133,9 +152,7 @@ def groups(cards: list[dict[str, Any]], asks: list[dict[str, Any]],
         raise ValueError(f"by is one of {', '.join(BY)}")
     allowed = scope_agents(scope, own, own_or_trusted)
     open_asks = [a for a in asks if a["end"] != "answered"]
-    tokens: dict[str, int | None] = {
-        r["agent"]: (r["tok24h"] or {}).get("all") for r in agent_rows}
-    tokens_eq: dict[str, float | None] = {r["agent"]: r.get("tok24hEq") for r in agent_rows}
+    tokens, tokens_eq = _token_maps(agent_rows)
     seen = set(own_or_trusted)
     shown = [c for c in cards if allowed is None or c["name"] in allowed]
     keyed: dict[str, tuple[str, list[dict[str, Any]]]] = {}
