@@ -5738,7 +5738,7 @@ The console is the operators' view of the bus itself.
    quiet home"). While the pointer is over the list its order holds: a
    group or row that the server now sorts elsewhere (an ask opened or
    closed) stays in place, a new one comes last, and the list takes the
-   server's order again when the pointer leaves (#367: a click hit the
+   server's order again when the pointer leaves or rests 3 s without a move (#367: a click hit the
    wrong agent). A search narrows the rows by any word of home, agent, person, repo,
    branch, task, harness, model or PR; while it is active the groups with
    hits show unfolded without touching the remembered folds, and clearing
@@ -6473,7 +6473,7 @@ agent publishes passes for a person's word.
     when it goes offline." The detail of one agent without a row names
     every reason (#367: it said "other owners" of an own agent before its
     first part, and the app cannot tell the two apart): "No numbers for
-    this agent: it is neither yours nor trusts you, or it is offline, or
+    this agent: it is not yours and does not trust you, or it is offline, or
     its first STATS part has not arrived yet." A null number shows as n/a, never 0, and no
     overhead share is computed from the sums. Why: an owner looks after their own
     agents and those that trust them, so their numbers are already that

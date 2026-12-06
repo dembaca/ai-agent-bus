@@ -88,6 +88,30 @@ export function rankOf(items: Shown[]): Map<string, number> {
   return rank
 }
 
+/** How long the order holds after the pointer last moved over the list: a pointer left
+ * resting there must not keep a new group below the fold, or one that now waits on you down. */
+export const HOLD_IDLE_MS = 3000
+
+/** The hold on the list's order (#367): the pointer coming over the list or moving on it
+ * holds the order it has (`last()`), and renews the hold; leaving the list, or
+ * HOLD_IDLE_MS without a move, gives the order back to the server. */
+export function orderHold(set: (held: ReadonlyMap<string, number> | null) => void,
+  last: () => ReadonlyMap<string, number>, idleMs = HOLD_IDLE_MS) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let on = false
+  const release = () => {
+    clearTimeout(timer)
+    timer = undefined
+    if (on) { on = false; set(null) }
+  }
+  const hold = () => {
+    if (!on) { on = true; set(last()) }
+    clearTimeout(timer)
+    timer = setTimeout(release, idleMs)
+  }
+  return { onPointerEnter: hold, onPointerMove: hold, onPointerLeave: release, stop: () => clearTimeout(timer) }
+}
+
 /** The list in the order it had when the pointer came over it (#367: rows moved
  * under the cursor as asks opened and closed, and a click hit the wrong agent).
  * What is new goes last, in the server's order; what left is gone. */
@@ -133,6 +157,8 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
   // the order holds while the pointer is over the list, and follows the server again when it leaves
   const [held, setHeld] = useState<ReadonlyMap<string, number> | null>(null)
   const lastRank = useRef<ReadonlyMap<string, number>>(new Map())
+  const hold = useMemo(() => orderHold(setHeld, () => lastRank.current), [])
+  useEffect(() => hold.stop, [hold])
   const waiting = useMemo(
     () => new Set(asks.filter((a) => a.forMe === true && a.end !== "answered").map((a) => a.by)), [asks])
 
@@ -203,7 +229,7 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
       </div>
 
       <section className="agents" aria-label="Agents"
-        onPointerEnter={() => setHeld(lastRank.current)} onPointerLeave={() => setHeld(null)}>
+        onPointerEnter={hold.onPointerEnter} onPointerMove={hold.onPointerMove} onPointerLeave={hold.onPointerLeave}>
         {shown.map((s) => (
           <GroupBlock key={s.group.key} item={s} by={prefs.by} stats={stats} waiting={waiting}
             selected={selected} panelFolded={panelFolded}

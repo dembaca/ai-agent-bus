@@ -95,7 +95,7 @@ export const NO_STATS_ROW = "No per-agent numbers for agents of other owners."
 /** The drawer's word for one agent without a row (#367): the list cannot tell an own
  * agent before its first STATS part from another owner's, so it names both. */
 export const NO_AGENT_ROW =
-  "No numbers for this agent: it is neither yours nor trusts you, or it is offline, or its first STATS part has not arrived yet."
+  "No numbers for this agent: it is not yours and does not trust you, or it is offline, or its first STATS part has not arrived yet."
 export const STATS_ROWS_NOTE =
   "Rows are of own or trusted agents running now: one has no row until its first STATS part arrives, and loses it when it goes offline."
 

@@ -1,11 +1,12 @@
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import type { AgentCard, AgentStatsRow, Ask, GroupBy, GroupsAnswer, Scope } from "../api/types"
 import { mockApi, mockGroups } from "../api/mock"
 import { DEFAULT_PREFS, type Prefs } from "../prefs"
-import { AgentList, EMPTY, STATE_ORDER, StateBar, foldPatch, holdOrder, matches, quietLabel, rankOf, type Shown } from "./AgentList"
+import { AgentList, EMPTY, STATE_ORDER, StateBar, foldPatch, HOLD_IDLE_MS, holdOrder, matches, orderHold, quietLabel, rankOf, type Shown } from "./AgentList"
 import { NO_AGENT_ROW, NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, statsByAgent } from "./agents"
 import { Detail } from "./Detail"
+import { sourceText } from "../sourceText"
 
 // The pages render from the API's own shapes: the mock's first snapshot, its
 // asks and its groups, nothing else.
@@ -368,5 +369,35 @@ describe("the list under the pointer (#367)", () => {
     expect(quietLabel(2, "owner")).toBe("2 quiet owners")
     expect(quietLabel(1, "repo")).toBe("1 quiet repo")
     expect(quietLabel(3, "status")).toBe("3 quiet groups")
+  })
+
+  it("holds while the pointer moves over the list, and lets go when it leaves or rests", () => {
+    vi.useFakeTimers()
+    try {
+      const seen: Array<ReadonlyMap<string, number> | null> = []
+      const rank = new Map([["g:h1", 0]])
+      const h = orderHold((held) => seen.push(held), () => rank)
+      h.onPointerEnter()
+      expect(seen).toEqual([rank])
+      vi.advanceTimersByTime(HOLD_IDLE_MS - 1)
+      h.onPointerMove()  // a move renews the hold, sets nothing new
+      vi.advanceTimersByTime(HOLD_IDLE_MS - 1)
+      expect(seen).toEqual([rank])
+      vi.advanceTimersByTime(1)  // resting: the server's order again
+      expect(seen).toEqual([rank, null])
+      h.onPointerMove()  // moving again holds the order it has now
+      h.onPointerLeave()
+      expect(seen).toEqual([rank, null, rank, null])
+      h.onPointerLeave()  // nothing held: no change
+      expect(seen).toHaveLength(4)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("is wired to the list's pointer events", () => {
+    const src = sourceText("ui/AgentList.tsx")
+    expect(src).toContain("onPointerEnter={hold.onPointerEnter} onPointerMove={hold.onPointerMove} onPointerLeave={hold.onPointerLeave}")
+    expect(src).toContain("useEffect(() => hold.stop, [hold])")
   })
 })

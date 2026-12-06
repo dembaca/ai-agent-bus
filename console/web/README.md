@@ -72,7 +72,7 @@ image.
     open ask fold into one row named by the grouping ("22 quiet homes", "22
     quiet repos", "22 quiet owners", "1 quiet home"). While the pointer is over
     the list its order holds (a new row comes last); it follows the server again
-    when the pointer leaves. A search over home, agent and person shows
+    when the pointer leaves or rests 3 s without a move. A search over home, agent and person shows
     its hits unfolded and leaves the remembered folds alone; clearing it brings
     them back. A group's tokens add up the equivalents of the agents that state
     them. They say "· 6 of 7 agents" only when the sum leaves
@@ -95,7 +95,7 @@ image.
     agents of other owners. Rows are of own or trusted agents running now: one
     has no row until its first STATS part arrives, and loses it when it goes
     offline." The detail of one agent without a row says instead: "No numbers
-    for this agent: it is neither yours nor trusts you, or it is offline, or its
+    for this agent: it is not yours and does not trust you, or it is offline, or its
     first STATS part has not arrived yet." A group's token sum adds up the agents the operator may see
     numbers of and says how many that are.
   - **The graph strip** (#353, ADR-015's addition "the graph as a strip on
