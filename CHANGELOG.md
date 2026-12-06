@@ -267,6 +267,16 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **A console with a private CA: the texts say `SSL_CERT_FILE` needs the system CAs too (#636).**
+  The quick start and the operator guide said `SSL_CERT_FILE` holds "a file with its CA, which
+  replaces the default trust store for that fetch". The variable reaches the whole process tree
+  and uv reads it too, so with only the private CA in it the plugin's first `uv sync` failed at
+  PyPI (`invalid peer certificate: UnknownIssuer`). The texts now say it names a bundle of the
+  system's CAs plus the private one; the worked `.corral.yml` passes and grants it; the operator
+  guide says the fingerprint command needs it too; and that command's failure names the TLS
+  cause (`not read (ConnectError: certificate verify failed: unable to get local issuer
+  certificate)`) (RT-6.48). Found by walking 0.110.0's quick start.
+
 - **The bridge names the taker of a handover the crown holder from the release on (#597).**
   The bridge's 👑 on the agents' own bots, its header line check and the goal record's check
   read the plain claim order, so for up to a crown beat after a handover they showed the 👑

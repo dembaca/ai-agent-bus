@@ -65,8 +65,8 @@ What a corral user sees when the entries are still in `~/.config/corral/config.y
   since a sandbox's `~` is not the host's.
 - **Where a console serves the settings** (release 0.110.0): the grants
   `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT` instead of the eleven values it
-  serves, `CB_NATS_CA_FILE` read-only where the bus uses a private CA, and the
-  console's host reachable from the sandbox. The cache of the console's answer and the
+  serves, `CB_NATS_CA_FILE` read-only where the bus uses a private CA, `SSL_CERT_FILE` where the
+  console's certificate comes from one, and the console's host reachable from the sandbox. The cache of the console's answer and the
   confirmed set lie beside the login store in the sandbox's home; under corral the
   cache keeps only the six values under the fingerprint, so when the console does not
   answer the team, lobby, default home, homes over NATS and bridge bot come only by
@@ -99,9 +99,11 @@ providers:
       - CB_SETTINGS_FINGERPRINT  # from your operator, never from the console or bus_info
       - CB_TRUSTED_HUMANS        # who may approve
       - CB_NATS_CA_FILE          # only where the bus uses a private CA
+      - SSL_CERT_FILE            # only where the console's certificate comes from a private CA
   paths:
     ro:
       - ~/.config/choirbus/nats-ca.pem   # the file CB_NATS_CA_FILE names
+      - ~/.config/choirbus/ca-bundle.pem # the file SSL_CERT_FILE names: the system's CAs plus the private one
 ```
 
 **Coming from ai-agent-bus** (0.110.0 or older): a grant you wrote that names an old path
@@ -127,8 +129,9 @@ Grant by grant:
   (`passthrough`), only when set there. The sandbox gets a copy and cannot change the
   host's value. Without a console, pass the values your operator hands you through instead
   ([what you hand to a person](../docs/operator-guide.md#10-what-you-hand-to-a-person)).
-- **The CA file** is read-only (`paths.ro`). Name the file your `CB_NATS_CA_FILE` names;
-  without a private CA leave out both its lines.
+- **The CA files** are read-only (`paths.ro`). Name the file your `CB_NATS_CA_FILE` names
+  and the bundle your `SSL_CERT_FILE` names (the system's CAs plus the private one); leave
+  out the lines you do not need.
 - **The network** needs no entry: corral's `net: open`, its default and only accepted
   value, reaches the console, Keycloak, the login service and NATS, and for a package the
   npm registry, github.com and PyPI.

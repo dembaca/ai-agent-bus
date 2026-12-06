@@ -182,6 +182,22 @@ def test_fetch_has_one_deadline_for_the_whole_request() -> None:
     assert clock.monotonic() - started < 0.9
 
 
+def test_a_certificate_the_trust_store_does_not_know_names_its_cause() -> None:
+    """RT-6.48: the failed fetch says why when TLS was the cause, so a console behind a
+    private CA is told to set SSL_CERT_FILE, not left with a bare ConnectError."""
+    import ssl
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        tls = ssl.SSLCertVerificationError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
+        tls.verify_message = "unable to get local issuer certificate"
+        raise httpx.ConnectError(str(tls), request=request) from tls
+    with pytest.raises(served.Refused) as err:
+        served.fetch("https://c.example.org/settings/v1?secret=1", transport=httpx.MockTransport(refuse))
+    assert str(err.value) == ("not read (ConnectError: certificate verify failed: "
+                              "unable to get local issuer certificate)")
+    assert "secret" not in str(err.value)
+
+
 def test_the_worker_ends_itself_after_the_deadline() -> None:
     """RT-6.48: after fetch() gave up, the worker that still reads stops at its next
     chunk instead of reading on from a console that trickles."""
