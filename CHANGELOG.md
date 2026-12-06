@@ -245,15 +245,19 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
-- **The outbound check catches the login link in any URL form (#586).** While a login waits,
-  a tool call or a hook API body carrying the plain verification link is refused in every
-  URL form too: on any port (`:443`, an empty one, and another port of the same host, on
-  purpose), with user info or a trailing dot on the host, with backslashes, with zero-width,
-  bidi or other Unicode format characters inside, and with slash runs and dot segments
-  (`//`, `/./`, `/x/../`, `/../` above the root) resolved in either order. This closes 0.110.0's
-  "other spellings of the plain link (`:443`, `//`, `/./`) still pass it", and the site says
-  again that the bus refuses the link in any spelling. The check reads each spelling's pieces
-  between slashes once, linear in the text (RT-6.34 step 11).
+- **The outbound check catches the login link in any URL form, and the code in HTML character
+  references (#586).** While a login waits, a tool call or a hook API body carrying the plain
+  verification link is refused in every URL form too: on any port (`:443`, an empty one, and
+  another port of the same host, on purpose), with user info or a trailing dot on the host, an
+  IPv6 host, backslashes, other slashes and dots a browser reads, blanks or `*` around the pieces,
+  tabs and line breaks or zero-width, bidi and other unseen characters inside, and with slash runs
+  and dot segments (`//`, `/./`, `/x/../`, `/../` above the root) resolved in either order. The code
+  and the link written with HTML character references (`BCDF&#45;GHJK`), which the chat renders,
+  are refused too; before, the reference's digits split the code and it passed. Another host
+  (`notkc.…`, a subdomain) and another page (`…/devices`) pass. This closes 0.110.0's "other
+  spellings of the plain link (`:443`, `//`, `/./`) still pass it", and the site says the bus
+  refuses the link in any URL form. The check reads each spelling's pieces between slashes once,
+  linear in the text (RT-6.34 step 11).
 
 - **The bridge names the taker of a handover the crown holder from the release on (#597).**
   The bridge's 👑 on the agents' own bots, its header line check and the goal record's check

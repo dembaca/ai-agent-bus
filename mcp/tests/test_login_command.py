@@ -419,6 +419,16 @@ HOST, REALM = "kc.example.test", "realms/bus"
     f"https://{HOST}/‮{REALM}/device‬", f"﻿{HOST}/{REALM}/device",
     f"({HOST}:443/{REALM}/device)", f"{HOST}／realms／bus／device",  # in brackets, full-width slashes
     f"https://{HOST}:443/{REALM}/device?user_code=x",  # a complete link a model builds
+    # the crown's Opus read of #631: a path piece named like the host is no root for `..`
+    f"https://{HOST}/{REALM}/{HOST}/../device", f"https://{HOST}/{REALM}/x.{HOST}/../device",
+    f"https://{HOST}/{REALM}/u@{HOST}:1/../device",
+    f"https://{HOST}。/{REALM}/device", f"https://kc｡example.test/{REALM}/device",  # ideographic dots
+    f"https://kc.exa͏mple.test/{REALM}/dev️ice", f"https://{HOST}/realms/b᠋us/device",  # marks
+    f"https://kc.exa\nmple.test/{REALM}/device", f"https://{HOST}/{REALM}/dev\tice\r",  # tab, line break
+    f"https://{HOST}/realms/bus;jsessionid=1/device;x=1", f"https://{HOST}/{REALM}/device).",
+    f"https:&#47;&#47;{HOST}&sol;realms&#x2F;bus/device", f"{HOST}/{REALM}/dev&#8203;ice",  # HTML references
+    f"**{HOST}**/{REALM}/device", f"{HOST} / realms / bus / device", f"{HOST}∕realms⁄bus/device",
+    f"see\n{HOST}/{REALM}/device",  # a line break before the link
 ])
 def test_every_url_form_of_the_link_is_caught(text):
     """#586, RT-6.34 step 11: the plain link in any URL form, resolved as a browser would
@@ -431,9 +441,30 @@ def test_every_url_form_of_the_link_is_caught(text):
     f"see {HOST}:443/{REALM}/ and its device page",  # the realm without the device part
     f"https://{HOST}/{REALM}/x/device", f"https://{HOST}/realms/other/device",
     "10:30/realms ok ../x ./y", "a/../b/./c//d", f"{HOST}:443 is up",
+    f"https://evil-{HOST}/{REALM}/device", f"https://not{HOST}/{REALM}/device",  # another host
+    f"https://x.{HOST}/{REALM}/device",  # a subdomain is another host
+    f"https://{HOST}/{REALM}/devices", f"https://{HOST}/{REALM}/device-settings",  # another page
 ])
 def test_other_paths_and_prose_with_dots_and_slashes_pass(text):
     assert not _waiting(mk()).carries(text), text
+
+
+@pytest.mark.parametrize("issuer", ["https://[::1]:8443", "https://[fd00::5]"])
+def test_an_ipv6_issuer_is_caught(issuer):
+    """The crown's Opus read of #631: the base caught an IPv6 issuer's link; it still does."""
+    grant = _grant(verification_uri=f"{issuer}/realms/bus/device", verification_uri_complete="")
+    host = issuer.removeprefix("https://").rsplit("]", 1)[0] + "]"
+    for text in (f"{issuer}/realms/bus/device", f"https://{host}/realms/./bus/device", f"https://{host}:/realms/bus/device"):
+        assert login.grant_in(grant, text), text
+    assert not login.grant_in(grant, f"https://{host}/realms/bus")
+
+
+def test_the_code_is_caught_in_html_character_references():
+    """The crown's Opus read of #631: the chat renders `&#45;` as `-`, so the code spelled with
+    references is the code; before, the reference's digits split it and it passed."""
+    lg = _waiting(mk())
+    for text in ("BCDF&#45;GHJK", "BCDF&#x2D;GHJK", "BCDF&hyphen;GHJK", "B&#67;DF GHJK", "BCDF&amp;#45;GHJK"):
+        assert lg.carries(text), text
 
 
 def test_an_idn_host_is_caught_in_either_form():
