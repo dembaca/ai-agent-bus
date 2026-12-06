@@ -49,6 +49,7 @@ from typing import TYPE_CHECKING, Protocol, TextIO
 from urllib.parse import urlsplit
 
 from . import a2a, asks, stats
+from .login import span_text
 
 if TYPE_CHECKING:
     from .login import DeviceGrant
@@ -59,7 +60,7 @@ log = logging.getLogger(__name__)
 STDERR_TEXT = (
     "choirbus: login approval for this agent: {opened}open {link}, log in as yourself and "
     "type the code {code} shown here. Only the agent's own human can approve its login; anyone else's approval is refused and revoked. So approve only a login you "
-    "just started yourself: one started elsewhere would run in your name. Valid for {minutes} min."
+    "just started yourself: one started elsewhere would run in your name. Valid for {span}."
 )
 OPENED = "a browser was opened for it; otherwise "
 STDERR_REFUSED = ("choirbus: login refused: the person who approved is not the responsible "
@@ -138,7 +139,7 @@ class Shown:
                 log.info("login: no browser opened (%s)", type(exc).__name__)
         try:
             self._say(STDERR_TEXT.format(opened=OPENED if opened else "", link=link,
-                                         code=grant.user_code, minutes=max(1, grant.expires_in // 60)))
+                                         code=grant.user_code, span=span_text(grant.expires_in)))
         except (OSError, ValueError):
             if not opened:
                 raise NotifyError("neither a browser nor stderr showed the approval") from None
@@ -206,7 +207,7 @@ DM_TEXT = (
     "Only the agent's own human can approve its login; anyone else's approval is refused and "
     "revoked. So approve only a login you just started yourself: one started elsewhere would run in "
     "your name. Do not forward or share the link or the code: no one else can approve it. It is "
-    "valid for {minutes} min."
+    "valid for {span}."
 )
 ASK_TEXT = "@{human} A login approval for this agent waits in your direct messages."
 ASK_TITLE = "A login approval waits in your direct messages"
@@ -295,7 +296,7 @@ class DMNotifier:
         me = await client.get_me()
         link = grant.verification_uri  # the plain link: the person types the code there
         text = DM_TEXT.format(bot=me.username, link=link, code=grant.user_code,
-                              minutes=max(1, grant.expires_in // 60))
+                              span=span_text(grant.expires_in))
         stats.record("post", chars=len(text), w="other")  # RT-6.9: the host's own post, not the agent's
         await client.post(text, channel_id=dm)
         # The home: the ask says nothing but that the approval waits in the DM.

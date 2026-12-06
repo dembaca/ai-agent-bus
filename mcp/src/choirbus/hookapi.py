@@ -1332,9 +1332,10 @@ def theft_fields(*, start: bool = False) -> dict[str, Any]:
 def _line_text(link: str, code: str, expires_in: int) -> str:
     """The one wording of the terminal line (#198), for the turn end and for the
     start hooks that ask `/v1/login`."""
-    minutes = max(1, expires_in // 60)
+    from . import login as login_mod
+
     return (f"Bus login: open {link}, log in and type the code {code} shown here; "
-            f"the code is good for {minutes} min.")
+            f"the code is good for {login_mod.span_text(expires_in)}.")
 
 
 async def turn_end(client: ChatPort, query: Mapping[str, str],

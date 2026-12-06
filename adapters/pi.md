@@ -73,7 +73,7 @@ checkout registers the MCP server as `<python> -I <package>/start.py <commit> <p
 
 The package's start needs **uv 0.13.0 or later** (older ones lack `uv pip install
 --require-build-hashes`; `start.py` says so), **git** on `PATH` (uv fetches the commit
-with it), a Python 3.11 or later that `uv python find --system` finds outside a virtual
+with it), a Python 3.11 to 3.14 that `uv python find --system` finds outside a virtual
 environment (`uv python install 3.13` installs one), network to
 github.com and PyPI at the first start of each commit, and a writable cache: the
 environment lies in `${XDG_CACHE_HOME:-~/.cache}/ai-agent-bus/venvs/<commit>`, safe to

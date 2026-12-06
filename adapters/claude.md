@@ -49,7 +49,10 @@ claude mcp add choirbus -- \
 </details>
 
 After installing, restart Claude Code: skill, MCP server and hooks are read at start.
-Needs `jq`, `curl`, `bash` and `uv` on the host.
+Needs `jq`, `curl`, `bash` and `uv` on the host. The MCP server needs an installed Python
+3.11 to 3.14, or network at the first start for uv to fetch one (`uv python install 3.13`
+beforehand on a host that is offline then): offline with only Python 3.15, `uv run --locked`
+ends with "No interpreter found for Python >=3.11, <3.15".
 
 **Coming from ai-agent-bus** (0.110.0 or older): remove `ai-agent-bus@ai-agent-bus` and its
 marketplace, add the one above. Where you wrote the old names yourself, write the new

@@ -258,8 +258,14 @@ What it does, every setting and its NATS rights:
 
 1. **Its homes.** `CB_BRIDGE_HOMES` names every channel whose traffic people should see
    in Mattermost: the homes, the guest channels and the lobby. The permission lines of
-   chapter 2, step 5 are repeated for each. The stats channel needs no place there:
-   the statistics go over NATS.
+   chapter 2, step 5 are repeated for each, among them, since 0.111.0, the right to
+   read its own consumer's info, which the bridge checks for the third filter (step 2):
+
+   ```
+   "$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>"
+   ```
+
+   The stats channel needs no place there: the statistics go over NATS.
 2. **Its buckets and consumers**, made once by you with the `nats` command line (the
    login service must have made `BUS` and `PRESENCE` first):
 
@@ -290,6 +296,20 @@ What it does, every setting and its NATS rights:
        --filter 'bus.ch.payments-dev.*' --filter 'bus.hu.payments-dev.*' \
        --filter 'bus.ans.payments-dev.*'
    ```
+
+   The bridge checks the filter at its start and hourly: a home's consumer without it
+   is an error line in its log naming the home and this command, and a line
+   `answers not noted: ~<home>` on `/healthz` (its status stays) until the next hourly
+   check after your edit, or restart the bridge. `/healthz` stays 200 on purpose (a 503
+   could get a working bridge restarted), so a monitor on its status code sees nothing:
+   alert on that error line in the log or on the body line `answers not noted:`. The
+   answers that passed while the filter was missing are not noted after your edit: the
+   consumer's position is past them, and the edit does not rewind it. The check reads the
+   consumer's info with the bridge user's line
+   `"$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>"` (step 1); a server configuration
+   without it only gets a warning naming that right (beside the connection's own error
+   line `bridge: NATS refused` for the refused request, per home and hour), and the home
+   is mirrored as before.
 3. **Its signing key**, made with the bridge's own tool, which writes the seed to a
    file (mode 0600) and never to the terminal:
 

@@ -6,6 +6,21 @@ before 0.5.0 are described in the git history.
 ## Unreleased
 
 - **Plugin auto-update stays off, also for team repositories (docs, #643).** The operator guide, the risk of the console as release path (RISK-33) and the Claude Code adapter no longer present it as an operator's trade-off: updates come from the console's verified pin, at a person's own `/plugin update`. The guide's team-repository step now has an example with `"autoUpdate": false` on the marketplace entry.
+
+- **The bridge warns about a home whose consumer misses the console answers' filter**
+  (RT-6.42 step 14, RISK-12). At its start and hourly it reads the info of each home's
+  consumer `bridge_<home>` on `BUS`; without `bus.ans.<home>.*` among its filters it logs
+  an error naming the home and the operator guide's `nats consumer edit` command (all
+  three filters, as the edit replaces the list), and `/healthz` gains the body line
+  `answers not noted: ~<home>` (its status unchanged). It never alters a consumer or
+  stops a home. The gap narrows, it does not close: without the right below there is no
+  error line and no `/healthz` line, and answers that passed while the filter was missing
+  are not noted after the fix (the consumer's position is past them). After the update, give the bridge's NATS user the line
+  `"$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>"` (once per home, like its other `<HOME>`
+  lines, `services/auth/nats-server.example.conf`) and reload the server; until then the
+  bridge logs a warning naming that right (beside the connection's own error line
+  `bridge: NATS refused` for the refused request, per home and hour) and mirrors as before.
+
 - **The login service no longer takes a short key listing for the whole bucket (#579, RT-6.39,
   RT-6.34).** nats.go's `Keys` and `ListKeysFiltered` return part of a bucket with no error when
   the listing's subscription closes before its end marker, as when its flow control cannot be
@@ -277,6 +292,49 @@ before 0.5.0 are described in the git history.
   guide says the fingerprint command needs it too; and that command's failure names the TLS
   cause (`not read (ConnectError: certificate verify failed: unable to get local issuer
   certificate)`) (RT-6.48). Found by walking 0.110.0's quick start.
+
+- **The outbound check catches the login link in its common URL forms, and the code in HTML
+  character references (#586).** While a login waits, a tool call or a hook API body is refused
+  when it holds the plain verification link's host as a whole name and after it, anywhere, the
+  link's path segments in order: so `:443` or any port, user info, a trailing dot, an IPv6 host,
+  backslashes, slash runs and dot segments (`//`, `/./`, `/x/../`, `/../` above the root),
+  blanks, bold, tabs, line breaks and zero-width or bidi characters no longer get the link past
+  it, without the check resolving the link as a browser would. A text naming the host and then
+  `realms/<realm>/…/device` in that order is refused too while the grant waits, on purpose;
+  another host (`notkc.…`, a subdomain) and another page (`…/devices`) pass. The code and the
+  link written with HTML character references (`BCDF&#45;GHJK`, `BCDF&ZeroWidthSpace;GHJK`),
+  which the chat renders, are refused too: **in 0.110.0 they got the code itself past the check**.
+  A text with more than 64 combining marks in a row, counted decomposed (U+0F73 is two marks) and
+  after each decoding round (`&#769;`, `%CC%81`), is refused unread while a grant waits, since
+  Unicode normalisation is quadratic on such a run. A Markdown-escaped dot (`kc\.example`) is
+  read both as a dot and as written. What is not caught, by design (look-alike
+  letters, Markdown between halves, base64 and the like), is listed in RT-6.34 step 11. This
+  closes 0.110.0's "other spellings of the plain link (`:443`, `//`, `/./`) still pass it"; the
+  site says "its common URL forms".
+
+- **bus_info no longer reads as an error in a healthy session without a bot (#637), and the
+  login lines say the seconds of a grant under a minute (#638).** Once on the bus over NATS,
+  `bus_info` and `session_start` said `no_bot: … this needs Mattermost, so a switch went off …
+  restart the session`, the refusal meant for what still takes the old path; they now say the
+  state, `no Mattermost bot needed: every channel and plan B piece of this session ran over
+  NATS when it started`. While the no-bot decision waits for the NATS login, `bus_info`'s `how` said
+  `self-registration refused: … Tell your human.`; it now points at the login. The login's
+  stderr line, its direct message and the terminal line said "1 min" for a 30 s grant (minutes
+  rounded up); under a minute they say the seconds (RT-6.18 row 1, RT-6.34 step 4). Found by
+  walking 0.110.0's quick start.
+
+- **The first start no longer fails where uv picks Python 3.15 (#635).** The MCP server's
+  package said only `requires-python = ">=3.11"`, so on a machine whose default Python is 3.15
+  `uv run --locked` took it and, finding no pydantic-core wheel for it in the lock, tried to
+  build that package from source with Rust, which failed. The range is now `>=3.11,<3.15`, what
+  the lock has wheels for: uv takes an installed Python in it or downloads one, and replaces an
+  environment a failed first start left on 3.15. OpenCode's plugin and pi's extension look up
+  the Python for their package start with the same range (`uv python find … '>=3.11,<3.15'`),
+  since there a newer system Python failed the same way. A test reads the lock's wheels against
+  the range and holds both lookups to it, and the site's quick start names Python 3.11 to 3.14
+  among what the machine needs (OpenCode and pi need it installed). The console server's range
+  is capped the same way (`>=3.12,<3.15`) and checked against its lock alike. Found by walking
+  0.110.0's quick start.
 
 - **The bridge names the taker of a handover the crown holder from the release on (#597).**
   The bridge's 👑 on the agents' own bots, its header line check and the goal record's check
