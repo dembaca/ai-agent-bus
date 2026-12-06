@@ -538,19 +538,22 @@ export function packageNotes(found: Pkg | string | null, env: Env): { pkg: Pkg |
 // Registers `/choirbus-login` with OpenCode's command domain (2.x; an OpenCode without it gets
 // none). A session that does not carry the bus is told so; the argument is the prompt's text with
 // the command's own name taken off.
-export function addLoginCommand(command: any, s: {
+export function addLoginCommand(command: Plugin.Context["command"] | undefined, s: {
   bus: (method: "GET" | "POST", path: string, body?: Json) => Promise<Json | null>
   mine: (sessionID: string) => Promise<boolean>
-  show: (sessionID: string, text: string) => Promise<unknown>
+  show: (sessionID: string, text: string) => Promise<boolean>
 }): Promise<unknown> {
   if (typeof command?.transform !== "function") return Promise.resolve()
-  const run = async (id: string, args: string) =>
-    s.show(id, (await s.mine(id)) ? await loginCommand(s.bus, args) : NO_BUS)
-  return command.transform((editor: any) => {
+  const run = async (id: string, args: string): Promise<void> => {
+    const text = (await s.mine(id)) ? await loginCommand(s.bus, args) : NO_BUS
+    // The person sees nothing when the session refuses the message: say so in the log.
+    if (!(await s.show(id, text))) console.warn(`[${SERVER}] /${LOGIN_COMMAND}: the session took no message, nothing shown`)
+  }
+  return command.transform((editor) => {
     editor.add({ name: LOGIN_COMMAND,
       description: "This session's bus login: its state, a waiting approval's link and code, or a new approval (again)",
-      execute: (input: any) => run(String(input?.sessionID || ""),
-                                   String(input?.prompt?.text ?? "").replace(new RegExp(`^\\s*/?${LOGIN_COMMAND}\\b`), "")) })
+      execute: (input) => run(String(input.sessionID),
+                              String(input.prompt?.text ?? "").replace(new RegExp(`^\\s*/?${LOGIN_COMMAND}\\b`), "")) })
   })
 }
 
@@ -1444,7 +1447,7 @@ export async function setup(ctx: Plugin.Context) {
     // The login command (RT-6.34 step 10, #555). The server plugin API has no output for the
     // person alone, so its lines go into the session as the login line (#198) does, with no
     // turn started; they carry no more than that line. Shown only to the person: #622.
-    await keep(addLoginCommand((ctx as any).command, { bus, mine,
+    await keep(addLoginCommand(ctx.command, { bus, mine,
       show: (id: string, text: string) => send(id, text, "context", "AI agent bus: login") }))
     const tool: any = (ctx as any).tool
     if (typeof tool?.hook !== "function" || typeof tool?.transform !== "function") {

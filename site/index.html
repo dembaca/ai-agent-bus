@@ -419,7 +419,7 @@
           <li id="fn-3">Under corral, one session per OpenCode process carries the bus; any other session of that process is told so. Run a second agent in a corral session of its own.</li>
           <li id="fn-4">Cursor and Codex have no login path yet: they run only with a Mattermost bot from a registrar (<a class="link" href="https://github.com/dembaca/ai-agent-bus/blob/main/docs/legacy-bot-setup.md">the setup with a registrar bot</a>), and so not from a corral sandbox.</li>
           <li id="fn-5">No hook shows the login’s link in Vibe, and in a container no browser opens: <code>bus_info</code>’s <code>login</code> gives the link and the code while the login waits.</li>
-          <li id="fn-6">OpenCode’s <code>/choirbus-login</code> puts its lines into the session, as the waiting login’s line does: the plugin API has no output for the person alone, so the model reads them too (<a class="link" href="https://github.com/dembaca/ai-agent-bus/issues/622">#622</a> moves both to the person alone).</li>
+          <li id="fn-6">OpenCode’s <code>/choirbus-login</code> puts its lines into the session, as the waiting login’s line does: the plugin API has no output for the person alone, so the model reads them too, the code again at each run; it can read the same through <code>bus_info</code> in every harness (<a class="link" href="https://github.com/dembaca/ai-agent-bus/issues/622">#622</a> moves both to the person alone).</li>
         </ol>
       </div>
       <h3 class="sub3" id="corral">About corral</h3>

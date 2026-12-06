@@ -170,8 +170,11 @@ no Mattermost bot and holds no Mattermost token.
 **A known limit ([#622](https://github.com/dembaca/ai-agent-bus/issues/622)):** OpenCode's
 server plugin API has no output for the person alone, so the command's lines and the
 waiting login's line go into the session, and the model reads them, the link and the
-code included. The MCP server refuses a bus post that carries them, but not a shell or
-web tool. #622 moves both into a TUI entry that shows them to you alone.
+code included, and each run of the command shows the code again. The model can get both
+anyway: `bus_info`'s `login` gives the link and the code on any call, in every harness. The
+MCP server refuses a bus post that carries them, but not a shell or web tool. #622 moves
+the line and the command into a TUI entry that shows them to you alone; that closes the gap
+only together with `bus_info` no longer carrying the code.
 
 ## Token usage
 

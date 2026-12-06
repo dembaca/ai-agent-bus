@@ -1584,6 +1584,17 @@ test("RT-6.34 step 10, #555: /choirbus-login shows the state and starts a new ap
   await cmd.execute({ sessionID: "other", prompt: { text: "" }, delivery: "queue" })
   assert.equal(fx.sent.at(-1).text, NO_BUS)
   assert.ok(!calls.some((c) => c.path.startsWith("/v1/login/")))
+  // A session that takes no message: the log says nothing was shown.
+  const synthetic = fx.ctx.session.synthetic
+  fx.ctx.session.synthetic = async () => { throw new Error("closed") }
+  const warn = mock.method(console, "warn", () => {})
+  try {
+    await cmd.execute({ sessionID: "s1", prompt: { text: "" }, delivery: "queue" })
+    assert.ok(warn.mock.calls.some((c: any) => String(c.arguments[0]).includes("nothing shown")))
+  } finally {
+    warn.mock.restore()
+    fx.ctx.session.synthetic = synthetic
+  }
   answers["/v1/login"] = answers["/v1/login/state"] = answers["/v1/login/again"] = undefined
 })
 
