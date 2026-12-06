@@ -3242,6 +3242,15 @@ def test_the_reserved_names_are_the_login_services() -> None:
     assert re.search(r"const NameHashLen = (\d+)", go).group(1) == str(natsbus.NAME_HASH_LEN)  # type: ignore[union-attr]
 
 
+def test_the_reserved_names_are_the_bridges() -> None:
+    """RT-6.38 step 12 (#597): the bridge reads a claim's `to` by agent_ok's rule, its
+    reservedNames and personNamePrefix (services/bridge/internal/presence/crown.go)."""
+    go = (Path(__file__).resolve().parents[2] / "services/bridge/internal/presence/crown.go").read_text()
+    block = go.split("var reservedNames = []string{", 1)[1].split("}", 1)[0]
+    assert set(re.findall(r'"([^"]+)"', block)) == natsbus.RESERVED_NAMES
+    assert re.search(r'const personNamePrefix = "([^"]*)"', go).group(1) == natsbus.PERSON_NAME_PREFIX  # type: ignore[union-attr]
+
+
 @pytest.mark.parametrize("token", RESERVED)
 def test_a_reserved_token_is_no_agent_name(token: str) -> None:
     """RT-6.36 step 8: without a prefix a name cannot be told from a subject's other tokens by

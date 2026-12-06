@@ -199,12 +199,13 @@ func (r *ClaimsReader) one(m *nats.Msg, seq uint64, at time.Time) {
 	if !ok {
 		return
 	}
-	if err := DecodeClaim(m.Data); err != nil {
+	body, err := DecodeClaim(m.Data)
+	if err != nil {
 		// as the MCP server reads it: a claim that does not decode counts for nothing
 		r.Log.Warn("crown claims: a claim that does not decode, ignored", "subject", m.Subject, "error", err)
 		return
 	}
-	r.Into.Observed(channel, name, seq, at)
+	r.Into.ObservedClaim(channel, name, seq, at, body)
 }
 
 // create makes the consumer through the create API with the filter in the

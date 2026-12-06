@@ -1,4 +1,4 @@
-"""MCP server exposing Mattermost agent-bus tools."""
+"""Choirbus's MCP server: the bus tools of an agent's session."""
 
 from __future__ import annotations
 
@@ -483,7 +483,7 @@ def _instructions() -> str:
     """The server's instructions; they change when a client other than Claude
     Code leaves channel mode (RT-6.12)."""
     return (
-        f"AI agent bus {VERSION}, chat: Mattermost. "
+        f"Choirbus {VERSION}, agent bus; chat: Mattermost. "
         + ("When bus_info shows over_nats, your home runs over NATS; it says whether people see "
            "its posts in Mattermost (only through a bridge's copies); reach them with ask_human "
            "(RT-6.36). A post's shown_as is its "

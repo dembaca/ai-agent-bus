@@ -7707,22 +7707,23 @@ What the build decided:
   `package.json` (`git+https://github.com/<repository>.git`, the directory), which
   npm's provenance and trusted publishing compare. `start.py` fetches the MCP server
   from that repository, **but only from its own list** `REPOSITORIES`, today exactly
-  `dembaca/ai-agent-bus`, compared as written (no host, no `.git`, no path, no other
-  case), and only beside the start's own commit; every other value refuses the start
-  before any uv or git call. `pack-packages.sh` reads the same list from the packed
-  commit's `start.py`, so a fork's workflow fails at pack. The list holds only a
-  repository that exists: the agents' `gh` acts with the owner's account today, so an
-  allow-listed name not yet created is only as safe as that account. The rename's PR
-  adds `dembaca/choirbus` in that one place, and a later one drops the old name; the
-  first step of the rename (#356), which makes the code find the new names, leaves the
-  list alone for that reason, since `dembaca/choirbus` does not exist yet, and so does
-  the second, which moves the Python package to `choirbus` (the distribution `choirbus`,
-  the console script `choirbus-mcp` and still `mattermost-ai-agent-bus-mcp` beside it,
+  `dembaca/ai-agent-bus` and `dembaca/choirbus`, compared as written (no host, no `.git`,
+  no path, no other case), and only beside the start's own commit; every other value
+  refuses the start before any uv or git call. `pack-packages.sh` reads the same list
+  from the packed commit's `start.py`, so a fork's workflow fails at pack. The fourth
+  step of the rename (#356) adds `dembaca/choirbus` before that repository exists: the
+  packages built from the release tag after the owner renamed the repository name the
+  new one, and without it every one of them would refuse to start. From that merge until
+  the rename, the allow-listed name not yet created is only as safe as the owner's
+  account, with which the agents' `gh` acts today; the owner renames the repository
+  right after the release PR's merge to keep that window short, and a later release
+  drops the old name. The first three steps left the list alone: the first makes the
+  code find the new names, the second moves the Python package to `choirbus` (the
+  distribution `choirbus`, the console script `choirbus-mcp` and still `mattermost-ai-agent-bus-mcp` beside it,
   the import name `choirbus` that the operator console's server and the fault-run rig
   use too) and the files a package lays out (`opencode/plugin/choirbus.ts`,
   `pi/choirbus.ts`, `skills/choirbus/`; the start's `DIST`, `ENTRY` and `MARKER`
-  follow). The third step leaves the list alone too: it renames the Go modules, the
-  images (`ghcr.io/dembaca/choirbus-auth`, `-bridge`, `-console`; the operator console's
+  follow), the third renames the Go modules, the images (`ghcr.io/dembaca/choirbus-auth`, `-bridge`, `-console`; the operator console's
   image is built from `console/server/Dockerfile` as before) and the console's web package
   (`choirbus-console-web`), none of which a package's start reads. A rewritten
   `build-info.json` can therefore name a commit of the writer's choice from

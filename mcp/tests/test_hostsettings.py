@@ -434,7 +434,7 @@ def test_the_entry_point_reads_the_settings_before_the_server(monkeypatch, capsy
     monkeypatch.setattr(server, "main", lambda: order.append("server"))
     entry.main([])
     assert order == ["settings", "server"]
-    assert "ai-agent-bus: settings: no fingerprint is given" in capsys.readouterr().err
+    assert "choirbus: settings: no fingerprint is given" in capsys.readouterr().err
 
 
 def test_the_instructions_name_the_rule_only_where_a_console_serves(monkeypatch):

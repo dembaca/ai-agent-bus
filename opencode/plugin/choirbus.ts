@@ -1,4 +1,4 @@
-// OpenCode plugin: the AI agent bus in OpenCode sessions (RT-6.20 in
+// OpenCode plugin: Choirbus in OpenCode sessions (RT-6.20 in
 // docs/arc42/06-runtime-view.md; install: adapters/opencode.md). Plugin API V2
 // (OpenCode 2.x); OpenCode 1.x (plugin API V1) is not supported.
 //
@@ -999,7 +999,7 @@ export async function setup(ctx: Plugin.Context) {
     told.add(id)
     console.warn(`[${SERVER}] ${text}`)
     try {
-      await ctx.session.synthetic({ sessionID: id, text, description: "AI agent bus: not in this session",
+      await ctx.session.synthetic({ sessionID: id, text, description: "Choirbus: not in this session",
         metadata: { [MARK]: "nobus" }, delivery: "steer", resume: false } as any)
     } catch {
       // the log line stays
@@ -1051,7 +1051,7 @@ export async function setup(ctx: Plugin.Context) {
       const t = turn(id)
       t.sent = text
       if (kind !== "context") t.turn = true
-      await ctx.session.synthetic({ sessionID: id, text, description: description || "AI agent bus",
+      await ctx.session.synthetic({ sessionID: id, text, description: description || "Choirbus",
         metadata: { [MARK]: kind }, delivery: kind === "context" ? "steer" : "queue", resume: kind !== "context" } as any)
       counting(() => track(id)?.injected(text)) // the plugin's texts carry no post body: overhead whole
       return true
@@ -1097,7 +1097,7 @@ export async function setup(ctx: Plugin.Context) {
       if (old && old !== now) {
         const text = renamedText(old, now)
         await inject("other", text)
-        await send(id, text, "context", "AI agent bus: your bot changed")
+        await send(id, text, "context", "Choirbus: your bot changed")
       }
       bots[id] = { username: now, at: Date.now() }
       for (const [k, v] of Object.entries<any>(bots)) if (Date.now() - Number(v?.at || 0) > 30 * 86400_000) delete bots[k]
@@ -1207,7 +1207,7 @@ export async function setup(ctx: Plugin.Context) {
     const text = String(r?.context || "")
     if (!text) return
     await stat("compact", { chars: text.length })
-    await send(id, text, "context", "AI agent bus: your latest posts")
+    await send(id, text, "context", "Choirbus: your latest posts")
   }
 
   // A pause the loop ends early when something changes (nudge): a turn ended,
@@ -1259,7 +1259,7 @@ export async function setup(ctx: Plugin.Context) {
     t.byBus = true
     await stat("wake", { reason: String(r.reason || "") })
     await inject(r.reason === "digest" ? "digest" : "other", String(r.text))
-    if (await send(id, String(r.text), "wake", "AI agent bus: wake-up")) {
+    if (await send(id, String(r.text), "wake", "Choirbus: wake-up")) {
       // Requested before the stat, and not after an interrupt that came meanwhile
       // (it cleared `busy` and requested idle): working never follows that idle.
       const working = t.busy ? presence("working") : Promise.resolve()
@@ -1328,7 +1328,7 @@ export async function setup(ctx: Plugin.Context) {
   // human's, and marked shown only after it really went out.
   const showLogin = async (id: string, text: string): Promise<void> => {
     if (!text || !(await mine(id))) return
-    if (!(await send(id, text, "context", "AI agent bus: login approval"))) return
+    if (!(await send(id, text, "context", "Choirbus: login approval"))) return
     await bus("POST", "/v1/login/shown", {})
   }
 
@@ -1337,7 +1337,7 @@ export async function setup(ctx: Plugin.Context) {
   // MCP instructions tell the agent it is no task), marked shown only after it went out.
   const showTheft = async (id: string, text: string, keys: string[]): Promise<void> => {
     if (!text || !keys.length || !(await mine(id))) return
-    if (!(await send(id, text, "context", "AI agent bus: login warning"))) return
+    if (!(await send(id, text, "context", "Choirbus: login warning"))) return
     await bus("POST", "/v1/notice/shown", { keys })
   }
 

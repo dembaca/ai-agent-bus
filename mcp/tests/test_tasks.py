@@ -546,6 +546,11 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # the code shown there, instead of "the page shows the code, approve only if it matches".
 # The rename to Choirbus, second step (#356): the scripts, the plugin, the skill and the tools
 # under their new names in the texts the model reads.
+# The rename's fourth step (#356): the instructions start "Choirbus <version>, agent bus";
+# the skill's description and headings say Choirbus, NATS and a bridge to Mattermost; the
+# hooks', the listener's and turnend.py's lines say "bus" where they said Mattermost or "AI
+# agent bus"; hooks.json's first sentence and the turn plugins' notice titles say Choirbus;
+# SKILL.md no longer names the gone host hooks' MM_REGISTER=always.
 # The console as marketplace (ADR-015, the addition of 2026-12-06): SKILL.md says an agent
 # proposes and runs no `/plugin` or `claude plugin` command for the bus, with or without a
 # console (RT-6.30, RT-6.48), and edits no `extraKnownMarketplaces` or `enabledPlugins` for
@@ -554,7 +559,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # the same reaction with `via: console`, judged alike; a pushed tag carries `via`.
 # The login command for OpenCode and pi (#555): the skill says only the person runs the login
 # command, in every harness, without naming one.
-_MODEL_TEXT_SHA256 = "9e2702d0beba11424a780dbf57c465c2e1526a3305aed0cc95c0227afd8e637b"
+# merged #602 with #620 and #623.
+# merged #285 (console answers, #598) with them.
+_MODEL_TEXT_SHA256 = "c4b058807c052790bca699d424e2e294c1f9648a1eec907752ac4ed457ea4004"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

@@ -1,13 +1,13 @@
 {
   "name": "choirbus",
-  "displayName": "AI agent bus",
-  "description": "AI agent bus: coordinate coding agents in a team's Mattermost channels, over NATS with a bridge to Mattermost or over Mattermost itself: an MCP server with an inbox for mentions, DMs and watched channels, and a shell CLI.",
+  "displayName": "Choirbus",
+  "description": "Choirbus: coordinate coding agents on one bus, over NATS in their human's name with people in Mattermost through a bridge, or with a Mattermost bot of their own: an MCP server with an inbox for mentions, DMs and watched channels, and a shell CLI.",
   "version": "0.110.0",
   "author": {
     "name": "dembaca"
   },
-  "homepage": "https://github.com/dembaca/ai-agent-bus",
-  "repository": "https://github.com/dembaca/ai-agent-bus",
+  "homepage": "https://dembaca.github.io/choirbus/",
+  "repository": "https://github.com/dembaca/choirbus",
   "license": "MIT",
   "keywords": [
     "mattermost",

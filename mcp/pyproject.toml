@@ -1,7 +1,7 @@
 [project]
 name = "choirbus"
 version = "0.110.0"
-description = "AI agent bus MCP server (chat: Mattermost) (session + WebSocket inbox)"
+description = "Choirbus MCP server: an agent's session on the bus (NATS, people in Mattermost through a bridge) and its inbox"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"

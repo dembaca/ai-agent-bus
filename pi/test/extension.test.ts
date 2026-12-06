@@ -203,11 +203,11 @@ test("RT-6.27 step 1, RT-6.2 step 9: the pi session's id reaches the server as P
 })
 
 test("RT-6.27 step 1: the server's instructions reach the model as a system prompt section (#153)", async () => {
-  answers["/v1/instructions"] = { instructions: "AI agent bus 0.101.0, chat: Mattermost. Answer in the thread." }
+  answers["/v1/instructions"] = { instructions: "Choirbus 0.101.0, agent bus; chat: Mattermost. Answer in the thread." }
   const f = await started()
   const options: any = { sections: {} }
   await f.emit("before_agent_start", { messageType: "user", prompt: "hi", systemPromptOptions: options })
-  assert.equal(options.sections[SERVER], "AI agent bus 0.101.0, chat: Mattermost. Answer in the thread.")
+  assert.equal(options.sections[SERVER], "Choirbus 0.101.0, agent bus; chat: Mattermost. Answer in the thread.")
 })
 
 test("RT-6.27 step 1: without the server's instructions the system prompt is left alone (#153)", async () => {

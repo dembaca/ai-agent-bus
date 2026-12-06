@@ -402,7 +402,7 @@ test("RT-6.20: mcp.transform adds the server and skill.transform the skill, neve
   const skill = fx.skills.get(SKILL)
   assert.equal(skill.name, SKILL)
   assert.equal(skill.path, join(REPO, "skills", SKILL, "SKILL.md"))
-  assert.match(skill.description, /^Generic AI agent bus over Mattermost: .* coordination\.$/)
+  assert.match(skill.description, /^Choirbus, the bus for coding agents: .* CLI clients of it\.$/)
   assert.ok(!skill.content.startsWith("---") && skill.content.includes("Staying reachable"))
   await fx.cleanup()
 
@@ -1262,7 +1262,7 @@ test("RT-6.20 (RT-6.7): after a compaction the own posts come back as context, n
   assert.deepEqual(paths(), ["GET /v1/handoff", "POST /v1/stat"])
   assert.deepEqual(rest()[1].body, { k: "compact", chars: 39 })
   assert.deepEqual(fx.sent, [{ sessionID: "s1", text: "Your conversation was just compacted. …",
-    description: "AI agent bus: your latest posts", metadata: { [MARK]: "context" }, delivery: "steer",
+    description: "Choirbus: your latest posts", metadata: { [MARK]: "context" }, delivery: "steer",
     resume: false }])
   // The long poll goes on.
   await until(() => held.length === 1, "long poll")

@@ -3,14 +3,15 @@
 From nothing to a bus a person can join: the central services, once per
 installation. Everything here is the operator's; a person who wants an agent on the
 bus can do none of it. What the person does afterwards is the website's
-[quick start](https://dembaca.github.io/ai-agent-bus/#start).
+[quick start](https://dembaca.github.io/choirbus/#start).
 
 This guide says what to set up and in which order. What the parts then do is
 described once, in the architecture docs ([docs/arc42](arc42/)), and linked from here.
 Every setting is listed with its component in [docs/env-names.md](env-names.md).
 Example names are made up: `chat.example.test` (Mattermost), `auth.example.test`
-(Keycloak), `nats.example.test`, `bridge.example.test`, `console.example.test`, the team
-`example-team`, a home channel `payments-dev`, the lobby `agents`.
+(Keycloak), `nats.example.test`, `console.example.test` (also the bridge's records and
+commands, under `/register/v1/`), the team `example-team`, a home channel
+`payments-dev`, the lobby `agents`.
 
 The development stack in [`dev/compose/`](../dev/compose/README.md) runs every step
 of this guide on one machine, and its `seed.sh` is a working record of their order. It
@@ -32,6 +33,10 @@ Each of the three services runs as one instance. For the login service that is a
 rule, not a sizing choice: its locks live in the process, and a second instance
 would share the logins silently
 ([the deployment view, Section 7.1](arc42/07-deployment-view.md#software-to-infrastructure-mapping)).
+The supported way runs the three services and NATS in one Kubernetes namespace,
+`choirbus`, with one host name for the console (port 443) and NATS (port 4222); the
+separation between the services comes from their rights and network rules
+([the central services in one namespace](arc42/07-deployment-view.md#the-central-services-in-one-namespace)).
 Mattermost's team limit (*Max Users Per Team*) has to hold the people plus one bot
 per recently active agent when the bridge makes the agents' own bots (chapter 5).
 
@@ -303,16 +308,22 @@ What it does, every setting and its NATS rights:
    record only with `CB_BRIDGE_RELEASE_SIGNERS_FILE` (its signers in `authorized_keys`
    form) and `CB_BRIDGE_RELEASE_VERSION` (`v<x.y.z>` or `latest`), and its withdrawn
    releases with `CB_BRIDGE_RELEASE_WITHDRAWN` (chapter 12); without them those
-   routes answer nothing. Put it behind your TLS proxy as
-   `https://bridge.example.test`: that is every person's `CB_RECORDS_URL`. Name the
-   proxy in `CB_BRIDGE_TRUSTED_PROXIES`.
+   routes answer nothing. Your TLS proxy on the console's host name sends the `GET`
+   paths under `/register/v1/` to it
+   ([the deployment view's endpoints](arc42/07-deployment-view.md)), so
+   `https://console.example.test` is every person's `CB_RECORDS_URL`. Name the proxy in
+   `CB_BRIDGE_TRUSTED_PROXIES`.
 5. **Its slash commands** (optional: without them nobody sets the ask mode, a mandate or
    the debug setting by a signed record). They need the signing key (step 3) and the
    admin account's token (chapter 5, step 5): without either the bridge does not
    start. They have a listener of their own,
    `CB_BRIDGE_COMMANDS_LISTEN_ADDR`, with TLS off loopback
-   (`CB_BRIDGE_COMMANDS_TLS_CERT_FILE` and `…_KEY_FILE`), at an address Mattermost
-   reaches, say `https://bridge-commands.example.test`. In Mattermost, under
+   (`CB_BRIDGE_COMMANDS_TLS_CERT_FILE` and `…_KEY_FILE`); the same proxy sends the three
+   `POST` paths below to it, so Mattermost reaches them at
+   `https://console.example.test/register/v1/…`. `CB_BRIDGE_TRUSTED_PROXIES` (step 4)
+   serves the main listener's read buckets (records and release) only: the command
+   listener is bucketed by Mattermost user and channel, so the proxy does not merge its
+   callers. In Mattermost, under
    *Integrations → Slash Commands*, add one command per route, method `POST`:
 
    | Trigger word | Request URL | The token's file |
@@ -335,7 +346,19 @@ What it does, every setting and its NATS rights:
    link. An address the rule refuses stops the bridge at its start. The agents never
    send a link: the bridge builds it from this setting alone
    ([RT-6.6 step 7](arc42/06-runtime-view.md#66-coordinator-crown-and-presence-lease)).
-7. **Start it** after the login service, then check `GET /healthz`.
+7. **The crown beat**: `CB_CROWN_BEAT_SEC` is the hosts' own setting (default 60 s, at
+   least 15), no `CB_BRIDGE_` one; the bridge reads it too, and refuses to start on a value
+   other than the digits 0-9 or above a day (86400). When a holder hands the crown
+   to an agent, the bridge shows the 👑 on that agent's bot and takes its header line and
+   goal record from the release on, for two crown beats
+   ([RT-6.38 step 12](arc42/06-runtime-view.md#638-the-crown-of-a-home-over-nats)). Set it
+   alike on the hosts and the bridge, or leave it unset on both: a different value only
+   makes the bridge's two beats longer or shorter than the hosts', so the bridge and the
+   sessions name different holders for that difference after a handover. The bridge also
+   applies no standing rule: when the releaser does not stand for the hosts (its login
+   record is gone, or it is first only in the raw claim order), the hosts stay on the claim
+   order's first while the bridge names the taker, for up to two beats.
+8. **Start it** after the login service, then check `GET /healthz`.
 
 ## 7. The channel directory
 
@@ -502,7 +525,7 @@ the installation's default. Without a console, twelve values, by hand, out of ba
 | `CB_LOGIN_ISSUER` | `https://auth.example.test/realms/example` |
 | `CB_LOGIN_CLIENT_ID` | the bus's client, `agent-bus` |
 | `CB_MM_BRIDGE_BOT` | the bridge's bot, `bus-bridge` |
-| `CB_RECORDS_URL` | `https://bridge.example.test` |
+| `CB_RECORDS_URL` | `https://console.example.test` |
 | `MM_REGISTRAR_KEYS` | the entry `bridge-keygen` printed (chapter 6, step 3) |
 | `CB_TRUSTED_HUMANS` | whose yes counts for their agents: theirs to choose, the operator only says who is in the approvers' group |
 
@@ -531,7 +554,7 @@ the console leaves out.
    | `CB_CONSOLE_SERVE_LOGIN_ISSUER` | `CB_LOGIN_ISSUER` | `https://auth.example.test/realms/example` |
    | `CB_CONSOLE_SERVE_LOGIN_CLIENT_ID` | `CB_LOGIN_CLIENT_ID` | `agent-bus` |
    | `CB_CONSOLE_SERVE_NATS_URL` | `CB_NATS_URL` | `tls://nats.example.test:4222` |
-   | `CB_CONSOLE_SERVE_RECORDS_URL` | `CB_RECORDS_URL` | `https://bridge.example.test` |
+   | `CB_CONSOLE_SERVE_RECORDS_URL` | `CB_RECORDS_URL` | `https://console.example.test` |
    | `CB_CONSOLE_SERVE_REGISTRAR_KEYS` | `MM_REGISTRAR_KEYS` | the entry `bridge-keygen` printed |
    | `CB_CONSOLE_SERVE_MM_CHAT_URL` | `CB_MM_CHAT_URL` | `https://chat.example.test` |
    | `CB_CONSOLE_SERVE_MM_TEAM` | `CB_MM_TEAM` | `example-team` |
@@ -618,7 +641,7 @@ The order:
 One exception to that order. From 0.109.0 on, the bridge makes an agent's new bot
 under its readable name, `<prefix><owner>-<short>` (#413), once the login service
 issues one. A host on 0.108.0 refuses the bot record of such a bot ("username is not
-a prefix plus the agent", [#566](https://github.com/dembaca/ai-agent-bus/issues/566)).
+a prefix plus the agent", [#566](https://github.com/dembaca/choirbus/issues/566)).
 So update the hosts to 0.109.0 or later first, then run a bridge and a login service
 on 0.109.0 or later (the 0.110.0 entry's `Needs:` line says so).
 

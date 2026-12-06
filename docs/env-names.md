@@ -4,7 +4,7 @@
 
 Every environment variable this project defines gets the `CB_` prefix
 (choirbus). A variable that exists only because of Mattermost gets `CB_MM_`.
-The owner decided this on 2026-11-26 ([#169](https://github.com/dembaca/ai-agent-bus/issues/169)).
+The owner decided this on 2026-11-26 ([#169](https://github.com/dembaca/choirbus/issues/169)).
 
 **Held to the code.** `scripts/doc-check.py` reads this page and the tree: failing
 CI is a name the code reads that the page does not list, and a mapping whose old
@@ -23,18 +23,18 @@ that is refused.
 
 The renames, in 0.103.0:
 
-- the login service and `authd` ([#175](https://github.com/dembaca/ai-agent-bus/pull/175)),
+- the login service and `authd` ([#175](https://github.com/dembaca/choirbus/pull/175)),
   in `services/auth`, package `internal/envname`; the names of
   [their table](#the-login-service-and-authd-49);
 - the MCP server (`mcp/src/choirbus/config.py`), the hooks,
   the shell scripts (`bin/choirbus-lib.sh`), the host installer and the `Needs:`
-  grammar ([#180](https://github.com/dembaca/ai-agent-bus/pull/180));
-- the central bridge ([#176](https://github.com/dembaca/ai-agent-bus/pull/176)),
+  grammar ([#180](https://github.com/dembaca/choirbus/pull/180));
+- the central bridge ([#176](https://github.com/dembaca/choirbus/pull/176)),
   in `services/bridge`, `internal/config/env.go`; the names of
-  [its table](#the-bridge-36);
-- the OpenCode and pi plugins ([#181](https://github.com/dembaca/ai-agent-bus/pull/181)),
+  [its table](#the-bridge-37);
+- the OpenCode and pi plugins ([#181](https://github.com/dembaca/choirbus/pull/181)),
   `envFirst`/`fileFirst` in both files;
-- the console ([#188](https://github.com/dembaca/ai-agent-bus/pull/188)),
+- the console ([#188](https://github.com/dembaca/choirbus/pull/188)),
   `console/server/src/console_server/config.py`; the names of
   [its table](#the-console-39).
 
@@ -173,7 +173,7 @@ name can go. The names of
 Where each component shows it (built in 0.106.0):
 
 - **The MCP server** does not start: the message goes to stderr, prefixed
-  `ai-agent-bus:`, and `config.check()` puts every refused setting into one
+  `choirbus:`, and `config.check()` puts every refused setting into one
   message, separated by `;`.
 - **The shell scripts** (`cb_env` in `bin/choirbus-lib.sh`) put the text into
   `CB_ENV_ERR` and return 2; a script that sources the library without
@@ -181,7 +181,7 @@ Where each component shows it (built in 0.106.0):
 - **The plugin's SessionStart hook** (`hooks/session-start-link.sh`), in a corral
   sandbox as anywhere,
   shows, as `systemMessage` and as `additionalContext`:
-  `The AI agent bus is off in this session: <reason>. Its MCP server refuses to start until the setting is fixed; tell your human.`
+  `Choirbus is off in this session: <reason>. Its MCP server refuses to start until the setting is fixed; tell your human.`
   The other hooks stay silent: the session has no bus.
 - **The login service and `authd`** refuse the start, also with the callout
   off, with exit code 2 and the message in their JSON log; `authd`'s
@@ -207,8 +207,8 @@ harness's log of its MCP servers, and in Claude Code also the hook's message.
 
 | Where | The line | Pinned by |
 |---|---|---|
-| Claude Code, in the terminal and the agent's context (the SessionStart hook) | `The AI agent bus is off in this session: MM_TRUSTED_HUMANS is no longer read since 0.106.0; set CB_TRUSTED_HUMANS instead. Its MCP server refuses to start until the setting is fixed; tell your human.` | `tests/hooks/test_env_names_shell.py`, `test_the_session_start_link_hook_says_why_the_bus_is_off` (its start and the reason) |
-| The MCP server, on stderr, exit 1 (Claude Code, OpenCode, pi, Cursor) | `ai-agent-bus: MM_TRUSTED_HUMANS is no longer read since 0.106.0; set CB_TRUSTED_HUMANS instead` | `mcp/tests/test_env_names.py`, `test_a_protective_setting_under_its_old_name_alone_refuses_the_start` (the reason and exit 1, not the prefix) |
+| Claude Code, in the terminal and the agent's context (the SessionStart hook) | `Choirbus is off in this session: MM_TRUSTED_HUMANS is no longer read since 0.106.0; set CB_TRUSTED_HUMANS instead. Its MCP server refuses to start until the setting is fixed; tell your human.` | `tests/hooks/test_env_names_shell.py`, `test_the_session_start_link_hook_says_why_the_bus_is_off` (its start and the reason) |
+| The MCP server, on stderr, exit 1 (Claude Code, OpenCode, pi, Cursor) | `choirbus: MM_TRUSTED_HUMANS is no longer read since 0.106.0; set CB_TRUSTED_HUMANS instead` | `mcp/tests/test_env_names.py`, `test_a_protective_setting_under_its_old_name_alone_refuses_the_start` (the reason and exit 1, not the prefix) |
 | OpenCode, once, no server added | `[choirbus] MM_AGENT_BUS_ROOT is no longer read since 0.106.0; set CB_AGENT_BUS_ROOT instead`; in a user `environment`, `[choirbus] MM_WORKSPACE is no longer read since 0.106.0; set CB_WORKSPACE instead` | `opencode/test/plugin.test.ts`, "an old MM_AGENT_BUS_ROOT alone starts no bus, and says why once" and "a user's environment with an old name alone, or differing, adds no server" |
 | pi, once, no server added | `[choirbus] MM_AGENT_BUS_ROOT is no longer read since 0.106.0; set CB_AGENT_BUS_ROOT instead` | `pi/test/extension.test.ts`, "an old MM_AGENT_BUS_ROOT alone registers no MCP server" (the reason, not the prefix) |
 | The login service, JSON on stdout, exit 2 | `{"time":"…","level":"ERROR","msg":"configuration","err":"AUTH_BRAKE_FILE is no longer read since 0.106.0; set CB_AUTH_BRAKE_FILE instead"}` | `services/auth/cmd/authd/main_test.go`, `TestRunRefusesAnOldNameAlone` (the reason and exit 2, not the record) |
@@ -401,7 +401,7 @@ each component's pull request renames its own reads.
 | `MM_CHANNEL_PUSH` | `CB_CHANNEL_PUSH` | no | `channel.py`, `server.py`; `bin/choirbus-lib.sh`, `testrig/src/bus_testrig/bus.py` | Claude Code's channel mode, not a Mattermost channel |
 | `MM_CHAT_URL` | `CB_MM_CHAT_URL` | yes | `client.py`, `compose.py`, `release.py`, `server.py`, `session_file.py`; `bin/choirbus-lib.sh`, `bin/choirbus-status.sh`, `bin/choirbus-unread.sh`, `testrig/src/bus_testrig/bus.py` | |
 | `MATTERMOST_URL` | `CB_MM_CHAT_URL` | yes | `client.py`, `session_file.py`; `bin/choirbus-lib.sh`, `bin/choirbus-status.sh`, `bin/choirbus-unread.sh` | alias of `MM_CHAT_URL` today; dropped with the fallbacks |
-| `MM_CROWN_BEAT_SEC` | `CB_CROWN_BEAT_SEC` | no | `lease.py` | |
+| `MM_CROWN_BEAT_SEC` | `CB_CROWN_BEAT_SEC` | no | `lease.py` | the bridge reads it too ([its table](#the-bridge-37), #597) |
 | `MM_CROWN_LEASE_SEC` | `CB_CROWN_LEASE_SEC` | no | `lease.py`, `life.py` | |
 | `MM_HEARTBEAT_SEC` | `CB_HEARTBEAT_SEC` | no | `lease.py` | |
 | `MM_LEASE_SEC` | `CB_LEASE_SEC` | no | `departed.py`, `lease.py`, `life.py`; `bin/choirbus-lib.sh`, `bin/choirbus-status.sh` | |
@@ -605,11 +605,11 @@ same rule for its STATS import (RT-6.45).
 `services/auth/nats-server.example.conf` names several of them in comments;
 it changes with the service.
 
-### The bridge (36)
+### The bridge (37)
 
 All in `services/bridge/`, read in `internal/config/config.go`. The last
 three renames come with the bridge's agent bots
-([#166](https://github.com/dembaca/ai-agent-bus/pull/166), not merged when
+([#166](https://github.com/dembaca/choirbus/pull/166), not merged when
 this was written); the sweep's keep time (#151 step 2), the slash commands'
 ten (#151 step 3) and the release record's two (#151 step 4) are new after the
 rename and have no old spelling. The bridge as a whole exists for
@@ -653,6 +653,7 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 | `CB_BRIDGE_RELEASE_VERSION` | `CB_BRIDGE_RELEASE_VERSION` | no | same | `v<x.y.z>` (each number at most six digits since 0.110.0), `latest`, or empty (keys only) |
 | `CB_BRIDGE_RELEASE_WITHDRAWN` | `CB_BRIDGE_RELEASE_WITHDRAWN` | no | same | new with 0.110.0: the withdrawn releases, comma-separated `v<x.y.z>`, at most 16, none the record's own version or newer; only beside a concrete `CB_BRIDGE_RELEASE_VERSION` (`v<x.y.z>`, not `latest` or unset), with `CB_BRIDGE_RELEASE_SIGNERS_FILE` and `CB_BRIDGE_SIGNING_KEY_FILE`, else the bridge does not start; signed as the record's `withdrawn` claim; unset: no claim |
 | `CB_BRIDGE_CONSOLE_URL` | `CB_BRIDGE_CONSOLE_URL` | no | `internal/config/config.go`, `internal/netloc`, `internal/header` | new with 0.110.0 (#541): the console's address, the origin only (`https://`, `http://` only to `127.0.0.1`, `[::1]` or `localhost`; path empty or `/`; no user, query or fragment; the rule of RT-6.6 step 7); the channel header's words link to its Agents page with the home unfolded; unset: no link; refused: the bridge does not start |
+| `CB_CROWN_BEAT_SEC` | `CB_CROWN_BEAT_SEC` | no | `internal/config/config.go`, `cmd/bridged/crowns.go` | the hosts' own setting, read by the bridge too since #597 (no `CB_BRIDGE_` name of its own, no old spelling here): the crown beat, read as `lease.crown_beat_sec` reads it (unset 60, digits at least 15; any other value or one above a day stops the bridge's start); a handover names its taker the holder for two beats (RT-6.38 step 12), so set it alike on the hosts and the bridge |
 
 `BRIDGE_BOT_PREFIX` and `BRIDGE_HIDE_BOT_DM` (#166) are about Mattermost but
 have no `MM` in their names; the rename gives them one, as the rule says:
@@ -749,7 +750,7 @@ run set up for an older branch still runs the live NATS tests.
 ### Goes with the registrar (10)
 
 The owner decided on 2026-11-26 that the registrar goes soon
-([#151](https://github.com/dembaca/ai-agent-bus/issues/151), steps 3 to 5),
+([#151](https://github.com/dembaca/choirbus/issues/151), steps 3 to 5),
 so its settings are **not renamed**: they keep their old names until they go
 with it. They need no fallback, no refusal and no new spelling in the
 [lists of names](#lists-of-names); their entries there stay as they are.
@@ -770,7 +771,7 @@ with it. They need no fallback, no refusal and no new spelling in the
 `MM_REGISTRAR_KEYS` pins more than the registrar's bots: it also checks the
 release record the registrar serves (the update notice and its `Needs:` and
 `Withdrawn:` lines). That record moves into the bridge
-([#151](https://github.com/dembaca/ai-agent-bus/issues/151), step 4), and its
+([#151](https://github.com/dembaca/choirbus/issues/151), step 4), and its
 pinned keys come with it under a new `CB_` name of their own, not through
 this rename. Until then `MM_REGISTRAR_KEYS` keeps working under its name.
 
@@ -921,4 +922,4 @@ Each component's pull request also updates:
 - **doc-check:** a rule that refuses a new environment variable without the
   `CB_` prefix, as the issue proposes: not built yet. The check that every
   name the code reads is on this page, and every old name it maps is still in
-  the code, is built (`scripts/doc-check.py`, [#177](https://github.com/dembaca/ai-agent-bus/pull/177)).
+  the code, is built (`scripts/doc-check.py`, [#177](https://github.com/dembaca/choirbus/pull/177)).
