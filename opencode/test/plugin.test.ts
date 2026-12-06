@@ -634,14 +634,14 @@ test("RT-6.20 step 1: setup in package mode adds the start.py server and the pac
   }
 })
 
-test("RT-6.20 step 1: no Python 3.11 or later outside a virtual environment: no server, the reason", () => {
+test("RT-6.20 step 1: no Python 3.11 to 3.14 outside a virtual environment: no server, the reason", () => {
   const dir = packageDir("pkg nopy")
   const old = finder.run
   try {
     finder.run = () => { throw new Error("No interpreter found") }
     const got = packageNotes(readPackage(dir), { PATH: fakePath(["uv", "git"]) })
     assert.equal(got.pkg, null)
-    assert.match(got.notes[0], /no MCP server: uv finds no Python 3\.11 or later outside a virtual environment/)
+    assert.match(got.notes[0], /no MCP server: uv finds no Python 3\.11 to 3\.14 outside a virtual environment/)
     finder.run = () => "relative/python\n"
     assert.equal(packageNotes(readPackage(dir), { PATH: fakePath(["uv", "git"]) }).pkg, null)
   } finally {

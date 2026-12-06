@@ -278,6 +278,15 @@ func run(log *slog.Logger) error {
 		r := &reader.Reader{Home: home, Deliver: cfg.Deliver + "." + home, Stream: cfg.NATSStream,
 			Log: log, Store: kv, Prefix: cfg.BusPrefix, PropsPrefix: cfg.Prefix, Mirror: mr}
 		r.Stuck = h.stuckOn
+		// RT-6.42 step 14: whether the home's consumer carries the console's
+		// answers, at the start and hourly; it only logs and names it on /healthz.
+		fc := &reader.FilterCheck{Home: home, Stream: cfg.NATSStream, Prefix: cfg.BusPrefix, Log: log,
+			Missing: h.answersMissing}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			fc.Run(ctx, nc)
+		}()
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
