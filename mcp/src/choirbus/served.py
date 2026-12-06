@@ -281,7 +281,8 @@ def _get(url: str, timeout: float, transport: httpx.BaseTransport | None, proxy:
 
 def _tls_cause(exc: BaseException | None) -> str:
     """The TLS reason down an exception's cause chain, bounded, '' for none: a certificate
-    the trust store does not know says so (RT-6.48), never a URL or a header."""
+    the trust store does not know says so (RT-6.48), at most the host the person's own `CB_SETTINGS_URL` names (a name mismatch says it),
+    never a path, query or header."""
     seen: set[int] = set()
     while exc is not None and id(exc) not in seen:
         seen.add(id(exc))

@@ -509,7 +509,7 @@ Where a console serves the settings (the next section), two values: the console'
 address as `CB_SETTINGS_URL` and the fingerprint as `CB_SETTINGS_FINGERPRINT`, plus
 `CB_NATS_CA_FILE` where your NATS certificate needs one, `SSL_CERT_FILE` (a bundle of
 the system's CAs plus your private CA, never the private CA alone: the variable reaches
-everything the session starts, so uv fetching packages and git read it too, and with only
+everything the session starts, so uv fetching packages reads it too, and with only
 the private CA in it the first `uv sync` fails at PyPI with `UnknownIssuer`) where the
 console's certificate comes from a private CA, the person's own
 `CB_TRUSTED_HUMANS` and, per project, their `CB_MM_PROJECT_CHANNEL` when it is not
@@ -599,9 +599,9 @@ the console leaves out.
    console**: this guide's hand-out, a chat message to the person. Never copy the
    fingerprint from a page the console shows; it shows none. The person sets them as
    `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT` (under corral both as grants, with
-   `CB_NATS_CA_FILE` read-only where your NATS uses a private CA, `SSL_CERT_FILE` (the bundle of the system's CAs plus the private one) and its
-   file read-only where the console's certificate comes from a private CA, and the
-   console's host reachable from the sandbox). A host that is off the bus shows the fingerprint
+   `CB_NATS_CA_FILE` read-only where your NATS uses a private CA, `SSL_CERT_FILE` (the
+   bundle of the system's CAs plus the private one) and its file read-only where the
+   console's certificate comes from a private CA, and the console's host reachable from the sandbox). A host that is off the bus shows the fingerprint
    it computed beside the one it was given: that value is what the console serves, so
    a person must never copy it into `CB_SETTINGS_FINGERPRINT`; when it differs, they
    come back to you.
