@@ -3,7 +3,8 @@ package callout
 // The emergency brake keyed by the Keycloak identity (#336): a line holds an
 // anchor or, as "sub:<sub>", a Keycloak identity, neither of which a rename in
 // Keycloak changes (RT-6.39 step 4); the sweep finds the consumers by the same
-// keys (RT-6.35 step 5).
+// keys (RT-6.35 step 5); and the console's login is held as its agents are
+// (RT-6.43 step 1).
 
 import (
 	"context"
@@ -253,5 +254,51 @@ func TestAnOlderConsumerGetsItsIdentityInPlace(t *testing.T) {
 	}
 	if !strings.Contains(c.logs.String(), "identity added") {
 		t.Errorf("no update in the log: %s", c.logs.String())
+	}
+}
+
+// RT-6.43 step 1: the brake holds a person's console login by the `sub` and
+// the anchor, and by today's username only while the old key counts; the
+// sweep removes the login's consumers.
+func TestTheBrakeHoldsAConsoleLogin(t *testing.T) {
+	c, _ := personLab(t)
+	key := newHost()
+	if _, err := c.operator(c.consoleToken("ann", nil), key); err != nil {
+		t.Fatal(err)
+	}
+	pres, stats := consumers.PersonConsumerNames("person-ann~k", loginToken(key))
+	md := c.info("PRESENCE", pres).Config.Metadata
+	if md["anchor"] != "ann.k" || md["sub"] != "sub-ann" {
+		t.Fatalf("the login's presence consumer's metadata %v", md)
+	}
+	login := func() error {
+		t.Helper()
+		_, err := c.operator(c.consoleToken("ann", nil), newHost())
+		return err
+	}
+	byName(t, false)
+	setBrake(t, c.brake, "ann\n") // her username, not her anchor
+	if err := login(); err != nil {
+		t.Fatalf("held by the username after the old key: %v", err)
+	}
+	byName(t, true)
+	if login() == nil {
+		t.Fatal("not held by today's username while the old key counts")
+	}
+	byName(t, false)
+	for _, line := range []string{"ann.k\n", "sub:sub-ann\n"} {
+		setBrake(t, c.brake, line)
+		if login() == nil {
+			t.Fatalf("%q: the console logged in", line)
+		}
+	}
+	if err := c.mgr.SweepBrake(ctx5(t), NewBrake(c.brake, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if c.info("PRESENCE", pres) != nil || c.info("STATS", stats) != nil {
+		t.Fatal("the held login's consumers stayed")
+	}
+	if login() == nil {
+		t.Fatal("the console logged in after the sweep")
 	}
 }

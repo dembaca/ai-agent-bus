@@ -132,14 +132,15 @@ type Persons interface {
 // PersonConsumers makes a login's consumers (consumers.Manager). The
 // service's Consumers must offer it for the path to issue anything.
 type PersonConsumers interface {
-	// anchor: the person's anchor as a subject token, for its own theft notices (RT-6.34).
-	EnsurePerson(ctx context.Context, person, anchor, login string, channels []string, maxLogins int) error
+	// id: the person's anchor, for its own theft notices (RT-6.34), and `sub`; both go into the
+	// consumers' metadata for the brake's sweep (#336).
+	EnsurePerson(ctx context.Context, person string, id consumers.Identity, login string, channels []string, maxLogins int) error
 }
 
 // PersonGoalsConsumers makes a login's goals consumer (RT-6.46 step 4) and says whether this
 // login made or checked it. A Consumers that offers no such method gives no login the goals.
 type PersonGoalsConsumers interface {
-	EnsurePersonGoals(ctx context.Context, person, login string, channels []string) (bool, error)
+	EnsurePersonGoals(ctx context.Context, person string, id consumers.Identity, login string, channels []string) (bool, error)
 }
 
 type personHooks struct {
@@ -240,19 +241,20 @@ type PersonRecord struct {
 // without it), denies the credential deliver.person.<login>.goals: a goals consumer it could
 // not remove or update may still carry a home the person has left (RT-6.46 step 4). The deny
 // is part of the credential, so this runs before it is encoded.
-func (s *Service) personConsumers(ctx context.Context, uc *jwt.UserClaims, person, tok, login string, channels, readable []string) error {
+func (s *Service) personConsumers(ctx context.Context, uc *jwt.UserClaims, person string, id consumers.Identity, login string,
+	channels, readable []string) error {
 	goals := false
 	if c := s.consumerHook(); c != nil {
 		pc, ok := c.(PersonConsumers)
 		if !ok {
 			return ErrPersonPath
 		}
-		if err := pc.EnsurePerson(ctx, person, tok, login, channels, s.cfg.Console.MaxLogins); err != nil {
+		if err := pc.EnsurePerson(ctx, person, id, login, channels, s.cfg.Console.MaxLogins); err != nil {
 			return fmt.Errorf("consumers could not be made: %w", err)
 		}
 		if pg, ok := c.(PersonGoalsConsumers); ok {
 			var err error
-			if goals, err = pg.EnsurePersonGoals(ctx, person, login, readable); err != nil {
+			if goals, err = pg.EnsurePersonGoals(ctx, person, id, login, readable); err != nil {
 				return fmt.Errorf("consumers could not be made: %w", err)
 			}
 		}
@@ -273,6 +275,25 @@ func visibleAndReadable(ctx context.Context, dir Persons, sub string) (channels,
 		return nil, nil, fmt.Errorf("%w: readable channels: %v", token.ErrDirectory, err)
 	}
 	return channels, readable, nil
+}
+
+// personAnchor is the anchor the directory holds for the person and its
+// subject token; ErrUnbound without one. The brake holds a person as it holds
+// their agents (RT-6.43 step 1, #336): by the `sub`, the anchor and, while
+// holdsByName is on, today's username; before anything is written.
+func (s *Service) personAnchor(ctx context.Context, dir Persons, id token.Identity) (anchor, tok string, err error) {
+	anchor, ok, err := dir.Anchor(ctx, id.Subject)
+	if err != nil {
+		return "", "", fmt.Errorf("%w: anchor: %v", token.ErrDirectory, err)
+	}
+	tok = ownerToken(anchor)
+	if !ok || tok == "-" {
+		return anchor, "", ErrUnbound
+	}
+	if s.brake.Holds(id.Subject, anchor, id.Owner) != "" {
+		return anchor, "", ErrStopped
+	}
+	return anchor, tok, nil
 }
 
 // authorizePerson issues an operator's credential.
@@ -298,13 +319,12 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	if !slices.Contains(id.Groups, s.cfg.Console.OperatorGroup) {
 		return "", who, ErrNotOperator
 	}
-	anchor, ok, err := h.dir.Anchor(ctx, id.Subject)
+	anchor, tok, err := s.personAnchor(ctx, h.dir, id)
 	if err != nil {
-		return "", who, fmt.Errorf("%w: anchor: %v", token.ErrDirectory, err)
-	}
-	tok := ownerToken(anchor)
-	if !ok || tok == "-" {
-		return "", who, ErrUnbound
+		if errors.Is(err, ErrStopped) {
+			who = append(who, "anchor", anchor, "brake", s.brake.Holds(id.Subject, anchor, id.Owner))
+		}
+		return "", who, err
 	}
 	person, login := s.cfg.Console.PersonPrefix+tok, loginOf(key)
 	who = append(who, "person", person, "login", login)
@@ -341,7 +361,8 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	uc.Limits.Payload = MaxAnswer
 	uc.AllowedConnectionTypes.Add(jwt.ConnectionTypeStandard)
 	uc.Tags.Add("person")
-	if err := s.personConsumers(ctx, uc, person, tok, login, channels, readable); err != nil {
+	if err := s.personConsumers(ctx, uc, person, consumers.Identity{Anchor: anchor, Sub: id.Subject}, login,
+		channels, readable); err != nil {
 		return "", who, err
 	}
 	vr := jwt.CreateValidationResults()

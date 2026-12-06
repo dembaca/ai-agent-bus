@@ -293,8 +293,8 @@ func (n noGoalsConsumers) ReconcileGoals(ctx context.Context, agent, owner strin
 	return n.m.ReconcileGoals(ctx, agent, owner, id, channels, home, since)
 }
 
-func (n noGoalsConsumers) EnsurePerson(ctx context.Context, person, anchor, login string, channels []string, maxLogins int) error {
-	return n.m.EnsurePerson(ctx, person, anchor, login, channels, maxLogins)
+func (n noGoalsConsumers) EnsurePerson(ctx context.Context, person string, id consumers.Identity, login string, channels []string, maxLogins int) error {
+	return n.m.EnsurePerson(ctx, person, id, login, channels, maxLogins)
 }
 
 func TestAConsumersWithoutTheGoalsMethodGivesNoPersonTheGoals(t *testing.T) {

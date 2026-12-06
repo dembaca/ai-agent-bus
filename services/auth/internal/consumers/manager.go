@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
+
+	"github.com/dembaca/choirbus/services/auth/internal/notices"
 )
 
 // Metadata keys of the consumers: agent and owner (the username of the login
@@ -1110,13 +1112,15 @@ type BrakeCheck interface {
 
 // SweepBrake removes the consumers of every identity the brake holds, or of
 // all when it holds everyone: an agent's by the `sub` and the anchor in their
-// metadata and, while the brake still compares names, the owner's username (#336). A
+// metadata and, while the brake still compares names, the owner's username; a
+// console login's (RT-6.43 step 1) by the `sub` and the anchor (#336). A
 // consumer made before 0.111.0 carries neither: its owner stands in for the
 // anchor, as it was the anchor before the directory's import, also once the
 // brake no longer compares names, since an agent the brake holds never logs in
-// again to have it written.
+// again to have it written. A console login's consumer without them ends by its
+// inactive threshold (consumers.PersonInactiveThreshold).
 func (m *Manager) SweepBrake(ctx context.Context, b BrakeCheck) error {
-	return m.sweep(ctx, agentStreams(m.GoalsOn()), func(md map[string]string) string {
+	return m.sweep(ctx, m.sweptStreams(), func(md map[string]string) string {
 		return brakeHolds(b, md)
 	}, "emergency brake")
 }
@@ -1130,8 +1134,20 @@ func brakeHolds(b BrakeCheck, md map[string]string) string {
 			anchor = md[metaOwner]
 		}
 		return b.Holds(sub, anchor, md[metaOwner])
+	case md[metaPerson] != "" && (sub != "" || anchor != ""):
+		return b.Holds(sub, anchor, "")
 	}
 	return ""
+}
+
+// sweptStreams: the agents' streams and those of the console logins'
+// consumers: STATS, and the notices bucket while it is open.
+func (m *Manager) sweptStreams() []string {
+	out := append(agentStreams(m.GoalsOn()), StatsStream)
+	if !m.noNotices.Load() {
+		out = append(out, notices.Stream)
+	}
+	return out
 }
 
 // sweep deletes the consumers this service made whose metadata choose names
