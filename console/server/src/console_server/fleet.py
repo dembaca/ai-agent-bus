@@ -501,7 +501,10 @@ class Fleet:
             # unknown is null here, not 0: an older MCP server states no asks
             "openAsks": stated.asks,
             "asksForOperator": None,
-            "helloAt": int(presence[0] * 1000),
+            # when the agent's bus started, as its presence states it (`since`, #367,
+            # RT-6.37 step 6), bounded by that presence's time as `lastPostAt` is; null
+            # from an older MCP server, never the presence's own time (the newest one)
+            "helloAt": last_post_at(stated.since, presence[0]),
             # the agent's last post in its home as its presence states it
             # (RT-6.37 step 6): a time only, for own or trusted agents only;
             # null for every other agent and from an older MCP server

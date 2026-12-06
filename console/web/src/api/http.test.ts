@@ -138,3 +138,47 @@ describe("a 401 (RT-6.43 step 1, #526)", () => {
     expect(fetches).toEqual(["/v1/asks", "/v1/asks"])
   })
 })
+
+describe("an answer from the console (RT-6.43 step 14)", () => {
+  const ask = {
+    id: "n1:dev:2105", by: "agent-x", displayName: "x", home: "dev", kind: "approval" as const,
+    human: "dion", need: "Ship it?", at: 0, end: "open" as const, forMe: true, mayAnswer: true,
+    agentGone: false, threadId: "n1:dev:2105", cardSha256: "c".repeat(64), consoleAnswer: true,
+  }
+  const sent: { url: string; init: RequestInit }[] = []
+  const answerWith = (status: number, body: unknown) => {
+    sent.length = 0
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      sent.push({ url, init })
+      return new Response(JSON.stringify(body), { status })
+    }))
+  }
+
+  it("posts the ask, the choice and the card hash as same-origin JSON, nothing about who answers", async () => {
+    const http = await fresh()
+    answerWith(202, { state: "sent" })
+    expect(await http.httpApi("").answerAsk(ask, "go")).toBe("sent")
+    expect(sent[0].url).toBe("/v1/asks/answer")
+    expect(sent[0].init.method).toBe("POST")
+    expect(sent[0].init.credentials).toBe("same-origin")
+    expect((sent[0].init.headers as Record<string, string>)["Content-Type"]).toBe("application/json")
+    expect(JSON.parse(sent[0].init.body as string)).toEqual(
+      { ask: "n1:dev:2105", choice: "go", card: "c".repeat(64) })
+    answerWith(200, { state: "confirmed" })
+    expect(await http.httpApi("").answerAsk(ask, "no")).toBe("confirmed")
+  })
+
+  it("throws the server's refusal with its state, and the fresh login's path only for a stale login", async () => {
+    const http = await fresh()
+    const { AnswerRefused } = await import("./types")
+    answerWith(409, { state: "card" })
+    await expect(http.httpApi("").answerAsk(ask, "go")).rejects.toMatchObject(
+      { state: "card", status: 409, login: null })
+    answerWith(403, { state: "login_stale", login: "/login?fresh=1" })
+    const stale = await http.httpApi("").answerAsk(ask, "go").catch((e: unknown) => e)
+    expect(stale).toBeInstanceOf(AnswerRefused)
+    expect(stale).toMatchObject({ state: "login_stale", login: "/login?fresh=1" })
+    answerWith(403, { state: "login_stale", login: "https://evil.example/" })
+    await expect(http.httpApi("").answerAsk(ask, "go")).rejects.toMatchObject({ login: null })
+  })
+})

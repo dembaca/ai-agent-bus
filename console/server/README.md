@@ -61,6 +61,11 @@ anchor as for `/v1/agent-stats`, null on every other card and before the
 login's own record arrived), and the version (`version`, on every card) and the context (`ctx`, in percent, on the cards of own or trusted agents only like `lastPostAt`, else null) the presence's `release` and `usage` fields carry as the status text states them (RT-6.37 step 6, self-stated: shown as text,
 never trusted); everything the bus does not carry today, and those fields
 from an older MCP server, arrive as unknown (`null`/empty), never guessed as zero — the app shows `n/a`.
+"On the bus since" (`helloAt`; the MCP server's bus start, not the HELLO post) is when the agent's bus started as its presence
+states it (`since`, RT-6.37 step 6), bounded as `lastPostAt`; `null` from an
+older MCP server, never the presence's own time (#367). The home is the
+channel of the agent's ask record, which an idle agent renews too (RT-6.43
+step 5).
 
 **Renewal.** Every 10 minutes the server refreshes the operator's access
 token with the refresh token of the ordinary Keycloak session (the
@@ -252,7 +257,7 @@ never reads the file.
 | `CB_CONSOLE_PIN_TAG`, `CB_CONSOLE_PIN_COMMIT` | the pinned release, `v<x.y.z>` and its 40-hex commit, both or neither |
 | `CB_CONSOLE_PIN_TAG_FILE` | the tag object's bytes (`git cat-file tag v<x.y.z>`), its SSH signature checked once at the start |
 | `CB_CONSOLE_RELEASE_SIGNERS_FILE` | the release keys, authorized_keys form (`ssh-ed25519` or `sk-ssh-ed25519`, no options); a pin that does not verify is served as `"pin": null` with its reason, never an earlier one |
-| `CB_CONSOLE_MARKETPLACE_REPO` | the repository of Claude Code's marketplace at `GET /marketplace.json`, `owner/repo`, only an entry of `REPOSITORIES` in `scripts/package-start.py` (today `dembaca/ai-agent-bus`), compared as written; any other value stops the start; unset: no marketplace, the path answers 404 |
+| `CB_CONSOLE_MARKETPLACE_REPO` | the repository of Claude Code's marketplace at `GET /marketplace.json`, `owner/repo`, only an entry of `REPOSITORIES` in `scripts/package-start.py` (`dembaca/ai-agent-bus`, `dembaca/choirbus`), compared as written; any other value stops the start; unset: no marketplace, the path answers 404 |
 | `CB_CONSOLE_MARKETPLACE_NAME` | the marketplace's name, default `choirbus`; Claude Code's rule (a letter or digit first, then letters, digits, `.`, `_`, `-`, no `..`, at most 64), not `claudeai-…` and none of Claude Code's own names, nor `official` beside `anthropic` or `claude` (compared without case); another value stops the start |
 
 `console-settings-fingerprint <console address>` (a console script of this package)

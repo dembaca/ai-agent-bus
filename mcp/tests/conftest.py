@@ -203,6 +203,7 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     monkeypatch.setattr(_login, "_current", None)
     monkeypatch.setattr(_login, "_task", None)
     monkeypatch.setattr(_server, "_nats_phase", "")
+    monkeypatch.setattr(_server, "_bus_since", None)  # the card's `since` (#367): per process
     yield
     # monkeypatch restores the real environment itself; session_start also writes
     # into os.environ, so make sure nothing leaks into the next test.

@@ -190,6 +190,26 @@ def test_the_presence_states_the_last_posts_time_only(monkeypatch):
     assert server._last_post_sec("", home) is None
 
 
+def test_the_presence_states_when_the_bus_started(monkeypatch):
+    """RT-6.37 step 6 (#367): the card's `since` is when this process wired its NATS bus,
+    taken once and kept (a second wiring moves it not); none before the bus starts."""
+    import types
+
+    from choirbus import stats
+    monkeypatch.setattr(server, "_hello", {})
+    monkeypatch.setattr(stats, "_client_name", "opencode")
+    monkeypatch.setattr(stats, "_uid", "")
+    monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
+    assert server._presence_card().since is None
+    port = types.SimpleNamespace(asks_changed=lambda: None, publish_stats=None)
+    monkeypatch.setattr(server.time, "time", lambda: 1763980000.7)
+    server.wire_nats(port)
+    assert server._presence_card().since == 1763980000
+    monkeypatch.setattr(server.time, "time", lambda: 1763990000.0)
+    server.wire_nats(port)
+    assert server._presence_card().since == 1763980000
+
+
 @pytest.mark.asyncio
 async def test_a_restarted_server_states_the_kept_hello_before_any_announce(monkeypatch):
     """RT-6.37 step 6 (#352): a resumed session starts a new server that announces no more;

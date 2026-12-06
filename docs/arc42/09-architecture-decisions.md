@@ -5787,7 +5787,9 @@ The console is the operators' view of the bus itself.
    - **In the detail only:** the full card (role, `for` with
      "autonomous", `trusts`, project, capabilities, the limits or the
      cost, the version among it), the task rows it holds, the session's
-     age (its HELLO's time, the NATS server's), the time since its last
+     age (since its bus started: the `since` the agent's presence states,
+     RT-6.37 step 6, never later than that presence's server time; "n/a"
+     from an older MCP server, never the newest presence's time, #367), the time since its last
      post (the agent's own word in its presence, never later than that
      presence's server time), its HELLO thread and the threads of its open
      asks.
@@ -7835,8 +7837,12 @@ longer read-only.
   asks for the password again (`prompt=login`, `max_age=0`). The design said "per
   login" for the rates; they count per person (the token's `sub`) over all their
   logins, the stricter reading.
-- **What is not here:** the page's buttons (shown only on asks over NATS of a release
-  that reads answers, by `card.console_answer` of `/v1/asks`), a remark from the
+- **The page's buttons** (`console/web/src/ui/Asks.tsx`): only where `card.console_answer`
+  of `/v1/asks` is true (an ask over NATS of a release that reads answers, whole, open,
+  of a reachable agent); a click picks an answer, a second sends it; the outcome and
+  each refusal in words, a stale login with the link to log in again. Elsewhere they
+  stay disabled and say where to answer.
+- **What is not here:** a remark from the
   thread drawer (open question 3: a later PR), and the bridge's note "answered in
   the console by <name>" under the ask's Mattermost copy (open question 2, yes),
   which RISK-12 asks for before the endpoint ships, since no person sees an answer
@@ -7926,8 +7932,8 @@ a restart or a new session applies it.
    serves no marketplace (404).
 3. **The repository is a setting checked against the packages' list.**
    `CB_CONSOLE_MARKETPLACE_REPO`, `owner/repo`, taken only when it is an entry of
-   `REPOSITORIES` in `scripts/package-start.py` (today exactly
-   `dembaca/ai-agent-bus`; the repository rename adds `dembaca/choirbus` there),
+   `REPOSITORIES` in `scripts/package-start.py` (`dembaca/ai-agent-bus` and, since the
+   rename's step 4, `dembaca/choirbus`),
    compared as written; any other value stops the console's start, as a malformed pin
    setting does. The console carries its own copy of that list, and a test pins the
    two equal. An operator's typo so never points hosts at a stranger's repository,

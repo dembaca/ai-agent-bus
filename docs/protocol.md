@@ -308,7 +308,7 @@ Built in the MCP server (`natsbus.decode_console_answer`, `natsbus.ask_card_sha2
 `NatsPort._on_console_answer`) and in the login service (the publish right and the
 people consumer's second filter) and in the console server (`POST /v1/asks/answer`,
 `console_server/answers.py`, [§6.43 step 14](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator));
-the console's answer buttons come in its own change
+and the page's buttons (`console/web/src/ui/Asks.tsx`)
 ([arc42 §6.11 step 8](arc42/06-runtime-view.md#611-asking-a-human),
 [§6.42 step 8](arc42/06-runtime-view.md#642-peoples-posts-onto-nats), #285).
 A person answers an agent's open ask over NATS (`n1:<home>:<n>`) from the console under
@@ -669,8 +669,9 @@ the owner's decision of 2026-11-28).
 The whole record is at most 4 KiB; the MCP server's encoder stops at 3840
 bytes, since the stream's limit counts headers too (it sends none). No
 other key, no `props`, no duplicate key; a record that breaks a rule is
-dropped whole. The server publishes it at each change, every 10 minutes
-while an ask is open, and an empty list at its bye; a refused publish is
+dropped whole. The server publishes it at each change and every 10 minutes,
+an empty list too (its subject states the agent's home, which the console
+reads from it, #367), and an empty list at its bye; a refused publish is
 tried again after a minute or the next change. A `STATS` part on NATS
 is the same JSON object the stats channel's line carries after `STATS `
 ([arc42 §6.9](arc42/06-runtime-view.md#69-measuring-the-coordination-overhead)),
