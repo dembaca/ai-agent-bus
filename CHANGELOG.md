@@ -126,6 +126,31 @@ before 0.5.0 are described in the git history.
   not "1 quiet homes".
 
 
+### Added
+
+- **A person's answer from the operator console counts like a reaction, the MCP server's side
+  (#285, RT-6.11 step 8; the owner's go on the design of 2026-11-29).** A person answers an
+  agent's ask over NATS on `<bus>.ans.<home>.<anchor>` under their own NATS credential (the
+  login service's side shipped in 0.106.0) with `{"v":1,"kind":"answer","ask","choice","card",
+  "name"}`, at most 1024 bytes (`docs/protocol.md`). The MCP server decodes it strictly (no
+  unknown key; the author is the subject's anchor, `name` is display only and dropped) and
+  takes it only for an open ask of its own session in its home, with `card` the SHA-256 of
+  the ask's id and whole wording (`natsbus.ask_card_sha256`, compared in constant time; its
+  canonical form is in `docs/protocol.md`, so the same wording under another ask, or after
+  `resolve_ask`, answers nothing) and a choice the chat offers there (go or no, A to D). A
+  repeat is dropped, a change is told: the same answer again by the same person with the
+  console part of it (a resend, a 👍 after a console go) is dropped, `the same answer again`;
+  a changed one (a console go, then a 👎 in the chat) reaches the agent, which sees the
+  correction. An answer sent while the session is down is lost. An ask whose wording the record cut or shed is
+  marked `cut` in the ask record and takes no console answer. The answer reaches the agent
+  as the same `reaction` event a chat reaction gives, plus `via: "console"`, judged alike:
+  trusted anchors, `not_approver`, `expired` 24 h after the ask by the server's times; `via`
+  approves nothing. Drops are logged by reason and home only, once a minute. `SKILL.md` and
+  the MCP instructions say so in one line each. **Rollout:** a console server before this
+  release refuses an ask record carrying `cut` and so drops that agent's asks from its view:
+  update the console server before the agents (the release entry carries this as a `Needs:`
+  line). Nothing changes for people until the console's answer buttons ship.
+
 ### Breaking
 
 - **The plugin, its tools, its files and its state are named `choirbus` (#356, second step
