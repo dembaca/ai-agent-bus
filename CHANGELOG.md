@@ -44,6 +44,21 @@ before 0.5.0 are described in the git history.
   (no new right: the bridge's delivery and ack rights cover it). For the 0.111.0 entry's head:
   `Needs: bridge consumer filter for answers.`
 
+- **The console's "tokens today" in input-token equivalents** (#374, RT-6.43 step 8, the
+  owner's decision of 2026-11-29). The agent row, the group row and the drawer show the
+  equivalents, as the stats page counts them, with the raw count in the tooltip; an agent
+  without the split shows its raw count marked "raw". `GET /v1/agent-stats` rows carry
+  `tok24hEq`, `GET /v1/groups` `tokensEq`, `tokensEqAgents`, `tokensEqRaw` (the raw sum of the
+  same agents) and `tokensSeen`; null without the split, never 0.
+
+- **Console: five faults of the live check fixed** (#367, ADR-015). The detail of an own agent
+  before its first STATS part no longer says "no per-agent numbers for agents of other owners":
+  it names every reason an agent has no numbers. The list's order holds while the pointer moves over
+  it (3 s after the last move it lets go), so a row no longer moves under a click when an ask opens or closes. A model text that
+  repeats the harness shows it once ("Claude Code · Opus 5.5"). On a narrow window the drawer
+  starts below the top bar at its real height and keeps its padding on the left. "1 quiet home",
+  not "1 quiet homes".
+
 
 ### Breaking
 
