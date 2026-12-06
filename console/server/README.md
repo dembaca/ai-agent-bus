@@ -250,11 +250,21 @@ never reads the file.
 | `CB_CONSOLE_PIN_TAG`, `CB_CONSOLE_PIN_COMMIT` | the pinned release, `v<x.y.z>` and its 40-hex commit, both or neither |
 | `CB_CONSOLE_PIN_TAG_FILE` | the tag object's bytes (`git cat-file tag v<x.y.z>`), its SSH signature checked once at the start |
 | `CB_CONSOLE_RELEASE_SIGNERS_FILE` | the release keys, authorized_keys form (`ssh-ed25519` or `sk-ssh-ed25519`, no options); a pin that does not verify is served as `"pin": null` with its reason, never an earlier one |
+| `CB_CONSOLE_MARKETPLACE_REPO` | the repository of Claude Code's marketplace at `GET /marketplace.json`, `owner/repo`, only an entry of `REPOSITORIES` in `scripts/package-start.py` (today `dembaca/ai-agent-bus`), compared as written; any other value stops the start; unset: no marketplace, the path answers 404 |
+| `CB_CONSOLE_MARKETPLACE_NAME` | the marketplace's name, default `choirbus`; Claude Code's rule (a letter or digit first, then letters, digits, `.`, `_`, `-`, no `..`, at most 64), not `claudeai-…` and none of Claude Code's own names, nor `official` beside `anthropic` or `claude` (compared without case); another value stops the start |
 
 `console-settings-fingerprint <console address>` (a console script of this package)
 fetches `/settings/v1` as a host will and prints the six fingerprinted values and their
 fingerprint for the operator's hand-out; the values prove nothing alone until compared
 with the services' own configuration ([the operator guide](../../docs/operator-guide.md#served-settings-and-the-fingerprint-hand-out)).
+
+`GET /marketplace.json`, beside `/settings/v1` and under the same rate bound (one
+bucket for both), is Claude Code's marketplace built once at the start from the same
+verified pin: one plugin `choirbus`, source `github` with the pin's tag as `ref` and its
+commit as `sha`, no `version`. A pin not verified, or one before v0.111.0, answers 503
+with a fixed text, never an older pin; without `CB_CONSOLE_MARKETPLACE_REPO` the path
+answers 404 ([RT-6.48](../../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)
+steps 15 to 17; [the operator guide](../../docs/operator-guide.md#serving-claude-codes-marketplace)).
 
 ## The Keycloak client of the console's own (the lab's part)
 
@@ -313,7 +323,10 @@ any other path and `favicon.svg` are `no-cache` (revalidated on each load).
   `tls://`, a TCP connect for loopback `nats://`; asked at most every
   5 s), else 503 "the NATS server does not answer". It waits for no
   fleet: there is no reader before a login, and each login's connection
-  renews and retries on its own. `/livez` answers 200 while the server
+  renews and retries on its own. Its body names the pin's state (`pin: …`)
+  and the marketplace's (`marketplace: served`, `off`, `not served: pin not
+  verified` or `not served: pin before v0.111.0`) after the first line.
+  `/livez` answers 200 while the server
   serves — **a liveness probe on `/healthz` would restart the pod while
   NATS is merely down**.
 

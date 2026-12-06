@@ -5,13 +5,14 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import { homedir, tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { after, afterEach, before, beforeEach, mock, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
+import { loginLines, LOGIN_COMMAND, LOGIN_USAGE } from "../plugin/choirbus.ts"
 import plugin, { usageLoader, addMcp, bindings, busFile, busRoot, CLIENT_HEADER, dropMcp, envFirst, EnvConflict, EnvRefused, fileFirst, hookApi, HOST_REFUSED, keyless, MARK, NO_BUS, REFUSAL_TOOL, relayVars,
   chars, renamedText, RETRY_SEC, retryMs, SERVER, setup, SKILL, skillInfo, timing, WAIT_SEC, venvDir, WAKE_BACKOFF_MAX_MS, WAKE_BACKOFF_MS, wakeBackoffMs, waitSec,
   BUILD_INFO, BUILD_PINS_FILE, busPackage, finder, packageCommand, packageNotes, packageVenv, PINS_FILE, placeOf, readPackage,
@@ -64,6 +65,8 @@ let dropped = 0 // held requests the client aborted
 // An answer of { [LATER]: ms, body } goes out after ms; `done` lists the calls
 // in the order their answers went out (a real server applies a state then).
 const LATER = Symbol("later")
+// An answer of { [STATUS]: code, body } goes out with that status (a 503 with a body).
+const STATUS = Symbol("status")
 let done: Call[] = []
 const answerWake = (body: any) => {
   const h = held.shift()
@@ -131,6 +134,10 @@ before(async () => {
           .end(JSON.stringify(ok ? { wake: false } : { error: "until: epoch s" }))
         return
       }
+      if (answer?.[STATUS]) {
+        res.writeHead(answer[STATUS], { "Content-Type": "application/json" }).end(JSON.stringify(answer.body))
+        return
+      }
       if (answer === undefined) res.writeHead(503).end('{"error":"no bus session"}')
       else res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(answer))
     })
@@ -181,6 +188,7 @@ function fakeCtx(opts: Record<string, unknown> = {}, sessions: Record<string, { 
   const mcpServers = new Map<string, any>()
   const skills = new Map<string, any>()
   const tools = new Map<string, any>()
+  const commands = new Map<string, any>()
   const queue: any[] = []
   let waiter: (() => void) | null = null
   let handled: Array<() => void> = []
@@ -207,6 +215,12 @@ function fakeCtx(opts: Record<string, unknown> = {}, sessions: Record<string, { 
       },
       transform: async (cb: any) => {
         cb({ get: (id: string) => tools.get(id), add: (t: any) => tools.set(t.name, t) })
+        return { dispose: async () => {} }
+      },
+    },
+    command: {
+      transform: async (cb: any) => {
+        cb({ add: (d: any) => commands.set(d.name, d) })
         return { dispose: async () => {} }
       },
     },
@@ -254,7 +268,7 @@ function fakeCtx(opts: Record<string, unknown> = {}, sessions: Record<string, { 
       waiter = null
       w?.()
     })
-  return { ctx, sent, hooks, mcpServers, skills, tools, store, emit }
+  return { ctx, sent, hooks, mcpServers, skills, tools, commands, store, emit }
 }
 
 async function start(opts: Record<string, unknown> = {}, sessions: Record<string, { parentID?: string; dir?: string }> = {},
@@ -1528,6 +1542,60 @@ test("RT-6.34: the waiting login approval is one synthetic line, without a token
   assert.doesNotMatch(fx.sent[0].text, /token|seed/i)
   await until(() => calls.some((c) => c.method === "POST" && c.path === "/v1/login/shown"), "the shown mark")
   answers["/v1/login"] = undefined
+})
+
+// The login command (RT-6.34 step 10, #555): the lines of bin/choirbus-login.sh for the same
+// answer (tests/vectors/login-lines.json). The server plugin API has no output for the person
+// alone, so they go into the session as the login line does, with no turn started (#622).
+const LOGIN_CASES = JSON.parse(readFileSync(join(REPO, "tests", "vectors", "login-lines.json"), "utf8")).cases
+
+test("RT-6.34 step 10, #555: loginLines gives the script's lines for every shared case", () => {
+  for (const c of LOGIN_CASES) assert.deepEqual(loginLines(c.body), c.lines, c.name)
+})
+
+test("RT-6.34 step 10, #555: /choirbus-login shows the state and starts a new approval, no turn", async () => {
+  const fx = await start()
+  answers["/v1/login"] = {}
+  await fx.emit("session.created", { sessionID: "s1", location: { directory: ws } })
+  const cmd = fx.commands.get(LOGIN_COMMAND)
+  assert.ok(cmd, "the command is registered")
+  const waiting = LOGIN_CASES[0]
+  answers["/v1/login/state"] = waiting.body
+  answers["/v1/login/again"] = { state: "starting", reason: "a new approval starts" }
+  calls = []
+  await cmd.execute({ sessionID: "s1", prompt: { text: "" }, delivery: "queue" })
+  const shown = fx.sent.at(-1)
+  assert.equal(shown.text, waiting.lines.join("\n"))
+  assert.equal(shown.resume, false)
+  assert.equal(shown.metadata[MARK], "context")
+  assert.doesNotMatch(shown.text, /acc-|ref-|dev-/)
+  await cmd.execute({ sessionID: "s1", prompt: { text: "/choirbus-login again" }, delivery: "queue" })
+  assert.ok(calls.some((c) => c.method === "POST" && c.path === "/v1/login/again"), "again posts")
+  assert.equal(fx.sent.at(-1).text, "Login state: starting\nReason: a new approval starts")
+  await cmd.execute({ sessionID: "s1", prompt: { text: "now" }, delivery: "queue" })
+  assert.equal(fx.sent.at(-1).text, LOGIN_USAGE)
+  // Without a NATS login the server answers 503 with the state: shown, not "no server".
+  const none = LOGIN_CASES.find((c: any) => c.status === 503)
+  answers["/v1/login/again"] = { [STATUS]: 503, body: none.body }
+  await cmd.execute({ sessionID: "s1", prompt: { text: "again" }, delivery: "queue" })
+  assert.equal(fx.sent.at(-1).text, none.lines.join("\n"))
+  // A session that does not carry the bus is told so, and nothing is asked.
+  calls = []
+  await cmd.execute({ sessionID: "other", prompt: { text: "" }, delivery: "queue" })
+  assert.equal(fx.sent.at(-1).text, NO_BUS)
+  assert.ok(!calls.some((c) => c.path.startsWith("/v1/login/")))
+  // A session that takes no message: the log says nothing was shown.
+  const synthetic = fx.ctx.session.synthetic
+  fx.ctx.session.synthetic = async () => { throw new Error("closed") }
+  const warn = mock.method(console, "warn", () => {})
+  try {
+    await cmd.execute({ sessionID: "s1", prompt: { text: "" }, delivery: "queue" })
+    assert.ok(warn.mock.calls.some((c: any) => String(c.arguments[0]).includes("nothing shown")))
+  } finally {
+    warn.mock.restore()
+    fx.ctx.session.synthetic = synthetic
+  }
+  answers["/v1/login"] = answers["/v1/login/state"] = answers["/v1/login/again"] = undefined
 })
 
 test("RT-6.34: the theft warning reaches the session at its start and at a turn end, marked shown", async () => {

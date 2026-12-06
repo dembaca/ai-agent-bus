@@ -93,6 +93,9 @@ where your operator runs a console that serves the settings
 ([the operator guide](docs/operator-guide.md) is the operator's side).
 Without such a console, the values to set by hand are those your operator hands you
 ([what you hand to a person](docs/operator-guide.md#10-what-you-hand-to-a-person)).
+In Claude Code, where the console serves a marketplace (0.111.0 or newer),
+`/plugin marketplace add https://<console>/marketplace.json` installs the release your
+operator pinned and the console verified ([the Claude Code adapter](adapters/claude.md#install-plugin)).
 Each release's `Needs:` lines in the [CHANGELOG](CHANGELOG.md) say what must be in place
 before it ([which release is out, and what it needs (RT-6.30)](docs/arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)).
 

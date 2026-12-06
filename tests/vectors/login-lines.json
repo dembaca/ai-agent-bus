@@ -1,0 +1,154 @@
+{
+  "about": "The login command's lines (RT-6.34 step 10): for each answer of GET /v1/login/state, the lines bin/choirbus-login.sh prints and the OpenCode plugin's and the pi extension's loginLines() return (null: no login state, an error). A case with `status` is answered with that HTTP status; the plugins read a 503's body for the login routes, as the script does. Read by tests/hooks/test_login_command.py, opencode/test/plugin.test.ts and pi/test/extension.test.ts, so the three cannot drift.",
+  "cases": [
+    {
+      "name": "a waiting device login: only the named fields, never a token",
+      "body": {
+        "state": "waiting",
+        "reason": "waiting for the device login: the link and the code are at this machine",
+        "by": "link",
+        "link": "https://kc.example/realms/bus/device",
+        "code": "BCDF-GHJK",
+        "expires_in": 500,
+        "access_token": "acc-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "refresh_token": "ref-yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+        "device_code": "dev-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+      },
+      "lines": [
+        "Login state: waiting",
+        "Reason: waiting for the device login: the link and the code are at this machine",
+        "Approve at: this machine (the device login)",
+        "Link: https://kc.example/realms/bus/device",
+        "Code: BCDF-GHJK",
+        "To approve: open the link, log in and type the code.",
+        "Good for: 500 s"
+      ]
+    },
+    {
+      "name": "an approval in the responsible human's direct message",
+      "body": {
+        "state": "waiting",
+        "reason": "waiting for dembaca's approval",
+        "by": "approval",
+        "expires_in": 600
+      },
+      "lines": [
+        "Login state: waiting",
+        "Reason: waiting for dembaca's approval",
+        "Approve at: the responsible human's direct message",
+        "Good for: 600 s"
+      ]
+    },
+    {
+      "name": "a token held",
+      "body": {
+        "state": "token",
+        "reason": "a token is held"
+      },
+      "lines": [
+        "Login state: token",
+        "Reason: a token is held"
+      ]
+    },
+    {
+      "name": "cooling: seconds are whole",
+      "body": {
+        "state": "cooling",
+        "reason": "refused, a new approval later",
+        "again_in": 120.7
+      },
+      "lines": [
+        "Login state: cooling",
+        "Reason: refused, a new approval later",
+        "New approval possible in: 120 s"
+      ]
+    },
+    {
+      "name": "a link that is not https and a code of the wrong form are both left out",
+      "body": {
+        "state": "waiting",
+        "by": "link",
+        "link": "http://kc.example/device",
+        "code": "BCDF GHJK",
+        "expires_in": 300
+      },
+      "lines": [
+        "Login state: waiting",
+        "Approve at: this machine (the device login)",
+        "Good for: 300 s"
+      ]
+    },
+    {
+      "name": "a good link without a good code: neither",
+      "body": {
+        "state": "waiting",
+        "link": "https://kc.example/device",
+        "code": "x"
+      },
+      "lines": [
+        "Login state: waiting"
+      ]
+    },
+    {
+      "name": "control characters dropped, a field cut at 300 characters",
+      "body": {
+        "state": "error",
+        "reason": "a\u0007b\nc\u001b[31mrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"
+      },
+      "lines": [
+        "Login state: error",
+        "Reason: abc[31mrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"
+      ]
+    },
+    {
+      "name": "a negative or non-numeric time is left out",
+      "body": {
+        "state": "starting",
+        "expires_in": -5,
+        "again_in": "soon"
+      },
+      "lines": [
+        "Login state: starting"
+      ]
+    },
+    {
+      "name": "a state outside the list: no lines",
+      "body": {
+        "state": "hacked",
+        "reason": "x"
+      },
+      "lines": null
+    },
+    {
+      "name": "no state: no lines",
+      "body": {
+        "reason": "x"
+      },
+      "lines": null
+    },
+    {
+      "name": "no login",
+      "body": {
+        "state": "none",
+        "reason": "no NATS login in this session"
+      },
+      "lines": [
+        "Login state: none",
+        "Reason: no NATS login in this session"
+      ]
+    },
+    {
+      "name": "no NATS login in this session: 503, the state and the reason all the same",
+      "status": 503,
+      "body": {
+        "error": "no NATS login in this session",
+        "state": "none",
+        "reason": "this session logs in with a Mattermost bot"
+      },
+      "lines": [
+        "Login state: none",
+        "Reason: this session logs in with a Mattermost bot"
+      ]
+    }
+  ]
+}
