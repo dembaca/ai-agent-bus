@@ -17,7 +17,9 @@
 import type {
   AgentCard, AgentStatsRow, Ask, ConsoleApi, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
   GroupsAnswer, NoticeSeen, Post, RangeKey, Report, Scope, ThreadPage,
+  AnswerChoice, AnswerSent,
 } from "./types"
+import { AnswerRefused } from "./types"
 
 /** The wire contract: snake_case where the ADR spells it that way. Only
  * the fields the app maps itself are declared; everything else passes
@@ -194,6 +196,9 @@ function askOf(row: WireAsk): Ask {
       decision: row.card.decision,
       answers: row.card.answers,
       chosen: row.card.chosen,
+      ...(row.card.sha256 === undefined ? {} : { cardSha256: row.card.sha256 }),
+      ...(row.card.cut === undefined ? {} : { cut: row.card.cut }),
+      ...(row.card.console_answer === undefined ? {} : { consoleAnswer: row.card.console_answer }),
     }),
   }
 }
@@ -252,6 +257,24 @@ export function httpApi(base: string): ConsoleApi {
       if (!res.ok) throw new Error(`${path}: ${res.status} ${res.statusText}`)
       const body = await res.json() as { state?: unknown }
       return body.state === "confirmed" ? "confirmed" : "sent"
+    },
+    async answerAsk(ask: Ask, choice: AnswerChoice): Promise<AnswerSent> {
+      // The console's answer (RT-6.43 step 14): a same-origin POST of JSON, so the server
+      // sees the page's own Origin; the ask, the choice and the card hash this page showed,
+      // nothing about who answers: the server takes the person from the login.
+      const path = "/v1/asks/answer"
+      const res = await call(`${strip}${path}`, {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ask: ask.id, choice, card: ask.cardSha256 ?? "" }),
+      })
+      const body = await res.json().catch(() => ({})) as { state?: unknown; login?: unknown }
+      if (res.status === 200 || res.status === 202) {
+        return body.state === "confirmed" ? "confirmed" : "sent"
+      }
+      const login = typeof body.login === "string" && body.login.startsWith("/login") ? body.login : null
+      throw new AnswerRefused(typeof body.state === "string" ? body.state : String(res.status),
+                              res.status, login)
     },
     async groups(by: GroupBy, scope: Scope): Promise<GroupsAnswer> {
       return await json(strip, `/v1/groups?by=${by}&scope=${scope}`)
