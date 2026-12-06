@@ -8031,15 +8031,23 @@ answer for as long as the person stayed logged in.
   answers 403 `login_stale` (503 when it cannot tell), never 202.
 - **The renewal** of a credential that ends with the window comes at its end, not five
   minutes before: inside the window every renewal would get the same end. The reading
-  reconnects once there, since no credential issued inside the window outlives it.
+  reconnects once there, since no credential issued inside the window outlives it. A
+  connect refused there (a login service restarting, a credential that arrives expired)
+  is retried for 5 minutes past that end, the margin an ordinary credential has before
+  its own.
 - **What it bounds** (RISK-12): a captured console server can answer only as the people
-  who signed in with their password within the last 10 minutes, and only until that
-  window ends.
+  whose Keycloak login is less than 10 minutes old, and only until that window ends.
+  `auth_time` is the Keycloak session's: any password login in that Keycloak session,
+  also for another application of the realm, renews it, and the server's refresh tokens
+  then carry the new time. So a captured server that holds a person's refresh token gets
+  the right back whenever that person signs in anywhere in the realm, without touching
+  the console.
 - **Mixed versions, one way only:** the record's new field makes a console server
   before 0.111.0 drop the login's own record (it decodes exactly five fields) and read
   the person as without one, while a 0.111.0 console server reads the record with or
   without `answer_until`. So the console server is updated first, then the login
-  service.
+  service. The gate holds only once every login service replica runs 0.111.0: an older
+  one still issues 15-minute credentials with the right.
 
 ## ADR-016: The bus without a chat as its source
 

@@ -17,7 +17,10 @@ before 0.5.0 are described in the git history.
   server answers only as people who signed in with their password within the last 10 minutes.
   The window's numbers are pinned equal on both sides by a test each. A console server before
   0.111.0 drops the record with the new field, while this one reads a record with or without
-  it: update the console server first, then the login service.
+  it: update the console server first, then the login service. The gate holds only once every
+  login service replica runs 0.111.0: an older one still issues 15-minute credentials with the
+  right. `auth_time` is the Keycloak session's, so any password login in it, also for another
+  application, opens the window again.
 
 - **The login service no longer takes a short key listing for the whole bucket (#579, RT-6.39,
   RT-6.34).** nats.go's `Keys` and `ListKeysFiltered` return part of a bucket with no error when

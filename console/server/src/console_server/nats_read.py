@@ -644,11 +644,9 @@ class PersonReader:
                 if "authorization" in str(exc).lower():
                     # NATS says the same for a refusal (no operator, no
                     # anchor, too many logins) and for a login service that
-                    # is down or slow: retried until the current credential
-                    # ends, then the reading ends and its secrets go
-                    end = (self.credential_exp if self.credential_exp is not None
-                           else self._started + CREDENTIAL_SEC)
-                    if time.time() >= end:
+                    # is down or slow: retried until _retry_until, then the
+                    # reading ends and its secrets go
+                    if time.time() >= self._retry_until():
                         raise Ended("refused: the bus refused this login (not an"
                                     " operator, unknown to the directory, too"
                                     " many logins, or the login service is"
@@ -715,6 +713,24 @@ class PersonReader:
         except asyncio.TimeoutError:
             pass   # the renewal: a fresh token, the same key
 
+    def _capped(self) -> bool:
+        """The last record's credential ends with its answer right (#628): capped at the
+        end of the login's window."""
+        exp, until = self.credential_exp, self.answer_until
+        return exp is not None and bool(until) and exp <= (until or 0)
+
+    def _retry_until(self) -> float:
+        """Until when a connect NATS refuses is retried: the current credential's ``exp``,
+        which an ordinary renewal comes RENEW_BEFORE_SEC ahead of; a capped credential
+        renews at its ``exp`` (#628), so it gets that margin after it, as a login service
+        restarted at that moment, or a credential issued in the window's last second and
+        expired on arrival, must not end the reading; with no record, CREDENTIAL_SEC after
+        the reader's start."""
+        exp = self.credential_exp
+        if exp is None:
+            return self._started + CREDENTIAL_SEC
+        return exp + RENEW_BEFORE_SEC if self._capped() else float(exp)
+
     def _renew_after(self, dialed: float) -> float:
         """Seconds after the connect at `dialed` until this credential's renewal, by its
         own record: RENEW_BEFORE_SEC before its ``exp``, never sooner than RENEW_MIN_SEC.
@@ -725,8 +741,7 @@ class PersonReader:
         exp = self.credential_exp
         if exp is None:
             return self.renew_sec
-        capped = bool(self.answer_until) and exp <= (self.answer_until or 0)
-        end = exp if capped else exp - RENEW_BEFORE_SEC
+        end = exp if self._capped() else exp - RENEW_BEFORE_SEC
         return max(RENEW_MIN_SEC, end - dialed)
 
     async def _fresh(self, backoff: float) -> str | None:
@@ -836,6 +851,7 @@ class PersonReader:
         if self._denial_seq - mark > DENIALS_MAX:
             return "unclear"
         seen = [s for n, s in self._denials if n > mark]
+        # nats-py lower-cases the server's -ERR text, so the subject is compared lower-cased
         if subject.lower() in seen:
             return "refused"
         return "unclear" if "" in seen else ""

@@ -564,6 +564,51 @@ async def test_an_answer_still_pending_is_flushed_out_or_unavailable() -> None:
         await r.aclose()
 
 
+async def test_a_refused_connect_at_the_capped_end_recovers() -> None:
+    """#628, the Fable review: a capped credential renews at its exp, so a connect NATS
+    refuses there (the login service restarting at that moment) must not end the reading
+    because that exp has passed: it is retried for RENEW_BEFORE_SEC past it, as an ordinary
+    credential is retried for that long before its own. Then a credential that arrives
+    already expired (issued in the window's last second, the NATS clock a little ahead):
+    its record is dropped, the server closes it at once, and the reader connects again."""
+    dialer = Dialer("ok", "authz", "ok", "ok")
+    tokens = 0
+
+    async def renew(refresh: str) -> auth.Tokens:
+        nonlocal tokens
+        tokens += 1
+        return auth.Tokens(f"access-{tokens}", f"refresh-{tokens}")
+    r, _view = reader_with(dialer, renew, renew_sec=60.0)
+    with mock.patch.object(nats_read, "RENEW_MIN_SEC", 0.05):
+        r.start()
+        try:
+            await until(lambda: len(dialer.conns) == 1)
+            now = int(time.time())
+            end = now + 1
+            await dialer.conns[0].subs[r.deliver_presence](record(r, 1, json.dumps(
+                {"v": 1, "name": "person-ann~k", "anchor": "ann~k", "iat": now, "exp": end,
+                 "answer_until": end}).encode()))
+            assert r._capped() and r._retry_until() == end + nats_read.RENEW_BEFORE_SEC
+            await until(lambda: len(dialer.conns) == 2, timeout=6.0)   # after one refusal
+            assert len(dialer.tokens) == 3 and r.running and r.holds_secrets
+            # the next credential arrives expired: its record is dropped, the server closes it
+            stale = int(time.time()) - 1
+            await dialer.conns[1].subs[r.deliver_presence](record(r, 2, json.dumps(
+                {"v": 1, "name": "person-ann~k", "anchor": "ann~k", "iat": stale - 5,
+                 "exp": stale, "answer_until": stale}).encode()))
+            assert r.credential_exp == end            # dropped, the last good record stays
+            await dialer.conns[1].close()
+            await until(lambda: len(dialer.conns) == 3, timeout=6.0)
+            assert r.running and r.holds_secrets and not r.state.startswith("refused")
+        finally:
+            await r.aclose()
+    # without a record or capped one: the bound is as before
+    r2, _ = reader_with(Dialer(), renew=None)
+    assert r2._retry_until() == r2._started + nats_read.CREDENTIAL_SEC
+    r2.credential_exp, r2.answer_until = 1_800_000_900, 0
+    assert r2._retry_until() == 1_800_000_900
+
+
 async def test_a_publish_nats_refuses_is_refused_not_sent() -> None:
     """#628: NATS refuses an answer whose home the credential has no right in (a stale
     login): its -ERR comes before the flush's answer, so the reader says `refused`, never
