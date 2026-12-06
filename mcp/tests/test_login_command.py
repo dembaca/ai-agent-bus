@@ -429,6 +429,11 @@ HOST, REALM = "kc.example.test", "realms/bus"
     f"https:&#47;&#47;{HOST}&sol;realms&#x2F;bus/device", f"{HOST}/{REALM}/dev&#8203;ice",  # HTML references
     f"**{HOST}**/{REALM}/device", f"{HOST} / realms / bus / device", f"{HOST}∕realms⁄bus/device",
     f"see\n{HOST}/{REALM}/device",  # a line break before the link
+    # the Fable read of #631: a host-named piece with a link-start or scheme-like piece before it
+    f"https://{HOST}/realms/({HOST}/../bus/device", f"https://{HOST}/realms/,{HOST}/../bus/device",
+    f"https://{HOST}/{REALM}/x+{HOST}/%2e%2e/device", f"https://{HOST}/{REALM}/x:/{HOST}/../../device",
+    f"https://{HOST}/{REALM}/x/device",  # the segments in order, another one between: refused on purpose
+    f"kc.exa&Tab;mple.test/{REALM}/device", f"{HOST}&NewLine;/realms/bus/device",  # named references
 ])
 def test_every_url_form_of_the_link_is_caught(text):
     """#586, RT-6.34 step 11: the plain link in any URL form, resolved as a browser would
@@ -438,8 +443,9 @@ def test_every_url_form_of_the_link_is_caught(text):
 
 
 @pytest.mark.parametrize("text", [
-    f"see {HOST}:443/{REALM}/ and its device page",  # the realm without the device part
-    f"https://{HOST}/{REALM}/x/device", f"https://{HOST}/realms/other/device",
+    f"see {HOST}:443/{REALM}/ and the login page",  # the realm without the device part
+    f"{HOST} and realms/bus, nothing after the realm", f"device and bus before {HOST}/realms",
+    f"https://{HOST}/realms/other/device",
     "10:30/realms ok ../x ./y", "a/../b/./c//d", f"{HOST}:443 is up",
     f"https://evil-{HOST}/{REALM}/device", f"https://not{HOST}/{REALM}/device",  # another host
     f"https://x.{HOST}/{REALM}/device",  # a subdomain is another host
@@ -463,8 +469,23 @@ def test_the_code_is_caught_in_html_character_references():
     """The crown's Opus read of #631: the chat renders `&#45;` as `-`, so the code spelled with
     references is the code; before, the reference's digits split it and it passed."""
     lg = _waiting(mk())
-    for text in ("BCDF&#45;GHJK", "BCDF&#x2D;GHJK", "BCDF&hyphen;GHJK", "B&#67;DF GHJK", "BCDF&amp;#45;GHJK"):
+    for text in ("BCDF&#45;GHJK", "BCDF&#x2D;GHJK", "BCDF&hyphen;GHJK", "B&#67;DF GHJK", "BCDF&amp;#45;GHJK",
+                 # the Fable read of #631: reference names are case-sensitive, so decoded before the folding
+                 "BCDF&Tab;GHJK", "BCDF&NewLine;GHJK", "BCDF&ZeroWidthSpace;GHJK", "BCDF&NoBreak;GHJK",
+                 "BCDF&UnderBar;GHJK", "BCDF&Hat;GHJK", "BCDF&NonBreakingSpace;GHJK"):
         assert lg.carries(text), text
+
+
+def test_a_long_run_of_combining_marks_is_refused_unread():
+    """The Fable read of #631: NFKC is quadratic on long runs of combining marks, so a text with
+    more than MAX_MARK_RUN in a row counts as carrying the grant, before any normalisation."""
+    import time
+    lg = _waiting(mk())
+    assert not lg.carries("e\u0301" * 2_000)  # one mark per letter: ordinary text
+    assert not lg.carries("x" + "\u0301" * login.MAX_MARK_RUN)
+    start = time.perf_counter()
+    assert lg.carries("x" + "\u0301" * 1_000_000)
+    assert time.perf_counter() - start < 1.0
 
 
 def test_an_idn_host_is_caught_in_either_form():

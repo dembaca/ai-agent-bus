@@ -1201,15 +1201,35 @@ MAX_SCAN_DEPTH = 8  # how deep `texts_in` follows nested arguments
 MIN_CODE_CHARS = 8
 
 
+MAX_MARK_RUN = 64  # combining marks in a row: Unicode normalisation is quadratic on longer runs
+
+
+def _mark_run(text: str) -> bool:
+    """Whether `text` holds more than MAX_MARK_RUN combining marks in a row. NFKC takes
+    quadratic time on such a run (a 1 MB attachment would stall the server for minutes), so
+    such a text counts as carrying the waiting grant, unread (RT-6.34 step 11). One pass."""
+    if text.isascii():
+        return False
+    run = 0
+    for c in text:
+        run = run + 1 if unicodedata.combining(c) else 0
+        if run > MAX_MARK_RUN:
+            return True
+    return False
+
+
 def _spellings(text: str) -> list[str]:
     """The text folded (NFKC, case) as written, and decoded once and twice: HTML character
-    references (`&#45;`, `&sol;`, which the chat renders) and percent-encoding."""
-    out = [unicodedata.normalize("NFKC", text).casefold()]
-    for _ in range(2):
-        decoded = unicodedata.normalize("NFKC", unquote_plus(html.unescape(out[-1]))).casefold()
-        if decoded == out[-1]:
+    references (`&#45;`, `&Tab;`, which the chat renders) and percent-encoding. Each round
+    decodes the unfolded text, since reference names are case-sensitive (`&ZeroWidthSpace;`)."""
+    out: list[str] = []
+    raw = unicodedata.normalize("NFKC", text)
+    for _ in range(3):
+        folded = raw.casefold()
+        if out and folded == out[-1]:
             break
-        out.append(decoded)
+        out.append(folded)
+        raw = unicodedata.normalize("NFKC", unquote_plus(html.unescape(raw)))
     return out
 
 
@@ -1268,110 +1288,54 @@ def _link_keys(grant: DeviceGrant) -> set[tuple[str, ...]]:
     return keys
 
 
-_NAME_CHARS = frozenset("-._~")  # beside letters and digits: what goes on a host name
-_SEGMENT_CHARS = frozenset("-_~")  # beside letters and digits: what goes on a segment (a dot may end a sentence)
-_LINK_START = frozenset("([<{\"'`=,;")  # what may stand before a link in a text
-
-
-def _host_of(segment: str, hosts: set[str]) -> tuple[str, bool]:
-    """The one of `hosts` a slash-separated piece of text ends in as a whole name (not
-    `notkc.…` or `x.kc.…`), read as a link's host without user info, port (an empty one too)
-    or trailing dots, and whether the piece starts a link there (blanks or a bracket before
-    the host); else ('', False)."""
-    if not any(h in segment for h in hosts):
-        return "", False
-    bare = segment.rpartition("@")[2]
-    name, colon, port = bare.rpartition(":")
-    if colon and (not port or (port.isascii() and port.isdigit())):
-        bare = name
-    bare = bare.rstrip(".")
-    for h in hosts:
-        before = bare[-len(h) - 1:-len(h)] if len(bare) > len(h) else ""
-        if bare.endswith(h) and not (before.isalnum() or before in _NAME_CHARS):
-            lead = segment[:segment.rfind(h)]
-            return h, any(c.isspace() or c in _LINK_START for c in lead)
-    return "", False
-
-
-def _ends_in(words: list[str], key: tuple[str, ...]) -> bool:
-    """Whether the resolved words end in `key`: the inner segments without `;params`, the
-    last one whole or followed by what ends a segment (`device?user_code=`, `device).`)."""
-    n = len(key)
-    if len(words) < n or words[-n] != key[0]:
-        return False
-    last, end = words[-1], key[-1]
-    after = last[len(end):len(end) + 1]
-    if not last.startswith(end) or after.isalnum() or after in _SEGMENT_CHARS:
-        return False
-    return all(words[i - n].partition(";")[0] == key[i] for i in range(1, n - 1))
-
-
-def _after_scheme(index: int, words: list[str]) -> bool:
-    """Whether the piece at `index` of a text starts it, or follows a scheme (`https:`)."""
-    return index == 0 or bool(words) and words[-1].endswith(":")
-
-
-def _resolves_to(text: str, keys: set[tuple[str, ...]], hosts: set[str], keep_empty: bool) -> bool:
-    """Whether `text`, read as a link's path is resolved, reaches one of `keys` (RT-6.34 step
-    11, #586): the pieces between slashes left to right, blanks around each dropped, `.`
-    dropped, `..` taking back the piece before it. A host piece is read without user info, port
-    or trailing dot; where it starts a link (the text's first piece, after a scheme `…:`, or
-    after a blank or a bracket) it is the root, which `..` never takes back (`/../` above it is
-    dropped as a browser does), elsewhere a path piece like any other. `keep_empty` false: empty
-    pieces are dropped first, as a reader that merges slashes does; true: they are pieces `..`
-    takes back, as RFC 3986 says (`auth//../device`). One pass, linear in the text."""
-    out: list[str] = []    # every piece kept; with keep_empty the empty ones too
-    words: list[str] = []  # the non-empty ones, compared with the keys
-    root = 0               # out[:root] ends in a link's host: `..` never takes it back
-    for i, raw in enumerate(text.split("/")):
-        seg = raw.strip()
-        if seg == "." or (not seg and not keep_empty):
-            continue
-        if seg == "..":
-            if len(out) > root and out.pop():
-                words.pop()
-            continue
-        host, starts = _host_of(seg, hosts)
-        out.append(host or seg)
-        if host and (starts or _after_scheme(i, words)):
-            root = len(out)
-        if seg:
-            words.append(out[-1])
-            if any(_ends_in(words, key) for key in keys):
-                return True
-    return False
-
-
-# Read as a dot or a slash in a link; `*` (the chat's bold) dropped.
-_LINK_CHARS = str.maketrans({"。": ".", "｡": ".", "∕": "/", "⁄": "/", "\\": "/", "*": None})
+# A name in a link: a host or a path segment (letters, digits, `-._~`), or an IPv6 host in brackets.
+_LINK_NAME = re.compile(r"\[[0-9a-f:.]+\]|[\w~.-]+")
+_LINK_CHARS = str.maketrans({"\u3002": ".", "\uff61": "."})  # ideographic dots, read as dots
 _URL_BLANKS = str.maketrans("", "", "\t\n\r")  # a browser drops them inside a link
 
 
 def _link_texts(spelled: str) -> set[str]:
     """A spelling as a link reader sees it: the unseen characters dropped (`_unmarked`), the
-    ideographic dots read as dots, backslashes and the division and fraction slashes as
-    slashes, `*` dropped; once with tabs and line breaks kept (they may end a link) and once
-    without them (a browser drops them inside one)."""
+    ideographic dots read as dots; once with tabs and line breaks kept (they may end a link)
+    and once without them (a browser drops them inside one)."""
     text = _unmarked(spelled).translate(_LINK_CHARS)
     return {text, text.translate(_URL_BLANKS)}
 
 
+def _in_order(text: str, keys: set[tuple[str, ...]]) -> bool:
+    """Whether `text` holds a key's host as a whole name and after it, anywhere, the key's
+    path segments in order, each a whole name (RT-6.34 step 11, #586; the crown's decision
+    after the Fable read of #631). What stands between them (a scheme, user info, a port,
+    slashes of any kind, dot segments, other segments, blanks, brackets) does not matter, so
+    every way a browser could resolve the link is covered without resolving it. One pass over
+    the names, linear in the text."""
+    done = dict.fromkeys(keys, 0)
+    for m in _LINK_NAME.finditer(text):
+        name = m.group().strip(".")
+        for key in done:
+            if name == key[0]:
+                done[key] = max(done[key], 1)
+            elif done[key] and name == key[done[key]]:
+                done[key] += 1
+                if done[key] == len(key):
+                    return True
+    return False
+
+
 def _link_in(spelled: str, keys: set[tuple[str, ...]]) -> bool:
-    """Whether one spelling of a text carries one of the grant's links in any URL form: any
-    port, a trailing dot on the host, user info, slash runs, dot segments in either order of
-    resolving them, backslashes, unseen characters (RT-6.34 step 11, #586)."""
+    """Whether one spelling of a text carries one of the grant's links in a common URL form
+    (RT-6.34 step 11, #586): `_in_order` on `_link_texts`."""
     for text in _link_texts(spelled):
-        hosts = {key[0] for key in keys if key[0] in text}
-        if not hosts:
-            continue
-        found = {key for key in keys if key[0] in hosts}
-        if _resolves_to(text, found, hosts, False) or _resolves_to(text, found, hosts, True):
+        found = {key for key in keys if key[0] in text}
+        if found and _in_order(text, found):
             return True
     return False
 
 
 def grant_in(grant: DeviceGrant, text: str) -> bool:
     """`Login.carries` for one grant (RT-6.34 step 11)."""
+    if _mark_run(text):
+        return True
     code = _SEPARATORS.sub("", unicodedata.normalize("NFKC", grant.user_code).casefold())
     links = _link_keys(grant)
     for spelled in _spellings(text):
