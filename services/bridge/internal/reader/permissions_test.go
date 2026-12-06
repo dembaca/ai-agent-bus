@@ -182,6 +182,24 @@ accounts {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no console note with the documented rights")
 	}
+	// and the check of that third filter reads its home's consumer's info
+	// with the documented right, finding all three filters; another
+	// consumer's info is refused
+	var flog logs
+	verdicts := make(chan bool, 1)
+	fc := &FilterCheck{Home: "home", Stream: "BUS", Prefix: "bus", Log: slog.New(slog.NewTextHandler(&flog, nil)),
+		Missing: func(_ string, missing bool) { verdicts <- missing }}
+	fc.Once(ctx, bridgeNC)
+	if missing := verdict(t, verdicts); missing || flog.String() != "" {
+		t.Fatalf("the filter check with the documented rights: missing %v, log %s", missing, flog.String())
+	}
+	for _, other := range []string{"$JS.API.CONSUMER.INFO.BUS.other", "$JS.API.CONSUMER.INFO.PRESENCE.bridge_presence"} {
+		if err := bridgeNC.Publish(other, nil); err != nil {
+			t.Fatal(err)
+		}
+		_ = bridgeNC.Flush()
+		deniedOn(t, denied, other)
+	}
 	// and its ack lands: the consumer has nothing pending
 	deadline := time.Now().Add(3 * time.Second)
 	for {
@@ -510,6 +528,10 @@ func documentedBridgeRights(t *testing.T, home string) (publish, subscribe []str
 			subject != "$JS.API.CONSUMER.CREATE.PRESENCE."+presence.AttestConsumer+"."+presence.AttestFilter &&
 			subject != "$JS.API.CONSUMER.CREATE.PRESENCE."+presence.ClaimsConsumer+"."+presence.ClaimsFilter {
 			t.Errorf("the bridge may create consumers by %s", subject)
+		}
+		// the info of its home's consumer alone, for the filter check (RT-6.42 step 14)
+		if strings.HasPrefix(subject, "$JS.API.CONSUMER.INFO") && subject != InfoRight("BUS", home) {
+			t.Errorf("the bridge may read consumer info by %s", subject)
 		}
 		for _, broad := range []string{"$JS.API.CONSUMER.DELETE",
 			"$JS.API.CONSUMER.MSG.NEXT", "$JS.API.STREAM.CREATE", "DIRECT.GET"} {

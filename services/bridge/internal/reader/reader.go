@@ -200,11 +200,11 @@ func (r *Reader) one(ctx context.Context, m *nats.Msg,
 	// filter is not this home's post and must not stop the reader (a
 	// sub-subject).
 	switch r.kind(parts) {
-	case "hu":
+	case KindPerson:
 		return r.person(ctx, m, parts[3])
-	case "ans":
+	case KindAnswer:
 		return r.answer(ctx, m, parts[3], channelID)
-	case "ch":
+	case KindChat:
 	default:
 		r.Log.Warn("bridge: unexpected subject skipped", "subject", m.Subject)
 		return r.save(ctx, mustSeq(m), mirror.Post{})
@@ -230,9 +230,10 @@ func (r *Reader) one(ctx context.Context, m *nats.Msg,
 }
 
 // kind is the second token of a subject <prefix>.<kind>.<home>.<sender> of
-// this home, "" for any other subject.
+// this home, "" for any other subject. It reads the subject by homeSubject,
+// which also makes the consumer's filters the FilterCheck looks for.
 func (r *Reader) kind(parts []string) string {
-	if len(parts) != 4 || parts[0] != r.Prefix || parts[2] != r.Home {
+	if len(parts) != 4 || strings.Join(parts, ".") != homeSubject(r.Prefix, parts[1], r.Home, parts[3]) {
 		return ""
 	}
 	return parts[1]

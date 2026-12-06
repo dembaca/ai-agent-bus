@@ -5,6 +5,20 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+- **The bridge warns about a home whose consumer misses the console answers' filter**
+  (RT-6.42 step 14, RISK-12). At its start and hourly it reads the info of each home's
+  consumer `bridge_<home>` on `BUS`; without `bus.ans.<home>.*` among its filters it logs
+  an error naming the home and the operator guide's `nats consumer edit` command (all
+  three filters, as the edit replaces the list), and `/healthz` gains the body line
+  `answers not noted: ~<home>` (its status unchanged). It never alters a consumer or
+  stops a home. The gap narrows, it does not close: without the right below there is no
+  error line and no `/healthz` line, and answers that passed while the filter was missing
+  are not noted after the fix (the consumer's position is past them). After the update, give the bridge's NATS user the line
+  `"$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>"` (once per home, like its other `<HOME>`
+  lines, `services/auth/nats-server.example.conf`) and reload the server; until then the
+  bridge logs a warning naming that right (beside the connection's own error line
+  `bridge: NATS refused` for the refused request, per home and hour) and mirrors as before.
+
 - **The login service no longer takes a short key listing for the whole bucket (#579, RT-6.39,
   RT-6.34).** nats.go's `Keys` and `ListKeysFiltered` return part of a bucket with no error when
   the listing's subscription closes before its end marker, as when its flow control cannot be
@@ -98,6 +112,15 @@ before 0.5.0 are described in the git history.
   per-test timeout of 180 s (`pytest-timeout` 2.4.0, a pinned dev dependency, thread method),
   so a stuck test fails with its id and every thread's stack instead of the job's 20-minute
   limit cutting a line of dots, as on `83a621f3`'s first attempt. No behaviour change.
+
+- **The console's "on the bus since" time and an idle agent's home hold (#367, RT-6.37, RT-6.43).** The
+  presence card states `since`, when the MCP server's NATS bus started (epoch seconds, bounded
+  as `last_post`); the console's drawer shows it as "on the bus since" (the MCP server's bus start, not the HELLO post) and "on the bus for", and
+  `n/a` for an older MCP server, instead of the newest presence's time, which every heartbeat
+  moved (`helloAt` is null then). The MCP server renews its ask record every 10 minutes when
+  no ask is open too, so an idle agent's home, which the console reads from that record's
+  subject, no longer falls back to its first membership, maybe a guest, after 30 minutes.
+  Older readers ignore the new key.
 
 - **The bridge notes every answer given in the operator console in the ask's thread (#285,
   RISK-12).** A person's answer from the console (`bus.ans.<home>.<anchor>`) reaches only the
@@ -257,6 +280,46 @@ before 0.5.0 are described in the git history.
     `Needs: plugin choirbus installed, old plugin removed, permission rules renamed, images repinned.`
 
 ### Fixed
+
+- **A console with a private CA: the texts say `SSL_CERT_FILE` needs the system CAs too (#636).**
+  The quick start and the operator guide said `SSL_CERT_FILE` holds "a file with its CA, which
+  replaces the default trust store for that fetch". The variable reaches the whole process tree
+  and uv reads it too, so with only the private CA in it the plugin's first `uv sync` failed at
+  PyPI (`invalid peer certificate: UnknownIssuer`). The texts now say it names a bundle of the
+  system's CAs plus the private one; the worked `.corral.yml` passes and grants it; the operator
+  guide says the fingerprint command needs it too; and that command's failure names the TLS
+  cause (`not read (ConnectError: certificate verify failed: unable to get local issuer
+  certificate)`) (RT-6.48). Found by walking 0.110.0's quick start.
+
+- **The outbound check catches the login link in its common URL forms, and the code in HTML
+  character references (#586).** While a login waits, a tool call or a hook API body is refused
+  when it holds the plain verification link's host as a whole name and after it, anywhere, the
+  link's path segments in order: so `:443` or any port, user info, a trailing dot, an IPv6 host,
+  backslashes, slash runs and dot segments (`//`, `/./`, `/x/../`, `/../` above the root),
+  blanks, bold, tabs, line breaks and zero-width or bidi characters no longer get the link past
+  it, without the check resolving the link as a browser would. A text naming the host and then
+  `realms/<realm>/…/device` in that order is refused too while the grant waits, on purpose;
+  another host (`notkc.…`, a subdomain) and another page (`…/devices`) pass. The code and the
+  link written with HTML character references (`BCDF&#45;GHJK`, `BCDF&ZeroWidthSpace;GHJK`),
+  which the chat renders, are refused too: **in 0.110.0 they got the code itself past the check**.
+  A text with more than 64 combining marks in a row, counted decomposed (U+0F73 is two marks) and
+  after each decoding round (`&#769;`, `%CC%81`), is refused unread while a grant waits, since
+  Unicode normalisation is quadratic on such a run. A Markdown-escaped dot (`kc\.example`) is
+  read both as a dot and as written. What is not caught, by design (look-alike
+  letters, Markdown between halves, base64 and the like), is listed in RT-6.34 step 11. This
+  closes 0.110.0's "other spellings of the plain link (`:443`, `//`, `/./`) still pass it"; the
+  site says "its common URL forms".
+
+- **bus_info no longer reads as an error in a healthy session without a bot (#637), and the
+  login lines say the seconds of a grant under a minute (#638).** Once on the bus over NATS,
+  `bus_info` and `session_start` said `no_bot: … this needs Mattermost, so a switch went off …
+  restart the session`, the refusal meant for what still takes the old path; they now say the
+  state, `no Mattermost bot needed: every channel and plan B piece of this session ran over
+  NATS when it started`. While the no-bot decision waits for the NATS login, `bus_info`'s `how` said
+  `self-registration refused: … Tell your human.`; it now points at the login. The login's
+  stderr line, its direct message and the terminal line said "1 min" for a 30 s grant (minutes
+  rounded up); under a minute they say the seconds (RT-6.18 row 1, RT-6.34 step 4). Found by
+  walking 0.110.0's quick start.
 
 - **The first start no longer fails where uv picks Python 3.15 (#635).** The MCP server's
   package said only `requires-python = ">=3.11"`, so on a machine whose default Python is 3.15

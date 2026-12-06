@@ -365,7 +365,11 @@ async def _bye_on_nats(timeout: float = ownpost.BYE_TIMEOUT_SEC) -> None:
 def wire_nats(port: Any) -> None:
     """What the NATS bus publishes besides the chat, read from this server (ADR-015, RT-6.37,
     RT-6.43): the HELLO card's data in the presence, the record of the open asks (at once
-    after each change of the asks file) and each STATS part."""
+    after each change of the asks file) and each STATS part; the bus's start, once per
+    process, for the card's `since` (#367)."""
+    global _bus_since
+    if _bus_since is None:
+        _bus_since = int(time.time())
     port.card_source = _presence_card
     port.ask_source = _open_asks
     port.unmention = _unmention_text  # plan B piece 6: a post that goes on to Mattermost (RT-6.11)
@@ -392,6 +396,9 @@ def _open_asks() -> list[natsbus.OpenAsk]:
 # of a NATS home (RT-6.37). Empty until this process announces; the presence then falls
 # back to what an earlier server of the session kept for this home (ownpost.hello_card), else none.
 _hello: dict[str, str] = {}
+# When this process's NATS bus started (wire_nats), epoch seconds: the presence card's `since`,
+# the console's HELLO time (#367, RT-6.37 step 6). None before, and stated as none.
+_bus_since: int | None = None
 
 
 def _presence_card(home: str = "") -> natsbus.PresenceCard:
@@ -400,7 +407,8 @@ def _presence_card(home: str = "") -> natsbus.PresenceCard:
     how many of this session's asks to a human still wait (asks.waiting), and when the agent
     last posted in its home, the channel id `home` (NatsPort.home_id), and the roster's
     numbers and version as the status text states them (`usage.segments`, `release.segment`,
-    read back by the roster of a home on plan B piece 2). natsbus bounds each field."""
+    read back by the roster of a home on plan B piece 2), and when this process's bus
+    started (`since`, #367). natsbus bounds each field."""
     me = stats.bot_id()
     # this process's announce, else the one a server before it kept in the same session
     # (a resumed session announces no more, #352)
@@ -412,7 +420,8 @@ def _presence_card(home: str = "") -> natsbus.PresenceCard:
                                 last_post=_last_post_sec(me, home),
                                 usage=" · ".join(usage.segments()) or None,
                                 release=release.segment() or None,
-                                state=lease.state_word(me) if me else None)
+                                state=lease.state_word(me) if me else None,
+                                since=_bus_since)
 
 
 def _last_post_sec(me: str, home: str) -> int | None:
@@ -1233,7 +1242,7 @@ async def session_start(
         if why:
             log.info("registration: a bot is needed (%s)", why)
     if nobot.held():
-        return _out("session_start", {"registered": False, "no_bot": nobot.reason()})
+        return _out("session_start", {"registered": False, "no_bot": nobot.STATE})
     if marker:  # a bot is needed, and nothing registers one from inside (client.session_start too)
         return _out("session_start", {"registered": False, "refused": sandbox_refusal(marker)})
     info = await client.session_start(name, display_name or None, unique=unique)
@@ -1389,13 +1398,21 @@ async def _outbox_line(client: Any) -> dict[str, str]:
         return {"outbox": f"none: {exc}"}
 
 
-def _off_how() -> str:
+LOGIN_HOW = ("approve the NATS login: bus_info's login says where and for how long (RT-6.34); "
+             "a session whose every channel runs over NATS needs nothing else, no bot")
+
+
+def _off_how(client: BusClient | None = None) -> str:
     """bus_info's `how` off the bus: a stale copy's, the served settings' (RT-6.48 step 11),
+    while the no-bot decision waits for the NATS login the login's (#637: not the sandbox's
+    refusal, which read as an error then; once it ruled a bot is needed, the refusal again),
     the sandbox's, else how a session gets on."""
     if STALE:
         return STALE_HOW
     if hostsettings.gate():
         return hostsettings.HOW
+    if client is not None and not nobot.needed() and nobot.deferrable(client):
+        return LOGIN_HOW
     if marker := corral_sandbox():
         return sandbox_refusal(marker)
     return ("session_start when MM_REG_SECRET (in this server's environment) and "
@@ -1456,18 +1473,18 @@ async def bus_info() -> str:
     try:
         client = _get_client()
         if identity.bot_less(client):  # no users/me without a bot (plan B piece 14c-2b)
-            return _out("bus_info", await _no_bot_info(client, nobot.status()))
+            return _out("bus_info", await _no_bot_info(client, nobot.state()))
         me = await client.get_me()
     except RuntimeError as exc:
         # Plan B piece 14a: on the bus over NATS alone (RT-6.18 step 13), decided so (nobot.status).
-        if client is not None and (no_bot := nobot.status()):
+        if client is not None and (no_bot := nobot.state()):
             return _out("bus_info", await _no_bot_info(client, no_bot))
         return _out("bus_info", {
             "version": VERSION,
             "on_bus": False,
             "reason": _off_bus_reason(client, exc),
             "login": login_info(),
-            "how": _off_how(),
+            "how": _off_how(client),
             "release": release.info(VERSION),
             "settings": hostsettings.info(),  # RT-6.48 step 12: why off, when the settings say so
             **({"key_store": ks} if (ks := keystore.info()) else {}),  # RT-6.34 step 8

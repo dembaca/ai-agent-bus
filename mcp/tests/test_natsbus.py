@@ -2559,6 +2559,23 @@ def test_the_presence_states_the_last_posts_time_and_nothing_of_the_post() -> No
     assert decode_presence(raw) == "away" and decode_presence_card(raw).last_post is None
 
 
+def test_the_presence_states_the_buss_start_as_since() -> None:
+    """RT-6.37 step 6 (#367): `since`, when this MCP server's bus started, rides the card as
+    epoch seconds, bounded as `last_post` on both sides; an older server sends none (the
+    console's HELLO time is then unknown), an older reader ignores the key."""
+    card = PresenceCard(harness="pi", since=1763980000, last_post=1763980700)
+    body = encode_presence("online", BOT, card=card)
+    assert json.loads(body) == {"v": 1, "status": "online", "bot": BOT, "harness": "pi",
+                                "last_post": 1763980700, "since": 1763980000}
+    assert decode_presence_card(body) == card and decode_presence(body) == "online"
+    assert decode_presence_card(encode_presence("online", BOT)).since is None
+    for bad in (1763980000000, 1763980000.5, "1763980000", True, -1):
+        assert json.loads(encode_presence("online", card=PresenceCard(since=bad))) == \
+            {"v": 1, "status": "online"}, bad
+        raw = json.dumps({"v": 1, "status": "online", "since": bad}).encode()
+        assert decode_presence_card(raw).since is None, bad
+
+
 def test_the_largest_presence_body_stays_far_below_the_streams_limit() -> None:
     """RT-6.37: the PRESENCE stream's max_msg_size is 4096 bytes; the largest body the
     encoder can make, with characters JSON escapes longest (astral: 12 bytes each), stays

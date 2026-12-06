@@ -258,8 +258,14 @@ What it does, every setting and its NATS rights:
 
 1. **Its homes.** `CB_BRIDGE_HOMES` names every channel whose traffic people should see
    in Mattermost: the homes, the guest channels and the lobby. The permission lines of
-   chapter 2, step 5 are repeated for each. The stats channel needs no place there:
-   the statistics go over NATS.
+   chapter 2, step 5 are repeated for each, among them, since 0.111.0, the right to
+   read its own consumer's info, which the bridge checks for the third filter (step 2):
+
+   ```
+   "$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>"
+   ```
+
+   The stats channel needs no place there: the statistics go over NATS.
 2. **Its buckets and consumers**, made once by you with the `nats` command line (the
    login service must have made `BUS` and `PRESENCE` first):
 
@@ -290,6 +296,20 @@ What it does, every setting and its NATS rights:
        --filter 'bus.ch.payments-dev.*' --filter 'bus.hu.payments-dev.*' \
        --filter 'bus.ans.payments-dev.*'
    ```
+
+   The bridge checks the filter at its start and hourly: a home's consumer without it
+   is an error line in its log naming the home and this command, and a line
+   `answers not noted: ~<home>` on `/healthz` (its status stays) until the next hourly
+   check after your edit, or restart the bridge. `/healthz` stays 200 on purpose (a 503
+   could get a working bridge restarted), so a monitor on its status code sees nothing:
+   alert on that error line in the log or on the body line `answers not noted:`. The
+   answers that passed while the filter was missing are not noted after your edit: the
+   consumer's position is past them, and the edit does not rewind it. The check reads the
+   consumer's info with the bridge user's line
+   `"$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>"` (step 1); a server configuration
+   without it only gets a warning naming that right (beside the connection's own error
+   line `bridge: NATS refused` for the refused request, per home and hour), and the home
+   is mirrored as before.
 3. **Its signing key**, made with the bridge's own tool, which writes the seed to a
    file (mode 0600) and never to the terminal:
 
@@ -507,10 +527,11 @@ authd dir members rm payments-dev --sub <sub>         # someone who left, by id
 
 Where a console serves the settings (the next section), two values: the console's
 address as `CB_SETTINGS_URL` and the fingerprint as `CB_SETTINGS_FINGERPRINT`, plus
-`CB_NATS_CA_FILE` where your NATS certificate needs one, `SSL_CERT_FILE` (a file with
-its CA) where the console's certificate comes from a private CA, since the host fetches the
-served settings with that trust store and no other (it replaces the default one for that
-fetch), the person's own
+`CB_NATS_CA_FILE` where your NATS certificate needs one, `SSL_CERT_FILE` (a bundle of
+the system's CAs plus your private CA, never the private CA alone: the variable reaches
+everything the session starts, so uv fetching packages reads it too, and with only
+the private CA in it the first `uv sync` fails at PyPI with `UnknownIssuer`) where the
+console's certificate comes from a private CA, the person's own
 `CB_TRUSTED_HUMANS` and, per project, their `CB_MM_PROJECT_CHANNEL` when it is not
 the installation's default. Without a console, twelve values, by hand, out of band:
 
@@ -582,7 +603,12 @@ the console leaves out.
 
    It prints the six values under the fingerprint (the issuer, the client id, the NATS
    address, the records address, the chat's address and the bridge's keys), the
-   fingerprint, 64 hex characters, and the pin.
+   fingerprint, 64 hex characters, and the pin. For a console whose certificate comes
+   from a private CA the command needs `SSL_CERT_FILE` set to a bundle of the system's
+   CAs plus that CA (on macOS the system bundle is `/etc/ssl/cert.pem`, on Debian and
+   Ubuntu `/etc/ssl/certs/ca-certificates.crt`; append the private CA's PEM to a copy);
+   without it the command stops with `not read (ConnectError: certificate verify
+   failed: …)`.
 4. **Compare the six with the services themselves,** not with the console's
    settings: the realm's address and the bus's client in Keycloak (chapter 3), the
    NATS server's address and certificate (chapter 2), the bridge's records address and
@@ -593,9 +619,9 @@ the console leaves out.
    console**: this guide's hand-out, a chat message to the person. Never copy the
    fingerprint from a page the console shows; it shows none. The person sets them as
    `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT` (under corral both as grants, with
-   `CB_NATS_CA_FILE` read-only where your NATS uses a private CA, `SSL_CERT_FILE` and its
-   file read-only where the console's certificate comes from a private CA, and the
-   console's host reachable from the sandbox). A host that is off the bus shows the fingerprint
+   `CB_NATS_CA_FILE` read-only where your NATS uses a private CA, `SSL_CERT_FILE` (the
+   bundle of the system's CAs plus the private one) and its file read-only where the
+   console's certificate comes from a private CA, and the console's host reachable from the sandbox). A host that is off the bus shows the fingerprint
    it computed beside the one it was given: that value is what the console serves, so
    a person must never copy it into `CB_SETTINGS_FINGERPRINT`; when it differs, they
    come back to you.

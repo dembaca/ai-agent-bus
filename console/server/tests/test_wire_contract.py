@@ -50,7 +50,9 @@ def fleet_scenario():
              harness=FIXTURE["card"]["harness"], model=FIXTURE["card"]["model"],
              task=FIXTURE["card"]["task"], branch=FIXTURE["card"]["branch"],
              asks=FIXTURE["card"]["openAsks"], state=FIXTURE["card"]["state"],
-             last_post=FIXTURE["card"]["lastPostAt"] // 1000)),
+             last_post=FIXTURE["card"]["lastPostAt"] // 1000,
+             # the bus's start (#367): the card's helloAt, never the presence's time
+             since=FIXTURE["card"]["helloAt"] // 1000)),
          ack(1, 1, 1763980760.0)),
         # membership of the channel dev
         (f"presence.member.dev.{agent}", encode_claim(),
