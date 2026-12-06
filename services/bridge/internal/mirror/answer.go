@@ -55,9 +55,12 @@ const (
 	// bridges carrying one home (outside the deployment, one replica) would
 	// overwrite each other's lists.
 	foldMaxBytes = 64 * 1024
-	// foldRoom is what one person's list leaves of foldMaxBytes for the
-	// counts that still grow once it takes no more asks (Seq, More).
-	foldRoom = 64
+	// foldShare is the most of it one person's list holds (some 190 asks of
+	// the longest ids, beyond the person's 5 notes of a minute): one person's
+	// flood never takes another's room. The asks of all people fill at most
+	// foldMaxBytes-foldShare; the last share is room for the counts of the
+	// answers beyond that, so a person's list is never dropped for another's.
+	foldShare = foldMaxBytes / 8
 	// noteSkew is how far before the answer's stream time a note of it is
 	// looked for after a crash: the NATS server's and Mattermost's clocks.
 	noteSkew = 5 * time.Minute
@@ -86,8 +89,9 @@ type Answer struct {
 // Fold is one person's console answers counted beyond their notes of a
 // minute, listed once Due (unix ms) is past: every ask with its last choice,
 // foldList a note. Listed is how many asks the notes posted so far named
-// (Asks holds the rest), More the asks counted beyond foldMaxBytes, each
-// logged, Seq the last such answer's stream sequence.
+// (Asks holds the rest), More the answers counted, not named, beyond the
+// person's share or the home's (foldShare), each logged with its ask, Seq the
+// last such answer's stream sequence.
 type Fold struct {
 	Due    int64       `json:"due"`
 	Seq    uint64      `json:"seq"`
@@ -433,9 +437,10 @@ func (m *Mirror) loadFolds(ctx context.Context) error {
 }
 
 // fold keeps a counted answer for the person's list, due when their minute
-// ends; written before the answer's position moves. Every ask kept is named
-// in the list; one the person's list has no room for within foldMaxBytes is
-// counted (More) and logged with its id.
+// ends; written before the answer's position moves. A new ask is named in the
+// list while the person's list stays within foldShare and all lists within
+// foldMaxBytes-foldShare; beyond either it is counted in the person's own More
+// and logged with its id. No answer drops another person's list.
 func (m *Mirror) fold(ctx context.Context, token string, seq uint64, a ConsoleAnswer, due time.Time) error {
 	if err := m.loadFolds(ctx); err != nil {
 		return err
@@ -443,7 +448,7 @@ func (m *Mirror) fold(ctx context.Context, token string, seq uint64, a ConsoleAn
 	f, ok := m.folds[token]
 	if !ok && len(m.folds) >= foldPeople {
 		m.Log.Error("bridge: too many people's counted console answers wait, this one is not listed",
-			"home", m.Home, "seq", seq, "ask", a.Ask)
+			"home", m.Home, "seq", seq, "ask", m.natsID(a.Ask), "choice", a.Choice)
 		return nil
 	}
 	if !ok {
@@ -453,42 +458,66 @@ func (m *Mirror) fold(ctx context.Context, token string, seq uint64, a ConsoleAn
 	if next == nil {
 		next = map[string]Fold{}
 	}
-	in := foldIn(f, seq, a)
-	if foldBytes(map[string]Fold{token: in}) > foldMaxBytes-foldRoom {
-		m.Log.Error("bridge: the person's counted console answers are full, this ask is counted, not named",
-			"home", m.Home, "seq", seq, "ask", a.Ask, "choice", a.Choice)
-		in = f
-		in.Seq, in.More = seq, f.More+1
-	}
+	in, added := foldIn(f, seq, a)
 	next[token] = in
-	m.trimFolds(next, token)
-	return m.writeFolds(ctx, next, token, seq, a)
+	if why := foldFull(next, token); added && why != "" {
+		m.Log.Error("bridge: a counted console answer not named in the list, only counted",
+			"home", m.Home, "seq", seq, "ask", m.natsID(a.Ask), "choice", a.Choice, "reason", why)
+		next[token] = counted(f, seq)
+	}
+	if foldBytes(next) > foldMaxBytes {
+		m.Log.Error("bridge: the home's counted console answers are full, this one is not listed",
+			"home", m.Home, "seq", seq, "ask", m.natsID(a.Ask), "choice", a.Choice)
+		return nil
+	}
+	return m.writeFolds(ctx, next, token, f, seq, a)
 }
 
 // foldIn is the person's list with the answer: its ask's choice replaced, or
-// the ask added.
-func foldIn(f Fold, seq uint64, a ConsoleAnswer) Fold {
+// the ask added (true).
+func foldIn(f Fold, seq uint64, a ConsoleAnswer) (Fold, bool) {
 	f.Seq = seq
 	f.Asks = slices.Clone(f.Asks)
 	if i := slices.IndexFunc(f.Asks, func(x FoldedAsk) bool { return x.Ask == a.Ask }); i >= 0 {
 		f.Asks[i].Choice = a.Choice
-	} else {
-		f.Asks = append(f.Asks, FoldedAsk{Ask: a.Ask, Choice: a.Choice})
+		return f, false
 	}
+	f.Asks = append(f.Asks, FoldedAsk{Ask: a.Ask, Choice: a.Choice})
+	return f, true
+}
+
+// counted is the person's list with the answer counted, not named.
+func counted(f Fold, seq uint64) Fold {
+	f.Seq, f.More = seq, f.More+1
 	return f
 }
 
-// writeFolds writes the home's lists. A write refused for its size must not
-// hold the home: one try more without the oldest other list, then the answer
-// goes unlisted, logged. Any other failure is the reader's to retry.
-func (m *Mirror) writeFolds(ctx context.Context, next map[string]Fold, token string, seq uint64,
+// foldFull says why the lists name no further ask of the person: their
+// share is full, or the home's room for asks; "" when neither is.
+func foldFull(folds map[string]Fold, token string) string {
+	switch {
+	case foldBytes(map[string]Fold{token: folds[token]}) > foldShare:
+		return "the person's share of the lists is full"
+	case foldBytes(folds) > foldMaxBytes-foldShare:
+		return "the home's lists are full"
+	}
+	return ""
+}
+
+// writeFolds writes the home's lists. A write refused for its size drops no
+// list: the answer is counted instead of named and written once more, then it
+// goes unlisted, logged, so the home goes on. Any other failure is the
+// reader's to retry.
+func (m *Mirror) writeFolds(ctx context.Context, next map[string]Fold, token string, f Fold, seq uint64,
 	a ConsoleAnswer) error {
 	err := m.Answers.SetFolds(ctx, m.Home, next)
 	if errors.Is(err, ErrFoldsTooBig) {
-		m.dropOldestFold(next, token, err)
+		m.Log.Error("bridge: the counted console answers refused for their size, this one only counted",
+			"home", m.Home, "seq", seq, "ask", m.natsID(a.Ask), "choice", a.Choice, "error", err)
+		next[token] = counted(f, seq)
 		if err = m.Answers.SetFolds(ctx, m.Home, next); errors.Is(err, ErrFoldsTooBig) {
 			m.Log.Error("bridge: the counted console answers not written, this one is not listed",
-				"home", m.Home, "seq", seq, "ask", a.Ask, "error", err)
+				"home", m.Home, "seq", seq, "ask", m.natsID(a.Ask), "error", err)
 			return nil
 		}
 	}
@@ -506,36 +535,6 @@ func foldBytes(folds map[string]Fold) int {
 		return foldMaxBytes + 1
 	}
 	return len(raw)
-}
-
-// trimFolds keeps the home's lists within foldMaxBytes, the oldest of the
-// others than keep dropped first, each drop logged.
-func (m *Mirror) trimFolds(folds map[string]Fold, keep string) {
-	for {
-		size := foldBytes(folds)
-		if size <= foldMaxBytes ||
-			!m.dropOldestFold(folds, keep, fmt.Errorf("the lists hold %d bytes, more than %d", size, foldMaxBytes)) {
-			return
-		}
-	}
-}
-
-// dropOldestFold drops the list due first but keep's, logged as an error;
-// false when there is none.
-func (m *Mirror) dropOldestFold(folds map[string]Fold, keep string, why error) bool {
-	oldest, first := "", true
-	for _, token := range slices.Sorted(maps.Keys(folds)) {
-		if token != keep && (first || folds[token].Due < folds[oldest].Due) {
-			oldest, first = token, false
-		}
-	}
-	if first {
-		return false
-	}
-	m.Log.Error("bridge: a person's counted console answers dropped unlisted",
-		"home", m.Home, "asks", len(folds[oldest].Asks)+folds[oldest].More, "error", why)
-	delete(folds, oldest)
-	return true
 }
 
 // FlushFolded lists each person's counted answers whose minute is over in
@@ -605,7 +604,8 @@ func (m *Mirror) foldNote(ctx context.Context, channelID func(context.Context) (
 	_, err = m.Sink.Create(ctx, cid, FoldNote(m.Home, who, f, n), "",
 		map[string]any{m.Prefix + "nats_id": m.natsID(f.Seq)})
 	if refused(err) {
-		m.Log.Error("bridge: the list of counted console answers refused", "home", m.Home, "error", err)
+		m.Log.Error("bridge: a note of counted console answers refused, its asks not listed", "home", m.Home,
+			"who", who, "asks", strings.Join(foldAsks(m.Home, f.Asks[:n]), ", "), "error", err)
 		return nil
 	}
 	return err
@@ -613,12 +613,9 @@ func (m *Mirror) foldNote(ctx context.Context, channelID func(context.Context) (
 
 // FoldNote is the text of a note of a person's list: its next n asks, each
 // with its last choice, which note of how many when the list takes more than
-// one, and in the last one the asks counted beyond what the bridge keeps.
+// one, and in the last one the answers counted beyond what the bridge keeps.
 func FoldNote(home, who string, f Fold, n int) string {
-	asks := make([]string, 0, n)
-	for _, a := range f.Asks[:n] {
-		asks = append(asks, fmt.Sprintf("n1:%s:%d %s", home, a.Ask, a.Choice))
-	}
+	asks := foldAsks(home, f.Asks[:n])
 	part := ""
 	if notes := (f.Listed + len(f.Asks) + foldList - 1) / foldList; notes > 1 {
 		part = fmt.Sprintf(" (note %d of %d)", f.Listed/foldList+1, notes)
@@ -626,10 +623,19 @@ func FoldNote(home, who string, f Fold, n int) string {
 	s := fmt.Sprintf("more console answers by %s within a minute than %d notes, the rest counted%s: %s",
 		who, AnswerNotesPerMinute, part, strings.Join(asks, ", "))
 	if n == len(f.Asks) && f.More > 0 {
-		s += fmt.Sprintf(", and answers to %d more asks, not named: more than the bridge keeps, "+
-			"its error log names each", f.More)
+		s += fmt.Sprintf(", and %d more answers, not named: more than the bridge keeps, "+
+			"its error log names each ask", f.More)
 	}
 	return s
+}
+
+// foldAsks names each ask with its choice: n1:<home>:<ask> <choice>.
+func foldAsks(home string, asks []FoldedAsk) []string {
+	out := make([]string, 0, len(asks))
+	for _, a := range asks {
+		out = append(out, fmt.Sprintf("n1:%s:%d %s", home, a.Ask, a.Choice))
+	}
+	return out
 }
 
 // answerNote posts the note with the bridge's bot: in the ask's thread, or,

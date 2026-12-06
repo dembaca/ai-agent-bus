@@ -5,11 +5,13 @@ package mirror
 // anchor is bound to, never the body's name.
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"strings"
@@ -516,50 +518,76 @@ func TestARetriedFirstNoteKeepsItsLiveMention(t *testing.T) {
 	}
 }
 
-// The home's fold key stays within foldMaxBytes, the oldest lists dropped;
-// a refused write drops the oldest and tries once more, then gives up
-// without holding the home.
-func TestTheFoldKeyIsBoundedAndARefusedWriteHoldsNothing(t *testing.T) {
-	m, sink, st, answers := answerMirror(t)
-	big := map[string]Fold{}
-	for i := range foldPeople - 1 {
-		asks := []FoldedAsk{}
-		for j := range foldList {
-			asks = append(asks, FoldedAsk{Ask: 100000000000000000 + uint64(i*foldList+j), Choice: "go"})
-		}
-		big[fmt.Sprintf("%064d", i)] = Fold{Due: int64(i + 1), Seq: 5, Asks: asks}
+// logTo sends the mirror's log to a buffer the test reads.
+func logTo(m *Mirror) *bytes.Buffer {
+	var buf bytes.Buffer
+	m.Log = slog.New(slog.NewTextHandler(&buf, nil))
+	return &buf
+}
+
+// shareFull is a list of the longest ask ids that fills a person's share.
+func shareFull(token string, due int64) Fold {
+	f := Fold{Due: due, Seq: 50}
+	for i := 0; foldBytes(map[string]Fold{token: f}) < foldShare-50; i++ {
+		f.Asks = append(f.Asks, FoldedAsk{Ask: 100000000000000000 + uint64(due)*10000 + uint64(i), Choice: "go"})
 	}
-	answers.folds["home"] = big
+	return f
+}
+
+// The home's fold key stays within foldMaxBytes and no answer drops another
+// person's list: with the home's room for asks full, a new answer is counted
+// in its own person's list, logged by its ask; a write refused for its size
+// counts the answer once more, then gives up without holding the home.
+func TestTheFoldKeyIsBoundedAndNoListIsDropped(t *testing.T) {
+	m, sink, st, answers := answerMirror(t)
+	logs := logTo(m)
+	full := map[string]Fold{}
+	for i := range 8 {
+		token := fmt.Sprintf("p%d", i)
+		full[token] = shareFull(token, int64(i+1))
+	}
+	if foldBytes(full) <= foldMaxBytes-foldShare || foldBytes(full) > foldMaxBytes {
+		t.Fatalf("the preloaded lists: %d bytes", foldBytes(full))
+	}
+	answers.folds["home"] = maps.Clone(full)
 	seq := uint64(100)
 	for range AnswerNotesPerMinute + 1 {
 		seq++
 		consoleAnswer(t, m, "alice~k", seq, answerBody(7+int(seq), "go"))
 	}
 	stored := answers.folds["home"]
-	raw, _ := json.Marshal(stored)
-	if len(raw) > foldMaxBytes || len(stored) >= foldPeople || stored["alice~k"].Seq != seq ||
-		len(stored[fmt.Sprintf("%064d", 0)].Asks) != 0 {
-		t.Fatalf("the fold key: %d bytes, %d people, alice %+v", len(raw), len(stored), stored["alice~k"])
+	if foldBytes(stored) > foldMaxBytes || stored["alice~k"].More != 1 || len(stored["alice~k"].Asks) != 0 ||
+		stored["alice~k"].Seq != seq {
+		t.Fatalf("the fold key: %d bytes, alice %+v", foldBytes(stored), stored["alice~k"])
+	}
+	for token, f := range full {
+		if len(stored[token].Asks) != len(f.Asks) {
+			t.Fatalf("%s's list changed: %d asks of %d", token, len(stored[token].Asks), len(f.Asks))
+		}
+	}
+	if !strings.Contains(logs.String(), "the home's lists are full") ||
+		!strings.Contains(logs.String(), fmt.Sprintf("ask=n1:home:%d", 7+seq)) {
+		t.Fatalf("the log: %s", logs)
 	}
 	if len(sink.posts) != AnswerNotesPerMinute {
 		t.Fatalf("%d notes", len(sink.posts))
 	}
-	// a refused write: the oldest list goes, the second try holds
+	// a write refused for its size: the answer is counted, no list dropped
 	answers.folds["home"] = map[string]Fold{"old": {Due: 1}, "older": {Due: 0}}
 	m.folds, m.foldsRead = nil, false
 	answers.failFolds = 1
 	seq++
 	consoleAnswer(t, m, "alice~k", seq, answerBody(500, "no"))
 	f := answers.folds["home"]
-	if _, older := f["older"]; older || len(f) != 2 || f["alice~k"].Seq != seq || f["old"].Due != 1 {
+	if len(f) != 3 || f["alice~k"].Seq != seq || f["alice~k"].More != 1 || len(f["alice~k"].Asks) != 0 {
 		t.Fatalf("after one refusal: %+v", f)
 	}
 	// refused twice: unlisted, logged, and the home moves on
 	answers.failFolds = 2
 	seq++
 	consoleAnswer(t, m, "alice~k", seq, answerBody(501, "no"))
-	if st.pos != seq {
-		t.Fatalf("the position %d, want %d", st.pos, seq)
+	if st.pos != seq || len(answers.folds["home"]) != 3 {
+		t.Fatalf("the position %d, want %d; folds %+v", st.pos, seq, answers.folds["home"])
 	}
 	// a write that fails for another reason drops nothing: the reader tries
 	// the answer again
@@ -568,12 +596,12 @@ func TestTheFoldKeyIsBoundedAndARefusedWriteHoldsNothing(t *testing.T) {
 	if err := m.ConsoleAnswer(context.Background(), channel, "alice~k", seq, answeredAt, answerBody(502, "no")); err == nil {
 		t.Fatal("a failed write was no error")
 	}
-	if f := answers.folds["home"]; len(f) != 2 || f["old"].Due != 1 {
+	if f := answers.folds["home"]; len(f) != 3 || f["old"].Due != 1 {
 		t.Fatalf("after a failed write: %+v", f)
 	}
 	answers.foldErr = nil
 	consoleAnswer(t, m, "alice~k", seq, answerBody(502, "no"))
-	if f := answers.folds["home"]; len(f) != 2 || f["alice~k"].Seq != seq || f["old"].Due != 1 {
+	if f := answers.folds["home"]; len(f) != 3 || f["alice~k"].Seq != seq || f["old"].Due != 1 {
 		t.Fatalf("the retried write: %+v", f)
 	}
 }
@@ -649,14 +677,12 @@ func TestEveryCountedAskIsNamedTenANote(t *testing.T) {
 	}
 }
 
-// A person's own list that fills the fold key names every ask it holds; an
-// ask beyond it is counted, logged by id, and the last note says so.
+// A person's list at their share names every ask it holds; an ask beyond it
+// is counted, logged by its id, and the last note says so.
 func TestAFullListCountsTheAskBeyondIt(t *testing.T) {
 	m, sink, _, answers := answerMirror(t)
-	full := Fold{Due: answeredAt.Add(time.Minute).UnixMilli(), Seq: 50}
-	for i := 0; foldBytes(map[string]Fold{"alice~k": full}) < foldMaxBytes-foldRoom-40; i++ {
-		full.Asks = append(full.Asks, FoldedAsk{Ask: 100000000000000000 + uint64(i), Choice: "go"})
-	}
+	logs := logTo(m)
+	full := shareFull("alice~k", answeredAt.Add(time.Minute).UnixMilli())
 	answers.folds["home"] = map[string]Fold{"alice~k": full}
 	seq := uint64(100)
 	for i := range AnswerNotesPerMinute + 1 {
@@ -664,8 +690,12 @@ func TestAFullListCountsTheAskBeyondIt(t *testing.T) {
 		consoleAnswer(t, m, "alice~k", seq, answerBody(900000000000000000+i, "no"))
 	}
 	f := answers.folds["home"]["alice~k"]
-	if len(f.Asks) != len(full.Asks) || f.More != 1 || f.Seq != seq || foldBytes(answers.folds["home"]) > foldMaxBytes {
-		t.Fatalf("the full list: %d asks of %d, more %d, seq %d, %d bytes", len(f.Asks), len(full.Asks), f.More, f.Seq, foldBytes(answers.folds["home"]))
+	if len(f.Asks) != len(full.Asks) || f.More != 1 || f.Seq != seq {
+		t.Fatalf("the full list: %d asks of %d, more %d, seq %d", len(f.Asks), len(full.Asks), f.More, f.Seq)
+	}
+	if !strings.Contains(logs.String(), "the person's share of the lists is full") ||
+		!strings.Contains(logs.String(), fmt.Sprintf("ask=n1:home:%d", 900000000000000000+AnswerNotesPerMinute)) {
+		t.Fatalf("the log: %s", logs)
 	}
 	m.clock = func() time.Time { return answeredAt.Add(time.Minute) }
 	if err := m.FlushFolded(context.Background(), channel); err != nil {
@@ -674,8 +704,78 @@ func TestAFullListCountsTheAskBeyondIt(t *testing.T) {
 	lists := sink.posts[AnswerNotesPerMinute:]
 	want := (len(full.Asks) + foldList - 1) / foldList
 	if len(lists) != want || !strings.HasSuffix(lists[len(lists)-1].text,
-		", and answers to 1 more asks, not named: more than the bridge keeps, its error log names each") {
+		", and 1 more answers, not named: more than the bridge keeps, its error log names each ask") {
 		t.Fatalf("%d lists, want %d, the last %q", len(lists), want, lists[len(lists)-1].text)
+	}
+}
+
+// One person's flood never takes another's list: a captured console folds a
+// forged approval into Bob's list behind five decoys, then floods as Alice
+// with made-up asks. Bob's list stays and names the target; Alice's stays
+// within her share, the rest counted in her own More and logged by ask.
+func TestOnePersonsFloodLeavesAnothersListNamed(t *testing.T) {
+	m, sink, _, answers := answerMirror(t)
+	logs := logTo(m)
+	m.Owners = fakeOwners{ids: map[string]string{"alice.k": "uid-alice", "bob.k": "uid-bob"}}
+	m.Usernames = fakeUsernames{names: map[string]string{"uid-alice": "alice", "uid-bob": "bob"}}
+	seq := uint64(100)
+	answer := func(token string, ask int) {
+		seq++
+		consoleAnswer(t, m, token, seq, answerBody(ask, "go"))
+	}
+	for i := range AnswerNotesPerMinute {
+		answer("bob~k", 1000+i)
+	}
+	answer("bob~k", 7) // the forged approval, folded
+	const flood = 1500
+	for i := range flood {
+		answer("alice~k", 900000000000000000+i)
+	}
+	folds := answers.folds["home"]
+	bob, alice := folds["bob~k"], folds["alice~k"]
+	if len(bob.Asks) != 1 || bob.Asks[0].Ask != 7 || bob.More != 0 {
+		t.Fatalf("Bob's list: %+v", bob)
+	}
+	if foldBytes(map[string]Fold{"alice~k": alice}) > foldShare || alice.More == 0 ||
+		len(alice.Asks)+alice.More != flood-AnswerNotesPerMinute || foldBytes(folds) > foldMaxBytes {
+		t.Fatalf("Alice's list: %d asks, more %d, %d bytes", len(alice.Asks), alice.More, foldBytes(folds))
+	}
+	if !strings.Contains(logs.String(), fmt.Sprintf("ask=n1:home:%d", 900000000000000000+flood-1)) ||
+		strings.Contains(logs.String(), "dropped") {
+		t.Fatalf("the log does not name Alice's overflow, or dropped a list")
+	}
+	m.clock = func() time.Time { return answeredAt.Add(time.Minute) }
+	if err := m.FlushFolded(context.Background(), channel); err != nil {
+		t.Fatal(err)
+	}
+	bobs, last := "", ""
+	for _, p := range sink.posts[2*AnswerNotesPerMinute:] {
+		if strings.Contains(p.text, "by @bob ") {
+			bobs += p.text
+		} else {
+			last = p.text
+		}
+	}
+	if !strings.HasSuffix(bobs, "the rest counted: n1:home:7 go") {
+		t.Fatalf("Bob's list: %q", bobs)
+	}
+	if !strings.Contains(last, fmt.Sprintf(", and %d more answers, not named", alice.More)) {
+		t.Fatalf("Alice's last note: %q", last)
+	}
+}
+
+// A note of a list Mattermost refuses for good is dropped with its asks'
+// ids in the log.
+func TestARefusedListNoteLogsItsAsks(t *testing.T) {
+	m, sink, _, answers := answerMirror(t)
+	logs := logTo(m)
+	answers.folds["home"] = map[string]Fold{"bob": {Due: 1, Seq: 5, Asks: []FoldedAsk{{Ask: 7, Choice: "go"}}}}
+	sink.err = &Refused{Status: 413, Err: errors.New("too large")}
+	if err := m.FlushFolded(context.Background(), channel); err != nil || len(answers.folds["home"]) != 0 {
+		t.Fatalf("a refused list: %v %+v", err, answers.folds["home"])
+	}
+	if !strings.Contains(logs.String(), `asks="n1:home:7 go"`) {
+		t.Fatalf("the log: %s", logs)
 	}
 }
 

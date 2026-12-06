@@ -33,8 +33,8 @@ before 0.5.0 are described in the git history.
   note; a changed one makes a new note. At most 5 notes a minute per person and home; the
   rest of the minute is kept in the bridge's bucket and listed once the minute is over, every
   ask named with its choice, ten a note, also across a restart (the home's lists kept under
-  64 KiB: the oldest other lists dropped and logged, an ask beyond what one person's list holds
-  counted and logged by its id); a note Mattermost refuses for good makes the next answer to
+  64 KiB, each person's list at most an eighth of it, so no person's flood drops another's
+  list: an ask beyond a person's share is counted in their own list and logged by its id); a note Mattermost refuses for good makes the next answer to
   that ask no repeat; a name not looked up within a minute (account records
   not read, Mattermost failing) is shown as the anchor, so one answer never holds the home.
   The bridge takes every body the MCP server takes, checked by shared cases in
