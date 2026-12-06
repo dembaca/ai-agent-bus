@@ -7805,7 +7805,9 @@ changes for a host: an old `MM_` name set alone still refuses the start.
 n1:ai-agent-bus-dev:9655 with the coordinator's points n1:ai-agent-bus-dev:9657).
 **Status: decided by the owner on 2026-12-06**: it belongs in 0.111.0 (the plan's
 question 7, ask n1:ai-agent-bus-dev:9726) and the marketplace's name is as point 4
-says (ask n1:ai-agent-bus-dev:9751). It touches release and signing and hook trust, so
+says (ask n1:ai-agent-bus-dev:9751); after the security read widened RISK-33 (auto-update,
+the commit's reach, the console's DNS and TLS, the agent-writable team settings) he kept it
+in 0.111.0 (ask n1:ai-agent-bus-dev:9820). It touches release and signing and hook trust, so
 it takes the full way, the security read included. Built in 0.111.0 (*Built
 (0.111.0)* below).
 
