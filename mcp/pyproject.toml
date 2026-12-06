@@ -3,7 +3,7 @@ name = "choirbus"
 version = "0.110.0"
 description = "Choirbus MCP server: an agent's session on the bus (NATS, people in Mattermost through a bridge) and its inbox"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.15"
 license = "MIT"
 authors = [{ name = "dembaca" }]
 dependencies = [

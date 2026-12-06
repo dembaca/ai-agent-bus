@@ -7,7 +7,7 @@ plugin and the pi extension run it, with no shell, as
 
     <python> -I <package>/start.py <commit> <package dir> <environment dir> choirbus-mcp
 
-where <python> is what `uv python find --no-config --no-project --system '>=3.11'` names
+where <python> is what `uv python find --no-config --no-project --system '>=3.11,<3.15'` names
 (never a virtual environment of the workspace) and <environment dir> an absolute path.
 
 It makes, once per commit, an environment of its own in <environment dir> (the user's

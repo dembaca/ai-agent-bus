@@ -479,7 +479,7 @@ export function onPath(env: Env, name: string): string {
 // tests' to replace.
 export const finder = {
   run: (uv: string, env: Record<string, string>, cwd: string): string =>
-    execFileSync(uv, ["python", "find", "--no-config", "--no-project", "--system", ">=3.11"],
+    execFileSync(uv, ["python", "find", "--no-config", "--no-project", "--system", ">=3.11,<3.15"],
                  { env, cwd, encoding: "utf8", timeout: 20_000, stdio: ["ignore", "pipe", "pipe"] }),
 }
 export function findPython(uv: string, env: Env, cwd: string): string {
@@ -516,7 +516,7 @@ export function packageEnv(pkg: Pkg, env: Env = {}): Record<string, string> {
 }
 
 // The package's line for the person when it adds no server: a refused build, a
-// program missing that every start needs, or no Python 3.11 or later. Checkout mode
+// program missing that every start needs, or no Python 3.11 to 3.14. Checkout mode
 // (null) has none.
 export function packageNotes(found: Pkg | string | null, env: Env): { pkg: Pkg | null; notes: string[] } {
   if (found === null) return { pkg: null, notes: [] }
@@ -528,7 +528,7 @@ export function packageNotes(found: Pkg | string | null, env: Env): { pkg: Pkg |
   }
   const python = findPython(uv, env, found.dir)
   if (!python) {
-    return { pkg: null, notes: [`${SERVER}: no MCP server: uv finds no Python 3.11 or later outside a virtual ` +
+    return { pkg: null, notes: [`${SERVER}: no MCP server: uv finds no Python 3.11 to 3.14 outside a virtual ` +
       "environment (`uv python install 3.13` installs one)"] }
   }
   return { pkg: { ...found, uv, python }, notes: [] }

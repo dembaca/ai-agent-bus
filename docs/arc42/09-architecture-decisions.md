@@ -7658,7 +7658,8 @@ the next row's, *Built (0.110.0): publishing* below.
   an sdist). Not hash-checked: the MCP server, which a git URL fetches by its commit
   (`--require-hashes` refuses a git requirement without a hash, and none can be given),
   and the Python interpreter, which the plugin takes from `uv python find --no-config
-  --no-project --system '>=3.11'` (never a virtual environment of the workspace). Every
+  --no-project --system '>=3.11,<3.15'` (never a virtual environment of the workspace; the
+  range is the MCP package's `requires-python`, what its lock has wheels for, #635). Every
   uv call gets `--no-config` and no `UV_*` variable but the cache, the Python directory
   and network settings; the package empties the others for the server, the same set. The least uv is 0.13.0, the first with
   `uv pip install --require-build-hashes`.
