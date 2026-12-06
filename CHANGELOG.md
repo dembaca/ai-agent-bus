@@ -5,6 +5,15 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+- **New: the login command for OpenCode and pi (#555).** `/choirbus-login` shows this
+  session's NATS login (state, reason, where to approve, a waiting link and code, how long
+  they are good for, when a new approval can start) and `/choirbus-login again` asks for a new
+  approval, as `/choirbus:login` does in Claude Code; the name follows the rename (the issue
+  said `/bus-login`). The lines are the script's, field for field
+  (`tests/vectors/login-lines.json`). pi shows them to the person alone; OpenCode puts them
+  into the session as it does the waiting login's line, so its model reads them too, a known
+  limit (#622) (RT-6.34 step 10).
+
 - **The console serves Claude Code's marketplace from its verified pin** (#192, ADR-015's
   addition of 2026-12-06, decided by the owner; RT-6.48 steps 15 to 17). With
   `CB_CONSOLE_MARKETPLACE_REPO` set (only `dembaca/ai-agent-bus` today, as written; any other

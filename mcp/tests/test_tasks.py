@@ -549,7 +549,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # proposes and runs no `/plugin` or `claude plugin` command for the bus, with or without a
 # console (RT-6.30, RT-6.48), and edits no `extraKnownMarketplaces` or `enabledPlugins` for
 # it (RISK-33).
-_MODEL_TEXT_SHA256 = "e57dca025fc409e457d71280e88c5cdcbc18be69e041452beddca9aa25dc0b1d"
+# The login command for OpenCode and pi (#555): the skill says only the person runs the login
+# command, in every harness, without naming one.
+_MODEL_TEXT_SHA256 = "a7584899d912c905e7e4c5a27683eb81a5dcaa88b3adb87a88c2add31b6570e4"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
