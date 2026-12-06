@@ -2167,9 +2167,11 @@ The rule that an operator reads the guest channels of agents that trust them onl
     A publish NATS refuses (the credential has no right in that home: a stale login,
     or a trust newer than the credential) is never `sent` (#628): the server reports it
     to the connection's error callback before the PONG of a flush sent after the
-    publish (two flushes, since nats-py writes a flush's PING ahead of publishes still
-    pending), and the answer is 403 `login_stale`; a refusal that cannot be told apart
-    is 503 `unavailable`. After the publish the server waits up to 5 s for that agent's own record to show
+    publish (nats-py writes a flush's PING ahead of publishes still pending, so the
+    server flushes until the answer has left that buffer, at most 5 times, and then
+    once more), and the answer is 403 `login_stale`; a refusal that cannot be told
+    apart, or an answer still pending after the flushes, is 503 `unavailable`. A login
+    sends one answer at a time, so no answer reads another's refusal as its own. After the publish the server waits up to 5 s for that agent's own record to show
     the ask answered with the answer this choice stands for: 200 `confirmed`, else
     202 `sent`; an ask without answers of its own is always 202, since its record
     names no chosen answer and a go would look like a no. Whether the answer approves is the

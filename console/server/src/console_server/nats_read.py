@@ -74,6 +74,7 @@ RENEW_SEC = 600.0          # the credential lives 15 minutes; renewed every 10
 RENEW_BEFORE_SEC = 300.0   # ... or this long before its record's exp
 RENEW_MIN_SEC = 60.0       # never sooner after a connect (a skewed clock must not hammer)
 DENIALS_MAX = 64           # publish refusals NATS reported, kept to tell an answer's own
+ANSWER_FLUSHES = 5         # flushes until an answer has left nats-py's pending buffer
 BACKOFF_MAX_SEC = 60.0
 CONNECT_TIMEOUT_SEC = 5.0
 REACH_TIMEOUT_SEC = 3.0
@@ -466,6 +467,9 @@ class Conn(Protocol):
     async def flush(self, *args: Any, **kwargs: Any) -> None: ...
     async def close(self) -> None: ...
 
+    @property
+    def pending_data_size(self) -> int: ...
+
 
 class PersonReader:
     """One operator's login on the bus: its key, its tokens, its
@@ -503,6 +507,8 @@ class PersonReader:
         # publishes NATS refused, as (sequence, subject): an answer's own is told by them
         self._denials: deque[tuple[int, str]] = deque(maxlen=DENIALS_MAX)
         self._denial_seq = 0
+        # one answer at a time: no other answer's refusal is read as this one's
+        self._answering = asyncio.Lock()
         self.state = "connecting"
         self.connects = 0
         self._nc: Conn | None = None
@@ -686,8 +692,7 @@ class PersonReader:
         """Hold one connection until its renewal or its end. When it renews comes from
         this connection's own record (``_renew_after``), awaited up to RECORD_WAIT_SEC;
         without it, every ``renew_sec``."""
-        started = time.monotonic()
-        wait = max(0.0, min(self.renew_sec, self.until - time.time()))
+        wait = max(0.0, min(self.renew_sec, self.until - dialed))
         if not self._issued.is_set():
             issued: asyncio.Future[Any] = asyncio.ensure_future(self._issued.wait())
             either: set[asyncio.Future[Any]] = {issued, closed}
@@ -701,7 +706,8 @@ class PersonReader:
                               f" after {RECORD_WAIT_SEC:.0f} s")
         if self._issued.is_set():
             wait = min(wait, self._renew_after(dialed))
-        rest = max(0.0, wait - (time.monotonic() - started))
+        # from the connect, as _renew_after counts: a capped credential renews at its exp
+        rest = max(0.0, wait - (time.time() - dialed))
         try:
             await asyncio.wait_for(asyncio.shield(closed), rest)
             self.state = "waiting: reconnecting"
@@ -834,6 +840,20 @@ class PersonReader:
             return "refused"
         return "unclear" if "" in seen else ""
 
+    @staticmethod
+    async def _flush_out(nc: Conn) -> bool:
+        """Flush until nats-py's pending buffer is empty (at most ANSWER_FLUSHES times), then
+        once more; True when data is still pending. nats-py writes a flush's PING straight
+        to the socket, ahead of publishes still pending, so a PONG can come before the
+        server read the answer; the last PING goes out after it, and the server's -ERR
+        for it comes before that PONG (#628)."""
+        for _ in range(ANSWER_FLUSHES):
+            await nc.flush(timeout=2)
+            if nc.pending_data_size == 0:
+                break
+        await nc.flush(timeout=2)
+        return nc.pending_data_size > 0
+
     async def answer(self, req: answers.Request, name: str) -> str:
         """Publish the operator's answer (RT-6.43 step 14, RT-6.11 step 8) on
         ``<bus>.ans.<home>.<anchor>``, the anchor from the login's own record, never from the
@@ -841,27 +861,25 @@ class PersonReader:
         ``sent``; ``refused`` when NATS refused that publish (the credential has no answer
         right there: a stale login, #628, or a trust newer than the credential), told by the
         refusal NATS reports before the flush returns; ``unavailable`` with no live
-        connection or no record yet, when the publish or flush fails, or when a refusal
-        came that cannot be told apart. Only ``sent`` may have reached an agent."""
+        connection or no record yet, when the publish or flush fails, when the answer is
+        still pending after the flushes, or when a refusal came that cannot be told apart.
+        One answer at a time per login. Only ``sent`` may have reached an agent."""
         nc = self._nc
         anchor = self.anchor or ""
         if (nc is None or nc.is_closed or anchor == NO_OWNER
                 or not notices.TOKEN_RE.fullmatch(anchor)):
             return "unavailable"
         subject = f"{self.settings.bus_subject}.ans.{req.home}.{anchor}"
-        mark = self._denial_seq
-        try:
-            await nc.publish(subject, answers.body(req, name))
-            # nats-py writes a flush's PING straight to the socket, ahead of publishes still
-            # pending, so the first PONG can come before the server read the answer; the
-            # second PING goes out after it, and the server's -ERR for it before that PONG
-            await nc.flush(timeout=2)
-            await nc.flush(timeout=2)
-        except Exception as exc:  # noqa: BLE001 - the connection went; the caller says so
-            log.warning("console: login %.10s…: the answer was not sent (%s)",
-                        self.login, connect_reason(exc))
-            return "unavailable"
-        said = self._refusal(mark, subject)
+        async with self._answering:
+            mark = self._denial_seq
+            try:
+                await nc.publish(subject, answers.body(req, name))
+                left = await self._flush_out(nc)
+            except Exception as exc:  # noqa: BLE001 - the connection went; the caller says so
+                log.warning("console: login %.10s…: the answer was not sent (%s)",
+                            self.login, connect_reason(exc))
+                return "unavailable"
+            said = "unclear" if left else self._refusal(mark, subject)
         if said:
             log.warning("console: login %.10s…: NATS refused the answer on %s (%s)",
                         self.login, subject, said)

@@ -46,19 +46,28 @@ class FakeConn:
         # subjects the server refuses (#628): their -ERR reaches the reader's error
         # callback before the flush returns, as nats-py hands it over
         self.deny: set[str] = set()
+        self.unreadable: set[str] = set()   # refused with a text that names no subject
         self.on_error: Any = None
         self._errors: list[str] = []
+        self.events: list[str] = []          # publish and flush, in their order
+        self.pending_data_size = 0
 
     async def subscribe(self, subject: str, cb: Any = None) -> None:
         self.subs[subject] = cb
 
     async def publish(self, subject: str, payload: bytes = b"", *a: Any, **k: Any) -> None:
+        self.events.append("publish " + subject)
+        if subject in self.unreadable:
+            self._errors.append("nats: permissions violation for publish")
+            return
         if subject in self.deny:
             self._errors.append(f'nats: permissions violation for publish to "{subject.lower()}"')
             return
         self.published.append((subject, payload))
 
     async def flush(self, *a: Any, **k: Any) -> None:
+        self.events.append("flush")
+        await asyncio.sleep(0.01)            # the PONG's round trip: others may run
         errors, self._errors = self._errors, []
         for e in errors:
             if self.on_error is not None:
@@ -493,6 +502,65 @@ async def test_the_renewal_waits_for_the_capped_end() -> None:
         assert len(dialer.conns) == 2 and r.answer_until is None
     finally:
         floor.stop()
+        await r.aclose()
+
+
+async def test_two_answers_at_once_never_take_each_others_refusal() -> None:
+    """#628, the Opus review: one answer at a time per login, from its publish through its
+    flushes to reading the refusals, so an answer whose refusal names no subject (503) does
+    not turn another answer, sent at the same moment, into a 503 too."""
+    from console_server import answers
+    dialer = Dialer()
+    r, _view = reader_with(dialer, renew=None)
+
+    def req(home: str) -> answers.Request:
+        return answers.decode_request(json.dumps({"ask": f"n1:{home}:7", "choice": "go",
+                                                  "card": "c" * 64}).encode())
+    r.start()
+    try:
+        await until(lambda: len(dialer.conns) == 1)
+        conn = dialer.conns[0]
+        await conn.subs[r.deliver_presence](record(r, 1))
+        conn.unreadable = {"bus.ans.ops.ann~k"}
+        conn.events.clear()
+        got = await asyncio.gather(r.answer(req("ops"), "Ann"), r.answer(req("dev"), "Ann"))
+        assert got == ["unavailable", "sent"]
+        first = conn.events.index("publish bus.ans.dev.ann~k")
+        assert conn.events[:first] == ["publish bus.ans.ops.ann~k", "flush", "flush"]
+        assert conn.events[first:] == ["publish bus.ans.dev.ann~k", "flush", "flush"]
+    finally:
+        await r.aclose()
+
+
+async def test_an_answer_still_pending_is_flushed_out_or_unavailable() -> None:
+    """#628, the Opus review: under backpressure the answer may still sit in nats-py's
+    buffer after a flush; the reader flushes until it is out (at most ANSWER_FLUSHES
+    times) and once more, and calls it `unavailable` when it never left."""
+    from console_server import answers
+    dialer = Dialer()
+    r, _view = reader_with(dialer, renew=None)
+    req = answers.decode_request(json.dumps({"ask": "n1:dev:7", "choice": "go",
+                                             "card": "c" * 64}).encode())
+    r.start()
+    try:
+        await until(lambda: len(dialer.conns) == 1)
+        conn = dialer.conns[0]
+        await conn.subs[r.deliver_presence](record(r, 1))
+        flushes = 0
+        plain = conn.flush
+
+        async def slow(*a: Any, **k: Any) -> None:
+            nonlocal flushes
+            flushes += 1
+            conn.pending_data_size = 0 if flushes >= 3 else 10
+            await plain()
+        conn.flush = slow  # type: ignore[method-assign]
+        conn.pending_data_size = 10
+        assert await r.answer(req, "Ann") == "sent" and flushes == 4
+        conn.pending_data_size, flushes = 10, -100   # never drains
+        assert await r.answer(req, "Ann") == "unavailable"
+        assert flushes == -100 + nats_read.ANSWER_FLUSHES + 1
+    finally:
         await r.aclose()
 
 

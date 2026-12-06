@@ -16,8 +16,8 @@ before 0.5.0 are described in the git history.
   window is renewed at its end rather than every minute before it. So a captured console
   server answers only as people who signed in with their password within the last 10 minutes.
   The window's numbers are pinned equal on both sides by a test each. A console server before
-  0.111.0 drops the record with the new field: the login service and the console server go
-  out together.
+  0.111.0 drops the record with the new field, while this one reads a record with or without
+  it: update the console server first, then the login service.
 
 - **The login service no longer takes a short key listing for the whole bucket (#579, RT-6.39,
   RT-6.34).** nats.go's `Keys` and `ListKeysFiltered` return part of a bucket with no error when

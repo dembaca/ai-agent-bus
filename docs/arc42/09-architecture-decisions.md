@@ -8035,9 +8035,11 @@ answer for as long as the person stayed logged in.
 - **What it bounds** (RISK-12): a captured console server can answer only as the people
   who signed in with their password within the last 10 minutes, and only until that
   window ends.
-- **Mixed versions:** the record's new field makes a console server before 0.111.0
-  drop the login's own record (it decodes exactly five fields) and read the person as
-  without one; the login service and the console server go out together.
+- **Mixed versions, one way only:** the record's new field makes a console server
+  before 0.111.0 drop the login's own record (it decodes exactly five fields) and read
+  the person as without one, while a 0.111.0 console server reads the record with or
+  without `answer_until`. So the console server is updated first, then the login
+  service.
 
 ## ADR-016: The bus without a chat as its source
 

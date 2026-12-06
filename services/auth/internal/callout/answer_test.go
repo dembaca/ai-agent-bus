@@ -514,6 +514,40 @@ func TestAnOlderPeopleConsumerGetsTheFilterInPlace(t *testing.T) {
 	}
 }
 
+// #628, the Opus review: an open connection loses the right at the login's
+// window's end, through the real server. A login 597 s old answers; once the
+// credential's exp (auth_time + 600) has passed, the server has closed the
+// connection, and nothing it publishes reaches BUS.
+func TestAnOpenConnectionLosesTheRightAtTheWindowsEnd(t *testing.T) {
+	c, _ := answerLab(t)
+	key := newHost()
+	at := time.Now().Add(-597 * time.Second).Unix()
+	a, err := c.operator(c.consoleToken("ann", func(m jwt.MapClaims) { m["auth_time"] = at }), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := c.ownRecord(t, key); r.Exp != at+600 || r.AnswerUntil != r.Exp {
+		t.Fatalf("record %+v, the login at %d", r, at)
+	}
+	if !c.published(t, a, "bus.ans.bobhome.ann~k", answerBody(0)) {
+		t.Fatal("the answer inside the window was refused")
+	}
+	before := c.last("BUS")
+	deadline := time.Unix(at+600, 0).Add(3 * time.Second)
+	for !a.nc.IsClosed() && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !a.nc.IsClosed() {
+		t.Fatalf("the connection is still open %v after its credential's exp", time.Since(time.Unix(at+600, 0)))
+	}
+	if err := a.nc.Publish("bus.ans.bobhome.ann~k", answerBody(0)); err == nil {
+		t.Fatal("a closed connection took a publish")
+	}
+	if c.last("BUS") != before {
+		t.Fatal("an answer reached BUS after the window's end")
+	}
+}
+
 // #628: one window on both sides. The console refuses an answer from a login
 // older than answers.LOGIN_FRESH_SEC (a minute's skew, LOGIN_SKEW_SEC) before
 // it publishes, and the credential carries the right for exactly that window:
