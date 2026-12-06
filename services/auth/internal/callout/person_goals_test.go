@@ -289,8 +289,8 @@ func TestAPersonWhoLosesTheLastChannelIsDeniedAndTheStaleConsumerGoes(t *testing
 // A Consumers that does not offer EnsurePersonGoals gives no login the goals.
 type noGoalsConsumers struct{ m *consumers.Manager }
 
-func (n noGoalsConsumers) ReconcileGoals(ctx context.Context, agent, owner, anchor string, channels []string, home string, since map[string]uint64) (bool, error) {
-	return n.m.ReconcileGoals(ctx, agent, owner, anchor, channels, home, since)
+func (n noGoalsConsumers) ReconcileGoals(ctx context.Context, agent, owner string, id consumers.Identity, channels []string, home string, since map[string]uint64) (bool, error) {
+	return n.m.ReconcileGoals(ctx, agent, owner, id, channels, home, since)
 }
 
 func (n noGoalsConsumers) EnsurePerson(ctx context.Context, person, anchor, login string, channels []string, maxLogins int) error {

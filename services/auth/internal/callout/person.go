@@ -283,8 +283,8 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 		return "", nil, err
 	}
 	who := []any{"path", "person", "login_nkey", key}
-	if err := s.brake.Check(""); err != nil {
-		return "", who, err
+	if err := s.brake.Stopped(); err != nil {
+		return "", append(who, "brake", ByAll), err
 	}
 	h := s.personHooks()
 	if h.verifier == nil || h.dir == nil {

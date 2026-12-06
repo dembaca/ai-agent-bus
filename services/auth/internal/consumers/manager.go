@@ -21,12 +21,16 @@ import (
 	"github.com/nats-io/nats.go"
 )
 
-// Metadata keys of the consumers: agent and owner on all of them; on the
+// Metadata keys of the consumers: agent and owner (the username of the login
+// that made them) on all of them, and since 0.111.0 the identity, its anchor
+// and its Keycloak `sub`, for the emergency brake's sweep (#336); on the
 // presence consumer also the channels of the credential (comma separated)
 // and the server's time of the last login.
 const (
 	metaAgent    = "agent"
 	metaOwner    = "owner"
+	metaAnchor   = "anchor"
+	metaSub      = "sub"
 	metaChannels = "channels"
 	metaLogin    = "login"
 )
@@ -390,11 +394,38 @@ func (m *Manager) desired(agent, anchor, home string, channels []string, goals b
 	return out
 }
 
-func (m *Manager) config(w spec, agent, owner string, channels []string) *nats.ConsumerConfig {
+// Identity is whom consumers belong to beyond the username: the anchor
+// (RT-6.39 step 2) and the Keycloak `sub`. Neither changes when the person is
+// renamed in Keycloak, so the emergency brake's sweep finds the consumers by
+// them (#336). An empty field is left out of the metadata.
+type Identity struct {
+	Anchor string
+	Sub    string
+}
+
+// into writes the identity into a consumer's metadata.
+func (id Identity) into(md map[string]string) map[string]string {
+	if id.Anchor != "" {
+		md[metaAnchor] = id.Anchor
+	}
+	if id.Sub != "" {
+		md[metaSub] = id.Sub
+	}
+	return md
+}
+
+// owned is whom an agent's consumers belong to: the username of the login
+// that made them and the identity.
+type owned struct {
+	name string
+	id   Identity
+}
+
+func (m *Manager) config(w spec, agent string, o owned, channels []string) *nats.ConsumerConfig {
 	c := &nats.ConsumerConfig{
 		Durable: w.name, DeliverSubject: w.deliver, AckPolicy: nats.AckNonePolicy,
 		DeliverPolicy: nats.DeliverNewPolicy, InactiveThreshold: m.cfg.InactiveThreshold,
-		Metadata: map[string]string{metaAgent: agent, metaOwner: owner},
+		Metadata: o.id.into(map[string]string{metaAgent: agent, metaOwner: o.name}),
 	}
 	if w.presence {
 		c.Metadata[metaChannels] = strings.Join(channels, ",")
@@ -441,16 +472,42 @@ func same(have, want nats.ConsumerConfig) bool {
 	return have.DeliverSubject == want.DeliverSubject && have.AckPolicy == nats.AckNonePolicy &&
 		!have.FlowControl && have.Heartbeat == 0 && have.DeliverGroup == "" &&
 		have.InactiveThreshold == want.InactiveThreshold &&
-		have.Metadata[metaAgent] == want.Metadata[metaAgent] && have.Metadata[metaOwner] == want.Metadata[metaOwner] &&
-		have.Metadata[metaChannels] == want.Metadata[metaChannels] &&
+		sameMeta(have.Metadata, want.Metadata, metaAgent, metaOwner, metaAnchor, metaSub, metaChannels) &&
 		(want.DeliverPolicy != nats.DeliverLastPerSubjectPolicy || have.DeliverPolicy == want.DeliverPolicy)
 }
 
+// sameMeta says whether the metadata agree on keys.
+func sameMeta(have, want map[string]string, keys ...string) bool {
+	for _, k := range keys {
+		if have[k] != want[k] {
+			return false
+		}
+	}
+	return true
+}
+
 // onlyFilters says whether an existing consumer would be the one wanted but
-// for its filters.
+// for its filters and its identity (#336: a consumer made before 0.111.0
+// carries none), both of which an update changes in place.
 func onlyFilters(have, want nats.ConsumerConfig) bool {
 	have.FilterSubject, have.FilterSubjects = want.FilterSubject, want.FilterSubjects
+	have.Metadata = withIdentity(have.Metadata, want.Metadata)
 	return same(have, want)
+}
+
+// withIdentity is md with the identity of want's metadata, a copy.
+func withIdentity(md, want map[string]string) map[string]string {
+	out := make(map[string]string, len(md)+2)
+	for k, v := range md {
+		out[k] = v
+	}
+	for _, k := range []string{metaAnchor, metaSub} {
+		delete(out, k)
+		if v, ok := want[k]; ok {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 // lock takes the agent's lock and returns the unlock. The entry of an agent
@@ -485,7 +542,7 @@ func (m *Manager) lock(agent string) func() {
 // in channels (or the key SinceDM, for the direct-message consumer), and never reaches back further than MaxHistory. It returns
 // when everything is done or ctx ends.
 func (m *Manager) Reconcile(ctx context.Context, agent, owner, anchor string, channels []string, home string, since map[string]uint64) error {
-	_, err := m.ReconcileGoals(ctx, agent, owner, anchor, channels, home, since)
+	_, err := m.ReconcileGoals(ctx, agent, owner, Identity{Anchor: anchor}, channels, home, since)
 	return err
 }
 
@@ -494,8 +551,10 @@ func (m *Manager) Reconcile(ctx context.Context, agent, owner, anchor string, ch
 // home granted and the consumer's step done with no error swallowed. Only then
 // may the credential read deliver.<agent>.goals (callout, RT-6.46 step 4): a
 // goals consumer this login could not remove or update (the GOALS rights lost,
-// no answer) may still carry another home's record.
-func (m *Manager) ReconcileGoals(ctx context.Context, agent, owner, anchor string, channels []string, home string, since map[string]uint64) (bool, error) {
+// no answer) may still carry another home's record. id.Anchor is the anchor the
+// agent's filters name; id goes into every consumer's metadata (#336).
+func (m *Manager) ReconcileGoals(ctx context.Context, agent, owner string, id Identity, channels []string, home string,
+	since map[string]uint64) (bool, error) {
 	if !agentRE.MatchString(agent) {
 		return false, fmt.Errorf("consumers: invalid agent name")
 	}
@@ -503,9 +562,9 @@ func (m *Manager) ReconcileGoals(ctx context.Context, agent, owner, anchor strin
 	if err != nil {
 		return false, err
 	}
-	r := &reconcile{m: m, agent: agent, owner: owner, chans: chans, starts: m.startsOf(agent, since, seen)}
+	r := &reconcile{m: m, agent: agent, owner: owned{owner, id}, chans: chans, starts: m.startsOf(agent, since, seen)}
 	defer m.lock(agent)()
-	if err := r.plan(ctx, anchor, home); err != nil {
+	if err := r.plan(ctx, id.Anchor, home); err != nil {
 		return false, err
 	}
 	// A new session of the same name (the hello's "@presence") recreates the
@@ -513,7 +572,7 @@ func (m *Manager) ReconcileGoals(ctx context.Context, agent, owner, anchor strin
 	// per subject. Captured here, since the presence consumer's start is used up
 	// before the others are made (RT-6.35, RT-6.46 step 4).
 	r.fresh = r.starts[SincePresence] > 0
-	if err := m.ensureConsumer(ctx, r.presence, agent, owner, r.both, r.starts, r.stamp, r.fresh); err != nil {
+	if err := m.ensureConsumer(ctx, r.presence, agent, r.owner, r.both, r.starts, r.stamp, r.fresh); err != nil {
 		return false, err
 	}
 	delete(r.starts, SincePresence) // read afresh once per login, not again at the final update
@@ -529,7 +588,7 @@ func (m *Manager) ReconcileGoals(ctx context.Context, agent, owner, anchor strin
 			return false, err
 		}
 	}
-	if err := m.ensureConsumer(ctx, r.presence, agent, owner, r.chans, r.starts, r.stamp, r.fresh); err != nil {
+	if err := m.ensureConsumer(ctx, r.presence, agent, r.owner, r.chans, r.starts, r.stamp, r.fresh); err != nil {
 		return false, err
 	}
 	return verified, nil
@@ -577,7 +636,7 @@ func (m *Manager) startsOf(agent string, since map[string]uint64, seen map[strin
 type reconcile struct {
 	m        *Manager
 	agent    string
-	owner    string
+	owner    owned
 	chans    []string
 	starts   map[string]uint64
 	goalsOn  bool
@@ -795,7 +854,8 @@ func (m *Manager) info(ctx context.Context, stream, name string) (*consumerInfo,
 }
 
 // updateFilters updates a consumer in place when only its filters differ (a release that adds
-// one, such as the people consumer's <bus>.ans filter, issue 285), so it keeps its position and
+// one, such as the people consumer's <bus>.ans filter, issue 285) or its identity (one made
+// before 0.111.0 has no anchor and no sub in its metadata, #336), so it keeps its position and
 // loses nothing published meanwhile. It says whether it did: anything NATS cannot update falls
 // back to a new consumer.
 func (m *Manager) updateFilters(ctx context.Context, w spec, agent string, ci *consumerInfo, cfg *nats.ConsumerConfig) bool {
@@ -804,16 +864,21 @@ func (m *Manager) updateFilters(ctx context.Context, w spec, agent string, ci *c
 	}
 	upd := ci.Config
 	upd.FilterSubject, upd.FilterSubjects = cfg.FilterSubject, cfg.FilterSubjects
+	upd.Metadata = withIdentity(ci.Config.Metadata, cfg.Metadata)
 	_, err := m.js.UpdateConsumer(w.stream, &upd, nats.Context(ctx))
 	if err == nil {
-		m.log.Info("consumers", "event", "filters updated", "agent", agent, "consumer", w.name)
+		event := "filters updated"
+		if slices.Equal(filtersOf(ci.Config), filtersOf(*cfg)) {
+			event = "identity added"
+		}
+		m.log.Info("consumers", "event", event, "agent", agent, "consumer", w.name)
 		return true
 	}
 	m.log.Warn("consumers", "event", "filter update refused, made anew", "agent", agent, "consumer", w.name, "reason", err.Error())
 	return false
 }
 
-func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent, owner string, chans []string, starts map[string]uint64,
+func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owner owned, chans []string, starts map[string]uint64,
 	stamp string, freshSession bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -1029,31 +1094,65 @@ func (m *Manager) RemoveBefore(ctx context.Context, agent string, before time.Ti
 
 // RemoveOwner deletes the consumers of every agent of an owner.
 func (m *Manager) RemoveOwner(ctx context.Context, owner string) error {
-	return m.sweep(ctx, func(o string) bool { return strings.EqualFold(o, owner) }, "owner removed")
+	return m.sweep(ctx, agentStreams(m.GoalsOn()), func(md map[string]string) string {
+		if md[metaAgent] != "" && strings.EqualFold(md[metaOwner], owner) {
+			return "owner"
+		}
+		return ""
+	}, "owner removed")
 }
 
-// BrakeCheck is the emergency brake (callout.Brake): Check returns an error
-// when the brake holds owner.
-type BrakeCheck interface{ Check(owner string) error }
+// BrakeCheck is the emergency brake (callout.Brake): Holds says by which key
+// it holds an identity, "" when it does not (RT-6.35 step 5).
+type BrakeCheck interface {
+	Holds(sub, anchor, name string) string
+}
 
-// SweepBrake removes the consumers of every owner the brake holds, or of
-// all when it holds everyone.
+// SweepBrake removes the consumers of every identity the brake holds, or of
+// all when it holds everyone: an agent's by the `sub` and the anchor in their
+// metadata and, while the brake still compares names, the owner's username (#336). A
+// consumer made before 0.111.0 carries neither: its owner stands in for the
+// anchor, as it was the anchor before the directory's import, also once the
+// brake no longer compares names, since an agent the brake holds never logs in
+// again to have it written.
 func (m *Manager) SweepBrake(ctx context.Context, b BrakeCheck) error {
-	return m.sweep(ctx, func(o string) bool { return b.Check(o) != nil }, "emergency brake")
+	return m.sweep(ctx, agentStreams(m.GoalsOn()), func(md map[string]string) string {
+		return brakeHolds(b, md)
+	}, "emergency brake")
 }
 
-// sweep deletes the consumers this service made (they carry the agent and
-// owner in their metadata) whose owner is chosen.
-func (m *Manager) sweep(ctx context.Context, choose func(owner string) bool, reason string) error {
+// brakeHolds says by which key the brake holds a consumer's metadata.
+func brakeHolds(b BrakeCheck, md map[string]string) string {
+	sub, anchor := md[metaSub], md[metaAnchor]
+	switch {
+	case md[metaAgent] != "":
+		if sub == "" && anchor == "" {
+			anchor = md[metaOwner]
+		}
+		return b.Holds(sub, anchor, md[metaOwner])
+	}
+	return ""
+}
+
+// sweep deletes the consumers this service made whose metadata choose names
+// (an agent's carry the agent and owner, a console login's the person).
+func (m *Manager) sweep(ctx context.Context, streams []string, choose func(md map[string]string) string, reason string) error {
 	var firstErr error
-	for _, st := range agentStreams(m.GoalsOn()) {
+	for _, st := range streams {
 		cis, err := m.list(ctx, st)
-		if err != nil {
-			return err
+		if isAPI(err, errStreamNotFound) { // a stream not made (yet) holds no consumer
+			continue
+		}
+		if err != nil { // the other streams are still swept
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
 		for _, ci := range cis {
-			agent, owner := ci.Config.Metadata["agent"], ci.Config.Metadata["owner"]
-			if agent == "" || !choose(owner) {
+			md := ci.Config.Metadata
+			by := choose(md)
+			if by == "" {
 				continue
 			}
 			if err := m.delete(ctx, st, ci.Name); err != nil {
@@ -1062,7 +1161,8 @@ func (m *Manager) sweep(ctx context.Context, choose func(owner string) bool, rea
 				}
 				continue
 			}
-			m.log.Info("consumers", "event", "removed", "agent", agent, "owner", owner, "consumer", ci.Name, "reason", reason)
+			m.log.Info("consumers", "event", "removed", "agent", md[metaAgent], "person", md[metaPerson],
+				"owner", md[metaOwner], "consumer", ci.Name, "reason", reason, "by", by)
 		}
 	}
 	return firstErr
