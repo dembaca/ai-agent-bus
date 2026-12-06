@@ -7838,7 +7838,15 @@ directory of its own: a URL marketplace whose one entry is `github` with `ref`
 and records that commit as the one installed (`gitCommitSha`); a later refresh that
 gets a 503 fails with a readable message ("HTTP 503 error while downloading
 marketplace") and keeps the registered marketplace and the installed plugin at its
-version and commit.
+version and commit. Moving the pin, checked the same way with the real tags (the
+plugin still named `ai-agent-bus` at both): installed at `v0.109.0`
+(`83b334fb…`), the pin moved forward to `v0.110.0` (`c06805e7…`), `claude plugin
+marketplace update` alone leaves the plugin at 0.109.0; `claude plugin update` then
+reports "updated from 0.109.0 to 0.110.0 … Restart to apply changes" and records
+0.110.0 and `c06805e7…`. Moved back to `v0.109.0`, the same two commands report
+"updated from 0.110.0 to 0.109.0" and record `83b334fb…`. So a pin moved back to an
+older release, a withdrawn one too, takes hosts back at their next plugin update, and
+a restart or a new session applies it.
 
 **Decision.**
 
@@ -7881,8 +7889,13 @@ version and commit.
    `adapters/claude.md` give the two lines (`/plugin marketplace add
    https://<console>/marketplace.json`, `/plugin install choirbus@choirbus`), the team
    repository's `claude plugin marketplace add <url> --scope project`, and
-   auto-update through `/plugin` or managed settings. The skill says an agent
-   proposes and runs none of them, as it proposes no fingerprint (RT-6.48). A page in
+   auto-update through `/plugin` or managed settings, as the operator's trade-off and
+   off by default: with it a fix, and a taken-over console's commit, reach every host
+   without anyone acting. For managed hosts the operator guide gives Claude Code's
+   managed `strictKnownMarketplaces` with the console's URL, which no agent can
+   write, beside a managed `extraKnownMarketplaces` entry. The skill says an agent
+   proposes and runs none of them and edits no `extraKnownMarketplaces` or
+   `enabledPlugins` for the bus, as it proposes no fingerprint (RT-6.48). A page in
    the console that shows the lines is a later change.
 6. **Other harnesses unchanged.** OpenCode and pi install their packages, which carry
    their commit; `/settings/v1` keeps serving the pin, and `bus_info` keeps comparing

@@ -19,7 +19,10 @@ before 0.5.0 are described in the git history.
   v0.111.0, answers 503 with a fixed text and never an older pin: a refresh fails and the
   installed plugin stays at its commit. `/healthz` adds a `marketplace:` line; without the
   repository the path is 404. The console now picks the code Claude Code hosts install, and
-  the marketplace's address is under no fingerprint: RISK-33.
+  the marketplace's address is under no fingerprint: RISK-33. The operator guide leaves
+  auto-update off by default, as the operator's trade-off, and pins the console's URL on managed
+  hosts with Claude Code's `strictKnownMarketplaces`; a pin moved back takes hosts back at
+  their next plugin update.
 
 - **The emergency brake holds the Keycloak identity, not the username (#336).** A line of
   `CB_AUTH_BRAKE_FILE` is an anchor or `sub:<sub>`, a Keycloak identity: neither changes when
