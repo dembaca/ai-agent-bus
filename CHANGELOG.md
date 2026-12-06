@@ -258,8 +258,10 @@ before 0.5.0 are described in the git history.
   another host (`notkc.…`, a subdomain) and another page (`…/devices`) pass. The code and the
   link written with HTML character references (`BCDF&#45;GHJK`, `BCDF&ZeroWidthSpace;GHJK`),
   which the chat renders, are refused too: **in 0.110.0 they got the code itself past the check**.
-  A text with more than 64 combining marks in a row is refused unread while a grant waits, since
-  Unicode normalisation is quadratic on such a run. What is not caught, by design (look-alike
+  A text with more than 64 combining marks in a row, counted decomposed (U+0F73 is two marks) and
+  after each decoding round (`&#769;`, `%CC%81`), is refused unread while a grant waits, since
+  Unicode normalisation is quadratic on such a run. A Markdown-escaped dot (`kc\.example`) is
+  read as a dot. What is not caught, by design (look-alike
   letters, Markdown between halves, base64 and the like), is listed in RT-6.34 step 11. This
   closes 0.110.0's "other spellings of the plain link (`:443`, `//`, `/./`) still pass it"; the
   site says "its common URL forms".

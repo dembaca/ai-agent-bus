@@ -488,6 +488,40 @@ def test_a_long_run_of_combining_marks_is_refused_unread():
     assert time.perf_counter() - start < 1.0
 
 
+@pytest.mark.parametrize("text", [
+    "\u0f73" * 500_000,  # not a mark itself, but U+0F71 U+0F72 decomposed
+    "&#769;&#790;" * 83_333,  # marks only once decoded, alternating combining classes
+    "%CC%81%CC%96" * 83_333,
+    "x" + "\u0301" * 40 + "\u0f73" * 13,  # a run of marks and decomposed marks together
+], ids=["decomposed", "references", "percent", "mixed"])
+def test_a_long_run_of_marks_decomposed_or_decoded_is_refused_unread(text):
+    """The Fable read of #631: the run is counted on each character's decomposition and in
+    every decoding round, before NFKC reads the text, so neither stalls the server."""
+    import time
+    lg = _waiting(mk())
+    start = time.perf_counter()
+    assert lg.carries(text)
+    assert time.perf_counter() - start < 1.0
+
+
+def test_marks_up_to_the_limit_pass_decomposed_and_decoded():
+    lg = _waiting(mk())
+    for text in ("\u00e9" * 2_000, "x" + "\u0f73" * (login.MAX_MARK_RUN // 2), "x" + "&#769;" * login.MAX_MARK_RUN,
+                 "x" + "%CC%81" * login.MAX_MARK_RUN):
+        assert not lg.carries(text), text[:20]
+
+
+@pytest.mark.parametrize("text", [
+    f"https://{HOST}/{REALM}/protocol/openid-connect/auth/device",  # Keycloak's own endpoint
+    f"{HOST} is our login host; the realms page of bus lists each device",  # prose in that order
+    f"kc\\.example\\.test/{REALM}/device",  # a Markdown escape renders as the plain dot
+])
+def test_the_host_then_the_segments_in_order_is_refused_on_purpose(text):
+    """The Fable read of #631: the check does not resolve the link, so the host followed by the
+    link's segments in order is refused while a grant waits, whatever stands between them."""
+    assert _waiting(mk()).carries(text), text
+
+
 def test_an_idn_host_is_caught_in_either_form():
     grant = _grant(verification_uri="https://xn--bcher-kva.example/realms/bus/device",
                    verification_uri_complete="")

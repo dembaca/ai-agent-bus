@@ -1202,34 +1202,54 @@ MIN_CODE_CHARS = 8
 
 
 MAX_MARK_RUN = 64  # combining marks in a row: Unicode normalisation is quadratic on longer runs
+_NON_ASCII = re.compile(r"[^\x00-\x7f]+")  # no ASCII character decomposes into a mark
+
+
+def _marks_of(c: str) -> tuple[int, int, int]:
+    """One character's compatibility decomposition (NFKD, as NFKC starts) as (its length, the
+    combining marks it starts with, those it ends with); a character that is all marks
+    (U+0F73 is U+0F71 U+0F72) starts and ends with all of them."""
+    d = unicodedata.normalize("NFKD", c)
+    marks = [bool(unicodedata.combining(x)) for x in d]
+    lead = marks.index(False) if False in marks else len(d)
+    trail = marks[::-1].index(False) if False in marks else len(d)
+    return len(d), lead, trail
 
 
 def _mark_run(text: str) -> bool:
-    """Whether `text` holds more than MAX_MARK_RUN combining marks in a row. NFKC takes
-    quadratic time on such a run (a 1 MB attachment would stall the server for minutes), so
-    such a text counts as carrying the waiting grant, unread (RT-6.34 step 11). One pass."""
-    if text.isascii():
-        return False
-    run = 0
-    for c in text:
-        run = run + 1 if unicodedata.combining(c) else 0
-        if run > MAX_MARK_RUN:
-            return True
+    """Whether `text`, decomposed, holds more than MAX_MARK_RUN combining marks in a row. NFKC
+    (and NFD alike) takes quadratic time on such a run (a 1 MB attachment would stall the server
+    for minutes), so such a text counts as carrying the waiting grant, unread (RT-6.34 step 11).
+    Counted over each character's own decomposition, which is linear, not over the text's
+    (its reordering is the quadratic part); one pass over the non-ASCII stretches."""
+    known: dict[str, tuple[int, int, int]] = {}
+    for m in _NON_ASCII.finditer(text):
+        run = 0
+        for c in m.group():
+            size, lead, trail = known.get(c) or known.setdefault(c, _marks_of(c))
+            if run + lead > MAX_MARK_RUN:
+                return True
+            run = run + size if lead == size else trail
     return False
 
 
-def _spellings(text: str) -> list[str]:
+def _spellings(text: str) -> list[str] | None:
     """The text folded (NFKC, case) as written, and decoded once and twice: HTML character
     references (`&#45;`, `&Tab;`, which the chat renders) and percent-encoding. Each round
-    decodes the unfolded text, since reference names are case-sensitive (`&ZeroWidthSpace;`)."""
+    decodes the unfolded text, since reference names are case-sensitive (`&ZeroWidthSpace;`).
+    None when the text or a round's decoding holds a long run of marks (`_mark_run`), checked
+    before NFKC reads it: marks may appear only once decoded (`&#769;`, `%CC%81`)."""
     out: list[str] = []
-    raw = unicodedata.normalize("NFKC", text)
+    raw = text
     for _ in range(3):
+        if _mark_run(raw):
+            return None
+        raw = unicodedata.normalize("NFKC", raw)
         folded = raw.casefold()
         if out and folded == out[-1]:
             break
         out.append(folded)
-        raw = unicodedata.normalize("NFKC", unquote_plus(html.unescape(raw)))
+        raw = unquote_plus(html.unescape(raw))
     return out
 
 
@@ -1297,8 +1317,9 @@ _URL_BLANKS = str.maketrans("", "", "\t\n\r")  # a browser drops them inside a l
 def _link_texts(spelled: str) -> set[str]:
     """A spelling as a link reader sees it: the unseen characters dropped (`_unmarked`), the
     ideographic dots read as dots; once with tabs and line breaks kept (they may end a link)
-    and once without them (a browser drops them inside one)."""
-    text = _unmarked(spelled).translate(_LINK_CHARS)
+    and once without them (a browser drops them inside one). A backslash before a dot is
+    dropped: a Markdown escape (`kc\\.example\\.test`) renders as the plain dot."""
+    text = _unmarked(spelled).translate(_LINK_CHARS).replace("\\.", ".")
     return {text, text.translate(_URL_BLANKS)}
 
 
@@ -1334,11 +1355,12 @@ def _link_in(spelled: str, keys: set[tuple[str, ...]]) -> bool:
 
 def grant_in(grant: DeviceGrant, text: str) -> bool:
     """`Login.carries` for one grant (RT-6.34 step 11)."""
-    if _mark_run(text):
+    spellings = _spellings(text)
+    if spellings is None:  # a long run of marks: unread, counted as carrying the grant
         return True
     code = _SEPARATORS.sub("", unicodedata.normalize("NFKC", grant.user_code).casefold())
     links = _link_keys(grant)
-    for spelled in _spellings(text):
+    for spelled in spellings:
         if len(code) >= MIN_CODE_CHARS and code in _SEPARATORS.sub("", spelled):
             return True
         if links and _link_in(spelled, links):
