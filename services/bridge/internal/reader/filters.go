@@ -113,7 +113,7 @@ func (c *FilterCheck) Once(ctx context.Context, nc *nats.Conn) {
 		return // the bridge stops: nothing to tell
 	}
 	if err != nil {
-		c.refused(nc, err)
+		c.refused(err)
 		return
 	}
 	answers := FilterSubject(c.Prefix, KindAnswer, c.Home)
@@ -129,19 +129,31 @@ func (c *FilterCheck) Once(ctx context.Context, nc *nats.Conn) {
 	}
 }
 
-// refused logs a check that could not read the filters: the info right not
-// granted yet (a refused publish only reaches the connection's error, so the
-// request times out) names the right, anything else the error.
-func (c *FilterCheck) refused(nc *nats.Conn, err error) {
+// refused logs a check that could not read the filters: a request the server
+// refused names the right it lacks, a timeout whose cause the connection's
+// error could not tell names it as the likely cause, anything else the error.
+// The right is the last attribute of the line.
+func (c *FilterCheck) refused(err error) {
 	right := InfoRight(c.Stream, c.Home)
-	if last := nc.LastError(); errors.Is(err, nats.ErrTimeout) && errors.Is(last, nats.ErrPermissionViolation) &&
-		strings.Contains(last.Error(), right) {
+	switch {
+	case errors.Is(err, errNoRight):
 		c.Log.Warn("bridge: the home's consumer's filters not checked: the bridge's NATS user lacks the right; "+
 			"grant it in the server configuration", "home", c.Home, "right", right)
-		return
+	case errors.Is(err, errMaybeNoRight):
+		c.Log.Warn("bridge: the home's consumer's filters not checked: no answer in time; the right not "+
+			"granted is the likely cause", "home", c.Home, "error", err, "right", right)
+	default:
+		c.Log.Warn("bridge: the home's consumer's filters not checked", "home", c.Home, "error", err)
 	}
-	c.Log.Warn("bridge: the home's consumer's filters not checked", "home", c.Home, "error", err)
 }
+
+var (
+	// errNoRight: the server refused the info request, the right is missing.
+	errNoRight = errors.New("refused: the right is missing")
+	// errMaybeNoRight: no answer, and another refusal took the connection's
+	// last error before this one could be read, so the cause is not known.
+	errMaybeNoRight = errors.New("the right may be missing")
+)
 
 // filters asks the server for the consumer's info and returns its filters
 // (none: the whole stream).
@@ -150,12 +162,7 @@ func (c *FilterCheck) filters(ctx context.Context, nc *nats.Conn) ([]string, err
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
-	rctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	m, err := nc.RequestWithContext(rctx, InfoRight(c.Stream, c.Home), nil)
-	if errors.Is(err, context.DeadlineExceeded) {
-		err = nats.ErrTimeout
-	}
+	m, err := c.request(ctx, nc, timeout)
 	if err != nil {
 		return nil, err
 	}
@@ -208,4 +215,48 @@ func covers(f, want string) bool {
 		}
 	}
 	return len(ft) == len(wt)
+}
+
+// request sends the info request and waits for its answer. A refused publish
+// reaches only the connection's last error, which the server sends before it
+// answers the flush (as inbound.Confirmed reads it): a new error naming this
+// exact subject is this request's refusal. Several homes check at once, so
+// another home's refusal may take the last error first; then a timeout names
+// the right as the likely cause.
+func (c *FilterCheck) request(ctx context.Context, nc *nats.Conn, timeout time.Duration) (*nats.Msg, error) {
+	subject := InfoRight(c.Stream, c.Home)
+	inbox := nc.NewInbox()
+	sub, err := nc.SubscribeSync(inbox)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = sub.Unsubscribe() }()
+	before := nc.LastError()
+	if err := nc.PublishRequest(subject, inbox, nil); err != nil {
+		return nil, err
+	}
+	if err := nc.FlushTimeout(timeout); err != nil {
+		return nil, err
+	}
+	unsure := false
+	if after := nc.LastError(); after != nil && after != before && errors.Is(after, nats.ErrPermissionViolation) {
+		if strings.Contains(after.Error(), `"`+subject+`"`) {
+			return nil, errNoRight
+		}
+		unsure = true
+	}
+	rctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	m, err := sub.NextMsgWithContext(rctx)
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) && unsure:
+		return nil, fmt.Errorf("%w: %w", nats.ErrTimeout, errMaybeNoRight)
+	case errors.Is(err, context.DeadlineExceeded):
+		return nil, nats.ErrTimeout
+	case err != nil:
+		return nil, err
+	case m.Header.Get("Status") == "503":
+		return nil, nats.ErrNoResponders
+	}
+	return m, nil
 }

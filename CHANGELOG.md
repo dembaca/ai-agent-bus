@@ -14,7 +14,8 @@ before 0.5.0 are described in the git history.
   stops a home. After the update, give the bridge's NATS user the line
   `"$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>"` (once per home, like its other `<HOME>`
   lines, `services/auth/nats-server.example.conf`) and reload the server; until then the
-  bridge only logs a warning naming that right and mirrors as before.
+  bridge logs a warning naming that right (beside the connection's own error line
+  `bridge: NATS refused` for the refused request, per home and hour) and mirrors as before.
 
 - **New: the login command for OpenCode and pi (#555).** `/choirbus-login` shows this
   session's NATS login (state, reason, where to approve, a waiting link and code, how long

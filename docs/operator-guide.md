@@ -299,11 +299,13 @@ What it does, every setting and its NATS rights:
 
    The bridge checks the filter at its start and hourly: a home's consumer without it
    is an error line in its log naming the home and this command, and a line
-   `answers not noted: ~<home>` on `/healthz` (its status stays). The check reads the
+   `answers not noted: ~<home>` on `/healthz` (its status stays) until the next hourly
+   check after your edit, or restart the bridge. The check reads the
    consumer's info with the bridge user's line
    `"$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>"` (step 1); a server configuration
-   without it only gets a warning naming that right, and the home is mirrored as
-   before.
+   without it only gets a warning naming that right (beside the connection's own error
+   line `bridge: NATS refused` for the refused request, per home and hour), and the home
+   is mirrored as before.
 3. **Its signing key**, made with the bridge's own tool, which writes the seed to a
    file (mode 0600) and never to the terminal:
 

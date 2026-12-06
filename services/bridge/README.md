@@ -102,7 +102,9 @@ everyone sees each answer given in their name ([RT-6.42 step 14](../../docs/arc4
 It checks that filter at its start and hourly with the info of its own home's consumer
 (`$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>`, its one consumer-info right): a consumer
 without it is an error in the log with the `nats consumer edit` command and a line
-`answers not noted: ~<home>` on `/healthz`; without the right, a warning naming it.
+`answers not noted: ~<home>` on `/healthz` (until the next hourly check or a restart);
+without the right, a warning naming it, beside the connection's own `bridge: NATS refused`
+error line for the refused request.
 
 ## How it starts
 

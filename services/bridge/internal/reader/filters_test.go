@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"net"
 	"strings"
 	"sync"
 	"testing"
@@ -234,5 +235,96 @@ func TestAnotherFailureIsAWarningWithTheError(t *testing.T) {
 	if !strings.Contains(out, "level=WARN") || !strings.Contains(out, "error=") ||
 		strings.Contains(out, "right=") || strings.Count(out, "\n") != 1 {
 		t.Fatalf("want one warning with the error: %s", out)
+	}
+}
+
+// Two homes without the right check at once: each warning names its own
+// home's right, also when one refusal took the connection's last error before
+// the other was read, and a home "a" never matches bridge_ab's refusal.
+func TestTwoHomesWithoutTheRightEachNameTheirOwn(t *testing.T) {
+	_, bridge, _ := filterLab(t, false)
+	l := &logs{}
+	var wg sync.WaitGroup
+	for _, home := range []string{"a", "ab"} {
+		c := checkOn(l, make(chan bool, 4), nil)
+		c.Home = home
+		wg.Add(1)
+		go func() { defer wg.Done(); c.Once(context.Background(), bridge) }()
+	}
+	wg.Wait()
+	lines := strings.Split(strings.TrimSpace(l.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("want two warnings: %s", l.String())
+	}
+	for _, home := range []string{"a", "ab"} {
+		found := false
+		for _, line := range lines {
+			if strings.Contains(line, " home="+home+" ") {
+				found = true
+				if !strings.Contains(line, "level=WARN") || !strings.HasSuffix(line, " right="+InfoRight("BUS", home)) {
+					t.Errorf("home %s's warning does not name its own right: %s", home, line)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("no warning for home %s: %s", home, l.String())
+		}
+	}
+}
+
+// Once the right is granted, an old refusal still in the connection's last
+// error does not make a later timeout read as the right missing.
+func TestATimeoutAfterTheRightWasGrantedIsNotCalledMissingRight(t *testing.T) {
+	deny := &natsserver.Permissions{Publish: &natsserver.SubjectPermission{Allow: []string{">"},
+		Deny: []string{"$JS.API.CONSUMER.INFO.>"}}}
+	opts := func(bridgePerms *natsserver.Permissions, port int) *natsserver.Options {
+		return &natsserver.Options{Host: "127.0.0.1", Port: port, NoLog: true, NoSigs: true,
+			Users: []*natsserver.User{{Username: "admin", Password: "pw"},
+				{Username: "bridge", Password: "pw", Permissions: bridgePerms}}}
+	}
+	srv, err := natsserver.NewServer(opts(deny, -1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.Start()
+	if !srv.ReadyForConnections(5 * time.Second) {
+		t.Fatal("nats-server not ready")
+	}
+	t.Cleanup(srv.Shutdown)
+	admin, err := nats.Connect(srv.ClientURL(), nats.UserInfo("admin", "pw"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(admin.Close)
+	// a JetStream that never answers: the request times out once it may be sent
+	if _, err := admin.SubscribeSync(InfoRight("BUS", "home")); err != nil {
+		t.Fatal(err)
+	}
+	_ = admin.Flush()
+	bridge, err := nats.Connect(srv.ClientURL(), nats.UserInfo("bridge", "pw"),
+		nats.ErrorHandler(func(*nats.Conn, *nats.Subscription, error) {}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(bridge.Close)
+
+	l := &logs{}
+	c := checkOn(l, make(chan bool, 4), nil)
+	c.Once(context.Background(), bridge)
+	if out := l.String(); !strings.Contains(out, "lacks the right") {
+		t.Fatalf("without the right: %s", out)
+	}
+	// the operator grants the right and reloads the server
+	allow := &natsserver.Permissions{Publish: &natsserver.SubjectPermission{Allow: []string{">"}}}
+	if err := srv.ReloadOptions(opts(allow, srv.Addr().(*net.TCPAddr).Port)); err != nil {
+		t.Fatal(err)
+	}
+	l2 := &logs{}
+	c = checkOn(l2, make(chan bool, 4), nil)
+	c.Once(context.Background(), bridge)
+	out := l2.String()
+	if !strings.Contains(out, "level=WARN") || !strings.Contains(out, "timeout") ||
+		strings.Contains(out, "lacks the right") || strings.Contains(out, "likely cause") || strings.Contains(out, "right=") {
+		t.Fatalf("a timeout with the right granted reads as the right missing: %s", out)
 	}
 }
