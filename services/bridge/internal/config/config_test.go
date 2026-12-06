@@ -235,17 +235,16 @@ func TestTheAdminTokenIsNotThePostingToken(t *testing.T) {
 }
 
 // #597: the bridge reads the hosts' own CB_CROWN_BEAT_SEC as
-// lease.crown_beat_sec does: digits only, at least 15 s, else 60 s.
+// lease.crown_beat_sec does: unset 60 s, digits at least 15 s. A value the two
+// could read differently (blanks, signs, other scripts' digits, too big) is
+// refused, never read as 60 s.
 func TestTheCrownBeatIsTheHostsSetting(t *testing.T) {
 	base := map[string]string{
 		"CB_BRIDGE_NATS_URL": "tls://nats.example:4222", "CB_BRIDGE_NATS_SEED_FILE": "/run/seed",
 		"CB_BRIDGE_MM_URL": "https://chat.example", "CB_BRIDGE_MM_TOKEN_FILE": "/run/token",
 		"CB_BRIDGE_MM_TEAM": "ai-agents", "CB_BRIDGE_HOMES": "nats-pilot",
 	}
-	for v, want := range map[string]time.Duration{"": 60 * time.Second, "30": 30 * time.Second,
-		"5": 15 * time.Second, "15": 15 * time.Second, "-30": 60 * time.Second, "+30": 60 * time.Second,
-		"30s": 60 * time.Second, " 30": 60 * time.Second, "abc": 60 * time.Second, "0": 15 * time.Second,
-		"99999999999999999999": 60 * time.Second} {
+	load := func(v string) (Config, error) {
 		env := map[string]string{}
 		for k, val := range base {
 			env[k] = val
@@ -253,9 +252,18 @@ func TestTheCrownBeatIsTheHostsSetting(t *testing.T) {
 		if v != "" {
 			env["CB_CROWN_BEAT_SEC"] = v
 		}
-		c, err := Load(mapEnv(env, nil))
-		if err != nil || c.CrownBeat != want {
+		return Load(mapEnv(env, nil))
+	}
+	for v, want := range map[string]time.Duration{"": 60 * time.Second, "30": 30 * time.Second,
+		"5": 15 * time.Second, "15": 15 * time.Second, "0": 15 * time.Second, "086400": 86400 * time.Second} {
+		if c, err := load(v); err != nil || c.CrownBeat != want {
 			t.Errorf("%q: %s %v, want %s", v, c.CrownBeat, err, want)
+		}
+	}
+	for _, v := range []string{"-30", "+30", "30s", " 30", "30 ", "abc", "٣٠", "²",
+		"86401", "99999999999999999999"} {
+		if _, err := load(v); err == nil || !strings.Contains(err.Error(), "CB_CROWN_BEAT_SEC") {
+			t.Errorf("%q: %v, want refused", v, err)
 		}
 	}
 }

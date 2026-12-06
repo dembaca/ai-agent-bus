@@ -61,7 +61,7 @@ func (c *crownClaims) run(ctx context.Context, wg *sync.WaitGroup, nc *nats.Conn
 // for the goal record (RT-6.38 step 12, #597).
 func newClaims(cfg config.Config, snapshot *presence.Snapshot) *presence.Claims {
 	return &presence.Claims{Presence: snapshot, Member: snapshot.CrownMember, MembersRead: snapshot.MembersRead,
-		Beat: cfg.CrownBeat}
+		PresencesRead: snapshot.PresencesRead, Beat: cfg.CrownBeat}
 }
 
 // goalWriter is the goal record's writer (RT-6.46): the home's crown holder by

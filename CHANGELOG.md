@@ -106,10 +106,13 @@ before 0.5.0 are described in the git history.
   read the plain claim order, so for up to a crown beat after a handover they showed the 👑
   on the agent first in that order and refused the taker's header line and goal record. The
   bridge now mirrors the sessions' view of #588 and #593 (RT-6.38 step 12, RT-6.6): it reads
-  `take` and `to` in a claim, records a handover live (not from a replay) from the claim
-  order's first, and while it counts names its taker for two crown beats from the later of
-  the release and the take. It reads the hosts' own `CB_CROWN_BEAT_SEC` for that, with no
-  setting of its own: set it alike on the hosts and the bridge (operator guide, chapter 6).
+  `take` and `to` in a claim (a `to` naming a reserved name such as `member`, or one starting
+  `person-`, names nobody, as on the hosts), records a handover live (not from a replay, and
+  not in the first 90 s after its start, before every agent's presence arrived) from the
+  claim order's first, and while it counts names its taker for two crown beats from the
+  later of the release and the take. It reads the hosts' own `CB_CROWN_BEAT_SEC` for that,
+  with no setting of its own: set it alike on the hosts and the bridge (operator guide,
+  chapter 6); a value other than the digits 0-9, or above a day, stops the bridge's start.
   The status mirror, the header line and the goal record now also count a membership of the
   home as the crown record does, so a claimant that is no member is skipped. The crown
   record itself stays the raw claim order.

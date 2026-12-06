@@ -94,7 +94,8 @@ func TestTheCrownsMembershipIsWired(t *testing.T) {
 	snap.ObservedMember("home", "b", now, 1)
 	cfg := config.Config{Homes: []string{"home"}, CrownBeat: 30 * time.Second}
 	claims := newClaims(cfg, snap)
-	if claims.Presence == nil || claims.Member == nil || claims.MembersRead == nil || claims.Beat != 30*time.Second {
+	if claims.Presence == nil || claims.Member == nil || claims.MembersRead == nil || claims.PresencesRead == nil ||
+		claims.Beat != 30*time.Second {
 		t.Fatalf("claims %+v", claims)
 	}
 	claims.Clock = func() time.Time { return now }

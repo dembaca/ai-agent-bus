@@ -28,6 +28,31 @@ const ClaimKeep = 24 * time.Hour
 // mcp/tests/testdata/bridge-crown.jws carries the widest name).
 var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
+// reservedNames are the subject tokens no agent's name may equal, in any case
+// (#274): the MCP server's natsbus.RESERVED_NAMES and the login service's
+// callout reservedNames. A test on each side reads the other's list.
+var reservedNames = []string{
+	"account", "accounts", "ask", "attest", "bot", "bridge", "bus", "ch",
+	"console-metrics", "copied", "crown", "deliver", "directory", "dm", "hu",
+	"import", "mattermost", "member", "metrics", "moved", "notice", "person",
+	"planb", "presence", "req", "stats", "v1", "x",
+}
+
+// personNamePrefix is the login service's default person prefix, which the
+// MCP server refuses always (natsbus.PERSON_NAME_PREFIX).
+const personNamePrefix = "person-"
+
+// agentOK is natsbus.agent_ok without configured prefixes: nameRE's form, no
+// reserved name and not the person prefix first, in any case. A claim's to
+// names a taker only by it, as the sessions read it (RT-6.38 step 12).
+func agentOK(name string) bool {
+	if !nameRE.MatchString(name) {
+		return false
+	}
+	low := strings.ToLower(name)
+	return !slices.Contains(reservedNames, low) && !strings.HasPrefix(low, personNamePrefix)
+}
+
 // ClaimSubject splits presence.crown.<channel>.<name>, a crown claim
 // (RT-6.38 step 1).
 func ClaimSubject(subject string) (channel, name string, ok bool) {
@@ -61,7 +86,7 @@ type Claim struct {
 
 // DecodeClaim reads a claim's body: a JSON object, as the MCP server reads it
 // (natsbus.decode_claim). A take that is not true, or a to that is no agent's
-// name, reads as absent, never as an error: the claim still counts, or the
+// name (agentOK), reads as absent, never as an error: the claim still counts, or the
 // claim order would differ from an older agent's.
 func DecodeClaim(body []byte) (Claim, error) {
 	var obj map[string]any
@@ -69,7 +94,7 @@ func DecodeClaim(body []byte) (Claim, error) {
 		return Claim{}, errors.New("a claim is no JSON object")
 	}
 	c := Claim{Take: obj["take"] == true}
-	if to, ok := obj["to"].(string); ok && nameRE.MatchString(to) {
+	if to, ok := obj["to"].(string); ok && agentOK(to) {
 		c.To = to
 	}
 	return c, nil
@@ -113,6 +138,11 @@ type Claims struct {
 	// (Snapshot.MembersRead); before that no handover is recorded, as every
 	// claimant would read as no member. nil waits for nothing.
 	MembersRead func() bool
+	// PresencesRead says the presences Presence reads are complete
+	// (Snapshot.PresencesRead); before that no handover is recorded, as a
+	// holder whose presence has not arrived yet would leave the second in the
+	// claim order first. nil waits for nothing.
+	PresencesRead func() bool
 	// Beat is the hosts' crown beat (CB_CROWN_BEAT_SEC); 0 is DefaultBeat.
 	// A handover names its taker the holder for two beats (HolderClaim).
 	Beat time.Duration
@@ -219,11 +249,11 @@ func (c *Claims) ObservedClaim(channel, name string, seq uint64, at time.Time, b
 // first is the claimer that may record a handover by a claim with body in the
 // channel's claims ch, before the claim is applied (ObservedClaim): the first
 // of the claim order, "" for a claim naming no taker, during a replay, before
-// the claims or the memberships were read or without the claim order's rule.
-// c.mu is held.
+// the claims, the memberships or the presences were read or without the claim
+// order's rule. c.mu is held.
 func (c *Claims) first(ch map[string]claim, channel string, body Claim) string {
 	if body.To == "" || c.staging != nil || !c.read || c.Presence == nil ||
-		c.MembersRead != nil && !c.MembersRead() {
+		c.MembersRead != nil && !c.MembersRead() || c.PresencesRead != nil && !c.PresencesRead() {
 		return ""
 	}
 	if q := qualified(ch, channel, c.Presence, CrownWindow, c.Member, c.now()); len(q) > 0 {

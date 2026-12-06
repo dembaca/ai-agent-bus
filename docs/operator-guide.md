@@ -323,7 +323,8 @@ What it does, every setting and its NATS rights:
    send a link: the bridge builds it from this setting alone
    ([RT-6.6 step 7](arc42/06-runtime-view.md#66-coordinator-crown-and-presence-lease)).
 7. **The crown beat**: `CB_CROWN_BEAT_SEC` is the hosts' own setting (default 60 s, at
-   least 15), no `CB_BRIDGE_` one; the bridge reads it too. When a holder hands the crown
+   least 15), no `CB_BRIDGE_` one; the bridge reads it too, and refuses to start on a value
+   other than the digits 0-9 or above a day (86400). When a holder hands the crown
    to an agent, the bridge shows the 👑 on that agent's bot and takes its header line and
    goal record from the release on, for two crown beats
    ([RT-6.38 step 12](arc42/06-runtime-view.md#638-the-crown-of-a-home-over-nats)). Set it

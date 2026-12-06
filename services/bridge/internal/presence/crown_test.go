@@ -4,7 +4,11 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -49,6 +53,14 @@ func TestDecodeClaimTakeAndTo(t *testing.T) {
 		`{"v":1,"take":false,"to":""}`:       {},
 		`{"v":1,"to":"agent b"}`:             {},
 		`{"v":1,"to":"agent-b\n"}`:           {},
+		// natsbus.agent_ok: no reserved name, no person prefix, in any case
+		`{"v":1,"take":true,"to":"member"}`: {Take: true},
+		`{"v":1,"to":"Crown"}`:              {},
+		`{"v":1,"to":"console-metrics"}`:    {},
+		`{"v":1,"to":"person-alice"}`:       {},
+		`{"v":1,"to":"PERSON-alice"}`:       {},
+		`{"v":1,"to":"members"}`:            {To: "members"},
+		`{"v":1,"to":"persons"}`:            {To: "persons"},
 	} {
 		if got, err := DecodeClaim([]byte(body)); err != nil || got != want {
 			t.Errorf("%s: %+v %v, want %+v", body, got, err, want)
@@ -435,5 +447,92 @@ func TestNoHandoverBeforeTheMembershipsWereRead(t *testing.T) {
 	e.claim("b", Claim{To: "c"}) // b is first now (b, c, a)
 	if h := e.c.handovers["home"]; h.from != "b" || h.to != "c" {
 		t.Fatalf("handover %+v", h)
+	}
+}
+
+// #597: agentOK refuses what the MCP server's natsbus.agent_ok refuses. The
+// lists are read from natsbus.py as text, so neither side drifts alone; the
+// MCP side's test_natsbus.py reads this file's list back.
+func TestTheReservedNamesAreTheMCPServers(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "mcp", "src", "choirbus", "natsbus.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := regexp.MustCompile(`(?s)\nRESERVED_NAMES = frozenset\(\((.*?)\)\)`).FindSubmatch(src)
+	prefix := regexp.MustCompile(`\nPERSON_NAME_PREFIX = "([^"]*)"`).FindSubmatch(src)
+	if block == nil || prefix == nil {
+		t.Fatal("natsbus.py: RESERVED_NAMES or PERSON_NAME_PREFIX not found")
+	}
+	var py []string
+	for _, m := range regexp.MustCompile(`"([^"]+)"`).FindAllSubmatch(block[1], -1) {
+		py = append(py, string(m[1]))
+	}
+	slices.Sort(py)
+	if !slices.Equal(py, slices.Sorted(slices.Values(reservedNames))) {
+		t.Fatalf("reservedNames %v, natsbus.RESERVED_NAMES %v", reservedNames, py)
+	}
+	if string(prefix[1]) != personNamePrefix {
+		t.Fatalf("personNamePrefix %q, natsbus.PERSON_NAME_PREFIX %q", personNamePrefix, prefix[1])
+	}
+	for _, r := range reservedNames {
+		if agentOK(r) || agentOK(strings.ToUpper(r)) || !agentOK(r+"0") {
+			t.Errorf("%q: agentOK wrong", r)
+		}
+	}
+}
+
+// #597: a reserved name in to never records a handover, so it cannot replace
+// one that still counts (the sessions keep it too).
+func TestAReservedToKeepsTheHandover(t *testing.T) {
+	e := newHandover(t)
+	e.at(10 * time.Second)
+	e.claim("c", Claim{Take: true})
+	e.claim("a", Claim{To: "c"}) // a hands to c; order b, c, a
+	c, err := DecodeClaim([]byte(`{"v":1,"to":"member"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.claim("b", c)
+	if h := e.c.handovers["home"]; h.from != "a" || h.to != "c" {
+		t.Fatalf("handover %+v", h)
+	}
+}
+
+// #597: after a start the presences arrive only with each agent's next one;
+// until the reader listened for CrownWindow no handover is recorded, as the
+// real first may not be in the snapshot yet.
+func TestNoHandoverBeforeThePresencesWereRead(t *testing.T) {
+	e := newHandover(t)
+	read := false
+	e.c.PresencesRead = func() bool { return read }
+	e.at(10 * time.Second)
+	e.claim("c", Claim{Take: true})
+	e.claim("a", Claim{To: "c"})
+	if len(e.c.handovers) != 0 {
+		t.Fatalf("recorded before the presences were read: %v", e.c.handovers)
+	}
+	read = true
+	e.claim("b", Claim{To: "c"}) // b is first now (b, c, a)
+	if h := e.c.handovers["home"]; h.from != "b" || h.to != "c" {
+		t.Fatalf("handover %+v", h)
+	}
+}
+
+func TestThePresencesAreReadOneCrownWindowAfterTheSubscription(t *testing.T) {
+	clk := t0
+	s := New()
+	s.Clock = func() time.Time { return clk }
+	if s.PresencesRead() {
+		t.Fatal("read before the subscription")
+	}
+	s.MarkPresencesSubscribed()
+	clk = clk.Add(CrownWindow - time.Second)
+	s.MarkPresencesSubscribed() // a later call keeps the first time
+	if s.PresencesRead() {
+		t.Fatal("read before CrownWindow passed")
+	}
+	clk = clk.Add(time.Second)
+	if !s.PresencesRead() {
+		t.Fatal("not read after CrownWindow")
 	}
 }

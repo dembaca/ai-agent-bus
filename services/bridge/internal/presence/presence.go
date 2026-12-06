@@ -58,6 +58,8 @@ type Snapshot struct {
 	seenAt  time.Time                    // the local time seen was last advanced
 	// membersRead: the memberships' replay was read to its end once.
 	membersRead bool
+	// presencesFrom: the local time the presence reader first subscribed.
+	presencesFrom time.Time
 	// Clock is the local clock; nil is time.Now (tests set it).
 	Clock func() time.Time
 }
@@ -201,6 +203,27 @@ func (s *Snapshot) MembersRead() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.membersRead
+}
+
+// MarkPresencesSubscribed says the presence reader's subscription is active
+// (Reader.Run); a later call keeps the first time. The operator's consumer is
+// not recreated at a bridge start, so the snapshot fills only as each agent
+// sends its next presence (every 30 s, natsbus.HEARTBEAT_SEC).
+func (s *Snapshot) MarkPresencesSubscribed() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.presencesFrom.IsZero() {
+		s.presencesFrom = s.clock()
+	}
+}
+
+// PresencesRead says the reader has listened for CrownWindow since it
+// subscribed: every presence the claim order counts as fresh arrived since, so
+// none is missing that a session sees (#597). False before the subscription.
+func (s *Snapshot) PresencesRead() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return !s.presencesFrom.IsZero() && s.clock().Sub(s.presencesFrom) >= CrownWindow
 }
 
 // Get reads one name's presence.
