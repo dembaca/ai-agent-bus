@@ -672,7 +672,7 @@ func TestRemoveOwner(t *testing.T) {
 
 type failingConsumers struct{}
 
-func (failingConsumers) ReconcileGoals(context.Context, string, string, string, []string, string, map[string]uint64) (bool, error) {
+func (failingConsumers) ReconcileGoals(context.Context, string, string, consumers.Identity, []string, string, map[string]uint64) (bool, error) {
 	return false, errors.New("jetstream is down")
 }
 
