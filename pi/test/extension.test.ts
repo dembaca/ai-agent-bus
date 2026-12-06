@@ -15,7 +15,7 @@ import { busFile as ocBusFile } from "../../opencode/plugin/choirbus.ts"
 import mattermostAgentBus, { busFile, busRoot, create, envFirst, EnvConflict, EnvRefused, fileFirst, hookApi, keyless, MCP_TIMEOUT_SEC, mcpConfig, secretCommand, SERVER, SKILL,
   chars, timing, venvDir, waitSec, wakeBackoffMs, contextSegments, COORDINATION, Meter, OVERHEAD, requestSplit, Segments,
   TASK, toolCategory, waitResult, busTool, pyJson, BUILD_INFO, BUILD_PINS_FILE, busPackage, packageCommand, PINS_FILE,
-  finder, readPackage, START_FILE, UV_KEPT, UV_LEAST } from "../choirbus.ts"
+  finder, readPackage, START_FILE, UV_KEPT, UV_LEAST, loginLines, LOGIN_COMMAND, LOGIN_NO_SERVER, LOGIN_USAGE } from "../choirbus.ts"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = dirname(dirname(HERE))
@@ -38,6 +38,8 @@ let dropped = 0
 // An answer of { [LATER]: ms, body } goes out after ms; `done` lists the calls
 // in the order their answers went out (a real server applies a state then).
 const LATER = Symbol("later")
+// An answer of { [STATUS]: code, body } goes out with that status (a 503 with a body).
+const STATUS = Symbol("status")
 let done: Call[] = []
 
 const until = async (cond: () => boolean, what: string, ms = 3000) => {
@@ -93,6 +95,10 @@ before(async () => {
         })
         return
       }
+      if (answer?.[STATUS]) {
+        res.writeHead(answer[STATUS], { "Content-Type": "application/json" }).end(JSON.stringify(answer.body))
+        return
+      }
       if (answer === undefined) res.writeHead(503).end('{"error":"no bus session"}')
       else res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(answer))
     })
@@ -133,6 +139,7 @@ function fakePi(env: Record<string, string | undefined> = { CB_BUS_ENDPOINT: end
                 here = join(REPO, "pi", "choirbus.ts")) {
   const handlers: Record<string, Array<(e: any, c: any) => any>> = {}
   const registered: Array<{ name: string; config: any }> = []
+  const commands: Record<string, any> = {}
   const sent: Array<{ text: string; opts: any }> = []
   const messages: Array<{ message: any; opts: any }> = []
   const box = { idle: true, usage: undefined as any, notes: [] as string[] }
@@ -144,6 +151,7 @@ function fakePi(env: Record<string, string | undefined> = { CB_BUS_ENDPOINT: end
       return () => {}
     },
     registerMcpServer: (name: string, config: any) => registered.push({ name, config }),
+    registerCommand: (name: string, options: any) => (commands[name] = options),
     sendUserMessage: (text: string, opts?: any) => sent.push({ text, opts }),
     sendMessage: (message: any, opts?: any) => messages.push({ message, opts }),
   }
@@ -154,7 +162,7 @@ function fakePi(env: Record<string, string | undefined> = { CB_BUS_ENDPOINT: end
     return out
   }
   live.push(() => emit("session_shutdown", { reason: "quit" }))
-  return { pi, ext, emit, registered, sent, messages, box, handlers, ctx: ctx as any }
+  return { pi, ext, emit, registered, sent, messages, box, handlers, commands, ctx: ctx as any }
 }
 
 const started = async (env?: Record<string, string | undefined>) => {
@@ -1121,4 +1129,53 @@ test("RT-6.34: a grant that starts after the session start reaches the TUI at th
   await until(() => calls.some((c) => c.method === "POST" && c.path === "/v1/login/shown"), "the shown mark")
   assert.equal(rest().filter((p) => p === "GET /v1/login").length, 0, "no separate login read")
   answers["/v1/turn-end"] = undefined
+})
+
+// The login command (RT-6.34 step 10, #555): the lines of bin/choirbus-login.sh for the same
+// answer (tests/vectors/login-lines.json), in the UI alone, never in the model's context.
+const LOGIN_CASES = JSON.parse(readFileSync(join(REPO, "tests", "vectors", "login-lines.json"), "utf8")).cases
+
+test("RT-6.34 step 10, #555: loginLines gives the script's lines for every shared case", () => {
+  for (const c of LOGIN_CASES) assert.deepEqual(loginLines(c.body), c.lines, c.name)
+})
+
+test("RT-6.34 step 10, #555: /choirbus-login shows the state and starts a new approval, in the UI alone", async () => {
+  const f = await started()
+  const cmd = f.commands[LOGIN_COMMAND]
+  assert.ok(cmd, "the command is registered")
+  assert.deepEqual(cmd.getArgumentCompletions("ag"), [{ value: "again", label: "again" }])
+  const waiting = LOGIN_CASES[0]
+  answers["/v1/login/state"] = waiting.body
+  answers["/v1/login/again"] = { state: "starting", reason: "a new approval starts" }
+  await cmd.handler("", f.ctx)
+  assert.equal(f.box.notes.at(-1), waiting.lines.join("\n"))
+  await cmd.handler(" again ", f.ctx)
+  assert.deepEqual(bodies("/v1/login/again"), [{}])
+  assert.equal(f.box.notes.at(-1), "Login state: starting\nReason: a new approval starts")
+  await cmd.handler("now", f.ctx)
+  assert.equal(f.box.notes.at(-1), LOGIN_USAGE)
+  // Without a NATS login the server answers 503 with the state: shown, not "no server".
+  const none = LOGIN_CASES.find((c: any) => c.status === 503)
+  answers["/v1/login/again"] = { [STATUS]: 503, body: none.body }
+  await cmd.handler("again", f.ctx)
+  assert.equal(f.box.notes.at(-1), none.lines.join("\n"))
+  answers["/v1/login/state"] = answers["/v1/login/again"] = undefined
+  // Nothing of it reaches the model: no message, no user message.
+  assert.equal(f.sent.length, 0)
+  assert.ok(f.messages.every((m) => !JSON.stringify(m).includes("BCDF-GHJK")))
+})
+
+test("RT-6.34 step 10, #555: /choirbus-login without a server or a UI", async () => {
+  const f = fakePi()
+  const cmd = f.commands[LOGIN_COMMAND]
+  await cmd.handler("", f.ctx) // before session_start: no hook API yet
+  assert.equal(f.box.notes.at(-1), LOGIN_NO_SERVER)
+  const warned: string[] = []
+  const warn = mock.method(console, "warn", (m: string) => warned.push(m))
+  try {
+    await cmd.handler("", { ...f.ctx, hasUI: false, ui: { notify: () => assert.fail("no UI to notify") } })
+  } finally {
+    warn.mock.restore()
+  }
+  assert.ok(warned.some((m) => m.includes(`/${LOGIN_COMMAND} ran`)), warned.join("|"))
 })

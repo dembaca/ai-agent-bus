@@ -246,6 +246,61 @@ export const CLIENT_HEADER = "X-Bus-Client-Session"
 export const theftKeysOf = (r: any): string[] =>
   Array.isArray(r?.theft_keys) ? r.theft_keys.filter((k: unknown): k is string => typeof k === "string") : []
 
+// The login command (RT-6.34 step 10, #555): `/choirbus-login [again]` shows this session's NATS
+// login as bin/choirbus-login.sh prints it for Claude Code's `/choirbus:login`: only the named
+// fields of the server's answer, never the answer itself, so nothing else it might carry is shown.
+// tests/vectors/login-lines.json holds the lines all three must print for the same answer.
+export const LOGIN_COMMAND = "choirbus-login"
+export const LOGIN_USAGE = `usage: /${LOGIN_COMMAND} [again]`
+export const LOGIN_NO_SERVER = "No MCP server of this session answers, so its login state is not known here."
+const LOGIN_STATES = new Set(["token", "waiting", "cooling", "error", "starting", "none"])
+
+// One field as one printable line, as the script's jq: a number in whole units, a string as it is,
+// control characters dropped, at most 300 characters; "" for anything else.
+export function loginField(r: any, k: string): string {
+  const v = r?.[k]
+  const s = typeof v === "number" ? (Number.isFinite(v) ? String(Math.floor(v)) : "") : typeof v === "string" ? v : ""
+  return Array.from(s.replace(/\p{Cc}/gu, "")).slice(0, 300).join("")
+}
+
+// The link and the code together, or neither: an https link and a device-flow code, as the
+// server checked them; the person opens the link and types the code there.
+function linkAndCode(r: any): string[] {
+  const link = loginField(r, "link")
+  const code = loginField(r, "code")
+  if (!/^https:\/\/\S+$/.test(link) || !/^[A-Za-z0-9]{4,10}(-[A-Za-z0-9]{4,10})?$/.test(code)) return []
+  return [`Link: ${link}`, `Code: ${code}`, "To approve: open the link, log in and type the code."]
+}
+
+// The lines for an answer of /v1/login/state or /v1/login/again; null without a known state.
+export function loginLines(r: any): string[] | null {
+  const state = loginField(r, "state")
+  if (!LOGIN_STATES.has(state)) return null
+  const out = [`Login state: ${state}`]
+  const reason = loginField(r, "reason")
+  if (reason) out.push(`Reason: ${reason}`)
+  const by = loginField(r, "by")
+  if (by === "link") out.push("Approve at: this machine (the device login)")
+  if (by === "approval") out.push("Approve at: the responsible human's direct message")
+  out.push(...linkAndCode(r))
+  const expires = loginField(r, "expires_in")
+  if (/^[0-9]+$/.test(expires)) out.push(`Good for: ${expires} s`)
+  const again = loginField(r, "again_in")
+  if (/^[0-9]+$/.test(again)) out.push(`New approval possible in: ${again} s`)
+  return out
+}
+
+// The command's text for its argument: the state, or a new approval with `again` (at most 4 an
+// hour, never while one waits, a token is held or the cooldown runs: the server decides).
+export async function loginCommand(bus: (method: "GET" | "POST", path: string, body?: Json) => Promise<Json | null>,
+                                   args: string): Promise<string> {
+  const arg = args.trim()
+  if (arg !== "" && arg !== "again") return LOGIN_USAGE
+  const r = arg === "again" ? await bus("POST", "/v1/login/again", {}) : await bus("GET", "/v1/login/state")
+  if (r === null) return LOGIN_NO_SERVER
+  return loginLines(r)?.join("\n") ?? "The MCP server gave no login state."
+}
+
 export function hookApi(env: Env, directory: string, missing: () => void = () => {},
                         client: { session?: () => string; forbidden?: () => void } = {}) {
   // signal: ends the call when it aborts (an unload, a shutdown), as the timeout does.
@@ -288,8 +343,10 @@ export function hookApi(env: Env, directory: string, missing: () => void = () =>
       if (res.status === 403 && (await res.json().catch(() => null))?.client_session === "refused") client.forbidden?.()
       if (res.status !== 200) {
         // A turn end without a bus session still carries the login line (#198, plan B):
-        // the caller reads `login` and treats `error` as the failed check it is.
-        if (res.status === 503 && path.startsWith("/v1/turn-end"))
+        // the caller reads `login` and treats `error` as the failed check it is. The login
+        // routes answer 503 without a NATS login in this session, with its state `none` and
+        // the reason (RT-6.34 step 10): the login command shows them, not "no server".
+        if (res.status === 503 && /^\/v1\/(turn-end|login\/(state|again))(\?|$)/.test(path))
           return (await res.json().catch(() => null)) as Json | null
         return null
       }
@@ -1344,6 +1401,21 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
       // the next turn goes without it
     }
   })
+
+  // The login command (RT-6.34 step 10, #555), for the person at the machine: pi runs it at
+  // once, also during a turn, and its lines go to ctx.ui.notify alone, never into the model's
+  // context. Without a UI there is nowhere to show them: the log says the command ran.
+  if (typeof (pi as any).registerCommand === "function") {
+    pi.registerCommand(LOGIN_COMMAND, {
+      description: "This session's bus login: its state, a waiting approval's link and code, or a new approval (again)",
+      getArgumentCompletions: (prefix: string) => ("again".startsWith(prefix.trim()) ? [{ value: "again", label: "again" }] : null),
+      handler: async (args: string, c: any) => {
+        const text = await loginCommand(bus, args)
+        if (c?.hasUI) c.ui.notify(text, "info")
+        else console.warn(`[${SERVER}] /${LOGIN_COMMAND} ran: no UI here to show the login state in`)
+      },
+    })
+  }
 
   pi.on("session_shutdown", () => {
     closed = true

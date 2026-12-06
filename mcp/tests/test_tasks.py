@@ -552,7 +552,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # it (RISK-33).
 # #285 (RT-6.11 step 8): SKILL.md and the instructions say an answer from the operator console is
 # the same reaction with `via: console`, judged alike; a pushed tag carries `via`.
-_MODEL_TEXT_SHA256 = "2fa6e5e6c0f247d8300e9772b1437197bf3d7bdabe6db553807da4449c508741"
+# The login command for OpenCode and pi (#555): the skill says only the person runs the login
+# command, in every harness, without naming one.
+_MODEL_TEXT_SHA256 = "9e2702d0beba11424a780dbf57c465c2e1526a3305aed0cc95c0227afd8e637b"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
