@@ -7955,7 +7955,11 @@ a restart or a new session applies it.
    repository's `claude plugin marketplace add <url> --scope project`, and
    auto-update through `/plugin` or managed settings, as the operator's trade-off and
    off by default: with it a fix, and a taken-over console's commit, reach every host
-   without anyone acting. For managed hosts the operator guide gives Claude Code's
+   without anyone acting. *Changed on 2026-12-06 (the owner's decision, ask
+   n1:ai-agent-bus-dev:10129, #643):* auto-update stays off as the project's rule, not
+   the operator's trade-off, since Claude Code checks no signature before a new plugin
+   version loads; the team repository's entry carries `"autoUpdate": false`, and only a
+   managed entry with it locks the person's toggle. For managed hosts the operator guide gives Claude Code's
    managed `strictKnownMarketplaces` with the console's URL, which no agent can
    write, beside a managed `extraKnownMarketplaces` entry. The skill says an agent
    proposes and runs none of them and edits no `extraKnownMarketplaces` or

@@ -5,7 +5,7 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
-- **Plugin auto-update stays off, also for team repositories (docs).** The operator guide, RISK-33 and the Claude Code adapter no longer present it as an operator's trade-off or a way to stay current: Claude Code checks no signature before a new plugin version loads, so updates go through the console's verified pin or a deliberate reinstall. The guide's team-repository step now has an example with `"autoUpdate": false` on the marketplace entry.
+- **Plugin auto-update stays off, also for team repositories (docs, #643).** The operator guide, the risk of the console as release path (RISK-33) and the Claude Code adapter no longer present it as an operator's trade-off: updates come from the console's verified pin, at a person's own `/plugin update`. The guide's team-repository step now has an example with `"autoUpdate": false` on the marketplace entry.
 - **The login service no longer takes a short key listing for the whole bucket (#579, RT-6.39,
   RT-6.34).** nats.go's `Keys` and `ListKeysFiltered` return part of a bucket with no error when
   the listing's subscription closes before its end marker, as when its flow control cannot be
@@ -40,8 +40,8 @@ before 0.5.0 are described in the git history.
   v0.111.0, answers 503 with a fixed text and never an older pin: a refresh fails and the
   installed plugin stays at its commit. `/healthz` adds a `marketplace:` line; without the
   repository the path is 404. The console now picks the code Claude Code hosts install, and
-  the marketplace's address is under no fingerprint: RISK-33. The operator guide leaves
-  auto-update off by default, as the operator's trade-off, and pins the console's URL on managed
+  the marketplace's address is under no fingerprint: RISK-33. The operator guide keeps
+  auto-update off, the project's rule (no signature is checked before a new plugin version loads), and pins the console's URL on managed
   hosts with Claude Code's `strictKnownMarketplaces`; a pin moved back takes hosts back at
   their next plugin update.
 
