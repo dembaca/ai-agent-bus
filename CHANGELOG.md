@@ -123,6 +123,22 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **NATS-only findings in the MCP server (#599).** An agent's text over NATS now goes through
+  the misleading-link guard and table fix the bot path applies (RT-6.15 step 8): posts,
+  replies, posts with files, DMs and their bridge relay, permission prompts and an ask's card
+  texts, so `[github.com/x](https://evil)` reaches people as `github.com/x (https://evil)`; post
+  ids stay as written. An ask's answer buttons stay as written on purpose: their labels are
+  plain text, never shown as markdown, as on the bot path. A session without a bot no longer tries the Mattermost catch-up of a
+  channel every 10 s, refused before any request: it skips it and logs once (RT-6.42 step 9).
+  `bus_info` without a bot carries `trusted_humans` and `attestation` (the login service's
+  record of the session over NATS), as SKILL.md promises (RT-6.18 step 13). `over_nats` says
+  where asks and agent DMs go by the home's plan B switches instead of "over Mattermost", and
+  the NATS port's docstring no longer says roster and people stay on Mattermost. The "not
+  here" answer names a NATS agent's home from its attestation (RT-6.21 step 3), and a mention
+  of a NATS name, which has no registrar prefix, suppresses a needless "Not woken" notice when
+  that agent trusts the author; nothing more is granted (RT-6.16 step 3). The release banner's
+  code cites RT-6.30 steps 3 and 6, which exist.
+
 - **Over NATS the taker holds the crown from the release on (#588).** When the holder released
   to an agent whose take was pending, every view kept the plain claim order until the agents
   ahead of the taker stepped aside at their next heartbeat (up to 60 s): a third agent older
