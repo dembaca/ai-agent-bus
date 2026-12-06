@@ -339,23 +339,35 @@ func listBound(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, wait)
 }
 
-// trim makes room for one more record of the owner.
-func (s *Store) trim(ctx context.Context, anchor string, at time.Time) error {
+// ownKeys lists the owner's records for trim; none (nil, nil) means no trim.
+func (s *Store) ownKeys(ctx context.Context, anchor string) ([]string, error) {
 	// a listing that stalls ends at its own deadline, before the caller's,
-	// so the notice can still be written below
+	// so the notice can still be written
 	lc, cancel := listBound(ctx)
 	defer cancel()
 	keys, err := kvlist.Keys(lc, s.kv, AnchorKey(anchor)+".*")
 	if errors.Is(err, jetstream.ErrNoKeysFound) {
-		return nil
+		return nil, nil
 	}
-	if errors.Is(err, kvlist.ErrShortListing) && ctx.Err() == nil {
+	if err != nil && ctx.Err() == nil {
 		// a theft notice lost is worse than one over the cap: no trim, the
-		// notice is written all the same (#579)
-		s.log.Warn("notices", "event", "short key listing", "anchor", strings.ReplaceAll(anchor, ".", "~"),
+		// notice is written all the same (#579). Also when the listing failed
+		// otherwise, as when its own bound ended while the watcher was still
+		// being made: the caller's context has time left to write.
+		event := "key listing failed"
+		if errors.Is(err, kvlist.ErrShortListing) {
+			event = "short key listing"
+		}
+		s.log.Warn("notices", "event", event, "anchor", strings.ReplaceAll(anchor, ".", "~"),
 			"error", err.Error())
-		return nil
+		return nil, nil
 	}
+	return keys, err
+}
+
+// trim makes room for one more record of the owner.
+func (s *Store) trim(ctx context.Context, anchor string, at time.Time) error {
+	keys, err := s.ownKeys(ctx, anchor)
 	if err != nil {
 		return err
 	}

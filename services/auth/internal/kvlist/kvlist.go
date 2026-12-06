@@ -37,7 +37,12 @@ var ErrShortListing = errors.New("kvlist: the key listing ended short")
 // count from the subscription's InitialConsumerPending, and when that call
 // fails the count stays 0, so the marker comes after the first key and the
 // listing is short with a sent marker. It cannot fail for a JetStream
-// subscription today (jetstream/kv.go, WatchFiltered).
+// subscription today (jetstream/kv.go, WatchFiltered). And nats.go sends the
+// marker once it has delivered as many messages as were pending at the start
+// (received >= initPending), counting every one, so a key rewritten during the
+// listing counts twice and the marker can come one key early per rewrite: the
+// listing then misses keys with no error. nats.go's own Keys errs the same
+// way, towards fewer keys.
 func Keys(ctx context.Context, kv jetstream.KeyValue, filters ...string) ([]string, error) {
 	// WatchFiltered writes the bucket's prefix into the slice it is given
 	w, err := kv.WatchFiltered(ctx, slices.Clone(filters), jetstream.IgnoreDeletes(), jetstream.MetaOnly())

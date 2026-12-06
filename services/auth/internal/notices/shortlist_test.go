@@ -24,6 +24,15 @@ func (k stuckKV) WatchFiltered(context.Context, []string, ...jetstream.WatchOpt)
 	return stuckWatcher(ch), nil
 }
 
+// slowKV is the bucket whose watcher is still being made when the listing's
+// own bound ends: WatchFiltered fails with that context's error.
+type slowKV struct{ jetstream.KeyValue }
+
+func (slowKV) WatchFiltered(ctx context.Context, _ []string, _ ...jetstream.WatchOpt) (jetstream.KeyWatcher, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
 type stuckWatcher chan jetstream.KeyValueEntry
 
 func (w stuckWatcher) Updates() <-chan jetstream.KeyValueEntry { return w }
@@ -65,6 +74,23 @@ func TestAStalledListingLeavesATwoSecondCallerTimeToWrite(t *testing.T) {
 		t.Fatalf("key %q, err %v", key, err)
 	}
 	if _, _, ok := record(t, s, "ann", key); !ok || !strings.Contains(logs.String(), "short key listing") {
+		t.Fatalf("written %v, logs %s", ok, logs.String())
+	}
+}
+
+// #579: a listing whose bound ends while its watcher is still being made fails
+// with a plain deadline, not ErrShortListing; the caller still has time, so
+// the trim is skipped, logged, and the notice written all the same.
+func TestAListingThatFailsBeforeItsWatcherStillWritesTheNotice(t *testing.T) {
+	s, _, _, logs := open(t)
+	s.kv = slowKV{KeyValue: s.kv}
+	c, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	key, err := s.Add(c, "ann", "host_key", "copied", "agent-a", time.Now())
+	if err != nil || key == "" {
+		t.Fatalf("key %q, err %v", key, err)
+	}
+	if _, _, ok := record(t, s, "ann", key); !ok || !strings.Contains(logs.String(), "key listing failed") {
 		t.Fatalf("written %v, logs %s", ok, logs.String())
 	}
 }
