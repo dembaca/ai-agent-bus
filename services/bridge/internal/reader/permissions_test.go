@@ -129,7 +129,8 @@ accounts {
 		t.Fatal(err)
 	}
 	if _, err := ajs.CreateOrUpdateConsumer(ctx, "BUS", jetstream.ConsumerConfig{
-		Name: "bridge_home", Durable: "bridge_home", FilterSubject: "bus.ch.home.*",
+		Name: "bridge_home", Durable: "bridge_home",
+		FilterSubjects: []string{"bus.ch.home.*", "bus.hu.home.*", "bus.ans.home.*"},
 		DeliverSubject: "deliver.bridge.home", DeliverPolicy: jetstream.DeliverNewPolicy,
 		AckPolicy: jetstream.AckExplicitPolicy, AckWait: 2 * time.Second, MaxAckPending: 8,
 	}); err != nil {
@@ -149,7 +150,7 @@ accounts {
 
 	s := &sink{got: make(chan [3]string, 4), react: make(chan string, 4)}
 	m := &mirror.Mirror{Home: "home", Prefix: "x_", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Sink: s, Store: kv, Links: mirror.LinksNone{}}
+		Sink: s, Store: kv, Links: mirror.LinksNone{}, Owners: noOwners{}, Usernames: noOwners{}, Answers: kv}
 	r := &Reader{Home: "home", Deliver: "deliver.bridge.home", Stream: "BUS", Log: m.Log, Mirror: m,
 		Store: kv, Prefix: "bus", PropsPrefix: "x_", Ready: make(chan struct{})}
 	cancel, done := startWith(t, context.Background(), bridgeNC, r)
@@ -165,6 +166,21 @@ accounts {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("no mirror with the documented rights")
+	}
+	// RT-6.42 step 14: a person's answer from the console comes through the
+	// consumer's third filter and is noted in the ask's thread, with no right
+	// beyond the delivery and the ack
+	if err := admin.Publish("bus.ans.home.alice", answerBody(1, "go")); err != nil {
+		t.Fatal(err)
+	}
+	_ = admin.Flush()
+	select {
+	case got := <-s.got:
+		if !strings.HasPrefix(got[0], "answered in the console by `alice`: go at ") || got[1] != "mm-n1:home:1" {
+			t.Fatalf("the console note: %+v", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no console note with the documented rights")
 	}
 	// and its ack lands: the consumer has nothing pending
 	deadline := time.Now().Add(3 * time.Second)
@@ -201,6 +217,12 @@ accounts {
 	}
 	_ = bridgeNC.Flush()
 	deniedOn(t, denied, "bus.ch.home.agent-b")
+	// nor may it answer an ask as a person
+	if err := bridgeNC.Publish("bus.ans.home.alice", answerBody(1, "go")); err != nil {
+		t.Fatal(err)
+	}
+	_ = bridgeNC.Flush()
+	deniedOn(t, denied, "bus.ans.home.alice")
 	// People onto NATS (RT-6.42 steps 4, 7 and 3): a person's event in its own
 	// home and the home's signal pass, another home's is refused; the seen
 	// bucket binds; the account records arrive through bridge_accounts, and
@@ -451,6 +473,11 @@ func documentedBridgeRights(t *testing.T, home string) (publish, subscribe []str
 	block := text[i:]
 	if end := strings.Index(block, "\n      }"); end > 0 {
 		block = block[:end]
+	}
+	// the home's consumer the operator is told to make carries the console's
+	// answers too (RT-6.42 step 14), so the bridge notes them
+	if !strings.Contains(text, `--filter 'bus.ans.<HOME>.*'`) {
+		t.Fatal("the example configuration's bridge_<HOME> has no bus.ans filter")
 	}
 	publish, subscribe = listIn(block, "publish:"), listIn(block, "subscribe:")
 	if len(publish) < 5 || len(subscribe) == 0 {

@@ -115,6 +115,18 @@ func TestClaimsNotReadWriteNothing(t *testing.T) {
 	e.want(t, "a")
 }
 
+// #597: before the memberships were read the mirror writes nothing: every
+// claimant would read as no member and its bot be cleared.
+func TestNothingIsWrittenBeforeTheMembershipsWereRead(t *testing.T) {
+	e := newEnv(t)
+	read := false
+	e.m.MembersRead = func() bool { return read }
+	e.pass(t, 0)
+	e.want(t, "a")
+	read = true
+	e.pass(t, 1)
+}
+
 func TestAFreshAgentShowsItsStatusOnce(t *testing.T) {
 	e := newEnv(t)
 	e.pass(t, 1)
@@ -334,4 +346,21 @@ func TestPlainCaseAndBullets(t *testing.T) {
 			t.Errorf("Plain(%q) = %q, want %q", in, got, want)
 		}
 	}
+}
+
+// RT-6.38 step 12, RT-6.6 (#597): right after the holder released to a taker
+// whose take is pending, the 👑 shows on the taker's bot, not on the claim
+// order's first.
+func TestTheCrownShowsOnTheTakerRightAfterTheRelease(t *testing.T) {
+	e := newEnv(t)
+	e.claims.Presence = e.snap
+	e.claims.Observed("home", "c", 5, now.Add(-30*time.Minute)) // ahead of the taker
+	e.snap.Observed("c", "o", "", presence.Online, now)
+	e.claims.ObservedClaim("home", "b", 3, now.Add(-30*time.Second), presence.Claim{Take: true})
+	e.snap.Observed("b", "o", "", presence.Online, now)
+	e.shown.Observed("b", &presence.Shown{Home: "home", Emoji: "ear", Text: "listening · ~home",
+		Until: now.Add(10 * time.Minute), Crown: true}, now)
+	e.claims.ObservedClaim("home", "a", 6, now, presence.Claim{To: "b"})
+	e.pass(t, 2)
+	e.want(t, "b", "status online", fmt.Sprintf("custom crown|coordinator · listening · ~home|%d", unix(10*time.Minute)))
 }

@@ -101,8 +101,15 @@ providers:
       - CB_NATS_CA_FILE          # only where the bus uses a private CA
   paths:
     ro:
-      - ~/.config/ai-agent-bus/nats-ca.pem   # the file CB_NATS_CA_FILE names
+      - ~/.config/choirbus/nats-ca.pem   # the file CB_NATS_CA_FILE names
 ```
+
+**Coming from ai-agent-bus** (0.110.0 or older): a grant you wrote that names an old path
+(`~/.local/state/mm-agent-bus`, a path under `ai-agent-bus`) or the old plugin
+(`--channels plugin:ai-agent-bus@…` after `--`) needs the new name, `choirbus`. The state
+folder in the sandbox's home moves by itself: the login store is copied once into
+`~/.local/state/choirbus/` and the old folder is still read until 0.113.0 (the
+[0.111.0 entry of the CHANGELOG](../CHANGELOG.md#01110)).
 
 Grant by grant:
 

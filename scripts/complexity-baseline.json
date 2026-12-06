@@ -19,9 +19,9 @@
   "console/web/src/App.tsx::App": [20],
   "console/web/src/prefs.ts::loadPrefs": [18],
   "console/web/src/ui/AgentList.tsx::AgentList": [28],
-  "console/web/src/ui/AgentList.tsx::AgentRow": [35],
+  "console/web/src/ui/AgentList.tsx::AgentRow": [33],
   "console/web/src/ui/Asks.tsx::Unfolded": [17],
-  "console/web/src/ui/Detail.tsx::Detail": [39],
+  "console/web/src/ui/Detail.tsx::Detail": [38],
   "console/web/src/ui/Detail.tsx::Today": [17],
   "console/web/src/ui/graph/model.ts::toFlow": [30],
   "mcp/src/choirbus/a2a.py::ask_card": [16],
@@ -176,8 +176,8 @@
   "services/auth/internal/app/callout.go::RunCallout": [36],
   "services/auth/internal/callout/binding.go::sweepBindings": [18],
   "services/auth/internal/callout/config.go::check": [23],
-  "services/auth/internal/callout/person.go::authorizePerson": [21],
-  "services/auth/internal/callout/service.go::authorize": [34],
+  "services/auth/internal/callout/person.go::authorizePerson": [19],
+  "services/auth/internal/callout/service.go::authorize": [33],
   "services/auth/internal/callout/service.go::grant": [17],
   "services/auth/internal/callout/theft.go::publishNotices": [16],
   "services/auth/internal/consumers/manager.go::ensureConsumer": [25],
@@ -232,7 +232,7 @@
   "services/bridge/internal/registrar/core/mandate.go::MandateCommand": [21],
   "services/bridge/internal/registrar/core/mandate.go::parseMandate": [16],
   "services/bridge/internal/registrar/core/service.go::Register": [34],
-  "services/bridge/internal/status/status.go::Pass": [22],
+  "services/bridge/internal/status/status.go::Pass": [21],
   "services/bridge/internal/store/store.go::Reaction": [17]
  }
 }

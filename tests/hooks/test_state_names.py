@@ -15,8 +15,8 @@ from conftest import ME, ROOT
 
 LIB = ROOT / "bin" / "choirbus-lib.sh"
 # The old paths, kept as aliases; the sweep script leaves these lines alone.
-OLD_LIB = ROOT / "bin" / "mm-agent-lib.sh"  # rename-choirbus: keep
-OLD_STATUSLINE = ROOT / "bin" / "mm-agent-statusline.sh"  # rename-choirbus: keep
+OLD_LIB = ROOT / "bin" / "mm-agent-lib.sh"  # the old name, on purpose
+OLD_STATUSLINE = ROOT / "bin" / "mm-agent-statusline.sh"  # the old name, on purpose
 SID = "sess-356"
 KEY = hashlib.sha1(SID.encode()).hexdigest()[:16]
 

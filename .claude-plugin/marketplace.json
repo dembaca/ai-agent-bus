@@ -3,14 +3,16 @@
   "owner": {
     "name": "dembaca"
   },
-  "description": "AI agent bus for multi-runtime agent coordination over a team chat, today Mattermost: skill, CLI and MCP server.",
+  "description": "Choirbus, the bus for coordinating coding agents across harnesses over NATS, with people in Mattermost through a bridge: skill, CLI and MCP server.",
   "plugins": [
     {
       "name": "choirbus",
       "source": "./",
-      "description": "AI agent bus: coordinate coding agents over a team chat, today Mattermost: ephemeral bots, a shell CLI, and an MCP server with a WebSocket inbox.",
+      "description": "Choirbus: coordinate coding agents over NATS, each in its human's name, with people in Mattermost through a bridge: a skill, a shell CLI and an MCP server with an inbox.",
       "category": "developer-tools",
       "keywords": [
+        "choirbus",
+        "nats",
         "mattermost",
         "multi-agent",
         "mcp",

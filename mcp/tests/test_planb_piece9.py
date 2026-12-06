@@ -383,7 +383,7 @@ def _older_with_bus_header(header: str, bus: str) -> str:
 def test_the_pinned_older_bus_part_is_the_tags(tag: str) -> None:
     root = Path(__file__).resolve().parents[2]
     # The tags are from before the rename to Choirbus (#356): the package's old path.
-    got = subprocess.run(["git", "-C", str(root), "show", f"{tag}:mcp/src/mattermost_ai_agent_bus/lease.py"],  # rename-choirbus: keep
+    got = subprocess.run(["git", "-C", str(root), "show", f"{tag}:mcp/src/mattermost_ai_agent_bus/lease.py"],  # the old name, on purpose
                          capture_output=True, text=True, check=False)
     if got.returncode != 0:
         pytest.skip(f"{tag} is not in this checkout: the pinned copy stands")

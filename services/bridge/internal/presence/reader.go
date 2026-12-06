@@ -45,6 +45,7 @@ func (r *Reader) Run(ctx context.Context, nc *nats.Conn) error {
 	if err := nc.Flush(); err != nil {
 		return fmt.Errorf("presence: subscribe %s: %w", r.Deliver, err)
 	}
+	r.Into.MarkPresencesSubscribed()
 	if r.Ready != nil {
 		close(r.Ready)
 	}

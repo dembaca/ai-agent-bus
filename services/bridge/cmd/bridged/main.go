@@ -114,7 +114,7 @@ func run(log *slog.Logger) error {
 	// crown holder's header line is written with its own bot; nil without
 	// the agents' own bots.
 	// The crown claims (crowns.go): one view for piece 9 and the crown records.
-	claims := &presence.Claims{}
+	claims := newClaims(cfg, snapshot)
 	p9 := newPiece9(cfg, log, client, bots, snapshot, planb, claims)
 	unreadOnDisconnect(nc, claims, attests)
 	if attestReaderOn(cfg) {
@@ -178,8 +178,7 @@ func run(log *slog.Logger) error {
 		// 9's switches say (crownClaims) - decide whether
 		// the sender is that holder, and only this write reaches the GOALS
 		// stream.
-		gw := &goal.Writer{Homes: cfg.Homes, Claims: claims, Presence: snapshot,
-			Prefix: cfg.GoalsPrefix, Publisher: goal.NATS{NC: nc}}
+		gw := goalWriter(cfg, claims, snapshot, goal.NATS{NC: nc})
 		handlers["goal"] = gw.Piece
 		fileCopies = true
 		// the history names files' ids by the same rule as the live event (RT-6.42 step 2, #528)
@@ -269,7 +268,10 @@ func run(log *slog.Logger) error {
 			Window: 90 * time.Second, TTL: 30 * time.Second}
 		mr := &mirror.Mirror{Home: home, Prefix: cfg.Prefix, Log: log, Sink: client, Store: kv, Links: lk,
 			Switches: planb, People: client, Directory: accounts, Targets: client, Copies: copies,
-			PostLinks: postLinks}
+			PostLinks: postLinks,
+			// RT-6.42 step 14: a console answer noted in the ask's thread, naming
+			// the person by the login service's account records.
+			Owners: accounts, Usernames: client, Answers: kv, Notes: client}
 		if bots != nil {
 			mr.Bots = bots
 		}

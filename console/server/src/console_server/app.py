@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
-from . import (answers, auth, build, config, fleet, httpd, notices, pin, served, stats_view,
+from . import (answers, auth, build, config, fleet, httpd, marketplace, notices, pin, served, stats_view,
                telemetry)
 from .metrics_service import MetricsService
 from .auth import Endpoints
@@ -136,11 +136,15 @@ class Console:
         self.pin = pin.load(settings.pin_tag, settings.pin_commit,
                             settings.pin_tag_file, settings.release_signers_file)
         self._served = served.body(settings, self.pin)
+        # Claude Code's marketplace from the same pin object, so the two cannot
+        # differ, under the same rate bound (ADR-015, the addition of 2026-12-06)
+        self._market = marketplace.answer(settings.marketplace_name,
+                                          settings.marketplace_repo, self.pin)
         self.bound = served.Bound.of(settings.trusted_proxies)
         self._own: dict[str, Callable[[dict[str, str], dict[str, str]],
                                       Awaitable[httpd.Response]]] = {
             "/v1/notices/confirm": self._confirm_notice, ANSWER_PATH: self._answer,
-            served.PATH: self._settings}
+            served.PATH: self._settings, marketplace.MARKETPLACE_PATH: self._marketplace}
         self.answer_bounds = answers.Bounds()  # RT-6.43 step 14: per person
 
     @property
@@ -560,8 +564,8 @@ class Console:
             # a pin that does not verify makes the console no less ready
             if self.settings.nats_url and not await self._nats_reachable():
                 return httpd.Response.text("the NATS server does not answer\n"
-                                           + self.pin.health(), 503)
-            return httpd.Response.text("ok\n" + self.pin.health())
+                                           + self._health(), 503)
+            return httpd.Response.text("ok\n" + self._health())
         if path == "/livez":
             # liveness: the process serves; every reader retries on its own
             return httpd.Response.text("ok")
@@ -706,12 +710,36 @@ class Console:
         """RT-6.48: the served settings, public and from memory, under the
         endpoint's own rate bound; no CORS header, so no other site's page
         reads them in a browser."""
+        if refused := self._too_many(headers):
+            return refused
+        return httpd.Response(status=200, body=self._served,
+                              content_type="application/json", headers=API_HEADERS)
+
+    async def _marketplace(self, query: dict[str, str], headers: dict[str, str]) -> httpd.Response:
+        """Claude Code's marketplace from the verified pin, public and from
+        memory, under the served settings' rate bound, no CORS header; no
+        repository set: not found, as any unknown path."""
+        if self._market is None:
+            return httpd.Response.text("not found", 404)
+        if refused := self._too_many(headers):
+            return refused
+        m = self._market
+        return httpd.Response(status=m.status, body=m.body, content_type=m.content_type,
+                              headers=API_HEADERS)
+
+    def _too_many(self, headers: dict[str, str]) -> httpd.Response | None:
+        """The 429 of the served settings' rate bound, one bucket for both
+        public paths; None when the request may pass."""
         wait = self.bound.admit(headers.get(":peer", ""), headers.get("x-forwarded-for", ""))
         if wait:
             return httpd.Response.json({"error": "too many requests"}, 429,
                                        API_HEADERS + (("Retry-After", served.retry_after(wait)),))
-        return httpd.Response(status=200, body=self._served,
-                              content_type="application/json", headers=API_HEADERS)
+        return None
+
+    def _health(self) -> str:
+        """The health answer's lines after its first: the pin's and the
+        marketplace's state, never a reason's detail."""
+        return self.pin.health() + "\n" + marketplace.health(self._market)
 
     # --- the login flow -------------------------------------------------------------------
 

@@ -54,7 +54,7 @@ The spike ran with hand-set values. The served settings go through the same serv
 The block runs the server from a checkout with `uv run --locked`: it runs whatever code
 the checkout holds, so it rests on the checkout's trust (the release tag you checked out,
 and that no agent can write the tree), not on the hashes the OpenCode and pi packages
-carry ([#557](https://github.com/dembaca/ai-agent-bus/issues/557)). Vibe has no sandbox: an
+carry ([#557](https://github.com/dembaca/choirbus/issues/557)). Vibe has no sandbox: an
 agent that can write the checkout changes the code its neighbouring sessions run
 (the shared plugin tree, RISK-37 in
 [the risks](../docs/arc42/11-risks-and-technical-debt.md)). Mount it read-only in the container.
@@ -136,7 +136,7 @@ agent in that container can read it: give it a key you can revoke.
 ## The project's `AGENTS.md`
 
 ```markdown
-## AI agent bus
+## Choirbus
 
 Load the `choirbus` skill at the start of a session and follow it; its tools are
 named `bus_<tool>` here. Keep each `bus_wait_for_events` call at `timeout_sec` 50 or

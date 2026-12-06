@@ -535,13 +535,13 @@ func TestTheBrakeComparesOwnersInLowerCase(t *testing.T) {
 		t.Fatal(err)
 	}
 	var warned []string
-	b := NewBrake(path, func(line string) { warned = append(warned, line) })
+	b := NewBrake(path, func(_ int, line string) { warned = append(warned, line) })
 	for _, owner := range []string{"alice", "ALICE", "Alice"} {
-		if b.Check(owner) != ErrStopped {
+		if b.Holds("", owner, "") != ByAnchor {
 			t.Errorf("%s not stopped", owner)
 		}
 	}
-	if b.Check("bob") != nil {
+	if b.Holds("", "bob", "") != "" {
 		t.Error("bob stopped")
 	}
 	if err := os.WriteFile(path, []byte("not a name!\nbob\n"), 0o600); err != nil {
@@ -549,7 +549,7 @@ func TestTheBrakeComparesOwnersInLowerCase(t *testing.T) {
 	}
 	later := time.Now().Add(time.Minute)
 	_ = os.Chtimes(path, later, later)
-	if b.Check("bob") != ErrStopped || len(warned) != 1 {
-		t.Fatalf("bob: %v, warned %q", b.Check("bob"), warned)
+	if b.Holds("", "bob", "") != ByAnchor || len(warned) != 1 {
+		t.Fatalf("bob: %v, warned %q", b.Holds("", "bob", ""), warned)
 	}
 }

@@ -37,7 +37,7 @@ def drain(pending: int, channels: Iterable[Mapping[str, Any]]) -> dict[str, Any]
     """Unread messages wait: collect them before the turn ends (RT-6.2 step 1)."""
     rows = list(channels)[:5]
     fyi = sum(int(r.get("fyi") or 0) for r in rows)
-    reason = f"You have {pending} unread message(s) on the AI agent bus"
+    reason = f"You have {pending} unread message(s) on the bus"
     if fyi > 0:
         reason += f", {max(pending - fyi, 0)} needing action, the rest fyi"
     reason += (". Call wait_for_events (timeout_sec 1-3) to collect them, handle or "
@@ -48,7 +48,7 @@ def drain(pending: int, channels: Iterable[Mapping[str, Any]]) -> dict[str, Any]
         reason += "\n\nPending per channel:\n" + "\n".join(lines)
     reason += "\n\nIf wait_for_events returns nothing, the counter is stale — say so and finish."
     return {"action": "drain", "reason": reason,
-            "banner": f"{a2a.symbol(Mark.INBOX)} Collecting {pending} unread Mattermost message(s)", "pending": pending}
+            "banner": f"{a2a.symbol(Mark.INBOX)} Collecting {pending} unread bus message(s)", "pending": pending}
 
 
 def needs_signoff(last_message: str, *, asked: bool, by_bus: bool, push: bool,
@@ -109,7 +109,7 @@ def answer(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
               "no answer, just finish: this check will not block you again for it.")
     # posts: what the caller marks reminded once it really blocks (POST /v1/reminded).
     return {"action": "answer", "reason": reason,
-            "banner": f"{a2a.symbol(Mark.ANSWER)} Answering on Mattermost: {len(items)} post(s) "
+            "banner": f"{a2a.symbol(Mark.ANSWER)} Answering on the bus: {len(items)} post(s) "
                       "without a reply in their thread",
             "posts": [str(r.get("post_id", "")) for r in items]}
 
@@ -140,7 +140,7 @@ def signoff(*, push: bool) -> dict[str, Any]:
                "your last IDLE; this check will not block you again this turn. Then end the turn "
                "with one sentence in your terminal saying what you posted.")
     return {"action": "signoff", "reason": reason,
-            "banner": f"{a2a.symbol(Mark.SIGNOFF)} Signing off on Mattermost before going idle"}
+            "banner": f"{a2a.symbol(Mark.SIGNOFF)} Signing off on the bus before going idle"}
 
 
 def named(post: Mapping[str, Any], username: str) -> bool:
@@ -183,7 +183,7 @@ def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]]
             others.append(p)
     if addressed:
         return {"wake": True, "reason": "addressed", "count": addressed,
-                "text": f"Mattermost: {addressed} new post(s) for you in the work channel. "
+                "text": f"Bus: {addressed} new post(s) for you in the work channel. "
                         f"{COLLECT}, answer in their threads, then finish your turn."}
     now = time.time() if now is None else now
     oldest = min((int(p.get("create_at") or 0) for p in others), default=0)
@@ -191,7 +191,7 @@ def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]]
         fyi = sum(1 for p in others if p.get("fyi"))
         at = time.strftime("%H:%M", time.localtime(oldest / 1000))
         return {"wake": True, "reason": "digest", "count": len(others),
-                "text": f"Mattermost digest: {len(others)} post(s) in the work channel since {at}"
+                "text": f"Bus digest: {len(others)} post(s) in the work channel since {at}"
                         + (f", {fyi} of them fyi" if fyi else "")
                         + ", none addressed to you. Skim them with wait_for_events(timeout_sec=1); "
                           "act only on what needs you, then finish your turn."}
@@ -200,21 +200,21 @@ def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]]
 
 def wake_pending(count: int) -> dict[str, Any]:
     return {"wake": True, "reason": "dm", "count": count,
-            "text": f"Mattermost: {count} unread mention(s) or DM(s) for you. {COLLECT}, "
+            "text": f"Bus: {count} unread mention(s) or DM(s) for you. {COLLECT}, "
                     "answer in their threads, then finish your turn."}
 
 
 def wake_stall() -> dict[str, Any]:
     """The coordinator's server noticed a stalled bus (RT-6.19)."""
     return {"wake": True, "reason": "stall", "count": 1,
-            "text": "Mattermost: the bus has stalled, open work waits on someone. "
+            "text": "Bus: it has stalled, open work waits on someone. "
                     "Collect its digest with wait_for_events(timeout_sec=1), nudge one addressee per item "
                     "in its thread (coordinator.md), then finish your turn."}
 
 
 def wake_reactions(count: int) -> dict[str, Any]:
     return {"wake": True, "reason": "reaction", "count": count,
-            "text": f"Mattermost: {count} reaction(s) to your ask(s). {COLLECT}, act on the "
+            "text": f"Bus: {count} reaction(s) to your ask(s). {COLLECT}, act on the "
                     "answer, call resolve_ask once it is settled, then finish your turn."}
 
 
@@ -262,12 +262,12 @@ def handoff(posts: Iterable[Mapping[str, Any]], me: str, *, skill: str = "", run
         return ""
     text = "Your conversation was just compacted." + (_posts(own) if own else "")
     end = "\nBefore you continue, check the bus with wait_for_events(timeout_sec=1)."
-    full = (text + "\n\nThe AI agent bus skill (choirbus) is no longer in your "
+    full = (text + "\n\nThe bus skill (choirbus) is no longer in your "
             "context; here it is again, verbatim. Follow it.\n\n" + body + "\n" + end) if body else text + end
     cap, reload = CAPPED.get(runtime, (0, ""))
     if not capped or (body and len(full) <= cap):
         return full
-    return (text + "\n\nThe AI agent bus skill is no longer in your context. " + reload + "\n"
+    return (text + "\n\nThe bus skill (choirbus) is no longer in your context. " + reload + "\n"
             + RULES + end)
 
 
@@ -282,6 +282,6 @@ def _posts(own: list[Mapping[str, Any]]) -> str:
     # A coordinator's HELLO starts with 👑 (RT-6.6 step 3).
     hello = next((p.get("id") for p in own
                   if not p.get("root_id") and a2a.word(str(p.get("message") or "")) == "HELLO"), None)
-    return (" Your own latest posts on the AI agent bus "
+    return (" Your own latest posts on the bus "
             "(work channel), newest first, are your handoff state:\n" + "\n".join(lines)
             + (f"\nYour HELLO thread: root {hello}; read it with get_thread for more." if hello else ""))
