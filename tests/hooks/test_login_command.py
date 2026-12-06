@@ -12,6 +12,8 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "bin" / "choirbus-login.sh"
 COMMAND = ROOT / "commands" / "login.md"
@@ -148,3 +150,19 @@ def test_the_command_runs_the_script_and_keeps_the_link_off_the_bus():
     assert "Never" in body and "post them" in body and "RT-6.34" in body
     assert "/choirbus:login again" in body
     assert os.access(SCRIPT, os.X_OK)
+
+
+VECTORS = ROOT / "tests" / "vectors" / "login-lines.json"
+CASES = json.loads(VECTORS.read_text(encoding="utf-8"))["cases"]
+
+
+@pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
+def test_the_script_prints_the_shared_lines(tmp_path, case):
+    """RT-6.34 step 10, #555: the script, the OpenCode plugin and the pi extension print the
+    same lines for the same answer (tests/vectors/login-lines.json)."""
+    p, _seen = _with(tmp_path, {("GET", "/v1/login/state"): (200, case["body"])})
+    if case["lines"] is None:
+        assert p.returncode == 1 and p.stdout == "", (p.stdout, p.stderr)
+    else:
+        assert p.returncode == 0, p.stderr
+        assert p.stdout.splitlines() == case["lines"]

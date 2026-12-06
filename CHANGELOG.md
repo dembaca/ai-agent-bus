@@ -5,6 +5,15 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+- **New: the login command for OpenCode and pi (#555).** `/choirbus-login` shows this
+  session's NATS login (state, reason, where to approve, a waiting link and code, how long
+  they are good for, when a new approval can start) and `/choirbus-login again` asks for a new
+  approval, as `/choirbus:login` does in Claude Code; the name follows the rename (the issue
+  said `/bus-login`). The lines are the script's, field for field
+  (`tests/vectors/login-lines.json`). pi shows them to the person alone; OpenCode puts them
+  into the session as it does the waiting login's line, so its model reads them too, a known
+  limit (#622) (RT-6.34 step 10).
+
 - **The bus also finds the names Choirbus will use (#356, first step of the rename).** Every
   reader of another process's files looks in the state folder `choirbus` beside
   `mm-agent-bus` and takes the newer file (the hooks' and scripts' endpoint lookup, the status
