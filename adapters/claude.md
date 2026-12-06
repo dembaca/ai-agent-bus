@@ -2,8 +2,21 @@
 
 ## Install (plugin)
 
-The repo is its own plugin marketplace, so skill **and** MCP server arrive together —
-no absolute paths, no symlinks:
+**With an operator console that serves a marketplace,** install from it: you get the
+release your installation pinned and the console verified, not the repository's
+default branch. Run these yourself in Claude Code; never paste them to an agent:
+
+```
+/plugin marketplace add https://<console>/marketplace.json
+/plugin install choirbus@choirbus
+```
+
+Coming from the GitHub marketplace, run `/plugin marketplace remove choirbus` first
+(it uninstalls the plugin and its options). Team repositories, auto-update and what a
+503 means: [the operator guide](../docs/operator-guide.md#serving-claude-codes-marketplace).
+
+**Without one,** the repo is its own plugin marketplace, so skill **and** MCP server
+arrive together — no absolute paths, no symlinks:
 
 ```
 /plugin marketplace add dembaca/ai-agent-bus
