@@ -472,13 +472,17 @@ func (s *KV) Folds(ctx context.Context, home string) (map[string]mirror.Fold, er
 	return out, nil
 }
 
-// SetFolds writes the home's counted answers whole.
+// SetFolds writes the home's counted answers whole; a write refused for its
+// size is mirror.ErrFoldsTooBig.
 func (s *KV) SetFolds(ctx context.Context, home string, f map[string]mirror.Fold) error {
 	raw, err := json.Marshal(f)
 	if err != nil {
 		return err
 	}
 	_, err = s.kv.Put(ctx, "fold."+home, raw)
+	if errors.Is(err, nats.ErrMaxPayload) || errors.Is(err, jetstream.ErrStreamMessageExceedsMaximum) {
+		return fmt.Errorf("%w: %w", mirror.ErrFoldsTooBig, err)
+	}
 	return err
 }
 

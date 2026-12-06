@@ -96,8 +96,8 @@ and two kinds of consumers, a `bridge_<home>` per home on `BUS` and `bridge_pres
 `PRESENCE` ([the operator guide, chapter 6](../../docs/operator-guide.md#6-the-bridge)); the
 others it makes itself at every start. A home's consumer filters `bus.ch`, `bus.hu` and
 `bus.ans`: the last is a person's answers from the console, which the bridge copies into
-the ask's thread as a note mentioning the person, at most 5 a minute per person and the rest listed in one note
-after the minute, so
+the ask's thread as a note mentioning the person, at most 5 a minute per person and the rest listed after the
+minute, every ask by name, ten a note, so
 everyone sees each answer given in their name ([RT-6.42 step 14](../../docs/arc42/06-runtime-view.md#642-peoples-posts-onto-nats)).
 
 ## How it starts

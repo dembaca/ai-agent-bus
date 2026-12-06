@@ -469,11 +469,21 @@ func TestTheAnswersAndTheCountedOnes(t *testing.T) {
 	if f, err := kv.Folds(ctx, "home"); err != nil || len(f) != 0 {
 		t.Fatalf("no folds yet: %+v %v", f, err)
 	}
-	folds := map[string]mirror.Fold{"alice~k": {Due: 60000, Seq: 9, Asks: []mirror.FoldedAsk{{Ask: 7, Choice: "go"}}, More: 2}}
+	folds := map[string]mirror.Fold{"alice~k": {Due: 60000, Seq: 9, Asks: []mirror.FoldedAsk{{Ask: 7, Choice: "go"}},
+		Listed: 10, More: 2}}
 	if err := kv.SetFolds(ctx, "home", folds); err != nil {
 		t.Fatal(err)
 	}
-	if f, err := kv.Folds(ctx, "home"); err != nil || len(f) != 1 || f["alice~k"].More != 2 || f["alice~k"].Asks[0].Ask != 7 {
+	if f, err := kv.Folds(ctx, "home"); err != nil || len(f) != 1 || f["alice~k"].More != 2 ||
+		f["alice~k"].Listed != 10 || f["alice~k"].Asks[0].Ask != 7 {
 		t.Fatalf("the folds: %+v %v", f, err)
+	}
+	// a write too big for the server is told apart from other failures
+	big := mirror.Fold{}
+	for i := range 40000 {
+		big.Asks = append(big.Asks, mirror.FoldedAsk{Ask: uint64(i), Choice: "go"})
+	}
+	if err := kv.SetFolds(ctx, "home", map[string]mirror.Fold{"bob": big}); !errors.Is(err, mirror.ErrFoldsTooBig) {
+		t.Fatalf("a write beyond the payload limit: %v", err)
 	}
 }

@@ -44,7 +44,8 @@ func (f fakeUsernames) Username(_ context.Context, uid string) (string, error) {
 type fakeAnswers struct {
 	m         map[string]Answer
 	folds     map[string]map[string]Fold
-	failFolds int // the next writes of the folds refused
+	failFolds int   // the next writes of the folds refused for their size
+	foldErr   error // every write of the folds fails with it when set
 }
 
 func (f *fakeAnswers) Answer(_ context.Context, home string, ask uint64, token string) (Answer, bool, error) {
@@ -61,7 +62,10 @@ func (f *fakeAnswers) Folds(_ context.Context, home string) (map[string]Fold, er
 func (f *fakeAnswers) SetFolds(_ context.Context, home string, folds map[string]Fold) error {
 	if f.failFolds > 0 {
 		f.failFolds--
-		return errors.New("nats: maximum payload exceeded")
+		return fmt.Errorf("%w: nats: maximum payload exceeded", ErrFoldsTooBig)
+	}
+	if f.foldErr != nil {
+		return f.foldErr
 	}
 	f.folds[home] = maps.Clone(folds)
 	return nil
@@ -381,7 +385,7 @@ func TestALookupThatKeepsFailingEndsInANoteNamingTheAnchor(t *testing.T) {
 }
 
 // A person's notes are bounded: AnswerNotesPerMinute a minute, top-level ones
-// included; the rest are kept and listed in one root note once the minute is
+// included; the rest are kept and listed in root notes once the minute is
 // over, without waiting for the person's next answer.
 func TestAPersonsNotesAreBoundedPerMinute(t *testing.T) {
 	m, sink, _, answers := answerMirror(t)
@@ -400,7 +404,7 @@ func TestAPersonsNotesAreBoundedPerMinute(t *testing.T) {
 	if len(sink.posts) != AnswerNotesPerMinute {
 		t.Fatalf("%d notes in a minute, want %d", len(sink.posts), AnswerNotesPerMinute)
 	}
-	if !strings.Contains(sink.posts[AnswerNotesPerMinute-1].text, "listed in one note when the minute is over") {
+	if !strings.Contains(sink.posts[AnswerNotesPerMinute-1].text, "listed, each ask by name, when the minute is over") {
 		t.Fatalf("the minute's last note: %q", sink.posts[AnswerNotesPerMinute-1].text)
 	}
 	// another person has their own
@@ -413,7 +417,7 @@ func TestAPersonsNotesAreBoundedPerMinute(t *testing.T) {
 	if err := m.FlushFolded(context.Background(), channel); err != nil || len(sink.posts) != AnswerNotesPerMinute+1 {
 		t.Fatalf("listed early: %v %d", err, len(sink.posts))
 	}
-	// the minute is over: one root note names the target with its choice
+	// the minute is over: a root note names the target with its choice
 	now = answeredAt.Add(time.Minute)
 	if err := m.FlushFolded(context.Background(), channel); err != nil {
 		t.Fatal(err)
@@ -435,7 +439,7 @@ func TestAPersonsNotesAreBoundedPerMinute(t *testing.T) {
 }
 
 // The counted answers survive a restart (fold.<home> in the bucket), and the
-// list names the first foldList asks, counting the rest.
+// list names every ask, foldList a note.
 func TestTheCountedAnswersSurviveARestart(t *testing.T) {
 	m, sink, st, answers := answerMirror(t)
 	seq := uint64(100)
@@ -453,10 +457,11 @@ func TestTheCountedAnswersSurviveARestart(t *testing.T) {
 	if err := m2.FlushFolded(context.Background(), channel); err != nil {
 		t.Fatal(err)
 	}
-	list := sink.posts[len(sink.posts)-1].text
-	if len(sink.posts) != AnswerNotesPerMinute+1 || !strings.Contains(list, "n1:home:2005 no, ") ||
-		!strings.Contains(list, "n1:home:2014 no, and answers to 3 more asks") || strings.Contains(list, "2015") {
-		t.Fatalf("the list after a restart: %d posts, %q", len(sink.posts), list)
+	first, second := sink.posts[len(sink.posts)-2].text, sink.posts[len(sink.posts)-1].text
+	if len(sink.posts) != AnswerNotesPerMinute+2 || !strings.Contains(first, "counted (note 1 of 2): n1:home:2005 no, ") ||
+		!strings.HasSuffix(first, "n1:home:2014 no") ||
+		!strings.HasSuffix(second, "counted (note 2 of 2): n1:home:2015 no, n1:home:2016 no, n1:home:2017 no") {
+		t.Fatalf("the list after a restart: %d posts, %q, %q", len(sink.posts), first, second)
 	}
 	// a list Mattermost cannot take now waits for the next call
 	m3 := &Mirror{Home: "home", Prefix: "a2a.", Log: m.Log, Sink: sink, Store: st, Links: LinksNone{},
@@ -555,5 +560,151 @@ func TestTheFoldKeyIsBoundedAndARefusedWriteHoldsNothing(t *testing.T) {
 	consoleAnswer(t, m, "alice~k", seq, answerBody(501, "no"))
 	if st.pos != seq {
 		t.Fatalf("the position %d, want %d", st.pos, seq)
+	}
+	// a write that fails for another reason drops nothing: the reader tries
+	// the answer again
+	answers.foldErr = errors.New("nats: timeout")
+	seq++
+	if err := m.ConsoleAnswer(context.Background(), channel, "alice~k", seq, answeredAt, answerBody(502, "no")); err == nil {
+		t.Fatal("a failed write was no error")
+	}
+	if f := answers.folds["home"]; len(f) != 2 || f["old"].Due != 1 {
+		t.Fatalf("after a failed write: %+v", f)
+	}
+	answers.foldErr = nil
+	consoleAnswer(t, m, "alice~k", seq, answerBody(502, "no"))
+	if f := answers.folds["home"]; len(f) != 2 || f["alice~k"].Seq != seq || f["old"].Due != 1 {
+		t.Fatalf("the retried write: %+v", f)
+	}
+}
+
+// flakySink lets ok more notes through, then fails each until ok is raised.
+type flakySink struct {
+	*fakeSink
+	ok int
+}
+
+func (f *flakySink) Create(ctx context.Context, cid, text, root string, props map[string]any) (string, error) {
+	if f.ok == 0 {
+		return "", errors.New("mattermost down")
+	}
+	f.ok--
+	return f.fakeSink.Create(ctx, cid, text, root, props)
+}
+
+// A captured console's burst names no ask nowhere: five notes, fifteen decoys
+// and then the target, and after the minute every one of the sixteen counted
+// asks is named with its choice, ten a note; a failed second note is tried
+// again and the first is not posted twice.
+func TestEveryCountedAskIsNamedTenANote(t *testing.T) {
+	m, sink, _, answers := answerMirror(t)
+	seq := uint64(100)
+	answer := func(ask int, choice string) {
+		seq++
+		consoleAnswer(t, m, "alice~k", seq, answerBody(ask, choice))
+	}
+	for i := range AnswerNotesPerMinute {
+		answer(1000+i, "go")
+	}
+	for i := range 15 {
+		answer(2000+i, "no")
+	}
+	answer(7, "go")
+	if len(sink.posts) != AnswerNotesPerMinute {
+		t.Fatalf("%d notes", len(sink.posts))
+	}
+	flaky := &flakySink{fakeSink: sink, ok: 1}
+	m.Sink = flaky
+	m.clock = func() time.Time { return answeredAt.Add(time.Minute) }
+	if err := m.FlushFolded(context.Background(), channel); err == nil {
+		t.Fatal("a failed second note was no error")
+	}
+	if len(sink.posts) != AnswerNotesPerMinute+1 || answers.folds["home"]["alice~k"].Listed != foldList {
+		t.Fatalf("after the failed second note: %d posts, %+v", len(sink.posts), answers.folds["home"])
+	}
+	flaky.ok = 10
+	if err := m.FlushFolded(context.Background(), channel); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.FlushFolded(context.Background(), channel); err != nil {
+		t.Fatal(err)
+	}
+	lists := sink.posts[AnswerNotesPerMinute:]
+	if len(lists) != 2 || len(answers.folds["home"]) != 0 {
+		t.Fatalf("%d lists, folds %+v", len(lists), answers.folds["home"])
+	}
+	all := lists[0].text + "\n" + lists[1].text
+	for i := range 15 {
+		if strings.Count(all, fmt.Sprintf("n1:home:%d no", 2000+i)) != 1 {
+			t.Fatalf("ask %d not named once: %q", 2000+i, all)
+		}
+	}
+	if !strings.Contains(lists[0].text, "(note 1 of 2)") || strings.Count(lists[0].text, "n1:home:") != foldList ||
+		!strings.HasSuffix(lists[1].text, "(note 2 of 2): n1:home:2010 no, n1:home:2011 no, n1:home:2012 no, "+
+			"n1:home:2013 no, n1:home:2014 no, n1:home:7 go") {
+		t.Fatalf("the lists: %q", all)
+	}
+	if strings.Contains(all, "see each") || strings.Contains(all, "not named") {
+		t.Fatalf("a list sends the reader elsewhere: %q", all)
+	}
+}
+
+// A person's own list that fills the fold key names every ask it holds; an
+// ask beyond it is counted, logged by id, and the last note says so.
+func TestAFullListCountsTheAskBeyondIt(t *testing.T) {
+	m, sink, _, answers := answerMirror(t)
+	full := Fold{Due: answeredAt.Add(time.Minute).UnixMilli(), Seq: 50}
+	for i := 0; foldBytes(map[string]Fold{"alice~k": full}) < foldMaxBytes-foldRoom-40; i++ {
+		full.Asks = append(full.Asks, FoldedAsk{Ask: 100000000000000000 + uint64(i), Choice: "go"})
+	}
+	answers.folds["home"] = map[string]Fold{"alice~k": full}
+	seq := uint64(100)
+	for i := range AnswerNotesPerMinute + 1 {
+		seq++
+		consoleAnswer(t, m, "alice~k", seq, answerBody(900000000000000000+i, "no"))
+	}
+	f := answers.folds["home"]["alice~k"]
+	if len(f.Asks) != len(full.Asks) || f.More != 1 || f.Seq != seq || foldBytes(answers.folds["home"]) > foldMaxBytes {
+		t.Fatalf("the full list: %d asks of %d, more %d, seq %d, %d bytes", len(f.Asks), len(full.Asks), f.More, f.Seq, foldBytes(answers.folds["home"]))
+	}
+	m.clock = func() time.Time { return answeredAt.Add(time.Minute) }
+	if err := m.FlushFolded(context.Background(), channel); err != nil {
+		t.Fatal(err)
+	}
+	lists := sink.posts[AnswerNotesPerMinute:]
+	want := (len(full.Asks) + foldList - 1) / foldList
+	if len(lists) != want || !strings.HasSuffix(lists[len(lists)-1].text,
+		", and answers to 1 more asks, not named: more than the bridge keeps, its error log names each") {
+		t.Fatalf("%d lists, want %d, the last %q", len(lists), want, lists[len(lists)-1].text)
+	}
+}
+
+// A note Mattermost refuses for good leaves its answer pending; the person's
+// next answer, the same choice included, is no repeat and gets its note.
+func TestAnAnswerAfterARefusedNoteIsNoted(t *testing.T) {
+	m, sink, _, answers := answerMirror(t)
+	sink.err = &Refused{Status: 413, Err: errors.New("too large")}
+	err := m.ConsoleAnswer(context.Background(), channel, "alice~k", 9, answeredAt, answerBody(7, "go"))
+	var refusedErr *Refused
+	if !errors.As(err, &refusedErr) {
+		t.Fatalf("a refused note: %v", err)
+	}
+	key := fmt.Sprint("home", uint64(7), "alice~k")
+	if a := answers.m[key]; a.Pending != 9 || a.Choice != "go" || a.Noted {
+		t.Fatalf("the refused answer's key: %+v", a)
+	}
+	// the reader moved past it; the same answer again is a new one
+	sink.err = nil
+	consoleAnswer(t, m, "alice~k", 10, answerBody(7, "go"))
+	if len(sink.posts) != 1 || !strings.Contains(sink.posts[0].text, "by @alice: go") {
+		t.Fatalf("after the refused note: %+v", sink.posts)
+	}
+	if a := answers.m[key]; a.Pending != 0 || !a.Noted {
+		t.Fatalf("the key after the note: %+v", a)
+	}
+	// and a repeat of that one is a repeat again
+	consoleAnswer(t, m, "alice~k", 11, answerBody(7, "go"))
+	if len(sink.posts) != 1 {
+		t.Fatalf("a repeat noted: %d", len(sink.posts))
 	}
 }
