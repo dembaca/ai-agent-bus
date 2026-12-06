@@ -323,16 +323,27 @@ func (s *Store) keep(ctx context.Context, anchor, kind, verdict, agent string, a
 	return "", false, errors.New("notices: no free key")
 }
 
-// listWait bounds trim's listing of an owner's records. A listing that
-// stalls (#579: flow control the connection may not answer) ends here and
-// counts as short, while the caller's context still has time to write.
+// listWait bounds trim's listing of an owner's records, and so does half of
+// the time the caller has left. A listing that stalls (#579: flow control the
+// connection may not answer) ends there and counts as short, while the
+// caller's context still has time to write the notice.
 var listWait = 2 * time.Second
+
+// listBound is the listing's context: listWait or half the caller's time
+// left, whichever is shorter.
+func listBound(ctx context.Context) (context.Context, context.CancelFunc) {
+	wait := listWait
+	if dl, ok := ctx.Deadline(); ok {
+		wait = min(wait, time.Until(dl)/2)
+	}
+	return context.WithTimeout(ctx, wait)
+}
 
 // trim makes room for one more record of the owner.
 func (s *Store) trim(ctx context.Context, anchor string, at time.Time) error {
 	// a listing that stalls ends at its own deadline, before the caller's,
 	// so the notice can still be written below
-	lc, cancel := context.WithTimeout(ctx, listWait)
+	lc, cancel := listBound(ctx)
 	defer cancel()
 	keys, err := kvlist.Keys(lc, s.kv, AnchorKey(anchor)+".*")
 	if errors.Is(err, jetstream.ErrNoKeysFound) {

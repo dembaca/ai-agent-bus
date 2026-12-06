@@ -6,9 +6,11 @@
 // once every initial value has arrived; but when the ordered consumer's
 // subscription closes on the way, its closed handler closes the channel, and a
 // receive from a closed channel is nil too. So a listing cut off that way
-// (probed: flow-control replies the connection may not publish, 16,056 of
-// 30,000 keys) returns as complete, with no error. Keys here tells the two
-// apart and fails with ErrShortListing instead of handing on part of a bucket.
+// (probed: flow-control replies the connection may not publish; the listing
+// stalls, and when its context ends about half of 30,000 keys come back, the
+// number varying from run to run) returns as complete, with no error. Keys
+// here tells the two apart and fails with ErrShortListing instead of handing
+// on part of a bucket.
 package kvlist
 
 import (
@@ -30,6 +32,12 @@ var ErrShortListing = errors.New("kvlist: the key listing ended short")
 // jetstream.ErrNoKeysFound for none. Unlike it, a listing that ends before
 // the end marker fails with ErrShortListing, naming the keys read so far. The
 // watcher is stopped on every path.
+//
+// One case this does not catch: nats.go v1.56.0 sets the watcher's expected
+// count from the subscription's InitialConsumerPending, and when that call
+// fails the count stays 0, so the marker comes after the first key and the
+// listing is short with a sent marker. It cannot fail for a JetStream
+// subscription today (jetstream/kv.go, WatchFiltered).
 func Keys(ctx context.Context, kv jetstream.KeyValue, filters ...string) ([]string, error) {
 	// WatchFiltered writes the bucket's prefix into the slice it is given
 	w, err := kv.WatchFiltered(ctx, slices.Clone(filters), jetstream.IgnoreDeletes(), jetstream.MetaOnly())

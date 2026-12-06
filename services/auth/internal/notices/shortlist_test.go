@@ -51,3 +51,20 @@ func TestAShortListingStillWritesTheNotice(t *testing.T) {
 		}
 	}
 }
+
+// #579: the only caller in production (the callout's theft notice) gives Add
+// 2 s, as much as listWait: the listing must end before the caller's time,
+// or the stall would take the notice with it.
+func TestAStalledListingLeavesATwoSecondCallerTimeToWrite(t *testing.T) {
+	s, _, _, logs := open(t)
+	s.kv = stuckKV{KeyValue: s.kv}
+	c, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	key, err := s.Add(c, "ann", "host_key", "copied", "agent-a", time.Now())
+	if err != nil || key == "" {
+		t.Fatalf("key %q, err %v", key, err)
+	}
+	if _, _, ok := record(t, s, "ann", key); !ok || !strings.Contains(logs.String(), "short key listing") {
+		t.Fatalf("written %v, logs %s", ok, logs.String())
+	}
+}

@@ -67,8 +67,9 @@ func (s *Store) keysWith(ctx context.Context, prefix string) ([]string, error) {
 	if errors.Is(err, jetstream.ErrNoKeysFound) {
 		return nil, nil
 	}
-	if errors.Is(err, kvlist.ErrShortListing) {
-		slog.Default().Warn("directory", "event", "short key listing", "prefix", prefix, "error", err.Error())
+	if errors.Is(err, kvlist.ErrShortListing) && ctx.Err() == nil { // not a caller that went away
+		slog.Default().Warn("directory", "event", "short key listing", "bucket", s.kv.Bucket(), "prefix", prefix,
+			"error", err.Error())
 	}
 	if err != nil {
 		return nil, err
