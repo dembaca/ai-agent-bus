@@ -1,0 +1,386 @@
+[
+ {
+  "why": "the protocol's example form",
+  "rule": "ok",
+  "accepted": true,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "choice no",
+  "rule": "ok",
+  "accepted": true,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"no\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "choice A",
+  "rule": "ok",
+  "accepted": true,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"A\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "choice B",
+  "rule": "ok",
+  "accepted": true,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"B\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "choice C",
+  "rule": "ok",
+  "accepted": true,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"C\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "choice D",
+  "rule": "ok",
+  "accepted": true,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"D\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "the largest ask, 18 digits",
+  "rule": "ok",
+  "accepted": true,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":999999999999999999,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "the smallest ask",
+  "rule": "ok",
+  "accepted": true,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":1,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "keys in another order and whitespace around and between them",
+  "rule": "ok",
+  "accepted": true,
+  "body": " \n{ \"name\" : \"Ann\" ,\t\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"choice\":\"go\",\"ask\":7,\"kind\":\"answer\",\"v\":1 }\r\n"
+ },
+ {
+  "why": "a key written with an escape",
+  "rule": "ok",
+  "accepted": true,
+  "body": "{\"\\u0076\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "a non-ASCII name of 64 characters",
+  "rule": "ok",
+  "accepted": true,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"ÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅÅ\"}"
+ },
+ {
+  "why": "exactly 1024 bytes",
+  "rule": "ok",
+  "accepted": true,
+  "body": "{\"v\":1,                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 \"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "1025 bytes",
+  "rule": "size",
+  "accepted": false,
+  "body": "{\"v\":1,                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  \"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "an invalid UTF-8 byte",
+  "rule": "utf8",
+  "accepted": false,
+  "body_hex": "7b2276223a312c226b696e64223a22616e73776572222c2261736b223a343731312c2263686f696365223a22676f222c2263617264223a2230313233343536373839616263646566303132333435363738396162636465663031323334353637383961626364656630313233343536373839616263646566222c226e616d65223a2241ff6e204578616d706c65227d"
+ },
+ {
+  "why": "a surrogate encoded in UTF-8 (CESU)",
+  "rule": "utf8",
+  "accepted": false,
+  "body_hex": "7b2276223a312c226b696e64223a22616e73776572222c2261736b223a343731312c2263686f696365223a22676f222c2263617264223a2230313233343536373839616263646566303132333435363738396162636465663031323334353637383961626364656630313233343536373839616263646566222c226e616d65223a2241eda0806e204578616d706c65227d"
+ },
+ {
+  "why": "a UTF-8 byte order mark before the object",
+  "rule": "json",
+  "accepted": false,
+  "body_hex": "efbbbf7b2276223a312c226b696e64223a22616e73776572222c2261736b223a343731312c2263686f696365223a22676f222c2263617264223a2230313233343536373839616263646566303132333435363738396162636465663031323334353637383961626364656630313233343536373839616263646566222c226e616d65223a22416e6e204578616d706c65227d"
+ },
+ {
+  "why": "not JSON",
+  "rule": "json",
+  "accepted": false,
+  "body": "answer go"
+ },
+ {
+  "why": "cut short",
+  "rule": "json",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\""
+ },
+ {
+  "why": "data after the object",
+  "rule": "json",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}{}"
+ },
+ {
+  "why": "NaN",
+  "rule": "json",
+  "accepted": false,
+  "body": "{\"v\":NaN,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "a raw line break inside a string",
+  "rule": "json",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann\nExample\"}"
+ },
+ {
+  "why": "an array",
+  "rule": "object",
+  "accepted": false,
+  "body": "[{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}]"
+ },
+ {
+  "why": "a string",
+  "rule": "object",
+  "accepted": false,
+  "body": "\"go\""
+ },
+ {
+  "why": "a key twice",
+  "rule": "duplicate",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"choice\":\"no\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "the same key twice with the same value",
+  "rule": "duplicate",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "v 2",
+  "rule": "version",
+  "accepted": false,
+  "body": "{\"v\":2,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "v 1.0",
+  "rule": "version",
+  "accepted": false,
+  "body": "{\"v\":1.0,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "v as text",
+  "rule": "version",
+  "accepted": false,
+  "body": "{\"v\":\"1\",\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "v true",
+  "rule": "version",
+  "accepted": false,
+  "body": "{\"v\":true,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "no v",
+  "rule": "version",
+  "accepted": false,
+  "body": "{\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "an extra author key",
+  "rule": "keys",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\",\"author\":\"bob\"}"
+ },
+ {
+  "why": "an extra anchor key",
+  "rule": "keys",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\",\"anchor\":\"ann\"}"
+ },
+ {
+  "why": "no name",
+  "rule": "keys",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}"
+ },
+ {
+  "why": "no card",
+  "rule": "keys",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "no ask",
+  "rule": "keys",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "kind reaction",
+  "rule": "kind",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"reaction\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "kind as a number",
+  "rule": "kind",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":1,\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "ask 0",
+  "rule": "ask",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":0,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "a negative ask",
+  "rule": "ask",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":-7,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "ask as text",
+  "rule": "ask",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":\"7\",\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "ask 7.0",
+  "rule": "ask",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711.0,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "ask in exponent form",
+  "rule": "ask",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":1e3,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "ask true",
+  "rule": "ask",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":true,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "ask null",
+  "rule": "ask",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":null,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "ask of 19 digits",
+  "rule": "ask",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":1000000000000000000,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "choice E",
+  "rule": "choice",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"E\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "choice Go",
+  "rule": "choice",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"Go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "choice yes",
+  "rule": "choice",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"yes\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "choice empty",
+  "rule": "choice",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "choice a lower-case letter",
+  "rule": "choice",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"a\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "choice as a number",
+  "rule": "choice",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":1,\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "upper-case hex",
+  "rule": "card",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "63 characters",
+  "rule": "card",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "65 characters",
+  "rule": "card",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "not hex",
+  "rule": "card",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg\",\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "card as a number",
+  "rule": "card",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":1,\"name\":\"Ann Example\"}"
+ },
+ {
+  "why": "an empty name",
+  "rule": "name",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"\"}"
+ },
+ {
+  "why": "a name of 65 characters",
+  "rule": "name",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\"}"
+ },
+ {
+  "why": "a name of two lines",
+  "rule": "name",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann\\nExample\"}"
+ },
+ {
+  "why": "a direction override",
+  "rule": "name",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann‮Example\"}"
+ },
+ {
+  "why": "a zero-width space",
+  "rule": "name",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann​Example\"}"
+ },
+ {
+  "why": "a lone surrogate",
+  "rule": "name",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":\"Ann\\ud800\"}"
+ },
+ {
+  "why": "name as a number",
+  "rule": "name",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":5}"
+ },
+ {
+  "why": "name null",
+  "rule": "name",
+  "accepted": false,
+  "body": "{\"v\":1,\"kind\":\"answer\",\"ask\":4711,\"choice\":\"go\",\"card\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"name\":null}"
+ }
+]
