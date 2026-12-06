@@ -681,6 +681,8 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 			// it must not), and no consumer but its own.
 			pub := strings.Join(u.Permissions.Publish.Allow, " ")
 			for _, want := range []string{"$JS.ACK.BUS.bridge_home.>",
+				// its home's consumer's filters, checked for bus.ans (RT-6.42 step 14)
+				"$JS.API.CONSUMER.INFO.BUS.bridge_home",
 				"$JS.ACK.PRESENCE.bridge_presence.>", "$KV.BUS_BRIDGE.>",
 				"$JS.API.STREAM.MSG.GET.KV_BUS_BRIDGE",
 				// people onto NATS (RT-6.42)

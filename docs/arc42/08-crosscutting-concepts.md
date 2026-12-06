@@ -64,3 +64,69 @@ record that cannot be read. The upgrade order that avoids it is in the
 Out of scope: the keys of the bridge's own bucket (`BUS_BRIDGE`: the `j.` join
 keys, the post map, the watermarks, the `u.` usernames), which only the bridge
 reads.
+
+---
+
+## 8.2 Central rights
+
+Which central role can make an agent of **another owner** take a task or an
+approval, or decide which code runs on that owner's host. It is the start of a
+threat model and the record for the owner's goal that no service in an
+operator's hand may decide whose word another owner's agent takes as a task or
+an approval, or which code runs on another owner's host. It says where that
+holds today and where it does not; it designs no remedy. Checked against the
+code of the 0.111.0 release branch.
+
+A task or an approval is an event the agent's MCP server marks
+`from_trusted_human` (with an ask of its own open, within 24 h, an approval) or
+`mandated` (RT-6.16, RT-6.26). Code runs on a host when a permission prompt's
+verdict lets a tool call through (RT-6.13) or when the host installs and starts
+a commit.
+
+**What the hosts believe, and why.** Since 0.106.0 every channel runs the
+switch that takes all trust from the login service (plan B piece 4, RT-6.41
+step 6). With it on, a session's trusted humans are the anchors of its own
+attestation by the login service alone (`NatsPort._attested_humans`), and one of
+them approves an ask, an answer read back from history and a permission prompt
+by being trusted: no approver flag is read (`NatsPort._person_approves`,
+`_account_approves`, `_history_approves`, `permission_approves`). Only where that
+switch counts as off does a person over NATS also need a fresh account record
+that says `approver` (the approvers' group, `natsbus.approver`), and a home on
+Mattermost decides by the trusted list of account ids alone
+(`client.MattermostAdapter.may_approve` answers none). Neither the attestation
+nor a person's event is signed: the attestation is plain JSON on
+`presence.attest.<agent>.v1` (`services/auth/internal/callout/attest.go`,
+`natsbus.decode_attestation`), a person's post or reaction plain JSON on
+`<bus>.hu.<home>.<anchor>` (`services/bridge/internal/inbound/inbound.go`,
+`natsbus.decode_person`), a console answer plain JSON on
+`<bus>.ans.<home>.<anchor>` (`natsbus.decode_console_answer`). What vouches for
+each is who may publish on its subject. Signed with a key a host pins are only
+the bridge's records: mode, mandate, debug, crown, the release record and the
+bots' attestations (the bridge's own key in `MM_REGISTRAR_KEYS`,
+`release.record_state`). The owner's release keys sign the release tags, which
+only the console checks (`console_server/pin.py`); no host checks them. A
+release record installs nothing.
+
+| Role | What it can do | Task or approval for another owner's agent | Code on another owner's host |
+|------|----------------|--------------------------------------------|------------------------------|
+| Administrator (the Keycloak group `CB_AUTH_DIRECTORY_ADMIN_GROUP` names, so whoever manages that group in Keycloak) | Through the login service's admin API (`services/auth/internal/admin/admin.go`, the routes with `auth(true, …)`): create and change a channel, its owner, bindings, chat ids and plan B switches (`putChannel`); set, move and remove which Keycloak identity a Mattermost username stands for, the account index (`accounts.go`, `putAccount` → `directory.Store.PutAccount`, the identity must exist: a login or the import made it); run the import from Mattermost and the stats import; confirm or drop pending entries. No route deletes a channel, and none stops or starts an agent. | **Yes.** After the import the login service resolves each name of a host's trust list through that index (`directory.Store.ResolveTrusted` → `ByAccount`, from `callout.Service.attest`). An administrator who points a trusted name at another identity has that identity attested as the host's trusted human at the agent's next credential, within 15 minutes; with piece 4 on that person's posts are `from_trusted_human` and approve, and the console lets that person answer the agent's asks, since its right follows the trust index the attestation feeds (RISK-14). Switching piece 4 on or off is the administrator's too (`putChannel`'s `planb`); it is on in every channel since 0.106.0. | **Yes**, by the same rebinding: a permission prompt goes to the attested anchor of the responsible human's name and takes that anchor's verdict (`NatsPort.permission_target`, `permission_approves`), where the permission switch is on and a bridge carries prompts (`NatsPort.permission_bridge`); that switch too is the administrator's, through `putChannel`'s `planb`. |
+| Home owner (a channel's `owner` in the directory) | Change the channel's members (`PATCH /v1/directory/channels/{name}/members`, the owner only, `admin/members.go`, RT-6.40 step 5), which grants agents and people the home's read and post rights at their next credential. | No. Membership makes no one trusted: trust is each host's own list as the login service attests it, another owner's agent posting in the home is `foreign` and its TASK a request (`gate.author_class`, RT-6.16) unless that host itself trusts the poster's owner and everyone the poster trusts (then a peer, its TASK binds, `owners.py`): the host's own choice, not a central right; and a person's console answer right follows the trust index, not membership. | No. |
+| Crown (the coordinator, 👑 of a home) | Gets a person's post without a mention (`for_crown`) and routes it; gives tasks and priorities while a trusted human's mandate names its role (RT-6.26). | No. Its posts are an agent's: to another owner's agent `foreign`, a request (`server.py`, `foreign`), unless that host itself trusts the crown's owner and everyone the crown trusts (then a peer, its TASK binds, `owners.py`): the host's own choice, not a central right; a mandate counts only when a trusted human of the reading session set it (`mandate.py`, `set_by_id` among the trusted) and marks only a peer's posts (`_nats_peer`); a mandated post approves nothing. A request routed in a thread a trusted human of the receiver started carries `root_from_trusted_human`: that human's word, which the crown passes on. | No. |
+| Operator of the login service (its issuer key, its JetStream user, its configuration, the brake file) | Issues every agent's and person's NATS credential with its rights (`callout/perms.go`); writes the attestations, the account records with their `approver` flag (`callout/account.go`), the plan B switches and the channel records; names the administrators' and the approvers' groups (`CB_AUTH_DIRECTORY_ADMIN_GROUP`, `CB_AUTH_APPROVER_GROUP`, `internal/app/callout.go`); holds the emergency brake, a file (`CB_AUTH_BRAKE_FILE`, `callout/brake.go`) that refuses a held identity's next credential and removes its consumers, a person's console consumer included (`consumers.Manager.SweepBrake`); it ends no connection and starts nothing (RISK-28). | **Yes.** The attestation is unsigned and only this service publishes it: whoever runs it names any anchor as a host's trusted human, or issues a person credential under any anchor (RISK-09, RISK-15). | **Yes**, through a trusted human's verdict on a permission prompt it made up. |
+| Operator of NATS (the operator and system accounts, the server's configuration with the auth callout) | Can make a user with any right in the tenant account, or hand the auth callout to another service, so publish on every subject the hosts read: attestations, account records, plan B switches, people's events, console answers. Cannot sign the bridge's records or the release record. | **Yes**, as the login service and the bridge together. | **Yes**, by a forged verdict on a permission prompt. |
+| Operator of the bridge (its NATS seed, its Ed25519 signing key, its Mattermost system-admin token) | Publishes people's posts and reactions under an anchor of its choice in every home it serves (`inbound.go`, `<bus>.hu.<home>.<anchor>`, its right per home); writes the ask's copy people see and carries permission verdicts (RISK-36); signs the mode, mandate (with its setter), debug and crown records (`services/bridge/internal/commands`), and the release record too, so it tells every host which version is out or withdrawn (RT-6.30, `services/bridge/internal/release`); the notice installs nothing; administers Mattermost (RISK-31). | **Yes.** With piece 4 on its post under a trusted anchor approves with no approver flag (RISK-21). A mandate record that names a trusted human as its setter makes the crown's posts mandated, for the crown's peers only. | **Yes**, by a forged verdict on a permission prompt (RISK-36). Not a release: the release record installs nothing. |
+| Operator of the console (its configuration: the release signers file `CB_CONSOLE_RELEASE_SIGNERS_FILE`, the pin, the served settings, `CB_CONSOLE_MARKETPLACE_REPO`; or whoever takes over its process, its DNS name or its TLS certificate) | Serves each person's settings and the version pin it verified against the keys it was given (`console_server/pin.py`), and Claude Code's marketplace from that pin (`marketplace.py`); holds the NATS credential and the Keycloak token of every person logged in (RISK-12) and publishes their answers to asks with it (`answers.py`). | **Yes** for whoever runs or takes over the process (the operator who deploys it included): it answers an open ask, with the card hash the ask record lets it compute, as any person logged in there, for every agent that trusts that person, while it holds that login. Through the served settings: no for a host that keeps its fingerprint, since the values outside it move where a host posts and listens, not whom it believes; a person who accepts a new address or fingerprint from the operator (a first setup, a key rotation) follows the login service and bridge keys it names (RISK-41, `hostsettings._compare`). | **Yes** for Claude Code hosts that install from its marketplace: whoever holds the configuration sets the pin and the keys that check it, the host takes the pin's tag and commit as served (`served._pin`) and no host checks a signature (RISK-33). |
+| Operator of Keycloak (whoever manages the realm, its users, groups and signing keys) | Makes, renames and impersonates identities, resets their logins, and fills the administrators', approvers' and operators' groups. Every identity the login service and the console believe is a token of this realm, and the groups are claims in it (`admin/admin.go` `isAdmin`; `CB_AUTH_APPROVER_GROUP`, `CB_AUTH_DIRECTORY_ADMIN_GROUP` in `internal/app/callout.go`). | **Yes.** A login as a trusted person answers asks in the console as them and, where the chat logs people in through this realm, posts there as them; an agent logged in under an owner's identity is a peer of that owner's agents, so its TASK binds (`owners.py`); and it can make itself an administrator. | **Yes**, as an administrator can, and by a permission verdict as that person. |
+| Operator of the chat (a Mattermost system administrator) | Acts as any account: resets its password or makes a token for it, so posts, reacts and answers direct messages as that person. | **Yes.** In a home over NATS the bridge carries a post of a person's account under the anchor the login service's record binds that account to (`inbound.go`), and with piece 4 on that anchor alone approves (`NatsPort._account_approves`); in a home on Mattermost the trusted account ids alone decide. | **Yes**, by answering a permission prompt's direct message as the responsible human's account (RT-6.13). |
+| Operator of the package registry (the npm scope `@choirbus`, and the registry itself) | Publishes the OpenCode plugin and the pi extension every such host installs; the package's `build-info.json` names the repository (one of `REPOSITORIES`) and the commit `scripts/package-start.py` fetches and starts. | **Yes**, indirectly: the code it ships is what marks events trusted. | **Yes**: no host checks a signature or the registry's provenance (RISK-42). |
+| Writers of the source repository (the GitHub account, collaborators and tokens with push or merge rights, its settings, and GitHub itself) | Decide the default branch, the publish workflow (`.github/workflows/publish.yml`, run on a `v*` tag in the `npm-publish` environment), that environment and the release keys in the repository's settings (`RELEASE_SIGNERS`). Agents hold push and merge rights in this repository, a standing permission of the owner's. | **Yes**, indirectly, as the package registry: the code is what marks events trusted. | **Yes**: Claude Code hosts that added the repository as marketplace (`.claude-plugin/marketplace.json`, `"source": "./"`) follow its default branch unchecked (RISK-42), and the publish workflow ships the OpenCode and pi packages. |
+
+**Where the goal holds today:** a home owner and the crown cannot make another
+owner's agent take a task or an approval, and the console's served settings
+cannot for a host that keeps its fingerprint. **Where it does not:** every
+service that decides who a person is (Keycloak, the login service, NATS, the
+bridge, the chat and the administrators of the account index) decides it for
+every owner's agents, since the attestation and people's events carry no
+signature a host checks; a console process answers asks as the people logged in
+there; and the console, the package registry and the source repository each
+pick code that hosts run.

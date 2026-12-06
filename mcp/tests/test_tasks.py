@@ -561,7 +561,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # command, in every harness, without naming one.
 # merged #602 with #620 and #623.
 # merged #285 (console answers, #598) with them.
-_MODEL_TEXT_SHA256 = "c4b058807c052790bca699d424e2e294c1f9648a1eec907752ac4ed457ea4004"
+# #635: the OpenCode plugin's and pi's "no Python" note names Python 3.11 to 3.14.
+_MODEL_TEXT_SHA256 = "a87e8891da8e82232b3a7329eb2e3f933692f16a6f07beab2237edc715f4955f"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
