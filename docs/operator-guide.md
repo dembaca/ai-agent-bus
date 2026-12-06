@@ -307,7 +307,9 @@ What it does, every setting and its NATS rights:
    `CB_BRIDGE_COMMANDS_LISTEN_ADDR`, with TLS off loopback
    (`CB_BRIDGE_COMMANDS_TLS_CERT_FILE` and `…_KEY_FILE`); the same proxy sends the three
    `POST` paths below to it, so Mattermost reaches them at
-   `https://console.example.test/register/v1/…`. In Mattermost, under
+   `https://console.example.test/register/v1/…`. `CB_BRIDGE_TRUSTED_PROXIES` (step 4)
+   covers this listener too: without the proxy's address there, every Mattermost call
+   shares the proxy's per-client limit. In Mattermost, under
    *Integrations → Slash Commands*, add one command per route, method `POST`:
 
    | Trigger word | Request URL | The token's file |

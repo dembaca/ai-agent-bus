@@ -72,7 +72,10 @@ routes by path prefix:
 
 Nothing else comes in from outside: the bridge's `/healthz`, the login service's admin API
 and its health answer stay inside (the admin API from the VPN only), and no route of the
-console lies under `/register/`.
+console lies under `/register/`. Behind the proxy the bridge sees the proxy as every
+client: `CB_BRIDGE_TRUSTED_PROXIES` names the proxy's address, so both listeners read the
+client from `X-Forwarded-For` for their per-client limits; unset, every host and every
+Mattermost call share the proxy's bucket.
 
 The names of the NATS streams, buckets and subjects, the Keycloak realm and client ids
 and the signed records' types (`mm-agent-*+jwt`) keep their names in this release. The
